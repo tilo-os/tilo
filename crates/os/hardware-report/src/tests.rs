@@ -295,6 +295,8 @@ tilo_test_env::scenario! {
         for (board, soc, label) in [
             ("xunlong,orangepi-5", "rk3588s", "Orange Pi 5"),
             ("xunlong,orangepi-5-plus", "rk3588", "Orange Pi 5 Plus"),
+            ("xunlong,orangepi-5-max", "rk3588", "Orange Pi 5 Max"),
+            ("xunlong,orangepi-5-ultra", "rk3588", "Orange Pi 5 Ultra"),
             ("radxa,rock-5b", "rk3588", "Radxa ROCK 5B"),
         ] {
             write(root.path(), path, &format!("{board}\0rockchip,{soc}\0"));

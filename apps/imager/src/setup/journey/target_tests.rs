@@ -639,6 +639,8 @@ tilo_test_env::scenario! {
             "xunlong,orangepi-3b-v2.1",
             "xunlong,orangepi-5",
             "xunlong,orangepi-5-plus",
+            "xunlong,orangepi-5-max",
+            "xunlong,orangepi-5-ultra",
             "radxa,rock-5b",
         ] {
             let mut scan = report(Some("aarch64"), vec![supported_graphics()]);
