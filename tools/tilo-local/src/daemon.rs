@@ -457,8 +457,18 @@ fn start(
         // a different release whose records this development host cannot serve.
         // Keep any catalogue the developer chose for this profile.
         let registries = profile.join("registries.toml");
+        // An empty catalogue is seeded with the latest release on first use.
+        let owner = include_str!("../../../os/publication.env")
+            .lines()
+            .find_map(|line| line.strip_prefix("TILO_OFFICIAL_REGISTRY_OWNER_PUBKEY="))
+            .expect("registry owner in publication.env");
         match fs::File::create_new(&registries) {
-            Ok(_) => {}
+            Ok(mut file) => writeln!(
+                file,
+                "[[registry]]\nname = \"Tilo main\"\nbase_url = \"https://apps.tilo.so\"\n\
+                 owner_pubkey_hex = \"{owner}\"\nenabled = false"
+            )
+            .map_err(|error| format!("{}: {error}", registries.display()))?,
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(format!("{}: {error}", registries.display())),
         }
