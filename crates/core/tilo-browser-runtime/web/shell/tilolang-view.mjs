@@ -3874,16 +3874,47 @@ function dockMotion(surface, followDock) {
     const near = edge === 'leading' || edge === 'top';
     const face = side ? (near ? 'right' : 'left') : (near ? 'bottom' : 'top');
     let center, tip;
+    const lane = active?.geometry;
+    if (!item && lane?.wave && !lane.stale && !lane.scrolled && !sizing) {
+      item = lane.items.find(tile => tile.button === target);
+      offset = lane.wave.offset;
+    }
     if (item) {
       // The text already names this frame's tile. Follow the same transform
       // as its face, without flushing layout to read back each frame's writes.
-      const origin = item.rect[side ? (near ? 'left' : 'right') : (near ? 'top' : 'bottom')];
+      const base = side ? (near ? 'left' : 'right') : (near ? 'top' : 'bottom');
+      const origin = item.rect[base];
       if (item.reach == null) {
         const scale = 1 + Number(item.layer.style.getPropertyValue('--dock-lift'));
         item.reach = (target.getBoundingClientRect()[face] - origin) / scale;
       }
       center = item.center + offset + item.advance;
       tip = origin + item.reach * (1 + item.lift);
+      // A long caption can cover the outgoing app and its unread badge
+      // during a fast handoff. Follow the outer edge of the faces under
+      // the caption, including when the screen clamps it into a corner.
+      const span = side ? h : w;
+      const edgeAt = side ? metrics.y : metrics.x;
+      const limit = (side ? height : width) - span - 4;
+      const from = edgeAt + Math.max(4, Math.min(center - span / 2 - edgeAt, limit));
+      const pick = near ? Math.max : Math.min;
+      const sign = near ? 1 : -1;
+      // Walk only the adjacent slots touched by the label.
+      for (const step of [-1, 1]) {
+        for (let i = item.index + step; i >= 0 && i < lane.items.length; i += step) {
+          const other = lane.items[i];
+          const mid = other.center + offset + other.advance;
+          const half = other.extent * (1 + other.lift) / 2;
+          if (step < 0 ? mid + half <= from : mid - half >= from + span) break;
+          if (!other.button) continue;
+          // Reserve the incoming height too, so the caption never dips
+          // between two peaks. An unvisited neighbour uses its slot as
+          // a bound without forcing layout to measure another button.
+          const reach = other.reach ?? sign * (side ? other.rect.width : other.rect.height);
+          tip = pick(tip, other.rect[base] + reach * (1 + other.lift),
+            origin + item.reach * (1 + item.arrival));
+        }
+      }
     } else {
       const box = target.getBoundingClientRect();
       center = side ? box.top + box.height / 2 : box.left + box.width / 2;
@@ -4233,6 +4264,7 @@ function dockMotion(surface, followDock) {
       const reversed = items.length > 1 ? items[0].center > items.at(-1).center
         : !vertical && win.getComputedStyle(run).direction === 'rtl';
       if (reversed) items.reverse();
+      items.forEach((item, index) => { item.index = index; });
       const grips = Array.from(run.querySelectorAll('.w-drawing[data-drag-start]'), grip => {
         const after = reversed ? win.Node.DOCUMENT_POSITION_FOLLOWING : win.Node.DOCUMENT_POSITION_PRECEDING;
         const index = items.findIndex(item => item.layer.compareDocumentPosition(grip) & after);
@@ -4423,6 +4455,7 @@ function dockMotion(surface, followDock) {
       let extraSpace = 0, tracked;
       for (const item of items) {
         item.lift = item.weight * strength * gain;
+        item.arrival = leaving ? item.lift : item.wanted * strength * gain;
         const extra = item.extent * item.lift - strength * squeeze * item.inset;
         item.start = extraSpace;
         item.advance = extraSpace + extra / 2;

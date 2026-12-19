@@ -4476,6 +4476,64 @@ test('a brief departure reverses the dock caption in place and a full exit relea
   assert.equal(await tab.evaluate("!!document.querySelector('.w-dock-label')"),false);
 });
 
+test('a wide dock caption clears the outgoing face without dipping on a fast reversal', async t => {
+  const tab = await dockFixture(t);
+  const point = await tab.evaluate(`(() => {
+    const lane = document.querySelector('.w-drag-run');
+    lane.closest('.w-chrome-body').style.marginTop = '180px';
+    lane.setAttribute('data-reorder','');
+    for (const tile of lane.querySelectorAll('.w-magnify')) {
+      tile.style.setProperty('--grow','1.5');
+      tile.querySelector('button').setAttribute('aria-description','Switch to Conversation about shared files');
+    }
+    const box = lane.children[2].getBoundingClientRect();
+    return {x:box.x + box.width/2, y:box.y + box.height/2};
+  })()`);
+  await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+  await settledDock(tab, false);
+  await tab.waitFor("document.querySelector('.w-dock-label span')?.textContent === 'App 2'");
+  const samples = await tab.evaluate(`(async () => {
+    const label = document.querySelector('.w-dock-label');
+    await Promise.all(label.getAnimations().map(a => a.finished));
+    const lane = document.querySelector('.w-drag-run');
+    const buttons = lane.querySelectorAll('button');
+    const frames = new Map();
+    let id = 0, now = performance.now();
+    const request = window.requestAnimationFrame, cancel = window.cancelAnimationFrame;
+    window.requestAnimationFrame = fn => { frames.set(++id, fn); return id; };
+    window.cancelAnimationFrame = key => frames.delete(key);
+    performance.now = () => now;
+    const samples = [];
+    try {
+      for (const index of [3,2]) {
+        const box = lane.children[index].getBoundingClientRect();
+        buttons[index].dispatchEvent(new PointerEvent('pointerover', {bubbles:true, pointerType:'mouse',
+          clientX:box.x + box.width/2, clientY:box.y + box.height/2}));
+        for (const elapsed of [1,8,8,16,300]) {
+          now += elapsed;
+          const batch = [...frames.values()];
+          frames.clear();
+          for (const frame of batch) frame(now);
+          const a = label.getBoundingClientRect();
+          const b = buttons[2].getBoundingClientRect(), c = buttons[3].getBoundingClientRect();
+          samples.push({name:label.firstChild.textContent, index, y:a.bottom,
+            spans:a.left < b.right && a.right > c.left, gap:Math.min(b.top,c.top) - a.bottom});
+        }
+      }
+      return samples;
+    } finally {
+      delete performance.now;
+      window.requestAnimationFrame = request;
+      window.cancelAnimationFrame = cancel;
+    }
+  })()`);
+  for (const sample of samples) {
+    assert.equal(sample.name, 'App ' + sample.index, JSON.stringify(samples));
+    assert.ok(sample.spans && sample.gap >= 11, JSON.stringify(sample));
+    assert.ok(Math.abs(sample.y - samples.at(-1).y) <= 1, JSON.stringify(samples));
+  }
+});
+
 test('a dock face moving under the pointer carries its caption on the same frame', async t => {
   const tab = await dockFixture(t);
   for (const vertical of [false, true]) {
