@@ -10304,3 +10304,63 @@ test('a sign-in timer pauses when hidden and Cancel wins over a late answer', as
   assert.equal(await tab.evaluate('answer.ok'), false);
   assert.deepEqual(await tab.evaluate('calls'), ['wait-sign-in', 'cancel-sign-in']);
 });
+
+test('reload restores only the same member’s unsent Assistant question', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    let next = 0;
+    export function web_open_app(_, path) {
+      const assistant = path === 'apps/tl/assistant';
+      return JSON.stringify({ok:true, handle:++next, app:{app:assistant ? 'so.tilo.assistant' : 'so.tilo.shell'},
+        body:assistant ? '<textarea class="w-rich-input" data-a="edit" data-submit="1" data-k="ask" data-record="root-agent"></textarea>'
+          + '<input type="password">' : '<nav></nav>'});
+    }
+    export function web_set_reading() { return '{"ok":true}'; }
+    export function web_act(_, raw) {
+      window.edits.push(JSON.parse(raw));
+      return '{"ok":true}';
+    }
+    export function web_close_app() {}
+  `);
+  async function open(workspace, person) {
+    await tab.evaluate(`(async () => {
+      const {mountWebShell} = await import('/shell/host.mjs');
+      window.edits = [];
+      const workspace = ${JSON.stringify(workspace)};
+      const peer = {workspace, userPublicKey:${JSON.stringify(person)}, actions:{},
+        resourceScope:{workspace, origin:location.origin, hostDevice:'host'},
+        getSnapshot:()=>({phase:'ready', deviceId:'device', health:{transport:{authenticated:true, phase:'connected'}}})};
+      window.shell = mountWebShell({peer});
+      window.field = () => document.querySelector('.w-split-primary textarea');
+    })()`);
+    await tab.waitFor('document.documentElement.dataset.entry === "open" && !!window.field?.()');
+  }
+  async function reload(workspace, person) {
+    const before = await tab.evaluate('performance.timeOrigin');
+    await tab.reload();
+    await tab.waitFor(`performance.timeOrigin !== ${before} && !!document.body`);
+    assert.equal(await tab.evaluate('JSON.stringify(sessionStorage).includes("private-key")'), false);
+    await open(workspace, person);
+  }
+  async function type(text) {
+    await tab.evaluate('field().focus()');
+    await tab.send('Input.insertText', {text});
+  }
+  await open('garden', 'alice');
+  await type('A question 🌱');
+  await tab.evaluate('document.querySelector("input[type=password]").focus()');
+  await tab.send('Input.insertText', {text:'private-key'});
+  await reload('garden', 'alice');
+  assert.equal(await tab.evaluate('field().value'), 'A question 🌱');
+  assert.deepEqual(await tab.evaluate('edits.map(e=>[e.kind,e.text])'), [['edit','A question 🌱']]);
+  await tab.evaluate('field().select()');
+  await tab.send('Input.insertText', {text:''});
+  await reload('garden', 'alice');
+  assert.equal(await tab.evaluate('field().value'), '');
+  await type('For this workspace');
+  await reload('orchard', 'alice');
+  assert.equal(await tab.evaluate('field().value'), '');
+  await type('For Alice');
+  await reload('orchard', 'bob');
+  assert.equal(await tab.evaluate('field().value'), '');
+});

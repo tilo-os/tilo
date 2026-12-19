@@ -38,13 +38,68 @@ function site(address) {
   } catch { return ''; }
 }
 
-export function takeWindowGroup(win) {
+function takeReload(win, key) {
   try {
-    const text = win.sessionStorage.getItem(MEMORY);
-    win.sessionStorage.removeItem(MEMORY);
+    const text = win.sessionStorage.getItem(key);
+    win.sessionStorage.removeItem(key);
     if (text && win.performance.getEntriesByType('navigation')[0]?.type === 'reload') return JSON.parse(text);
   } catch { /* A private browser can disable storage. Live views still work. */ }
   return null;
+}
+
+export function takeWindowGroup(win) {
+  return takeReload(win, MEMORY);
+}
+
+// A first question has no conversation resource yet. Hand the text to a
+// reload of this tab only, never to the workspace or to a different device.
+export function keepQuestion(win, peer, view) {
+  const key = 'tilo-unsent-question';
+  let saved = takeReload(win, key);
+  const owner = admitted(peer);
+  const scope = owner && fingerprint(owner).catch(() => null);
+  let bound = null;
+  let disposed = false;
+  const current = () => !disposed && bound && admitted(peer) === owner;
+  // The transport can retire before pagehide. Bind the edit while its
+  // author is known, then check it still belongs to the same live control.
+  let edit = null;
+  function changed(event) {
+    const draft = view()?.questionDraft(event.target);
+    if (draft) {
+      saved = null;
+      edit = draft.text && current() ? draft : null;
+    }
+  }
+  function leave(event) {
+    if (event.persisted || !bound || disposed) return;
+    const draft = view()?.questionDraft();
+    if (draft && (!edit || draft.key !== edit.key || draft.record !== edit.record || draft.text !== edit.text)) return;
+    const pending = draft ?? saved;
+    if (!pending?.text) return;
+    try { win.sessionStorage.setItem(key, JSON.stringify({...pending, scope:bound})); }
+    catch { /* The browser can deny storage. */ }
+  }
+  win.addEventListener('input', changed, true);
+  win.addEventListener('pagehide', leave);
+  const ready = Promise.resolve(scope).then(value => {
+    bound = value;
+    if (!current() || saved?.scope !== bound) saved = null;
+  });
+  return {
+    async restore(handle, final = false) {
+      if (!saved) return;
+      await ready;
+      if (handle !== view() || !saved) return;
+      if (!current() || handle.restoreQuestion(saved) || final) saved = null;
+    },
+    dispose() {
+      disposed = true;
+      saved = null;
+      win.removeEventListener('input', changed, true);
+      win.removeEventListener('pagehide', leave);
+    },
+  };
 }
 
 function restored(saved, app, scope) {

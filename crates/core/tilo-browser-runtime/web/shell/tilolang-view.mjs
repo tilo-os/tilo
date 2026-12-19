@@ -4622,6 +4622,7 @@ export function mountTilolangApp({
   initialSection = '',
   onToast = () => {},
   onAppId = () => {},
+  onFirstView = null,
   onReady = null,
   onSessionAction = null,
   windowBar = null,
@@ -4731,6 +4732,23 @@ export function mountTilolangApp({
   // conversation. Its local write_to can roll back (including the composer's
   // clear) even when the signed workspace accepts the same press.
   const pendingQuestions = new WeakMap();
+
+  // Only the main, window-owned question. Thread and sub-agent drafts
+  // have their own resources. Never copy a form, key or message edit.
+  function questionField(control) {
+    if (disposed || resolvedAppId !== 'so.tilo.assistant' || documentView) return null;
+    const selector = 'textarea.w-rich-input[data-submit][data-k][data-a="edit"][data-record^="root-"]:not([data-field])';
+    let field = control;
+    if (control) {
+      if (!control.matches?.(selector) || !surface.contains(control)) return null;
+    } else {
+      const fields = surface.querySelectorAll(selector);
+      if (fields.length !== 1) return null;
+      field = fields[0];
+    }
+    return field && !field.closest('form, .w-modal, .w-msg') && !pendingQuestions.has(field) ? field : null;
+  }
+
   function sameSession({peer, person, workspace}) {
     return !disposed && client.peer === peer && peer.userPublicKey === person
       && client.workspace === workspace && peer.workspace === workspace;
@@ -8180,6 +8198,13 @@ export function mountTilolangApp({
         windowBar.onAddressReady(empty ? {body:opened.body, css:opened.css || ''} : null);
       }
 
+      // Restore window state before the first editable frame. The workspace
+      // readings may take longer and can select a different composer.
+      if (onFirstView) {
+        await onFirstView();
+        if (disposed) return;
+      }
+
       // Hydrate immediately with live workspace CRDT documents (app + all `use`d deps)
       await hydrateFromWorkspace();
       if (disposed) return;
@@ -8297,6 +8322,19 @@ export function mountTilolangApp({
     host,
     surface,
     setReading,
+    questionDraft(control) {
+      const field = questionField(control);
+      if (!field || (!control && !field.value)) return null;
+      return {record:field.dataset.record, key:field.dataset.k, text:field.value};
+    },
+    restoreQuestion({record, key, text}) {
+      const field = questionField();
+      if (!field || field.dataset.record !== record || field.dataset.k !== key) return false;
+      if (field.value || typeof text !== 'string' || !text) return true;
+      field.value = text;
+      field.dispatchEvent(new doc.defaultView.Event('input', {bubbles:true}));
+      return true;
+    },
     addressReady: () => Boolean(addressField()),
     focusAddress: () => addressField()?.focus({preventScroll:true}),
     canRepeatAddress: value => !disposed && addressField()?.readOnly === false && frameAddress() === value,

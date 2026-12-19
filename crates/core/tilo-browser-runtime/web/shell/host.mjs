@@ -11,7 +11,7 @@ import {openWorkspaceCommand, workspaceCommands} from './workspace-commands.mjs'
 import {openNativeEditor} from './native-editor.mjs';
 import {followVisibleViewport} from './visible-viewport.mjs';
 import {workspaceStage, STAGE_CSS} from './stage.mjs';
-import {mountWindowGroup, takeWindowGroup, WINDOW_TABS_CSS} from './window-tabs.mjs';
+import {keepQuestion, mountWindowGroup, takeWindowGroup, WINDOW_TABS_CSS} from './window-tabs.mjs';
 import {sharedPages, SHARED_PAGES_CSS} from './shared-pages.mjs';
 import {
   applyAccentToken,
@@ -578,6 +578,8 @@ export function mountWebShell({
   const MAX_MOUNTED_APPS = 8;
   const mountedApps = new Map(); // slug -> handle (insertion order = LRU)
   let savedGroup = takeWindowGroup(doc.defaultView);
+  const assistantView = () => mountedApps.get('assistant');
+  let question = keepQuestion(doc.defaultView, activePeer, assistantView);
   let shellHandle = null;
   let railReady = false;
   const readyApps = new WeakSet();
@@ -1356,7 +1358,9 @@ export function mountWebShell({
         onSplitOpen: openSplitPane,
         onNoticesChanged: positionToastHost,
         voiceController,
+        onFirstView: slug === 'assistant' ? () => question.restore(h) : null,
         onReady: async ({setReading}) => {
+          if (slug === 'assistant') await question.restore(h, true);
           readyApps.add(h);
           if (slug === activeSlug) publishWindows();
           presentWorkspace();
@@ -1449,7 +1453,8 @@ export function mountWebShell({
       if (tabbed) savedGroup = null;
       mountedApps.set(slug, h);
       while (mountedApps.size > MAX_MOUNTED_APPS) {
-        const oldestKey = [...mountedApps.keys()].find(key => !mountedApps.get(key).readings);
+        const oldestKey = [...mountedApps.keys()].find(key =>
+          !mountedApps.get(key).readings && !(key === 'assistant' && assistantView().questionDraft()));
         if (!oldestKey || oldestKey === slug) break;
         const oldest = mountedApps.get(oldestKey);
         mountedApps.delete(oldestKey);
@@ -1489,6 +1494,7 @@ export function mountWebShell({
       : (typeof entry?.switchWorkspace === 'function' ? entry.switchWorkspace : null);
 
     // Tear down all workspace-scoped views & caches before re-binding.
+    question.dispose();
     savedGroup = null;
     pageViewer?.dispose();
     pageViewer = null;
@@ -1514,6 +1520,7 @@ export function mountWebShell({
         if (!nextPeer) return false;
         const prevClient = client;
         activePeer = nextPeer;
+        question = keepQuestion(doc.defaultView, activePeer, assistantView);
         client = createWorkspaceClient(activePeer, {route, entry});
         prevClient.dispose?.();
         bindClientSubscriptions();
@@ -1882,6 +1889,7 @@ export function mountWebShell({
       unsubPresence?.();
       unsubNotifChanges?.();
       unsubNotifDurable?.();
+      question.dispose();
       notificationBridge.dispose();
       pageViewer?.dispose();
       closeSplitPane();
