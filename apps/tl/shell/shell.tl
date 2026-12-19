@@ -72,13 +72,17 @@ template view shell_around(
             and (not strip_footer or beside_dock)
             and space.height * space.rem >= 480.0
         stack(gap: if lifting { .group } else { .tight }, fill) {
-            // The bar and the band stand apart as far as the band stands from a dock's band:
-            // the dock's body keeps its `related` inset from the edge it rides plus the stack's
-            // `tight`. A bar that rides edge to edge has no inset of its own, so the band takes
-            // the whole `sibling` step from it; a floating bar already keeps its `related`
-            // inset, and the band takes the rest.
+            // The canvas has its own ground. Meet a full bar directly so a strip of
+            // wallpaper never separates it from the grid. A shelf above the canvas
+            // still needs clearance for its tiles.
+            let flush = frames_style()
+                and s.bar_fit == .full
+                and not (dock_takes_room and s.dock_edge == .top)
+                and not s.docks.any(d -> d.edge == .top)
             stack(
-                gap: if bar_shows(s) and s.bar_fit != .full { .related } else { .sibling },
+                gap: if flush {
+                    .none
+                } else if bar_shows(s) and s.bar_fit != .full { .related } else { .sibling },
                 fill,
             ) {
                 if bar_shows(s) and s.bar_edge == .top {
