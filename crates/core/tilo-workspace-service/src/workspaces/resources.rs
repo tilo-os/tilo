@@ -5349,19 +5349,19 @@ impl Workspaces {
     /// Take in, on a copy whose keys just arrived, a record the workspace holds that `writes` were
     /// drafted to found because its store had not taken it in yet, which the keys open now:
     /// [`Unkept::Behind`] when it did, so the write is drafted again on top of it rather than
-    /// founding it a second time. Whether it took anything in.
+    /// founding it a second time.
     ///
     /// Only a record this take-in brought into the store is behind: one the store held already
     /// when the write was drafted is founded again by the caller's own changes, which a second
     /// draft carries as they are, and naming it behind would draft them again without end.
-    async fn took_in_behind(
+    async fn check_behind(
         &self,
         hosted: &mut HostedWorkspace,
         app: &str,
         writes: &[tilo_resource_store::Written],
-    ) -> Result<bool, Unkept> {
+    ) -> Result<(), Unkept> {
         if hosted.member.is_none() {
-            return Ok(false);
+            return Ok(());
         }
         let mut behind: Vec<&str> = writes
             .iter()
@@ -5375,7 +5375,7 @@ impl Workspaces {
             behind.retain(|doc| store.document(doc).is_none());
         }
         if behind.is_empty() {
-            return Ok(false);
+            return Ok(());
         }
         self.recall_member_resources(hosted, None).await?;
         if behind
@@ -5384,7 +5384,7 @@ impl Workspaces {
         {
             return Err(Unkept::Behind);
         }
-        Ok(true)
+        Ok(())
     }
 
     /// Admit `writes`, drafted against `hosted`'s store, and keep them in order as `device`'s
@@ -5435,34 +5435,32 @@ impl Workspaces {
         // The store takes these writes as they are kept, unless the action has others to come.
         let whole = action.is_none();
         let action = action.or_else(|| action_of(&hosted, &device, &app, &writes));
-        let mut candidate = hosted.peer().clone();
         let mut documents = BTreeSet::new();
-        if writes.iter().any(|write| {
-            documents.insert(&write.doc)
-                && !write.change.deps().is_empty()
-                && !candidate.holds_document(&app, &write.doc)
-        }) {
+        let missing = {
+            let peer = hosted.peer();
+            writes.iter().any(|write| {
+                documents.insert(&write.doc)
+                    && !write.change.deps().is_empty()
+                    && !peer.holds_document(&app, &write.doc)
+            })
+        };
+        if missing {
             if hosted.member.is_some() {
                 self.recall_member_resources(&mut hosted, None).await?;
             } else {
                 self.recall(&mut hosted).await?;
             }
-            candidate = hosted.peer().clone();
         }
-        if self.took_in_behind(&mut hosted, &app, &writes).await? {
-            candidate = hosted.peer().clone();
-        }
+        self.check_behind(&mut hosted, &app, &writes).await?;
         let batches: Vec<&[tilo_resource_store::Written]> =
             writes.chunk_by(|a, b| a.doc == b.doc).collect();
-        // The app each document of the write is signed for: its own app's, or the app whose
-        // route already holds a document of the workspace's store ([`routed_app`]).
-        let apps = routed_apps(
-            &hosted,
-            &candidate,
-            &self.inner.host.surfaces,
-            &app,
-            &batches,
-        )?;
+        // Route on the held peer so its document index follows only changes since the
+        // last write. Clone that same state for admission before releasing the lock.
+        let (apps, mut candidate) = {
+            let peer = hosted.peer();
+            let apps = routed_apps(&hosted, &peer, &self.inner.host.surfaces, &app, &batches)?;
+            (apps, peer.clone())
+        };
         let requests = self
             .admit_batches(
                 &hosted,

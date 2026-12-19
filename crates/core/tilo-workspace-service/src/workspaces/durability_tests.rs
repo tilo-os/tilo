@@ -117,18 +117,25 @@ async fn a_record_a_part_wrote_is_there_after_it_ends_without_a_save() {
         .await
         .expect("the workspace is made")
         .workspace;
-    write_record(
-        server.workspaces(),
-        &workspace,
-        ("so.tilo.notes", "note"),
-        |doc| {
-            use automerge::transaction::Transactable as _;
-            doc.put(automerge::ROOT, "title", "Groceries")
-                .map_err(|error| error.to_string())
-        },
-    )
-    .await
-    .expect("the record is written");
+    for (record, field, text) in [
+        ("note", "title", "List"),
+        ("note", "body", "Apples"),
+        ("other", "title", "Weekend"),
+        ("note", "title", "Groceries"),
+    ] {
+        write_record(
+            server.workspaces(),
+            &workspace,
+            ("so.tilo.notes", record),
+            |doc| {
+                use automerge::transaction::Transactable as _;
+                doc.put(automerge::ROOT, field, text)
+                    .map_err(|error| error.to_string())
+            },
+        )
+        .await
+        .expect("the record is written");
+    }
     // The part ends as the process being killed does: no stop, and nothing saved on the way out.
     let workspaces = server.workspaces().clone();
     drop(server);
@@ -146,6 +153,32 @@ async fn a_record_a_part_wrote_is_there_after_it_ends_without_a_save() {
             .map(|(value, _)| value.to_string()),
         Some("\"Groceries\"".to_owned()),
         "the record a part wrote is there after it ends without a save"
+    );
+    assert_eq!(
+        record
+            .get(automerge::ROOT, "body")
+            .unwrap()
+            .unwrap()
+            .0
+            .as_str(),
+        Some("Apples"),
+        "renaming the note keeps its body"
+    );
+    let other = read_record(
+        reopened.workspaces(),
+        &workspace,
+        ("so.tilo.notes", "other"),
+    )
+    .await;
+    assert_eq!(
+        other
+            .get(automerge::ROOT, "title")
+            .unwrap()
+            .unwrap()
+            .0
+            .as_str(),
+        Some("Weekend"),
+        "the other note is unchanged"
     );
     drop(workspaces);
     drop(keys);
