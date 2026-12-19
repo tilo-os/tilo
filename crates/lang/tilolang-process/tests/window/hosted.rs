@@ -63,6 +63,8 @@ mod drawn_targets;
 mod emoji;
 #[path = "hosted/facts.rs"]
 mod facts;
+#[path = "hosted/files_pdf.rs"]
+mod files_pdf;
 #[path = "hosted/history_undo.rs"]
 mod history_undo;
 #[path = "hosted/language.rs"]
