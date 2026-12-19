@@ -5735,7 +5735,7 @@ dialog.w-emoji-pane {
   border-radius: calc(20px / var(--dock-stretch, 1)) / 20px;
   transform: translateX(var(--dock-offset, 0px)) scaleX(var(--dock-stretch, 1));
   transition: transform var(--dock-follow) var(--tilo-settle, ease-out), outline-color var(--chrome-fade, 0ms);
-  box-shadow: inset 0 1px rgb(255 255 255 / 18%), var(--tilo-floating-lift, 0 4px 16px rgb(0 0 0 / 14%));
+  box-shadow: var(--shelf-rim, inset 0 1px transparent), var(--tilo-floating-lift, 0 4px 16px rgb(0 0 0 / 14%));
 }
 .w-chrome-body[data-reserve]:not(.rounded) {
   flex: 1; min-width: 0; background: var(--tilo-raised);
@@ -5788,6 +5788,22 @@ dialog.w-emoji-pane {
 .w-chrome-body[data-glass].rounded:has(.w-magnify)::before,
 .w-chrome-body[data-glass]:not(.rounded):has(.w-magnify) {
   background: var(--glass-face);
+}
+/* The glaze moves with the rim. Keep its gradient across the short
+   axis so magnification never stretches the lighting or the blur. */
+@media (forced-colors: none) and (prefers-contrast: no-preference) and (prefers-reduced-transparency: no-preference) {
+  :is(.w-chrome-body[data-reserve], .w-edge-preview).rounded[data-glass] {
+    --shelf-direction: to bottom;
+    --shelf-rim: inset 0 1px var(--tilo-shelf-lit, transparent),
+      inset 0 -1px var(--tilo-shelf-bounced, transparent);
+    &:is([data-edge="leading"], [data-edge="trailing"]) {
+      --shelf-direction: to right;
+      --shelf-rim: inset 1px 0 var(--tilo-shelf-lit, transparent),
+        inset -1px 0 var(--tilo-shelf-bounced, transparent);
+    }
+    --glass-face: linear-gradient(var(--shelf-direction), var(--tilo-shelf-stops, transparent, transparent)),
+      var(--tilo-glass, var(--tilo-material, var(--tilo-raised)));
+  }
 }
 /* Keep the backdrop at its original scale. Clipping the glass to the
    moving rim avoids stretching the wallpaper and resampling the blur. */
@@ -6426,7 +6442,7 @@ dialog.w-emoji-pane {
   display: flex; align-items: center; justify-content: safe center; gap: 10px;
   overflow: hidden; padding: 9px; background: var(--tilo-raised);
   box-shadow: var(--tilo-floating-lift); border: 2px solid var(--tilo-accent);
-  &.rounded { border-radius: 20px; }
+  &.rounded { border-radius: 20px; box-shadow: var(--shelf-rim, inset 0 1px transparent), var(--tilo-floating-lift); }
   &[data-glass] {
     background: var(--glass-face);
     backdrop-filter: var(--glass-filter);
@@ -6436,6 +6452,11 @@ dialog.w-emoji-pane {
   &:is([data-edge="leading"],[data-edge="trailing"]) { flex-direction: column; }
   &[data-edge="leading"] { translate: 0 -50%; --enter-x: -10px; }
   &[data-edge="trailing"] { translate: -100% -50%; --enter-x: 10px; }
+  & > .w-edge-more {
+    flex: none; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
+    color: var(--tilo-text); line-height: 24px; min-width: 24px; text-align: center;
+    background: var(--tilo-hover); border-radius: 12px; padding-inline: 4px; box-sizing: border-box;
+  }
   & > .w-icon {
     position: relative; flex: none; display: grid; place-items: center;
     width: var(--tile-size); height: var(--tile-size);

@@ -2929,6 +2929,36 @@ test('desktop handles only offer matching edges and commit once on release', asy
   assert.equal(await tab.evaluate("document.querySelectorAll('[data-over]').length"),1);
   await touch('touchCancel');
   assert.equal(await tab.evaluate("events.length + document.querySelectorAll('[data-available],.w-edge-ghost,.w-edge-preview,[data-placing]').length"),0);
+  // A dock that scrolls horizontally must still give a useful preview
+  // when moved to a shorter edge. Only complete tiles should be visible.
+  await tab.evaluate(`(() => {
+    const dock = document.querySelector('.w-chrome-body[data-edge="bottom"]');
+    const tile = dock.querySelector('.w-magnify');
+    for (let i = 0; i < 24; i++) dock.append(tile.cloneNode(true));
+    dock.setAttribute('data-glass','');
+    dock.classList.add('rounded');
+    dock.style.setProperty('max-height','100px');
+    document.documentElement.style.setProperty('--tilo-shelf-stops','white, black');
+    document.documentElement.style.setProperty('--tilo-glass','gray');
+  })()`);
+  await touch('touchStart',start);
+  await touch('touchMove',{x:360,y:270});
+  await tab.waitFor("!!document.querySelector('.w-edge-preview .w-edge-more')");
+  assert.ok(await tab.evaluate(`(() => {
+    const strip = document.querySelector('.w-edge-preview[data-edge="trailing"]');
+    const icons = [...strip.querySelectorAll('.w-icon')];
+    const total = icons.length + Number(strip.querySelector('.w-edge-more').textContent);
+    const rect = strip.getBoundingClientRect();
+    return total === 26 && icons.length > 1 && strip.scrollHeight <= strip.clientHeight &&
+      icons.every(icon => {
+        const r = icon.getBoundingClientRect();
+        return r.height >= 24 && r.top >= rect.top && r.bottom <= rect.bottom;
+      }) && getComputedStyle(strip).backgroundImage.includes('to right');
+  })()`));
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-transparency',value:'reduce'}]});
+  assert.equal(await tab.evaluate("getComputedStyle(document.querySelector('.w-edge-preview[data-edge=trailing]')).backgroundImage"),'none');
+  await touch('touchCancel');
+  await tab.waitFor("!document.querySelector('.w-edge-preview')");
   await touch('touchStart',start);
   await touch('touchMove',{x:360,y:270});
   await touch('touchEnd');

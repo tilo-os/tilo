@@ -11,6 +11,41 @@ use crate::theme::Theme;
 use crate::tokens::Colors;
 use crate::tokens::colors::HAIRLINE_MIN_DELTA;
 
+/// Light across the short axis of a glass shelf, from the lit edge to
+/// the reflected light at the foot. The face and rim share the same tint.
+pub struct ShelfLight {
+    pub face: [Color; 4],
+    pub rim: [Color; 3],
+}
+
+/// Resolve once per finish. Opaque and high contrast surfaces keep their plain boundaries.
+#[must_use]
+pub fn shelf_light(theme: &Theme, finish: &crate::tokens::Finish) -> Option<ShelfLight> {
+    let colors = &theme.tokens.colors;
+    if theme.reduce_transparency || theme.colors_are_forced() || colors.palette.high_contrast {
+        return None;
+    }
+    let strength = finish
+        .param("edge_highlight")
+        .filter(|v| *v > 0.0)?
+        .min(1.0);
+    let light = colors.media.ink;
+    let shade = colors.media.scrim;
+    Some(ShelfLight {
+        face: [
+            light.with_alpha(strength * 0.14),
+            light.with_alpha(0.0),
+            shade.with_alpha(strength * 0.045),
+            shade.with_alpha(strength * 0.22),
+        ],
+        rim: [
+            light.with_alpha(strength),
+            light.with_alpha(strength * 0.12),
+            light.with_alpha(strength * 0.62),
+        ],
+    })
+}
+
 /// Alpha of the hairline that gives a lifted control a defined edge.
 pub const HAIRLINE_ALPHA: u8 = 26;
 

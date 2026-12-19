@@ -363,8 +363,18 @@ pub fn theme_css(theme: &Theme) -> String {
     } else {
         "none".to_owned()
     };
+    let shelf = crate::chrome::shell::shelf_light(theme, &glass).map_or_else(
+        || "--tilo-shelf-stops:transparent,transparent;--tilo-shelf-lit:transparent;--tilo-shelf-bounced:transparent;".to_owned(),
+        |light| {
+            let [lit, _, bounced] = light.rim.map(rgba);
+            let stops = light.face.map(rgba).join(",");
+            format!(
+                "--tilo-shelf-stops:{stops};--tilo-shelf-lit:{lit};--tilo-shelf-bounced:{bounced};"
+            )
+        },
+    );
     let desktop = format!(
-        "--tilo-wallpaper:linear-gradient(to bottom right,{},{});--tilo-window-radius:{}px;--tilo-window-lift:{window};--tilo-window-edge:{};--tilo-window-focus:{};--tilo-scrim:{};--tilo-glass:{};--tilo-glass-filter:{glass_filter};",
+        "--tilo-wallpaper:linear-gradient(to bottom right,{},{});--tilo-window-radius:{}px;--tilo-window-lift:{window};--tilo-window-edge:{};--tilo-window-focus:{};--tilo-scrim:{};--tilo-glass:{};--tilo-glass-filter:{glass_filter};{shelf}",
         rgba(near),
         rgba(far),
         tokens.radii.tile,

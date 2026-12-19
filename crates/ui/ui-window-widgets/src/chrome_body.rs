@@ -322,37 +322,18 @@ impl ChromeBody {
         scene: &mut Scene,
         transform: Affine,
         body: RoundedRect,
-        theme: &Theme,
-        strength: f32,
+        light: &tilo_ui_base::chrome::shell::ShelfLight,
     ) {
         use vello::peniko::{Fill, Gradient};
 
         let rect = body.rect();
-        let colors = &theme.tokens.colors;
         let (start, end) = match self.edge {
             ChromeEdge::Top | ChromeEdge::Bottom => ((rect.x0, rect.y0), (rect.x0, rect.y1)),
             ChromeEdge::Leading | ChromeEdge::Trailing => ((rect.x0, rect.y0), (rect.x1, rect.y0)),
         };
-        let light = colors.media.ink;
-        let shade = colors.media.scrim;
-        let glaze = Gradient::new_linear(start, end).with_stops(
-            [
-                light.with_alpha(strength * 0.14),
-                light.with_alpha(0.0),
-                shade.with_alpha(strength * 0.045),
-                shade.with_alpha(strength * 0.22),
-            ]
-            .as_slice(),
-        );
+        let glaze = Gradient::new_linear(start, end).with_stops(light.face.as_slice());
         scene.fill(Fill::NonZero, transform, &glaze, None, &body);
-        let edge = Gradient::new_linear(start, end).with_stops(
-            [
-                light.with_alpha(strength),
-                light.with_alpha(strength * 0.12),
-                light.with_alpha(strength * 0.62),
-            ]
-            .as_slice(),
-        );
+        let edge = Gradient::new_linear(start, end).with_stops(light.rim.as_slice());
         scene.stroke(
             &Stroke::new(1.0),
             transform,
@@ -510,12 +491,9 @@ impl ChromeBody {
         if self.reserve
             && radius > 2.0
             && self.material == ChromeMaterial::Glass
-            && !theme.reduce_transparency
-            && !theme.colors_are_forced()
-            && !theme.tokens.colors.palette.high_contrast
-            && let Some(strength) = finish.param("edge_highlight").filter(|v| *v > 0.0)
+            && let Some(light) = tilo_ui_base::chrome::shell::shelf_light(theme, &finish)
         {
-            self.glass_lip(scene, transform, body, theme, strength.min(1.0));
+            self.glass_lip(scene, transform, body, &light);
         }
         // The band's edge is the floating surfaces' one (`chrome::panel_border`), or the border a
         // theme draws round everything: a band stands over whatever wallpaper is under it as a

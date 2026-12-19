@@ -2528,15 +2528,29 @@ function edgeGestures(surface, send) {
     preview.style[side ? 'left' : 'top'] = (start ? origin + inset : end - inset) + 'px';
     // Carry only passive artwork, never a second actionable toolbar or
     // a copy of a window's content. Bound the work by the visible strip.
-    let used = 0;
-    for (const button of body.querySelectorAll('.w-magnify > button')) {
-      const tile = button.parentElement;
-      const size = button.offsetWidth * (Number(tile.style.zoom) || 1);
-      if (!size) continue;
-      const icon = artwork(button, size, true);
-      preview.append(icon);
-      used += size + 10;
-      if (used > span) break;
+    const buttons = body.querySelectorAll('.w-magnify > button');
+    if (!buttons.length) return;
+    // Fit the destination, including the frame and both margins. A
+    // scrolling run ends with a count instead of a clipped last icon.
+    const room = Math.floor(span - 2 * inset - 22);
+    const gap = room < buttons.length * 44 ? 6 : 10;
+    const pitch = 24 + gap;
+    const overflow = buttons.length * pitch > room + gap;
+    const counter = overflow ? 18 + 8 * String(buttons.length).length : 0;
+    const count = overflow ? Math.max(0, Math.floor((room - counter) / pitch)) : buttons.length;
+    if (room < counter) return;
+    const limit = Math.floor((room - counter + (overflow ? 0 : gap)) / Math.max(1, count)) - gap;
+    preview.style.gap = gap + 'px';
+    for (let i = 0; i < count; i++) {
+      const button = buttons[i];
+      const size = button.offsetWidth * (Number(button.parentElement.style.zoom) || 1);
+      if (size) preview.append(artwork(button, Math.min(size, limit), true));
+    }
+    if (overflow) {
+      const more = doc.createElement('span');
+      more.className = 'w-edge-more';
+      more.textContent = '+' + (buttons.length - count);
+      preview.append(more);
     }
     if (!preview.childElementCount) return;
     held.previews.push({body,preview});
