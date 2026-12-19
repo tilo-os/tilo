@@ -25,10 +25,23 @@ shared by every deployment on the disk:
 - the device identity keys under `/var/lib/tilo`
 - the content store the collaborative filesystem hydrates from
 
-A rollback does not restore any of it, and anything a newer version wrote into it
-stays written. This cuts both ways and both ways are worth knowing: your work is
-never lost by rolling back, and a bug that *corrupted* your data is not fixed by
-rolling back either.
+Rolling back the system leaves these files as they are. It cannot repair
+corrupted data. Opening a workspace for writing can update its storage
+format even if you make no edits. An older runtime may then refuse to open it.
+
+Before upgrading, stop all writers and preserve a complete, consistent backup
+of the device's workspace and identity state, including journals and parts.
+Keep it secure and separate from the working copy. If the older runtime
+refuses the data, keep the newer state intact. Do not change version numbers
+or mix files from different snapshots. Use a compatible runtime.
+
+Never restore over a working profile. With all writers stopped, check a
+separate copy of the complete backup offline on the original device with
+the matching runtime. A backup may omit later edits or restore access that
+has since been revoked. If you cannot verify later changes and current
+permissions across devices, keep the copy offline and recover from the
+newer state with a compatible runtime. Do not reconnect an old copy to
+recover access.
 
 **Packages you installed yourself do not revert.** A `.tapp` lives under `/var`,
 so it survives, but the runtime bundle it links against went back with `/usr`.
@@ -38,10 +51,8 @@ counts as out of date until its runtime is back, so the next `app update`
 fetches that runtime. Rolling forward
 needs nothing: the newer copy was never removed and runs again.
 
-Every path that offers a rollback prints this before it does anything —
-`tilo rollback`, the Settings control, and the repair console all call
-`tilo-deployment caveats`. Finding it out afterwards is the failure this is written
-to prevent.
+The rollback warning explains which files survive. It does not check
+whether the previous runtime can read them.
 
 Rollback is image recovery. File recovery is separate: Repair Mode can copy
 personal files from `/var/home` to a mounted external disk, and the installer
@@ -450,17 +461,10 @@ t dispatch boot-assessment-x86_64 --ref <branch>
 
 ## The state a rollback cannot help with
 
-An older binary can meet state a newer one wrote. This is expected after a
-rollback across a schema change. Both places Tilo keeps state carry a
-schema version and **refuse** rather than guess:
-
-- `~/.local/state/tilo/workspaces.json` — the desktop's workspace tree. A file from
-  a newer schema is left untouched, the session starts from a default tree, and a
-  notification that does not auto-dismiss says so with the path. Silently
-  replacing your workspaces with a demo tree would be indistinguishable from
-  losing them.
-- `state.automerge` — every app's document. Same rule: refuse, preserve, say so.
-
-So the honest sequence after rolling back across a schema change is: the older
-version comes up empty and tells you your data is still there; roll forward again
-to reach it.
+After a rollback, the desktop may start with a default layout if it cannot
+read a newer layout. The workspace service can also refuse to open an
+entire profile. An empty desktop alone tells you neither what survived nor
+whether the workspace can be opened. Keep the current files intact and
+[check runtime compatibility](#what-a-rollback-changes) before restoring
+anything. If membership verification fails, follow the
+[separate recovery steps](#when-workspace-membership-fails-verification-after-an-upgrade).
