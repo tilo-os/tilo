@@ -4200,10 +4200,13 @@ function dockMotion(surface, followDock) {
       schedule();
     }
     // Same compact, twice-differentiable curve as Magnify::target.
+    function falloff(distance) {
+      const t = Math.max(0, Math.min(1, 1 - distance));
+      return t ** 3 * (10 + t * (6 * t - 15));
+    }
     function liftAt(item, axis, support) {
       const distance = Math.abs(axis - item.center);
-      const t = item.extent ? Math.max(0, 1 - distance / (support * item.extent)) : 0;
-      return item.grow * t ** 3 * (10 + t * (6 * t - 15));
+      return item.extent ? item.grow * falloff(distance / (support * item.extent)) : 0;
     }
     function measure() {
       const tiles = run.querySelectorAll('.w-layer > .w-magnify');
@@ -4393,7 +4396,20 @@ function dockMotion(surface, followDock) {
         // Keep the highlight in place while an outgoing face settles.
         // A jump to a distant tile must not swing its light across the icon.
         item.trackLight = wanted > 0;
-        const remaining = ((item.weight ?? wanted) - wanted) * tracking;
+        // Match Magnify::follow. Carry a small pointer step into this
+        // frame even when the event arrived just before paint. Ease large
+        // jumps and never spend motion left over from an earlier jump.
+        let weight = item.weight ?? wanted;
+        if (wanted > 0 && item.wanted > 0 && wanted !== item.wanted) {
+          const step = wanted - item.wanted;
+          const left = wanted - weight;
+          if (step * left > 0) {
+            const direct = falloff((Math.abs(step) / item.grow - .16) / .34);
+            weight += Math.sign(step) * Math.min(Math.abs(step), Math.abs(left)) * direct;
+          }
+        }
+        item.wanted = wanted;
+        const remaining = (weight - wanted) * tracking;
         item.weight = Math.abs(remaining) < .0003 ? wanted : wanted + remaining;
         if (item.weight !== wanted) moving = true;
         requested += item.extent * item.weight;
@@ -4471,7 +4487,11 @@ function dockMotion(surface, followDock) {
           // stops short of the pointer, let that same grace period end.
           else if (hint.isConnected && !hint.hasAttribute('data-leaving')) crossGutter(run);
         }
-        if (hint.isConnected) hintFrame ??= win.requestAnimationFrame(showHint);
+        // Small steps can settle in a single frame. A pointer caption
+        // already placed with its face needs no second layout measurement.
+        if (hint.isConnected && (keyboard || !tracked || target !== tracked.button)) {
+          hintFrame ??= win.requestAnimationFrame(showHint);
+        }
       }
     }
     function refreshLane() {

@@ -3708,6 +3708,52 @@ test('a fast crossing between docks lets both shelves move and reverse from the 
   assert.equal(pending, 0);
 });
 
+test('small dock sweeps and reversals track the pointer on the first frame', async t => {
+  const tab = await dockFixture(t);
+  for (const vertical of [false, true]) {
+    const samples = await tab.evaluate(`(() => {
+      const lane = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      const tile = lane.children[2], button = tile.querySelector('button');
+      const r = tile.getBoundingClientRect(), next = lane.children[3].getBoundingClientRect();
+      const frames = new Map();
+      let id = 0, now = performance.now();
+      const request = window.requestAnimationFrame, cancel = window.cancelAnimationFrame;
+      window.requestAnimationFrame = fn => { frames.set(++id, fn); return id; };
+      window.cancelAnimationFrame = key => frames.delete(key);
+      performance.now = () => now;
+      const tick = ms => {
+        now += ms;
+        const batch = [...frames.values()];
+        frames.clear();
+        for (const frame of batch) frame(now);
+        return sizes(${vertical})[3];
+      };
+      const move = (fraction, type = 'pointermove') => button.dispatchEvent(new PointerEvent(type, {
+        bubbles:true, pointerType:'mouse',
+        clientX:r.x + r.width/2 + (next.x - r.x) * fraction,
+        clientY:r.y + r.height/2 + (next.y - r.y) * fraction,
+      }));
+      try {
+        move(0, 'pointerover');
+        const start = tick(300);
+        // A sample arriving just before paint should not need another
+        // display interval to move the neighbour into place.
+        move(.15);
+        const first = tick(1), end = tick(300);
+        move(0);
+        return {start, first, end, reverse:tick(1)};
+      } finally {
+        delete performance.now;
+        window.requestAnimationFrame = request;
+        window.cancelAnimationFrame = cancel;
+      }
+    })()`);
+    assert.ok(samples.end > samples.start + 1, JSON.stringify(samples));
+    assert.ok(Math.abs(samples.first - samples.end) < 1, JSON.stringify(samples));
+    assert.ok(Math.abs(samples.reverse - samples.start) < 1, JSON.stringify(samples));
+  }
+});
+
 test('a jump across the dock transfers lift directly and reverses without a flash in the middle', async t => {
   const tab = await dockFixture(t);
   for (const vertical of [false, true]) {
