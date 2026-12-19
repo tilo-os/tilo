@@ -757,14 +757,7 @@ action change_done(a: App, j: host.Job) {
             .ok(words) => {
                 a.failed = ""
                 a.notice = words.status
-                s.status = words.status
-                // The reviewed package is installed: the review has done its work. One that
-                // failed stays, so the person can try the same file again.
-                if s.reviewed_app == a.identity {
-                    s.reviewed_root = ""
-                    s.reviewed_app = ""
-                    s.reviewed_file = .none
-                }
+                if s.reviewed_app == a.identity { clear_review(s) }
                 read_app(s, a)
             }
             .err(why) => {
@@ -1880,6 +1873,13 @@ action unblock_app(s: Store, a: App) (label: "Unblock", icon: .circle_check) {
     }
 }
 
+// Stop offering the previous file after a successful install or before a new review.
+action clear_review(s: Store) {
+    s.reviewed_app = ""
+    s.reviewed_root = ""
+    s.reviewed_file = .none
+}
+
 /// Reviews a package file someone hands the Store. Opening one never installs it: the review says
 /// who signed it, verified by a registry's offer or an attestor this computer trusts, or from an
 /// unverified publisher with its key's fingerprint, and one press installs that exact package.
@@ -1894,10 +1894,7 @@ action import_package(s: Store, file: File) -> host.Resource (
         open_reference(s, file)
         return s
     }
-    // A failed review must not leave the previous file ready to install.
-    s.reviewed_app = ""
-    s.reviewed_root = ""
-    s.reviewed_file = .none
+    clear_review(s)
     match engine.call(
         "review",
         json.encode(PackageAsk(file: file.url, name: file.name, size: file.size)),

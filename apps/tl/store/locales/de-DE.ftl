@@ -1078,6 +1078,8 @@ d-kpgqwe2u = Entsperren
 
 d-kpgqwe2u-a = A
 
+d-ck2jcrln = Prüfung schließen
+
 d-dxyl32te = Paket prüfen
     .doc = Prüft eine Paketdatei, die jemand dem Store gibt.
 
