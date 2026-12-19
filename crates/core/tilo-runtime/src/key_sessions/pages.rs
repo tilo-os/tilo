@@ -1785,32 +1785,34 @@ impl Inner {
 /// presence says are here marked and saying what they are doing, and whoever is present but
 /// not on the roster after them.
 fn people_section(roster: &[Here], present: &[Present], viewer: Option<&str>) -> String {
-    // A person on two of their devices, heard twice, is one here: each member, person or name
-    // counts once.
-    let mut identities: Vec<&str> = Vec::new();
-    // Who is drawn as here: the roster's people and agents the presence names, and the agents
-    // present that it does not name yet. A device saying someone is at it always names no
-    // member: its word is what lets a board take the runs it speaks for, not a row of its own.
-    let shown_here: Vec<&Present> = present
+    use tilo_member_types::MemberId;
+
+    // A name can change or coincide with another member's. Match devices to
+    // the roster once, using the same identity as workspace history.
+    let members: HashMap<_, _> = roster
         .iter()
-        .filter(|shown| shown.agent || roster.iter().any(|member| is_here(member, shown)))
+        .filter_map(|row| {
+            Some((
+                MemberId::of_actor_bytes(row.who.as_bytes())?,
+                row.who.as_str(),
+            ))
+        })
         .collect();
-    for shown in &shown_here {
-        let identity = shown
-            .member
-            .as_deref()
-            .or(shown.user.as_deref())
-            .unwrap_or(shown.label.as_str());
-        if !identities.contains(&identity) {
-            identities.push(identity);
+    let mut here = HashMap::new();
+    let mut runs = Vec::new();
+    let mut unlisted = BTreeSet::new();
+    for shown in present {
+        let identity = present_member(shown);
+        if let Some(&who) = identity.as_ref().and_then(|id| members.get(id)) {
+            here.entry(who).or_insert(shown);
+        } else if shown.agent && identity.is_none_or(|id| unlisted.insert(id)) {
+            // A session can arrive before its agent is on the roster.
+            runs.push(shown);
         }
     }
-    // A page that claims "0 here" of a workspace someone is reading is wrong about them: it
-    // says who the people there are, and counts them here only as the presence says.
-    let count = if shown_here.is_empty() {
-        "People".to_owned()
-    } else {
-        format!("{} here", identities.len())
+    let count = match here.len() + runs.len() {
+        0 => "People".to_owned(),
+        n => format!("{n} here"),
     };
     let mut html = format!(
         "<section class=\"tilo-people\" data-p=\"{PEOPLE}\" aria-label=\"People\">\
@@ -1820,12 +1822,8 @@ fn people_section(roster: &[Here], present: &[Present], viewer: Option<&str>) ->
     // Names are editable and can coincide. Only the roster identity marks the viewer.
     let is_viewer = |member: &Here| member.kind == "person" && viewer == Some(member.who.as_str());
     rows.sort_by_key(|member| (!is_viewer(member), &member.name));
-    let mut drawn: Vec<&Present> = Vec::new();
     for member in rows {
-        let shown = present.iter().find(|shown| is_here(member, shown));
-        if let Some(shown) = shown {
-            drawn.push(shown);
-        }
+        let shown = here.get(member.who.as_str()).copied();
         let (name, kind) = person_labels(member, is_viewer(member));
         let _ = write!(
             html,
@@ -1835,13 +1833,7 @@ fn people_section(roster: &[Here], present: &[Present], viewer: Option<&str>) ->
             what = what_of(shown),
         );
     }
-    // An agent here the roster does not name is drawn all the same: the live session knows the
-    // run before the workspace's governance lists it, and the name its session goes by is the
-    // only row it has.
-    for shown in present
-        .iter()
-        .filter(|shown| shown.agent && !drawn.contains(shown))
-    {
+    for shown in runs {
         let _ = write!(
             html,
             "<li class=\"tilo-person\" data-present><span class=\"tilo-person-name\">{name}</span>\
@@ -1872,24 +1864,21 @@ fn person_labels(member: &Here, viewer: bool) -> (String, String) {
     (escape(name), escape(kind))
 }
 
-/// Whether the presence `shown` is the roster's `member`: a person by the root their devices
-/// certify or the name they go by, an agent by the member its presence names — the roster keeps
-/// it as `agent:<person>/<id>` and the presence names the id alone — or by its name. An agent
-/// works for a person and its presence names that person, so it is never the person themself.
-fn is_here(member: &Here, shown: &Present) -> bool {
-    if member.kind == "person" {
-        return !shown.agent
-            && (shown.user.as_deref() == Some(member.who.as_str())
-                || shown.label.eq_ignore_ascii_case(&member.name));
+/// A run names its agent either in full or by id under the device's person.
+/// Until the certificate arrives, a short id cannot identify a roster row.
+fn present_member(shown: &Present) -> Option<tilo_member_types::MemberId> {
+    use tilo_member_types::{MemberId, PersonId};
+
+    let person = PersonId::parse(shown.user.as_deref()?).ok()?;
+    if !shown.agent {
+        return shown.member.is_none().then_some(MemberId::Person(person));
     }
-    shown.member.as_deref().is_some_and(|named| {
-        member.who == named
-            || member
-                .who
-                .strip_prefix("agent:")
-                .and_then(|agent| agent.rsplit_once('/'))
-                .is_some_and(|(_, id)| id == named)
-    }) || shown.label.eq_ignore_ascii_case(&member.name)
+    let id = shown.member.as_deref()?;
+    if id.starts_with("agent:") {
+        return MemberId::of_actor_bytes(id.as_bytes())
+            .filter(|agent| agent.agent_person() == Some(&person));
+    }
+    Some(MemberId::agent(id, person))
 }
 
 /// What someone here is doing, as their row says it.
@@ -3648,6 +3637,30 @@ mod tests {
             ),
             "someone here the roster does not name is drawn: {html}"
         );
+    }
+
+    #[test]
+    fn presence_follows_people_across_devices_and_keeps_their_agents_distinct() {
+        let roster = [
+            member("a", "Sam", "person"),
+            member("b", "Sam", "person"),
+            member("agent:a/scout", "Scout", "agent"),
+            member("agent:b/scout", "Scout", "agent"),
+        ];
+        let present = [
+            said("Sam", None, Some("b"), false, "Reading"),
+            said("Sam", None, Some("b"), false, "Reading"),
+            said("Scout", None, None, false, "Hosting"),
+            said("Scout", Some("scout"), Some("a"), true, "Planning"),
+            said("Scout", Some("agent:b/scout"), Some("b"), true, "Writing"),
+        ];
+        let html = people_section(&roster, &present, Some("a"));
+        assert!(html.contains(">3 here</h2>"), "{html}");
+        assert_eq!(html.matches(" data-present").count(), 3);
+        assert!(!html.contains("Hosting"));
+        for activity in ["Reading", "Planning", "Writing"] {
+            assert_eq!(html.matches(activity).count(), 1, "{html}");
+        }
     }
 
     #[test]
