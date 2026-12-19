@@ -518,7 +518,11 @@ pub fn scan(words: &[Word], today: i64, lang: Language) -> Vec<Phrase> {
             usize::from(lang.leads().contains(&texts[i]) && !lang.time_leads().contains(&texts[i]));
         // A day or moment a calendar wrote (`2026-11-26T09:00:00`) is read as itself: an imported
         // line, or a moment a person typed whole.
-        if let Some((day, minutes)) = iso_word(texts[i + lead]) {
+        let Some(word) = texts.get(i + lead) else {
+            // A trailing lead is still ordinary text until a phrase follows.
+            break;
+        };
+        if let Some((day, minutes)) = iso_word(word) {
             out.push(Phrase {
                 day: Some(day),
                 minutes,
@@ -688,6 +692,40 @@ mod tests {
         phase now_is_a_thursday_morning_in_berlin;
         {
             assert_eq!(crate::calendar::time_text(NOW), "2026-10-29T07:00:00Z");
+        }
+
+        phase an_unfinished_lead_stays_in_the_title;
+        {
+            for (lang, draft) in [
+                (Language::English, "on"),
+                (Language::English, "Pack at"),
+                (Language::English, "Pack on board"),
+                (Language::English, "Pack by,"),
+                (Language::English, "Café DUE."),
+                (Language::German, "am"),
+                (Language::German, "Öl UM"),
+                (Language::German, "Öl Am "),
+                (Language::German, "Grüße bis;"),
+                (Language::German, "Öl am Ufer"),
+            ] {
+                for end in draft.char_indices().map(|(i, _)| i).chain([draft.len()]) {
+                    let prefix = draft.get(..end).expect("character boundary");
+                    let parsed = dated_lang(prefix, NOW, BERLIN, lang);
+                    assert_eq!(parsed.text, prefix.trim());
+                    assert_eq!((parsed.day, parsed.at), (None, None));
+                }
+            }
+            assert_eq!(read("Pack\tON  "), ("Pack ON".into(), None, None));
+            assert_eq!(read("Pack by?"), ("Pack by?".into(), None, None));
+            let de = dated_lang("Öl\u{a0}BIS;\n", NOW, BERLIN, Language::German);
+            assert_eq!(de.text, "Öl BIS;");
+            assert_eq!((de.day, de.at), (None, None));
+            assert_eq!(day("Pack on 2026-11-"), None);
+            assert_eq!(day("Pack on 2026-11-26"), Some("2026-11-26".into()));
+            assert_eq!(
+                read("Pack tomorrow by"),
+                ("Pack by".into(), Some("2026-10-30".into()), None)
+            );
         }
 
         phase a_day_or_moment_a_calendar_wrote_is_read_as_itself;

@@ -1566,6 +1566,41 @@ mod task_detail_input {
     }
 
     #[test]
+    fn a_trailing_lead_in_quick_entry_waits_for_submission() {
+        let page = open(
+            &files_json(&app_files()),
+            "apps/tl/tasks",
+            r#"{"width":1360,"height":830,"locale":"de-DE"}"#,
+        );
+        let h = handle(&page);
+        let field = drawn(&page)
+            .split("<input ")
+            .skip(1)
+            .filter_map(|s| s.split_once('>').map(|v| v.0))
+            .find(|tag| tag.contains("data-entry-cancel") && tag.contains("data-submit"))
+            .expect("Tasks quick entry");
+        let title = "Öl am Ufer";
+        for (i, ch) in title.char_indices() {
+            let prefix = title.get(..i + ch.len_utf8()).expect("character boundary");
+            let draft = edit(h, field, prefix);
+            assert_eq!(draft["pressed"], json!([]));
+        }
+        for text in ["Öl am ", "Öl am", title] {
+            assert_eq!(edit(h, field, text)["pressed"], json!([]));
+        }
+        let created = command(
+            h,
+            &json!({"kind":"fire","event":"submit","key":attr(field,"data-k"),"value":title}),
+        );
+        let calls = created["pressed"].as_array().expect("task creation");
+        assert_eq!(calls.len(), 1);
+        let call = calls.first().expect("new task");
+        assert_eq!(call["action"], "new_task");
+        assert_eq!(call["argument"]["title"], title);
+        assert!(tilolang_web::web_close_app(h));
+    }
+
+    #[test]
     fn a_completed_due_date_edits_only_the_open_task() {
         let (h, body) = detail();
         let task = attr(control(&body, "Enter task title"), "data-record");
