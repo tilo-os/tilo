@@ -9313,6 +9313,60 @@ test('hosted Assistant keeps a reference in view while the conversation rewraps 
   assert.ok(await tab.evaluate('pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 1'));
 });
 
+test('hosted Assistant returns to the chosen mention after a streaming reply replaces duplicate links', async t => {
+  const tab = await hostedConversationFixture(t, {hostedResult:'<!doctype html><textarea>Survey</textarea>'});
+  const size = width => tab.send('Emulation.setDeviceMetricsOverride',{width,height:620,deviceScaleFactor:1,mobile:false});
+  await size(1120);
+  await tab.evaluate(`(async () => {
+    const {conversationResults, followConversations} = await import(window.hostedURL);
+    const page = document.body.appendChild(document.createElement('div'));
+    page.id = 'tilo-page';
+    const link = '<a href="/w/home/word-processor/tl%3Aso.tilo.word-processor%3Aroot%2Fplan.html">Survey</a>';
+    const gap = '<p style="height:950px">More details</p>';
+    page.innerHTML = '<div class="tilo-view"><section data-w="Docked"><main><div data-follow-end>' +
+      link + gap + link + gap + '</div></main><textarea>Unsent</textarea></section></div>';
+    const results = conversationResults(page, {workspace:'home',app:'assistant'});
+    followConversations(page)(location.pathname);
+    window.pane = page.querySelector('main');
+    pane.querySelectorAll('a')[1].click();
+    pane.firstChild.innerHTML = link + gap + link + gap + 'Still streaming';
+    results.refresh();
+    window.chosen = pane.querySelectorAll('a')[1];
+    window.visible = () => document.activeElement === chosen && chosen.getBoundingClientRect().top >
+      pane.getBoundingClientRect().top && chosen.getBoundingClientRect().bottom < pane.getBoundingClientRect().bottom;
+  })()`);
+  await tab.waitFor("!!document.querySelector('.tilo-result:not([aria-busy]) iframe')");
+  assert.equal(await tab.evaluate(`(() => {
+    window.editor = document.querySelector('iframe').contentDocument.querySelector('textarea');
+    editor.value = 'Revised survey';
+    document.querySelector('.expand-work').click();
+    pane.scrollTop = 0;
+    document.querySelector('.show-reference').click();
+    return pane.querySelector('[data-preview]') === chosen;
+  })()`), true);
+  assert.equal(await tab.evaluate(`new Promise(resolve => {
+    const start = performance.now();
+    function check() {
+      if (visible() || performance.now() - start > 3000) resolve(visible());
+      else requestAnimationFrame(check);
+    }
+    check();
+  })`), true);
+  await size(390);
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await tab.waitFor("!!document.querySelector('.show-chat').offsetWidth");
+  assert.equal(await tab.evaluate(`(() => {
+    document.querySelector('.show-work').click();
+    pane.scrollTop = 0;
+    const chat = document.querySelector('.show-chat');
+    chat.click();
+    if (pane.scrollTop !== 0) return false;
+    chat.click();
+    return visible() && editor.isConnected && editor.value === 'Revised survey' &&
+      document.querySelector('#tilo-page textarea').value === 'Unsent';
+  })()`), true);
+});
+
 test('hosted Assistant keeps a live conversation and its draft while inspecting a workspace result', async t => {
   const tab = await hostedConversationFixture(t, {hostedResult:'<!doctype html><textarea>Project plan</textarea>'});
   const size = width => tab.send('Emulation.setDeviceMetricsOverride', {width,height:720,deviceScaleFactor:1,mobile:false});

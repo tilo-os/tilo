@@ -819,7 +819,10 @@ export function conversationResults(page, address) {
     panel.toggleAttribute('data-expanded', full);
     panel.toggleAttribute('data-chat', chat);
     panel.querySelector('iframe').inert = chat;
-    panel.querySelector('.show-chat').setAttribute('aria-pressed', String(chat));
+    const assistant = panel.querySelector('.show-chat');
+    assistant.setAttribute('aria-pressed', String(chat));
+    if (chat && marked) assistant.title = 'Show reference in conversation';
+    else assistant.removeAttribute('title');
     panel.querySelector('.show-work').setAttribute('aria-pressed', String(!chat));
     const expand = panel.querySelector('.expand-work');
     expand.title = full ? 'Show conversation' : 'Expand preview';
@@ -830,17 +833,41 @@ export function conversationResults(page, address) {
   };
   // Only mark the reference that opened this preview. A streaming reply
   // can re-render the link while the document stays open.
-  let marked;
+  let marked, reference;
+  const occurrences = href => [...page.querySelectorAll('a[href]')].filter(link => link.href === href);
   const matchReference = () => {
     const href = panel?.querySelector('a').href;
-    if (href && !opener?.isConnected) {
-      opener = [...page.querySelectorAll('a[href]')].find(link => link.href === href);
+    if (href && reference?.href === href && (!opener?.isConnected || opener.href !== href)) {
+      // A reply can cite the same resource more than once. Reattach to
+      // the chosen occurrence, even when all links were replaced together.
+      opener = occurrences(href)[reference.index];
     }
-    const link = href && opener?.href === href ? opener : null;
-    if (marked === link) return;
+    const link = href && opener?.isConnected && opener.href === href ? opener : null;
+    if (panel) {
+      const jump = panel.querySelector('.show-reference');
+      jump.disabled = !link;
+      if (!link) {
+        jump.removeAttribute('aria-label');
+        panel.querySelector('.show-chat').removeAttribute('title');
+      } else jump.setAttribute('aria-label', 'Show in conversation: ' + jump.textContent);
+    }
+    if (marked === link && marked?.hasAttribute('data-preview')) return;
     marked?.removeAttribute('data-preview');
     marked = link;
     marked?.setAttribute('data-preview', '');
+  };
+  const showReference = () => {
+    if (!marked?.isConnected) return;
+    expanded = false;
+    conversation = true;
+    fit();
+    marked.focus({preventScroll:true});
+    const bounds = conversationPane(marked.closest('[data-follow-end]') ?? page).getBoundingClientRect();
+    const box = marked.getBoundingClientRect();
+    if (box.top < bounds.top || box.bottom > bounds.bottom) {
+      marked.scrollIntoView({block:'center', inline:'nearest',
+        behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+    }
   };
   const hide = (animate = true) => {
     leaving?.remove();
@@ -930,7 +957,9 @@ export function conversationResults(page, address) {
     panel = document.createElement('aside');
     panel.className = 'tilo-result';
     expanded = conversation = false;
-    panel.innerHTML = '<header><strong></strong>' +
+    panel.innerHTML = '<header><button type="button" class="show-reference" title="Show in conversation">' +
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14a4 4 0 0 1-4 4H9l-5 3V8a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4zM8 9h8m-8 4h5"/></svg>' +
+      '<strong></strong></button>' +
       '<div class="result-switch" role="group" aria-label="Show">' +
       '<button type="button" class="show-chat">Assistant</button>' +
       '<button type="button" class="show-work"><span></span></button></div>' +
@@ -941,8 +970,14 @@ export function conversationResults(page, address) {
       '<button type="button" aria-label="Close preview" title="Close preview (Esc)">' +
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>';
     const work = panel.querySelector('.show-work');
+    panel.querySelector('.show-reference').onclick = showReference;
     work.onclick = () => { expanded = conversation = false; fit(); };
-    panel.querySelector('.show-chat').onclick = () => { expanded = false; conversation = true; fit(); };
+    panel.querySelector('.show-chat').onclick = () => {
+      if (conversation && marked) return showReference();
+      expanded = false;
+      conversation = true;
+      fit();
+    };
     panel.querySelector('.expand-work').onclick = () => { conversation = false; expanded = !expanded; fit(); };
     const close = panel.querySelector('header > button:last-child');
     close.addEventListener('click', () => history.back());
@@ -967,6 +1002,7 @@ export function conversationResults(page, address) {
     event.preventDefault();
     const result = {href:link.href, label:link.getAttribute('aria-label') || link.innerText.trim() || 'Preview'};
     opener = link;
+    reference = {href:result.href, index:occurrences(result.href).indexOf(link)};
     // Following another reference to this same document should not
     // discard a selection or an edit still on its way to the device.
     if (panel && panel.querySelector('a').href === result.href) {
@@ -982,7 +1018,8 @@ export function conversationResults(page, address) {
   });
   return {
     refresh() {
-      if (panel && marked && !marked.isConnected) matchReference();
+      if (panel && marked && (!marked.isConnected || marked.href !== reference.href ||
+          !marked.hasAttribute('data-preview'))) matchReference();
     },
     restore() {
       const result = history.state?.result;

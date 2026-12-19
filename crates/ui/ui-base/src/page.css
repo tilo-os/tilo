@@ -430,7 +430,7 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
   display:flex;align-items:center;gap:4px;padding:6px 10px 6px 18px;
   border-bottom:1px solid var(--tilo-border);background:var(--tilo-ground);
 }
-.tilo-result strong {flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;}
+.tilo-result strong {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;}
 .tilo-result :is(a,button) {
   display:grid;place-items:center;flex:none;width:34px;height:34px;padding:0;
   background:transparent;color:var(--tilo-text-dim);border:0;border-radius:var(--tilo-control-radius,8px);cursor:pointer;
@@ -439,6 +439,14 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
 .tilo-result :is(a,button):hover {background:var(--tilo-hover);color:var(--tilo-text);}
 .tilo-result :is(a,button):active {background:var(--tilo-press);}
 .tilo-result :is(a,button):focus-visible {outline:2px solid var(--tilo-focus);}
+.tilo-result header .show-reference {
+  display:flex;width:auto;min-width:0;gap:8px;padding-inline:8px;margin-inline:-8px auto;
+  font:inherit;color:var(--tilo-text);
+}
+.tilo-result .show-reference svg {flex:none;color:var(--tilo-text-dim);}
+.tilo-result .show-reference:hover svg {color:var(--tilo-accent-ink);}
+.tilo-result .show-reference:disabled {pointer-events:none;}
+.tilo-result .show-reference:disabled svg {display:none;}
 .tilo-result iframe {width:100%;min-height:0;flex:1;border:none;background:var(--tilo-ground);}
 /* The preview owns the loading surface until the app has a view.
    Keep the editor laid out at its final size for the first measurement. */
@@ -464,7 +472,7 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
   #tilo-page[data-beside] {width:100%;position:fixed;inset:calc(var(--tilo-visible-top,0px) + var(--result-header)) 0 auto;height:calc(var(--tilo-visible-height,100dvh) - var(--result-header));}
   #tilo-page[data-beside] .tilo-view {height:100%;}
   .tilo-result header {flex:none;height:var(--result-header);padding-inline:8px;pointer-events:auto;}
-  .tilo-result header > :is(strong,.expand-work) {display:none;}
+  .tilo-result header > :is(.show-reference,.expand-work) {display:none;}
   .tilo-result :is(a,button) {width:44px;height:44px;}
   .tilo-result .result-switch {
     display:flex;position:relative;min-width:0;flex:1;border-radius:12px;
