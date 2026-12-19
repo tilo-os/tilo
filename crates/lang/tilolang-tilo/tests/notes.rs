@@ -663,6 +663,38 @@ fn tags_of(ada: &Replica, note: &ResourceRef) -> Vec<String> {
 }
 
 #[test]
+fn first_tag_on_a_parent_leaves_its_child_untagged() {
+    let (ada, notebook) = workspace();
+    let trip = note(&ada, &notebook, "Trip to Lisbon");
+    let child = target(&call(
+        &ada,
+        "ada",
+        NOTES_APP,
+        "new_child",
+        vec![Value::resource(&trip), Value::text("")],
+    ));
+    ada.commit();
+    assert!(shown_tags(&ada).is_empty());
+
+    let tag = |name: &str| {
+        call(
+            &ada,
+            "ada",
+            NOTES_APP,
+            "tag",
+            vec![Value::resource(&trip), Value::text(name)],
+        );
+        ada.commit();
+        assert_eq!(tags_of(&ada, &trip), ["travel"]);
+        assert!(tags_of(&ada, &child).is_empty());
+        assert_eq!(shown_tags(&ada), [("travel".to_owned(), "1".to_owned())]);
+        listed_tag(&ada, &notebook, "travel")
+    };
+    let first = tag("travel");
+    assert_eq!(tag(" Travel "), first);
+}
+
+#[test]
 fn the_notebook_names_renames_and_deletes_the_tags_its_notes_carry() {
     let (ada, notebook) = workspace();
     let trip = note(&ada, &notebook, "Trip to Lisbon");
