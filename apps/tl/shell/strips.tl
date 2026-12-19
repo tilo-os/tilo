@@ -279,7 +279,7 @@ view strips_view(a: Layout, lists: Bool, shared: Text) {
             // a theme surface, edge to edge when the band is narrow.
             if space.compact {
                 ui.Chrome(shape: .square, material: .calm, fill: 1) {
-                    scroll(axis: .vertical) {
+                    scroll(axis: .vertical, fill) {
                         page {
                             start_cards(true)
                         }
@@ -288,8 +288,10 @@ view strips_view(a: Layout, lists: Bool, shared: Text) {
             } else {
                 scroll(axis: .both) {
                     page {
-                        ui.Chrome(shape: .rounded, material: .calm) {
-                            start_cards(false)
+                        row(distribute: .center) {
+                            ui.Chrome(shape: .rounded, material: .calm) {
+                                start_cards(false)
+                            }
                         }
                     }
                 }
@@ -356,22 +358,33 @@ view start_cards(short: Bool) {
                 on press: device.show_surface(device.overlays, surface: "launcher")
             }
         }
-        grid(min: 14rem, gap: .tight) {
-            ui.ListRow(
-                "Notes",
-                secondary: if not short { "Write ideas down" },
-                icon: .notebook,
-                disclosure: true,
-            ) {
-                on activate: session.launchpad(card: "notes")
-            }
-            ui.ListRow(
-                "Tasks",
-                secondary: if not short { "Plan what to do next" },
-                icon: .list_checks,
-                disclosure: true,
-            ) {
-                on activate: session.launchpad(card: "tasks")
+        grid(min: if short { 8rem } else { 13rem }, gap: .sibling) {
+            for notes in [true, false] {
+                let name = if notes { "Notes" } else { "Tasks" }
+                ui.Card(accessible_name: name) {
+                    on activate: session.launchpad(card: if notes { "notes" } else { "tasks" })
+                    body: {
+                        row(gap: .related, align: .center) {
+                            ui.Icon(
+                                if notes { .notebook } else { .list_checks },
+                                size: .large,
+                                tile: true,
+                            )
+                            stack(gap: .tight, fill) {
+                                ui.Text(name, role: .label)
+                                if not short {
+                                    ui.Text(
+                                        if notes {
+                                            "Write ideas down"
+                                        } else { "Plan what to do next" },
+                                        role: .caption,
+                                        secondary: true,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         stack(gap: .tight) {

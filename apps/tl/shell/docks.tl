@@ -123,8 +123,8 @@ view dock_grip(
     let face = dock_face(dock_button_size(s, extra))
     let extent = (face * if preview > 0.0 { preview } else { scale }).max(36.0)
     let aimed = hovered != .none
-    let stroke = if active { 2.0 } else if aimed { 1.5 } else if cap { 3.0 } else { 1.0 } / breadth
-    let length = if active { 0.8 } else if aimed { 0.54 } else if cap { 3.0 / extent } else { 0.62 }
+    let stroke = if active { 2.0 } else if aimed { 1.5 } else if cap { 2.5 } else { 1.0 } / breadth
+    let length = if active { 0.8 } else if aimed { 0.54 } else if cap { 0.3 } else { 0.62 }
     let split = if active { 0.17 } else if aimed { 0.12 } else { 0.0 }
     // Keep the last shape unpainted. It receives hover across the entire
     // handle, including the space between the rails as they separate.
@@ -314,17 +314,21 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         let centered = s.preset == .windows
             and space.width_class == .wide
             and space.width > 28.0 + tiles.to_float() * 4.0 * s.dock_scale
-        row(fill, gap: if fitting { .none } else { .sibling }, align: .center) {
+        row(fill, gap: if fitting or centered { .none } else { .sibling }, align: .center) {
             if centered {
                 spacer()
             } else if not fitting {
                 stack(min: 6dp) {
                 }
             }
+            // Fixed tiles only lift within their inset. The chrome supplies
+            // the outer padding. Keep the extra clearance for the wave and
+            // for the resize rails in the desktop editor.
+            let clearance = if not s.dock_zoom and s.editing == "" { 8.0 } else { 16.0 }
             let extent = if space.compact {
-                1dp * (16.0 + 48.0 * shown.max(1.0))
+                1dp * (clearance + 48.0 * shown.max(1.0))
             } else if dock_button_size(s, .none) == .large {
-                1dp * (16.0 + 40.0 * shown)
+                1dp * (clearance + 40.0 * shown)
             } else {
                 1dp * (16.0 + 32.0 * shown).max(48.0 * shown + 2.0)
             }

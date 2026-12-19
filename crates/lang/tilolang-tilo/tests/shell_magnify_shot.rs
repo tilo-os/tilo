@@ -896,6 +896,12 @@ fn hovering_a_fixed_taskbar_lifts_only_the_artwork() {
         shell.harness.hover_at(4., 4.);
         settle(&mut shell);
         let targets = dock(&shell);
+        let left = targets.first().expect("launcher").x0;
+        let right = targets.last().expect("last running app").x1;
+        assert!(
+            (left - (1280.0 - right)).abs() <= 2.0,
+            "the tray must not shift the centred shortcuts: {targets:?}"
+        );
         let files = shell
             .accessible()
             .into_iter()
