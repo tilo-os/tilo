@@ -60,8 +60,6 @@ view reader(d: Document) {
     // "" for the person's own zoom, "width" or "page" for the pages fitted to the column they
     // stand in: the fit is the view's, so it is kept while the window shows the document.
     state fit: Text = ""
-    state rail: Bool = true
-    state rail_compact: Bool = false
     state review: Bool = false
     state tab: Int = 0
     state tool: Text = "select"
@@ -81,19 +79,18 @@ view reader(d: Document) {
     // Each page reads the width of the row it stands in for itself.
     let tall = space.height
     let rem = space.rem
-    let show_rail = if space.compact { rail_compact } else { rail }
+    // Let the shell dock or fold the rail. The space beside it changes when it opens.
     ui.NavShell(
         content_kind: .canvas,
         title: meta(d).title,
         sidebar_title: "Pages",
         sidebar_collapse: .drawer,
-        sidebar_open: show_rail and d.trouble == "" and not d.pages.is_empty(),
     ) {
         // The window's search is the find in this PDF: what the person searches for is marked
         // on the pages, counted above them and stepped through there.
         on search(words: Text): set(query, words).then(set(finding, words.trim() != ""))
         actions: {
-            reader_head(d, page_at, zoom, fit, rail, rail_compact, review, tool, colour)
+            reader_head(d, page_at, zoom, fit, review, tool, colour)
         }
         sidebar: {
             if d.trouble == "" and not d.pages.is_empty() {
@@ -195,8 +192,6 @@ template view reader_head(
     page_at: State<Int>,
     zoom: State<Float>,
     fit: State<Text>,
-    rail: State<Bool>,
-    rail_compact: State<Bool>,
     review: State<Bool>,
     tool: State<Text>,
     colour: State<Text>,
