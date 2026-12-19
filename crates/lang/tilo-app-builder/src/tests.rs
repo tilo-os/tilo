@@ -1213,7 +1213,7 @@ fn package_size_is_reported_against_the_app_budget() {
     );
     let rendered = report.render();
     assert!(
-        rendered.contains("75% of the 2 KiB budget, 0% of the 8 MiB limit"),
+        rendered.contains("1.4 KiB  75% of the 1.9 KiB budget, 0% of the 8 MiB limit"),
         "{rendered}"
     );
     let json = report.to_json();
@@ -1230,7 +1230,7 @@ fn package_size_is_reported_against_the_app_budget() {
     .unwrap();
     assert_eq!(
         over.overruns(),
-        ["the package is 1 B over its budget of 2 KiB"]
+        ["the package is 1 B over its budget of 1.9 KiB"]
     );
 
     // A build that links the toolkit in answers to the registry's limit for
@@ -1248,6 +1248,51 @@ fn package_size_is_reported_against_the_app_budget() {
         android.render().contains("25% of the 64 MiB limit"),
         "{}",
         android.render()
+    );
+}
+
+#[test]
+fn package_size_gate_uses_exact_bytes_even_when_the_display_is_identical() {
+    let temp = tempfile::tempdir().unwrap();
+    let payload = temp.path().join("payload");
+    std::fs::create_dir(&payload).unwrap();
+    std::fs::write(payload.join("notes.txt"), "Fictional itinerary").unwrap();
+    let output = temp.path().join("notes.tapp");
+    let budget = size::Budget::from_manifest("[budget]\npackage = 2000\n").unwrap();
+    let check = |bytes| {
+        within_budget(
+            &payload,
+            &[],
+            bytes,
+            (budget, PackagePlatform::Tilo),
+            &output,
+        )
+    };
+
+    let under = check(1999).unwrap();
+    assert_eq!(under.to_json()["budget"]["package_bytes"], 2000);
+    assert_eq!(under.to_json()["package_bytes"], 1999);
+    let refused = check(2001).unwrap_err().to_string();
+    assert!(refused.contains("nothing was written"), "{refused}");
+    assert!(
+        refused.contains("1 B over its budget of 1.9 KiB"),
+        "{refused}"
+    );
+    assert!(!output.exists());
+
+    std::fs::write(&output, b"previous package").unwrap();
+    let refused = check(2001).unwrap_err().to_string();
+    assert!(
+        refused.contains("the previous package was kept"),
+        "{refused}"
+    );
+    assert_eq!(std::fs::read(&output).unwrap(), b"previous package");
+    let exact = check(2000).unwrap();
+    assert_eq!(exact.to_json()["package_bytes"], 2000);
+    assert!(
+        exact
+            .render()
+            .contains("1.9 KiB  100% of the 1.9 KiB budget")
     );
 }
 
