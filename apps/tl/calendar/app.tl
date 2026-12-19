@@ -3775,7 +3775,14 @@ view tasks(c: Calendars, smart: Text, project: Option<Project>, searched: Text) 
         ui.Docked {
             foot: {
                 stack {
-                    std.add_entry(placeholder, new_task(c, p: project))
+                    std.add_entry(
+                        placeholder,
+                        new_task(
+                            c,
+                            p: project,
+                            due: if project == .none and smart == "today" { today },
+                        ),
+                    )
                 }
             }
             if listed.is_empty() {

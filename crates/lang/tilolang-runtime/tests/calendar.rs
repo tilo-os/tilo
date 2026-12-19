@@ -333,6 +333,53 @@ mod cases {
             .clone()
     }
 
+    #[test]
+    fn task_entry_keeps_today_and_inbox_distinct() {
+        let s = sheet();
+        s.opened();
+        let mut w = s.place_view("tasks");
+        let submit = |w: &mut ViewInstance, title: &str| {
+            let entry = control_in(w, "ui.TextInput", "placeholder", "New task");
+            w.fire_with(&entry, "submit", Some(&Value::text(title)))
+                .unwrap();
+            w.poll_patches().unwrap();
+        };
+        submit(&mut w, "   ");
+        assert!(s.projected(&s.root, "tasks").is_empty());
+        submit(&mut w, "Pack binoculars");
+        let tasks = s.projected(&s.root, "tasks");
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0]["fields"]["title"], "Pack binoculars");
+        assert_eq!(tasks[0]["fields"]["due"], TODAY);
+        assert_eq!(labels(w.tree()), ["Pack binoculars"]);
+
+        press_nav(&mut w, "inbox");
+        assert!(labels(w.tree()).is_empty());
+        submit(&mut w, "Check batteries");
+        assert_eq!(labels(w.tree()), ["Check batteries"]);
+        let before = s.projected(&s.root, "tasks");
+        assert_eq!(before.len(), 2);
+        let Value::List(items) = s.read(&s.root, "tasks") else {
+            panic!("the calendar lists its tasks");
+        };
+        let inbox = items
+            .iter()
+            .find_map(|item| match item {
+                Value::Ref(r) if s.text(&r.target, "title") == "Check batteries" => {
+                    Some(item.clone())
+                }
+                _ => None,
+            })
+            .expect("the inbox task");
+        let why = s.refusal("due_task_clear", &[("t", inbox)]);
+        assert!(why.contains("It has no date"), "{why}");
+        w.poll_patches().unwrap();
+        assert_eq!(s.projected(&s.root, "tasks"), before);
+        assert_eq!(labels(w.tree()), ["Check batteries"]);
+        press_nav(&mut w, "today");
+        assert_eq!(labels(w.tree()), ["Pack binoculars"]);
+    }
+
     tilo_test_env::scenario! {
         fn a_calendar_makes_moves_and_repeats_what_it_holds;
 
