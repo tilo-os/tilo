@@ -1194,6 +1194,21 @@ async function connect({
     live?.stop();
   }
 
+  // The computer running models can differ from the host keeping the chat.
+  // Scope the choice to this tab, identity and workspace. Rust checks the
+  // selected device's certificate on each call.
+  const modelKey = `tilo-model-device:${userPublicKey}:${workspace}`;
+  function savedDevice(key, fallback) {
+    try {
+      const value = globalThis.sessionStorage?.getItem(key);
+      if (value === 'host') return undefined;
+      if (/^[a-f0-9]{64}$/.test(value)) return value;
+    } catch { /* Storage is optional for unpaired tabs. */ }
+    return fallback;
+  }
+  const pairedDevice = savedDevice(`tilo-agent-setup-device:${userPublicKey}:${workspace}`);
+  const modelDevice = savedDevice(modelKey, pairedDevice);
+
   // The page's actions: the workspace's host lists and runs them, asked through the
   // session this page holds with it (`actionMessage` in wasm) — the same entry the page's
   // own Rust asks, so nothing here speaks the frames. A ticket follows one invocation: the
@@ -1215,29 +1230,21 @@ async function connect({
       return Object.assign(new ActionsError(refused.code, refused.message), {refusal: refused.refusal ?? null});
     };
 
-    // Pairing selects the person's computer for this tab's conversations
-    // and model settings. The peer checks the certificate on every call.
-    // Pin the destination for the session, including observes and cancellation.
-    const computer = (() => {
-      try {
-        const key = globalThis.sessionStorage?.getItem(`tilo-agent-setup-device:${userPublicKey}:${workspace}`);
-        if (/^[a-f0-9]{64}$/.test(key)) return key;
-      } catch { /* No pairing in this tab. */ }
-    })();
-    const onComputer = new Set();
+    const onComputer = new Map();
     function destination(message) {
-      if (!computer) return undefined;
+      if (!modelDevice && !pairedDevice) return undefined;
       const call = message.Invoke;
       const id = message.Observe?.invocation ?? message.Cancel?.invocation;
-      if (id && onComputer.has(id)) return computer;
+      if (id) return onComputer.get(id);
       const read = message.ResourceRead?.read;
       const target = call?.target ?? message.CatalogueRequest?.query;
       const app = read?.app ?? target?.provider;
-      if (app === 'so.tilo.chat' || app === 'store:so.tilo.chat' || app === 'tilo.models' ||
-          (app === 'tilo.workspace' && target?.address?.resource === `workspace.permissions:${workspace}/models`)) {
-        if (call) onComputer.add(call.invocation);
-        return computer;
-      }
+      const models = app === 'tilo.models' ||
+        (app === 'tilo.workspace' && target?.address?.resource === `workspace.permissions:${workspace}/models`);
+      const chat = app === 'so.tilo.chat' || app === 'store:so.tilo.chat';
+      const device = models ? modelDevice : chat ? pairedDevice : undefined;
+      if (device && call) onComputer.set(call.invocation, device);
+      return device;
     }
 
     async function ask(message) {
@@ -1695,6 +1702,11 @@ async function connect({
      * workspace is undefined for a peer that joined none. */
     origin: new URL(origin).origin,
     workspace,
+    modelDevice,
+    selectModelDevice(device) {
+      if (device !== 'host' && !/^[a-f0-9]{64}$/.test(device)) throw new TypeError('Invalid device');
+      globalThis.sessionStorage.setItem(modelKey, device);
+    },
     /** The person (user root, hex) this device is certified as. */
     userPublicKey,
     /** The person's name, as history and presence show it from now on. */

@@ -67,6 +67,8 @@ arrival-wait-invalid = That doesn’t look like an email address.
 arrival-wait-too-many = Too many sign-ups from your network just now. Try again later.
 arrival-wait-full = The wait list is full for now. Please try again in a few days.
 arrival-wait-failed = That didn’t go through. Try again in a moment.
+arrival-private-heading = Open your workspace
+arrival-private-body = Sign in or use an invitation link.
 arrival-sign-in-open = Sign in
 arrival-sign-in-not-member = You’re signed in, but this identity isn’t in { $workspace } yet. Join the wait list, or ask someone in it for an invite.
 arrival-sign-in-not-member-unnamed = You’re signed in, but this identity isn’t in this workspace yet. Ask someone in it for an invite.
@@ -226,3 +228,6 @@ window-again = Open starting address in a new tab…
 window-confirm-start = Open starting address on { $site }
 window-resume = Open { $site }/
 window-address-wait = Address not opened. Press Enter again when the tabs are available.
+
+assistant-model-device = Models on
+assistant-device-failed = Couldn’t switch computers in this tab.

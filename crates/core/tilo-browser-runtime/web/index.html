@@ -437,8 +437,16 @@ document.addEventListener('click',function(e){
     /* An entry without a wait list: the invite link is the way in, shown. */
     [data-refusal=invite] #arrival-wait, [data-refusal=invite] #arrival-wait-note, [data-refusal=invite] #arrival-wait-off, [data-refusal=invite] #arrival-wait-again-line, [data-refusal=invite] #arrival-wait-contact, [data-refusal=invite] #arrival-invite-toggle { display: none; }
     [data-refusal=invite] #arrival-invite { margin-top: 0; }
-    [data-refusal=invite] .refusal-alt { margin-top: 24px; }
+    [data-refusal=invite] .refusal-alt { margin-top: 0; }
+    [data-refusal=invite] #arrival-invite { grid-template-columns: minmax(0, 1fr) auto; }
+    [data-refusal=invite] #arrival-invite-link:placeholder-shown { grid-column: 1 / -1; }
+    [data-refusal=invite] #arrival-invite-link:placeholder-shown + button { display: none; }
     [data-refusal=invite] .refusal-or { display: none; }
+    [data-refusal=invite] #arrival-sign-in-open {
+      width: 100%; min-height: 44px; margin-bottom: 16px;
+      border-radius: 12px; color: var(--e-ground); background: var(--e-heading);
+      text-decoration: none; font-weight: 600;
+    }
     .refusal-foot { margin-top: auto; padding: 32px 0 24px; }
     @media (max-width: 480px) {
       :is([data-front], [data-arrival=stopped][data-entry=refused])[data-refusal] #arrival-refusal { padding-top: max(32px, calc(42vh - 230px)); }
@@ -701,26 +709,24 @@ document.addEventListener('click',function(e){
     /* Sign-in mode: centered single column (no invisible ghost aside), calm segmented
        switcher between Agent and Terminal so only one code bar shows at a time, and a
        clean single-line truncated ticket that still copies whole. */
+    html:is([data-first-screen=failed], [data-first-screen=expired]) #first-screen[data-mode=sign-in] .fr-ways { display: none; }
     #first-screen[data-mode=sign-in] .fr-aside { display: none; }
     #first-screen[data-mode=sign-in] .fr-page { grid-template-columns: minmax(0, 1fr); width: min(440px, 100%); margin: min(10vh, 88px) auto auto; }
     #first-screen[data-mode=sign-in] .fr-lead { margin-bottom: 24px; }
-    .fr-sign-in-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; width: 100%; box-sizing: border-box; margin: 0 0 12px; padding: 3px; border: 1px solid var(--fr-line); border-radius: 10px; background: var(--fr-well); }
-    #first-screen .fr-sign-in-tab { min-height: 34px; padding: 0 12px; border: 0; border-radius: 7px; background: none; color: var(--fr-muted); font-size: 13px; font-weight: 500; transition: background 120ms ease, color 120ms ease; }
-    #first-screen .fr-sign-in-tab:hover { color: var(--fr-ink); }
-    #first-screen .fr-sign-in-tab[aria-selected=true] { background: var(--fr-line); color: var(--fr-ink); font-weight: 600; }
-    #first-screen[data-mode=sign-in] .fr-offer { flex-direction: row; align-items: center; min-height: 46px; margin-bottom: 0; padding: 4px 4px 4px 14px; gap: 8px; }
-    #first-screen[data-mode=sign-in] .fr-offer pre { padding: 8px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; max-height: none; }
-    #first-screen[data-mode=sign-in] .fr-offer .fr-copy { align-self: center; margin: 0; }
+    #first-screen[data-mode=sign-in] .fr-start > .fr-offer,
+    #first-screen[data-mode=sign-in] #first-screen-skip { display: none; }
+    #first-screen[data-mode=sign-in] #first-screen-steps { margin-top: 20px; font-size: 14px; }
+    #first-screen[data-mode=sign-in] #first-screen-steps .wait::before {
+      width: 8px; height: 8px; border-radius: 50%; background: var(--fr-core);
+    }
     #first-screen[data-mode=sign-in] .fr-ways { margin: 0; }
     #first-screen[data-mode=sign-in] .fr-ways > .fr-field { min-height: 46px; margin-bottom: 0; }
     #first-screen[data-mode=sign-in] .fr-ways > .fr-field code { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; user-select: all; -webkit-user-select: all; }
-    #first-screen[data-mode=sign-in][data-sign-in-way=terminal] .fr-start > .fr-offer { display: none; }
-    #first-screen[data-mode=sign-in]:not([data-sign-in-way=terminal]) .fr-ways > .fr-field { display: none; }
     .fr-or { display: flex; align-items: center; gap: 12px; width: 100%; margin: 20px 0 16px; color: var(--fr-faint); font-size: 12px; }
     .fr-or::before, .fr-or::after { content: ''; flex: 1; height: 1px; background: var(--fr-line); }
     .fr-ways { display: flex; flex-direction: column; align-items: stretch; width: 100%; max-width: 520px; margin: 8px 0 0; }
     .fr-ways #first-screen-passkey-sign-in { width: 100%; }
-    #first-screen[data-handed=true] .fr-ways, #first-screen[data-handed=true] .fr-sign-in-tabs,
+    #first-screen[data-handed=true] .fr-ways,
     #first-screen[data-handed=true] .fr-offer,
     #first-screen[data-handed=true] .fr-lead,
     #first-screen[data-handed=true] .fr-copied { display: none; }
@@ -797,11 +803,7 @@ document.addEventListener('click',function(e){
         <div class="fr-leads"><p class="fr-lead fr-for-start fr-for-first">Your agent installs Tilo and links the computer it runs on to your identity. Only use a computer you trust.</p>
         <p class="fr-lead fr-for-start fr-for-reopened">Get a one-time prompt to connect your agent to this workspace. Use it only on a computer you trust.</p>
         <p class="fr-lead fr-for-wait fr-for-setup">Paste the prompt into Claude Code, Codex or another agent on a computer you trust. Follow setup here.</p>
-        <p class="fr-lead fr-for-wait fr-for-sign-in">Approve this browser from a device where you use Tilo, or with a passkey.</p></div>
-        <div class="fr-sign-in-tabs fr-for-wait fr-for-sign-in" role="tablist" aria-label="Sign-in method">
-          <button id="first-screen-tab-agent" class="fr-sign-in-tab" type="button" role="tab" aria-selected="true">With your agent</button>
-          <button id="first-screen-tab-terminal" class="fr-sign-in-tab" type="button" role="tab" aria-selected="false">In a terminal</button>
-        </div>
+        <p class="fr-lead fr-for-wait fr-for-sign-in">On a computer where you’re signed in to Tilo, paste this command into your terminal or agent.</p></div>
         <div class="fr-well fr-offer"><pre id="first-screen-offer" class="fr-for-start" aria-label="The prompt"></pre><pre id="first-screen-prompt" class="fr-for-wait" aria-label="The prompt"></pre><p id="first-screen-offer-note" class="fr-offer-note fr-for-start" data-problem="false">Getting your code…</p><button id="first-screen-offer-retry" class="fr-copy fr-for-start" type="button" hidden>Try again</button><button id="first-screen-again" class="fr-copy fr-for-wait" type="button">Copy</button></div>
         <button id="first-screen-agent" class="fr-primary fr-for-start" type="button"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg><span class="fr-not-asked">Set up with your agent</span><span class="fr-asked">Copy prompt</span></button>
         <p class="fr-caption fr-for-start">The code in it works once, for 10 minutes, in this tab only.</p>
@@ -817,8 +819,8 @@ document.addEventListener('click',function(e){
         <ol id="first-screen-steps" class="fr-for-wait" aria-label="What your agent did"></ol>
         <p id="first-screen-left" class="fr-for-wait"></p>
         <p id="first-screen-net" class="fr-for-wait"></p>
-        <p class="fr-expired">That prompt ran out before an agent used it. Here is a fresh one.</p>
-        <button id="first-screen-retry" class="fr-primary" type="button"><span class="fr-for-expired">Copy a new prompt</span><span class="fr-for-failed">Try again</span></button>
+        <p class="fr-expired">This request expired.</p>
+        <button id="first-screen-retry" class="fr-primary" type="button"><span class="fr-for-expired">Try again</span><span class="fr-for-failed">Try again</span></button>
         <div class="fr-links"><button id="first-screen-manual-toggle" class="fr-quiet fr-for-start" type="button" aria-expanded="false" aria-controls="first-screen-manual">Set up manually</button><button id="first-screen-back" class="fr-quiet fr-for-wait" type="button">Back</button><button id="first-screen-skip" class="fr-quiet" type="button">Skip for now</button></div>
         <div id="first-screen-manual" class="fr-manual fr-for-start">
           <p class="fr-label">Tilo’s MCP server, for any agent</p>

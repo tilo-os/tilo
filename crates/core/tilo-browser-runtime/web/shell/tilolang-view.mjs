@@ -8,6 +8,7 @@
  * Agent, another person, or another device writes to the workspace.
  */
 
+import {localized, localeMessagesSoon} from '../arrival.mjs';
 import {windowPictures} from './window-pictures.mjs';
 import {browserSiteAddress, keepsBrowserPage, prepareBrowserPage} from './browser-page.mjs';
 import {isAuthoritativeAccessRefusal, normalizeActionName} from './client.mjs';
@@ -4850,6 +4851,55 @@ export function mountTilolangApp({
     return field && !field.closest('form, .w-modal, .w-msg') && !pendingQuestions.has(field) ? field : null;
   }
 
+  // Signing a browser in and deciding where to keep a model key are
+  // separate choices. Only offer other computers belonging to this person.
+  let modelComputers;
+  async function offerModelComputer(choices) {
+    const peer = client.peer;
+    if (!peer?.selectModelDevice || documentView) return;
+    const session = {peer, person: peer.userPublicKey, workspace: client.workspace};
+    try {
+      modelComputers ??= Promise.all([
+        client.invoke('tilo.workspace', 'list', {}, {resource: 'servers'}),
+        localeMessagesSoon(1500, globalThis, locale || undefined),
+      ]);
+      const [result, messages] = await modelComputers;
+      if (!sameSession(session) || !choices.isConnected || choices.querySelector('[data-model-device]')) return;
+      const servers = unwrapActionOutput(result)?.servers ?? [];
+      const devices = servers.filter(d => !d.removing && (d.here || d.person === session.person));
+      if (devices.length < 2) return;
+      const label = doc.createElement('label');
+      label.className = 'w-row';
+      label.dataset.modelDevice = '';
+      label.textContent = localized(messages, 'assistant-model-device', 'Models on');
+      const select = doc.createElement('select');
+      select.className = 'w-select';
+      for (const device of devices) {
+        const option = doc.createElement('option');
+        option.textContent = device.label;
+        option.value = device.here ? 'host' : device.device;
+        option.selected = peer.modelDevice ? device.device === peer.modelDevice : device.here;
+        select.append(option);
+      }
+      select.addEventListener('change', () => {
+        if (!sameSession(session)) return;
+        try {
+          peer.selectModelDevice(select.value);
+          // Keep in-flight calls and their credentials pinned to the original session.
+          doc.defaultView.location.reload();
+        } catch {
+          select.value = peer.modelDevice ?? 'host';
+          onToast(localized(messages, 'assistant-device-failed', 'Couldn’t switch computers in this tab.'));
+        }
+      });
+      label.append(select);
+      choices.prepend(label);
+    } catch (error) {
+      modelComputers = null;
+      console.warn('Listing model computers failed', error);
+    }
+  }
+
   function sameSession({peer, person, workspace}) {
     return !disposed && client.peer === peer && peer.userPublicKey === person
       && client.workspace === workspace && peer.workspace === workspace;
@@ -6890,6 +6940,10 @@ export function mountTilolangApp({
     audio?.refresh();
     tickLiveWidgets();
     enableEditableBlocks();
+    if (resolvedAppId === 'so.tilo.assistant' && html.includes('data-swap="choose"')) {
+      const choices = surface.querySelector('.w-swapped[data-swap="choose"]');
+      if (choices) void offerModelComputer(choices);
+    }
     const modal = html.includes('w-modal-backdrop') && surface.querySelector('.w-modal-backdrop .w-modal');
     if (modal && modalOpener === undefined) modalOpener = surface.contains(active) ? active : null;
     const autoInput = (modal || surface).querySelector('input[autofocus]:not([data-autofocused="1"]), textarea[autofocus]:not([data-autofocused="1"])');

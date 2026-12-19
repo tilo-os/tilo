@@ -1194,6 +1194,18 @@ export async function startEntryPage({mode, signInRequested = false}) {
     // Nobody signed in here, at a link to a workspace no entry lets a
     // stranger into: the same page, asking them to sign in, and the link
     // opens as them once they did (`sign-in` in admission.mjs).
+    // A private host may publish no directory at all. The person signs in
+    // through the host before we can ask which workspace to open.
+    if (error?.code === 'no-open-workspace' && admitting?.scope?.host) {
+      const language = visitorLocale();
+      const messages = await localeMessagesSoon(1500, globalThis, language);
+      const host = {host: {origin: admitting.scope.host}};
+      offerRefusal({messages, language, error, workspace: host, runtime, link: admitting.link,
+        pair: pairSignIn(host), signInRequested, privateHost: true});
+      handBack('arrival-refusal-heading');
+      status.textContent = document.getElementById('arrival-refusal-heading')?.textContent ?? '';
+      return;
+    }
     if (error?.code === 'sign-in' && admitting?.scope?.kind === 'workspace') {
       const language = visitorLocale();
       const messages = await localeMessagesSoon(1500, globalThis, language);
@@ -1358,7 +1370,7 @@ function signedInByPasskey() {
  * loads again and joins as them, and a member gets in), and the field to
  * paste an invite or pairing link into, opened in this tab.
  */
-function offerRefusal({messages, language, signInRequested = false, named, error, workspace, runtime, link, home = null, pair = null, signIn = false, waitList: offered = null}) {
+function offerRefusal({messages, language, signInRequested = false, named, error, workspace, runtime, link, home = null, pair = null, signIn = false, privateHost = false, waitList: offered = null}) {
   const entry = document.getElementById('arrival-refusal');
   // The first screen of a first visit is not for someone the entry turns
   // away: it asks them to set an agent up in a workspace they are not in. It
@@ -1376,7 +1388,10 @@ function offerRefusal({messages, language, signInRequested = false, named, error
   // The site's entry the page showed at once (`offerFront`) is this one: it
   // keeps its words and its wait list, and gains the ways to sign in.
   const shown = waitList && !signIn && 'front' in document.documentElement.dataset;
-  const copy = refusalCopy({workspace: named, waitList, signIn, messages});
+  const copy = privateHost ? {
+    heading: localized(messages, 'arrival-private-heading', 'Open your workspace'),
+    body: localized(messages, 'arrival-private-body', 'Sign in or use an invitation link.'),
+  } : refusalCopy({workspace: named, waitList, signIn, messages});
   if (!shown) {
     document.getElementById('arrival-refusal-heading').textContent = copy.heading;
     document.getElementById('arrival-refusal-body').textContent = copy.body;
@@ -1406,8 +1421,7 @@ export function offerSignIn({workspace, named, messages, runtime, link, home = n
   if (!open || !note) return;
   open.textContent = say('arrival-sign-in-open', 'Sign in');
   const origin = workspace?.host?.origin;
-  const target = entryWorkspace(workspace);
-  const withAgent = Boolean(origin && target && link && pair);
+  const withAgent = Boolean(origin && link && pair);
   // A browser without passkeys cannot open an identity kept with one.
   const withPasskey = passkeysHere();
   open.hidden = !withAgent && !withPasskey;
@@ -1659,6 +1673,7 @@ export async function signInAs({user, signedIn}, {origin, home = null, stay = fa
   // The workspace the tab opens, then one load of it: the page is admitted
   // as this device into the workspace it shows, so it names that one before
   // it loads, rather than drawing the workspace it paired through first.
+  remembering(() => chooseWorkspace({origin: new URL(origin).origin, workspace: destination}));
   globalThis.history.replaceState(globalThis.history.state, '', url);
   globalThis.location.reload();
 }
@@ -1674,7 +1689,13 @@ async function signInWorkspace(peer, {origin, home = null}) {
   const at = new URL(origin).origin;
   const last = remembering(() => enteredWorkspaces()
     .find(kept => kept.origin === at && !kept.unavailable && kept.workspace !== home)) ?? null;
-  if (last) return last.workspace;
+  // Local history can belong to a different person on a shared browser.
+  // Ask the signed-in host before creating a workspace on a fresh browser.
+  const listed = await peer.personalWorkspaces?.();
+  const available = listed?.filter(w => w.workspace && w.workspace !== home);
+  const known = available?.find(w => w.workspace === last?.workspace) ?? available?.[0];
+  if (known) return known.workspace;
+  if (!listed && last) return last.workspace;
   const own = await ensureOwnWorkspace(peer);
   return own.id;
 }

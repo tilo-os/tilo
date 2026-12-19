@@ -220,7 +220,7 @@ export function stepLines(polled, mode = 'setup') {
   const lines = [];
   const done = text => lines.push({text, done: true});
   if (mode === 'sign-in') {
-    if (!polled?.resolved) return [{text: 'Waiting for your agent', wait: true}];
+    if (!polled?.resolved) return [{text: 'Waiting for approval', wait: true}];
     if (steps.has('failed') && !steps.has('approved')) return [{text: `${agent} could not sign this tab in`, failed: true}];
     if (!polled.claimed) return [{text: `${agent} is finding you…`}];
     done(`${polled.claimed.by || agent} vouched for you`);
@@ -987,7 +987,7 @@ export function createFirstScreen({view: drawn, clipboard, storage = null, now =
       return Promise.resolve(false);
     }
     const made = at.made;
-    const text = prompts[kind](made.code, {site});
+    const text = signInOnly && kind === 'signIn' ? signInCommand(made.code) : prompts[kind](made.code, {site});
     // Followed before it is handed over: the host keeps a code from its tab's
     // first follow, and while the prompt is on the screen `watchShown` may
     // not have had its answer yet. The clipboard holds this prompt the moment
@@ -1306,6 +1306,7 @@ export function domView(document) {
       this.copied(false);
       say(manual ? 'Your computer is setting Tilo up…'
         : handed ? `${who} is ${mode === 'sign-in' ? 'signing this tab in' : 'setting up Tilo'}…`
+        : mode === 'sign-in' ? 'Waiting for approval'
         : copied ? 'Prompt copied. Paste it into your agent.' : 'Copy the prompt, then paste it into your agent.');
       $(handed ? (mode === 'sign-in' ? 'first-screen-heading-hand-sign-in' : 'first-screen-heading-hand') : 'first-screen-heading-wait')
         .focus({preventScroll: true});
@@ -1564,14 +1565,6 @@ function wireFirstScreenScreen(document, storage, {held = false, signInOnly = fa
   on('first-screen-passkey', () => screen.passkey());
   on('first-screen-passkey-sign-in', () => screen.passkey());
   on('first-screen-copy-sign-in-command', () => screen.again(text('first-screen-sign-in-command'), 'sign-in-command'));
-  const selectSignInWay = way => {
-    const el = document.getElementById('first-screen');
-    if (el) el.dataset.signInWay = way;
-    document.getElementById('first-screen-tab-agent')?.setAttribute('aria-selected', String(way === 'agent'));
-    document.getElementById('first-screen-tab-terminal')?.setAttribute('aria-selected', String(way === 'terminal'));
-  };
-  on('first-screen-tab-agent', () => selectSignInWay('agent'));
-  on('first-screen-tab-terminal', () => selectSignInWay('terminal'));
   watchFirstScreenPage(document);
   pressEarly(document);
   return screen;

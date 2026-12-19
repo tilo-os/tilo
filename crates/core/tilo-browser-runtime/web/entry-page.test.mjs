@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {chosenWorkspace, enteredWorkspaces, joinViaHost} from './workspaces.mjs';
+import {chosenWorkspace, enteredWorkspaces, joinViaHost, rememberEntered} from './workspaces.mjs';
 import {AdmissionError, admit} from './admission.mjs';
 import {DeviceKeyError} from './device-key.mjs';
 import {ticketCertificate} from './peer.mjs';
@@ -32,7 +32,7 @@ class Element {
 
 /** The parts of the entry a page turned away fills in (index.html,
  * `#arrival-refusal`): its words, and the field a link is pasted into. */
-const ENTRY_PARTS = ['arrival-refusal', 'arrival-refusal-heading', 'arrival-refusal-body', 'arrival-invite', 'arrival-invite-toggle',
+const ENTRY_PARTS = ['arrival-sign-in-open', 'arrival-sign-in-note', 'arrival-refusal', 'arrival-refusal-heading', 'arrival-refusal-body', 'arrival-invite', 'arrival-invite-toggle',
   'arrival-invite-link', 'arrival-invite-error', 'arrival-wait-email'];
 
 // Run the real page wiring and workspace actions. Replace only the booted
@@ -219,6 +219,20 @@ const studioLink = ({reconnected = []} = {}) => async ({deps, onStep}, booted) =
     reconnect: async options => { reconnected.push(options); return {...booted.peer, workspace: STUDIO}; }}});
   return peer ? booted : null;
 };
+
+test('a private host offers sign-in before a workspace is known', async () => {
+  const {failure, screen} = await fixture({identity: null, kept: null, entryParts: true, remembered: null,
+    boot: async ({deps}) => {
+      const scope = {kind: 'workspace', host: ORIGIN, workspace: null};
+      deps.onScope({scope, entry: {base: 'https://web.example/', home: {host: {origin: ORIGIN}}}, link: signedInLink});
+      return admit({scope, runtime: studioRules, deps: {...deps, listings: async () => []}});
+    }});
+  assert.equal(failure, null);
+  assert.equal(screen['arrival-refusal-heading'].textContent, 'Open your workspace');
+  assert.equal(screen['arrival-sign-in-open'].hidden, false);
+  assert.equal(screen['arrival-invite'].hidden, false);
+  assert.equal(document.documentElement.dataset.failure, undefined);
+});
 
 test('the sign-in screen at a closed workspace offers someone with no Tilo identity the site’s wait list, as its front page does', async () => {
   const before = globalThis.fetch;
@@ -1158,6 +1172,20 @@ test('the pairing sheet hands its link to Tilo Assistant by an address of the ap
 const signedInLink = {format: ({target}) => `https://web.example/#/@node.example/w/${target.scope.workspace}`};
 /** What a tab's sign-in ticket hands back once its person's device signed it in. */
 const SIGNED_IN = {certified: '{"cert":{},"hostCert":{}}', key: {profile: 'tilo-sign-in@node.example', slot: 'device'}};
+
+test('a fresh browser opens the signed-in person’s existing workspace without creating another', async () => {
+  globalThis.fetch = async () => ({ok: false});
+  const {module, calls, at, signed} = await fixture({remembered: null,
+    member: {personalWorkspaces: async () => [{workspace: 'current'}, {workspace: STUDIO}]}});
+  const before = calls.length;
+  await module.signInAs({user: USER, signedIn: SIGNED_IN}, {origin: ORIGIN, home: 'current'}, signedInLink, signed());
+  assert.equal(at(), 'https://web.example/#/@node.example/w/' + STUDIO);
+  // The destination is only offered again after admission succeeds.
+  assert.equal(chosenWorkspace(), null);
+  rememberEntered(globalThis.__entryPageFixture.runtime, {origin: ORIGIN, workspace: STUDIO, hostDevice: 'cd'.repeat(32)});
+  assert.equal(chosenWorkspace()?.workspace, STUDIO);
+  assert.ok(!calls.slice(before).some(call => Array.isArray(call) && call[0] === 'own'));
+});
 
 test('a tab an agent signs in with only the home remembered loads the person’s own workspace, never the home', async () => {
   globalThis.fetch = async () => ({ok: false});

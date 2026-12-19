@@ -294,6 +294,33 @@ test('only this person’s paired chat and models use their computer, including 
   }
 });
 
+test('choosing a model computer leaves chat storage on the workspace host', async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  const device = 'ac'.repeat(32);
+  const tab = new Map();
+  try {
+    Object.defineProperty(globalThis, 'sessionStorage', {configurable: true,
+      value: {getItem: key => tab.get(key), setItem: (key, value) => tab.set(key, value)}});
+    const make = () => nativeSession(({Invoke, Observe}) => Invoke
+      ? receipt(Invoke.invocation)
+      : update(Observe.invocation, {state: 'cancelled'}));
+    const initial = await make();
+    initial.peer.selectModelDevice(device);
+    const {peer, destinations} = await make();
+    const invoke = provider => peer.actions.invoke({provider, address: {resource: 'one', action: 'list'}}, {});
+    await invoke('so.tilo.chat').done;
+    const models = invoke('tilo.models');
+    await models.done;
+    await models.cancel();
+    assert.deepEqual(destinations, [undefined, device, device, device]);
+    peer.selectModelDevice('host');
+    assert.equal((await make()).peer.modelDevice, undefined);
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, 'sessionStorage', descriptor);
+    else delete globalThis.sessionStorage;
+  }
+});
+
 test('aborting a protected call stops only its own accepted invocation, never a second one or a completed one', async () => {
   const held = new Map();
   const {entry, sent, released, peer} = await nativeSession(({Invoke, Observe}) => Invoke

@@ -61,6 +61,8 @@ arrival-wait-invalid = Das sieht nicht nach einer E-Mail-Adresse aus.
 arrival-wait-too-many = Gerade kommen zu viele Anmeldungen aus deinem Netz. Versuch es später noch einmal.
 arrival-wait-full = Die Warteliste ist im Moment voll. Versuch es in ein paar Tagen noch einmal.
 arrival-wait-failed = Das hat nicht geklappt. Versuch es gleich noch einmal.
+arrival-private-heading = Arbeitsbereich öffnen
+arrival-private-body = Melde dich an oder nutze einen Einladungslink.
 arrival-sign-in-open = Anmelden
 arrival-sign-in-not-member = Du bist angemeldet, aber diese Identität ist noch nicht in { $workspace }. Trag dich auf die Warteliste ein oder bitte jemanden darin um eine Einladung.
 arrival-sign-in-not-member-unnamed = Du bist angemeldet, aber diese Identität ist noch nicht in diesem Arbeitsbereich. Bitte jemanden darin um eine Einladung.
@@ -219,3 +221,6 @@ window-again = Startadresse in neuem Tab öffnen…
 window-confirm-start = Startadresse auf { $site } öffnen
 window-resume = { $site }/ öffnen
 window-address-wait = Adresse nicht geöffnet. Drücke die Eingabetaste erneut, sobald die Tabs verfügbar sind.
+
+assistant-model-device = Modelle auf
+assistant-device-failed = Der Computer konnte in diesem Tab nicht gewechselt werden.

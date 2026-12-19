@@ -110,8 +110,8 @@ test('each step reads in plain words: done ones checked, the one under way last'
     ['✓ Claude Code signed in', '✓ Workspace connected'],
     'tools are never said to be added when the CLI did not confirm them');
   const signIn = polled => stepLines(polled, 'sign-in').map(({text}) => text);
-  assert.deepEqual(signIn({resolved: false}), ['Waiting for your agent']);
-  assert.deepEqual(stepLines(null, 'sign-in'), [{text: 'Waiting for your agent', wait: true}]);
+  assert.deepEqual(signIn({resolved: false}), ['Waiting for approval']);
+  assert.deepEqual(stepLines(null, 'sign-in'), [{text: 'Waiting for approval', wait: true}]);
   assert.deepEqual(signIn({resolved: true, claimed: {user: 'ab', invite: 'cd', by: 'Claude Code on build-box'}}),
     ['Claude Code on build-box vouched for you', 'Signing this tab in…']);
 });
