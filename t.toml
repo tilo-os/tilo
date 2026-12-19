@@ -9033,14 +9033,7 @@ arch = ["x86_64", "aarch64"]
 [[check]]
 name = "os-preview-image-{arch}"
 egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
-run = """
-set -eu
-os=/target/os/{arch}
-# The regular layout exists only inside this VM. Export just the preview.
-ln -sT "$os/preview-payload" "$os/release-payload"
-bash os/image/build-layer.sh layer image {arch} "$os/release-layers/image"
-bash os/image/build-layer.sh compose {arch} "$os/preview-image"
-"""
+run = "bash os/image/preview.sh {arch} /target/os/{arch}/preview-image"
 needs = ["os-base-{arch}", "os-assets-image-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-layer-packages-{arch}", "os-layer-kernel-{arch}", "os-layer-system-{arch}", "os-layer-trust-release-{arch}", "os-tools-{arch}", "os-compiled-image-release-{arch}", "os-compile-release-{arch}", "os-preview-payload-{arch}"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 env = { TILO_OS_FLAVOUR = "release" }
@@ -9085,6 +9078,47 @@ timeout_secs = 5400
 default = false
 [check.matrix]
 arch = ["x86_64", "aarch64"]
+
+[[check]]
+name = "os-preview-image-{board}"
+egress = { to = ["tuf-repo-cdn.sigstore.dev:443", "rekor.sigstore.dev:443", "registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
+run = "bash os/image/preview.sh aarch64 /target/os/aarch64/preview-image-{board}"
+needs = ["os-base-aarch64", "os-assets-image-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-release-{board.platform}", "os-layer-system-release-{board.platform}", "os-layer-trust-release-{board}", "os-tools-aarch64", "os-compiled-image-release-aarch64", "os-compile-release-aarch64", "os-preview-payload-aarch64"]
+image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
+env = { TILO_OS_FLAVOUR = "release", TILO_OS_BOARD = "{board}" }
+requires = ["arch=arm64", "disk-100g"]
+isolation = "vm"
+outputs = ["/target/os/aarch64/preview-image-{board}/**"]
+git = true
+timeout_secs = 7200
+default = false
+[check.matrix]
+board = { from_toml = "os/image/layers.toml", key = "release_boards" }
+
+[[check]]
+name = "os-preview-rehearsal-{board}"
+# Board sealing checks the target and update origin offline. The dry-run
+# signer installs Java from Fedora mirrors and reads the generation series.
+egress = { to = ["0.0.0.0/0", "::/0"] }
+run = """
+set -eu
+image=/target/os/aarch64/preview-image-{board}
+out=/target/os/aarch64/preview-rehearsal-{board}
+bash tools/ci/os/image-size.sh board-{board} "$image/oci" "$out/size"
+bash tools/ci/publish/os-release.sh seal {board} "$image" "$out/sealed"
+bash tools/ci/publish/os-release.sh rehearse {board} "$out/sealed" "$out/rehearsal"
+"""
+needs = ["os-preview-image-{board}", "rpm-snapshot-aarch64", "os-assets", "signing-tools"]
+image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
+requires = ["arch=arm64", "disk-100g"]
+isolation = "vm"
+outputs = ["/target/os/aarch64/preview-rehearsal-{board}/rehearsal/release/receipt.json"]
+evidence = ["/target/os/aarch64/preview-rehearsal-{board}/size/**", "/target/os/aarch64/preview-rehearsal-{board}/sealed/*.log"]
+git = true
+timeout_secs = 10800
+default = false
+[check.matrix]
+board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 [[check]]
 name = "os-layer-image-x86_64"

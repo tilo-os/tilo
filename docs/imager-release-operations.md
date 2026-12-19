@@ -175,6 +175,13 @@ the ARM boot. For the complete signing rehearsal, run
 signer uses temporary keys and writes to a local OCI layout. Preview
 artifacts stay out of the release jobs.
 
+For a Snapdragon laptop, use its exact profile, for example
+`t test os-preview-rehearsal-lenovo-21n1-oled`. The four profiles share
+the ARM64 programs, payload, kernel and system. Each preview checks its
+image size, hardware profile, update origin and generation before writing
+a local publication receipt. Record a boot
+and recovery on the exact laptop and panel separately.
+
 Run `t test os-release-runtime` before requesting the production image builds.
 It resolves the runtime for this checkout, verifies the Cosign signature on
 the index and checks for both Linux architectures. Both release payloads
