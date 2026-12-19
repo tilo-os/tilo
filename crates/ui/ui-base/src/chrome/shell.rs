@@ -31,17 +31,36 @@ pub fn shelf_light(theme: &Theme, finish: &crate::tokens::Finish) -> Option<Shel
         .min(1.0);
     let light = colors.media.ink;
     let shade = colors.media.scrim;
-    Some(ShelfLight {
-        face: [
-            light.with_alpha(strength * 0.14),
-            light.with_alpha(0.0),
-            shade.with_alpha(strength * 0.045),
-            shade.with_alpha(strength * 0.22),
-        ],
-        rim: [
-            light.with_alpha(strength),
+    // The stock bar already catches light along its leading edge. In a
+    // dark room the foot needs reflected light too, or the glass sinks
+    // into the wallpaper between the tiles. Keep a contact shade by day.
+    let face = if colors.palette.dark {
+        [
             light.with_alpha(strength * 0.12),
-            light.with_alpha(strength * 0.62),
+            light.with_alpha(strength * 0.21),
+            light.with_alpha(strength * 0.16),
+            light.with_alpha(strength * 0.24),
+        ]
+    } else {
+        [
+            light.with_alpha(strength * 0.22),
+            light.with_alpha(strength * 0.08),
+            shade.with_alpha(strength * 0.03),
+            shade.with_alpha(strength * 0.14),
+        ]
+    };
+    // The browser supplies its own edge in place of the native glass painter.
+    let catch = if colors.palette.dark {
+        strength * 0.6
+    } else {
+        strength
+    };
+    Some(ShelfLight {
+        face,
+        rim: [
+            light.with_alpha(catch),
+            light.with_alpha(catch * 0.12),
+            light.with_alpha(catch * 0.35),
         ],
     })
 }

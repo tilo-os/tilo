@@ -315,6 +315,8 @@ pub struct Magnify {
     scroll: Vec2,
     /// Layout moved the dock under a still pointer after this frame's update.
     retarget: bool,
+    /// Wait for the new resting layout to be drawn before following the pointer again.
+    refitting: bool,
     clip: Option<Rect>,
     /// The pointer left the window since it was last seen: nothing magnifies until it is back.
     away: bool,
@@ -354,6 +356,7 @@ impl Magnify {
             spare: f64::INFINITY,
             scroll: Vec2::ZERO,
             retarget: false,
+            refitting: false,
             clip: None,
             away: false,
             motion: EffectiveMotion::default(),
@@ -439,11 +442,7 @@ impl Magnify {
         let Some(pointer) = self.anchor() else {
             return 0.0;
         };
-        let rest = if self.rest.width() > 0.0 && self.rest.height() > 0.0 {
-            self.rest
-        } else {
-            self.rect
-        };
+        let rest = self.rest;
         if rest.width() <= 0.0 || rest.height() <= 0.0 {
             return 0.0;
         }
@@ -582,6 +581,9 @@ impl Magnify {
             self.extra.snap(self.applied);
             return;
         }
+        if self.refitting {
+            return;
+        }
         let target = self.target();
         let timing = ControlChange::magnify(self.motion);
         let previous = self.extra.target();
@@ -675,7 +677,16 @@ impl Described for Magnify {
         }
         let scale = props.scale.unwrap_or(1.0).clamp(0.75, 2.5);
         let axis = props.axis.unwrap_or_default();
-        if (self.scale - scale).abs() > 1e-4 || self.tile != props.tile || axis != self.axis {
+        let resized = (self.scale - scale).abs() > 1e-4 || axis != self.axis;
+        if resized || self.tile != props.tile {
+            // Auto-fit can replace the provisional scale while the pointer
+            // already rests on a shortcut. Measure one unmagnified layout
+            // at the new pitch before Chrome holds the band's thickness.
+            if resized {
+                self.applied = 0.0;
+                self.extra.snap(0.0);
+                self.refitting = true;
+            }
             self.scale = scale;
             self.tile = props.tile;
             self.rest = Rect::ZERO;
@@ -836,10 +847,11 @@ impl Widget for Magnify {
         }
         // Laid at its own size, this is where the item rests: every pointer is measured from
         // here, so the item's growth never moves the place it is measured against.
-        if self.applied <= 1e-4 && (growth <= 1e-4 || self.rest.is_zero_area()) {
+        let first_layout = self.rest.is_zero_area();
+        if self.applied <= 1e-4 && (growth <= 1e-4 || first_layout) {
             self.rest = rect;
         }
-        if resized || movement != Vec2::ZERO {
+        if first_layout || resized || movement != Vec2::ZERO {
             self.retarget = (self.target() - self.extra.target()).abs() > 1e-4;
         }
     }
@@ -852,6 +864,12 @@ impl Widget for Magnify {
         )]
         let (scene, transform, text, theme, env) = ctx.parts();
         let now = frame_now();
+        // The solver can visit the previous bounds on its first pass.
+        // Use the same anchor as the frame the person actually sees.
+        if self.refitting {
+            self.refitting = false;
+            self.retarget = self.target() > 0.0;
+        }
         let held = !theme.motion().reduced() && self.child.has_held_press();
         let timing = if held {
             ControlChange::magnify(theme.motion())

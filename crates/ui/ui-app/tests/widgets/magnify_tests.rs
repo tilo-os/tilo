@@ -1631,3 +1631,80 @@ fn a_lone_shortcut_keeps_its_target_while_the_tray_fades_and_reverses() {
         );
     }
 }
+
+#[test]
+fn the_glass_dock_has_one_lit_edge_above_a_smooth_face() {
+    use tilo_ui_base::num::usize_of_f64;
+
+    let mut driver = shelf_driver(Theme::dark());
+    driver
+        .with_widget_mut(|dock: &mut ChromeBody| {
+            assert!(dock.set_props(ChromeProps {
+                shape: Some(ChromeShape::Rounded),
+                material: Some(ChromeMaterial::Glass),
+                reserve: true,
+                ..Default::default()
+            }));
+        })
+        .unwrap();
+    let band = Widget::get_rect(driver.widget_mut::<ChromeBody>().unwrap());
+    let (width, _) = driver.device_size();
+    let pixels = driver.render_rgba();
+    // Sample the flat span, away from rounded corners and the tiles.
+    let x = usize_of_f64(band.center().x);
+    let green = |y: f64| pixels[4 * (usize_of_f64(y) * width as usize + x) + 1];
+    for (edge, inward) in [(band.y0, 1.), (band.y1 - 1., -1.)] {
+        let rim = green(edge);
+        let next = green(edge + inward);
+        let face = green(edge + 2. * inward);
+        assert!(rim > next, "missing edge at {edge}: {rim}, {next}, {face}");
+        assert!(
+            next.abs_diff(face) < 10,
+            "double edge at {edge}: {rim}, {next}, {face}"
+        );
+    }
+}
+
+#[test]
+fn fitting_a_dock_under_a_still_pointer_keeps_its_new_thickness_on_exit() {
+    use tilo_ui_app::widget::arrange::{Distribute, Row as Shelf};
+
+    let tray = bottom_shelf(Box::new(scaled_dock(0.6, 1, Some(1.0))));
+    let root = Shelf::row()
+        .fill_width()
+        .distribute(Distribute::Center)
+        .push(Box::new(tray));
+    let mut driver = Driver::for_root(
+        tilo_ui_app::State::new(),
+        root,
+        (480, 150),
+        Theme::dark().with_reduce_motion(false),
+    );
+    driver.relayout();
+    let band = |d: &mut Driver| Widget::get_rect(d.widget_mut::<ChromeBody>().unwrap()).height();
+    let initial = band(&mut driver);
+    let at = driver.targets()["t0"].center();
+    driver.hover_at(at.x, at.y);
+    assert!(settle(&mut driver, &mut Vec::new()));
+    driver
+        .with_widget_mut(|tile: &mut Magnify| {
+            assert!(tile.set_props(MagnifyProps {
+                tile: Some("app-0".to_owned()),
+                scale: Some(1.4),
+                zoom: 0.6,
+                ..Default::default()
+            }));
+        })
+        .unwrap();
+    assert!(settle(&mut driver, &mut Vec::new()));
+    let fitted = band(&mut driver);
+    let raised = driver.targets()["t0"].height();
+    driver.hover_at(470., 135.);
+    assert!(settle(&mut driver, &mut Vec::new()));
+    assert!(raised > driver.targets()["t0"].height() + 4.);
+    assert!(
+        fitted > initial + 4.,
+        "the tray resized from {initial} to {fitted}"
+    );
+    assert_eq!(band(&mut driver), fitted);
+}

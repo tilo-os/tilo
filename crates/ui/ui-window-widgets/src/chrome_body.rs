@@ -328,9 +328,9 @@ impl ChromeBody {
         }
     }
 
-    /// A shallow lip across the dock's thickness. Keep the finish's own
-    /// lighting strength and draw inside the band so damage stays local.
-    fn glass_lip(
+    /// The material painter already strokes the glass rim. Only wash the
+    /// face here so there is one edge at every magnification.
+    fn glass_face(
         &self,
         scene: &mut Scene,
         transform: Affine,
@@ -346,14 +346,6 @@ impl ChromeBody {
         };
         let glaze = Gradient::new_linear(start, end).with_stops(light.face.as_slice());
         scene.fill(Fill::NonZero, transform, &glaze, None, &body);
-        let edge = Gradient::new_linear(start, end).with_stops(light.rim.as_slice());
-        scene.stroke(
-            &Stroke::new(1.0),
-            transform,
-            &edge,
-            None,
-            &RoundedRect::from_rect(rect.inset(-1.5), body.radii().top_left - 1.5),
-        );
     }
 
     fn painted_band(&mut self, theme: &Theme) -> Rect {
@@ -539,7 +531,7 @@ impl ChromeBody {
             && self.material == ChromeMaterial::Glass
             && let Some(light) = tilo_ui_base::chrome::shell::shelf_light(theme, &finish)
         {
-            self.glass_lip(scene, transform, body, &light);
+            self.glass_face(scene, transform, body, &light);
         }
         // The band's edge is the floating surfaces' one (`chrome::panel_border`), or the border a
         // theme draws round everything: a band stands over whatever wallpaper is under it as a
@@ -576,7 +568,10 @@ impl ChromeBody {
                     transform,
                     ink,
                     None,
-                    &RoundedRect::from_rect(rect.inset(-width / 2.0), radius + width / 2.0),
+                    &RoundedRect::from_rect(
+                        rect.inset(-width / 2.0),
+                        (radius - width / 2.0).max(0.0),
+                    ),
                 );
             }
         }
