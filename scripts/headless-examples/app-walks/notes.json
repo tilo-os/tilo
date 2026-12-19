@@ -205,6 +205,9 @@
     {
       "id": "tag",
       "said": "Tag the note",
+      "requires": [
+        "write"
+      ],
       "ops": {
         "tl": [
           {
@@ -247,6 +250,9 @@
     {
       "id": "tag-list",
       "said": "The tag stands beside the tree, counting the note that carries it",
+      "requires": [
+        "tag"
+      ],
       "ops": [
         {
           "must": {
@@ -301,6 +307,9 @@
     {
       "id": "import",
       "said": "Import a Markdown file",
+      "requires": [
+        "write"
+      ],
       "ops": {
         "tl": [
           {

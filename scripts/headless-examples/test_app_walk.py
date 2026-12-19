@@ -299,6 +299,30 @@ class TheStepsARunNames(unittest.TestCase):
             with self.subTest(requires=requires), self.assertRaisesRegex(walk.Failed, "read"):
                 walk.steps_in_walk(spec, ["read"])
 
+    def test_filtered_notes_tag_and_import_start_with_the_named_note(self):
+        _, spec = walk.load_walk("notes")
+        for names, targets in [
+            (["tag"], ["tag"]),
+            (["import"], ["import"]),
+            (["tag-list"], ["tag", "tag-list"]),
+            (["import", "tag", "write", "tag"], ["tag", "import"]),
+            (["import", "agent-edits-a-paragraph", "tag-list"],
+             ["agent-edits-a-paragraph", "tag", "tag-list", "import"]),
+        ]:
+            with self.subTest(names=names):
+                plan = walk.steps_in_walk(spec, names)
+                self.assertEqual([step["id"] for _, step in plan], ["open", "write", *targets])
+                self.assertIn({"launch": True}, plan[0][1]["ops"])
+                self.assertIn({"type": "Trip to Lisbon"}, plan[1][1]["ops"]["tl"])
+        self.assertEqual(walk.steps_in_walk(spec), list(enumerate(spec["steps"], start=1)))
+
+    def test_filtered_notes_cannot_run_without_the_title_step(self):
+        _, spec = walk.load_walk("notes")
+        for name in ("tag", "import"):
+            steps = [s for s in spec["steps"] if s["id"] in ("open", name)]
+            with self.subTest(name=name), self.assertRaisesRegex(walk.Failed, "write"):
+                walk.steps_in_walk({"steps": steps}, [name])
+
     def test_filtered_reader_opens_the_walks_book_and_turns_the_page(self):
         _, spec = walk.load_walk("ebook")
         plan = walk.steps_in_walk(spec, ["reader-collections"])
