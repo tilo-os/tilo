@@ -847,6 +847,13 @@ export function mountWebShell({
     workbench.side('');
   }
 
+  const searchActions = new Set(['set-spotlight', 'launcher-query', 'search', 'choose-search-row', 'filter-search']);
+  function appSessionAction(pressed) {
+    // An app's scoped search cannot spend the global launcher's result keys.
+    if (searchActions.has(String(pressed?.action || '').replace(/_/g, '-'))) return false;
+    return handleSessionAction(pressed);
+  }
+
   function openSplitPane(target) {
     pageViewer?.leave();
     const rawApp = typeof target === 'string'
@@ -922,7 +929,7 @@ export function mountWebShell({
       locale,
       initialSection: splitTarget.section || splitTarget.page || '',
       onToast: showToast,
-      onSessionAction: handleSessionAction,
+      onSessionAction: appSessionAction,
       onSplitOpen: openSplitPane,
       onNoticesChanged: positionToastHost,
       voiceController,
@@ -1211,7 +1218,17 @@ export function mountWebShell({
   let filterSearch;
   let searchSeq = 0;
 
+  let searchNotice;
+  function clearSearchNotice() {
+    searchNotice?.close();
+    searchNotice = null;
+  }
+
+  let stopWatchingSearch;
   function clearSearch() {
+    clearSearchNotice();
+    stopWatchingSearch?.();
+    stopWatchingSearch = null;
     filterSearch = null;
     lastSearchRows = [];
     shellHandle?.setReading('session:search', {
@@ -1223,6 +1240,7 @@ export function mountWebShell({
     if (overlayHere !== 'launcher') return;
     const q = String(rawQuery ?? '');
     const seq = ++searchSeq;
+    clearSearchNotice();
     shellHandle?.setReading('desktop:overlays', {here: overlayHere, spotlight: q});
     const needle = q.trim().toLowerCase();
     if (!needle) return clearSearch();
@@ -1250,6 +1268,7 @@ export function mountWebShell({
     // displayed rows can be chosen, using their original keys and indexes.
     let chosen = [];
     let searching = true;
+    let unavailable = false;
     function publish(kinds = chosen) {
       if (seq !== searchSeq) return;
       const available = groups.map(group => group.kind);
@@ -1264,29 +1283,88 @@ export function mountWebShell({
         }
       }
       shellHandle?.setReading('session:search', {
-        open: true, query: q, searching, kinds: available, chosen, selected: '', groups: visible,
+        // Only a successful empty answer may say that nothing matches.
+        // Local results remain selectable if the workspace source failed.
+        open: !unavailable || visible.length > 0, query: q, searching,
+        kinds: available, chosen, selected: '', groups: visible,
       });
     }
     filterSearch = publish;
     publish();
 
-    try {
-      const resources = await client.listResources('');
+    const {workspace, peer} = client;
+    const {actions, userPublicKey} = peer;
+    stopWatchingSearch?.();
+    const retire = () => {
       if (seq !== searchSeq) return;
+      ++searchSeq;
+      clearSearch();
+    };
+    actions?.retired?.addEventListener('abort', retire, {once:true});
+    stopWatchingSearch = () => actions?.retired?.removeEventListener('abort', retire);
+    const current = () => seq === searchSeq && client.peer === peer && workspace &&
+      peer.workspace === workspace && peer.userPublicKey === userPublicKey &&
+      actions && peer.actions === actions && !actions.retired?.aborted &&
+      peer.getSnapshot?.()?.phase === 'ready';
+    try {
+      if (!current()) throw new Error('Offline');
+      // The device answers workspace_records::search::request(Find) for
+      // this caller. It is a platform read, independent of installed apps.
+      const answer = await client.invoke({
+        provider: 'tilo.search', address: {resource: 'search', action: 'find'},
+      }, {needle: q.trim()});
+      if (!current()) return retire();
+      if (!Array.isArray(answer?.value)) throw new Error('Invalid search response');
       const resHits = [];
-      for (const r of resources) {
-        const title = String(r?.title || r?.name || r?.record || r?.id || '');
-        const app = String(r?.app || '');
-        if (!title && !app) continue;
-        if (title.toLowerCase().includes(needle) || app.toLowerCase().includes(needle)) {
-          const hit = {kind: 'resource', app, record: r?.record || r?.id || ''};
-          resHits.push(result(hit, `res:${JSON.stringify([app, hit.record])}`, title || app, app));
-          if (resHits.length >= 10) break;
-        }
+      const seen = new Set();
+      for (const hit of answer.value) {
+        // A record is the backing document. Its open action can name an
+        // individual item by anchor. Never substitute the document for it.
+        const app = installedApps.find(a => a.key === hit.app);
+        if (hit.workspace !== workspace || hit.locked || hit.opener || hit.open !== 'open' ||
+            hit.kind !== 'record' || !hit.label || !app) continue;
+        const prefix = 'tl:' + hit.app + ':';
+        const args = hit.arguments ?? {};
+        if (typeof args !== 'object' || Array.isArray(args) ||
+            Object.keys(args).some(name => name !== 'anchor')) continue;
+        // An item shown below the opener must be the same item it targets.
+        // Never reinterpret another action's arguments or fall back to a title.
+        const resource = Object.hasOwn(args, 'anchor') ? args.anchor : hit.resource;
+        if (hit.shows != null && hit.shows !== resource) continue;
+        if (typeof hit.resource !== 'string' || !hit.resource.startsWith(prefix) ||
+            typeof resource !== 'string' || !resource.startsWith(prefix) ||
+            !(resource === hit.resource || resource.startsWith(hit.resource + '/'))) continue;
+        const record = resource.slice(prefix.length);
+        if (!/^root-[a-z0-9-]+(?:\/[a-zA-Z0-9_-]+)+$/.test(record) || seen.has(resource)) continue;
+        seen.add(resource);
+        const row = {kind: 'resource', app: hit.app, record, current};
+        const context = [hit.place, hit.subtitle || app.name].filter(Boolean).join(' · ');
+        resHits.push(result(row, 'res:' + resource, hit.label, context));
+        if (resHits.length >= 10) break;
       }
-      if (resHits.length > 0) {
-        groups.push({kind: 'Workspace', icon: 'file-text', rows: resHits});
+      // Only the index supplies display context. Number remaining ties by
+      // destination key within this result set, without moving ranked rows.
+      const captions = new Map();
+      for (const row of resHits) {
+        const caption = JSON.stringify([row.title, row.subtitle]);
+        if (!captions.has(caption)) captions.set(caption, []);
+        captions.get(caption).push(row);
       }
+      for (const ties of captions.values()) {
+        if (ties.length < 2) continue;
+        const keys = ties.map(row => row.key).sort();
+        for (const row of ties) row.title += ' · ' + (keys.indexOf(row.key) + 1);
+      }
+      if (resHits.length) groups.push({kind: 'Workspace', icon: 'file-text', rows: resHits});
+    } catch {
+      if (seq !== searchSeq) return;
+      unavailable = true;
+      void localeMessages(globalThis, locale).then(messages => {
+        if (seq !== searchSeq) return;
+        searchNotice = showToast({
+          title: localized(messages, 'workspace-search-unavailable', 'Workspace search is unavailable.'),
+        });
+      });
     } finally {
       searching = false;
       publish();
@@ -1421,7 +1499,7 @@ export function mountWebShell({
         locale,
         initialSection: requestedSection,
         onToast: showToast,
-        onSessionAction: handleSessionAction,
+        onSessionAction: appSessionAction,
         onSplitOpen: openSplitPane,
         onNoticesChanged: positionToastHost,
         voiceController,
@@ -1539,13 +1617,21 @@ export function mountWebShell({
     unsubNotifChanges?.();
     unsubNotifDurable?.();
     unsubPresence = client.onPresence(() => syncPeopleReading());
+    function retireResults(app) {
+      if (overlayHere === 'launcher' && (app === 'tilo.workspace' || app === 'workspace/access')) {
+        ++searchSeq;
+        clearSearch();
+      }
+    }
     unsubNotifChanges = client.onChanges(changed => {
+      for (const change of changed) retireResults(change.app);
       if (changed.some(c => c.app === 'tilo.telling' || c.app === 'so.tilo.assistant' || c.app === 'so.tilo.chat')) {
         void pollTellingNotifications();
       }
     });
     unsubNotifDurable = client.onDurable(ev => {
       const app = ev?.record?.app;
+      retireResults(app);
       if (!app || app === 'tilo.telling' || app === 'so.tilo.assistant' || app === 'so.tilo.chat') {
         void pollTellingNotifications();
       }
@@ -1737,6 +1823,11 @@ export function mountWebShell({
     if (action === 'learn-control-hint') {
       return true;
     }
+    if (searchActions.has(action)) {
+      // Only the shell's unscoped launcher owns these global rows.
+      if ((pressed.workspace && pressed.workspace !== client.workspace) ||
+          arg.within != null || arg.scope != null || arg.app) return false;
+    }
     if (action === 'set-spotlight' || action === 'launcher-query') {
       const q = String(arg.query ?? arg.text ?? arg.spotlight ?? '');
       void runLauncherSearch(q);
@@ -1759,6 +1850,13 @@ export function mountWebShell({
         dialog.addEventListener('close', () => {
           if (commandDialog === dialog) commandDialog = null;
         }, {once: true});
+      } else if (hit?.kind === 'resource') {
+        const valid = arg.key === hit.key && hit.current();
+        setOverlay('none');
+        if (valid) void openSplitPane({app: hit.app, record: hit.record});
+        else void localeMessages(globalThis, locale).then(messages => {
+          showToast(localized(messages, 'search-result-unavailable', 'This result is unavailable.'));
+        });
       } else if (hit?.app) {
         openApp(hit.app);
       }
@@ -1938,6 +2036,9 @@ export function mountWebShell({
         (globalThis.cancelAnimationFrame || clearTimeout)(resizeRaf);
         resizeRaf = 0;
       }
+      ++searchSeq;
+      stopWatchingSearch?.();
+      clearSearchNotice();
       noticesObserver?.disconnect();
       doc.removeEventListener('keydown', onKeyDown, true);
       globalThis.removeEventListener?.('resize', onWindowResize);

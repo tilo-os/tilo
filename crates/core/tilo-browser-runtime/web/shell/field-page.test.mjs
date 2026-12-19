@@ -50,6 +50,167 @@ async function fixture(t, engineModule, files = {}, browserOptions = {}) {
   return tab;
 }
 
+
+test('global Search opens the selected Notes anchor even when titles match', async t => {
+  const tab = await fixture(t, `
+    const app = 'so.tilo.notes';
+    const field = '<div class="w-autocomplete"><input data-input-event="change" role="combobox" data-k="search" autofocus></div>';
+    let next = 0, rows = [], record;
+    export default function init() {}
+    export function web_open_app(_, path) {
+      record = null;
+      return JSON.stringify({ok:true, handle:++next, app:{app:path === 'apps/tl/notes' ? app : 'so.tilo.shell'}, body:'<nav></nav>'});
+    }
+    export function web_hydrate() { return '{"ok":true}'; }
+    export function web_set_reading(_, name, raw) {
+      const data = JSON.parse(raw);
+      if (name === 'desktop:overlays') return JSON.stringify({ok:true, body:data.here === 'launcher' ? field : '<nav></nav>'});
+      if (name === 'session:search') window.reading = data;
+      if (name === 'session:search' && !data.open) return JSON.stringify({ok:true,body:field});
+      if (name !== 'session:search' || !data.open) return '{"ok":true}';
+      rows = data.groups.flatMap(group => group.rows);
+      return JSON.stringify({ok:true, body:field + '<div role="listbox">' + rows.map((r,i) =>
+        '<button role="option" data-ev="press" data-k="pick' + i + '">' + r.title + ' ' + r.subtitle + '</button>').join('') + '</div>'});
+    }
+    export function web_active_document() {
+      return JSON.stringify({ok:true, document:record ? {app, record, windowTitle:'Packing'} : null});
+    }
+    export function web_act(_, raw) {
+      const cmd = JSON.parse(raw);
+      if (cmd.kind === 'open') {
+        window.opened.push(cmd.open);
+        record = window.wrong ? 'root-book/decoy' : cmd.open;
+        return JSON.stringify({ok:true, body:'<article>' + record + '</article>'});
+      }
+      const row = rows.find((r,i) => 'pick' + i === cmd.key);
+      if (!row && cmd.event !== 'change') return '{"ok":true}';
+      return JSON.stringify({ok:true, pressed:[{app:'so.tilo.session', resource:'so.tilo.session',
+        action:row ? 'choose-search-row' : 'search', argument:row ? {key:window.heldKey ?? row.key,row:row.index} : {query:cmd.value}}]});
+    }
+    export function web_close_app() {}
+  `, {'apps/tl/notes/app.tl':'app so.tilo.notes "Notes" ()', 'apps/tl/shell/app.tl':'app so.tilo.shell "Shell" ()'});
+  await tab.evaluate(`(async () => {
+    const {mountWebShell} = await import('/shell/host.mjs');
+    const app = 'so.tilo.notes', workspace = 'meadow', resource = 'tl:' + app + ':root-book';
+    const target = {provider:'tilo.search', address:{resource:'search',action:'find'}};
+    const hit = id => ({workspace, app, resource, kind:'record', open:'open', label:'Packing',
+      record:'book', item:true, shows:resource + '/' + id, arguments:{anchor:resource + '/' + id}});
+    window.opened = [];
+    window.queries = [];
+    window.retire = new AbortController();
+    window.peer = {workspace, userPublicKey:'af'.repeat(32), getSnapshot:() => ({phase:'ready'}),
+      actions:{retired:retire.signal,
+        catalogue:async () => ({rows:[]}),
+        async once(offered, arg) {
+          if (JSON.stringify(offered) !== JSON.stringify(target)) throw new Error('Unexpected action');
+          window.queries.push(arg.needle);
+          if (arg.needle === 'delayed') return new Promise(resolve => {
+            window.finishOld = () => resolve({state:'succeeded',output:{value:[hit('old')]}});
+          });
+          if (arg.needle === 'later') return new Promise((_, reject) => {
+            window.finishLate = () => reject(new Error('Cancelled'));
+          });
+          if (arg.needle === 'Notes') throw new Error('Unavailable');
+          if (arg.needle === 'refused') throw new Error('Denied');
+          if (arg.needle === 'Renamed') return {state:'succeeded',output:{value:[
+            {...hit('one'),label:'Renamed plan'}, {...hit('two'),label:'Renamed list'}]}};
+          const pair = window.context
+            ? [{...hit('one'), place:'Dock', subtitle:'Note'}, {...hit('two'), place:'Loft', subtitle:'Note'}]
+            : window.opened.length ? [hit('one'),hit('two')] : [hit('two'),hit('one')];
+          return {state:'succeeded',output:{value:arg.needle === 'empty' ? [] :
+            [{...hit('foreign'),workspace:'elsewhere'}, {...hit('locked'),locked:true},
+              {...hit('unsupported'),open:'delete'}, {...hit('wrong'),shows:resource + '/one'},
+              {...hit('missing'),arguments:{}}, {...hit('other'),opener:'so.tilo.tasks'},
+              {...hit('args'),arguments:{anchor:resource + '/args',unexpected:true}},
+              {...hit('foreign-owner'),shows:'tl:so.tilo.tasks:root-tasks/one'},
+              ...pair, hit('two')]}};
+        },
+        async read(provider,key) {
+          if (provider === 'store:' + app) return {records:[{record:'book'}]};
+          if (provider === app && key === 'book') return {records:[{record:key,document:'aabb'}]};
+          throw new Error('Unrelated read');
+        }
+      }};
+    window.shell = mountWebShell({peer});
+    window.picks = () => [...document.querySelectorAll('button[data-k^=pick]')];
+  })()`);
+  await tab.waitFor('document.documentElement.dataset.entry === "open"', {timeout:5000});
+  const search = async text => {
+    const count = await tab.evaluate('queries.length');
+    await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'k',modifiers:2});
+    await tab.waitFor('document.activeElement.role === "combobox"', {timeout:5000});
+    await tab.send('Input.insertText', {text});
+    await t.waitFor(async () => {
+      assert.deepEqual(await tab.evaluate('[queries.length, queries.at(-1)]'), [count + 1, text]);
+    }, {timeout:5000});
+  };
+  for (const id of ['one','two']) {
+    const expected = id === 'one' ? ['Packing · 2 Notes', 'Packing · 1 Notes'] : ['Packing · 1 Notes', 'Packing · 2 Notes'];
+    await search('Packing');
+    await tab.waitFor('picks().length === 2', {timeout:5000});
+    assert.deepEqual(await tab.evaluate('picks().map(b => b.innerText)'), expected);
+    const {result: {nodes}} = await tab.send('Accessibility.getFullAXTree');
+    assert.deepEqual(nodes.filter(n => n.role?.value === 'option').map(n => n.name.value), expected);
+    await tab.evaluate('picks()[1].focus()');
+    await tab.send('Input.dispatchKeyEvent', {type:'keyDown', key:'Enter', code:'Enter', windowsVirtualKeyCode:13, text:'\r'});
+    await tab.send('Input.dispatchKeyEvent', {type:'keyUp', key:'Enter', code:'Enter', windowsVirtualKeyCode:13});
+    await tab.waitFor(`document.querySelector('.w-split-pane article')?.innerText === 'root-book/${id}'`, {timeout:5000});
+  }
+  assert.deepEqual(await tab.evaluate('opened'), ['root-book/one','root-book/two']);
+  // A stale row index cannot override the original key after a rename and reorder.
+  await search('Renamed');
+  await tab.waitFor('picks().length === 2', {timeout:5000});
+  assert.deepEqual(await tab.evaluate('picks().map(b => b.innerText)'), ['Renamed plan Notes','Renamed list Notes']);
+  await tab.evaluate('window.heldKey="res:tl:so.tilo.notes:root-book/missing"; picks()[1].click()');
+  await tab.evaluate('new Promise(resolve => requestAnimationFrame(() => resolve(true)))');
+  assert.deepEqual(await tab.evaluate('opened'), ['root-book/one','root-book/two']);
+  assert.equal(await tab.evaluate('document.querySelector(".w-split-pane article")?.innerText'), 'root-book/two');
+  await tab.evaluate('window.heldKey="res:tl:so.tilo.notes:root-book/one"; picks()[1].click()');
+  await tab.waitFor('document.querySelector(".w-split-pane article")?.innerText === "root-book/one"', {timeout:5000});
+  assert.deepEqual(await tab.evaluate('opened'), ['root-book/one','root-book/two','root-book/one']);
+  await tab.evaluate('window.heldKey = null; window.wrong = window.context = true');
+  await search('Packing');
+  await tab.waitFor('picks().length === 2', {timeout:5000});
+  assert.deepEqual(await tab.evaluate('picks().map(b => b.innerText)'), ['Packing Dock · Note','Packing Loft · Note']);
+  await tab.evaluate('picks()[1].click()');
+  await tab.waitFor('document.querySelector(".w-split-pane .w-empty[role=status]")', {timeout:5000});
+  assert.equal(await tab.evaluate('document.body.innerText.includes("root-book/decoy")'), false);
+  const escape = () => tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'Escape'});
+  const unavailable = 'document.body.innerText.includes("Workspace search is unavailable.")';
+  await search('empty');
+  assert.deepEqual(await tab.evaluate('[window.reading.open,window.reading.searching,picks().length]'), [true,false,0]);
+  assert.equal(await tab.evaluate(unavailable), false);
+  await escape();
+  await search('refused');
+  await tab.waitFor(unavailable, {timeout:5000});
+  // Only a completed, open empty reading tells the launcher "Nothing matches".
+  assert.equal(await tab.evaluate('window.reading.open || window.reading.searching'), false);
+  await escape();
+  assert.equal(await tab.evaluate(unavailable), false);
+  await search('delayed');
+  await escape();
+  await search('later');
+  assert.equal(await tab.evaluate('window.reading.open && window.reading.searching'), true);
+  await escape();
+  await tab.evaluate('shell.setLocale("de-DE")');
+  await search('Notes');
+  const german = 'document.body.innerText.includes("Die Suche im Arbeitsbereich ist nicht verfügbar.")';
+  await tab.waitFor(german, {timeout:5000});
+  assert.deepEqual(await tab.evaluate('[window.reading.open, window.reading.searching, picks().map(b => b.innerText)]'),
+    [true, false, ['Notes']]);
+  await escape();
+  await search('Packing');
+  await tab.waitFor('picks().length === 2', {timeout:5000});
+  await tab.evaluate('finishOld(); finishLate(); new Promise(resolve => requestAnimationFrame(() => resolve(true)))');
+  assert.equal(await tab.evaluate(unavailable), false);
+  assert.equal(await tab.evaluate(german), false);
+  assert.deepEqual(await tab.evaluate('[window.reading.query, picks().length]'), ['Packing', 2]);
+  await tab.evaluate('retire.abort()');
+  await tab.waitFor('picks().length === 0', {timeout:5000});
+  assert.deepEqual(await tab.evaluate('opened'), ['root-book/one','root-book/two','root-book/one','root-book/two']);
+  await tab.evaluate('shell.dispose()');
+});
+
 test('the native editor reports the displayed detail and withdraws it on loss of access', async t => {
   const tab = await fixture(t, `
     const app = 'so.tilo.notes';
