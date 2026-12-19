@@ -2067,6 +2067,54 @@ fn moving_shortcuts_in_the_inspector_and_on_the_dock_changes_one_order() {
 }
 
 #[test]
+fn desktop_editor_changes_window_controls_without_switching_presets() {
+    let files = files_json(&app_files());
+    let mut page = open(
+        &files,
+        "apps/tl/shell",
+        r#"{"scenario":"choosing a desktop style","width":1280,"height":800}"#,
+    );
+    let shell = handle(&page);
+    for (style, icon) in [
+        ("Windows", "square"),
+        ("Frameless", ""),
+        ("Tilo", "maximize-2"),
+        ("macOS", "maximize-2"),
+    ] {
+        let label = format!(r#"aria-label="Window buttons: {style}""#);
+        let card = page["body"]
+            .as_str()
+            .expect("editor")
+            .split('<')
+            .find(|tag| tag.contains(&label))
+            .expect("window decoration choice");
+        page = fire(shell, card);
+        let body = page["body"].as_str().expect("updated desktop");
+        assert!(body.split('<').any(|tag| tag.contains("w-card selected")
+            && tag.contains(r#"aria-label="macOS""#)));
+        let header = body
+            .split_once(r#"class="w-window-bar""#)
+            .and_then(|(_, rest)| rest.split_once("</header>"))
+            .expect("live document header")
+            .0;
+        assert_eq!(header.contains("window-light close"), style == "macOS");
+        let zoom = header
+            .split('<')
+            .find(|tag| tag.contains(r#"aria-label="Maximize""#));
+        if icon.is_empty() {
+            assert!(zoom.is_none());
+            assert!(header.contains(r#"aria-label="This window""#));
+        } else {
+            assert!(
+                zoom.expect("maximize")
+                    .contains(&format!(r#"data-icon="{icon}""#))
+            );
+        }
+    }
+    assert!(tilolang_web::app_close(shell));
+}
+
+#[test]
 fn desktop_editor_shows_and_changes_the_actual_dock_fit() {
     fn fit_buttons(answer: &Json) -> Vec<&str> {
         answer["body"]

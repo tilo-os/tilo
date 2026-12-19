@@ -258,13 +258,7 @@ view edit_windows(s: Shell, width: Float) {
             }
         }
     }
-    ui.ToggleGroup(caption: "Window buttons", fill: true) {
-        for style in [WindowButtons.macos, WindowButtons.windows, WindowButtons.tilo] {
-            ui.Segment(style.label(), chosen: s.window_buttons == style) {
-                on press: set_window_buttons(s, style)
-            }
-        }
-    }
+    window_button_picker(s)
     ui.Toggle(shown: s.bar_shown, label: "Show the top bar") {
         on check(on): show_bar(s, on)
     }
@@ -674,8 +668,8 @@ view edit_panel(
     // Size the extra dock inspector for the longest of its three pages.
     // Keep the tabs still when switching, and scroll long shortcut lists.
     let page_height = if s.editing == "windows" {
-        // Two selectors and two switches. Leave the rest of the workspace visible.
-        let height = if compact { 264.0 } else { 284.0 }
+        // A preset row, two rows of window choices and two switches. Leave the rest of the workspace visible.
+        let height = if compact { 384.0 } else { 404.0 }
         room.min(height * (space.rem / 14.0).max(1.0))
     } else if picked != .none {
         let height = if compact {

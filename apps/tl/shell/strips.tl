@@ -158,8 +158,7 @@ fn matches_view(key: Text) -> Bool {
     } else if key == "strips" {
         shown_style() == "so.tilo.shell:strips"
     } else {
-        shown_style() == "so.tilo.shell:desktop"
-            and (shell.window_buttons == .macos) == (key == "macos")
+        shown_style() == "so.tilo.shell:desktop" and bar_is_traditional(shell) == (key == "macos")
     }
 }
 
@@ -1079,7 +1078,7 @@ view window_controls(s: LayoutStrip, shown: Option<LayoutPlace>, listed: Bool, c
             if s.maximized {
                 ui.Button(
                     "Restore",
-                    icon: .minimize_2,
+                    icon: if shell.window_buttons == .windows { .copy } else { .minimize_2 },
                     icon_only: true,
                     role: .plain,
                     size: .small,
@@ -1089,7 +1088,7 @@ view window_controls(s: LayoutStrip, shown: Option<LayoutPlace>, listed: Bool, c
             } else {
                 ui.Button(
                     "Maximize",
-                    icon: .maximize_2,
+                    icon: if shell.window_buttons == .windows { .square } else { .maximize_2 },
                     icon_only: true,
                     role: .plain,
                     size: .small,

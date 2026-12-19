@@ -7,6 +7,13 @@ scenario "choosing a desktop style" {
     use_workspace_view(viewing, "macos")
     let row = a_front_workspace(a, "Main")
     let work = a_strip(a, row, "Writing", 600)
+    if let held = a.strips.find(st -> st.key == work) {
+        held.canvas_x = 48
+        held.canvas_y = 40
+        held.canvas_width = 600
+        held.canvas_height = 530
+        held.placed = true
+    }
     a_note_place(a, work, 0)
     a.front = work
     let s = shell

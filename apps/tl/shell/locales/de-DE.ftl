@@ -17,6 +17,9 @@ d-cejnvssb = Shell
         [one] Shell
        *[other] Shells
     }
+    .untitled = Schreibtisch
+
+d-zovdulqu = Name
 
 d-qsrjrjkd = Vorgabe
     .doc = Die Vorgabe, aus der die Einstellungen zuletzt gemacht wurden; `tuned` sagt, ob die Person seither eine Einstellung geändert hat.
@@ -757,7 +760,6 @@ d-dpqvjh2f = Launcher
     .w-open = Öffnen
 
 d-outvdzmi = Layouts
-    .w-window-buttons = Fensterschaltflächen
     .w-bars-and-docks = Leisten und Docks
 
 d-5q3okayl = Layoutkarte
@@ -1347,7 +1349,6 @@ d-htrvh33d = Stilbereich
 
 d-tcyusdmx = Einstellungen des Desktopstils
     .w-size = Größe
-    .w-window-buttons = Fensterschaltflächen
     .w-show-the-top-bar = Obere Leiste zeigen
     .w-bar-edge = Leistenkante
     .w-bar-fit = Leistenform
@@ -3380,7 +3381,6 @@ d-ylpa7zq4-look = Darstellung
 d-xnvwwwfz = Fenster bearbeiten
     .w-show-the-dock = Dock anzeigen
     .w-show-the-top-bar = Obere Leiste anzeigen
-    .w-window-buttons = Fensterknöpfe
     .w-desktop-style = Desktop-Stil
 
 d-t6ijtyf3 = Fenstervorschau
@@ -3394,3 +3394,7 @@ d-4frhv5qh = Dock-Vorschau
 
 d-tuuyyhf4 = Name der Vorlage
     .w-tilo = Tilo
+
+d-s2sudn6v = Fensterschaltflächen
+    .w-window-buttons = Fensterschaltflächen
+    .w-window-buttons-2 = Fensterschaltflächen: { $label }

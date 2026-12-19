@@ -228,13 +228,7 @@ view theme_settings() {
 /// strip of choices that sets it, so what a person changes stands beside what it changes.
 view desktop_style_settings(s: Shell) {
     stack(gap: .related) {
-        ui.ToggleGroup(caption: "Window buttons", fill: true) {
-            for style in cases(WindowButtons) {
-                ui.Segment(style.label(), chosen: s.window_buttons == style) {
-                    on press: set_window_buttons(s, style)
-                }
-            }
-        }
+        window_button_picker(s)
         // A toggle carries its setting's name beside its switch and the whole row turns it, so the
         // row is the toggle alone: a text of the name beside it would say the setting twice, and
         // the two would meet at the panel's width.

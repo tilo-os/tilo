@@ -11,13 +11,7 @@
 view layouts(s: Shell) {
     stack(gap: .section) {
         workspace_gallery(viewing)
-        ui.ToggleGroup(caption: "Window buttons", fill: true) {
-            for style in cases(WindowButtons) {
-                ui.Segment(style.label(), chosen: s.window_buttons == style) {
-                    on press: set_window_buttons(s, style)
-                }
-            }
-        }
+        window_button_picker(s)
         section("Bars and docks") {
             row(gap: .related, align: .center) {
                 ui.Text(access(s), role: .subheading)
@@ -551,6 +545,79 @@ view dock_contents(s: Shell) {
                 on drop(moved: DockItem, at: Int): place_item(s, moved, at)
                 for item in saved_shortcuts(s, .none) {
                     shortcut_row(s, item, .none)
+                }
+            }
+        }
+    }
+}
+
+/// Compare the same controls in Settings and in the live inspector.
+/// These marks are inert. Pressing anywhere on a card chooses its style.
+view window_button_picker(s: Shell) {
+    stack(gap: .tight) {
+        ui.Text("Window buttons", role: .caption, secondary: true)
+        grid(min: 8rem, gap: .sibling) {
+            for style in cases(WindowButtons) {
+                let chosen = s.window_buttons == style
+                ui.Card(accessible_name: "Window buttons: {style.label()}", selected: chosen) {
+                    on activate: set_window_buttons(s, style)
+                    body: {
+                        stack(gap: .related) {
+                            row(align: .center, gap: .tight) {
+                                if style != .macos {
+                                    if chosen {
+                                        ui.Icon(.circle_check, accent: true, size: .small)
+                                    }
+                                    spacer
+                                }
+                                if style == .macos {
+                                    ui.Drawing(
+                                        [
+                                            ui.Shape.ellipse(
+                                                cx: 0.12,
+                                                cy: 0.5,
+                                                rx: 0.1,
+                                                ry: 0.36,
+                                                fill: .some(.danger),
+                                            ),
+                                            ui.Shape.ellipse(
+                                                cx: 0.5,
+                                                cy: 0.5,
+                                                rx: 0.1,
+                                                ry: 0.36,
+                                                fill: .some(.warning),
+                                            ),
+                                            ui.Shape.ellipse(
+                                                cx: 0.88,
+                                                cy: 0.5,
+                                                rx: 0.1,
+                                                ry: 0.36,
+                                                fill: .some(.success),
+                                            ),
+                                        ],
+                                        meaning: .decoration,
+                                        width: .some(50.0),
+                                        height: .some(14.0),
+                                    )
+                                    spacer
+                                    if chosen {
+                                        ui.Icon(.circle_check, accent: true, size: .small)
+                                    }
+                                } else if style == .frameless {
+                                    ui.Icon(.app_window, size: .small)
+                                } else {
+                                    ui.Icon(.minus, size: .small)
+                                    if style == .windows {
+                                        ui.Icon(.square, size: .small)
+                                    } else {
+                                        ui.Icon(.maximize_2, size: .small)
+                                    }
+                                    ui.Icon(.x, size: .small)
+                                }
+                            }
+                            ui.Text(style.label(), role: .label)
+                        }
+                    }
                 }
             }
         }

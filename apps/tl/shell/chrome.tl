@@ -140,7 +140,9 @@ enum ChromePreset {
 }
 
 /// The person's own shell document, reached as `shell` (`root shell: Shell`).
-type Shell {
+type Shell (title: name, untitled: "Desktop") {
+    // Keep the resource title independent of the selected inspector and shortcut IDs.
+    name: Text = ""
     /// The preset the settings were last made from; `tuned` says whether the person has
     /// changed a setting since.
     preset: ChromePreset = .tilo
@@ -513,7 +515,7 @@ action set_bar_size(s: Shell, size: Size) (label: "Bar size: {size}", group: "To
 /// Shows or hides the top bar: the one control that turns it on and off, so a person sees
 /// whether it is on where they press it.
 action show_bar(s: Shell, on: Bool (label: "Shown") = not s.bar_shown) (
-    icon: .eye,
+    icon: .panel_top,
     label: "Show the top bar",
     on: s.bar_shown,
 ) {
@@ -571,7 +573,7 @@ action set_dock_size(s: Shell, size: Size) (label: "Dock size: {size}", group: "
 /// Shows or hides the dock: the one control that turns it on and off, so a person sees
 /// whether it is on where they press it.
 action show_dock(s: Shell, on: Bool (label: "Shown") = not s.dock_shown) (
-    icon: .eye,
+    icon: .panel_bottom,
     label: "Show the dock",
     on: s.dock_shown,
 ) {

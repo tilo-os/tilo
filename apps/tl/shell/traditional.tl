@@ -392,7 +392,12 @@ view frame_buttons(a: Layout, p: LayoutPlace, lists: Bool, floating: Bool) {
             }
             if let s = strip {
                 if s.maximized {
-                    ui.Button("Restore", icon: .minimize_2, icon_only: true, role: .bar) {
+                    ui.Button(
+                        "Restore",
+                        icon: if shell.window_buttons == .windows { .copy } else { .minimize_2 },
+                        icon_only: true,
+                        role: .bar,
+                    ) {
                         on press: if shell.editing != "" {
                             edit_desktop(shell, "windows")
                         } else {
@@ -400,7 +405,14 @@ view frame_buttons(a: Layout, p: LayoutPlace, lists: Bool, floating: Bool) {
                         }
                     }
                 } else {
-                    ui.Button("Maximize", icon: .maximize_2, icon_only: true, role: .bar) {
+                    ui.Button(
+                        "Maximize",
+                        icon: if shell.window_buttons == .windows {
+                            .square
+                        } else { .maximize_2 },
+                        icon_only: true,
+                        role: .bar,
+                    ) {
                         on press: if shell.editing != "" {
                             edit_desktop(shell, "windows")
                         } else {
@@ -756,6 +768,12 @@ view traditional_bar() {
         BarRoom.roomy
     } else if space.compact { BarRoom.one } else { BarRoom.menus }
     let s = shell
+    // At large text sizes share one tray menu, as on a narrow taskbar.
+    // Never bring back a clock or status group the person turned off.
+    let tight_tray = space.compact
+        and space.width < 19.0
+        and s.bar_parts.any(part -> part.shown and part.kind == .clock)
+        and s.bar_parts.any(part -> part.shown and part.kind == .status)
     row(gap: .tight, align: .center, fill) {
         for part in s.bar_parts {
             if part.shown {
@@ -809,9 +827,13 @@ view traditional_bar() {
                     }
                     network_status()
                     battery_status(space.compact)
-                    bell(false)
-                    person_menu(false)
-                } else if part.kind == .clock {
+                    if tight_tray {
+                        clock_or_news(true, true, true, true)
+                    } else {
+                        bell(false)
+                        person_menu(false)
+                    }
+                } else if part.kind == .clock and not tight_tray {
                     clock_or_news(space.compact, bar_is_narrow(space.width), false, false)
                 } else if room == .roomy {
                     bar_part(part, false, false, true, false)
