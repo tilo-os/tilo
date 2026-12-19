@@ -6570,6 +6570,8 @@ export function mountTilolangApp({
       try {
         const owner = client.peer && editorOwner();
         const obsolete = () => disposed || (owner && !currentOwner(owner));
+        const readingDate = dateEdit;
+        const dateReceipt = readingDate?.receipt;
         readingEdits = new Set();
         const {byId, forget, commit} = await collectWorkspaceRecords({
           resolvedAppId,
@@ -6631,7 +6633,12 @@ export function mountTilolangApp({
           commit();
           documentReady = Boolean(documentView && byId.size && !hydrateQueued);
           if (typeof res.body === 'string') {
-            applyWebBody(res.body);
+            const staleDate = readingDate && readingDate === dateEdit && readingDate.receipt !== dateReceipt;
+            const reconcileDate = readingDate && readingDate === dateEdit && !staleDate
+              && !readingDate.pending && readingDate.receipt;
+            applyWebBody(res.body, {staleDate, reconcileDate, force:Boolean(reconcileDate)});
+            if (reconcileDate) delete readingDate.receipt;
+            if (staleDate) hydrateQueued ??= {};
           }
           for (const draft of beforeForget) {
             if (!surface.contains(draft.control)) draft.sequence.withdrawn = true;
@@ -7563,7 +7570,7 @@ export function mountTilolangApp({
     }
   }
 
-  function applyWebBody(html, {preserveInputValue = false, submitted = null, gesture = null, force = false} = {}) {
+  function applyWebBody(html, {staleDate = false, reconcileDate = false, preserveInputValue = false, submitted = null, gesture = null, force = false} = {}) {
     if (typeof html !== 'string') return;
     if (dateEdit && !liveDate(dateEdit)) {
       const {el} = dateEdit;
@@ -7630,12 +7637,19 @@ export function mountTilolangApp({
       // Removing a focused field can itself fire focusout while the engine
       // already addresses a different record. Never submit during that swap.
       const editing = dateEdit;
+      // Keep native segment selection while still painting unrelated incoming changes.
+      const protectDate = editing && (editing.pending || staleDate) && liveDate(editing);
+      const nativeDate = protectDate && editing.el.value;
       dateEdit = null;
       morphChildren(surface, tpl.content, active, preserveInputValue);
       if (editing && surface.contains(editing.el)) {
         const {el} = editing;
         const saved = el._tiloAppVal ?? el.defaultValue;
-        if (liveDate(editing) && doc.activeElement === el && saved === editing.before) {
+        if (liveDate(editing) && doc.activeElement === el && (protectDate || saved === editing.before)) {
+          if (protectDate && el.value !== nativeDate) el.value = nativeDate;
+          dateEdit = editing;
+        } else if (reconcileDate && liveDate(editing) && doc.activeElement === el && !editing.typing) {
+          el.value = editing.before = saved;
           dateEdit = editing;
         } else {
           el.value = saved;
@@ -8779,7 +8793,20 @@ export function mountTilolangApp({
     if (cancel || !el.validity.valid) el.value = before;
     else if (value !== undefined && value === el.value && value !== before) {
       edit.before = value;
+      const previous = forwardChain;
       sendWebCmd({kind:'edit', level:el.dataset.lvl || 'root', key:el.dataset.k, text:value, mode:'edit'});
+      if (forwardChain !== previous && edit === dateEdit) {
+        const pending = forwardChain;
+        edit.pending = pending;
+        // The queue settles on refusal too. Only a fresh reading establishes the value.
+        const settle = () => {
+          if (edit.pending !== pending) return;
+          delete edit.pending;
+          edit.receipt = pending;
+          if (liveDate(edit)) scheduleHydrate();
+        };
+        void pending.then(settle, settle);
+      }
     }
   }
   surface.addEventListener('keydown', ev => {

@@ -12516,3 +12516,101 @@ test('bound Settings slider keeps keyboard and drag previews until a current rea
   await tab.evaluate('pane.dispose(); true');
   assert.equal(await tab.evaluate('writes.length'),4);
 });
+
+test('rapid date steps keep focus through an earlier workspace read', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    let id = 'one';
+    function draw(value, pressed = []) {
+      return JSON.stringify({ok:true, handle:1, pressed, body:
+        '<input type="date" data-k="due" data-a="edit" data-field="day" data-record="root-tasks/'
+        + id + '" value="' + value + '"><button data-k="next" data-ev="press">Next</button><output>' + saved.other + '</output><input aria-label="Other" value="">'});
+    }
+    export function web_open_app() { return draw(saved.one); }
+    export function web_hydrate(_, raw) {
+      rendered.push(JSON.parse(JSON.parse(raw)[0][1]));
+      return draw(rendered.at(-1)[id]);
+    }
+    export function web_act(_, raw) {
+      const cmd = JSON.parse(raw);
+      if (cmd.key === 'next') {
+        id = 'two';
+        return draw(saved.two);
+      }
+      if (cmd.kind !== 'edit') return '{"ok":true}';
+      return draw(cmd.text, [{resource:'tl:so.tilo.tasks:root-tasks/' + id,
+        action:'edit-text', argument:{field:'day', value:cmd.text}}]);
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    window.saved = {one:'2026-12-31', two:'2027-01-10'};
+    window.warnings = []; window.calls = []; window.rendered = []; window.keys = []; window.reads = 0;
+    window.gate = Promise.withResolvers();
+    const client = {
+      workspace:'garden', onChanges() {},
+      async read(id) {
+        if (id.startsWith('store:')) return {records:[{record:'tasks'}]};
+        reads++;
+        return {records:[{document:JSON.stringify(saved)}]};
+      },
+      async invoke(app, action, args, {resource}) {
+        calls.push(args.value);
+        if (calls.length === 2 || calls.length === 8 || calls.length === 11) await gate.promise;
+        if (calls.length === 9) throw Object.assign(new Error('permission denied'), {code:'denied'});
+        saved[resource.split('/').at(-1)] = args.value;
+        if (calls.length === 10) throw new Error('connection lost');
+      },
+    };
+    await new Promise(onReady => window.pane = mountTilolangApp({
+      container:document.body, appDir:'apps/tl/tasks', appId:'so.tilo.tasks', client, onReady, onToast:message => warnings.push(message),
+    }));
+    window.field = pane.surface.querySelector('input');
+    field.focus();
+    document.addEventListener('keydown', e => {
+      if (e.key === 'ArrowDown') keys.push(e.target === field);
+    }, true);
+  })()`);
+  const press = async (key, windowsVirtualKeyCode) => {
+    for (const type of ['rawKeyDown','keyUp']) {
+      await tab.send('Input.dispatchKeyEvent', {type, key, code:key, windowsVirtualKeyCode});
+    }
+  };
+  // Exercise the day segment in this fixture's English Chromium control.
+  await press('ArrowRight', 39);
+  for (let i = 0; i < 7; i++) {
+    await press('ArrowDown', 40);
+    if (i === 1) await tab.evaluate('window.start = reads; saved.other = 12; pane.refresh()');
+  }
+  assert.deepEqual(await tab.evaluate('[reads > start, field.value, calls.length]'), [true, '2026-12-24', 2]);
+  assert.equal(await tab.evaluate('pane.surface.querySelector("output").textContent'), '12');
+  assert.deepEqual(await tab.evaluate('keys'), Array(7).fill(true));
+  await tab.evaluate('gate.resolve()');
+  await t.waitFor(async () => assert.equal(await tab.evaluate('rendered.at(-1).one'), '2026-12-24'));
+  assert.deepEqual(await tab.evaluate('calls'), [30,29,28,27,26,25,24].map(day => '2026-12-' + day));
+
+  await tab.evaluate('window.gate = Promise.withResolvers()');
+  await press('ArrowDown', 40);
+  assert.equal(await tab.evaluate('calls.length'), 8);
+  await tab.evaluate("pane.surface.querySelector('[data-k=next]').click(); window.field = pane.surface.querySelector('input'); field.focus(); gate.resolve()");
+  await t.waitFor(async () => assert.equal(await tab.evaluate('rendered.at(-1).one'), '2026-12-23'));
+  assert.deepEqual(await tab.evaluate('[document.activeElement === field, field.value, saved.two, calls.length]'), [true, '2027-01-10', '2027-01-10', 8]);
+
+  await press('ArrowRight', 39);
+  await press('ArrowDown', 40);
+  await t.waitFor(async () => assert.deepEqual(await tab.evaluate('[warnings.length, field.value, document.activeElement === field]'), [1, '2027-01-10', true]));
+  await tab.evaluate('window.start = reads');
+  await press('ArrowDown', 40);
+  await t.waitFor(async () => assert.equal(await tab.evaluate('reads > start && warnings.length === 2'), true));
+  assert.deepEqual(await tab.evaluate('[calls.length, field.value, saved.two, document.activeElement === field, warnings.every(Boolean)]'), [10, '2027-01-09', '2027-01-09', true, true]);
+
+  await tab.evaluate('window.gate = Promise.withResolvers()');
+  await press('ArrowDown', 40);
+  await t.waitFor(async () => assert.equal(await tab.evaluate('calls.length'), 11));
+  await tab.evaluate('window.other = pane.surface.querySelector("input[aria-label=Other]"); other.focus()');
+  await tab.send('Input.insertText', {text:'Maps'});
+  await tab.evaluate('gate.resolve()');
+  await t.waitFor(async () => assert.equal(await tab.evaluate('rendered.at(-1).two'), '2027-01-08'));
+  assert.deepEqual(await tab.evaluate('[document.activeElement === other, other.value, calls.length]'), [true, 'Maps', 11]);
+});

@@ -1412,6 +1412,18 @@ impl Checker<'_> {
         );
         let view = Ex::local(n, Ty::View);
         self.bind_part(&view, d, b, field, span);
+        let label = field
+            .label
+            .clone()
+            .unwrap_or_else(|| crate::resolve::sentence_case(&field.name));
+        let message = crate::messages::key_of(&field.id);
+        let args = self.text_pairs(Vec::new());
+        let translated = Ex::host(
+            Imp::Word,
+            vec![Ex::str(&message), args, Ex::str(&label)],
+            Ty::Text,
+        );
+        self.prop(view.clone(), "label", translated, span);
         if matches!(field.ty, Ty::Option(_)) {
             self.emit(host(
                 Imp::UiPropB,

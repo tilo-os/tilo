@@ -1418,10 +1418,15 @@ mod task_detail_input {
     use serde_json::json;
 
     fn detail() -> (u32, String) {
+        localized_detail("en-US")
+    }
+
+    fn localized_detail(locale: &str) -> (u32, String) {
         let home = open(
             &files_json(&app_files()),
             "apps/tl/tasks",
-            r#"{"scenario":"an open inbox","width":1440,"height":900}"#,
+            &json!({"scenario":"an open inbox","width":1440,"height":900,"locale":locale})
+                .to_string(),
         );
         let h = handle(&home);
         let row = home
@@ -1547,6 +1552,20 @@ mod task_detail_input {
     }
 
     #[test]
+    fn due_date_uses_the_field_translation() {
+        let (h, body) = localized_detail("de-DE");
+        let date = body
+            .split("<input ")
+            .skip(1)
+            .filter_map(|s| s.split_once('>').map(|v| v.0))
+            .find(|tag| tag.contains(r#"type="date""#))
+            .expect("due date");
+        assert_eq!(attr(date, "aria-label"), "Fällig");
+        assert_eq!(attr(date, "data-a"), "edit");
+        assert!(tilolang_web::web_close_app(h));
+    }
+
+    #[test]
     fn a_completed_due_date_edits_only_the_open_task() {
         let (h, body) = detail();
         let task = attr(control(&body, "Enter task title"), "data-record");
@@ -1556,6 +1575,7 @@ mod task_detail_input {
             .filter_map(|s| s.split_once('>').map(|v| v.0))
             .find(|tag| tag.contains(r#"type="date""#))
             .expect("due date");
+        assert_eq!(attr(date, "aria-label"), "Due");
         assert_eq!(attr(date, "data-a"), "edit");
         let out = edit(h, date, "2026-12-26");
         assert_eq!(out["pressed"].as_array().expect("calls").len(), 1);
