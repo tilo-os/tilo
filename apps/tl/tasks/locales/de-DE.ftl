@@ -1070,9 +1070,9 @@ d-laxsa3x6 = Projekt
 
 d-laxsa3x6-p = P
 
-d-dshqxolf = Eingang
-    .doc = Nimmt eine Aufgabe aus ihrem Projekt, zurück in den Eingang.
-    .w-it-is-in-the-inbox-already = Sie ist schon im Eingang
+d-dshqxolf = Aus Projekt entfernen
+    .doc = Entfernt die Aufgabe aus ihrem Projekt und behält den Zeitplan bei.
+    .w-this-task-has-no-project = Diese Aufgabe gehört zu keinem Projekt
 
 d-c6y4cxdd = Zuweisen
     .doc = Gibt eine Aufgabe jemandem, oder niemandem.
@@ -1413,7 +1413,8 @@ d-wglq4nhr = Aufgabenseite neben der Liste
     .w-stop-waiting = Nicht mehr warten
     .w-nobody = Niemand
     .w-add-notes = Notizen hinzufügen
-    .w-inbox = Eingang
+    .w-project = Projekt
+    .w-no-project = Kein Projekt
     .w-points = { $e } Punkte
     .w-estimate = Schätzung
     .w-no-estimate = Keine Schätzung
@@ -1480,7 +1481,8 @@ d-mtmufg3w = Aufgabenseite
     .w-waiting-for = Wartet auf { $waiting_for }
     .w-stop-waiting = Nicht mehr warten
     .w-add-notes = Notizen hinzufügen
-    .w-inbox = Eingang
+    .w-project = Projekt
+    .w-no-project = Kein Projekt
     .w-points = { $e } Punkte
     .w-estimate = Schätzung
     .w-no-estimate = Keine Schätzung

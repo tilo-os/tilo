@@ -1683,6 +1683,47 @@ fn a_subtask_opens_a_closed_parent_and_moves_out_again() {
 }
 
 #[test]
+fn a_scheduled_task_can_leave_a_project_without_moving_to_the_inbox() {
+    let (ada, root) = workspace();
+    let one = task(&ada, &root, "Confirm the delivery");
+    let project = plan(&ada, &root, "Launch");
+    call(&ada, "due_tomorrow", vec![one.clone()]);
+    ada.commit();
+    let due = read(&ada, &one, "due");
+    let mut view = crate::tasks::task_page(&ada, &one);
+    for (button, label) in [("Project", "No project"), ("Remind", "No reminder")] {
+        let item = view
+            .tree()
+            .of_kind("ui.MenuButton")
+            .into_iter()
+            .find(|item| item.props.get("label") == Some(&Value::text(button)))
+            .unwrap_or_else(|| panic!("the task offers {button}"))
+            .of_kind("ui.MenuItem")
+            .into_iter()
+            .find(|item| item.props.get("label") == Some(&Value::text(label)))
+            .unwrap_or_else(|| panic!("the task offers {label}"));
+        assert_eq!(
+            item.props.get("checked"),
+            Some(&Value::Bool(true)),
+            "{:?}",
+            item.props
+        );
+        assert_eq!(item.props.get("disabled"), Some(&Value::Bool(true)));
+    }
+    for (label, expected) in [("Launch", target(&project)), ("No project", None)] {
+        let key = key_of(&view, "ui.MenuItem", &|item| {
+            item.props.get("label") == Some(&Value::text(label))
+                && item.props.get("disabled") != Some(&Value::Bool(true))
+        });
+        view.fire_with(&key, "choose", None).unwrap();
+        ada.commit();
+        view.poll_patches().unwrap();
+        assert_eq!(target(&read(&ada, &one, "project")), expected);
+        assert_eq!(read(&ada, &one, "due"), due);
+    }
+}
+
+#[test]
 fn a_days_presets_and_a_reminder_move_with_the_task() {
     let (ada, root) = workspace();
     let one = task(&ada, &root, "Due soon");

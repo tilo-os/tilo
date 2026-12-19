@@ -1916,9 +1916,13 @@ action file(t: Task, p: Project) (
     t.project = p
 }
 
-/// Takes a task out of its project, back to the inbox.
-action unfile(t: Task) (label: "Inbox", icon: .inbox, group: "Move to project") {
-    require t.project != .none "It is in the inbox already"
+/// Removes the task from its project, keeping its schedule.
+action unfile(t: Task) (
+    label: "Remove from project",
+    icon: .circle_minus,
+    group: "Move to project",
+) {
+    require t.project != .none "This task has no project"
     t.project = .none
 }
 
@@ -3503,20 +3507,25 @@ template view task_body(t: Task) {
         }
         std.body() {
             std.suggestions(t)
-            // Let the project and reminder controls use any space left beside the time.
+            // Share the last line of properties with the compact task actions.
             facts(t) {
                 if let clock = scheduled_clock(t) {
-                    ui.Button(clock, icon: .clock, size: .small, role: .plain) {
+                    ui.Button(clock, icon: .clock, size: .small, role: .bar) {
                         on press: set_time(t)
                     }
                 }
                 ui.MenuButton(
-                    t.project?.name ?? "Inbox",
+                    t.project?.name ?? "Project",
                     icon: .folder,
                     size: .small,
-                    role: .plain,
+                    role: .bar,
                 ) {
-                    ui.MenuItem("Inbox", icon: .inbox, checked: t.project == .none) {
+                    ui.MenuItem(
+                        "No project",
+                        icon: .circle_minus,
+                        checked: t.project == .none,
+                        disabled: t.project == .none,
+                    ) {
                         on choose: unfile(t)
                     }
                     for p in tasks.projects {
@@ -3529,7 +3538,7 @@ template view task_body(t: Task) {
                     if let e = t.estimate { "{e} points" } else { "Estimate" },
                     icon: .gauge,
                     size: .small,
-                    role: .plain,
+                    role: .bar,
                 ) {
                     for n in [1, 2, 3, 5, 8, 13] {
                         ui.MenuItem("{n}", checked: t.estimate == .some(n)) {
@@ -3544,12 +3553,17 @@ template view task_body(t: Task) {
                     if t.remind == .none { "Remind" } else { "Reminder set" },
                     icon: .bell,
                     size: .small,
-                    role: .plain,
+                    role: .bar,
                 ) {
                     ui.MenuItem("Remind me…", icon: .bell) {
                         on choose: remind_at(t)
                     }
-                    ui.MenuItem("No reminder", icon: .bell_off, checked: t.remind == .none) {
+                    ui.MenuItem(
+                        "No reminder",
+                        icon: .bell_off,
+                        checked: t.remind == .none,
+                        disabled: t.remind == .none,
+                    ) {
                         on choose: remind_clear(t)
                     }
                 }
