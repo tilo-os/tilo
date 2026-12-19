@@ -1623,6 +1623,7 @@ async function connect({
   /** One workspace request, in the shape the page draws (`workspaces.rs`). */
   const ask = async (op, args) => JSON.parse(await peer.workspaces(op, JSON.stringify(args ?? {})));
   const membership = {
+    finishAssistant: agent => ask('finishAssistant', {workspace, agent}),
     createInvitation: ({role = 'editor', expiresIn = 7 * 86_400, waitListEntry = null} = {}) =>
       ask('invite', {workspace, role, expiresInSeconds: Math.floor(expiresIn), inviterName: displayName,
         ...(waitListEntry ? {waitListEntry} : {})}),

@@ -33,6 +33,7 @@ struct WorkspacesArgs {
     name: String,
     role: String,
     expires_in_seconds: Option<u64>,
+    agent: String,
     inviter_name: Option<String>,
     wait_list_entry: Option<String>,
     user_public_key: Option<String>,
@@ -273,6 +274,40 @@ impl WasmPeer {
             serde_json::from_str(if args.is_empty() { "{}" } else { &args }).map_err(js_error)?;
         let id = args.workspace.clone();
         let answer = match op {
+            // The host made the record. Only this person's own device can
+            // sign its admission and the shortcut that starts its replies.
+            "finishAssistant" => {
+                let workspace = tilo_desktop_model::WorkspaceId::parse(&id)
+                    .ok_or_else(|| js_error("No workspace selected"))?;
+                let agent = args.agent.as_str();
+                if agent.is_empty() || agent.len() > 128 || agent.chars().any(char::is_control) {
+                    return Err(js_error("Invalid assistant id"));
+                }
+                let engine = self.handle.engine();
+                let identity = engine.identity();
+                let cert = &identity.device_cert;
+                let person = hex::encode(cert.user_public_key);
+                let membership = tilo_session_client::membership::Membership::of(engine, workspace);
+                let save = tilo_peer_state::agent_shortcuts::save_triggers(
+                    &id,
+                    agent,
+                    "Assistant",
+                    cert,
+                    identity.signer.as_ref(),
+                )
+                .await
+                .map_err(js_error)?;
+                membership
+                    .commit(&tilo_peer_state::agent_shortcuts::admit(
+                        &id, agent, &person,
+                    ))
+                    .await
+                    .map_err(js_error)?;
+                membership.settled(&self.handle).await.map_err(js_error)?;
+                membership.write(&[save]).await.map_err(js_error)?;
+                membership.settled(&self.handle).await.map_err(js_error)?;
+                Value::Null
+            }
             "workspaces" => Value::Array(
                 workspace_list(self.workspaces_request(WorkspacesRequest::List).await?)?
                     .iter()

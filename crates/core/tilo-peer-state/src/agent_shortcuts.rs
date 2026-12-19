@@ -13,13 +13,49 @@ use tilo_automation::{
     TriggerSpec,
 };
 
+/// The standard membership change for an agent created by this person.
+/// The workspace decides the grant when the person's device submits it.
+#[must_use]
+pub fn admit(workspace: &str, agent: &str, person: &str) -> tilo_action_policy::Change {
+    use tilo_action_policy::{Answer, Change, Grant, Grantee, TreePath};
+    Change::Grant(Grant::new(
+        format!("agent-member:{agent}"),
+        Grantee::agent(agent, person.to_owned()),
+        TreePath::workspace(workspace),
+        tilo_action_types::KindSet::READ_UNDOABLE,
+        Answer::Allow,
+        Grantee::person(person.to_owned()),
+    ))
+}
+
+/// Save the default triggers for an agent of this device's person.
+/// The host can run them only with that person's signed proof.
+///
+/// # Errors
+/// The device refused to sign the shortcut.
+pub async fn save_triggers(
+    workspace: &str,
+    agent: &str,
+    name: &str,
+    device: &tilo_user_identity::DeviceCert,
+    signer: &dyn collab_types::signer::DeviceSigner,
+) -> Result<crate::workspace_membership::WorkspaceMembershipCommand, String> {
+    use crate::workspace_membership::{SettingsChange, WorkspaceMembershipCommand};
+    let person = hex::encode(device.user_public_key);
+    let mut shortcut = triggers(agent, &person, name);
+    crate::workspace::sign_saved_shortcut_async(workspace, &mut shortcut, device, signer).await?;
+    Ok(WorkspaceMembershipCommand::Settings(
+        SettingsChange::Shortcuts(tilo_automation::ShortcutChange::Save(Box::new(shortcut))),
+    ))
+}
+
 /// The provider the agents' answers are taken under in the daemon's dispatch.
 pub const PROVIDER: &str = "tilo.agents";
 /// The kind of resource an agent is published as.
 pub const AGENT_KIND: &str = "agents.agent";
 /// The action that starts an agent's turn on what triggered it.
 pub const ANSWER: &str = "answer";
-/// The argument that names the change that started the turn ([`crate::work::Where`]).
+/// The argument that names the change that started the turn (the turn’s cause).
 pub const CAUSE: &str = "cause";
 
 /// tilolang Chat, whose messages an agent is mentioned and written to in.
@@ -54,7 +90,7 @@ pub fn assignment_generation(event: &tilo_automation::dispatch::DocumentEvent) -
 pub fn answers_change(shortcut: &Shortcut) -> bool {
     matches!(shortcut.steps.as_slice(),
         [Step { kind: StepKind::Invoke { action, .. }, .. }]
-        if action.app == tilo_workspace_agent::OWNER
+        if action.app == tilo_actions::remote::WORKSPACE_AGENTS_APP
             && action.kind == AGENT_KIND
             && action.action == ANSWER)
 }
@@ -311,7 +347,11 @@ fn answering(
         steps: vec![Step::new(
             ANSWER,
             StepKind::Invoke {
-                action: ActionKey::new(tilo_workspace_agent::OWNER, AGENT_KIND, ANSWER),
+                action: ActionKey::new(
+                    tilo_actions::remote::WORKSPACE_AGENTS_APP,
+                    AGENT_KIND,
+                    ANSWER,
+                ),
                 resource: Selector::Fixed(agent_resource(agent)),
                 args: step_args,
                 appearance: None,
@@ -332,7 +372,7 @@ fn answering(
 /// none would fire and start no turn.
 fn answering_grant(agent: &str, triggers: &[TriggerSpec]) -> Vec<tilo_action_policy::Rule> {
     let mut grant = vec![tilo_automation::grant::action_rule(
-        tilo_workspace_agent::OWNER,
+        tilo_actions::remote::WORKSPACE_AGENTS_APP,
         AGENT_KIND,
         Some(&agent_resource(agent)),
         ANSWER,

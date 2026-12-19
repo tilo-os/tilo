@@ -20,7 +20,7 @@ use automerge::{AutoCommit, ROOT, ReadDoc, ScalarValue, Value};
 pub use rows::{GovernanceRow, changed_rows, changed_rows_by, governance_rows};
 pub use saved_shortcut::{
     Saver, proven, proven_saver, sign_saved_shortcut, sign_saved_shortcut_as_agent,
-    workspace_revocations,
+    sign_saved_shortcut_async, workspace_revocations,
 };
 use std::collections::BTreeMap;
 use tilo_automerge::ReadTyped as _;

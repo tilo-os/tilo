@@ -45,6 +45,7 @@ tilo_automerge_isolate::test_worker!();
 /// Actions between the devices of a workspace, with no host in between.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod actions;
+pub mod agent_shortcuts;
 mod cached_document;
 /// Two devices of one workspace syncing with no host between them, over
 /// whatever carries their link: a native device's iroh connection or a page's

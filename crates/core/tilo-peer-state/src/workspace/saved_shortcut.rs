@@ -29,14 +29,29 @@ pub fn sign_saved_shortcut(
     device: &DeviceCert,
     key: &dyn DeviceSigner,
 ) -> Result<(), String> {
+    collab_types::signer::answered_now(sign_saved_shortcut_async(workspace, shortcut, device, key))
+        .ok_or_else(|| "the device signs asynchronously".to_owned())?
+}
+
+/// Save with the same proof when the certified device signs through `WebCrypto`.
+///
+/// # Errors
+/// The device key refused to sign, did not match the certificate or could not encode it.
+pub async fn sign_saved_shortcut_async(
+    workspace: &str,
+    shortcut: &mut Shortcut,
+    device: &DeviceCert,
+    key: &dyn DeviceSigner,
+) -> Result<(), String> {
     if key.device_public_key() != device.device_public_key {
         return Err("the signing key is not the certified device's".into());
     }
     shortcut.saved_by = Some(hex::encode(device.user_public_key));
     shortcut.saved_proof = None;
-    let signature =
-        collab_types::signer::sign_now(key, shortcut.saved_signing_digest(workspace).to_vec())
-            .map_err(|error| error.to_string())?;
+    let signature = key
+        .sign(shortcut.saved_signing_digest(workspace).to_vec())
+        .await
+        .map_err(|error| error.to_string())?;
     shortcut.saved_proof = Some(SavedProof {
         device_cert: serde_json::to_value(device).map_err(|error| error.to_string())?,
         signature: hex::encode(signature),

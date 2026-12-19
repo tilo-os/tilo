@@ -39,7 +39,7 @@ pub mod own_device;
 // for them, which a page cannot.
 /// The shortcut a new agent comes with, which starts its turn.
 #[cfg(feature = "agents")]
-pub mod agent_shortcuts;
+pub use tilo_peer_state::agent_shortcuts;
 /// What changed in the records of the workspaces a device holds.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod change_feed;

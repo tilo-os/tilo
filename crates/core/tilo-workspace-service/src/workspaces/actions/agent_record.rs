@@ -377,15 +377,7 @@ impl Workspaces {
         if admitted {
             return;
         }
-        let grant = tilo_action_policy::Grant::new(
-            format!("agent-member:{agent}"),
-            tilo_action_policy::Grantee::agent(agent, person.to_owned()),
-            TreePath::workspace(workspace),
-            tilo_action_types::KindSet::READ_UNDOABLE,
-            Answer::Allow,
-            tilo_action_policy::Grantee::person(person.to_owned()),
-        );
-        let change = tilo_action_policy::Change::Grant(grant);
+        let change = tilo_peer_state::agent_shortcuts::admit(workspace, agent, person);
         let command =
             tilo_peer_state::workspace_membership::WorkspaceMembershipCommand::Member { change };
         if let Err(error) = self.commit_own_change(workspace, command, None).await {
