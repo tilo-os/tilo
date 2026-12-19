@@ -118,7 +118,13 @@ ok "$APP installed from search on this device in $((SECONDS - started)) s"
 device_runtimes | grep -Fx "$RUNTIME" >/dev/null || die "$APP was installed without its runtime $RUNTIME on this device"
 press Open
 deadline=$((SECONDS + 120))
-until control windows --json | grep -qi "x11-calc\|$APP"; do
+# The shell holds a place for the app before it starts. Its first-run
+# dialog can belong to Zenity and name the app only in the title.
+until control windows --json | jq -e --arg app "$APP" '
+  any(.[]; .window != null and .frames > 0 and
+    (.app_id == $app or .app_id == ($app + ".desktop") or
+     ((.title // "") | ascii_downcase | contains($app | split(".") | last | ascii_downcase))))
+' >/dev/null; do
   [ "$SECONDS" -lt "$deadline" ] || die "$APP did not open a window after installing: $(control windows --json)"
   sleep 3
 done
