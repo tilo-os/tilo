@@ -1823,6 +1823,8 @@ impl Moved {
 /// moved ([`Self::labels_since`]). A change elsewhere, or one the store cannot name (the
 /// workspace moved on from another device), reads every published document again.
 pub struct Publications {
+    /// The session's workspace port sees pending page reads even when iteration yields no rows.
+    workspace: Option<(Rc<std::cell::Cell<bool>>, tilo_action_policy::MemberAccess)>,
     watch: Watch,
     /// Each the very tree it was while the document publishes the same: a reader holding it
     /// knows by its pointer that nothing in it changed.
@@ -1957,6 +1959,7 @@ impl Publications {
     #[must_use]
     pub fn new(host: &crate::host::Host) -> Self {
         Self {
+            workspace: None,
             watch: host.store().watch(),
             trees: BTreeMap::new(),
             revision: 0,
@@ -1978,6 +1981,55 @@ impl Publications {
             unanswered: BTreeSet::new(),
             answered: false,
         }
+    }
+
+    /// Publish the service's workspace documents. Its port marks any pending read, including
+    /// the count or next page of a collection, while the document is being built.
+    #[must_use]
+    pub fn in_workspace(host: &crate::host::Host, pending: Rc<std::cell::Cell<bool>>) -> Self {
+        let mut publications = Self::new(host);
+        publications.workspace = host.authority().access().map(|access| (pending, access));
+        publications
+    }
+
+    /// Keep a whole document only in the same workspace under unchanged access. A real empty
+    /// collection, removal or refusal is an answer and takes effect immediately.
+    fn read_update(
+        &mut self,
+        host: &crate::host::Host,
+        planner: &Arc<dyn Planner>,
+        doc: &str,
+        reach: Option<&Reached>,
+    ) -> Result<Option<ResourceSpec>, ()> {
+        if let Some((pending, _)) = &self.workspace {
+            pending.set(false);
+        }
+        let tree = self.read(host, planner, doc, reach);
+        let waiting = self
+            .workspace
+            .as_ref()
+            .is_some_and(|(pending, _)| pending.get());
+        if waiting || (tree.is_none() && !host.store().answers(doc)) {
+            self.unanswered.insert(doc.to_owned());
+            return if self.same_access(host) {
+                Err(())
+            } else {
+                Ok(None)
+            };
+        }
+        Ok(tree)
+    }
+
+    fn same_access(&self, host: &crate::host::Host) -> bool {
+        self.workspace
+            .as_ref()
+            .is_none_or(|(_, access)| host.authority().access().as_ref() == Some(access))
+    }
+
+    /// Whether a new whole publication still lacks the listing or one of its documents.
+    #[must_use]
+    pub fn awaiting_first_listing(&self) -> bool {
+        self.fresh || !self.unanswered.is_empty()
     }
 
     /// The store answered a read it had not answered yet: the documents it had not answered are
@@ -2747,12 +2799,10 @@ impl Publications {
         if !self.whole && reach.is_none() {
             return;
         }
-        let Some(tree) = self.read(host, planner, doc, reach.as_ref()) else {
-            // A store that has not answered yet says nothing of whether it is there.
-            if !host.store().answers(doc) {
-                self.unanswered.insert(doc.to_owned());
-                return;
-            }
+        let Ok(tree) = self.read_update(host, planner, doc, reach.as_ref()) else {
+            return;
+        };
+        let Some(tree) = tree else {
             // The resource is gone: so is everything published of it.
             if self.trees.contains_key(doc) {
                 self.unpublish(doc);
@@ -2802,6 +2852,9 @@ impl Publications {
         // A store that has not answered the listing yet has not lost what it holds: what is
         // published stands, and everything is read again on the next update, once it answered.
         let Some(docs) = Self::listed_documents(host, self.own_app.as_deref()) else {
+            if !self.same_access(host) {
+                self.forget(touched);
+            }
             self.fresh = true;
             return;
         };
@@ -2822,11 +2875,10 @@ impl Publications {
         self.shown = None;
         self.sweeps = self.sweeps.saturating_add(1);
         for doc in docs {
-            let Some(tree) = self.read(host, planner, &doc, None) else {
-                if !host.store().answers(&doc) {
-                    self.unanswered.insert(doc);
-                    continue;
-                }
+            let Ok(tree) = self.read_update(host, planner, &doc, None) else {
+                continue;
+            };
+            let Some(tree) = tree else {
                 if self.trees.remove(&doc).is_some() {
                     touched.push(doc);
                 }

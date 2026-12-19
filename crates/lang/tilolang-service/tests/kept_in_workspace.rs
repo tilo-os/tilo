@@ -179,26 +179,26 @@ fn talk_service(by: &str) -> (ResourceService, String) {
     let source = talk(by);
     let (ada, _) = Replica::new("ada", Workspace::new(), &[(source.as_str(), TALK_IDS)]);
     let mut service = ResourceService::of_app("test.talk", ada.host, "ada");
-    service.set_seed(|host| {
-        let package = host.package("test.talk").expect("the app is loaded");
-        let scenario = package
-            .meta
-            .scenarios
-            .first()
-            .expect("the app has a scenario");
-        host.root_of("test.talk")
-            .map_err(|error| error.to_string())?;
-        host.runtime()
-            .invoke_action(
-                &tilolang_runtime::Actor::from(tilolang_tilo::runtime::ids::MemberId::person(
-                    "ada",
-                )),
-                (scenario.action.as_str(), vec![]),
-            )
-            .map(|_| ())
-            .map_err(|error| error.to_string())
-    });
+    service.set_seed(seed_talk);
     (service, source)
+}
+
+fn seed_talk(host: &tilolang_tilo::host::Host) -> Result<(), String> {
+    let package = host.package("test.talk").expect("the app is loaded");
+    let scenario = package
+        .meta
+        .scenarios
+        .first()
+        .expect("the app has a scenario");
+    host.root_of("test.talk")
+        .map_err(|error| error.to_string())?;
+    host.runtime()
+        .invoke_action(
+            &tilolang_runtime::Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada")),
+            (scenario.action.as_str(), vec![]),
+        )
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 /// What the talk of `source` says in `store`, as Ada's next session opens it: the app's service
@@ -691,6 +691,187 @@ fn published_lines(service: &ResourceService) -> usize {
         .flat_map(|resource| resource.children.iter())
         .filter(|child| child.kind == "tl.test.talk.Line")
         .count()
+}
+
+/// Hold the workspace's first publication read after its last accepted write.
+fn delayed_listing() -> (ResourceService, String, std::rc::Rc<Holding>) {
+    let (mut service, source) = talk_service("ada");
+    seed_talk(service.host()).expect("the local scenario");
+    let _ = service.poll();
+    let holding = std::rc::Rc::new(Holding(Store::ada_alone(), std::cell::Cell::new(false)));
+    let weak = std::rc::Rc::downgrade(&holding);
+    service.set_seed(move |host| {
+        seed_talk(host)?;
+        weak.upgrade()
+            .expect("the fixture still holds its store")
+            .1
+            .set(true);
+        Ok(())
+    });
+    (service, source, holding)
+}
+
+/// The seed landed, but the workspace has not answered the first publication read yet.
+/// The session must still list its local lines until the workspace can take their place.
+#[test]
+fn the_first_workspace_listing_waits_without_hiding_the_local_lines() {
+    let (mut service, source, holding) = delayed_listing();
+    let store: std::rc::Rc<dyn tilo_service::WorkspaceStore> = holding.clone();
+    let lines = |service: &ResourceService| {
+        service
+            .resources()
+            .into_iter()
+            .flat_map(|root| root.children)
+            .filter(|child| child.kind == "tl.test.talk.Line")
+            .map(|child| (child.id, child.label))
+            .collect::<Vec<_>>()
+    };
+    let before = lines(&service);
+    assert_eq!(before.len(), 3);
+    let moving = service.keep_in_workspace(&store);
+    assert_eq!(
+        lines(&service),
+        before,
+        "the pending publication hid the seed"
+    );
+    assert!(moving.is_err_and(|why| tilolang_tilo::runtime::store::not_answered(&why)));
+    holding.1.set(false);
+    service.set_seed(|_| panic!("a pending publication never repeats a completed seed"));
+    assert_eq!(service.keep_in_workspace(&store), Ok(true));
+    let after = lines(&service);
+    assert_eq!(after.len(), 3);
+    assert_eq!(
+        said_in(&source, &store),
+        "Morning, from me | Morning, from someone else | Anyone there?"
+    );
+    let (mut reopened, _) = talk_service("ada");
+    assert_eq!(reopened.keep_in_workspace(&store), Ok(true));
+    assert_eq!(
+        lines(&reopened),
+        after,
+        "the persisted lines keep their ids"
+    );
+}
+
+/// A pending first listing is never a route to write into a departing host or to carry
+/// its sample into a different session or workspace.
+#[test]
+fn a_pending_seed_is_read_only_and_belongs_only_to_its_owner_and_store() {
+    let (mut service, source, own) = delayed_listing();
+    let store: std::rc::Rc<dyn tilo_service::WorkspaceStore> = own.clone();
+    let pending = service.keep_in_workspace(&store);
+    assert!(pending.is_err_and(|why| tilolang_runtime::store::not_answered(&why)));
+    assert_eq!(published_lines(&service), 3);
+    let talk = "tl:test.talk:root-tlktalk1";
+    let args = serde_json::json!({"said":"A late line"});
+    assert!(matches!(
+        service.invoke(talk, "write", args.as_object().expect("arguments")),
+        Err(tilo_actions::ApiError::Unavailable { code, .. }) if code == tilo_actions::api::NOT_READY
+    ));
+    service.own_person("bo", &[]);
+    assert_eq!(published_lines(&service), 0);
+    assert!(service.read(talk).is_none());
+    service.own_person("ada", &[]);
+    assert_eq!(published_lines(&service), 0);
+    let mut policy = tilo_action_policy::WorkspacePolicy::new("other", "bo");
+    policy
+        .members
+        .insert("ada".to_owned(), tilo_action_policy::Role::Editor.into());
+    let other: std::rc::Rc<dyn tilo_service::WorkspaceStore> =
+        std::rc::Rc::new(Store::governed(policy));
+    assert_eq!(service.keep_in_workspace(&other), Ok(true));
+    own.1.set(false);
+    service.store_answered("test.talk");
+    let _ = service.poll();
+    assert_eq!(published_lines(&service), 0);
+    assert_eq!(said_in(&source, &other), "");
+    assert_eq!(
+        said_in(&source, &store),
+        "Morning, from me | Morning, from someone else | Anyone there?"
+    );
+}
+
+/// Losing the store without a record change also withdraws the cached session list.
+#[test]
+fn a_lost_store_withdraws_the_pending_seed_from_the_catalogue() {
+    let (service, _, holding) = delayed_listing();
+    let store: std::rc::Rc<dyn tilo_service::WorkspaceStore> = holding;
+    let mut services = tilo_service::Services::default();
+    services.add(Box::new(service));
+    let pending = services.keep_in_workspace(&store);
+    assert!(pending.is_err_and(|why| tilolang_runtime::store::not_answered(&why)));
+    let count = |services: &tilo_service::Services| {
+        services
+            .resources()
+            .into_iter()
+            .flat_map(|root| root.children)
+            .filter(|child| child.kind == "tl.test.talk.Line")
+            .count()
+    };
+    assert_eq!(count(&services), 3);
+    drop(store);
+    assert!(services.poll());
+    assert_eq!(count(&services), 0);
+    assert!(!services.poll());
+}
+
+/// The store answers what kind a record is before it answers the read of its fields.
+struct DelayedFields {
+    store: Store,
+    waiting: std::cell::Cell<bool>,
+    withdrawn: std::cell::Cell<bool>,
+}
+
+impl tilo_service::WorkspaceStore for DelayedFields {
+    fn command(&self, app: &str, command: &[u8]) -> Result<Vec<u8>, String> {
+        use collab_types::store::wire::Command;
+        if self.waiting.get()
+            && !matches!(serde_json::from_slice(command), Ok(Command::KindOf { .. }))
+        {
+            return Ok(Slow::on_its_way());
+        }
+        self.store.command(app, command)
+    }
+
+    fn access(&self) -> Option<tilo_action_policy::MemberAccess> {
+        if self.withdrawn.get() {
+            None
+        } else {
+            self.store.access()
+        }
+    }
+}
+
+/// A queued notification of the seed's own write can arrive after the initial handoff.
+#[test]
+fn a_pending_refresh_of_the_seeded_root_never_publishes_an_empty_collection() {
+    let (mut service, _) = talk_service("ada");
+    let holding = std::rc::Rc::new(DelayedFields {
+        store: Store::ada_alone(),
+        waiting: std::cell::Cell::new(false),
+        withdrawn: std::cell::Cell::new(false),
+    });
+    let store: std::rc::Rc<dyn tilo_service::WorkspaceStore> = holding.clone();
+    assert_eq!(service.keep_in_workspace(&store), Ok(true));
+    assert_eq!(published_lines(&service), 3);
+    let talk = service.host().root_of("test.talk").expect("the talk");
+    holding.waiting.set(true);
+    service.records_moved(&std::collections::BTreeSet::from([talk.id_string()]));
+    let _ = service.poll();
+    assert_eq!(published_lines(&service), 3, "the root is still being read");
+    holding.withdrawn.set(true);
+    service.store_answered("test.talk");
+    let _ = service.poll();
+    assert_eq!(
+        published_lines(&service),
+        0,
+        "no stale listing after withdrawal"
+    );
+    holding.withdrawn.set(false);
+    holding.waiting.set(false);
+    service.store_answered("test.talk");
+    let _ = service.poll();
+    assert_eq!(published_lines(&service), 3);
 }
 
 /// A line another device wrote, which the store had not answered the service's read of when it

@@ -327,15 +327,24 @@ fn the_seeded_chat_holds_only_the_persons_own_steps() {
     );
 }
 
-/// Whether the session lists the task `title` among the resources it publishes.
-fn lists_task(session: &Session, title: &str) -> bool {
-    fn find(resources: &[tilo_actions::ResourceSpec], title: &str) -> bool {
-        resources.iter().any(|resource| {
-            resource.label == title && resource.kind.ends_with(".Task")
-                || find(&resource.children, title)
-        })
+/// The one matching task the session publishes, by its id in Tasks.
+fn listed_task(session: &Session, title: &str) -> Option<String> {
+    fn collect(resources: &[tilo_actions::ResourceSpec], title: &str, ids: &mut Vec<String>) {
+        for resource in resources {
+            if resource.label == title
+                && resource.kind.ends_with(".Task")
+                && let Some((TASKS, id)) =
+                    tilolang_tilo::publish::split_published(resource.id.as_str())
+            {
+                ids.push(tilolang_tilo::naming::resource_id(TASKS, id));
+            }
+            collect(&resource.children, title, ids);
+        }
     }
-    find(&session.resources(), title)
+    let mut ids = Vec::new();
+    collect(&session.resources(), title, &mut ids);
+    assert!(ids.len() <= 1, "the seeded task appears only once");
+    ids.pop()
 }
 
 /// A fresh session starts on the person's own workspace, which its device's daemon keeps, and its
@@ -364,15 +373,17 @@ fn a_fresh_sessions_seeded_tasks_move_into_the_persons_workspace_without_going_m
         },
     );
 
-    wait_for(
+    assert!(
+        listed_task(&session, SEEDED_TASK).is_some(),
+        "the first publication lists the seed"
+    );
+    let kept = wait_for(
         &mut session,
         "the seeded apps' resources in the workspace",
         |session| {
-            assert!(
-                lists_task(session, SEEDED_TASK),
-                "the seeded tasks are listed while the device joins"
-            );
-            session.apps_kept_in_workspace().then_some(())
+            let id = listed_task(session, SEEDED_TASK)
+                .expect("the seeded tasks are listed while the device joins");
+            session.apps_kept_in_workspace().then_some(id)
         },
     );
     let mut repl = Api::open(&mut session, root.path());
@@ -382,8 +393,18 @@ fn a_fresh_sessions_seeded_tasks_move_into_the_persons_workspace_without_going_m
         found.contains(SEEDED_TASK),
         "the workspace's store holds the seeded tasks: {found}"
     );
+    let reading = session
+        .read(&kept)
+        .expect("the published id reads in the workspace");
     assert!(
-        lists_task(&session, SEEDED_TASK),
+        reading.as_object().is_some_and(|fields| fields
+            .values()
+            .any(|value| value.as_str() == Some(SEEDED_TASK))),
+        "the workspace record at the published id holds the seeded title"
+    );
+    assert_eq!(
+        listed_task(&session, SEEDED_TASK),
+        Some(kept),
         "the seeded tasks are listed once the workspace holds them"
     );
 }

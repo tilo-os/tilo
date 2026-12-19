@@ -65,6 +65,21 @@ const HISTORY_LAST: usize = 50;
 /// What fills an app's resources in a workspace that holds none of them yet.
 type Seed = Box<dyn Fn(&Host) -> Result<(), String>>;
 
+/// The seed has landed. Until the workspace answers its listing the local sample is
+/// read-only, and only visible while that same store still answers for the same owner.
+struct AcceptedSeed {
+    store: std::rc::Weak<dyn tilo_service::WorkspaceStore>,
+    access: tilo_actions::policy::MemberAccess,
+    current: bool,
+    withdrawal_reported: bool,
+}
+
+impl AcceptedSeed {
+    fn here(&self, store: &std::rc::Rc<dyn tilo_service::WorkspaceStore>) -> bool {
+        std::ptr::addr_eq(self.store.as_ptr(), std::rc::Rc::as_ptr(store))
+    }
+}
+
 /// The workspace's tilolang resources, published to the session.
 pub struct ResourceService {
     /// The runtime the resources are read through, over the device's resource store.
@@ -125,6 +140,8 @@ pub struct ResourceService {
     /// without the workspace's answers seeds that workspace again, whatever of the seed it took:
     /// that part is the resources this seed writes, not a workspace that holds the app already.
     seeding: Option<std::rc::Weak<dyn tilo_service::WorkspaceStore>>,
+    /// A completed seed waiting only for its first listing. Never write it again on a read retry.
+    seeded: Option<AcceptedSeed>,
     /// Where the app's resources open on the web, where this host mints their links
     /// ([`tilolang_tilo::share`]): set by the session that knows the workspace's entry.
     link_home: Option<tilolang_tilo::share::LinkHome>,
@@ -202,6 +219,7 @@ impl ResourceService {
             seed: None,
             in_workspace: false,
             seeding: None,
+            seeded: None,
             link_home: None,
             out: None,
             unanswered: Vec::new(),
@@ -253,7 +271,9 @@ impl ResourceService {
     /// their actions by the shell's own policy; this service only reads it and publishes it.
     fn rehost(&mut self, store: tilolang_tilo::resources::ResourceStore) -> Result<(), String> {
         let host = self.host_over(store, || None)?;
-        self.install(host);
+        let publications = Publications::new(&host);
+        let planner = Arc::new(host.handle());
+        self.install(host, publications, planner);
         Ok(())
     }
 
@@ -286,9 +306,9 @@ impl ResourceService {
     }
 
     /// Read and write through `host` from now on.
-    fn install(&mut self, host: Host) {
-        self.planner = Arc::new(host.handle());
-        self.publications = Publications::new(&host);
+    fn install(&mut self, host: Host, publications: Publications, planner: Arc<dyn Planner>) {
+        self.planner = planner;
+        self.publications = publications;
         self.watch = host.store().watch();
         self.host = host;
         // The connector an origin was reached over is the same one across a new host: what the
@@ -327,6 +347,20 @@ impl ResourceService {
     pub fn set_words(&mut self, words: std::rc::Rc<dyn tilolang_tilo::runtime::Words>) {
         self.host.set_words(std::rc::Rc::clone(&words));
         self.words = Some(words);
+    }
+
+    /// A replaced route, withdrawn access or different person cannot inherit a pending listing.
+    fn seed_visible(&self) -> bool {
+        self.seeded.as_ref().is_none_or(|seed| {
+            seed.current
+                && seed.access.person_id() == Some(self.person.as_str())
+                && seed
+                    .store
+                    .upgrade()
+                    .and_then(|store| store.access())
+                    .as_ref()
+                    == Some(&seed.access)
+        })
     }
 
     /// Whether this service publishes the resources and actions of `app`.
@@ -788,6 +822,12 @@ impl ResourceService {
         arguments: &Map<String, Json>,
         invoker: &tilo_actions::ActionInvoker,
     ) -> Result<Started, ApiError> {
+        if self.seeded.is_some() {
+            return Err(ApiError::Unavailable {
+                code: tilo_actions::api::NOT_READY.to_owned(),
+                reason: tilo_actions::api::NOT_READY_REASON.to_owned(),
+            });
+        }
         let address = ActionAddress::new(resource, action);
         if tilolang_tilo::publish::app_of(resource).is_some_and(|app| self.each_members_own(app)) {
             return Err(ApiError::Unknown(address));
@@ -1690,7 +1730,11 @@ impl Service for ResourceService {
         // access there, as their window decides it: who the workspace's members are, and what the
         // person may do. A host with no access would decide each as owning the whole tree, so
         // nothing runs there before the workspace's policy has reached this device.
-        let Some(access) = store.access() else {
+        let access = store.access();
+        if let Some(seed) = &mut self.seeded {
+            seed.current &= seed.here(store) && access.as_ref() == Some(&seed.access);
+        }
+        let Some(access) = access else {
             return Err("the workspace's policy has not reached this device yet".to_owned());
         };
         // A development session's seed is sample data for the person's own workspace: a
@@ -1699,13 +1743,13 @@ impl Service for ResourceService {
         let owns = access
             .person_id()
             .is_some_and(|person| access.policy.is_owner(person));
-        let port: std::rc::Rc<dyn tilolang_tilo::resources::Port> =
-            std::rc::Rc::new(WorkspacePort::new(std::rc::Rc::clone(store), &app));
+        let port = WorkspacePort::new(std::rc::Rc::clone(store), &app);
+        let pending = port.pending.clone();
         let deciding = std::rc::Rc::clone(store);
         // The service moves only once the workspace took the seed: one it refused leaves the
         // service reading the resources it held, and the move is asked again.
         let host = self.host_over(
-            tilolang_tilo::resources::ResourceStore::new(port),
+            tilolang_tilo::resources::ResourceStore::new(std::rc::Rc::new(port)),
             move || deciding.access(),
         )?;
         // Its members are the workspace's own: the seed stages no one, and does only what the
@@ -1746,7 +1790,9 @@ impl Service for ResourceService {
             .seeding
             .as_ref()
             .is_some_and(|began| std::ptr::addr_eq(began.as_ptr(), std::rc::Rc::as_ptr(store)));
+        let seeded_here = self.seeded.as_ref().is_some_and(|seed| seed.here(store));
         if owns
+            && !seeded_here
             && (began_here || !held)
             && let Some(seed) = &self.seed
         {
@@ -1755,6 +1801,13 @@ impl Service for ResourceService {
             if let Some(refused) = host.store().take_refusal() {
                 return Err(refused);
             }
+            self.seeding = None;
+            self.seeded = Some(AcceptedSeed {
+                store: std::rc::Rc::downgrade(store),
+                access,
+                current: self.seeded.is_none(),
+                withdrawal_reported: false,
+            });
         }
         // What the app handed outside waits in the store it is leaving: it goes to the origin it
         // reached before the records move, so an action's effect is not lost with them.
@@ -1762,15 +1815,26 @@ impl Service for ResourceService {
             self.host.settle_effects()?;
         }
         host.store().mint_from(None);
-        self.install(host);
+        let mut publications = Publications::in_workspace(&host, pending);
+        let planner: Arc<dyn Planner> = Arc::new(host.handle());
+        publications.update(&host, &planner);
+        // Only a local scenario just accepted for this owner waits for its first listing.
+        // Never carry trees across hosts. An answered empty listing takes effect at once.
+        if self.seeded.is_some() && self.seed_visible() && publications.awaiting_first_listing() {
+            return Err(tilolang_runtime::store::NOT_ANSWERED.to_owned());
+        }
+        self.seeded = None;
+        self.install(host, publications, planner);
         self.in_workspace = true;
-        self.publications.update(&self.host, &self.planner);
         let _ = self.watch.take();
         self.moved_unsaid = true;
         Ok(true)
     }
 
     fn own_person(&mut self, person: &str, _earlier: &[String]) {
+        if let Some(seed) = &mut self.seeded {
+            seed.current &= self.person == person;
+        }
         person.clone_into(&mut self.person);
     }
 
@@ -1797,6 +1861,9 @@ impl Service for ResourceService {
     }
 
     fn resources(&self) -> Vec<ResourceSpec> {
+        if !self.seed_visible() {
+            return Vec::new();
+        }
         // Each resource is its package's, as an app's connection says of what it publishes: what
         // places it on the canvas shows it through that app.
         let mut out: Vec<ResourceSpec> = self
@@ -1828,6 +1895,9 @@ impl Service for ResourceService {
     }
 
     fn read(&self, resource: &str) -> Option<Json> {
+        if !self.seed_visible() {
+            return None;
+        }
         let app = tilolang_tilo::publish::app_of(resource)?;
         if self.each_members_own(app) {
             return None;
@@ -1849,6 +1919,9 @@ impl Service for ResourceService {
         every: bool,
         admit: &mut dyn FnMut(&tilo_actions::api::PlacedAction) -> bool,
     ) -> Option<(Vec<tilo_actions::api::PlacedAction>, bool)> {
+        if !self.seed_visible() {
+            return None;
+        }
         // A level under an app's own id holds its documents, which the page lists whole.
         let (app, _) = tilolang_tilo::publish::split_published(parent)?;
         if !self.answers_for(app) || self.each_members_own(app) {
@@ -1899,6 +1972,20 @@ impl Service for ResourceService {
     }
 
     fn poll(&mut self) -> bool {
+        // The local sample is frozen during the handoff. Invalidate the session's cached
+        // catalogue once if its owner or route goes away, even if no record moved.
+        if self.seeded.is_some() {
+            let visible = self.seed_visible();
+            if let Some(seed) = &mut self.seeded {
+                seed.current &= visible;
+                if !seed.current && !seed.withdrawal_reported {
+                    seed.withdrawal_reported = true;
+                    self.moved_unsaid = true;
+                    return true;
+                }
+            }
+            return false;
+        }
         let mut steps = Steps::begin();
         let touched = self.publications.update(&self.host, &self.planner);
         steps.took("publications");
@@ -2056,6 +2143,7 @@ impl Service for ResourceService {
 pub struct WorkspacePort {
     store: std::rc::Rc<dyn tilo_service::WorkspaceStore>,
     app: String,
+    pending: std::rc::Rc<std::cell::Cell<bool>>,
 }
 
 impl WorkspacePort {
@@ -2065,6 +2153,7 @@ impl WorkspacePort {
         Self {
             store,
             app: app.to_owned(),
+            pending: std::rc::Rc::default(),
         }
     }
 }
@@ -2080,7 +2169,11 @@ impl tilolang_tilo::resources::Port for WorkspacePort {
     ) -> Result<collab_types::store::wire::Reply, String> {
         let bytes = serde_json::to_vec(&command).map_err(|error| error.to_string())?;
         let reply = self.store.command(&self.app, &bytes)?;
-        serde_json::from_slice(&reply).map_err(|error| error.to_string())
+        let answer = serde_json::from_slice(&reply).map_err(|error| error.to_string())?;
+        if matches!(answer, collab_types::store::wire::Reply::Pending) {
+            self.pending.set(true);
+        }
+        Ok(answer)
     }
 
     fn moved(&self) {
