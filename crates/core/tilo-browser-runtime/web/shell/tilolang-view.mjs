@@ -2946,7 +2946,6 @@ function revealDockTile(tile, instant, shifts) {
   const smooth = !instant && Math.abs(shift) <= span;
   lane.scrollTo({[across ? 'left' : 'top']:to, behavior:smooth ? 'smooth' : 'instant'});
   if (smooth && shifts) {
-    if (!shifts.has(lane)) lane.addEventListener('scrollend', () => shifts.delete(lane), {once:true});
     shifts.set(lane, {to, across, scale});
   } else shifts?.delete(lane);
   return {x:landing.x - (across ? shift * scale : 0), y:landing.y - (across ? 0 : shift * scale),
@@ -3172,7 +3171,7 @@ function windowFlights(surface, send) {
       height = area.height;
       redirect();
     });
-    function redirect(landing, onlyIfMoved = false) {
+    function redirect(landing, onlyIfMoved = false, dockOnly = false) {
       if (!surface.contains(frame) || animation.playState === 'idle') return;
       // The existing transform is relative to the new frame by now.
       // Recover its old screen rectangle from the eased animation time.
@@ -3191,8 +3190,10 @@ function windowFlights(surface, send) {
         const painted = frame.getBoundingClientRect();
         if (['x','y','width','height'].every(key => Math.abs(painted[key] - current[key]) < .5)) return;
       }
-      effect.setKeyframes([]);
-      const next = frame.getBoundingClientRect();
+      // A dock transform cannot change the window's layout. Keep its
+      // compositor animation installed and avoid a window layout read.
+      if (!dockOnly) effect.setKeyframes([]);
+      const next = dockOnly ? box : frame.getBoundingClientRect();
       if (next.width && next.height) {
         box = next;
         start = current;
@@ -3247,7 +3248,7 @@ function windowFlights(surface, send) {
     const moving = [...active.values()].filter(flight => flight.animation);
     for (const frame of pending) {
       const {flightTo: to, k: key, controlPoint} = frame.dataset;
-      const flight = {to, key};
+      const flight = {to, key, target:targets.get(to)};
       active.set(frame, flight);
       function finish() {
         if (active.get(frame) !== flight || !surface.contains(frame)) return;
@@ -3304,20 +3305,47 @@ function windowFlights(surface, send) {
     const redirects = [];
     for (const flight of moving) {
       const target = flight.to && targets.get(flight.to);
-      const rect = target && landingRect(target);
+      flight.target = target;
+      const rect = target && projectedLanding(target);
       if (!rect?.width || !rect.height) {
         redirects.push([flight.animation, flight.tile, true]);
         continue;
       }
-      const lane = target.closest('.w-scroll.strip');
-      const shift = shifts.get(lane);
-      if (shift?.across) rect.x -= (shift.to - lane.scrollLeft) * shift.scale;
-      else if (shift) rect.y -= (shift.to - lane.scrollTop) * shift.scale;
-      const sameTile = flight.tile && ['x','y','width','height'].every(k => Math.abs(flight.tile[k] - rect[k]) <= .5);
+      const sameTile = sameLanding(flight.tile, rect);
       redirects.push([flight.animation, rect, sameTile]);
     }
     for (const [motion, rect, sameTile] of redirects) retarget.get(motion)?.(rect, sameTile);
   }
+  function sameLanding(previous, rect) {
+    return previous && ['x','y','width','height'].every(k => Math.abs(previous[k] - rect[k]) <= .5);
+  }
+  function projectedLanding(target) {
+    const rect = landingRect(target);
+    const lane = target.closest('.w-scroll.strip');
+    const shift = shifts.get(lane);
+    if (shift?.across) rect.x -= (shift.to - lane.scrollLeft) * shift.scale;
+    else if (shift) rect.y -= (shift.to - lane.scrollTop) * shift.scale;
+    return rect;
+  }
+  // A wave or manual scroll moves the destination without a shell patch.
+  // Only sample an in-flight picture in the changing lane. An automatic
+  // reveal already points at the final scroll offset.
+  function followDock(lane) {
+    for (const {target, animation, tile} of active.values()) {
+      const redirect = retarget.get(animation);
+      if (!redirect || !target || !lane.contains(target)) continue;
+      const rect = projectedLanding(target);
+      if (rect.width && rect.height && !sameLanding(tile, rect)) redirect(rect, false, true);
+    }
+  }
+  function scrolled(event) {
+    const lane = event.target;
+    if (!lane.matches?.('.w-scroll.strip')) return;
+    if (event.type === 'scrollend') shifts.delete(lane);
+    if (active.size && !shifts.has(lane)) followDock(lane);
+  }
+  surface.addEventListener('scroll', scrolled, true);
+  surface.addEventListener('scrollend', scrolled, true);
   function settle() {
     if (!reduced.matches && !doc.hidden) return;
     clearSlides();
@@ -3332,6 +3360,7 @@ function windowFlights(surface, send) {
   return {
     before,
     refresh,
+    followDock,
     // The debounced tilolang layout can move the dock again after CSS reflow.
     resized() {
       clearSlides();
@@ -3339,6 +3368,8 @@ function windowFlights(surface, send) {
       for (const flight of arriving.values()) retarget.get(flight.animation)?.();
     },
     dispose() {
+      surface.removeEventListener('scroll', scrolled, true);
+      surface.removeEventListener('scrollend', scrolled, true);
       reduced.removeEventListener('change', settle);
       doc.removeEventListener('visibilitychange', settle);
       clearSlides();
@@ -3355,7 +3386,7 @@ function windowFlights(surface, send) {
 
 // The outer layers stay at rest. Measure them before writing transforms so
 // the wave never depends on the direction the pointer approached from.
-function dockMotion(surface) {
+function dockMotion(surface, followDock) {
   const win = surface.ownerDocument.defaultView;
   const reduced = win.matchMedia('(prefers-reduced-motion: reduce)');
   // Delay discovery once. Keep one label alive through the gutters between
@@ -3697,6 +3728,7 @@ function dockMotion(surface) {
           layer.style.removeProperty('--dock-lift');
           layer.style.removeProperty('--dock-shift');
         }
+        followDock(run);
       }
       strength = velocity = 0;
       leaving = false;
@@ -3938,6 +3970,7 @@ function dockMotion(surface) {
       } else if (active === wave && hint.isConnected && !hintFrame) placeHint(tracked, offset);
       geometry.wave = {room, offset, extraSpace};
       applyWave(false);
+      followDock(run);
       if (strength !== goal || moving) schedule();
       else {
         lastTime = null;
@@ -6488,7 +6521,7 @@ export function mountTilolangApp({
     }
     if (!tools && html.includes('w-toolbar') && surface.querySelector('.w-tool-page')) tools = documentTools(surface);
     tools?.refresh();
-    if (!dock && html.includes('w-magnify')) dock = dockMotion(surface);
+    if (!dock && html.includes('w-magnify')) dock = dockMotion(surface, flights.followDock);
     dock?.refresh(html.includes('data-flight-to'));
     if (reorder) {
       runs ??= runGestures(surface,sendWebCmd,() => dock?.rest());

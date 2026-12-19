@@ -4811,6 +4811,62 @@ test('the dock opens a preview slot and reverses from the visible shortcut witho
   await tab.evaluate('app.dispose()');
 });
 
+test('a minimizing window follows a moving dock preview without a new flight', async t => {
+  const {tab, css} = await assistantReadingFixture(t);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    await new Promise(onReady => window.app = mountTilolangApp({
+      container:document.body, appDir:'apps/tl/shell', appId:'so.tilo.shell', onReady,
+    }));
+  })()`);
+  for (const mode of ['scroll', 'hover', 'side']) {
+    const result = await tab.evaluate(`(async () => {
+      const side = '${mode}' === 'side', scroll = '${mode}' === 'scroll';
+      const tiles = Array.from({length:5}, (_, i) =>
+        '<div class="w-layer"><div class="w-magnify tiled' + (side ? ' vertical' : '') +
+        '" style="--grow:.65"' + (i === 2 ? ' data-landing="doc"' : '') + '>' +
+        '<button class="w-btn tile icon-only" aria-label="App ' + i + '">' + i + '</button>' +
+        (i === 2 ? '<span class="w-dock-miniature"></span>' : '') + '</div></div>').join('');
+      app.setReading('frame', '<section inert data-flight-to="doc" data-k="doc" ' +
+        'style="position:absolute;left:35px;top:20px;width:320px;height:205px"></section>' +
+        '<div class="w-chrome-body rounded" data-edge="' + (side ? 'leading' : 'bottom') +
+        '" style="position:absolute;left:85px;top:95px;width:max-content">' +
+        '<div class="w-scroll strip' + (side ? '' : ' across') + '" style="' +
+        (scroll ? 'width:195px;overflow:auto' : '') + '"><div class="w-drag-run">' + tiles + '</div></div></div>');
+      const frame = app.surface.querySelector('section');
+      const motion = frame.getAnimations()[0];
+      motion.pause();
+      motion.currentTime = 105;
+      const box = node => {
+        const r = node.getBoundingClientRect();
+        return [r.x+r.width/2,r.y+r.height/2,r.width,r.height,Number(getComputedStyle(node).opacity)];
+      };
+      const picture = app.surface.querySelector('.w-dock-miniature');
+      const first = box(picture), before = box(frame);
+      if (scroll) app.surface.querySelector('.strip').scrollLeft = 28;
+      else {
+        const face = app.surface.querySelectorAll('button')[1];
+        const [clientX,clientY] = box(face);
+        face.dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse',clientX,clientY}));
+      }
+      for (let i=0; i<24; i++) await new Promise(requestAnimationFrame);
+      const final = box(picture);
+      const continuous = motion === frame.getAnimations()[0] && motion.currentTime === 105 &&
+        box(frame).every((n,i) => Math.abs(n-before[i]) < .03);
+      motion.finish();
+      const [x,y,w,h] = box(frame);
+      const moved = Math.hypot(first[0]-final[0],first[1]-final[1]);
+      const error = Math.hypot(x-final[0],y-final[1]);
+      app.setReading('frame','<div></div>');
+      return {continuous,moved,error,fit:w<=final[2]+1 && h<=final[3]+1};
+    })()`);
+    assert.ok(result.continuous && result.moved > 2 && result.error < 1 && result.fit,
+      mode + ' ' + JSON.stringify(result));
+  }
+  await tab.evaluate('app.dispose()');
+});
+
 test('a second minimize recenters both destinations without restarting the first window', async t => {
   const tab = await fixture(t, `
     export default function init() {}
