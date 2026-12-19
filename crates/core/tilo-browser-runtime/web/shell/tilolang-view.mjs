@@ -450,7 +450,12 @@ function updateBadge(button, before, after) {
 // A bottom sheet can cover the message it acts on. Quote only the opening
 // line of its reading, never nested results, tool activity or controls.
 function identifyMessage(tools) {
-  const reading = tools.parentElement?.querySelector(':scope > .w-reading');
+  const row = tools.parentElement;
+  const stamp = row?.querySelector(':scope > .w-msg-head > time, :scope > time.grouped-time');
+  const when = stamp?.title || stamp?.textContent;
+  if (when) tools.dataset.stamp = when;
+  else delete tools.dataset.stamp;
+  const reading = row?.querySelector(':scope > .w-reading');
   const first = reading?.firstElementChild;
   const source = first?.matches('.w-code-block') ? first.querySelector('code') : first ?? reading;
   const line = source?.textContent.trim().split('\n', 1)[0] ?? '';
@@ -6814,6 +6819,7 @@ export function mountTilolangApp({
     if (ev.newState !== 'closed' || !tools.matches('.w-msg > .w-hover-toolbar[popover]')) return;
     // Restore normal hover behavior if the primary input device changes.
     delete tools.dataset.excerpt;
+    delete tools.dataset.stamp;
     tools.removeAttribute('popover');
     if (tools.querySelector(':scope > .w-menu-wrap.open')) sendWebCmd({kind: 'menu_close'});
   }, true);

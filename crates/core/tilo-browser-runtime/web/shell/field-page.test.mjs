@@ -5493,6 +5493,65 @@ test('the emoji picker targets one live message and never fires on dismissal', a
   await tab.evaluate('app.dispose()');
 });
 
+test('own prompts keep actions beside the text on touch and below it on desktop', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const more = '<button class="w-btn icon-only w-msg-more">More</button>';
+  const time = '<time class="w-msg-time" title="Oct 29, 10:00 AM">10:00 AM</time>';
+  const body = '<div class="w-vlist" data-page-column data-dialogue="1">' +
+    ['first', 'next', 'other'].map(id => `<div class="w-list-item w-msg${id === 'next' ? ' grouped' : ''}"
+      data-k="${id}" ${id === 'other' ? '' : 'data-mine="1"'}>
+      ${id === 'next' ? time.replace('w-msg-time', 'w-msg-time grouped-time') + more :
+        '<div class="w-msg-head"><span class="w-msg-author">Ada</span>' + time + more + '</div>'}
+      <article class="w-reading"><p>${id === 'first' ? 'Long prompt. '.repeat(60) : id}</p></article>
+      <div class="w-hover-toolbar"><button class="w-btn icon-only" data-k="reply-${id}"
+        data-ev="press" aria-label="Reply"></button></div><div class="w-part"></div></div>`).join('') + '</div>';
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app(){return JSON.stringify({ok:true,handle:1,body:${JSON.stringify(body)}})}
+    export function web_set_reading(handle,key,body){return JSON.stringify({ok:true,body})}
+    export function web_act(handle,raw){window.action=JSON.parse(raw).key;return web_open_app()}
+    export function web_close_app(){}
+  `, {}, {args:['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4']});
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    const list = document.querySelector('.w-vlist');
+    const [first, next, other] = list.children;
+    const rect = (row, sel) => row.querySelector(sel).getBoundingClientRect();
+    list.style.cssText = 'width:640px;height:220px;overflow:auto';
+    const desktop = [first, next].every(row => {
+      row.querySelector('.w-hover-toolbar button').focus();
+      const text = rect(row,'.w-reading'), tools = rect(row,'.w-hover-toolbar'), time = rect(row,'time');
+      return tools.width > 0 && tools.top >= text.bottom && tools.right <= time.left && time.width > 1;
+    });
+    list.style.width = '310px';
+    const narrow = ['ltr','rtl'].every(dir => {
+      list.dir = dir;
+      list.scrollTop = 120;
+      const trigger = rect(first,'.w-msg-more');
+      return trigger.top >= list.getBoundingClientRect().top &&
+        rect(other,'.w-msg-author').width > 1 &&
+        rect(other,'.w-reading').width === other.clientWidth && list.scrollWidth <= list.clientWidth &&
+        [first,next].every(row => {
+          const menu = rect(row,'.w-msg-more'), text = rect(row,'.w-reading');
+          return menu.width >= 44 && menu.height >= 44 &&
+            (menu.left >= text.right || menu.right <= text.left) && menu.bottom > text.top;
+        });
+    });
+    next.querySelector('.w-msg-more').click();
+    app.setReading('thread',${JSON.stringify(body.replace('>other</p>', '>other continued</p>'))});
+    const sheet = next.querySelector('.w-hover-toolbar');
+    const stamped = sheet.matches(':popover-open') && getComputedStyle(sheet,'::after').content.includes('Oct 29');
+    sheet.querySelector('button').click();
+    app.dispose();
+    return {desktop,narrow,stamped,action:window.action};
+  })()`);
+  assert.deepEqual(result, {desktop:true,narrow:true,stamped:true,action:'reply-next'});
+});
+
 test('touch actions open for one message and keep their target across a streaming update', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const more = '<button type="button" class="w-btn icon-only w-msg-more" data-stop-prop="true">…</button>';

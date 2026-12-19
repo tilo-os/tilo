@@ -2966,6 +2966,14 @@ button.w-change-mark {
       text-overflow: ellipsis;
       unicode-bidi: plaintext;
     }
+    &[data-stamp]:not(:has(> .w-menu-wrap.open))::after {
+      content: attr(data-stamp);
+      order: -1;
+      margin: 6px 12px 0;
+      font-size: 12px;
+      color: var(--tilo-text-dim);
+      overflow-wrap: anywhere;
+    }
     & > .w-menu-wrap { flex: none; flex-direction: column; }
     & > .w-menu-wrap > :is(.w-menu-popup, .w-popover-body) {
       position: static; min-width: 0; max-width: none; max-height: none;
@@ -3250,7 +3258,7 @@ button.w-change-mark {
   /* A continuation has its own time row. Reserve room for the menu
      here only, so replies keep the same measure on narrow screens. */
   & > .w-msg.grouped:has(> .w-msg-more) { padding-inline-end: 0; }
-  & > .w-msg.grouped:not([data-agent]) > .grouped-time {
+  & > .w-msg.grouped[data-mine="1"]:not([data-agent]) > .grouped-time {
     align-self: flex-end;
     margin-inline-end: 40px;
   }
@@ -3350,7 +3358,7 @@ button.w-change-mark {
       }
     }
   }
-  & > .w-msg:not([data-agent]) > .w-reading {
+  & > .w-msg[data-mine="1"]:not([data-agent]) > .w-reading {
     align-self: flex-end;
     box-sizing: border-box;
     max-width: min(92%, 36rem);
@@ -3359,7 +3367,7 @@ button.w-change-mark {
     border-start-end-radius: 6px;
     background: color-mix(in srgb, var(--tilo-accent) 9%, var(--tilo-ground));
   }
-  & > .w-msg:not([data-agent]) > .w-msg-head {
+  & > .w-msg[data-mine="1"]:not([data-agent]) > .w-msg-head {
     justify-content: flex-end;
     & .w-msg-avatar { order: 1; width: 24px; height: 24px; font-size: 12px; }
     & .w-msg-time { order: -1; }
@@ -3368,10 +3376,10 @@ button.w-change-mark {
   @container conversation (width >= 480px) {
     @media (hover: hover) {
       & > .w-msg:has(> .w-hover-toolbar) > .w-msg-head { max-width: 40%; }
-      & > .w-msg:not([data-agent]) > .w-msg-head { align-self: flex-end; }
-      & > .w-msg.grouped:not([data-agent]) > .grouped-time { margin-inline-end: 0; }
+      & > .w-msg[data-mine="1"]:not([data-agent]) > .w-msg-head { align-self: flex-end; }
+      & > .w-msg.grouped[data-mine="1"]:not([data-agent]) > .grouped-time { margin-inline-end: 0; }
       & > .w-msg > .w-hover-toolbar:not(:popover-open) { inset-inline: auto 0; max-width: 60%; }
-      & > .w-msg:not([data-agent]) > .w-hover-toolbar:not(:popover-open) { inset-inline: 0 auto; }
+      & > .w-msg[data-mine="1"]:not([data-agent]) > .w-hover-toolbar:not(:popover-open) { inset-inline: 0 auto; }
     }
   }
   @container conversation (width < 480px) {
@@ -3380,6 +3388,58 @@ button.w-change-mark {
       & .w-msg-head:has(> .w-msg-more) { padding-inline-end: 40px; }
       & .w-msg-more { display: inline-flex; }
       & > .w-msg:has(> .w-msg-head > .w-msg-more, > .w-msg-more) > .w-hover-toolbar:not(:popover-open) { display: none; }
+    }
+  }
+  /* Only collapse the viewer's own plain prompt. An edit, a quote,
+     an attachment or another speaker still needs the full byline. */
+  @supports selector(:popover-open) {
+    &[data-dialogue] > .w-msg[data-mine="1"]:not([data-agent]):has(
+      > .w-msg-head > .w-msg-more, > .w-msg-more
+    ):has(
+      > .w-msg-head:first-child + .w-reading + .w-hover-toolbar,
+      > .grouped-time:first-child + .w-msg-more + .w-reading + .w-hover-toolbar
+    ) {
+      flex-direction: row;
+      justify-content: flex-end;
+      align-items: flex-start;
+      gap: 2px;
+      & > .w-msg-head { display: contents; }
+      & .w-msg-avatar { display: none; }
+      & .w-msg-author, & .w-msg-time {
+        position: absolute;
+        width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%);
+      }
+      & .w-msg-more {
+        display: inline-flex; position: sticky; inset: 0 auto auto; flex: none;
+        width: 44px; height: 44px; border-radius: 50%;
+      }
+      & > .w-reading {
+        align-self: auto; min-width: 0; max-width: min(100% - 46px, 36rem);
+      }
+      & > .w-hover-toolbar:not(:popover-open) { display: none; }
+      /* On desktop keep single-click actions in a stable row under the
+         prompt. The time remains visible when the pointer moves away. */
+      @container conversation (width >= 480px) {
+        @media (hover: hover) {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) auto;
+          align-items: center;
+          gap: 2px 10px;
+          & > .w-reading {
+            grid-column: 1 / -1; grid-row: 1; justify-self: end; max-width: min(92%, 36rem);
+          }
+          & .w-msg-more { display: none; }
+          & .w-msg-time {
+            grid-column: 2; grid-row: 2; align-self: center;
+            position: static; width: auto; height: auto; margin: 0; clip-path: none;
+          }
+          & > .w-hover-toolbar:not(:popover-open) {
+            display: inline-flex; position: static; grid-column: 1; grid-row: 2;
+            justify-self: end; flex-wrap: wrap; max-width: 100%;
+            border: 0; box-shadow: none; padding: 0; background: transparent;
+          }
+        }
+      }
     }
   }
 }
@@ -6390,35 +6450,6 @@ dialog.w-emoji-pane {
   transition: opacity var(--tilo-fade, 130ms) ease-out;
 }
 .w-list-item.w-msg.grouped:hover > .w-msg-time.grouped-time { opacity: 0.72; }
-
-/* ── 1:1 dialogue transcript (user prompt pills on trailing edge) ── */
-.w-virtual-list[data-at-measure="1"] {
-  width: 100%;
-  max-width: var(--tilo-measure, 44rem);
-  margin-inline: auto;
-}
-.w-virtual-list[data-dialogue="1"] .w-list-item.w-msg[data-mine="1"] {
-  align-self: flex-end;
-  max-width: min(82%, 34rem);
-  padding: 9px 14px;
-  border-radius: 16px 16px 4px 16px;
-  background: color-mix(in srgb, var(--tilo-accent) 13%, var(--tilo-raised));
-  border: 1px solid color-mix(in srgb, var(--tilo-accent) 22%, var(--tilo-border));
-}
-.w-virtual-list[data-dialogue="1"] .w-list-item.w-msg[data-mine="1"] > .w-msg-head {
-  display: none;
-}
-@media (hover: none) {
-  .w-virtual-list[data-dialogue="1"] .w-list-item.w-msg[data-mine="1"] > .w-msg-head {
-    display: flex;
-    justify-content: flex-end;
-    margin-bottom: 2px;
-  }
-  .w-virtual-list[data-dialogue="1"] .w-list-item.w-msg[data-mine="1"] > .w-msg-head > .w-msg-avatar,
-  .w-virtual-list[data-dialogue="1"] .w-list-item.w-msg[data-mine="1"] > .w-msg-head > .w-msg-author {
-    display: none;
-  }
-}
 
 .w-dropzone-icon { color: var(--tilo-text-dim); margin-bottom: 4px; }
 .w-dropzone-title { font-weight: 600; font-size: 14px; color: var(--tilo-text); }
