@@ -20,6 +20,7 @@ shows (ada-STEP.json, bo-STEP.json); a step that fails leaves both shells as the
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -27,11 +28,19 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from real_apps import BUILD, REPO, Failed, Session, address, build, run, until  # noqa: E402
+from real_apps import checked_output, invocation, live_listing, window_workspace  # noqa: E402
 from two_people import joined  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location("app_walk", Path(__file__).with_name("app-walk.py"))
+walk = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(walk)
 
 MAIL = "so.tilo.mail"
 SUBJECT = "Quarterly invoices"
-SENDER = "Grace Hopper <grace@navy.example>"
+SENDER_ADDRESS = "grace@navy.example"
+SENDER = f"Grace Hopper <{SENDER_ADDRESS}>"
+BODY = "Please confirm the totals by Friday."
+RECEIVED = "2026-11-12T09:30:00Z"
 SENDER_NAME = "Grace Hopper"
 MESSAGE_ID = "<invoices@navy.example>"
 
@@ -169,8 +178,8 @@ def deliver(session: Session) -> dict:
         "from": SENDER,
         "to": "Office <office@company.example>",
         "subject": SUBJECT,
-        "body": "Please confirm the totals by Friday.",
-        "date": "2026-11-12T09:30:00Z",
+        "body": BODY,
+        "date": RECEIVED,
         "folder": "inbox",
         "message_id": MESSAGE_ID,
     })
@@ -211,44 +220,153 @@ def open_it(session: Session, out: Path) -> dict:
             "controls": [name for name in names if name in ("Reply", "Reply all", "Forward")]}
 
 
-def replied_through_api(session: Session) -> str:
-    """What Mail's `reply` answers `session`'s person through the API, as an agent or a script
-    asks it: whether it was taken, or why not."""
-    try:
-        action = next((row for row in session.actions("")
-                       if row.get("app_id") == MAIL and (address(row) or ("",))[-1] == "reply"),
-                      None)
-        if action is None:
-            return "nothing: the session lists no reply"
-        return json.dumps(session.invoke_row(action))[:1500]
-    except Failed as error:
-        return f"a refusal: {error}"
+def conversation(delivered):
+    """The import creates one recovered thread and its message, both in this Mail root."""
+    value = delivered["Completed"]["output"]["value"]
+    message = value["id"]
+    root, _, child = message.partition("/")
+    made = value["made"]
+    if (value["app"] != MAIL or value["kind"] != "tl.so.tilo.mail.Message"
+            or not root.startswith("root-") or not child or len(made) != 2
+            or any(row["address"] != f"tl:{MAIL}:{row['id']}"
+                   or not row["id"].startswith(root + "/") for row in made)
+            or sum(row["id"] == message for row in made) != 1):
+        raise Failed("delivery did not identify one Mail conversation and message")
+    return f"tl:{MAIL}:{root}", next(row["address"] for row in made if row["id"] != message)
 
 
-def reply(session: Session, out: Path) -> dict:
-    """`session`'s person presses Reply, and their composer answers the sender under "Re:"."""
-    target = until("the conversation's own Reply, as its action names it",
-                   lambda: next((t for t in targets_of(session)
-                                 if t["name"] == "Reply"
-                                 and (t.get("identity") or "").endswith("\x1freply")), None), 60)
-    session.click_doing(target["identity"])
-    try:
-        names = until(f"{session.tag}'s reply composer to open",
-                      lambda: (now if all(what in now for what in ("Send", "Subject", "To"))
-                               else None) if (now := names_of(session)) else None,
-                      60, 0.25)
-    except Failed as error:
-        raise Failed(f"{error}; {session.tag}'s Mail window is {title_of(session)!r}, its Reply "
-                     f"is {target}, the same Reply through the API answers "
-                     f"{replied_through_api(session)} and the window shows "
-                     f"{names_of(session)}") from None
+def mail_read(session, workspace, item, provider=None):
+    """Use only the joined workspace's live Mail read. Never invoke Reply to diagnose a click."""
+    peer, rows = live_listing(session, MAIL, workspace)
+    reads = [r for r in rows if r.get("app_id") == MAIL and address(r) == (item, "read")]
+    if (not peer or provider not in (None, peer) or len(reads) != 1
+            or reads[0]["provider"] != peer or reads[0]["resource"]["id"] != item):
+        raise Failed("Mail's live reader changed or is ambiguous")
+    request = invocation(peer, item, "read", {}, 10000)
+    value = checked_output(session, request, "Mail read")["value"]
+    if not isinstance(value, dict) or value.get("item") != item:
+        raise Failed("Mail returned another item")
+    return peer, value
+
+
+def mailbox(session, workspace, root, provider=None):
+    peer, mail = mail_read(session, workspace, root, provider)
+    fields = mail["fields"]
+    drafts, accounts = fields["drafts"], fields["accounts"]
+    for page in (drafts, accounts):
+        if page.get("next") or page.get("truncated") or page["count"] != len(page["items"]):
+            raise Failed("incomplete fixture mailbox")
+    ids = {row["item"] for row in drafts["items"]}
+    if len(ids) != drafts["count"] or any(not item.startswith(root + "/") for item in ids):
+        raise Failed("ambiguous draft list")
+    return peer, ids, bool(accounts["items"])
+
+
+def check_writes(session):
+    # This fixture starts fresh. A transient notice can disappear before the next capture.
+    if any("a change was refused" in line and MAIL in line and
+           "may not write the unit (document)" in line for line in session.log().splitlines()):
+        raise Failed(f"{session.tag}: Mail document write refused")
+
+
+def reply_window(session, workspace):
+    windows = mail_windows(session)
+    if (len(windows) != 1 or not windows[0].get("active")
+            or window_workspace(session, windows[0]) != workspace):
+        raise Failed("expected one focused Mail window in the joined workspace")
+    window = windows[0]
+    names = names_of(session)
+    if any(name.startswith("Save failed") for name in names):
+        raise Failed("Mail showed a save failure")
+    if "Mail wants to use the internet" in names:
+        raise Failed("a permission sheet covers Mail")
+    targets, guard = walk.client_targets(session, dict(window, workspace_id=workspace))
+    return window, targets, guard
+
+
+def check_draft(draft, with_account):
+    fields = draft["fields"]
+    quote = f"\n\nOn {RECEIVED}, {SENDER_NAME} wrote:\n> {BODY}\n"
+    if (not ((draft.get("created") or {}).get("who") or {}).get("actor")
+            or draft.get("kind") != "tl.so.tilo.mail.Draft"
+            or fields.get("to") != SENDER_ADDRESS or fields.get("subject") != f"Re: {SUBJECT}"
+            or fields.get("in_reply_to") != MESSAGE_ID or fields.get("conversation") != MESSAGE_ID
+            or fields.get("sent") is not False or fields.get("cc") != "" or fields.get("bcc") != ""
+            or not isinstance(fields.get("from"), str) or bool(fields["from"]) != with_account
+            or not isinstance(fields.get("body"), str) or not fields["body"].endswith(quote)
+            or (not with_account and fields["body"] != quote)):
+        raise Failed("the draft does not answer the original message")
+
+
+def reply(session: Session, out: Path, workspace: str, delivered: dict, replies: list) -> dict:
+    """One physical press. Only observations may repeat, including on timeout."""
+    check_writes(session)
+    root, thread = conversation(delivered)
+    window, targets, guard = reply_window(session, workspace)
+    peer, before, account = mailbox(session, workspace, root)
+    buttons = [t for t in targets if t["name"] == "Reply" and t["shown"]
+               and t.get("identity") == thread + "\x1freply"]
+    if len(buttons) != 1 or window["title"] != SUBJECT:
+        raise Failed("expected the delivered conversation's Reply")
+    x, y, width, height = buttons[0]["shown"]
+    point = x + width / 2, y + height / 2
+    guard["target"] = walk.clear_client_point(window, targets, point, buttons[0])
+    if walk.click_client(session, guard, point) != {"ok": {}}:
+        raise Failed("Reply was not acknowledged")
+
+    observed = None
+    previous = None
     wanted = f"Re: {SUBJECT}"
-    title = title_of(session)
-    if title != wanted:
-        raise Failed(f"{session.tag}'s composer is titled {title!r}, not {wanted!r}")
+
+    def editor():
+        nonlocal observed, previous
+        current, offered, now = reply_window(session, workspace)
+        if any(now["client"][key] != guard["client"][key] for key in ("window", "tab")):
+            raise Failed("the Mail window changed after Reply")
+        if current["title"] != wanted:
+            previous = None
+            return None
+        visible = [t for t in offered if walk.intersection(
+            now["client"]["geometry"], t["rect"], t["shown"])]
+        names = {t["name"] for t in visible}
+        setup = names & {"Add an account", "Add an account to send"}
+        if not {"Subject", "To", "Discard", "Attach"} <= names:
+            previous = None
+            return None
+        if account:
+            if setup or not any(t["name"] == "Send" and "activate" in t["actions"] for t in visible):
+                raise Failed("the account's composer does not offer Send")
+        elif "Send" in names or "Add an account to send" not in setup:
+            raise Failed("expected the recovered mailbox's no-account composer")
+        _, after, enabled = mailbox(session, workspace, root, peer)
+        if enabled != account or not before <= after or len(after - before) != 1:
+            raise Failed("Reply did not add exactly one draft to this mailbox")
+        item, = after - before
+        if observed not in (None, item):
+            raise Failed("the reply draft changed")
+        observed = item
+        if current.get("resource") != item:
+            raise Failed("the editor is not on the new draft")
+        _, draft = mail_read(session, workspace, item, peer)
+        check_draft(draft, account)
+        final, _, end = reply_window(session, workspace)
+        if end != now or final.get("resource") != item or final["title"] != wanted:
+            raise Failed("the editor changed during readback")
+        stable = previous == (now, draft)
+        previous = now, draft
+        return sorted(names & {"Send", "Cc", "Subject", "To", "Add an account to send"}) if stable else None
+
+    try:
+        controls = until(f"{session.tag}'s reply composer to open on its new draft", editor, 60, 0.25)
+    finally:
+        check_writes(session)
+    # An unsent draft is author-only. Keep these identities out of the report.
+    author = previous[1]["created"]["who"]["actor"]
+    if any(item == observed or who == author for item, who in replies):
+        raise Failed("the two members did not open distinct drafts as separate authors")
+    replies.append((observed, author))
     shown(session, out, "replying")
-    return {"title": title,
-            "composer": [name for name in names if name in ("Send", "Cc", "Subject", "To")]}
+    return {"title": wanted, "composer": controls}
 
 
 def no_error_notices(sessions: dict[str, Session]) -> None:
@@ -299,9 +417,14 @@ def main() -> int:
                              f"{summary['bo']}")
             summary["ada_opened"] = open_it(ada, out)
             summary["bo_opened"] = open_it(bo, out)
-            summary["ada_reply"] = reply(ada, out)
-            summary["bo_reply"] = reply(bo, out)
+            replies = []
+            for session in (ada, bo):
+                check_writes(session)
+            summary["ada_reply"] = reply(ada, out, workspace, summary["delivered"], replies)
+            summary["bo_reply"] = reply(bo, out, workspace, summary["delivered"], replies)
             no_error_notices({"Ada": ada, "Bo": bo})
+            for session in (ada, bo):
+                check_writes(session)
             summary["passed"] = True
     finally:
         (out / "summary.json").write_text(json.dumps(summary, indent=1, default=str))
