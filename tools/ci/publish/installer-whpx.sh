@@ -42,6 +42,15 @@ out=${5:?}
 target="$(jq -er '.repository' "$medium/target.json")@$(jq -er '.target_digest' "$medium/target.json")" \
   || die "the medium's target metadata names no image"
 
+# The OS and the packaging tools can come from different revisions. Bind the
+# signed identity to the OS the installer actually verified and installed.
+source_revision=$(jq -er '.selected_target.provenance.source_revision' "$proof")
+[[ $source_revision =~ ^[0-9a-f]{40}$ && $source_revision == "${TILO_EXPECTED_OS_SOURCE_REVISION:?}" ]] \
+  || die "the guest installed an unexpected OS revision"
+jq -e --slurpfile target "$medium/target.json" \
+  '.selected_target as $selected | $target[0] | to_entries | all(.[]; $selected[.key] == .value)' "$proof" >/dev/null \
+  || die "the guest selected a different offline target"
+
 rm -rf "$out"
 mkdir -p "$out"
 stem="tilo-installer-$profile-aarch64"
@@ -63,7 +72,7 @@ jq -n \
   --arg target "$target" \
   --arg live_base "$live_base" \
   --arg build_revision "$T_COMMIT" \
-  --arg os_source_revision "${TILO_EXPECTED_OS_SOURCE_REVISION:-$T_COMMIT}" \
+  --arg os_source_revision "$source_revision" \
   --arg run_id "${T_RUN_ID:-t-${T_COMMIT:0:12}}" \
   --arg run_attempt "${T_RUN_ATTEMPT:-1}" \
   --arg qcow2_sha256 "$(cat "$out/$stem.qcow2.sha256")" \

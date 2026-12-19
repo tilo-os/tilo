@@ -20,6 +20,11 @@ out=${3:?}
 profile=$(jq -er '.hardware_profile' "$medium/target.json") || die "the target metadata names no profile"
 target="$(jq -er '.repository' "$medium/target.json")@$(jq -er '.target_digest' "$medium/target.json")"
 
+[[ $profile == "${T_INPUT_TARGET_PROFILE:?}" && $target == "${T_INPUT_TARGET_IMAGE:?}" ]] \
+  || die "the preloaded image or hardware profile differs from the requested target"
+[[ ${T_INPUT_SOURCE_REVISION:?} =~ ^[0-9a-f]{40}$ ]] || die "expected an OS source commit"
+export TILO_EXPECTED_OS_SOURCE_REVISION="$T_INPUT_SOURCE_REVISION"
+
 rm -rf "$out"
 mkdir -p "$out/cycle"
 

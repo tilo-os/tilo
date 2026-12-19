@@ -5,7 +5,7 @@
 #   installer-whpx-medium.sh PROFILE TARGET_IMAGE LIVE_BASE SOURCE_REVISION OUT
 #
 # TARGET_IMAGE is the immutable target child (registry.tilo.so/tilo/tilo@sha256:... for the
-# generic Tilo OS, code.tilo.so/tilo/tilo@sha256:... for the Lenovo board), LIVE_BASE the
+# generic Tilo OS, code.tilo.so/tilo/tilo@sha256:... for a Snapdragon board), LIVE_BASE the
 # published multi-architecture index it is a child of, and SOURCE_REVISION the commit both were
 # built from. Both are verified before anything is built: the live base by its release signature,
 # SLSA provenance and generation (os/dev/use-published-image.sh), the target by its cosign
@@ -25,12 +25,13 @@ target=${2:?}
 live_base=${3:?}
 source_revision=${4:?}
 out=${5:?}
-case $profile in generic|lenovo-83ed) ;; *) die "unsupported offline target profile: $profile" ;; esac
+[[ $profile == generic || $(python3 os/dev/hardware_profile.py --release-platform "$profile") == snapdragon ]] \
+  || die "unsupported offline target profile: $profile"
 [[ $source_revision =~ ^[0-9a-f]{40}$ ]] || die "SOURCE_REVISION must be a full commit"
 [[ $live_base =~ ^registry\.tilo\.so/tilo/tilo@sha256:[0-9a-f]{64}$ ]] || die "LIVE_BASE must be the published multi-architecture index"
 case $profile in
   generic) [[ $target =~ ^registry\.tilo\.so/tilo/tilo@sha256:[0-9a-f]{64}$ ]] || die "the generic target is an ARM64 child of the published index" ;;
-  lenovo-83ed) [[ $target =~ ^code\.tilo\.so/tilo/tilo@sha256:[0-9a-f]{64}$ ]] || die "the Lenovo target is the signed board child" ;;
+  *) [[ $target =~ ^code\.tilo\.so/tilo/tilo@sha256:[0-9a-f]{64}$ ]] || die "the board target is the signed board child" ;;
 esac
 
 work="${TILO_WHPX_WORK:-/var/tmp/tilo-installer-whpx-medium}"
@@ -77,7 +78,7 @@ if [ "$profile" = generic ]; then
   bash os/dev/prepare-ci-installer-target.sh generic "$target" "$target_dir" "$live_base" \
     > "$out/target-verification.log"
 else
-  bash os/dev/prepare-ci-installer-target.sh lenovo-83ed "$target" "$target_dir" \
+  bash os/dev/prepare-ci-installer-target.sh "$profile" "$target" "$target_dir" \
     > "$out/target-verification.log"
 fi
 grep -Fq "verified CI $profile target $target from source $source_revision" "$out/target-verification.log" \

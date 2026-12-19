@@ -107,6 +107,24 @@ disk, firmware and Windows startup settings untouched. To inspect the
 compact check screen in both themes, run
 `t test imager-journey-screenshots --input screens=check`.
 
+### Verify the offline installer on ARM
+
+Dispatch `medium/whpx-aarch64` on the protected release ref. Pass each
+input separately with `--input name=value`.
+
+| Input | Value |
+| --- | --- |
+| `target_profile` | The exact profile from the table above, or `generic` for the generic ARM64 control |
+| `target_image` | The signed board child pinned by digest, or the ARM64 child of the generic index for the control |
+| `live_base_image` | The published multi-architecture index pinned by digest |
+| `source_revision` | The full commit that built the OS, which can differ from the packaging commit |
+
+The generic live installer writes the selected image alongside an existing
+system in a VM. Check that the guest receipt and the signed medium identity
+agree on profile, digest and OS revision. `PASS_INSTALL_ONLY` leaves first
+boot untested. Keep internal installation unavailable until the matching
+laptop has passed hardware checks and the Windows recovery path is verified.
+
 ## Check first login before building a disk
 
 Run `t cargo test --locked -p tilo-session --test it_layout setup_walk::keyboard_defers_media_and_takes_the_tour`
