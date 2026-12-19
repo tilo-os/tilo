@@ -558,6 +558,12 @@ fn an_undated_task_in_today_does_not_inherit_the_last_due_day() {
         r#"{"scenario":"today","width":1050,"height":760,"viewerId":"ada","viewerName":"Ada"}"#,
     );
     let body = page["body"].as_str().expect("today");
+    let priority = body
+        .split("<label ")
+        .filter_map(|label| label.split_once("</label>"))
+        .find(|(label, _)| label.contains(r#"aria-label="Call the landlord about the boiler""#))
+        .expect("high priority task");
+    assert!(priority.0.contains("tone-warning"));
     let (_, after_due) = body.split_once("Order boxes and tape").expect("dated row");
     let (heading, _) = after_due
         .split_once("Sort the paper mail")

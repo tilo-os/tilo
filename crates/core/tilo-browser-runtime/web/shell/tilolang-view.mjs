@@ -648,7 +648,12 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     const val = next.getAttribute(attr);
     if (existing.getAttribute(attr) !== val) existing.setAttribute(attr, val);
   }
-  if (existing.tagName === 'INPUT') syncSlider(existing);
+  if (existing.tagName === 'INPUT') {
+    syncSlider(existing);
+    if (existing.indeterminate && !nextNames.has('aria-checked') && existing.matches('.w-checkbox > input')) {
+      existing.indeterminate = false;
+    }
+  }
   if (existing.tagName === 'INPUT' && existing.type === 'checkbox' && !nextNames.has('checked')) {
     existing.checked = false;
   }
@@ -7989,6 +7994,13 @@ export function mountTilolangApp({
       for (const tree of surface.querySelectorAll('.w-tree')) {
         const closed = folds.get(tree);
         if (closed) showBranches(tree, closed);
+      }
+    }
+    // HTML has no mixed attribute. Set the native property too, so a
+    // forced-colors checkbox and its keyboard action reflect the same state.
+    if (html.includes('aria-checked="mixed"')) {
+      for (const input of surface.querySelectorAll('.w-checkbox > input[aria-checked="mixed"]')) {
+        input.indeterminate = true;
       }
     }
     if (!tools && html.includes('w-toolbar') && surface.querySelector('.w-tool-page')) tools = documentTools(surface);

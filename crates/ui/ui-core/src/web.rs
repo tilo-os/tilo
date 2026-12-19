@@ -461,7 +461,8 @@ impl WebRender for ListRow {
             let is_checked = checked.state.get();
             let _ = write!(
                 out,
-                "<label class=\"w-row-check-target\" data-stop-prop=\"true\"><input type=\"checkbox\" class=\"w-row-check\" data-a=\"fire\" data-ev=\"check\" data-k=\"{}\" data-stop-prop=\"true\" aria-label=\"{}\"{}></label>",
+                "<label class=\"w-row-check-target {}\" data-stop-prop=\"true\"><input type=\"checkbox\" class=\"w-row-check\" data-a=\"fire\" data-ev=\"check\" data-k=\"{}\" data-stop-prop=\"true\" aria-label=\"{}\"{}></label>",
+                tone_cls(props.tone),
                 escape(ctx.key()),
                 escape(&props.title),
                 if is_checked { " checked" } else { "" }

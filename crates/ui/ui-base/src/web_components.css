@@ -1730,6 +1730,9 @@ textarea.w-input.title[data-single-line] {
 .w-row:has(> textarea.w-input.title[data-single-line]) {
   & > :is(.w-menu-wrap, .w-checkbox) { align-self: flex-start; }
   & > .w-checkbox { min-height: 36px; }
+  @media (any-pointer: coarse) {
+    & > .w-checkbox { min-height: 44px; margin-block: -4px; }
+  }
 }
 .w-nav-content:has(> .w-scroll > .w-page[data-layout-page]:only-child) { padding: 0; }
 .w-nav-content > .w-scroll:has(> .w-page[data-layout-page]:only-child) { container: document-page / inline-size; }
@@ -1855,19 +1858,70 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   flex-shrink: 0;
 }
 
+/* A stand-alone check keeps a full hit area, including beside a
+   multiline title. The indicator stays the same size on every line. */
+.w-checkbox {
+  min-height: 32px;
+  & > input { width: 18px; height: 18px; }
+  &:has(> input:only-child) {
+    flex: none;
+    justify-content: center;
+    min-width: 32px;
+  }
+  &:has(> input:disabled) {
+    opacity: .6;
+    &, & > input { cursor: default; }
+  }
+  @media (any-pointer: coarse) {
+    &:has(> input) { min-height: 44px; }
+    &:has(> input:only-child) { min-width: 44px; }
+  }
+}
+
 @media (forced-colors: none) {
-  .w-checkbox input, .w-row-check {
-    appearance: none; border: 1.5px solid color-mix(in srgb, var(--tilo-text) 38%, transparent);
-    border-radius: 5px; display: grid; place-content: center;
-    transition: background var(--tilo-fade) ease, border-color var(--tilo-fade) ease;
+  :is(.w-checkbox input, .w-row-check) {
+    appearance: none;
+    box-sizing: border-box;
+    background-color: var(--tilo-raised);
+    border: 1.5px solid var(--check-ring, color-mix(in srgb, var(--tilo-text) 46%, transparent));
+    border-radius: 5px;
+    display: grid;
+    place-content: center;
+    &:focus-visible { outline: 2px solid var(--tilo-focus); outline-offset: 2px; }
+    &:is(:checked, :indeterminate) {
+      background-color: var(--tilo-on-state, var(--tilo-accent));
+      border-color: transparent;
+    }
+    &::before {
+      content: "";
+      width: 12px;
+      height: 12px;
+      background-color: var(--tilo-on-state-mark, var(--tilo-on-accent));
+      clip-path: polygon(0 51%, 13% 38%, 39% 63%, 87% 14%, 100% 27%, 39% 87%);
+      opacity: 0;
+    }
+    &:is(:checked, :indeterminate)::before { opacity: 1; }
+    &:indeterminate::before { clip-path: inset(41% 6% round 2px); }
+    @media (prefers-reduced-motion: no-preference) {
+      transition: background-color var(--tilo-fade) ease, border-color var(--tilo-fade) ease,
+        box-shadow var(--tilo-fade) ease, scale var(--tilo-move) var(--tilo-settle);
+      &::before {
+        transition: opacity var(--tilo-fade) ease, scale var(--tilo-move) var(--tilo-settle);
+      }
+      &:not(:checked, :indeterminate)::before { scale: .55; }
+    }
   }
-  :is(.w-checkbox input,.w-row-check):hover { border-color: var(--tilo-accent); }
-  :is(.w-checkbox input,.w-row-check):checked { background: var(--tilo-accent); border-color: transparent; }
-  :is(.w-checkbox input,.w-row-check)::before {
-    content: ""; width: 4px; height: 8px; border: solid var(--tilo-on-accent); border-width: 0 2px 2px 0;
-    transform: translateY(-1px) rotate(45deg) scale(0); transition: transform var(--tilo-move) var(--tilo-settle);
+  :is(.w-checkbox, .w-row-check-target) {
+    @media (hover: hover) {
+      &:hover > input:enabled {
+        box-shadow: 0 0 0 4px color-mix(in srgb, var(--check-ring, var(--tilo-accent)) 12%, transparent);
+        &:not(:checked, :indeterminate) { border-color: var(--check-ring, var(--tilo-accent)); }
+      }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      &:active > input:enabled { scale: .86; transition-duration: 70ms; }
+    }
   }
-  :is(.w-checkbox input,.w-row-check):checked::before { transform: translateY(-1px) rotate(45deg); }
 }
 
 .w-box:has(> .w-toggle + .w-toggle) { display: flex; flex-direction: column; gap: 12px; }
@@ -3005,19 +3059,11 @@ button.w-change-mark {
     margin-inline: -10px -6px;
     & > .w-row-check { width: 18px; height: 18px; }
   }
-  @media (hover: hover) and (forced-colors: none) {
-    &:hover > .w-row-check {
-      border-color: var(--tilo-accent);
-      box-shadow: 0 0 0 4px color-mix(in srgb, var(--tilo-accent) 10%, transparent);
-    }
-  }
-  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-    & > .w-row-check {
-      transition: background-color var(--tilo-fade) ease, border-color var(--tilo-fade) ease,
-        box-shadow var(--tilo-fade) ease, scale var(--tilo-move) var(--tilo-settle);
-    }
-    &:active > .w-row-check { scale: .86; transition-duration: 70ms; }
-  }
+  &.tone-warning { --check-ring: var(--tilo-warning); }
+  &.tone-danger { --check-ring: var(--tilo-danger); }
+  &.tone-info { --check-ring: var(--tilo-info); }
+  &.tone-success { --check-ring: var(--tilo-success); }
+  &.tone-accent { --check-ring: var(--tilo-accent-ink, var(--tilo-accent)); }
 }
 @media (any-pointer: coarse) {
   .w-list-row:has(> .w-row-check-target) { min-height: 44px; }
@@ -3081,6 +3127,8 @@ button.w-change-mark {
 .w-row-facts > .w-row-meta { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .w-row-icon.tone-warning, .w-row-meta.tone-warning { color: var(--tilo-warning); }
 .w-row-icon.tone-info, .w-row-meta.tone-info { color: var(--tilo-info); }
+.w-row-icon.tone-danger, .w-row-meta.tone-danger { color: var(--tilo-danger); }
+.w-row-icon.tone-success, .w-row-meta.tone-success { color: var(--tilo-success); }
 .w-text.multiline, .w-row-title.multiline, .w-row-sub.multiline {
   overflow: hidden;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 2);

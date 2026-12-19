@@ -8866,6 +8866,33 @@ test('a due group drops its overdue warning at the last check and restores it on
   ]);
 });
 
+test('a mixed title checkbox follows live changes without losing its touch target or focus', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/tasks',
+      appId:'so.tilo.tasks',client:{onChanges(){return ()=>{};}},onReady}));
+    const show = state => app.setReading('thread',
+      '<div class="w-row" style="--tilo-on-state:#123456;--tilo-on-state-mark:white">' +
+      '<label class="w-checkbox" data-k="done"><input type="checkbox" data-k="done" '+state+'></label>' +
+      '<textarea class="w-input title" data-single-line>Groceries</textarea></div>');
+    show('aria-checked="mixed"');
+    const input = app.surface.querySelector('input');
+    input.focus();
+    const box = input.parentElement.getBoundingClientRect();
+    const mixed = [input.indeterminate, getComputedStyle(input,'::before').opacity,box.width>=44,box.height>=44];
+    show('checked');
+    const checked = [input.indeterminate,input.checked,getComputedStyle(input).backgroundColor];
+    show('');
+    return [mixed,checked,input.checked,document.activeElement===input,input.getAnimations({subtree:true}).length];
+  })()`);
+  assert.deepEqual(result,[[true,'1',true,true],[false,true,'rgb(18, 52, 86)'],false,true,0]);
+});
+
 test('checking a task by touch leaves the title and adjacent rows independent', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const item = id => '<div class="w-list-item" data-resource="' + id + '" data-k="' + id + '">' +
