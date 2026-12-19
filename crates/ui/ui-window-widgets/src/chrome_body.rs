@@ -79,6 +79,8 @@ pub struct ChromeProps {
     /// the pointer stands above the band's edge rather than pushing the band, and the windows
     /// under it, up.
     pub reserve: bool,
+    /// Let a self-contained control stand alone. Fade the ground without moving the controls or their hit targets.
+    pub bare: bool,
     /// Mark this surface as the one being edited, without changing its size.
     pub selected: bool,
     /// What the body holds.
@@ -96,6 +98,9 @@ pub struct ChromeBody {
     /// The band the body keeps while what it holds magnifies: its across size at rest (height on
     /// a top or foot edge, width up a side).
     reserve: bool,
+    bare: bool,
+    ground: MotionValue<f64>,
+    ground_pending: bool,
     rest_across: Option<f64>,
     /// Length before any tile rises. Measuring the growing run would make
     /// the permitted growth change in response to its own animation.
@@ -134,6 +139,7 @@ impl Described for ChromeBody {
             material,
             over,
             reserve,
+            bare,
             selected,
             body,
         } = props;
@@ -156,6 +162,9 @@ impl Described for ChromeBody {
             material: material.unwrap_or_default(),
             over: over.unwrap_or_default(),
             reserve,
+            bare,
+            ground: MotionValue::new(f64::from(!bare)),
+            ground_pending: false,
             rest_across: None,
             rest_along: None,
             tiles: 0,
@@ -198,6 +207,10 @@ impl Described for ChromeBody {
         // The body's ground is its own paint, and nothing it holds marks it: a body made of
         // another material, standing on another edge or over another ground repaints its band.
         if edge != self.edge || material != self.material || over != self.over {
+            self.dirty = true;
+        }
+        if self.bare != props.bare {
+            self.bare = props.bare;
             self.dirty = true;
         }
         if self.selected != props.selected {
@@ -384,13 +397,18 @@ impl ChromeBody {
         }
         let drawn = rim.get(now);
         let band = drawn.union(rect);
-        self.rim_damage = band;
+        self.rim_damage = Self::with_shadow(band, theme);
+        drawn
+    }
+
+    fn with_shadow(band: Rect, theme: &Theme) -> Rect {
+        let mut damage = band;
         for shadow in tilo_ui_base::surface::floating_lift(theme) {
             if let Some(bounds) = tilo_ui_base::surface::shadow_bounds(band, &shadow) {
-                self.rim_damage = self.rim_damage.union(bounds);
+                damage = damage.union(bounds);
             }
         }
-        drawn
+        damage
     }
 
     fn paint_body(&mut self, scene: &mut Scene, transform: Affine, theme: &Theme) {
@@ -413,8 +431,36 @@ impl ChromeBody {
                 radius.min(side * 0.5)
             }
         };
-        self.paint_ground(scene, transform, theme, rect, radius);
         let now = frame_now();
+        self.ground.set(
+            f64::from(!self.bare),
+            ControlChange::grow(theme.motion()),
+            now,
+        );
+        self.ground_pending = self.ground.is_moving(now);
+        let strength = unit_opacity(self.ground.get(now));
+        if strength >= 1.0 {
+            self.paint_ground(scene, transform, theme, rect, radius);
+        } else if strength > 0.0 {
+            // Only the material fades. Keep the whole shadow inside the layer,
+            // including when a running app joins a lone shortcut mid-hover.
+            let bounds = Self::with_shadow(rect, theme);
+            self.rim_damage = if self.rim.is_some() {
+                self.rim_damage.union(bounds)
+            } else {
+                bounds
+            };
+            scene.push_layer(
+                vello::peniko::Fill::NonZero,
+                vello::peniko::BlendMode::default(),
+                strength,
+                transform,
+                &bounds,
+            );
+            self.paint_ground(scene, transform, theme, rect, radius);
+            scene.pop_layer();
+        }
+
         self.selection.set(
             f64::from(self.selected),
             ControlChange::grow(theme.motion()),
@@ -733,7 +779,10 @@ impl Decorator for ChromeBody {
 
     /// The body paints where its content or its own ground changed: a bar at rest draws nothing.
     fn needs_animation_frame(&self) -> bool {
-        self.rim.is_some() || self.selection_pending || self.container.needs_animation_frame()
+        self.rim.is_some()
+            || self.ground_pending
+            || self.selection_pending
+            || self.container.needs_animation_frame()
     }
 
     fn needs_redraw(&self) -> bool {
@@ -742,7 +791,7 @@ impl Decorator for ChromeBody {
 
     fn collect_damage(&self, regions: &mut Vec<Rect>) {
         self.container.collect_damage(regions);
-        if self.rim.is_some() {
+        if self.rim.is_some() || self.ground_pending {
             regions.push(self.rim_damage);
         }
         if self.tiles != self.painted_tiles && self.tiles > 0 && self.painted_tiles > 0 {

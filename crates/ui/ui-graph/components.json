@@ -11684,6 +11684,11 @@
           "type": "bool"
         },
         {
+          "name": "bare",
+          "doc": "Let a self-contained control stand alone. Fade the ground without moving the controls or their hit targets.",
+          "type": "bool"
+        },
+        {
           "name": "selected",
           "doc": "Mark this surface as the one being edited, without changing its size.",
           "type": "bool"

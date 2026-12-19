@@ -5766,7 +5766,7 @@ dialog.w-emoji-pane {
   /* Keep the corners circular even when a short shelf grows by half its width. */
   border-radius: calc(20px / var(--dock-stretch, 1)) / 20px;
   transform: translateX(var(--dock-offset, 0px)) scaleX(var(--dock-stretch, 1));
-  transition: transform var(--dock-follow) var(--tilo-settle, ease-out), outline-color var(--chrome-fade, 0ms);
+  transition: transform var(--dock-follow) var(--tilo-settle, ease-out), outline-color var(--chrome-fade, 0ms), opacity var(--chrome-fade, 0ms);
   box-shadow: var(--shelf-rim, inset 0 1px transparent), var(--tilo-floating-lift, 0 4px 16px rgb(0 0 0 / 14%));
 }
 .w-chrome-body[data-reserve]:not(.rounded) {
@@ -5844,7 +5844,11 @@ dialog.w-emoji-pane {
 .w-chrome-body[data-glass].rounded:has(.w-magnify)::after {
   backdrop-filter: var(--glass-filter);
 }
+/* Let the launcher keep its own silhouette while the tray and blur recede. */
+.w-chrome-body[data-bare].rounded:has(.w-magnify):not([data-selected])::before,
+.w-chrome-body[data-bare].rounded:has(.w-magnify)::after { opacity: 0; }
 .w-chrome-body[data-glass].rounded:has(.w-magnify)::after {
+  transition: opacity var(--chrome-fade, 0ms);
   content: ""; position: absolute; pointer-events: none; z-index: -2;
   --dock-stretch: inherit; --dock-offset: inherit;
   --bleed: var(--dock-bleed, 0px);

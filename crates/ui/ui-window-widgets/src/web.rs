@@ -62,6 +62,9 @@ impl WebRender for ChromeBody {
         if props.reserve {
             out.push_str(" data-reserve");
         }
+        if props.bare {
+            out.push_str(" data-bare");
+        }
         if props.material == Some(tilo_ui_base::tokens::ChromeMaterial::Glass) {
             out.push_str(" data-glass");
         }

@@ -156,6 +156,7 @@ fn bottom_shelf(body: Box<dyn tilo_ui_base::widget::Widget>) -> ChromeBody {
             material: None,
             over: None,
             reserve: true,
+            bare: false,
             selected: false,
             body: Some(body),
         },
@@ -697,6 +698,7 @@ fn a_dock_body_keeps_its_band_while_an_item_grows_over_it() {
             material: None,
             over: None,
             reserve: true,
+            bare: false,
             selected: false,
             body: Some(Box::new(magnify)),
         },
@@ -866,6 +868,7 @@ fn crowded_shelf_with(theme: Theme) -> Driver {
             material: None,
             over: None,
             reserve: true,
+            bare: false,
             selected: false,
             body: Some(Box::new(lane)),
         },
@@ -1008,6 +1011,7 @@ fn crowded_side_shelf() -> Driver {
             material: None,
             over: None,
             reserve: true,
+            bare: false,
             selected: false,
             body: Some(Box::new(lane)),
         },
@@ -1467,6 +1471,7 @@ fn a_floating_docks_rim_moves_with_the_running_apps_and_reverses_in_place() {
                 material: None,
                 over: None,
                 reserve: true,
+                bare: false,
                 selected: false,
                 body: Some(Box::new(shelf)),
             },
@@ -1512,5 +1517,71 @@ fn a_floating_docks_rim_moves_with_the_running_apps_and_reverses_in_place() {
         });
         assert!(settle(&mut driver, &mut Vec::new()));
         assert_eq!(width(&driver), initial);
+    }
+}
+
+#[test]
+fn a_lone_shortcut_keeps_its_target_while_the_tray_fades_and_reverses() {
+    use tilo_process_services::time::testing::with_monotonic_time;
+
+    let coverage = |driver: &Driver| {
+        driver
+            .render_rgba_transparent()
+            .chunks_exact(4)
+            .map(|pixel| u64::from(pixel[3]))
+            .sum::<u64>()
+    };
+    for reduced in [false, true] {
+        let mut driver = Driver::new_with_theme(
+            tilo_ui_app::State::new(),
+            Box::new(bottom_shelf(Box::new(scaled_dock(0.55, 1, Some(1.2))))),
+            (150, 110),
+            Theme::dark().with_reduce_motion(reduced),
+        );
+        driver.relayout();
+        let target = driver.targets()["t0"];
+        let full = coverage(&driver);
+        let change = |driver: &mut Driver, bare: bool| {
+            driver
+                .with_widget_mut(|dock: &mut ChromeBody| {
+                    assert!(dock.set_props(ChromeProps {
+                        shape: Some(ChromeShape::Rounded),
+                        reserve: true,
+                        bare,
+                        ..Default::default()
+                    }));
+                })
+                .expect("dock");
+            assert_eq!(driver.targets()["t0"], target);
+        };
+        let start = Instant::now();
+        with_monotonic_time(start, || {
+            change(&mut driver, true);
+            if reduced {
+                assert!(coverage(&driver) < full);
+            } else {
+                assert_eq!(coverage(&driver), full);
+            }
+        });
+        with_monotonic_time(start + Duration::from_millis(50), || {
+            driver.relayout();
+            let mid = coverage(&driver);
+            assert!(mid > 0 && mid < full);
+            change(&mut driver, false);
+            assert_eq!(coverage(&driver), if reduced { full } else { mid });
+        });
+        assert!(settle(&mut driver, &mut Vec::new()));
+        assert_eq!(coverage(&driver), full);
+        change(&mut driver, true);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        assert!(coverage(&driver) < full);
+        driver.click_at(target.center().x, target.center().y);
+        assert_eq!(
+            driver
+                .focused_access_node()
+                .and_then(|node| node.name)
+                .as_deref(),
+            Some("Tile 0")
+        );
     }
 }

@@ -540,6 +540,16 @@ fn style_of(v: Viewing) -> Text {
 /// edge along a top or a foot and inset with rounded corners on a floating dock, which `edge`
 /// as `ui.Chrome` names it. What stands on it is the dock's own run (`dock`).
 view dock_ground(s: Shell, edge: Edge, compact_width: Float, span: Float, navigation: Bool) {
+    // A lone launcher has its own coloured face. Keep the same resize targets,
+    // context menu and hover geometry when it gains a neighbour or enters edit mode.
+    let alone = not navigation
+        and s.dock_fit == .floating
+        and s.dock_look == .tiles
+        and s.editing == ""
+        and frames_style()
+        and not (s.dock_running and device.windows.all.any(w -> not w.elsewhere))
+        and saved_shortcuts(s, .none).filter(i -> i.pinned or s.dock_running).map(i -> i.key)
+            == ["launcher"]
     if edge == .top or edge == .bottom {
         ui.Chrome(
             name: "Dock",
@@ -548,6 +558,7 @@ view dock_ground(s: Shell, edge: Edge, compact_width: Float, span: Float, naviga
             edge: if edge == .top { .top } else { .bottom },
             material: if s.dock_finish == .translucent { .glass } else { .calm },
             reserve: true,
+            bare: alone,
             fill: if s.dock_fit == .full { 1 } else { 0 },
         ) {
             if navigation {
@@ -567,6 +578,7 @@ view dock_ground(s: Shell, edge: Edge, compact_width: Float, span: Float, naviga
             edge: if edge == .left { .leading } else { .trailing },
             material: if s.dock_finish == .translucent { .glass } else { .calm },
             reserve: true,
+            bare: alone,
         ) {
             dock(s, compact_width, span)
         }
