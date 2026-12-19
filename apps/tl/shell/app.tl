@@ -729,6 +729,7 @@ view strip_part(wide: Bool) {
     if renaming != "" {
         ui.TextInput(
             bind: renamed,
+            name: "Strip name",
             placeholder: strips.find(r -> r.key == renaming)?.name ?? "Strip name",
             autofocus: true,
         ) {

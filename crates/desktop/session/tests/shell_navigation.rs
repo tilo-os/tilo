@@ -387,10 +387,36 @@ fn the_bars_strip_menu_adds_switches_renames_and_removes_a_strip() {
         session.shell_control(&format!("Rename {second}")).is_some()
     });
     press(&mut session, &format!("Rename {second}"));
+    // The editor names what is being changed. The previous name stays visible as its hint.
+    until(&mut session, "the inline strip name field", |session| {
+        session.a11y_windows().iter().any(|(_, _, tree)| {
+            tree.nodes.iter().any(|(_, node)| {
+                node.role() == ui::accesskit::Role::TextInput
+                    && node.label() == Some("Strip name")
+                    && node.placeholder() == Some(second.as_str())
+            })
+        })
+    });
+    crate::common::press_control(&mut session, "Strip name");
+    type_text(&mut session, "Draft");
+    key(&mut session, KEY_ESCAPE);
+    until(&mut session, "the original strip after cancel", |session| {
+        crate::common::control_on_screen(session, "Strip name").is_none()
+            && crate::common::control_on_screen(session, &second).is_some()
+            && rows(session)
+                .iter()
+                .any(|row| row.current && row.name == second)
+    });
+
+    // Reopening focuses a fresh editor, ready for typing without another press.
+    press(&mut session, &second);
+    press(&mut session, &format!("Rename {second}"));
     type_text(&mut session, "Research");
     key(&mut session, KEY_ENTER);
     until(&mut session, "the strip's new name", |session| {
         rows(session).iter().any(|row| row.name == "Research")
+            && crate::common::control_on_screen(session, "Research").is_some()
+            && crate::common::control_on_screen(session, "Strip name").is_none()
     });
     // It holds nothing, so the menu takes it away, and the workspace keeps the strip it had.
     press(&mut session, "Research");
