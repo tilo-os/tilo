@@ -151,6 +151,38 @@ pub fn catalogue() -> &'static dyn EmojiCatalogue {
     }
 }
 
+/// Choices shared by the inline emoji pane and the browser's reaction picker.
+/// Without a query or category, start with a compact set of common reactions.
+/// Tone zero keeps the base form and one through five select its variants.
+#[must_use]
+pub fn picker_choices(query: &str, group: Option<usize>, tone: usize) -> Vec<&str> {
+    const COMMON: &[&str] = &[
+        "😀", "😂", "🥰", "😎", "🤔", "🙌", "👍", "👎", "👏", "🔥", "✨", "🎉", "❤️", "💙", "✅",
+        "❌", "⚠️", "🚀", "💡", "📌", "📝", "📁", "🔍", "⚙️", "🎵", "🎬", "📷", "🌍", "☀️", "🌧️",
+        "☕", "🍕", "🏆", "💬", "🔔", "🔒",
+    ];
+    let catalogue = catalogue();
+    let query = query.trim();
+    if catalogue.info(query).is_some() {
+        return vec![query];
+    }
+    let mut choices = if !query.is_empty() {
+        catalogue.search(query, 96)
+    } else if let Some(index) = group {
+        catalogue.group_emoji(index)
+    } else {
+        COMMON.to_vec()
+    };
+    if tone != 0 {
+        for glyph in &mut choices {
+            if let Some(&variant) = catalogue.tones(glyph).get(tone) {
+                *glyph = variant;
+            }
+        }
+    }
+    choices
+}
+
 fn shortcode(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     for character in name.chars() {

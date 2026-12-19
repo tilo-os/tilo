@@ -90,12 +90,14 @@ impl WebRender for ReactionStripWidget {
 
 impl WebRender for EmojiPickerButton {
     fn render_web(props: EmojiPickerProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
-        let label = props.label.as_deref().unwrap_or("Add reaction");
+        let label = props
+            .label
+            .unwrap_or_else(|| tilo_ui_base::i18n::widget_text("emoji-picker-add-reaction"));
         let _ = write!(
             out,
-            "<button type=\"button\" class=\"w-btn plain icon-only\" aria-label=\"{}\" title=\"{}\"",
-            escape(label),
-            escape(label)
+            "<button type=\"button\" class=\"w-btn plain icon-only\" data-emoji-picker aria-haspopup=\"dialog\" aria-label=\"{}\" title=\"{}\"",
+            escape(&label),
+            escape(&label)
         );
         ctx.write_key_attr(out);
         ctx.write_event_attrs("pick", out);

@@ -5052,6 +5052,65 @@ test('file clicks preview, extend the selection and activate on the second click
   ]);
 });
 
+test('the emoji picker targets one live message and never fires on dismissal', async t => {
+  const body = '<div class="w-msg" data-row="note"><button data-k="react" data-ev="pick" data-emoji-picker>Add reaction</button></div>';
+  const tab = await fixture(t, `
+    export default function init(){ window.picks = []; }
+    export function web_open_app(){return JSON.stringify({ok:true,handle:1,body:${JSON.stringify(body)}})}
+    export function web_set_reading(h,k,body){return JSON.stringify({ok:true,body})}
+    export function web_emoji(query,group,tone){
+      const up = tone ? '👍🏾' : '👍';
+      const choices = query ? (query==='up' ? [[up,'Thumbs up']] : [])
+        : group === 0 ? [['🍋','Lemon']] : [[up,'Thumbs up'],['🚀','Rocket']];
+      return JSON.stringify({title:'Emoji',search:'Search',close:'Close',skin:'Skin',categories:'Categories',
+        tones:[['👍','Default'],['👍🏾','Darker']],groups:[['🍕','Food']],choices,empty:'None'});
+    }
+    export function web_act(h,raw){window.picks.push(JSON.parse(raw));return JSON.stringify({ok:true})}
+    export function web_close_app(){}
+  `);
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:320,height:568,deviceScaleFactor:1,mobile:false});
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    await new Promise(onReady => window.app=mountTilolangApp({container:document.body,
+      appDir:'apps/tl/chat',appId:'so.tilo.chat',onReady}));
+    window.openPicker=()=>document.querySelector('[data-emoji-picker]').click();
+    openPicker();
+  })()`);
+  const key = async key => {
+    const windowsVirtualKeyCode = {Escape:27, Enter:13, ArrowDown:40}[key];
+    await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key,code:key,windowsVirtualKeyCode,text:key==='Enter'?'\r':''});
+    await tab.send('Input.dispatchKeyEvent',{type:'keyUp',key,code:key,windowsVirtualKeyCode});
+  };
+  assert.deepEqual(await tab.evaluate(`(() => {
+    const panel=document.querySelector('dialog[open]');
+    const group=panel.querySelector('select');
+    group.selectedIndex=1;group.dispatchEvent(new Event('change'));
+    const result=panel.querySelector('.w-emoji-btn');
+    return [picks.length, panel.offsetWidth<=innerWidth, result.offsetHeight>=44, result.textContent];
+  })()`), [0,true,true,'🍋']);
+  await key('Escape');
+  await tab.waitFor('!document.querySelector("dialog[open]")',{timeout:2000});
+  await tab.evaluate(`(() => {
+    openPicker();
+    const panel=document.querySelector('dialog[open]');
+    const tone=panel.querySelectorAll('select')[1];
+    tone.selectedIndex=1;tone.dispatchEvent(new Event('change'));
+    panel.querySelector('input').focus();
+  })()`);
+  await tab.send('Input.insertText',{text:'up'});
+  await key('ArrowDown');
+  assert.equal(await tab.evaluate('document.activeElement.textContent'), '👍🏾');
+  await key('Enter');
+  await tab.waitFor('picks.length === 1',{timeout:2000});
+  assert.deepEqual(await tab.evaluate('picks'), [{kind:'fire',level:'root',event:'pick',key:'react',value:'👍🏾'}]);
+  await tab.evaluate(`openPicker();app.setReading('chat',${JSON.stringify(body.replace('data-row="note"', 'data-row="other"'))})`);
+  assert.deepEqual(await tab.evaluate('[!!document.querySelector("dialog[open]"),picks.length]'),[false,1]);
+  await tab.evaluate('app.dispose()');
+});
+
 test('touch actions open for one message and keep their target across a streaming update', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const more = '<button type="button" class="w-btn icon-only w-msg-more" data-stop-prop="true">…</button>';

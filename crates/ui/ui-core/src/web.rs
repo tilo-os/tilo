@@ -2327,58 +2327,20 @@ impl WebRender for EmojiPane {
         if !props.open {
             return;
         }
-        const EMOJIS: &[(&str, &str)] = &[
-            ("😀", "grinning smile happy"),
-            ("😂", "joy laugh"),
-            ("🥰", "love heart"),
-            ("😎", "cool sunglasses"),
-            ("🤔", "thinking"),
-            ("🙌", "celebrate hands"),
-            ("👍", "thumbs up ok"),
-            ("👎", "thumbs down"),
-            ("👏", "clap applause"),
-            ("🔥", "fire hot lit"),
-            ("✨", "sparkles star"),
-            ("🎉", "party tada"),
-            ("❤️", "red heart love"),
-            ("💙", "blue heart"),
-            ("✅", "check done"),
-            ("❌", "cross cancel"),
-            ("⚠️", "warning alert"),
-            ("🚀", "rocket launch"),
-            ("💡", "idea bulb"),
-            ("📌", "pin"),
-            ("📝", "note memo"),
-            ("📁", "folder file"),
-            ("🔍", "search find"),
-            ("⚙️", "settings gear"),
-            ("🎵", "music note"),
-            ("🎬", "video film"),
-            ("📷", "camera photo"),
-            ("🌍", "globe world earth"),
-            ("☀️", "sun weather"),
-            ("🌧️", "rain weather"),
-            ("☕", "coffee cafe"),
-            ("🍕", "pizza food"),
-            ("🏆", "trophy win"),
-            ("💬", "chat message"),
-            ("🔔", "bell notification"),
-            ("🔒", "lock secure"),
-        ];
-        let q = props.query.as_deref().unwrap_or("").trim().to_lowercase();
+        use tilo_ui_base::emoji_catalogue::{emoji_name, picker_choices};
+        let query = props.query.as_deref().unwrap_or_default();
         out.push_str("<div class=\"w-emoji-pane\" role=\"dialog\"");
         ctx.write_key_attr(out);
         if let Some(l) = props.label.as_deref() {
             let _ = write!(out, " aria-label=\"{}\"", escape(l));
         }
         out.push_str("><div class=\"w-emoji-grid\">");
-        for &(glyph, keywords) in EMOJIS {
-            if !q.is_empty() && !keywords.contains(&q) && !glyph.contains(&q) {
-                continue;
-            }
+        for glyph in picker_choices(query, None, 0) {
+            let title = escape(&emoji_name(glyph));
+            let glyph = escape(glyph);
             let _ = write!(
                 out,
-                "<button type=\"button\" class=\"w-emoji-btn\" title=\"{keywords}\" \
+                "<button type=\"button\" class=\"w-emoji-btn\" title=\"{title}\" aria-label=\"{title}\" \
                  data-a=\"fire\" data-ev=\"pick\" data-k=\"{}\" data-val=\"{glyph}\">{glyph}</button>",
                 escape(ctx.key())
             );

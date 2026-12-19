@@ -2261,6 +2261,29 @@ fn chat_reactions_toggle_on_the_message_and_keep_the_other_people() {
 }
 
 #[test]
+fn a_picker_adds_a_toned_reaction_to_its_message() {
+    let initial = open(
+        &files_json(&app_files()),
+        "apps/tl/chat",
+        r#"{"scenario":"a team's channels","width":390,"height":844}"#,
+    );
+    let h = handle(&initial);
+    let picker = initial["body"]
+        .as_str()
+        .unwrap()
+        .split("<button ")
+        .filter_map(|part| part.split_once("</button>").map(|(tag, _)| tag))
+        .find(|tag| tag.contains("data-emoji-picker"))
+        .expect("message picker");
+    let matches: Json = serde_json::from_str(&tilolang_web::web_emoji("thumbs", None, 3)).unwrap();
+    let glyph = matches["choices"][0][0].as_str().unwrap();
+    assert_eq!(glyph, "👍🏽");
+    let joined = fire(h, &format!("{picker} data-val=\"{glyph}\""));
+    assert!(joined["body"].as_str().unwrap().contains("data-val=\"👍🏽\""));
+    assert!(tilolang_web::app_close(h));
+}
+
+#[test]
 fn chat_thread_preview_uses_two_lines_in_compact_windows() {
     fn preview(page: &Json) -> &str {
         let html = page["body"].as_str().expect("channel");

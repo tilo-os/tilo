@@ -118,6 +118,41 @@ fn start() {
     std::panic::set_hook(Box::new(|info| error(&format!("tilolang-web: {info}"))));
 }
 
+/// Resolve one page of the shared catalogue on demand. A conversation can
+/// have thousands of pickers but only the open one needs any of these names.
+#[wasm_bindgen]
+pub fn web_emoji(query: &str, group: Option<usize>, tone: usize) -> String {
+    use tilo_ui_base::emoji_catalogue::{catalogue, emoji_name, picker_choices};
+    use tilo_ui_base::i18n::widget_text;
+
+    let choices: Vec<_> = picker_choices(query, group, tone)
+        .into_iter()
+        .map(|glyph| (glyph, emoji_name(glyph)))
+        .collect();
+    let groups: Vec<_> = catalogue()
+        .groups()
+        .into_iter()
+        .map(|g| (g.icon, g.label))
+        .collect();
+    let tones: Vec<_> = catalogue()
+        .tones("👍")
+        .into_iter()
+        .map(|g| (g, emoji_name(g)))
+        .collect();
+    json!({
+        "choices": choices,
+        "groups": groups,
+        "tones": tones,
+        "title": widget_text("emoji-chooser-title"),
+        "search": widget_text("emoji-chooser-search"),
+        "categories": widget_text("emoji-chooser-groups"),
+        "skin": widget_text("emoji-chooser-tones"),
+        "empty": widget_text("emoji-chooser-no-results"),
+        "close": widget_text("host-window-close"),
+    })
+    .to_string()
+}
+
 /// Browser uses native CSS/system fonts directly; no WASM font blob loading required.
 #[wasm_bindgen]
 pub fn startup_fonts() -> String {

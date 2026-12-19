@@ -4348,6 +4348,119 @@ function followInvocations(doc, client, mod, handle, paint) {
   };
 }
 
+// A single native dialog lives outside the reconciled tree. Only a choice
+// sends the app's pick event. Closing or losing the originating row sends nothing.
+function chooseEmoji(host, trigger, catalogue, pick) {
+  const doc = host.ownerDocument;
+  const dialog = doc.createElement('dialog');
+  dialog.className = 'w-emoji-pane';
+  const add = (tag, parent = dialog) => parent.appendChild(doc.createElement(tag));
+  const head = add('div');
+  const search = add('input', head);
+  search.type = 'search';
+  const close = add('button', head);
+  close.textContent = '×';
+  close.onclick = () => dialog.close();
+  const filters = add('div');
+  const group = add('select', filters);
+  const tone = add('select', filters);
+  const grid = add('div');
+  grid.className = 'w-emoji-grid';
+  const name = add('div');
+  const preview = add('span', name);
+  const caption = add('span', name);
+  const read = () => JSON.parse(catalogue(search.value, group.selectedIndex > 0
+    ? group.selectedIndex - 1 : undefined, Math.max(0, tone.selectedIndex)));
+  const labels = read();
+  dialog.setAttribute('aria-label', labels.title);
+  search.placeholder = labels.search;
+  search.setAttribute('aria-label', labels.search);
+  close.setAttribute('aria-label', labels.close);
+  group.setAttribute('aria-label', labels.categories);
+  tone.setAttribute('aria-label', labels.skin);
+  add('option', group).textContent = labels.title;
+  for (const [icon, label] of labels.groups) add('option', group).textContent = icon + ' ' + label;
+  for (const [glyph, label] of labels.tones) {
+    const option = add('option', tone);
+    option.textContent = glyph;
+    option.setAttribute('aria-label', label);
+  }
+  function render({choices}) {
+    const fragment = doc.createDocumentFragment();
+    for (const [glyph, label] of choices) {
+      const button = add('button', fragment);
+      button.className = 'w-emoji-btn';
+      button.textContent = glyph;
+      button.setAttribute('aria-label', label);
+      button.tabIndex = -1;
+    }
+    grid.replaceChildren(fragment);
+    grid.scrollTop = 0;
+    if (grid.firstElementChild) grid.firstElementChild.tabIndex = 0;
+    preview.textContent = choices[0]?.[0] ?? '';
+    caption.textContent = choices[0]?.[1] ?? labels.empty;
+  }
+  render(labels);
+  search.oninput = () => render(read());
+  group.onchange = () => { search.value = ''; render(read()); };
+  tone.onchange = () => render(read());
+  grid.onfocusin = grid.onpointerover = event => {
+    if (!event.target.matches('button')) return;
+    preview.textContent = event.target.textContent;
+    caption.textContent = event.target.getAttribute('aria-label');
+  };
+  grid.onclick = event => {
+    if (!event.target.matches('button')) return;
+    dialog.close();
+    pick(event.target.textContent);
+  };
+  dialog.onkeydown = event => {
+    event.stopPropagation();
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.target === search && event.key === 'Enter') {
+      event.preventDefault();
+      if (!event.repeat) grid.firstElementChild?.click();
+      return;
+    }
+    const current = event.target;
+    if (!event.key.startsWith('Arrow') || (current !== search && !grid.contains(current))) return;
+    if (current === search && event.key !== 'ArrowDown') return;
+    const axis = grid.matches(':dir(rtl)') ? -1 : 1;
+    const columns = doc.defaultView.getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+    const step = {ArrowRight:axis, ArrowLeft:-axis, ArrowDown:columns, ArrowUp:-columns}[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const index = current === search ? 0 : Array.prototype.indexOf.call(grid.children, current) + step;
+    const next = grid.children[index];
+    if (next) {
+      grid.querySelector('[tabindex="0"]').tabIndex = -1;
+      next.tabIndex = 0;
+      next.focus();
+    } else if (index < 0 && event.key === 'ArrowUp') search.focus();
+  };
+  dialog.onclick = event => {
+    if (event.target !== dialog) return;
+    const r = dialog.getBoundingClientRect();
+    if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) dialog.close();
+  };
+  dialog.onclose = () => dialog.remove();
+  host.appendChild(dialog);
+  // Avoid opening the software keyboard over the choices on touch screens.
+  const touch = doc.defaultView.matchMedia('(pointer: coarse)').matches;
+  (touch ? close : search).autofocus = true;
+  dialog.showModal();
+  const anchor = trigger.getClientRects().length ? trigger : trigger.closest('.w-msg')?.querySelector('.w-msg-more');
+  if (anchor && doc.defaultView.matchMedia('(hover:hover) and (min-width: 640px)').matches) {
+    const r = anchor.getBoundingClientRect();
+    const clamp = (value, max) => 'clamp(10px, ' + Math.round(value) + 'px, ' + max + ')';
+    const top = r.top > dialog.offsetHeight + 18 ? r.top - dialog.offsetHeight - 8 : r.bottom + 8;
+    dialog.style.margin = '0';
+    dialog.style.left = clamp(r.right - dialog.offsetWidth, '100vw - ' + (dialog.offsetWidth + 10) + 'px');
+    dialog.style.top = clamp(top, '100dvh - ' + (dialog.offsetHeight + 10) + 'px');
+  }
+  return dialog;
+}
+
 /**
  * Mount a real `.tl` app (e.g. `apps/tl/assistant`, `apps/tl/files`, `apps/tl/notes`,
  * `apps/tl/word-processor`, `apps/tl/chat`, or any of the 60+ apps in `apps/tl/*`)
@@ -4784,6 +4897,7 @@ export function mountTilolangApp({
     return entry && entry.workspace === client?.workspace && entry.source === windowSource(key)
       ? entry.source : null;
   }
+  let emojiPicker;
   let dock, runs, flights, canvases, drawings, inView, edges, disposeDrops, dragPane, audio, tools;
   surface.style.cssText = 'flex:1;min-height:0;width:100%;height:100%;position:relative;display:flex;flex-direction:column;';
 
@@ -6374,6 +6488,7 @@ export function mountTilolangApp({
     }
     if (!canvases && html.includes('w-map canvas')) canvases = canvasMotion(surface, sendWebCmd);
     canvases?.refresh();
+    emojiPicker?.refresh();
     flights?.refresh();
     if (windowSource && resolvedAppId === 'so.tilo.shell' && html.includes('data-window-picture')) {
       pictures ??= windowPictures(surface, pictureSource);
@@ -6876,6 +6991,19 @@ export function mountTilolangApp({
         key: evEl.dataset.k,
         event: evEl.dataset.ev,
       };
+      if (evEl.hasAttribute('data-emoji-picker')) {
+        const row = evEl.closest('.w-msg')?.dataset.row;
+        const record = evEl.dataset.record;
+        const current = () => surface.contains(evEl) && evEl.dataset.k === cmd.key &&
+          evEl.dataset.record === record && evEl.closest('.w-msg')?.dataset.row === row && !evEl.disabled;
+        const dialog = chooseEmoji(host, evEl, engine.mod.web_emoji, value => {
+          if (current()) void activate(evEl, {...cmd, value});
+        });
+        const open = {close:() => dialog.close(), refresh:() => { if (!current()) dialog.close(); }};
+        emojiPicker = open;
+        dialog.addEventListener('close', () => { if (emojiPicker === open) emojiPicker = null; });
+        return;
+      }
       if (evEl.matches('summary.w-disclosure-header[data-ev="toggle"]')) {
         const details = evEl.parentElement;
         cmd.value = !details.open;
@@ -7947,6 +8075,7 @@ export function mountTilolangApp({
       following.clear();
       for (const panel of panels.values()) panel.dispose();
       panels.clear();
+      emojiPicker?.close();
       flights?.dispose();
       pictures?.dispose();
       sources.clear();
