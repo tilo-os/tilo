@@ -3852,19 +3852,21 @@ button.w-change-mark {
   & .tilo-glyph { width: 15px; height: 15px; flex: none; }
   & span + span { color: var(--tilo-text); }
 }
-.w-props { margin: 0; display: flex; flex-direction: column; gap: 6px; }
-.w-props { container: properties / inline-size; width: 100%; min-width: 0; }
+.w-props { margin: 0; display: flex; flex-direction: column; gap: 6px; width: 100%; min-width: 0; }
 .w-prop-row {
   overflow-wrap: anywhere;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 16px;
+  /* Fit short facts on one baseline even in an inspector. When the
+     pair cannot fit, give the value its own line at the reading edge. */
+  flex-wrap: wrap;
+  gap: 3px 16px;
   padding: 5px 0;
   border-bottom: 1px solid color-mix(in srgb, var(--tilo-border) 50%, transparent);
 }
 .w-prop-row dt { color: var(--tilo-text-dim); font-size: 13px; margin: 0; }
-.w-prop-row dd { color: var(--tilo-text); font-size: 13px; margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.w-prop-row dd { color: var(--tilo-text); font-size: 13px; margin: 0; font-variant-numeric: tabular-nums; }
 
 .w-prop-row:has(.w-prop-copy) {
   position: relative; padding-inline-end: 38px; min-height: 36px;
@@ -3879,11 +3881,6 @@ button.w-change-mark {
   }
 }
 .w-prop-row:last-child { border-bottom: 0; }
-@container properties (max-width: 360px) {
-  .w-prop-row { flex-direction: column; align-items: stretch; gap: 3px; }
-  .w-prop-row dd { text-align: start; }
-}
-
 /* ── Tables & Sheets ── */
 .w-table-wrap, .w-sheet { width: 100%; overflow-x: auto; border: 1px solid var(--tilo-border); border-radius: var(--tilo-radius, 8px); }
 .w-table { width: 100%; border-collapse: collapse; font-size: 13px; }

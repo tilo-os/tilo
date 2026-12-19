@@ -3658,7 +3658,7 @@ view files(f: Files) {
             inspector: {
                 ui.Scroll(fill_height: true) {
                     stack(padding: .group) {
-                        inspected(f, s, picked, chosen)
+                        inspected(f, s, picked, chosen, visible.len(), wide)
                     }
                 }
             }
@@ -5331,7 +5331,14 @@ view shared_files(f: Files, s: Session) {
 
 /// What is chosen: its kind, its size, when it changed and where it stands, and the picture or
 /// the first words a file holds. Small selections show each name alongside their combined size.
-view inspected(f: Files, s: Session, picked: Option<Entry>, chosen_entries: List<Entry>) {
+view inspected(
+    f: Files,
+    s: Session,
+    picked: Option<Entry>,
+    chosen_entries: List<Entry>,
+    shown_count: Int,
+    breadcrumb_bar: Bool,
+) {
     if chosen_entries.len() > 1 {
         let total_size = chosen_entries.map(e -> e.size).sum()
         let folder_count = chosen_entries.filter(e -> e.folder).len()
@@ -5463,14 +5470,38 @@ view inspected(f: Files, s: Session, picked: Option<Entry>, chosen_entries: List
         }
     } else {
         stack(gap: .group) {
-            text("Select a file to see what it is.", role: .caption, secondary: true)
             if folder_place(s.here) {
+                // Describe only the entries already on screen. A first reading can still be
+                // in flight, and hidden files and unloaded pages are not part of this count.
+                ui.Swapped(shown: s.here) {
+                    stack(gap: .group) {
+                        // At smaller widths the navigation bar already names the folder.
+                        if breadcrumb_bar {
+                            row(gap: .related, align: .center) {
+                                ui.Icon(.folder, size: .large, accent: true)
+                                ui.Text(name_of(s.here), path: true, role: .title, fill, lines: 4)
+                            }
+                        }
+                        if shown_count > 0 or s.here != "" {
+                            ui.PropertyList {
+                                if shown_count > 0 {
+                                    ui.Property("Items shown", "{shown_count}")
+                                }
+                                if s.here != "" {
+                                    ui.Property("Location", s.here, copyable: true)
+                                }
+                            }
+                        }
+                    }
+                }
                 ui.Section("Access") {
                     access_list(
                         entries: access_reaching(s.here),
                         empty: "No app or person was given this folder.",
                     )
                 }
+            } else {
+                text("Select a file to see what it is.", role: .caption, secondary: true)
             }
         }
     }

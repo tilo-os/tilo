@@ -3360,6 +3360,12 @@ fn files_grid_selects_without_opening_and_keeps_the_other_files_selected() {
         fire(page, tag)
     };
     let grid = initial["body"].as_str().expect("Files grid");
+    assert!(
+        grid.contains(">Workshop</h2>"),
+        "the breadcrumb bar leaves the title to the inspector"
+    );
+    assert!(grid.contains("<dt>Items shown</dt><dd>8</dd>"));
+    assert!(grid.contains(r#"data-copy-text="~/Workshop""#));
     let budget = grid
         .split_once(r#"aria-label="Budget for the November field workshop.csv""#)
         .expect("the full name stays available to assistive technology")
@@ -3376,6 +3382,11 @@ fn files_grid_selects_without_opening_and_keeps_the_other_files_selected() {
     let remaining = select(&two, "Deselect Draft.pdf");
     let body = remaining["body"].as_str().unwrap();
     assert!(body.contains("1 selected") && body.contains("Deselect Originals"));
+    assert!(!body.contains("<dt>Items shown</dt>"));
+    let cleared = select(&remaining, "Deselect Originals");
+    let summary = cleared["body"].as_str().unwrap();
+    assert!(summary.contains("<dt>Items shown</dt><dd>8</dd>"));
+    assert!(summary.contains(r#"data-copy-text="~/Workshop""#));
     assert!(tilolang_web::app_close(page));
 }
 

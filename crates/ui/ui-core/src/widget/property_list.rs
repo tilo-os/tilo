@@ -298,8 +298,18 @@ pub fn lay_out(
         .flat_map(|row| row.label.split_whitespace())
         .map(|word| f64::from(text.measure_style(word, None, &m.label).0))
         .fold(0.0, f64::max);
-    let stacked =
-        inner - label_col - m.column_gap - action_col < min_value || longest_word > label_col + 0.5;
+    let available = inner - label_col - m.column_gap - action_col;
+    // A narrow inspector often holds only short facts. Keep both columns
+    // when every value fits intact. Lists with a shared label column must
+    // still switch together, independent of the values in each list.
+    let stacked = longest_word > label_col + 0.5
+        || available <= 0.0
+        || (available < min_value
+            && (label_column.is_some()
+                || all.iter().any(|row| {
+                    f64::from(text.measure_style(row.value, None, &m.value_style(row)).0)
+                        > available
+                })));
     let mut y = origin.y;
     let mut out = Vec::with_capacity(all.len());
     let mut group_layouts = Vec::new();

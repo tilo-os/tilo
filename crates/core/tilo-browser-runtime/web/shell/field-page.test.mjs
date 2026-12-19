@@ -5616,6 +5616,31 @@ test('dock samples and standalone status glyphs follow live icon metrics without
   assert.deepEqual(result, [[14,20,24,20],true,[17,22,28,22],'1.4px','rgb(103, 103, 103)','rgb(163, 84, 0)']);
 });
 
+test('an inspector keeps short facts inline and a long path clear of Copy in either direction', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  const result = await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const list = document.body.appendChild(document.createElement('dl'));
+    list.className = 'w-props';
+    list.style.width = '220px';
+    list.innerHTML = '<div class="w-prop-row"><dt>Items shown</dt><dd>8</dd></div>' +
+      '<div class="w-prop-row"><dt>Location</dt><dd>~/Workshop/' + 'November'.repeat(7) +
+      '<button class="w-btn plain icon-only w-prop-copy" aria-label="Copy Location"></button></dd></div>';
+    const [count,path] = list.children;
+    const rect = el => el.getBoundingClientRect();
+    return ['ltr','rtl'].map(dir => {
+      list.dir = dir;
+      const copy = rect(list.querySelector('button')), value = rect(path.lastChild);
+      return rect(count.firstChild).top === rect(count.lastChild).top &&
+        value.top >= rect(path.firstChild).bottom && list.scrollWidth <= list.clientWidth &&
+        copy.width >= 44 && (dir === 'rtl' ? copy.right <= value.left : copy.left >= value.right);
+    });
+  })()`);
+  assert.deepEqual(result,[true,true]);
+});
+
 test('a touch file grid keeps two columns, folder navigation and selection separate', async t => {
   const tab = await fixture(t);
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');

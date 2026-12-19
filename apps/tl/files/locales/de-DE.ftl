@@ -607,6 +607,7 @@ d-qfj1tkgq = Geprüft
     .w-modified = Geändert
     .w-location = Ort
     .w-came-from = Kam von
+    .w-items-shown = Angezeigte Einträge
     .w-select-a-file-to-see-what = Wähle eine Datei, um zu sehen, was sie ist.
     .w-access = Zugriff
     .w-no-app-or-person-was-given = Keine App und keine Person hat diesen Ordner bekommen.

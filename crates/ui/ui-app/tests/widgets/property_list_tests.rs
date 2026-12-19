@@ -221,6 +221,25 @@ tilo_test_env::scenario! {
         assert!(face.height(&mut text, &big, 640.0) > face.height(&mut text, &theme, 640.0) * 1.5);
     }
 
+    phase short_folder_facts_fit_beside_the_copy_action;
+    {
+        let theme = Theme::light();
+        let mut text = TextRenderer::new();
+        let mut rows = [
+            PropertyRow::new("Items shown", "8"),
+            PropertyRow::new("Location", "~/Workshop").action(Icon::Copy, "Copy"),
+        ];
+        let width = 252.0;
+        let compact = layout(&mut text, &theme, &rows, width);
+        assert!(!compact.stacked);
+        let (label, value) = painted(&mut text, &regular(&theme), &compact, 1, &rows[1]);
+        assert!(label.x1 < value.x0);
+        assert!(value.x1 < compact.rows[1].actions[0].unwrap().x0);
+        rows[1].value = "~/Documents/Workshop/Research/Interviews";
+        let long = layout(&mut text, &theme, &rows, width);
+        assert!(long.stacked && long.height > compact.height);
+    }
+
     phase a_label_wider_than_its_column_wraps_and_never_runs_into_its_value;
     {
         let theme = Theme::dark();
