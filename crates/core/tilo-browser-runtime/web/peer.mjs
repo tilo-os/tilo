@@ -1242,7 +1242,12 @@ async function connect({
       const models = app === 'tilo.models' ||
         (app === 'tilo.workspace' && target?.address?.resource === `workspace.permissions:${workspace}/models`);
       const chat = app === 'so.tilo.chat' || app === 'store:so.tilo.chat';
-      const device = models ? modelDevice : chat ? pairedDevice : undefined;
+      // A host belonging to this person signs the reply shortcut during
+      // creation. Give that action to the computer selected for Assistant.
+      const setup = app === 'tilo.workspace' && target?.address?.resource === `workspace.permissions:${workspace}/agents`
+        && target.address.action === 'create' && call?.argument?.Json?.name === 'Assistant'
+        && Object.keys(call.argument.Json).length === 1;
+      const device = models || setup ? modelDevice : chat ? pairedDevice : undefined;
       if (device && call) onComputer.set(call.invocation, device);
       return device;
     }

@@ -316,6 +316,14 @@ test('choosing a model computer leaves chat storage on the workspace host', asyn
     await models.done;
     await models.cancel();
     assert.deepEqual(destinations, [undefined, device, device, device]);
+    const create = args => peer.actions.invoke({provider:'tilo.workspace',
+      address:{resource:`workspace.permissions:${WORKSPACE}/agents`, action:'create'}}, args);
+    const assistant = create({name:'Assistant'});
+    await assistant.done;
+    await assistant.cancel();
+    await create({name:'Scout'}).done;
+    await create({name:'Assistant', mcp_client:'external'}).done;
+    assert.deepEqual(destinations.slice(4), [device, device, device, undefined, undefined]);
     peer.selectModelDevice('host');
     assert.equal((await make()).peer.modelDevice, undefined);
   } finally {
