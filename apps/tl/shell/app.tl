@@ -452,7 +452,7 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool, sharing: B
     } else if part.kind == .workspace {
         workspace_menu(narrow, compact, wide)
     } else if part.kind == .app_menu {
-        action_bar(layout, BarRoom.menus)
+        action_bar(layout)
     } else if part.kind == .strip {
         strip_part(wide)
     } else if part.kind == .people {

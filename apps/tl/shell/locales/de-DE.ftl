@@ -3288,6 +3288,19 @@ d-p5kvyqun = Dock bearbeiten
     .w-dock-material = Dock-Material
     .w-add-shortcut = Verknüpfung hinzufügen
 
+d-puodzwmd = Kompakte Schreibtischmenüs
+    .w-window = Fenster
+    .w-undo = Rückgängig
+    .w-redo = Wiederholen
+    .w-cut = Ausschneiden
+    .w-copy = Kopieren
+    .w-paste = Einfügen
+    .w-select-all = Alles auswählen
+    .w-minimize = Minimieren
+    .w-restore = Wiederherstellen
+    .w-maximize = Maximieren
+    .w-close-window = Fenster schließen
+
 d-nfewxw6e = Schreibtischmenüs
     .w-select-all = Alles auswählen
     .w-paste = Einfügen

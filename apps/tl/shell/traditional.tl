@@ -418,29 +418,22 @@ view frame_buttons(a: Layout, p: LayoutPlace, lists: Bool, floating: Bool) {
     }
 }
 
-/// The focused window's commands, as a macOS menu bar draws an app's: the window's name, and
-/// under it every action its resource publishes — exactly what the window's own heading would
-/// offer, in the app's own words, the host filling the menu from the declarations so a view
-/// never lists them itself. A place that shows no document (a foreign surface) offers the shell's
-/// commands on the window instead, so the bar is never empty. `room` is how much the top bar has:
-/// on the narrowest it stands as the window's icon, named by the window.
-view action_bar(a: Layout, room: BarRoom) {
-    if let s = focused_strip(a) {
-        if let p = active_place(a, s) {
-            if let r = placed_resource(p.resource) {
-                ui.MenuButton(
-                    place_title(p),
-                    icon: .app_window,
-                    icon_only: room == .one,
-                    role: .bar,
-                    size: if shell.bar_size == .small {
-                        .small
-                    } else if shell.bar_size == .large { .large } else { .regular },
-                    target: r,
-                )
-            } else {
-                window_commands(a, p, room)
-            }
+/// The focused resource's actions on a custom bar. A foreign surface
+/// has no local resource and gets the shell's window commands instead.
+view action_bar(a: Layout) {
+    if let s = focused_strip(a), p = active_place(a, s) {
+        if let r = placed_resource(p.resource) {
+            ui.MenuButton(
+                place_title(p),
+                icon: .app_window,
+                role: .bar,
+                size: if shell.bar_size == .small {
+                    .small
+                } else if shell.bar_size == .large { .large } else { .regular },
+                target: r,
+            )
+        } else {
+            window_commands(a, p)
         }
     }
 }
@@ -451,7 +444,7 @@ enum BarRoom {
     roomy
     /// The menu by its window's name, but not the tasks and who is here.
     menus
-    /// The least: the menu stands as the window's icon, and only what a phone keeps stays.
+    /// Icon buttons for document actions and window commands.
     one
 }
 
@@ -503,13 +496,11 @@ fn placed_resource(id: Text) -> Option<host.Resource> {
 }
 
 /// The shell's own commands on a window whose document it cannot read (a foreign surface): its
-/// name, moving it to another row, and closing it. On the narrowest bar the menu is named by the
-/// window's icon alone, as an app's window's one menu is.
-view window_commands(a: Layout, p: LayoutPlace, room: BarRoom) {
+/// name, moving it to another row, and closing it.
+view window_commands(a: Layout, p: LayoutPlace) {
     ui.MenuButton(
         place_title(p),
         icon: .app_window,
-        icon_only: room == .one,
         role: .bar,
         size: if shell.bar_size == .small {
             .small
@@ -549,6 +540,67 @@ template view edit_commands(p: LayoutPlace) {
         on choose: session.edit_selection(tab: p.key, command: "select-all")
     }
     ui.MenuSeparator()
+}
+
+template view window_menu_items(a: Layout, s: LayoutStrip, p: LayoutPlace) {
+    if shown_style() == "so.tilo.shell:desktop" {
+        ui.MenuItem("Minimize", icon: .minus) {
+            on choose: minimize_window(shell, p.key)
+        }
+    }
+    ui.MenuItem(if s.maximized { "Restore" } else { "Maximize" }, icon: .maximize_2) {
+        on choose: session.maximize_strip(strip: the_strip(s.key), on: not s.maximized)
+    }
+    for r in a.rows {
+        if r.key != strip_row(a, p.strip) {
+            ui.MenuItem(r.name, icon: .navigation) {
+                on choose: session.move(the_place(p.key), row: the_row(r.key))
+            }
+        }
+    }
+    ui.MenuSeparator()
+    for held in strips_here(a) {
+        for each in places_of(a, held.key) {
+            if not each.leaving {
+                ui.MenuItem(place_title(each), checked: each.key == p.key) {
+                    on choose: restore_window(shell, each.key)
+                }
+            }
+        }
+    }
+}
+
+/// A resource target supplies a whole menu. Keep the shell commands
+/// in a separate button so they also work on a foreign surface.
+view compact_desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace) {
+    if let r = placed_resource(p.resource) {
+        ui.MenuButton(
+            place_title(p),
+            icon: .file_text,
+            icon_only: true,
+            role: .bar,
+            size: if shell.bar_size == .small {
+                .small
+            } else if shell.bar_size == .large { .large } else { .regular },
+            target: r,
+        )
+    }
+    ui.MenuButton(
+        "Window",
+        icon: .menu,
+        icon_only: true,
+        role: .bar,
+        size: if shell.bar_size == .small {
+            .small
+        } else if shell.bar_size == .large { .large } else { .regular },
+    ) {
+        edit_commands(p)
+        window_menu_items(a, s, p)
+        ui.MenuSeparator()
+        ui.MenuItem("Close window", icon: .x) {
+            on choose: session.close(place: the_place(p.key))
+        }
+    }
 }
 
 /// The foreground app owns its resource commands. The shell owns navigation,
@@ -591,36 +643,36 @@ view desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace, room: BarRoom) {
             target: r,
         )
     }
-    if room == .roomy {
-        ui.MenuButton(
-            "Edit",
-            role: .bar,
-            size: if shell.bar_size == .small {
-                .small
-            } else if shell.bar_size == .large { .large } else { .regular },
-        ) {
-            edit_commands(p)
-            if let w = window, bar = w.bar {
-                for a in bar.actions.filter(a -> a.items.is_empty()) {
-                    bar_item(w, a)
-                }
-                if bar.actions.any(a -> a.items.is_empty()) {
-                    ui.MenuSeparator()
-                }
+    ui.MenuButton(
+        "Edit",
+        role: .bar,
+        size: if shell.bar_size == .small {
+            .small
+        } else if shell.bar_size == .large { .large } else { .regular },
+    ) {
+        edit_commands(p)
+        if let w = window, bar = w.bar {
+            for a in bar.actions.filter(a -> a.items.is_empty()) {
+                bar_item(w, a)
             }
-            ui.MenuItem("Undo layout change", icon: .undo_2) {
-                on choose: session.undo()
-            }
-            ui.MenuItem("Redo layout change", icon: .redo_2) {
-                on choose: session.redo()
-            }
-            if let w = window {
+            if bar.actions.any(a -> a.items.is_empty()) {
                 ui.MenuSeparator()
-                ui.MenuItem("Search this window", icon: .search) {
-                    on choose: find_in_window(w)
-                }
             }
         }
+        ui.MenuItem("Undo layout change", icon: .undo_2) {
+            on choose: session.undo()
+        }
+        ui.MenuItem("Redo layout change", icon: .redo_2) {
+            on choose: session.redo()
+        }
+        if let w = window {
+            ui.MenuSeparator()
+            ui.MenuItem("Search this window", icon: .search) {
+                on choose: find_in_window(w)
+            }
+        }
+    }
+    if room == .roomy {
         ui.MenuButton(
             "View",
             role: .bar,
@@ -669,14 +721,8 @@ view desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace, room: BarRoom) {
         }
     }
     if let w = window, bar = w.bar {
-        if bar.actions.any(a -> not a.items.is_empty())
-            or room != .roomy and not bar.actions.is_empty() {
+        if bar.actions.any(a -> not a.items.is_empty()) {
             ui.MenuButton("Actions", role: .bar, size: .small) {
-                if room != .roomy {
-                    for a in bar.actions.filter(a -> a.items.is_empty()) {
-                        bar_item(w, a)
-                    }
-                }
                 for group in bar.actions.filter(g -> not g.items.is_empty()) {
                     for command in group.items {
                         ui.MenuItem(
@@ -700,31 +746,7 @@ view desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace, room: BarRoom) {
             .small
         } else if shell.bar_size == .large { .large } else { .regular },
     ) {
-        if shown_style() == "so.tilo.shell:desktop" {
-            ui.MenuItem("Minimize", icon: .minus) {
-                on choose: minimize_window(shell, p.key)
-            }
-        }
-        ui.MenuItem(if s.maximized { "Restore" } else { "Maximize" }, icon: .maximize_2) {
-            on choose: session.maximize_strip(strip: the_strip(s.key), on: not s.maximized)
-        }
-        for r in a.rows {
-            if r.key != strip_row(a, p.strip) {
-                ui.MenuItem(r.name, icon: .navigation) {
-                    on choose: session.move(the_place(p.key), row: the_row(r.key))
-                }
-            }
-        }
-        ui.MenuSeparator()
-        for held in strips_here(a) {
-            for each in places_of(a, held.key) {
-                if not each.leaving {
-                    ui.MenuItem(place_title(each), checked: each.key == p.key) {
-                        on choose: restore_window(shell, each.key)
-                    }
-                }
-            }
-        }
+        window_menu_items(a, s, p)
     }
 }
 
@@ -752,12 +774,20 @@ view traditional_bar() {
                         workspace_view_menu()
                     }
                 } else if part.kind == .app_menu {
-                    if room == .one {
-                        action_bar(a, room)
-                    } else if let held = focused_strip(a), p = active_place(a, held) {
-                        desktop_menus(a, held, p, room)
+                    if let held = focused_strip(a), p = active_place(a, held) {
+                        if room == .one {
+                            compact_desktop_menus(a, held, p)
+                        } else {
+                            desktop_menus(a, held, p, room)
+                        }
                     } else if not minimized_here(a).is_empty() {
-                        ui.MenuButton("Window", role: .bar, size: .small) {
+                        ui.MenuButton(
+                            "Window",
+                            icon: if room == .one { .menu },
+                            icon_only: room == .one,
+                            role: .bar,
+                            size: .small,
+                        ) {
                             for p in minimized_here(a) {
                                 ui.MenuItem(place_title(p)) {
                                     on choose: restore_window(shell, p.key)

@@ -1406,6 +1406,7 @@ html, body {
 /* Counts and dots follow the corner without growing into the artwork.
    The button's own zoom still sets the resting size. */
 .w-magnify.tiled > .w-btn.tile > :is(.w-badge, .w-dot) {
+  inset-block-start: -2px; inset-inline-end: -2px;
   transform-origin: 70% 30%;
   &:dir(rtl) { transform-origin: 30% 30%; }
   transform: scale(calc(1 / (1 + var(--dock-lift, 0))));
@@ -3708,7 +3709,7 @@ button.w-change-mark {
   &[open] > summary::after { transform: rotate(135deg); }
   & > button { width: 100%; padding-inline-start: 24px; }
 }
-.w-menu-sep { height: 1px; background: var(--tilo-menu-rule, var(--tilo-border)); margin: 4px 6px; }
+.w-menu-sep { flex: none; height: 1px; background: var(--tilo-menu-rule, var(--tilo-border)); margin: 4px 6px; }
 
 .w-modal-backdrop {
   position: fixed;
@@ -5605,8 +5606,6 @@ dialog.w-emoji-pane {
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) and (prefers-contrast: no-preference) and (prefers-reduced-transparency: no-preference) {
   .w-magnify.tiled::before {
     --dock-shine: clamp(0, var(--dock-lift, 0), 1);
-    transition: scale var(--tilo-move) var(--tilo-settle), translate var(--tilo-move) var(--tilo-settle),
-      --dock-shine var(--dock-follow, 90ms) ease-out;
     box-shadow: inset 0 1px rgb(255 255 255 / 40%),
       0 1px 3px rgb(0 0 0 / 18%),
       0 calc(4px * var(--dock-shine)) calc(8px * var(--dock-shine)) rgb(0 0 0 / calc(.16 * var(--dock-shine)));
@@ -5656,7 +5655,15 @@ dialog.w-emoji-pane {
     transition-property: transform, margin, background-color, box-shadow;
   }
   .w-magnify.tiled::before, .w-magnify .w-btn > * {
-    transition: scale var(--tilo-move) var(--tilo-settle), translate var(--tilo-move) var(--tilo-settle);
+    transition: scale var(--tilo-move, 160ms) var(--tilo-settle, ease-out),
+      translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out);
+  }
+  /* Raised icons already follow the animated wave. Only fixed tiles
+     need their own easing as the pointer crosses the taskbar. */
+  .w-magnify.tiled[data-fixed]::before {
+    transition: scale var(--tilo-move, 160ms) var(--tilo-settle, ease-out),
+      translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out),
+      --dock-shine var(--tilo-fade, 120ms) ease-out;
   }
   /* Follow the pressed corner while keeping the counter legible at every zoom. */
   .w-magnify.tiled > .w-btn.tile:active:enabled > :is(.w-badge,.w-dot) {
@@ -6124,7 +6131,6 @@ dialog.w-emoji-pane {
 .w-nav-actions .w-overflow-menu[open] > .w-menu-popup {
   width: min(292px, 88vw); min-width: 0; box-sizing: border-box;
   scrollbar-width: thin; overscroll-behavior: contain;
-  & > .w-menu-sep { flex: none; }
   & > .w-menu-wrap { flex: none; flex-direction: column; }
   & > .w-menu-wrap.open > .w-menu-popup {
     position: static; min-width: 0; max-height: none; overflow: visible;

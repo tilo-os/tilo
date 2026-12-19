@@ -1767,7 +1767,26 @@ fn minimize_and_restore(width: u32, height: u32) {
             tag.contains("window-light minimize") && tag.contains("aria-label=\"Minimize\"")
         })
         .expect("minimize button");
-    let held = fire(shell, minimize);
+    let held = if width == 390 {
+        let key = body(&initial)
+            .split('<')
+            .find(|tag| tag.contains(r#"aria-label="Window""#) && tag.contains("menu_toggle"))
+            .and_then(|tag| tag.split_once(r#"data-k=""#))
+            .and_then(|(_, key)| key.split('"').next())
+            .expect("compact Window menu");
+        let cmd = serde_json::json!({"kind":"menu_toggle","key":key});
+        let opened: Json = serde_json::from_str(&tilolang_web::web_act(shell, &cmd.to_string()))
+            .expect("open Window");
+        let menu = body(&opened);
+        assert!(menu.contains(">Paste<") && menu.contains(">Select all<"));
+        let command = menu
+            .split("<button ")
+            .find(|tag| tag.contains(">Minimize<") && tag.contains(r#"data-ev="choose""#))
+            .expect("minimize the focused document from its menu");
+        fire(shell, command)
+    } else {
+        fire(shell, minimize)
+    };
     let frame = body(&held)
         .split('<')
         .find(|tag| tag.contains("data-departed"))
