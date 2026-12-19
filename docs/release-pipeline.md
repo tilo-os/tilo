@@ -345,8 +345,10 @@ tools/ci/publish/os-release.sh at a time:
   prediction for its generation with the PCR authority, both in KMS
   (tools/signing/boot-signer.sh), over what the seal left: no code of the image runs while
   it holds the keys. `apply` verifies those signatures against the pinned
-  keys, adds them under `/boot`, installs the image once more to prove the seal holds,
-  and writes its SPDX SBOM and SLSA provenance.
+  keys, adds them under `/boot` and installs the image again to prove the seal holds.
+- `inventory` checks the resulting archive digest, scans it with Syft and
+  writes the SPDX SBOM and SLSA provenance. It runs outside the installer
+  VM so a scan can use more memory or retry from the same signed image.
 - Each architecture also compiles from scratch with compiler caches disabled.
   One isolated VM packages the two builds separately with layer reuse disabled.
   It generates a temporary key for each publisher (apps, native runtime and
@@ -373,9 +375,10 @@ The generation is the next one of the signed published series
 and answered "name unknown". A genuinely absent repository, a deleted or
 renamed one, and an unreadable one are otherwise the same answer, so the
 first publication is published from a tree whose generation was allocated
-that way on purpose with no signed series to read. `os-release.sh rehearse`
-runs the boot signing, signing and publishing of a sealed image with throwaway
-keys into an OCI layout, without credentials.
+that way on purpose with no signed series to read. The rehearsal uses
+`preview-apply` to sign the boot files with disposable keys and verify the
+install. Then `rehearse` inventories the resulting archive, signs the image
+and publishes into a local OCI layout without credentials.
 
 ## Server OS releases
 

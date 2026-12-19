@@ -146,6 +146,18 @@ cp "$repo"/os/{base,kernel}-snapshot.env "$checkout/os/"
                   | any($native.resolvedDependencies[]; .uri == $ref)
                     and any($index.resolvedDependencies[]; .uri == $ref)))
   ' "$tmp/index/provenance.json" >/dev/null
+  # Substitute a different, valid archive between installation and inventory.
+  mkdir "$tmp/applied"
+  cp "$tmp/aarch64/image.oci.tar" "$tmp/applied/"
+  jq -r '.manifests[0].digest' "$tmp/x86_64/index.json" > "$tmp/applied/digest"
+  echo 7 > "$tmp/applied/epoch"
+  if bash "$join" inventory "$(uname -m)" "$tmp/applied" "$tmp/inventory" > "$tmp/error" 2>&1; then
+    echo 'inventory accepted a different installed image' >&2
+    exit 1
+  fi
+  grep -Fq 'applied image digest changed' "$tmp/error" || { cat "$tmp/error" >&2; exit 1; }
+  ok 'inventory rejects a substituted archive before scanning it'
+
   cp "$tmp/aarch64/provenance.json" "$tmp/x86_64/provenance.json"
   if bash "$join" index "$tmp" >/dev/null 2>&1; then
     echo 'index accepted a substituted child predicate' >&2

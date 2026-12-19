@@ -19,11 +19,9 @@
 #   os-release.sh apply TARGET SEALED SIGNED OUT
 #                                            no secrets: the signatures verified against the
 #                                            pinned keys and added under /boot, the image installed
-#                                            once more to prove the seal still holds, then
-#                                            OUT/image.oci.tar, digest and generation, its SPDX
-#                                            SBOM (sbom.spdx.json) and SLSA provenance
-#                                            (provenance.json, the commit left as {commit}); a
-#                                            board's binds its hardware definition and firmware
+#                                            once more to prove the seal still holds
+#   os-release.sh inventory TARGET APPLIED OUT  archive with SPDX SBOM and SLSA provenance
+#   os-release.sh preview-apply TARGET SEALED OUT  install again with disposable boot signatures
 #   os-release.sh index DIR                  the index of DIR/x86_64 and DIR/aarch64 into DIR/index,
 #                                            with its provenance
 #   os-release.sh sign DIR                   with the release key in KMS: each image and the
@@ -43,7 +41,7 @@
 #                                            independent compile), and compared with the one
 #                                            os-release-image-ARCH composed; a difference fails,
 #                                            with a report of it in OUT
-#   os-release.sh rehearse TARGET SEALED OUT sign-boot, apply, sign and publish with throwaway
+#   os-release.sh rehearse TARGET APPLIED OUT inventory, sign and publish with throwaway
 #                                            keys into the OCI layout OUT/registry, as a release tag
 #                                            of this tree would, with no credentials
 #
@@ -197,17 +195,30 @@ cmd_apply() {
     || die 'adding the signed /boot sidecars moved the composefs digest the UKI seals'
   save_archive localhost/tilo:release "$out"
 
-  # The complete SPDX inventory, kept beside the image: Rekor's 100 KB attestation cap is smaller,
-  # so the provenance names its digest. Syft gives a scan a new timestamp and document namespace
-  # each run; both are fixed to the image's, so the same image always has the same SBOM.
-  local syft=$scratch/syft
+  podman image inspect --format '{{.Created.Unix}}' localhost/tilo:release > "$out/epoch"
+}
+
+# The scan must see the final archive including the signed boot artifacts.
+# Run it in a separate sandbox so its heap can grow without restarting any
+# VM, and a retry reads the exact bytes that passed the second install.
+cmd_inventory() {
+  local applied=$1 out=$2 digest epoch syft=$scratch/syft
+  digest=$(cat "$applied/digest")
+  epoch=$(cat "$applied/epoch")
+  [[ $epoch =~ ^[0-9]+$ && $digest =~ ^sha256:[0-9a-f]{64}$ ]] || die "invalid applied image metadata"
+  [[ $(archive_digest "$applied/image.oci.tar") == "$digest" ]] || die "applied image digest changed"
+  mkdir -p "$out"
+  cp "$applied"/{generation,digest,install.log} "$out/"
+  if [[ -n ${TILO_PUBLISH_DRY_RUN:-} ]]; then
+    ln -sT "$(realpath -e "$applied/image.oci.tar")" "$out/image.oci.tar"
+  else
+    cp --reflink=auto "$applied/image.oci.tar" "$out/image.oci.tar"
+  fi
   RUNNER_TEMP=$syft GITHUB_PATH=$syft/path TILO_ASSET_OFFLINE=1 bash os/dev/install-cached-syft.sh >/dev/null
-  # Keep Go's heap and concurrent archive readers below the cold VM's 8 GiB.
-  # Scan the same archive with the full set of catalogers.
-  GOMEMLIMIT=5GiB SYFT_PARALLELISM=2 "$syft/tilo-syft-tools/syft" -q "oci-archive:$out/image.oci.tar" --output "spdx-json=$scratch/sbom.json"
-  local digest epoch
-  digest=$(cat "$out/digest")
-  epoch=$(podman image inspect --format '{{.Created.Unix}}' localhost/tilo:release)
+  echo "Scanning the installed $arch image $digest for the SPDX inventory"
+  SYFT_CHECK_FOR_APP_UPDATE=false SYFT_PARALLELISM=2 "$syft/tilo-syft-tools/syft" -q \
+    "oci-archive:$out/image.oci.tar" --output "spdx-json=$scratch/sbom.json"
+  # Normalize Syft's per-run clock and namespace to the image.
   jq -e --arg digest "$digest" --arg created "$(date -u -d "@$epoch" +%Y-%m-%dT%H:%M:%SZ)" '
     select(.spdxVersion == "SPDX-2.3" and (.packages | type == "array"))
     | .documentNamespace = ("https://tilo.sh/spdx/os/" + ($digest | sub(":"; "-")))
@@ -350,17 +361,23 @@ cmd_reproduce() {
   exit 1
 }
 
+cmd_preview_apply() {
+  local sealed=$1 out=$2
+  export TILO_BOOT_SIGNER_DRY_RUN=$scratch/boot-keys TILO_BOOT_SIGNING_DRY_RUN=1
+  cmd_sign_boot "$sealed" "$scratch/signed"
+  cmd_apply "$sealed" "$scratch/signed" "$out"
+}
+
 cmd_rehearse() {
-  local sealed=$1 out=$2 dir
+  local applied=$1 out=$2 dir
   dir=$out/release
   rm -rf "$out"
   mkdir -p "$out/registry"
-  export TILO_PUBLISH_DRY_RUN=$out/registry TILO_BOOT_SIGNER_DRY_RUN=$scratch/boot-keys TILO_BOOT_SIGNING_DRY_RUN=1
-  # The rehearsal's own reference, as a release tag's run would have: it publishes into a layout.
+  export TILO_PUBLISH_DRY_RUN=$out/registry
   export T_REF=tag:v0.0.0-rehearsal T_COMMIT
   T_COMMIT=$(git rev-parse --verify HEAD) || die 'the rehearsal names its commit: git = true'
-  cmd_sign_boot "$sealed" "$scratch/signed"
-  cmd_apply "$sealed" "$scratch/signed" "$dir"
+  use_cosign
+  cmd_inventory "$applied" "$dir"
   sign_one "$dir"
   if [[ -n $board ]]; then
     # The series as publishing reads it, and its seed verified where it is empty; moving the
@@ -376,7 +393,7 @@ cmd_rehearse() {
 
 command=${1:-}
 case $command in
-  seal | apply | reproduce | rehearse)
+  seal | apply | inventory | preview-apply | reproduce | rehearse)
     target "${2:?usage: os-release.sh $command TARGET ...}"
     oci_arch "$arch" >/dev/null
     [[ $(uname -m) == "$arch" ]] || die "the $arch release is built natively, not on $(uname -m)"
@@ -386,12 +403,14 @@ case $command in
     [[ -n $board ]] || die "$2 is not a board"
     shift 2 ;;
   sign-boot | index | sign | publish) shift ;;
-  *) die 'usage: os-release.sh seal|sign-boot|apply|index|sign|publish|sign-board|publish-board|reproduce|rehearse ...' ;;
+  *) die 'usage: os-release.sh seal|sign-boot|apply|inventory|preview-apply|index|sign|publish|sign-board|publish-board|reproduce|rehearse ...' ;;
 esac
 case $command in
   seal) cmd_seal "${1:?}" "${2:?}" ;;
   sign-boot) cmd_sign_boot "${1:?}" "${2:?}" ;;
   apply) cmd_apply "${1:?}" "${2:?}" "${3:?}" ;;
+  inventory) cmd_inventory "${1:?}" "${2:?}" ;;
+  preview-apply) cmd_preview_apply "${1:?}" "${2:?}" ;;
   index) cmd_index "${1:?}" ;;
   sign) require_commit; cmd_sign "${1:?}" ;;
   publish) cmd_publish "${1:?}" ;;

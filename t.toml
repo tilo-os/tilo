@@ -7981,14 +7981,27 @@ id_token = ["sts.amazonaws.com"]
 arch = ["x86_64", "aarch64"]
 
 [[check]]
-name = "os-release-{arch}"
+name = "os-release-apply-{arch}"
 # dnf installs from Fedora's mirrors, which are no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/publish/os-release.sh apply {arch} /target/publish/os-release/{arch}/sealed /target/publish/os-release/{arch}/boot-signed /target/publish/os-release/{arch}"
-needs = ["rpm-snapshot-{arch}", "os-release-install-{arch}", "os-release-seal-{arch}", "sign-os-boot-{arch}", "os-assets", "signing-tools"]
+run = "bash tools/ci/publish/os-release.sh apply {arch} /target/publish/os-release/{arch}/sealed /target/publish/os-release/{arch}/boot-signed /target/os-applied/os-release-{arch}"
+needs = ["os-release-install-{arch}", "os-release-seal-{arch}", "sign-os-boot-{arch}", "os-assets", "signing-tools"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 requires = ["arch={arch}", "disk-100g"]
 isolation = "vm"
+outputs = ["/target/os-applied/os-release-{arch}/**"]
+git = true
+timeout_secs = 5400
+default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
+[[check]]
+name = "os-release-{arch}"
+run = "bash tools/ci/publish/os-release.sh inventory {arch} /target/os-applied/os-release-{arch} /target/publish/os-release/{arch}"
+needs = ["os-release-apply-{arch}", "rpm-snapshot-{arch}", "os-assets", "signing-tools"]
+image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
+requires = ["arch={arch}", "disk-100g"]
 outputs = ["/target/publish/os-release/{arch}/image.oci.tar", "/target/publish/os-release/{arch}/digest", "/target/publish/os-release/{arch}/generation", "/target/publish/os-release/{arch}/sbom.spdx.json", "/target/publish/os-release/{arch}/provenance.json", "/target/publish/os-release/{arch}/install.log"]
 git = true
 timeout_secs = 5400
@@ -8032,14 +8045,27 @@ default = false
 arch = ["x86_64", "aarch64"]
 
 [[check]]
-name = "os-release-rehearsal-{arch}"
+name = "os-release-rehearsal-apply-{arch}"
 # dnf installs from Fedora's mirrors, which are no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/publish/os-release.sh rehearse {arch} /target/publish/os-release/{arch}/sealed /target/publish/os-release/{arch}/rehearsal"
-needs = ["rpm-snapshot-{arch}", "os-release-install-{arch}", "os-release-seal-{arch}", "os-assets", "signing-tools"]
+run = "bash tools/ci/publish/os-release.sh preview-apply {arch} /target/publish/os-release/{arch}/sealed /target/os-applied/os-release-rehearsal-{arch}"
+needs = ["os-release-install-{arch}", "os-release-seal-{arch}", "os-assets", "signing-tools"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 requires = ["arch={arch}", "disk-100g"]
 isolation = "vm"
+outputs = ["/target/os-applied/os-release-rehearsal-{arch}/**"]
+git = true
+timeout_secs = 5400
+default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
+[[check]]
+name = "os-release-rehearsal-{arch}"
+run = "bash tools/ci/publish/os-release.sh rehearse {arch} /target/os-applied/os-release-rehearsal-{arch} /target/publish/os-release/{arch}/rehearsal"
+needs = ["os-release-rehearsal-apply-{arch}", "rpm-snapshot-{arch}", "os-assets", "signing-tools"]
+image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
+requires = ["arch={arch}", "disk-100g"]
 outputs = ["/target/publish/os-release/{arch}/rehearsal/release/receipt.json"]
 git = true
 timeout_secs = 5400
@@ -8132,14 +8158,27 @@ id_token = ["sts.amazonaws.com"]
 board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 [[check]]
-name = "os-release-{board}"
+name = "os-release-apply-{board}"
 # dnf installs from Fedora's mirrors, which are no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/publish/os-release.sh apply {board} /target/publish/os-release/{board}/sealed /target/publish/os-release/{board}/boot-signed /target/publish/os-release/{board}"
-needs = ["rpm-snapshot-aarch64", "os-release-seal-{board}", "sign-os-boot-{board}", "os-assets", "signing-tools"]
+run = "bash tools/ci/publish/os-release.sh apply {board} /target/publish/os-release/{board}/sealed /target/publish/os-release/{board}/boot-signed /target/os-applied/os-release-{board}"
+needs = ["os-release-seal-{board}", "sign-os-boot-{board}", "os-assets", "signing-tools"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 requires = ["arch=arm64", "disk-100g"]
 isolation = "vm"
+outputs = ["/target/os-applied/os-release-{board}/**"]
+git = true
+timeout_secs = 5400
+default = false
+[check.matrix]
+board = { from_toml = "os/image/layers.toml", key = "release_boards" }
+
+[[check]]
+name = "os-release-{board}"
+run = "bash tools/ci/publish/os-release.sh inventory {board} /target/os-applied/os-release-{board} /target/publish/os-release/{board}"
+needs = ["os-release-apply-{board}", "rpm-snapshot-aarch64", "os-assets", "signing-tools"]
+image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
+requires = ["arch=arm64", "disk-100g"]
 outputs = ["/target/publish/os-release/{board}/image.oci.tar", "/target/publish/os-release/{board}/digest", "/target/publish/os-release/{board}/generation", "/target/publish/os-release/{board}/sbom.spdx.json", "/target/publish/os-release/{board}/provenance.json", "/target/publish/os-release/{board}/install.log"]
 git = true
 timeout_secs = 5400
@@ -8168,14 +8207,29 @@ default = false
 board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 [[check]]
-name = "os-release-rehearsal-{board}"
+name = "os-release-rehearsal-apply-{board}"
 # dnf installs from Fedora's mirrors, which are no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/publish/os-release.sh rehearse {board} /target/publish/os-release/{board}/sealed /target/publish/os-release/{board}/rehearsal"
-needs = ["rpm-snapshot-aarch64", "os-release-seal-{board}", "os-assets", "signing-tools"]
+run = "bash tools/ci/publish/os-release.sh preview-apply {board} /target/publish/os-release/{board}/sealed /target/os-applied/os-release-rehearsal-{board}"
+needs = ["os-release-seal-{board}", "os-assets", "signing-tools"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 requires = ["arch=arm64", "disk-100g"]
 isolation = "vm"
+outputs = ["/target/os-applied/os-release-rehearsal-{board}/**"]
+git = true
+timeout_secs = 5400
+default = false
+[check.matrix]
+board = { from_toml = "os/image/layers.toml", key = "release_boards" }
+
+[[check]]
+name = "os-release-rehearsal-{board}"
+# Verify the generation against the board’s signed history.
+egress = { to = ["code.tilo.so:443", "tuf-repo-cdn.sigstore.dev:443", "rekor.sigstore.dev:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"] }
+run = "bash tools/ci/publish/os-release.sh rehearse {board} /target/os-applied/os-release-rehearsal-{board} /target/publish/os-release/{board}/rehearsal"
+needs = ["os-release-rehearsal-apply-{board}", "rpm-snapshot-aarch64", "os-assets", "signing-tools"]
+image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
+requires = ["arch=arm64", "disk-100g"]
 outputs = ["/target/publish/os-release/{board}/rehearsal/release/receipt.json"]
 git = true
 timeout_secs = 5400
@@ -9091,14 +9145,27 @@ default = false
 arch = ["x86_64", "aarch64"]
 
 [[check]]
-name = "os-preview-rehearsal-{arch}"
+name = "os-preview-rehearsal-apply-{arch}"
 # The dry-run signer installs its Java tooling from Fedora's mirrors.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/publish/os-release.sh rehearse {arch} /target/os/{arch}/preview-sealed /target/os/{arch}/preview-rehearsal"
-needs = ["os-preview-install-{arch}", "os-preview-seal-{arch}", "rpm-snapshot-{arch}", "os-assets", "signing-tools"]
+run = "bash tools/ci/publish/os-release.sh preview-apply {arch} /target/os/{arch}/preview-sealed /target/os-applied/os-preview-rehearsal-{arch}"
+needs = ["os-preview-install-{arch}", "os-preview-seal-{arch}", "os-assets", "signing-tools"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 requires = ["arch={arch}", "disk-100g"]
 isolation = "vm"
+outputs = ["/target/os-applied/os-preview-rehearsal-{arch}/**"]
+git = true
+timeout_secs = 5400
+default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
+[[check]]
+name = "os-preview-rehearsal-{arch}"
+run = "bash tools/ci/publish/os-release.sh rehearse {arch} /target/os-applied/os-preview-rehearsal-{arch} /target/os/{arch}/preview-rehearsal"
+needs = ["os-preview-rehearsal-apply-{arch}", "rpm-snapshot-{arch}", "os-assets", "signing-tools"]
+image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
+requires = ["arch={arch}", "disk-100g"]
 outputs = ["/target/os/{arch}/preview-rehearsal/release/receipt.json"]
 git = true
 timeout_secs = 5400
@@ -9123,9 +9190,9 @@ default = false
 board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 [[check]]
-name = "os-preview-rehearsal-{board}"
+name = "os-preview-rehearsal-apply-{board}"
 # Board sealing checks the target and update origin offline. The dry-run
-# signer installs Java from Fedora mirrors and reads the generation series.
+# signer installs Java from Fedora mirrors.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = """
 set -eu
@@ -9133,16 +9200,31 @@ image=/target/os/aarch64/preview-image-{board}
 out=/target/os/aarch64/preview-rehearsal-{board}
 bash tools/ci/os/image-size.sh board-{board} "$image/oci" "$out/size"
 bash tools/ci/publish/os-release.sh seal {board} "$image" "$out/sealed"
-bash tools/ci/publish/os-release.sh rehearse {board} "$out/sealed" "$out/rehearsal"
+bash tools/ci/publish/os-release.sh preview-apply {board} "$out/sealed" /target/os-applied/os-preview-rehearsal-{board}
 """
-needs = ["os-preview-image-{board}", "rpm-snapshot-aarch64", "os-assets", "signing-tools"]
+needs = ["os-preview-image-{board}", "os-assets", "signing-tools"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 requires = ["arch=arm64", "disk-100g"]
 isolation = "vm"
-outputs = ["/target/os/aarch64/preview-rehearsal-{board}/rehearsal/release/receipt.json"]
+outputs = ["/target/os-applied/os-preview-rehearsal-{board}/**"]
 evidence = ["/target/os/aarch64/preview-rehearsal-{board}/size/**", "/target/os/aarch64/preview-rehearsal-{board}/sealed/*.log"]
 git = true
 timeout_secs = 10800
+default = false
+[check.matrix]
+board = { from_toml = "os/image/layers.toml", key = "release_boards" }
+
+[[check]]
+name = "os-preview-rehearsal-{board}"
+# Verify the generation against the board’s signed history.
+egress = { to = ["code.tilo.so:443", "tuf-repo-cdn.sigstore.dev:443", "rekor.sigstore.dev:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"] }
+run = "bash tools/ci/publish/os-release.sh rehearse {board} /target/os-applied/os-preview-rehearsal-{board} /target/os/aarch64/preview-rehearsal-{board}/rehearsal"
+needs = ["os-preview-rehearsal-apply-{board}", "rpm-snapshot-aarch64", "os-assets", "signing-tools"]
+image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
+requires = ["arch=arm64", "disk-100g"]
+outputs = ["/target/os/aarch64/preview-rehearsal-{board}/rehearsal/release/receipt.json"]
+git = true
+timeout_secs = 5400
 default = false
 [check.matrix]
 board = { from_toml = "os/image/layers.toml", key = "release_boards" }
