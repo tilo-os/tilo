@@ -610,6 +610,7 @@ pub struct Session {
     /// hands the settings the session's service published.
     #[cfg(target_os = "linux")]
     pub(crate) settings_steps: Option<std::sync::Arc<crate::settings_steps::SettingsSteps>>,
+    pub(crate) store_move_turn: crate::app_stores::StoreMoveTurn,
     /// When the session's own bookkeeping last read it.
     pub(crate) kept_at: Instant,
     /// What the session's input a tool handed the loop cost this pass, read with

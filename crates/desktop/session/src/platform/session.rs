@@ -2591,6 +2591,7 @@ impl Session {
             published_workspace: crate::published_workspace::Published::none(),
             published_steps: Some(std::sync::Arc::clone(&session_actions)),
             settings_steps: Some(settings_steps),
+            store_move_turn: crate::app_stores::StoreMoveTurn::MayYield,
             kept_at: Instant::now(),
             tool_input: std::time::Duration::ZERO,
             magnifier: (

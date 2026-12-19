@@ -5,6 +5,13 @@
 use tilo_lock::MutexRecover as _;
 use tilo_session_client::daemon_documents::DID_NOT_ANSWER;
 
+/// Whether this turn may yield the workspace move to a window's first frame.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StoreMoveTurn {
+    MayYield,
+    MustPoll,
+}
+
 impl crate::Shared {
     /// Keep the apps' resources the services run over in the workspace the person is in, once the
     /// session holds it: the store the app's windows open, so the service, the windows, an agent's
@@ -1522,6 +1529,55 @@ mod tests {
         assert_eq!(ask(&read, read_of(&record)).unwrap(), b"0");
         assert_eq!(ask(&stamped_write(2), write_of(&record)).unwrap(), b"taken");
         assert_eq!(record.load(Ordering::SeqCst), 1, "the write was made once");
+    }
+
+    /// A refusal that comes after the loop moved on belongs to the original write, even
+    /// when the next pass has to read through earlier answers to reach it.
+    #[test]
+    fn a_replayed_pass_delivers_a_late_refusal_once() {
+        let runtime = runtime();
+        let (woken, wakes) = std::sync::mpsc::channel();
+        let (told, asked, record) = kept_store(woken);
+        let (read, _) = commands();
+        let landing = Landing::default();
+        let ask = |command: &str, daemon: Daemon| {
+            asked_of(
+                &told,
+                &asked,
+                &landing,
+                runtime.handle(),
+                "app",
+                command,
+                daemon,
+            )
+        };
+        let step = Replayed::new();
+        {
+            let _pass = step.pass();
+            assert_eq!(ask(&read, read_of(&record)).unwrap(), b"0");
+        }
+        let (release, held) = tokio::sync::oneshot::channel::<()>();
+        let _on_loop = tilo_session_client::daemon_documents::OnTheLoop::mark();
+        let replay = |run, answer: Daemon| {
+            let _pass = step.pass();
+            assert_eq!(ask(&read, asked_again()).unwrap(), b"0");
+            ask(&stamped_write(run), answer)
+        };
+        let refused = Box::pin(async move {
+            held.await.unwrap();
+            Err("workspace refused the write".to_owned())
+        });
+        assert_eq!(replay(1, refused).unwrap(), super::pending().unwrap());
+        assert_eq!(replay(2, asked_again()).unwrap(), super::pending().unwrap());
+        release.send(()).unwrap();
+        wakes.recv().unwrap();
+        assert_eq!(
+            replay(3, asked_again()).unwrap_err(),
+            "workspace refused the write"
+        );
+        drop(step);
+        assert!(wakes.try_recv().is_err());
+        assert_eq!(record.load(Ordering::SeqCst), 0);
     }
 
     /// A step that never finishes (the workspace it moved into is no longer the person's, the

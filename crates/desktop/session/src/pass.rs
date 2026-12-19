@@ -7,6 +7,7 @@
 
 use std::time::{Duration, Instant};
 
+use crate::app_stores::StoreMoveTurn;
 use crate::window_share::peer::PeerViews as _;
 use crate::{Session, quick_settings};
 use tilo_compositor::Compositor;
@@ -63,10 +64,36 @@ impl Session {
         }
     }
 
+    /// Give a mapped window its first frame before the move can spend a wait on each of
+    /// many store commands. Wake the next turn and never yield twice in a row, even if a
+    /// window stays hidden. The move then checks the current workspace as usual.
+    fn follow_store_move(&mut self) {
+        if self.store_move_turn == StoreMoveTurn::MayYield
+            && !self.apps_kept_in_workspace()
+            && !tilo_startup_metrics::launches_awaiting_first_present().is_empty()
+        {
+            self.store_move_turn = StoreMoveTurn::MustPoll;
+            (self.shared.wake_handle)();
+            return;
+        }
+        self.store_move_turn = StoreMoveTurn::MayYield;
+        // The apps' resources the services run over are the workspace's, once the session holds it.
+        let dispatch = self
+            .app_wire
+            .as_ref()
+            .and_then(|wire| wire.dispatch.clone());
+        self.shared.keep_app_stores(
+            self.automation_runtime.handle(),
+            dispatch
+                .as_deref()
+                .map(|dispatch| dispatch as &dyn crate::app_wire::WorkspaceActions),
+        );
+    }
+
     /// What this pass's services did: an agent's turns fed, the services polled, so the surfaces
     /// below show what they published.
     pub(super) fn serve_agent_runs_and_services(
-        &self,
+        &mut self,
         steps: &mut tilo_frame_metrics::SlowestStep,
     ) {
         // What the session's own resources read, before the services poll the readings this pass
@@ -81,17 +108,7 @@ impl Session {
         // controls show it.
         self.shared.table.follow_media();
         steps.step("media");
-        // The apps' resources the services run over are the workspace's, once the session holds it.
-        let dispatch = self
-            .app_wire
-            .as_ref()
-            .and_then(|wire| wire.dispatch.clone());
-        self.shared.keep_app_stores(
-            self.automation_runtime.handle(),
-            dispatch
-                .as_deref()
-                .map(|dispatch| dispatch as &dyn crate::app_wire::WorkspaceActions),
-        );
+        self.follow_store_move();
         steps.step("app stores");
         let mut services = self.shared.services.borrow_mut();
         // What the records the services keep themselves reference: each record's content, kept in
