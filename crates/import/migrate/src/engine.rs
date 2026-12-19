@@ -370,14 +370,22 @@ pub(crate) fn not_reviewed(source: &str) -> anyhow::Error {
 /// The review `start` and `choose` work from: the one the person made, or one made now with every
 /// item chosen, so one command brings a source over without a listing step first.
 pub(crate) fn reviewed_for_start(cx: &Cx<'_>, source: &str) -> Result<Review> {
+    let row = registry::named(source)?;
     if let Some(review) = cx.place.review(source)? {
+        if row.engine == Engine::Disk {
+            disk::check_selection(cx, &review)?;
+        }
         return Ok(review);
     }
-    let row = registry::named(source)?;
     let mut review = of(row).review(cx, row, None)?;
     // A review that suggests some of what it lists (home's familiar folders) brings those;
     // otherwise everything comes.
     let suggested = !review.chosen().is_empty();
+    if !suggested && row.engine == Engine::Disk {
+        // A home with no familiar folders can still hold passwords and connected accounts.
+        // No suggested folders is never permission to select everything.
+        return Ok(review);
+    }
     if !suggested {
         let every: Vec<String> = review
             .items

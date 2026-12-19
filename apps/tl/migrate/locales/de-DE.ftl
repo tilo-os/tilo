@@ -291,6 +291,16 @@ d-m6xdvzmk = Umzugsseite
     .w-this-workspace = Dieser Arbeitsbereich
     .w-workspace = Arbeitsbereich: { $destination }
     .w-people-and-access = Personen und Zugriff
+    .w-choose-a-profile = Profil auswählen
+    .w-review-files-and-accounts-before-copying = Prüfe deine Dateien und Konten, bevor du etwas kopierst.
+    .w-people-in-this-workspace-can-see = Alle in diesem Arbeitsbereich können die Übersicht sehen.
+    .w-people-in-can-see-the-review = Alle in „{ $destination }“ können die Übersicht sehen.
+    .w-connect-your-drive = Laufwerk anschließen
+    .w-open-the-drive-in-files-then = Öffne das Laufwerk in Dateien und suche dann nach Profilen.
+    .w-scan-drives = Laufwerke durchsuchen
+    .w-cancel = Abbrechen
+    .w-couldn-t-open-this-profile = Profil konnte nicht geöffnet werden
+    .w-choose-another-profile = Anderes Profil auswählen
 
 d-ppjrgkrc = Quelle beginnen
     .w-enter-password-or-api-key = Passwort oder API-Schlüssel eingeben
@@ -441,3 +451,34 @@ d-7s5jgygk = Gerät
 
 d-r4262ghz = Quellen
     .doc = Jede Quelle, die das Gerät liest, wie die Liste sie anbietet.
+
+d-xj6dwnwd = Profil auf Laufwerk
+    .doc = Ein Profil auf einem angeschlossenen Laufwerk.
+    .noun = { $count ->
+        [one] Profil
+       *[other] Profile
+    }
+
+d-aniehfzm = Person
+
+d-edysuile = Speicherort
+
+d-y42u23n4 = Pfad
+
+d-cca7l65i = Laufwerke
+    .noun = { $count ->
+        [one] Laufwerk
+       *[other] Laufwerke
+    }
+
+d-3cebffaa = Gerät
+
+d-cep3gvc3 = Profile
+
+d-lzatfbcw = Profile auf Laufwerken
+
+d-bg7u2gnn = Profil prüfen
+    .doc = Prüfe ein Profil auf diesem Gerät, ohne den Import zu starten.
+    .did = hat ein Profil geprüft
+
+d-bg7u2gnn-path = Pfad

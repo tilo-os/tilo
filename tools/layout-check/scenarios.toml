@@ -663,6 +663,12 @@ file = "apps/tl/migrate/0004-a-source-this-computer-cannot-read.scenario.tl"
 title = "a source this computer cannot read"
 
 [[scenario]]
+name = "migrate/choose-a-home"
+app = "migrate"
+file = "apps/tl/migrate/0005-choose-a-home.scenario.tl"
+title = "Choose a home"
+
+[[scenario]]
 name = "monitor/a-busy-machine"
 app = "monitor"
 file = "apps/tl/monitor/0001-a-busy-machine.scenario.tl"

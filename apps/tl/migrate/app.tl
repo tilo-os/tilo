@@ -140,6 +140,14 @@ action reviewed(m: Migrations, source: Text, title: Text, device: Text, handle: 
 ) {
     let found = m.migrations.filter(x -> x.source == source and x.device == device).first()
     if let g = found {
+        if g.source == "disk" and g.handle != handle {
+            g.state = .reviewed
+            g.failure = ""
+            for c in g.brought {
+                g.brought.remove(c)
+            }
+            g.already_there -= g.already_there
+        }
         g.title = title
         g.handle = handle
         g.refused = ""
@@ -173,6 +181,20 @@ type Offered {
     asks_login: Text = ""
 }
 
+/// A home on a mounted drive. Only the home the person reviews goes into the workspace.
+type DiskHome {
+    person: Text
+    location: Text
+    path: Text
+}
+
+type Drives {
+    device: Text = ""
+    homes: Collection<DiskHome>
+}
+
+device root drives: Drives
+
 /// What the engine's `sources` answers: the device that read them, and each source as the list
 /// shows it.
 type OfferedSources {
@@ -180,6 +202,7 @@ type OfferedSources {
     device: Text = ""
     /// Each source the device reads, as the list offers it.
     sources: List<Offered>
+    disk_homes: Option<List<DiskHome>> = .none
 }
 
 /// The device `device` offers the sources `sources`: each is a migration the list shows for a
@@ -408,6 +431,17 @@ primary action find_sources(m: Migrations) -> Result<Int, Text> (
 ) {
     match json.decode<OfferedSources>(engine.sources()) {
         .ok(found) => {
+            drives.device = found.device
+            for old in drives.homes {
+                drives.homes.remove(old)
+            }
+            if let homes = found.disk_homes {
+                for home in homes {
+                    drives.homes.insert(
+                        DiskHome(person: home.person, location: home.location, path: home.path),
+                    )
+                }
+            }
             offer(m, found.device, found.sources)
             return .ok(found.sources.len())
         }
@@ -420,6 +454,11 @@ primary action find_sources(m: Migrations) -> Result<Int, Text> (
 /// Read `g`'s source again: what it holds now is what there is to choose from.
 action review(g: Migration) (icon: .refresh, label: "Look again", did: "looked at a source again") {
     engine.review(source: g.source)
+}
+
+/// Review a home on this device without starting the import.
+action review_home(g: Migration, path: Text) (icon: .folder, did: "reviewed a home") {
+    engine.review(source: g.source, profile: path)
 }
 
 /// Signs in to the account `g` is, with the server's address and the sign-in name it asks for
@@ -507,21 +546,78 @@ view migration_row(g: Migration) {
 /// A migration's page: where its run stands, what the source holds to choose from, what could
 /// not be read, and the runs that brought things in.
 view migration_page(g: Migration) {
+    state switching: Bool = false
     std.document(g) {
-        if g.state != .complete {
-            text(g.title, role: .title)
-        }
-        if g.unavailable == "" and g.state != .complete {
+        if g.source == "disk" and (g.state == .offered or switching) {
             let destination = if let gov = workspace.access.governance { gov.name } else { "" }
-            row(gap: .related, align: .center, wrap: true) {
-                text(if destination == "" { "This workspace" } else { "Workspace: {destination}" })
-                ui.Link("settings://workspace", label: "People and access")
+            if drives.device == g.device and not drives.homes.is_empty() {
+                stack(gap: .related) {
+                    text("Choose a profile", role: .title)
+                    text("Review files and accounts before copying anything.", secondary: true)
+                }
+                stack(gap: .tight) {
+                    for home in drives.homes {
+                        ui.ListRow(home.person, secondary: home.location, mark: .chevron_right) {
+                            leading: {
+                                ui.Avatar(name: home.person)
+                            }
+                            on activate: review_home(g, home.path).then(set(switching, false))
+                        }
+                    }
+                }
+                stack(gap: .tight) {
+                    text(
+                        if destination == "" {
+                            "People in this workspace can see the review."
+                        } else {
+                            "People in {destination} can see the review."
+                        },
+                        secondary: true,
+                    )
+                    ui.Link("settings://workspace", label: "People and access")
+                }
+            } else {
+                text("Connect your drive", role: .title)
+                text("Open the drive in Files, then scan for profiles.", secondary: true)
             }
-        }
-        if g.state == .offered {
-            source_start(g)
+            row(gap: .related, wrap: true) {
+                ui.Button("Scan drives", icon: .refresh, role: .plain) {
+                    on press: find_sources(root Migrations)
+                }
+                if switching {
+                    ui.Button("Cancel", role: .plain) {
+                        on press: set(switching, false)
+                    }
+                }
+            }
+            if g.refused != "" {
+                ui.Banner("Couldn’t open this profile", message: g.refused, kind: .warning)
+            }
         } else {
-            migration_body(g)
+            if g.state != .complete {
+                text(g.title, role: .title)
+            }
+            if g.unavailable == "" and g.state != .complete {
+                let destination = if let gov = workspace.access.governance { gov.name } else { "" }
+                row(gap: .related, align: .center, wrap: true) {
+                    text(
+                        if destination == "" {
+                            "This workspace"
+                        } else { "Workspace: {destination}" },
+                    )
+                    ui.Link("settings://workspace", label: "People and access")
+                }
+            }
+            if g.state == .offered {
+                source_start(g)
+            } else {
+                migration_body(g)
+            }
+            if g.source == "disk" and g.state != .running {
+                ui.Button("Choose another profile", icon: .folder, role: .plain) {
+                    on press: set(switching, true)
+                }
+            }
         }
     }
 }

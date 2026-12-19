@@ -232,11 +232,11 @@ pub enum MigrateAction {
     #[effect(kind = "outside", job, returns)]
     Connect {
         #[param(
-            "A source, as `sources` names it: home, browsers, thunderbird, mail, gdrive, onedrive, dropbox, icloud, nextcloud, webdav, outline, linear or forgejo."
+            "A source, as `sources` names it: home, disk, browsers, thunderbird, mail, gdrive, onedrive, dropbox, icloud, nextcloud, webdav, outline, linear or forgejo."
         )]
         source: String,
         #[param(
-            "The address: a Nextcloud or WebDAV server, Outline's site, the Forgejo repository or owner whose issues come over."
+            "For disk, the full path to the old system or a home. Otherwise a Nextcloud or WebDAV server, Outline's site, the Forgejo repository or owner whose issues come over."
         )]
         url: Option<String>,
         #[param("The account: a mail address, an Apple ID, a Nextcloud or WebDAV user name.")]
@@ -249,11 +249,11 @@ pub enum MigrateAction {
     #[effect(kind = "outside", job, returns)]
     Review {
         #[param(
-            "A source, as `sources` names it: home, browsers, thunderbird, mail, gdrive, onedrive, dropbox, icloud, nextcloud, webdav, outline, linear or forgejo."
+            "A source, as `sources` names it: home, disk, browsers, thunderbird, mail, gdrive, onedrive, dropbox, icloud, nextcloud, webdav, outline, linear or forgejo."
         )]
         source: String,
         #[param(
-            "The Thunderbird profile: one of this device's by its name, when it has several, or any profile by the path of its folder or its prefs.js, as the person handed it over."
+            "For disk, the full path to one person's home. For Thunderbird, one of this device's by its name, when it has several, or any profile by the path of its folder or its prefs.js, as the person handed it over."
         )]
         profile: Option<String>,
         #[param("A cloud drive: the connected account to read, by its id.")]
@@ -275,7 +275,7 @@ pub enum MigrateAction {
     #[effect(kind = "outside", job, returns)]
     Choose {
         #[param(
-            "A source, as `sources` names it: home, browsers, thunderbird, mail, gdrive, onedrive, dropbox, icloud, nextcloud, webdav, outline, linear or forgejo."
+            "A source, as `sources` names it: home, disk, browsers, thunderbird, mail, gdrive, onedrive, dropbox, icloud, nextcloud, webdav, outline, linear or forgejo."
         )]
         source: String,
         #[param(
@@ -300,7 +300,7 @@ pub enum MigrateAction {
     #[effect(kind = "outside", cancellable, returns)]
     Start {
         #[param(
-            "A source, as `sources` names it: home, browsers, thunderbird, mail, gdrive, onedrive, dropbox, icloud, nextcloud, webdav, outline, linear or forgejo."
+            "A source, as `sources` names it: home, disk, browsers, thunderbird, mail, gdrive, onedrive, dropbox, icloud, nextcloud, webdav, outline, linear or forgejo."
         )]
         source: String,
         #[param("The person said yes to connecting the chosen mail accounts.")]
@@ -321,7 +321,7 @@ pub enum MigrateAction {
     #[effect(kind = "outside", returns)]
     Stop {
         #[param(
-            "A source, as `sources` names it: home, browsers, thunderbird, mail, gdrive, onedrive, dropbox, icloud, nextcloud, webdav, outline, linear or forgejo."
+            "A source, as `sources` names it: home, disk, browsers, thunderbird, mail, gdrive, onedrive, dropbox, icloud, nextcloud, webdav, outline, linear or forgejo."
         )]
         source: String,
         #[param(

@@ -251,17 +251,26 @@ pub fn offered(device: &str, sources: &Value) -> Result<Value> {
         .and_then(Value::as_array)
         .ok_or_else(|| anyhow!("the engine listed no sources"))?;
     let mut offered = Vec::new();
+    let mut disk_homes = Vec::new();
     for one in listed {
         let Some(key) = one.get("source").and_then(Value::as_str) else {
             continue;
         };
         let row = crate::engine::registry::named(key)?;
         let asks = row.connect.unwrap_or_default();
+        let mut here = one.get("here").cloned().unwrap_or(Value::Null);
+        if row.key == "disk"
+            && let Value::Array(homes) = &mut here
+        {
+            disk_homes = std::mem::take(homes);
+            // Keep the human-readable list for CLI clients alongside the device picker.
+            homes.extend(disk_homes.iter().map(|home| home["label"].clone()));
+        }
         offered.push(json!({
             "source": row.key,
             "title": row.title,
             "unavailable": one.get("unavailable").and_then(Value::as_str).unwrap_or_default(),
-            "here": one.get("here").cloned().unwrap_or(Value::Null),
+            "here": here,
             "next": one.get("next").cloned().unwrap_or(Value::Null),
             "connects": row.connect.is_some(),
             "asks_url": example_of(asks, "--url"),
@@ -271,6 +280,7 @@ pub fn offered(device: &str, sources: &Value) -> Result<Value> {
     Ok(json!({
         "device": device,
         "sources": offered,
+        "disk_homes": disk_homes,
         "reviewed": sources.get("reviewed").cloned().unwrap_or_else(|| json!([])),
     }))
 }

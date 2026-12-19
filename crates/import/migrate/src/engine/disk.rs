@@ -12,8 +12,7 @@
 //! here is, and a browser's bookmarks reach Browser as a running browser's do.
 //!
 //! Which home is read: the one the person named (`connect disk --url <path>`, or a review's
-//! `profile`, either a home or the top of a system), else the first one found on the disks this
-//! computer has open.
+//! `profile`, either a home or the top of a system), else the only one on the open disks.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -62,21 +61,40 @@ fn named_home(named: &Path) -> Result<OldHome> {
     OldHome::at(named).map_err(|why| anyhow!(why))
 }
 
-/// The home a step of this source reads: `given`, else the one the person chose before, else the
-/// first one found.
+/// A missing selection must never redirect a review to someone else's home.
 fn home(cx: &Cx<'_>, row: &'static Row, given: Option<&str>) -> Result<OldHome> {
-    if let Some(given) = given.filter(|given| Path::new(given).is_absolute()) {
-        return named_home(Path::new(given));
+    if let Some(given) = given.filter(|value| !value.is_empty()) {
+        let path = Path::new(given);
+        if !path.is_absolute() {
+            bail!("Choose a home by its full path.");
+        }
+        return named_home(path);
     }
-    if let Some(kept) = cx.place.field::<PathBuf>(row.key, FROM)?
-        && kept.is_dir()
+    if let Some(kept) = cx.place.field::<PathBuf>(row.key, FROM)? {
+        return OldHome::at(&kept).map_err(|_| {
+            anyhow!("The selected home is unavailable. Reconnect its drive or choose another home.")
+        });
+    }
+    only_home(old_system::found_here())
+}
+
+pub(super) fn only_home(mut found: Vec<OldHome>) -> Result<OldHome> {
+    if found.len() > 1 {
+        bail!(
+            "Choose a home in Migrations or use `tilo migrate connect disk --url <home>` with a path from `tilo migrate sources`."
+        );
+    }
+    found.pop().ok_or_else(|| anyhow!(NONE_FOUND))
+}
+
+/// A connect can redirect the next review, never an already reviewed selection.
+pub(super) fn check_selection(cx: &Cx<'_>, review: &Review) -> Result<()> {
+    if let Some(selected) = cx.place.field::<PathBuf>(&review.source, FROM)?
+        && selected != Path::new(&review.handle)
     {
-        return named_home(&kept);
+        bail!("The selected home changed. Review the disk again before bringing anything in.");
     }
-    old_system::found_here()
-        .into_iter()
-        .next()
-        .ok_or_else(|| anyhow!(NONE_FOUND))
+    Ok(())
 }
 
 const NONE_FOUND: &str = "No Windows, macOS or Linux is on the disks this computer has open. \
@@ -251,6 +269,42 @@ fn mail_choices<'a>(home: &Path, review: &'a Review) -> Result<Vec<MailChoice<'a
     Ok(choices)
 }
 
+/// Account name and drive normally suffice. Use the path only to distinguish
+/// identically named profiles on identically named volumes.
+pub(super) fn profiles(found: &[OldHome]) -> Vec<Value> {
+    let mut counts = BTreeMap::<_, usize>::new();
+    let mut choices = Vec::new();
+    for home in found {
+        // A lossy path could resolve to a different account when sent back by the app.
+        let Some(path) = home.home.to_str() else {
+            continue;
+        };
+        let system = home.os.label();
+        let volume = home
+            .home
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str());
+        let key = (&home.person, system, volume.filter(|name| *name != system));
+        let count = counts.entry(key).or_default();
+        *count = count.saturating_add(1);
+        choices.push((home, path, key));
+    }
+    choices
+        .into_iter()
+        .map(|(home, path, key)| {
+            let (person, system, volume) = key;
+            let location = match volume {
+                _ if counts.get(&key).is_some_and(|count| *count > 1) => path.to_owned(),
+                Some(name) => format!("{system} · {name}"),
+                None => system.to_owned(),
+            };
+            json!({"person": person, "location": location, "path": path, "label": home.label()})
+        })
+        .collect()
+}
+
 impl Source for Disk {
     fn here(&self, _: &Cx<'_>, row: &'static Row) -> Here {
         let found = old_system::found_here();
@@ -261,16 +315,26 @@ impl Source for Disk {
             };
         }
         Here {
-            here: Some(json!(found.iter().map(OldHome::label).collect::<Vec<_>>())),
-            next: Some(format!("tilo migrate review {}", row.key)),
+            here: Some(Value::Array(profiles(&found))),
+            next: Some(if found.len() == 1 {
+                format!("tilo migrate review {}", row.key)
+            } else {
+                format!("tilo migrate connect {} --url <home>", row.key)
+            }),
             ..Here::default()
         }
     }
 
     fn connect(&self, cx: &Cx<'_>, row: &'static Row, how: Connecting<'_>) -> Result<Value> {
+        if (cx.running)(row.key) {
+            bail!("Wait for the current import to finish or stop it before changing drives.");
+        }
         let named = how
             .url
             .ok_or_else(|| anyhow!("name the old system's folder, or one person's home in it"))?;
+        if !Path::new(named).is_absolute() {
+            bail!("Choose a home by its full path.");
+        }
         let old = named_home(Path::new(named))?;
         cx.place.keep_field(row.key, FROM, &old.home)?;
         Ok(json!({
@@ -284,6 +348,9 @@ impl Source for Disk {
     }
 
     fn review(&self, cx: &Cx<'_>, row: &'static Row, given: Option<&str>) -> Result<Review> {
+        if (cx.running)(row.key) {
+            bail!("Wait for the current import to finish or stop it before reviewing the drive.");
+        }
         let old = home(cx, row, given)?;
         cx.place.keep_field(row.key, FROM, &old.home)?;
         let mut review = review_of(&old, row.key);
@@ -342,6 +409,7 @@ impl Source for Disk {
         sink: Option<&files::Sink>,
         lander: &mut Lander<'_>,
     ) -> Result<()> {
+        check_selection(cx, review)?;
         let old = OldHome::at(Path::new(&review.handle)).map_err(|why| {
             anyhow!("the old system is no longer here ({why}): open its drive again")
         })?;

@@ -431,6 +431,22 @@ You can also choose **Continue to desktop** and return to these tasks later.
 The optional desktop tour shows how to find apps, arrange windows and share
 a workspace.
 
+### Copy from an old drive
+
+Open the drive in **Files**, then choose **Bring something in** in
+**Migrations**. Open **Import from a drive** and check **People and access**
+before selecting a profile. People in the destination workspace can see the
+review, including folder and account names, even before you copy anything.
+
+Match the name, operating system and drive to the profile you want. Use
+**Scan drives** if you connected a drive after opening Migrations. Review
+the selected folders and choose any Thunderbird accounts, address books
+or calendars separately. **Bring in** starts the import.
+
+If you unplug the drive, reconnect it before resuming. Use **Choose another
+profile** to start a separate review. Verify the files in the destination
+workspace before erasing the old drive.
+
 ### When you set up Tilo through an agent in a browser
 
 Keep the tab you used for setup open when you start the agent. Pairing the

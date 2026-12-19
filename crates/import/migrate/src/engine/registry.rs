@@ -103,7 +103,7 @@ pub const SOURCES: &[Row] = &[
     Row {
         key: "disk",
         aliases: &["old-system", "partition"],
-        title: "Windows, macOS or Linux left on a disk: its folders, browsers and Thunderbird",
+        title: "Import from a drive",
         engine: Engine::Disk,
         connect: None,
         resources: &[

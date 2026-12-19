@@ -396,3 +396,88 @@ fn two_profiles(home: &Path, second: &Path) -> (std::path::PathBuf, String) {
 
     (index, first)
 }
+
+#[test]
+fn automatic_discovery_never_chooses_between_people_or_identical_drives() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("first/Backup");
+    let second = dir.path().join("second/Backup");
+    crate::old_system::fixture::write_windows_disk(&first);
+    let found = crate::old_system::find(std::slice::from_ref(&first));
+    assert_eq!(
+        super::disk::profiles(&found)[0]["location"],
+        "Windows · Backup"
+    );
+    assert_eq!(
+        super::disk::only_home(found).unwrap().home,
+        first.join("Users/ada")
+    );
+
+    crate::old_system::fixture::write_windows_disk(&second);
+    std::fs::create_dir_all(first.join("Users/bea/Documents")).unwrap();
+    let found = crate::old_system::find(&[first.clone(), second.clone()]);
+    let choices = super::disk::profiles(&found);
+    assert_eq!(choices.len(), 3);
+    for disk in [&first, &second] {
+        let path = disk.join("Users/ada");
+        assert!(choices.iter().any(|item| item["person"] == "ada"
+            && item["location"] == path.to_str().unwrap()
+            && item["path"] == path.to_str().unwrap()));
+    }
+    assert!(super::disk::only_home(found).is_err());
+}
+
+#[test]
+fn switching_or_losing_a_drive_cannot_reuse_another_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let disk = dir.path().join("disk");
+    crate::old_system::fixture::write_windows_disk(&disk);
+    let bea = disk.join("Users/bea");
+    std::fs::create_dir_all(bea.join("Documents")).unwrap();
+    let place = Place::at(&dir.path().join("state"));
+    with_cx(&place, dir.path(), |cx| {
+        let ada = disk.join("Users/ada");
+        super::review(cx, "disk", ada.to_str()).unwrap();
+        assert!(super::review(cx, "disk", Some("bea")).is_err());
+        super::connect(
+            cx,
+            "disk",
+            super::Connecting {
+                url: bea.to_str(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(super::reviewed_for_start(cx, "disk").is_err());
+        super::review(cx, "disk", None).unwrap();
+        assert_eq!(
+            super::reviewed_for_start(cx, "disk").unwrap().handle,
+            bea.display().to_string()
+        );
+        std::fs::rename(&bea, dir.path().join("disconnected")).unwrap();
+        let why = super::review(cx, "disk", None).unwrap_err();
+        assert!(why.to_string().contains("Reconnect"));
+    });
+}
+
+#[test]
+fn a_disk_without_familiar_folders_does_not_opt_in_to_every_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("ada");
+    crate::thunderbird::fixture::write_sample_profile(&home);
+    let place = Place::at(&dir.path().join("state"));
+    with_cx(&place, dir.path(), |cx| {
+        super::connect(
+            cx,
+            "disk",
+            super::Connecting {
+                url: home.to_str(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let review = super::reviewed_for_start(cx, "disk").unwrap();
+        assert!(review.items.iter().any(|item| item.kind == "contacts"));
+        assert!(review.chosen().is_empty());
+    });
+}
