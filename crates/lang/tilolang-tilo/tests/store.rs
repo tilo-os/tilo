@@ -758,6 +758,32 @@ action open_app(app_name: Text) {
             assert_eq!(m.text(&releases[0], "version"), "0.2.0");
         }
 
+        phase a_flatpak_opens_only_when_its_desktop_entry_arrives;
+        {
+            let m = Market::new();
+            m.read();
+            m.call_root("read_flathub");
+            let glade = m.app("org.gnome.Glade");
+            let apps = ResourceRef::parse_id("session:apps", "so.tilo.device#Apps").unwrap();
+            for (entries, expected, absent) in [
+                (vec!["org.gnome.GladeExtra.desktop"], "Install", "Open"),
+                (vec!["org.gnome.Glade.desktop"], "Open", "Install"),
+                (vec![], "Install", "Open"),
+            ] {
+                m.rt.set_reading(&apps, &serde_json::json!({
+                    "installed": [], "refused": "", "flatpak_available": true,
+                    "flatpaks": entries,
+                }).to_string()).unwrap();
+                let page = m.page(&glade);
+                let buttons = of_kind(page.tree(), "ui.Button")
+                    .iter()
+                    .filter_map(|button| button.props.get("label").and_then(Value::as_text))
+                    .collect::<Vec<_>>();
+                assert!(buttons.contains(&expected), "{buttons:?}");
+                assert!(!buttons.contains(&absent), "{buttons:?}");
+            }
+        }
+
         phase a_flathub_app_s_page_reads_its_own_documents;
         {
             let m = Market::new();

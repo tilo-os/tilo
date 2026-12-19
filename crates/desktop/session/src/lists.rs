@@ -28,6 +28,8 @@ pub struct AppLists {
     pub named: Vec<collab_types::history::NamedApp>,
     /// The machine's own apps.
     pub host_apps: Vec<HostAppEntry>,
+    /// Checked on the lists worker, never during a service read.
+    pub flatpak_available: bool,
     /// The apps a person can get here: neither installed nor blocked.
     pub catalogue: Vec<app_catalogue::CatalogueEntry>,
     /// The icon file each installed app's signed manifest names, by package id: resolved here so a
@@ -171,6 +173,7 @@ impl AppLists {
             applications,
             named,
             host_apps,
+            flatpak_available: package_actions::flatpak::Flatpak::from_env().available(),
             catalogue,
             icons,
             candidates,

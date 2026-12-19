@@ -663,12 +663,47 @@ fn one(input: &str) -> Result<String, String> {
     #[derive(Deserialize)]
     struct Ask {
         identity: String,
+        #[serde(default)]
+        flathub: bool,
+        #[serde(default)]
+        x86_only: bool,
     }
     let ask: Ask = reads(input)?;
     require_app_id(&ask.identity)?;
     let blocks = registry_types::BlockList::load();
     if blocks.is_blocked(&ask.identity) {
         return writes(&json!({ "item": Value::Null }));
+    }
+    // Search can open a public review without a person's invocation. A
+    // link supplies no publisher, display name, branch or install authority.
+    if ask.flathub {
+        let id = ask.identity;
+        if id.starts_with('-')
+            || id.contains(':')
+            || id.split('.').count() < 3
+            || id.split('.').any(str::is_empty)
+        {
+            return Err("That is not a Flathub application id.".to_owned());
+        }
+        let item = if ask.x86_only && std::env::consts::ARCH != "x86_64" {
+            unavailable_item(package_actions::flatpak::FlathubApp {
+                name: id.clone(),
+                id,
+                other_processor_only: true,
+            })
+        } else {
+            flathub_item(
+                &FlatpakOffer {
+                    name: id.clone(),
+                    app: id,
+                    description: String::new(),
+                    version: String::new(),
+                    branch: "stable".to_owned(),
+                },
+                &Installed::default(),
+            )
+        };
+        return writes(&json!({ "item": record(&item)? }));
     }
     let installed = installed_rows()?;
     let listing = offers()?;
@@ -1224,18 +1259,29 @@ fn change(change: &Change, update: bool, local: Option<&[u8]>) -> Result<String,
                 .map(|_| "Package installed. Open it from its app details.".to_owned())
         }
         "flatpak" => {
-            let reference = flatpak_reference(&change.identity, &change.flatpak);
+            // The workspace derives its lowercase key from the reference.
+            // The Flatpak id in that reference must keep its original case.
+            let branch = if change.flatpak.is_empty() {
+                "stable"
+            } else {
+                &change.flatpak
+            };
+            let reference = format!(
+                "app/{}/{}/{branch}",
+                change.identity,
+                std::env::consts::ARCH
+            );
             let mut daemon = app_cli::device::Daemon::reach()?;
             daemon
                 .workspace(
                     "workspace/apps#install",
                     &json!({
-                        "app": change.identity,
-                        "version": change.flatpak,
+                        "app": change.identity.to_ascii_lowercase(),
+                        "version": branch,
                         "flatpak": reference,
                     }),
                 )
-                .map(|_| "App installed.".to_owned())
+                .map(|_| "Added to the workspace.".to_owned())
         }
         "install-runtime" => {
             let offer = offers()?
@@ -1253,18 +1299,14 @@ fn change(change: &Change, update: bool, local: Option<&[u8]>) -> Result<String,
     }
 }
 
-fn flatpak_reference(app: &str, branch: &str) -> String {
-    let branch = if branch.is_empty() { "stable" } else { branch };
-    format!("app/{app}/{}/{branch}", std::env::consts::ARCH)
-}
-
 fn uninstall(change: &Change) -> Result<String, String> {
     require_app_id(&change.identity)?;
-    if change.kind == "flatpak" {
-        return app_cli::device::on_app(&change.identity, "uninstall")
-            .map(|_| "App removed.".to_owned());
-    }
-    app_cli::device::on_app(&change.identity, "uninstall").map(|_| "App removed.".to_owned())
+    let app = if change.kind == "flatpak" {
+        change.identity.to_ascii_lowercase()
+    } else {
+        change.identity.clone()
+    };
+    app_cli::device::on_app(&app, "uninstall").map(|_| "App removed.".to_owned())
 }
 
 fn pin(change: &Change, pinned: bool) -> Result<String, String> {
@@ -2067,6 +2109,35 @@ mod bot_tests {
             "nothing is fetched on this computer"
         );
         assert!(item.runnable, "a bot is always added, never built here");
+    }
+
+    #[test]
+    fn a_public_review_takes_only_an_id_from_the_link() {
+        let store = Store;
+        let review = |id: &str| {
+            store.call(
+                "one",
+                &json!({
+                    "identity": id, "flathub": true, "name": "Forged",
+                    "branch": "testing", "installed": "1.0",
+                })
+                .to_string(),
+            )
+        };
+        let answer: Value = reads(&review("org.example.Editor").unwrap()).unwrap();
+        let item: Value = reads(answer["item"].as_str().unwrap()).unwrap();
+        assert_eq!(item["origin"], "flathub");
+        assert_eq!(item["name"], "org.example.Editor");
+        assert_eq!(item["branch"], "stable");
+        assert_eq!(item["installed"], "");
+        for bad in [
+            "--help",
+            "org..Editor",
+            "org.example.Editor/beta",
+            "https://example.com",
+        ] {
+            assert!(review(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

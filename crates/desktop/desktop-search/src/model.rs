@@ -533,10 +533,16 @@ impl Hit {
 /// The prefix of a link to an app's page in the Store.
 pub const STORE_PAGE_PREFIX: &str = "tilo-store:app/";
 
+/// A public Flathub review needs no access to workspace repositories.
+pub const FLATHUB_PAGE_PREFIX: &str = "tilo-store:flathub/";
+pub const X86_FLATHUB_PAGE_PREFIX: &str = "tilo-store:flathub-x86_64/";
+
 /// The app the Store link `uri` opens, when it opens one.
 #[must_use]
 pub fn store_page_app(uri: &str) -> Option<&str> {
     uri.strip_prefix(STORE_PAGE_PREFIX)
+        .or_else(|| uri.strip_prefix(FLATHUB_PAGE_PREFIX))
+        .or_else(|| uri.strip_prefix(X86_FLATHUB_PAGE_PREFIX))
         .filter(|id| !id.is_empty())
 }
 

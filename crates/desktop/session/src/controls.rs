@@ -362,7 +362,9 @@ pub(crate) struct SessionControls {
 /// The applications this device lists as `session:apps`: the apps its workspaces run and the
 /// packages installed here, each one the person may open, as the workspace answers it.
 fn installed_apps() -> Apps {
-    let packages = crate::app_icons::app_lists_snapshot()
+    let snapshot = crate::app_icons::app_lists_snapshot();
+    let packages = snapshot
+        .as_ref()
         .map(|(_, lists)| {
             lists
                 .applications
@@ -390,7 +392,18 @@ fn installed_apps() -> Apps {
     #[cfg(not(target_os = "linux"))]
     let (workspace_apps, may_open, removable) =
         (Vec::new(), None, std::collections::BTreeMap::new());
-    listed_apps(workspace_apps, packages, may_open.as_ref(), &removable)
+    let mut apps = listed_apps(workspace_apps, packages, may_open.as_ref(), &removable);
+    if let Some((_, lists)) = snapshot {
+        use tilo_desktop_search::providers::host_apps::HostAppKind;
+        apps.flatpak_available = lists.flatpak_available;
+        apps.flatpaks = lists
+            .host_apps
+            .iter()
+            .filter(|app| matches!(app.kind, HostAppKind::Flatpak))
+            .map(|app| app.desktop_id.clone())
+            .collect();
+    }
+    apps
 }
 
 /// [`installed_apps`] for the apps `workspace_apps` names the workspaces run, each first, and

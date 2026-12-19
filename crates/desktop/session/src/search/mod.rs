@@ -1774,7 +1774,6 @@ mod tests {
                         category: None,
                     })
                     .collect(),
-                named: Vec::new(),
                 host_apps: text
                     .lines()
                     .map(|name| HostAppEntry {
@@ -1783,15 +1782,7 @@ mod tests {
                         ..HostAppEntry::default()
                     })
                     .collect(),
-                catalogue: Vec::new(),
-                icons: std::collections::BTreeMap::new(),
-                candidates: Vec::new(),
-                declared: std::collections::BTreeMap::new(),
-                resource_kinds: std::collections::BTreeMap::new(),
-                launchable: Vec::new(),
-                files_open: std::collections::BTreeSet::new(),
-                tools: Vec::new(),
-                packages: std::collections::BTreeMap::new(),
+                ..crate::lists::AppLists::default()
             }
         }
     }

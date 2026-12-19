@@ -633,6 +633,11 @@ d-g5vn7lms = Einzelanfrage
        *[other] Einzelanfragen
     }
 
+d-bmpkbffm = Flathub
+d-eslgnn5y = Nur für x86_64
+d-g5vn7lms-filter-flathub = Flathub
+d-g5vn7lms-filter-x86_only = Nur für x86_64
+
 d-bzdopfzn = Identität
 
 d-kz4m2q7x = Registry
@@ -909,6 +914,8 @@ d-yoa32ugb = Angebot abrufen
     .doc = Ruft das aktuelle Angebot einer App nach einer Änderung oder beim Öffnen eines Links ab, auch wenn der Katalog noch lädt.
 
 d-yoa32ugb-identity = App-ID
+d-yoa32ugb-flathub = Flathub
+d-yoa32ugb-x86_only = Nur für x86_64
 
 d-s3xf57z2-a = A
 
@@ -1290,6 +1297,7 @@ d-pmrqekaa = App-Zeile
     .w-could-not-finish = Konnte nicht beendet werden
 
 d-vakqk5y4 = App-Seite
+    .w-open = Öffnen
     .w-allow-updates = Aktualisierungen erlauben
     .w-keep-this-version = Diese Version behalten
     .w-uninstall = Deinstallieren

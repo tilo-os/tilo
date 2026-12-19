@@ -51,6 +51,12 @@ pub enum AppsEffect {
 )]
 pub struct Apps {
     pub installed: Vec<App>,
+    /// Desktop entry ids of the Flatpaks the session can launch.
+    #[serde(default)]
+    pub flatpaks: Vec<String>,
+    /// Whether this device has Flatpak, independently of an app's sandbox.
+    #[serde(default)]
+    pub flatpak_available: bool,
     /// Why this device runs none of a workspace's apps, in the words a person reads; empty when
     /// it can run them.
     #[serde(default)]

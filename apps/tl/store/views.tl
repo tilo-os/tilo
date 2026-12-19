@@ -365,8 +365,10 @@ view app_row(a: App) {
 view app_page(a: App) {
     state technical: Bool = false
     let s = root Store
-    let verb = verb_of(a, s.flatpak)
-    let why = refusal(a, s.flatpak)
+    let ready = flatpak_entry(a) != .none
+    let flatpak = s.flatpak or device.apps.flatpak_available
+    let verb = if ready { "open" } else { verb_of(a, flatpak) }
+    let why = refusal(a, flatpak)
     let report = s.reports.find(r -> r.identity == a.identity)
     ui.Scroll(fill_height: true) {
         stack(padding: .group, gap: .section) {
@@ -382,7 +384,7 @@ view app_page(a: App) {
             row(gap: .tight, wrap: true) {
                 if why == "" and verb != "" {
                     ui.Button(
-                        action_label(a, s.flatpak),
+                        if ready { "Open" } else { action_label(a, flatpak) },
                         icon: if verb == "open" {
                             .play
                         } else if verb == "update" {
@@ -404,7 +406,7 @@ view app_page(a: App) {
                         }
                     }
                 }
-                if a.installed != "" or a.fetched != "" {
+                if ready or a.installed != "" or a.fetched != "" {
                     ui.Button("Uninstall", icon: .trash, role: .destructive) {
                         on press: remove(a)
                     }
@@ -464,7 +466,7 @@ view app_page(a: App) {
                 }
             }
             ui.Facts {
-                if a.origin != "local" {
+                if a.origin != "local" and not ready {
                     ui.Fact(device_words(a), icon: .circle_check)
                 }
                 if a.available != "" {

@@ -45,12 +45,28 @@ fn store_kind() -> ResourceKind {
 /// installed by hand; `None` for an id no Store link may carry.
 #[must_use]
 pub fn store_page(id: &str) -> Option<String> {
+    page(crate::model::STORE_PAGE_PREFIX, id)
+}
+
+fn flathub_review(entry: &CatalogueEntry) -> Option<Target> {
+    let prefix = if entry.not_built_for_this_device {
+        crate::model::X86_FLATHUB_PAGE_PREFIX
+    } else {
+        crate::model::FLATHUB_PAGE_PREFIX
+    };
+    Some(Target::Open {
+        uri: page(prefix, &entry.id)?,
+        fallback: None,
+    })
+}
+
+fn page(prefix: &str, id: &str) -> Option<String> {
     let valid = !id.is_empty()
         && id.len() <= 255
         && id
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_'));
-    valid.then(|| format!("{}{id}", crate::model::STORE_PAGE_PREFIX))
+    valid.then(|| format!("{prefix}{id}"))
 }
 
 /// The glyph the app's own rows wear: its own by name, else its
@@ -149,10 +165,7 @@ impl StoreCatalogue {
                         (
                             facts,
                             Some(crate::i18n::t("search-catalogue-open-store")),
-                            Target::Open {
-                                uri: store_page(&entry.id)?,
-                                fallback: None,
-                            },
+                            flathub_review(entry)?,
                         )
                     }
                 };
@@ -403,7 +416,7 @@ mod tests {
             assert_eq!(
                 hits[0].target,
                 Target::Open {
-                    uri: "tilo-store:app/com.valvesoftware.Steam".into(),
+                    uri: "tilo-store:flathub-x86_64/com.valvesoftware.Steam".into(),
                     fallback: None
                 }
             );

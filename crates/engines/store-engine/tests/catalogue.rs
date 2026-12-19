@@ -26,6 +26,8 @@ fn a_window_reads_updates_only_for_its_workspace() {
     let served = daemon(
         &socket,
         vec![
+            json!({}),
+            json!({}),
             json!({"apps": [{"app": app, "version": "1.0.0", "pinned": true}]}),
             json!({"apps": [offer], "bots": [], "unreachable": []}),
             json!({}),
@@ -38,6 +40,13 @@ fn a_window_reads_updates_only_for_its_workspace() {
         app_cli::device::line_at(&socket).expect("the app receives its line"),
     );
     let store = tilo_store_engine::Store;
+    // Public links use the upstream case, while both workspace actions
+    // address the same canonical key.
+    let change = json!({"identity": "org.example.Editor", "kind": "flatpak"});
+    for op in ["install", "uninstall"] {
+        let (state, detail) = job(op, op, &change).expect("the Flatpak job ends");
+        assert!(matches!(state, State::Done), "{detail}");
+    }
     let (state, detail) = job("read-apps", "catalogue", &json!({})).expect("the Store job ends");
     assert!(matches!(state, State::Done), "{detail}");
     let read = || store.call("catalogue", "{}");
@@ -71,6 +80,16 @@ fn a_window_reads_updates_only_for_its_workspace() {
     assert!(matches!(state, State::Failed), "{detail}");
     assert!(detail["why"].as_str().unwrap().contains(app));
     let calls = served.asked().expect("the daemon stops");
+    let (flatpak, calls) = calls.split_at(2);
+    assert_eq!(flatpak[0]["path"], "workspace/apps#install");
+    assert_eq!(flatpak[1]["path"], "workspace/apps#uninstall");
+    assert_eq!(flatpak[0]["args"]["app"], "org.example.editor");
+    assert_eq!(flatpak[1]["args"]["app"], "org.example.editor");
+    assert_eq!(flatpak[0]["args"]["version"], "stable");
+    assert_eq!(
+        flatpak[0]["args"]["flatpak"],
+        format!("app/org.example.Editor/{}/stable", std::env::consts::ARCH)
+    );
     assert_eq!(calls.len(), 6);
     assert_eq!(calls[2]["path"], "workspace/apps#install");
     assert_eq!(calls[2]["args"]["package"], "cd".repeat(32));

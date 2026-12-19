@@ -617,6 +617,14 @@ fn trust_short(a: App) -> Text {
     } else if a.trust == "unverified" { "Unverified publisher" } else { "" }
 }
 
+/// A workspace can name an app before the desktop entry has arrived.
+fn flatpak_entry(a: App) -> Option<Text> {
+    if a.origin != "flathub" {
+        return .none
+    }
+    device.apps.flatpaks.find(id -> id == a.identity or id == "{a.identity}.desktop")
+}
+
 /// Where the app stands on this workspace: what a person reads on its card and page.
 fn device_words(a: App) -> Text {
     if a.bot {
@@ -912,7 +920,7 @@ action begin(s: Store, a: App, job: AppJob, ask: Text) {
 /// Reads one app as it stands now: what the workspace runs, what the computer fetched, and the
 /// newest offer its source makes.
 action read_app(s: Store, a: App) {
-    if a.origin == "local" {
+    if a.origin == "local" or a.origin == "flathub" {
         return
     }
     read_offer(s, a.identity)
@@ -920,8 +928,16 @@ action read_app(s: Store, a: App) {
 
 /// Resolve the same offer after a change and when a link arrives before the
 /// catalogue has loaded. A failed lookup leaves the previous record intact.
-action read_offer(s: Store, identity: Text) -> Option<App> {
-    match engine.call("one", json.encode(OneAsk(identity: identity))) {
+action read_offer(
+    s: Store,
+    identity: Text,
+    flathub: Bool = false,
+    x86_only: Bool = false,
+) -> Option<App> {
+    match engine.call(
+        "one",
+        json.encode(OneAsk(identity: identity, flathub: flathub, x86_only: x86_only)),
+    ) {
         .err(why) => {
             s.command_trouble = why
         }
@@ -1150,6 +1166,10 @@ action read_flathub_details(s: Store, a: App) uses web {
     let root = object_of(appstream.text())
     if let root = root {
         let build = if summary.ok { object_of(summary.text()) } else { .none }
+        let title = text_of(root, "name")
+        if title != "" {
+            a.name = title
+        }
         a.description = text_of(root, "description")
         let developer = text_of(root, "developer_name")
         a.developer = if developer != "" {
@@ -1788,7 +1808,9 @@ action cancel_change(a: App) (label: "Stop", icon: .square) {
 /// Opens an app this computer has, fetching it first when the workspace runs it and this
 /// computer has not.
 action open_app(a: App) uses files (label: "Open", icon: .play) {
-    session.open_app(a.identity)
+    if let entry = flatpak_entry(a) {
+        session.open_app("host:{entry}")
+    } else { session.open_app(a.identity) }
 }
 
 /// A change one app asks the engine for: what it is, the exact version its source offered, and
@@ -2057,6 +2079,17 @@ fn link_after(link: Text, prefix: Text) -> Text {
 /// whether or not a window of the Store is open, and what this returns opens in the window; a
 /// link this catalogue holds nothing for shows the catalogue with why.
 action open_link(s: Store, link: Text) -> host.Resource {
+    let other = link_after(link, "tilo-store:flathub-x86_64/")
+    let public_id = if other != "" { other } else { link_after(link, "tilo-store:flathub/") }
+    if public_id != "" {
+        if let known = s.apps.find(a -> a.identity == public_id) {
+            return known
+        }
+        if let a = read_offer(s, public_id, true, other != "") {
+            return a
+        }
+        return s
+    }
     let named = link_after(link, "tilo-store:app/")
     if named != "" {
         if let a = s.apps.find(x -> x.identity == named) {
@@ -2233,6 +2266,8 @@ type FlathubAsk {
 /// What one app is asked about: its id, and the registry its source is, when a bot is added from
 /// it.
 type OneAsk {
+    flathub: Bool = false
+    x86_only: Bool = false
     identity: Text
     registry: Text = ""
 }
