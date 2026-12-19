@@ -32,7 +32,10 @@ and prove that a different user's record is refused.
 
 Run `t test wine/windows-x86_64-tests` for the portable Windows checks.
 Wine cannot supply the volume information required to save setup choices
-and staging records. On Windows workers, run `t test windows/x86_64-imager`
+and staging records. The headless Wine build exercises the storage controls
+with keyboard and pointer input, but lacks Vulkan for the pixel checks.
+Run `t test imager-journey-screenshots` for the rendered frames on Linux.
+On Windows workers, run `t test windows/x86_64-imager`
 and `t test windows/aarch64-imager` for the full suites without Wine's
 exclusions. Neither suite qualifies a physical laptop for a disk install.
 

@@ -4707,7 +4707,7 @@ dispatch_inputs = { screens = "all" }
 run = """
 set -eu
 # Reuse the same test archive to check the disk plan behind the rendered sizes.
-storage='test(setup::journey::visual_tests::storage_at_compact_widths) | test(setup::journey::direct::)'
+storage='test(setup::journey::visual_tests::storage_at_compact_widths) | test(setup::journey::visual_tests::disk_details_at_compact_widths) | test(setup::journey::direct::)'
 destination='test(setup::destination::installer_app::tests::prepared_disk_offers_continue_and_return_to_host)'
 check='test(setup::journey::native::tests::the_full_os_check_changes_nothing_and_reads_fresh_facts)'
 case "${T_INPUT_SCREENS:-all}" in

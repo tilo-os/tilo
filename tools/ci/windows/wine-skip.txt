@@ -69,6 +69,7 @@ setup::journey::visual_tests::guided_scenario_gallery_renders_and_closes_every_a
 setup::journey::visual_tests::image_writer_progress_capture_closes_through_the_canonical_lifecycle	its capture launches the app, whose state store is refused by Wine's volume evidence
 setup::journey::visual_tests::migration_route_consequences_are_present_in_the_semantic_choice	its capture launches the app, whose state store is refused by Wine's volume evidence
 setup::journey::visual_tests::review_summary_scrolls_without_moving_navigation_at_large_text_sizes	its capture launches the app, whose state store is refused by Wine's volume evidence
+setup::journey::visual_tests::storage_at_compact_widths	Wine is built without Vulkan; disk_details_at_compact_widths exercises the same layouts and input without rasterization
 setup::journey::visual_tests::viewport_growth_keeps_logical_type_and_controls_and_pointer_mapping	its capture launches the app, whose state store is refused by Wine's volume evidence
 setup::staging::fake::tests::a_named_disk_identity_is_revalidated_and_recorded	its recorded staging needs local-disk evidence Wine lacks
 setup::staging::fake::tests::development_layers_reach_the_staging_root_and_a_resume_finds_them	its recorded staging needs local-disk evidence Wine lacks

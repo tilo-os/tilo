@@ -225,20 +225,13 @@ fn themes() -> [(&'static str, Theme); 3] {
     ]
 }
 
-fn paint_storage(viewport: (u32, u32), theme: Theme, tag: &str) {
-    let mut app = TestHost::capture_at(Some("installer-storage"), viewport);
-    app.harness().set_theme(theme.with_reduce_motion(true));
-    paint_app(
-        &mut app,
-        "installer-storage",
-        &[
-            "installer.storage.size",
-            "installer.storage.slider",
-            "installer.next",
-        ],
-        viewport,
-        tag,
-    );
+const STORAGE_CONTROLS: &[&str] = &[
+    "installer.storage.size",
+    "installer.storage.slider",
+    "installer.next",
+];
+
+fn open_disk_details(app: &mut TestHost, viewport: (u32, u32)) {
     // At large text sizes the disk details can be below the fold. Keyboard
     // focus must reveal the whole button above the pinned navigation.
     let id = "installer.storage.details";
@@ -266,18 +259,38 @@ fn paint_storage(viewport: (u32, u32), theme: Theme, tag: &str) {
     .unwrap();
 }
 
-#[test]
-fn storage_at_compact_widths() {
+fn compact_storage_cases(mut check: impl FnMut((u32, u32), Theme, &str)) {
     for (name, theme) in themes() {
         for width in [320, 480, 640] {
-            paint_storage((width, 800), theme.clone(), name);
-            paint_storage(
+            check((width, 800), theme.clone(), name);
+            check(
                 (width, 800),
                 theme.clone().with_text_scale(2.0),
                 &format!("{name}-text2"),
             );
         }
     }
+}
+
+#[test]
+fn storage_at_compact_widths() {
+    compact_storage_cases(|viewport, theme, tag| {
+        paint_screen("installer-storage", STORAGE_CONTROLS, viewport, theme, tag);
+    });
+}
+
+#[test]
+fn disk_details_at_compact_widths() {
+    compact_storage_cases(|viewport, theme, _| {
+        let mut app = TestHost::capture_at(Some("installer-storage"), viewport);
+        app.harness().set_theme(theme.with_reduce_motion(true));
+        app.settle();
+        app.with_widget::<InstallerPreview, _>(|preview| {
+            inspect_controls(preview, STORAGE_CONTROLS, viewport);
+        })
+        .unwrap();
+        open_disk_details(&mut app, viewport);
+    });
 }
 
 #[test]
@@ -290,7 +303,17 @@ fn guided_pages_at_desktop_sizes_and_scales() {
     for (viewport, scale) in [((800, 600), 1.0), ((1180, 820), 1.0), ((2560, 1440), 2.0)] {
         paint_guided_pages(viewport, scale);
         for (name, theme) in themes() {
-            paint_storage(viewport, theme.with_ui_scale(scale), name);
+            let mut app = TestHost::capture_at(Some("installer-storage"), viewport);
+            app.harness()
+                .set_theme(theme.with_ui_scale(scale).with_reduce_motion(true));
+            paint_app(
+                &mut app,
+                "installer-storage",
+                STORAGE_CONTROLS,
+                viewport,
+                name,
+            );
+            open_disk_details(&mut app, viewport);
         }
     }
 }
