@@ -180,6 +180,19 @@ tilo_test_env::scenario! {
             ),
             "a sender that names no device files no verdict"
         );
+        peer.workspace_mut().clear_landed_write(&a_cert, &message, &a_key, now).unwrap();
+        let cleared = peer.admitted_workspace().unwrap();
+        assert!(
+            !crate::workspace::refusal_slices_in(
+                &crate::workspace::patches_of(Some(&after), cleared),
+                cleared,
+                Some(&after),
+                Some(&a_cert.user_public_key),
+                Some(&b_cert.device_public_key),
+                None,
+            ),
+            "another device cannot withdraw the recorder's verdict"
+        );
     }
 
     phase files_write_refusal_says_what_a_landed_write_would_clear;
@@ -443,6 +456,26 @@ fn two_devices_first_verdicts_both_survive_a_merge() {
         held.iter()
             .any(|verdict| verdict.by == b_cert.device_public_key)
     );
+
+    // B now accepts A's write. The next sync must retire only B's verdict.
+    let heads = right.workspace_heads().unwrap();
+    assert!(
+        right
+            .workspace_mut()
+            .clear_landed_write(&b_cert, &from_a, &b_key, now)
+            .unwrap()
+    );
+    let changes = right.workspace_changes_since(&heads);
+    let workspace = left.workspace_id().to_owned();
+    left.receive_from(
+        crate::TransportOrigin::ServerDelta(b_cert.device_public_key),
+        crate::NeighbourMsg::SyncResp { changes, workspace },
+        now,
+    )
+    .expect("the recorder can withdraw its own verdict");
+    let remaining = left.workspace().write_refusals();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].by, a_cert.device_public_key);
 }
 
 /// A record id may hold ':', so the key of another record's verdict can begin with the key of

@@ -998,8 +998,11 @@ fn device_rows_kept_in(
                     return false;
                 }
             }
-            // One value, kept or cleared in the device's own row: a kept
-            // one is that device's, over exactly its bytes.
+            // A write that lands retires the recorder's verdict. Only a deletion
+            // of one entry in its own row does so, never a conflict or increment.
+            3 if key == WRITE_REFUSALS
+                && matches!(&patch.action, PatchAction::DeleteMap { .. }) => {}
+            // A kept value is that device's, over exactly its bytes.
             3 => {
                 let Some(Plain::Scalar(value)) = value else {
                     return false;
