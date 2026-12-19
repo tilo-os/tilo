@@ -219,11 +219,8 @@ fn workspace(answering: Arc<AtomicBool>) -> Replica {
     ada
 }
 
-/// The Assistant window, opened on its root.
-fn window(ada: &Replica) -> ViewInstance {
-    let all = ada.host.root_of(ASSISTANT_APP).expect("the app's root");
-    let view = ada
-        .host
+fn window_view(ada: &Replica) -> String {
+    ada.host
         .package(ASSISTANT_APP)
         .expect("Assistant runs here")
         .meta
@@ -232,7 +229,13 @@ fn window(ada: &Replica) -> ViewInstance {
         .find(|view| view.name == "window")
         .expect("the window view")
         .id
-        .clone();
+        .clone()
+}
+
+/// The Assistant window, opened on its root.
+fn window(ada: &Replica) -> ViewInstance {
+    let all = ada.host.root_of(ASSISTANT_APP).expect("the app's root");
+    let view = window_view(ada);
     let mut open = ada
         .host
         .open_resource(&all, Some(&view))
@@ -256,9 +259,17 @@ fn shown(view: &mut ViewInstance) -> Vec<String> {
     all.iter()
         .flat_map(|tree| nodes(tree))
         .flat_map(|node| {
-            ["value", "title", "secondary", "label", "message", "text"]
-                .into_iter()
-                .filter_map(|prop| node.props.get(prop))
+            [
+                "value",
+                "title",
+                "secondary",
+                "label",
+                "message",
+                "text",
+                "action",
+            ]
+            .into_iter()
+            .filter_map(|prop| node.props.get(prop))
         })
         .filter_map(|value| match value {
             Value::Text(text) => Some(text.clone()),
@@ -692,6 +703,49 @@ fn open_second_result(ada: &Replica, open: &mut ViewInstance) {
     open.fire(&milk.key, "activate")
         .expect("open the second result");
     open.poll_patches().expect("the press runs");
+}
+
+#[test]
+fn setup_refusal_stays_in_the_requesting_window_and_can_be_retried() {
+    use tilolang_runtime::delegate::{Invocation, Invoked, Invoker};
+
+    struct Refuse;
+    impl Invoker for Refuse {
+        fn invoke(&self, _: &Invocation) -> Invoked {
+            Invoked::Refused("Ask a workspace owner".into())
+        }
+    }
+
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    models(&ada, true);
+    agents(&ada, false);
+    let mut open = window(&ada);
+    ada.host.runtime().set_foreign_invoker(Refuse);
+    open.fire(&key_of(&open, "ui.EmptyState"), "act")
+        .expect("request setup");
+    open.poll_patches().expect("show the refusal");
+    assert_shows(&mut open, "Ask a workspace owner");
+    assert_shows(&mut open, "Try again");
+    let root = ada.host.root_of(ASSISTANT_APP).expect("Assistant root");
+    let mut other = ada
+        .host
+        .runtime()
+        .open_window(
+            ada.host.viewer(),
+            "other",
+            &window_view(&ada),
+            vec![Value::resource(&root)],
+        )
+        .expect("another window on the same resource");
+    assert_shows(&mut other, "Your assistant is almost ready");
+
+    let sent = Sent::new();
+    ada.host.runtime().set_foreign_invoker(sent.clone());
+    open.fire(&key_of(&open, "ui.EmptyState"), "act")
+        .expect("retry setup");
+    open.poll_patches().expect("clear the refusal");
+    assert_eq!(sent.called().1, "create-agent");
+    assert_shows(&mut open, "Your assistant is almost ready");
 }
 
 #[test]

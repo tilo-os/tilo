@@ -24,7 +24,7 @@
         {"wait_for": "actions"},
         {
           "must": {
-            "see": ["Choose the AI your assistant uses", "Sign in with ChatGPT", "Other provider or API key"],
+            "see": ["Connect your assistant", {"prefix": "ChatGPT"}, {"prefix": "GitHub Copilot"}, {"prefix": "Claude"}, {"prefix": "Gemini"}, "Other provider or API key"],
             "within": 20
           }
         },
@@ -64,7 +64,7 @@
         {"must": {"see": ["Your Fake API key", "Save key"], "within": 20}},
         {"click_any": [{"prefix": "Your Fake API key"}]},
         {"type": "sk-fake-api-walk"},
-        {"press": {"in_window": "Save key"}},
+        {"key": "Enter"},
         {"must_not": {"see": [{"prefix": "Save key"}]}},
         {"click_any": [{"prefix": "Assigned work"}]},
         {"must": {"see": ["Assign checklist in this workspace", "Give Assistant a task", "Ask a question"], "within": 40}},

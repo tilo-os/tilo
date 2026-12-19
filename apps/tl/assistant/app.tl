@@ -196,8 +196,11 @@ action update_instruction(a: Assistant, instruction: Text) (
 
 /// Makes the workspace's assistant, through the workspace's own record of its agents, as Chat's
 /// own step does: what went wrong is said in the window until a try works.
-action make_assistant(a: Assistant) (icon: .bot, label: "Set up the assistant") {
-    chat.create_assistant(chat.conversations, workspace.agents)
+action make_assistant(a: Assistant) -> Text (icon: .bot, label: "Set up the assistant") {
+    match try workspace.create_agent(workspace.agents, name: "Assistant") {
+        .ok => "",
+        .err(trouble) => trouble,
+    }
 }
 
 /// Opens the settings where the workspace's model providers and keys are kept.
@@ -2121,7 +2124,7 @@ view supervision_pane(
 /// While the workspace has a model and no assistant, as when the model was set up in Settings:
 /// the person makes it here, and a try the workspace refused says why with the way to try again.
 view making(a: Assistant) {
-    let trouble = chat.conversations.assistant_trouble
+    state trouble: Text = ""
     if trouble == "" {
         ui.EmptyState(
             "Your assistant is almost ready",
@@ -2130,7 +2133,10 @@ view making(a: Assistant) {
             action: "Set up the assistant",
             hint: "Models & API keys",
         ) {
-            on act: make_assistant(a)
+            on act: {
+                let result = make_assistant(a)
+                set(trouble, result)
+            }
             on hint_act: open_model_settings(a)
         } as set_up
     } else {
@@ -2141,7 +2147,10 @@ view making(a: Assistant) {
             error: true,
             action: "Try again",
         ) {
-            on act: make_assistant(a)
+            on act: {
+                let result = make_assistant(a)
+                set(trouble, result)
+            }
         } as try_again
     }
 }
