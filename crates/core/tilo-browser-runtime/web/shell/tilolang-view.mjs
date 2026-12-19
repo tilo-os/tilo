@@ -553,6 +553,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   }
   for (const attr of nextNames) {
     if (attr === 'type' && visibleSecrets.has(existing)) continue;
+    if (attr === 'aria-expanded' && existing.classList.contains('w-prompt-toggle')) continue;
     // These groups start expanded. A live update must respect a fold, too.
     if (attr === 'open' && existing.matches('.w-nav-disclosure, .w-list-group')) continue;
     if (attr === 'value' && (existing.tagName === 'INPUT' || existing.tagName === 'TEXTAREA')) {
@@ -1196,6 +1197,15 @@ function composeHistory(root, assistant) {
     if (assistant) {
       const rail = history.ownerDocument.createElement('nav');
       rail.className = 'w-prompts';
+      if (list.dataset.questions) {
+        rail.setAttribute('aria-label', list.dataset.questions);
+        const toggle = history.ownerDocument.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'w-btn w-prompt-toggle';
+        toggle.textContent = list.dataset.questions;
+        toggle.setAttribute('aria-expanded', 'false');
+        jump.prepend(toggle);
+      }
       history.append(rail);
     }
     pane.tabIndex = -1;
@@ -6124,6 +6134,12 @@ export function mountTilolangApp({
         let opening, request, followEnd = false;
         const rail = history.querySelector(':scope > .w-prompts');
         let prompts, current, arrival;
+        const toggle = jump?.querySelector('.w-prompt-toggle');
+        const closePrompts = () => {
+          if (!rail?.hasAttribute('data-open')) return;
+          rail.removeAttribute('data-open');
+          toggle.setAttribute('aria-expanded', 'false');
+        };
         // Split views can hide the index while the reader moves through a
         // long thread. Bring its marker back when the margin returns, but
         // leave the list alone while someone is choosing a question.
@@ -6162,6 +6178,7 @@ export function mountTilolangApp({
         };
         const resetPrompt = event => {
           if (rail.contains(event.relatedTarget)) return;
+          if (event.type === 'focusout' && event.relatedTarget !== toggle) closePrompts();
           rail.removeAttribute(event.type === 'focusout' ? 'data-touch' : 'data-dismissed');
           centerPrompt();
         };
@@ -6181,9 +6198,15 @@ export function mountTilolangApp({
             if (event.key !== 'Escape') return navigateStrip(event, rail, 'button', true);
             event.preventDefault();
           }
-          // A first tap reveals the text. Selecting a line is a separate
-          // gesture, so a touch user never has to guess from the marks.
-          if (event.pointerType === 'touch' && !rail.hasAttribute('data-touch')) {
+          if (rail.hasAttribute('data-open')) {
+            closePrompts();
+            if (event.type === 'keydown') {
+              toggle.focus({preventScroll:true});
+              return;
+            }
+          } else if (event.pointerType === 'touch' && !rail.hasAttribute('data-touch')) {
+            // A first tap reveals the text. Selecting a line is a separate
+            // gesture, so a touch user never has to guess from the marks.
             rail.setAttribute('data-touch', '');
             event.target.focus({preventScroll:true});
             return;
@@ -6222,6 +6245,7 @@ export function mountTilolangApp({
             }
           }
           prompts = rail && updatePrompts(list, rail);
+          if (toggle && (prompts.length < 3 || caption)) closePrompts();
           state.marker = list.querySelector(':scope > [data-unread]');
           const card = list.lastElementChild?.querySelector('[data-step-request]');
           if (card !== request) {
@@ -6263,6 +6287,7 @@ export function mountTilolangApp({
             const unread = above || beforePage;
             const both = unread && !state.pinned && jump.parentElement === pane.parentElement;
             const target = both ? 'unread latest' : unread ? 'unread' : state.pinned ? '' : 'latest';
+            if (target !== 'latest') closePrompts();
             if (jump.dataset.show === target) return;
             const focused = jump.contains(doc.activeElement);
             jump.dataset.show = target;
@@ -6314,6 +6339,16 @@ export function mountTilolangApp({
           }
         };
         const go = event => {
+          if (toggle && event.target.closest('.w-prompt-toggle') === toggle) {
+            if (rail.hasAttribute('data-open')) closePrompts();
+            else if (current) {
+              rail.setAttribute('data-open', '');
+              toggle.setAttribute('aria-expanded', 'true');
+              current.focus({preventScroll:true});
+              rail.scrollTop = current.offsetTop - (rail.clientHeight - current.offsetHeight) / 2;
+            }
+            return;
+          }
           const action = event.target.closest('[data-jump]')?.dataset.jump;
           // Reveal the reason before the choices, even if a request is
           // taller than the pane. Never focus a decision button.
@@ -6422,11 +6457,12 @@ export function mountTilolangApp({
         const pin = () => {
           const reply = list.lastElementChild;
           const w = pane.clientWidth, h = pane.clientHeight;
+          if (toggle && rail.hasAttribute('data-open') && !toggle.offsetWidth) closePrompts();
           if (width !== w || height !== h) centerPrompt();
           // Passing the unread marker can reveal its navigation row in
           // the middle of a line advance. Include that space in the glide.
-          const rail = height > h && jump?.dataset.show === 'unread' && height - h === jump.offsetHeight;
-          const same = previousReply === reply && width === w && (height === h || rail);
+          const unreadAppeared = height > h && jump?.dataset.show === 'unread' && height - h === jump.offsetHeight;
+          const same = previousReply === reply && width === w && (height === h || unreadAppeared);
           previousReply = reply;
           width = w;
           height = h;
@@ -6486,6 +6522,7 @@ export function mountTilolangApp({
         list.addEventListener('focusin', revealStep);
         resize.observe(pane);
         if (pane !== list) resize.observe(list);
+        if (toggle) resize.observe(toggle);
         request = list.lastElementChild?.querySelector('[data-step-request]');
         pin();
       } else {

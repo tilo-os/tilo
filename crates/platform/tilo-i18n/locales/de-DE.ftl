@@ -1072,6 +1072,7 @@ conversation-delivery-uncertain = Status unklar
 conversation-new-messages = Neue Nachrichten
 conversation-day-new = { $day }: Neue Nachrichten
 conversation-read-by = Bis hierher gelesen von { $names }
+conversation-questions = Fragen
 conversation-jump-unread = Zum Ungelesenen
 conversation-jump-present = Zum Neuesten
 conversation-earlier-unavailable = Frühere Nachrichten sind auf diesem Gerät nicht verfügbar

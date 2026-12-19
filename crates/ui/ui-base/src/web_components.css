@@ -2415,7 +2415,7 @@ button.w-change-mark {
 }
 /* Keep the transcript measure fixed. The prompt index opens into the
    margin without moving the draft, message controls or scrollbar. */
-.w-conversation:has(> .w-prompts > :nth-child(3)) { position: relative; }
+.w-conversation:has(> .w-prompts > :nth-child(3)) { position: relative; container: transcript / size; }
 .w-prompts { display: none; }
 @container draft-pane (width >= 820px) and (height >= 460px) {
   .w-prompts:has(> :nth-child(3)) {
@@ -2486,6 +2486,98 @@ button.w-change-mark {
       & > button { transition: color var(--tilo-fade) ease, background-color var(--tilo-fade) ease; }
       & > button::after { transition: width var(--tilo-fade) ease, opacity var(--tilo-fade) ease; }
       & > button::before { animation: prompt-in var(--tilo-fade) ease-out; }
+    }
+  }
+}
+/* In a split pane or on a phone the same question index opens above
+   Latest. Keep priority for unread messages and decisions. */
+@container draft-pane (width < 820px) or (height < 460px) {
+  .w-conversation:has(> .w-prompts > :nth-child(3)) > .w-history-jump[data-show="latest"]:not(:has(.w-current-step)) {
+    gap: 4px;
+    padding-inline: 8px;
+    & > .w-prompt-toggle {
+      @container transcript (height >= 154px) { display: inline-flex; }
+      color: var(--tilo-text-dim);
+      &::after {
+        content: "";
+        width: 6px;
+        height: 6px;
+        border: solid currentColor;
+        border-width: 1.5px 1.5px 0 0;
+        rotate: -45deg;
+        translate: 0 2px;
+      }
+      &[aria-expanded="true"] {
+        background: var(--tilo-selected);
+        color: var(--tilo-accent-ink);
+        &::after { rotate: 135deg; translate: 0 -1px; }
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        &::after { transition: rotate var(--tilo-fade) ease-out, translate var(--tilo-fade) ease-out; }
+      }
+    }
+  }
+  .w-prompts[data-open] {
+    display: flex;
+    flex-direction: column;
+    position: absolute;
+    z-index: 3;
+    bottom: 50px;
+    inset-inline: 12px;
+    margin-inline: auto;
+    max-width: 440px;
+    max-height: calc(100% - 62px);
+    overflow: hidden auto;
+    scrollbar-width: thin;
+    scroll-padding-block: 6px;
+    overscroll-behavior: contain;
+    background: var(--tilo-ground);
+    border-radius: 16px;
+    padding: 6px;
+    box-shadow: 0 0 0 1px var(--tilo-border), 0 6px 24px #0002;
+    & > button {
+      display: flex;
+      flex: none;
+      gap: 10px;
+      align-items: center;
+      min-height: 44px;
+      border-radius: 10px;
+      border: none;
+      background: transparent;
+      padding: 8px 12px;
+      font: inherit;
+      font-size: 14px;
+      line-height: 20px;
+      color: var(--tilo-text);
+      cursor: pointer;
+      text-align: start;
+      &::before {
+        content: "";
+        flex: none;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--tilo-border);
+      }
+      &::after {
+        content: attr(aria-label);
+        overflow-wrap: anywhere;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      &[aria-current] {
+        color: var(--tilo-accent-ink);
+        background: var(--tilo-selected);
+        &::before { background: currentColor; }
+      }
+      &:hover { background: var(--tilo-hover); }
+      &:focus-visible { outline-offset: -2px; }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      transition: opacity var(--tilo-fade) ease-out, translate var(--tilo-move) var(--tilo-settle);
+      @starting-style { opacity: 0; translate: 0 6px; }
     }
   }
 }

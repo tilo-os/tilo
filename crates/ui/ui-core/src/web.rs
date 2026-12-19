@@ -641,6 +641,10 @@ impl WebRender for DescribedList {
         }
         if props.dialogue {
             out.push_str(r#" data-dialogue="1""#);
+            if props.follow_end {
+                let label = tilo_ui_base::i18n::widget_format("conversation-questions", &[]);
+                let _ = write!(out, r#" data-questions="{}""#, escape(&label));
+            }
         }
         if let Some((start, count, total)) = ctx.rows_window() {
             let _ = write!(

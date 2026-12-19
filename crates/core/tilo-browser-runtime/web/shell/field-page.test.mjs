@@ -6514,6 +6514,69 @@ test('Assistant jumps between questions without following a streaming reply or l
     latest:'Plan 7',touch:true,collapsed:true,visible:true,short:true});
 });
 
+test('compact Assistant lets a reader revisit a question beside a document while the answer streams', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:960,height:640,deviceScaleFactor:1,mobile:false});
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await tab.evaluate(`(async()=>{
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    await new Promise(onReady => window.app = mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    window.show = (suffix='') => app.setReading('thread',
+      '<main class="w-nav-main"><div class="w-docked" style="width:320px;height:500px;flex:none">' +
+      '<div class="w-docked-content"><div class="w-vlist" data-questions="Fragen" data-follow-end="true">' +
+      Array.from({length:12},(_,i)=>'<div class="w-msg" data-mine="1"><article class="w-reading">Plan '+i+'</article></div>' +
+        '<div class="w-msg" data-agent="1" style="min-height:400px">Reply '+i+(i===11?suffix:'')+'</div>').join('') +
+      '</div><div class="w-history-jump"><button class="w-btn" data-jump="latest">Zum Neuesten</button></div></div>' +
+      '<div class="w-docked-foot"><textarea class="w-rich-input" data-k="draft">My draft</textarea></div></div></main>');
+    show();
+    window.findTool = selector => app.surface.querySelector(selector);
+    window.pane = findTool('.w-docked-content');
+    window.rail = findTool('.w-prompts');
+    window.toggle = findTool('.w-prompt-toggle');
+    window.draft = findTool('textarea');
+    draft.focus();
+    draft.setSelectionRange(2,5);
+  })()`);
+  await tab.waitFor('pane.scrollTop > 1000');
+  await tab.evaluate('pane.scrollTop = 1');
+  await tab.waitFor('toggle.offsetWidth > 0');
+  const tap = async target => {
+    const point = await tab.evaluate(`(() => {
+      const b = ${target}, r = b.getBoundingClientRect();
+      if (r.height < 44 || r.width < 44) throw Error('Small target');
+      return {x:r.x+r.width/2, y:r.y+r.height/2};
+    })()`);
+    await tab.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
+    await tab.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  };
+  await tap('toggle');
+  await tab.waitFor('rail.offsetWidth > 0');
+  assert.deepEqual(await tab.evaluate(`[toggle.textContent, rail.ariaLabel, rail.scrollWidth <= rail.clientWidth,
+    rail.getBoundingClientRect().bottom <= toggle.getBoundingClientRect().top]`), ['Fragen','Fragen',true,true]);
+  await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
+  assert.ok(await tab.evaluate("!rail.offsetWidth && document.activeElement === toggle"));
+  await tap('toggle');
+  await tab.waitFor('rail.offsetWidth > 0');
+  await tab.evaluate("show(' more')");
+  assert.ok(await tab.evaluate("rail.isConnected && rail.offsetWidth && toggle.getAttribute('aria-expanded') === 'true'"));
+  await tap('rail.children[2]');
+  await tab.waitFor("!rail.offsetWidth && pane.scrollTop > 700");
+  assert.deepEqual(await tab.evaluate(`[rail.querySelector('[aria-current]').ariaLabel,
+    draft.value, draft.selectionStart, draft.selectionEnd]`), ['Plan 2','My draft',2,5]);
+  await tap('toggle');
+  await tab.waitFor('rail.offsetWidth > 0');
+  await tab.evaluate("findTool('.w-docked').style.height='145px'");
+  await tab.waitFor("!toggle.offsetWidth && !rail.offsetWidth");
+  await tab.evaluate("findTool('.w-docked').style.height='500px'");
+  await tab.waitFor("toggle.offsetWidth > 0 && !rail.offsetWidth");
+  await tab.evaluate("findTool('[data-jump=latest]').click()");
+  await tab.waitFor("!toggle.offsetWidth && pane.scrollTop > 4000");
+  await tab.evaluate('app.dispose()');
+});
+
 test('Assistant jumps directly across long threads and marks only the chosen question', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.send('Emulation.setDeviceMetricsOverride',{width:1080,height:800,deviceScaleFactor:1,mobile:false});

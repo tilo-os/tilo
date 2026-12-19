@@ -1104,6 +1104,7 @@ conversation-delivery-uncertain = Status uncertain
 conversation-new-messages = New messages
 conversation-day-new = { $day }: New messages
 conversation-read-by = Read to here by { $names }
+conversation-questions = Questions
 conversation-jump-unread = Jump to unread
 conversation-jump-present = Jump to latest
 conversation-earlier-unavailable = Earlier messages aren't on this device
