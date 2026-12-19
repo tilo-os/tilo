@@ -1033,3 +1033,80 @@ fn workshop_shift_survives_agent_disconnect() {
         workshop_tasks(&host, root, &expected).await;
     });
 }
+
+/// Clearing the date removes its moment. Neither reopening nor a later edit may revive it.
+#[test]
+fn clearing_the_day_does_not_restore_an_old_time_after_restart() {
+    host::run_with(&["tasks"], |host| async move {
+        host::start_app(&host, TASKS).await.unwrap();
+        let agent = host.agent();
+        let mut ids = Vec::new();
+        for (clear, args, title) in [
+            ("due_clear", json!({}), "Return lamps"),
+            ("schedule", json!({"due": null}), "Collect stands"),
+        ] {
+            let made = done(
+                &agent,
+                &format!("{TASKS}#new_task"),
+                json!({"title": title, "due": "2025-12-22", "at": "2025-12-22T12:30:00Z"}),
+                None,
+            )
+            .await;
+            let id = made["made"][0]["id"].as_str().unwrap();
+            let path = format!("{TASKS}/{id}");
+            let item = format!("tl:{TASKS}:{id}");
+            let read = async || {
+                super::hosted_turns::read_record(
+                    &host,
+                    host.workspace(),
+                    host.person(),
+                    TASKS,
+                    &item,
+                )
+                .await
+            };
+            let initial = read().await;
+            assert_eq!(initial["fields"]["at"], "2025-12-22T12:30:00Z");
+            done(&agent, &format!("{path}#{clear}"), args, None).await;
+            let cleared = read().await;
+            for field in ["due", "at"] {
+                assert_eq!(cleared["fields"].get(field), Some(&Value::Null));
+            }
+            done(
+                &agent,
+                &format!("{path}#schedule"),
+                json!({"due": "2025-12-24"}),
+                None,
+            )
+            .await;
+            let moved = read().await;
+            assert_eq!(moved["fields"]["due"], "2025-12-24");
+            assert_eq!(moved["fields"].get("at"), Some(&Value::Null));
+            let later = format!("{title} upstairs");
+            done(
+                &agent,
+                &format!("{path}#retitle"),
+                json!({"title": later}),
+                None,
+            )
+            .await;
+            ids.push((item, later));
+        }
+        drop(agent);
+        host.restart().await;
+        for (item, title) in ids {
+            let task = super::hosted_turns::read_record(
+                &host,
+                host.workspace(),
+                host.person(),
+                TASKS,
+                &item,
+            )
+            .await;
+            assert_eq!(task["item"], item);
+            assert_eq!(task["fields"]["title"], title);
+            assert_eq!(task["fields"]["due"], "2025-12-24");
+            assert_eq!(task["fields"].get("at"), Some(&Value::Null));
+        }
+    });
+}

@@ -1367,8 +1367,8 @@ primary action new_task(
             number: tasks.numbers,
             title: title,
             notes: notes,
-            due: due,
-            at: at,
+            due: if due != .none { due } else { at?.day() },
+            at: moved(at, at?.day(), due),
             remind: remind,
             assignee: assignee,
             assigned_by: if to_agent { .some(invoker) } else { .none },
@@ -1754,7 +1754,7 @@ agents action remove_empty_step(t: Task) (did: "removed an empty step") {
 /// Sets the day a task is due by, from the presets or a day the person picks.
 action due_today(t: Task) uses time (label: "Today", icon: .star, key: "Ctrl+T", group: "Due") {
     require not closed(t.status) "It is done already"
-    t.at = moved(t.at, t.due, today)
+    t.at = moved(t.at, t.at?.day(), today)
     t.remind = moved(t.remind, t.due, today)
     t.due = today
 }
@@ -1762,7 +1762,7 @@ action due_today(t: Task) uses time (label: "Today", icon: .star, key: "Ctrl+T",
 /// Makes a task due tomorrow.
 action due_tomorrow(t: Task) uses time (label: "Tomorrow", icon: .calendar, group: "Due") {
     require not closed(t.status) "It is done already"
-    t.at = moved(t.at, t.due, today + 1d)
+    t.at = moved(t.at, t.at?.day(), today + 1d)
     t.remind = moved(t.remind, t.due, today + 1d)
     t.due = today + 1d
 }
@@ -1770,7 +1770,7 @@ action due_tomorrow(t: Task) uses time (label: "Tomorrow", icon: .calendar, grou
 /// Makes a task due at the start of next week.
 action due_next_week(t: Task) uses time (label: "Next week", icon: .calendar, group: "Due") {
     require not closed(t.status) "It is done already"
-    t.at = moved(t.at, t.due, today.start_of_week() + 1w)
+    t.at = moved(t.at, t.at?.day(), today.start_of_week() + 1w)
     t.remind = moved(t.remind, t.due, today.start_of_week() + 1w)
     t.due = today.start_of_week() + 1w
 }
@@ -1778,14 +1778,15 @@ action due_next_week(t: Task) uses time (label: "Next week", icon: .calendar, gr
 /// Makes a task due on a day the person picks. Its moment and its reminder move with it, at the
 /// same time of day: a task due Wednesday at six, reminded at six, moved to Friday is due Friday
 /// at six and reminded then.
-action schedule(t: Task, due: Option<Date>) (
+action schedule(t: Task, due: Option<Date>) uses time (
     label: "Pick date",
     icon: .calendar,
     key: "Ctrl+D",
     group: "Due",
     settles: t.due,
 ) {
-    t.at = moved(t.at, t.due, due)
+    // A due moment belongs to its day. A reminder can stand on its own.
+    t.at = if let d = due { moved(t.at, t.at?.day(), d) } else { .none }
     t.remind = moved(t.remind, t.due, due)
     t.due = due
 }
@@ -1808,9 +1809,7 @@ action set_time(t: Task, at: Option<Time>) uses time (
     group: "Due",
     settles: t.at,
 ) {
-    let when: Option<Time> = if let m = at {
-        if let d = t.due { .some(m + (d - m.day())) } else { .some(m) }
-    } else { .none }
+    let when = moved(at, at?.day(), t.due)
     if let old = t.at {
         if t.remind == .some(old) {
             t.remind = when
@@ -1827,6 +1826,7 @@ action set_time(t: Task, at: Option<Time>) uses time (
 /// Clears the day a task is due by: it waits in the inbox, undated.
 action due_clear(t: Task) (label: "No date", group: "Due") {
     require t.due != .none "It has no date"
+    t.at = .none
     t.due = .none
 }
 
@@ -1838,7 +1838,7 @@ trigger ring(t: Task) at t.remind: remind(t)
 action remind_at(t: Task, when: Time) uses time (label: "Remind me", icon: .bell, group: "Remind") {
     if let d = t.due {
         if when.day() > d {
-            t.at = moved(t.at, t.due, when.day())
+            t.at = moved(t.at, t.at?.day(), when.day())
             t.due = when.day()
         }
     }

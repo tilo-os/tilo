@@ -96,3 +96,122 @@ fn a_task_with_no_day_made_a_moment_is_due_on_that_day() {
         "the day the moment names"
     );
 }
+
+#[test]
+fn clearing_either_way_then_scheduling_cannot_restore_a_stale_due_moment() {
+    let (ada, root) = workspace();
+    for clear in ["due_clear", "schedule"] {
+        let task = call(&ada, "new_task", create(&root, "Collect the lights"));
+        let at = Value::some(Value::text("2025-12-22T12:30:00Z"));
+        call(&ada, "set_time", vec![task.clone(), at.clone()]);
+        let reminder = Value::text("2025-12-21T09:00:00Z");
+        call(&ada, "remind_at", vec![task.clone(), reminder.clone()]);
+        ada.commit();
+        let mut args = vec![task.clone()];
+        if clear == "schedule" {
+            args.push(Value::none());
+        }
+        call(&ada, clear, args);
+        ada.commit();
+        assert_eq!(read(&ada, &task, "due"), Value::none());
+        assert_eq!(read(&ada, &task, "at"), Value::none());
+        assert_eq!(read(&ada, &task, "remind"), Value::some(reminder));
+        let day = Value::some(Value::text("2025-12-24"));
+        call(&ada, "schedule", vec![task.clone(), day.clone()]);
+        ada.commit();
+        assert_eq!(read(&ada, &task, "due"), day);
+        assert_eq!(read(&ada, &task, "at"), Value::none());
+        call(&ada, "set_time", vec![task.clone(), at]);
+        assert_eq!(
+            moment(&ada, &task, "at").as_deref(),
+            Some("2025-12-24T12:30:00Z")
+        );
+    }
+}
+
+#[test]
+fn an_explicit_time_names_the_workspace_day_and_moves_with_it() {
+    use crate::tasks::APP;
+    use tilolang_tilo::meta::MetaExt as _;
+    use tilolang_tilo::publish::PlanRequest;
+
+    let (ada, root) = workspace();
+    let untouched = call(&ada, "new_task", create(&root, "Count chairs"));
+    let meta = ada.host.package(APP).unwrap().meta;
+    for input in ["2025-12-23T01:15:00+05:30", "2025-12-22T15:45:00-04:00"] {
+        let task = call(&ada, "new_task", create(&root, "Close the hall"));
+        let Value::Ref(at) = &task else {
+            panic!("a task")
+        };
+        ada.carry_out(&PlanRequest {
+            app: APP,
+            kind: &meta.kind_of("Task"),
+            action_id: &crate::fixtures::action_id(&meta, "set_time"),
+            resource: Some(&at.target.id_string()),
+            args: &serde_json::Map::from_iter([("at".to_owned(), serde_json::json!(input))]),
+            caller: None,
+            from: None,
+        })
+        .unwrap();
+        ada.commit();
+        assert_eq!(
+            read(&ada, &task, "due"),
+            Value::some(Value::text("2025-12-22"))
+        );
+        let day = Value::some(Value::text("2025-12-24"));
+        ada.carry_out(&PlanRequest {
+            app: APP,
+            kind: &meta.kind_of("Task"),
+            action_id: tilolang_tilo::action::EDIT_TEXT_ACTION,
+            resource: Some(&at.target.id_string()),
+            args: &serde_json::Map::from_iter([
+                ("field".to_owned(), serde_json::json!("due")),
+                ("value".to_owned(), serde_json::json!("2025-12-24")),
+            ]),
+            caller: None,
+            from: None,
+        })
+        .unwrap();
+        let mut args = create(&root, "Return the lights");
+        args[3] = day.clone();
+        args[4] = Value::some(Value::text("2025-12-22T19:45:00Z"));
+        let other = call(&ada, "new_task", args);
+        ada.commit();
+        for item in [task, other] {
+            assert_eq!(read(&ada, &item, "due"), day);
+            assert_eq!(
+                moment(&ada, &item, "at").as_deref(),
+                Some("2025-12-24T19:45:00Z")
+            );
+        }
+    }
+    assert_eq!(read(&ada, &untouched, "due"), Value::none());
+    assert_eq!(read(&ada, &untouched, "at"), Value::none());
+}
+
+#[test]
+fn a_time_alone_uses_the_local_day_and_keeps_the_local_hour_when_moved() {
+    let (ada, root) = workspace();
+    ada.host.set_zone(|| 9 * 3600);
+    // 19:45 UTC is already 04:45 the following day in Tokyo.
+    let mut args = create(&root, "Open the hall");
+    args[4] = Value::some(Value::text("2025-12-22T19:45:00Z"));
+    let task = call(&ada, "new_task", args);
+    ada.commit();
+    assert_eq!(moment(&ada, &task, "due").as_deref(), Some("2025-12-23"));
+    assert_eq!(
+        moment(&ada, &task, "at").as_deref(),
+        Some("2025-12-22T19:45:00Z")
+    );
+    call(
+        &ada,
+        "schedule",
+        vec![task.clone(), Value::some(Value::text("2025-12-24"))],
+    );
+    ada.commit();
+    assert_eq!(moment(&ada, &task, "due").as_deref(), Some("2025-12-24"));
+    assert_eq!(
+        moment(&ada, &task, "at").as_deref(),
+        Some("2025-12-23T19:45:00Z")
+    );
+}
