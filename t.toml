@@ -5556,6 +5556,7 @@ name = "image-env-runtime-preview"
 run = "bash tools/ci/publish/env-runtime.sh image /target/publish/env-runtime/preview /target/publish/env-runtime/preview-image"
 needs = ["env-runtime-preview", "env-runtime-install-preview-x86_64", "env-runtime-install-preview-aarch64"]
 image = "registry.tilo.so/tilo/buildah@sha256:07e637ad7a1df37f44afea8287935b350224ac193d63e5cc96debb50a366853c"
+outputs = ["/target/publish/env-runtime/preview-image/image.oci.tar"]
 isolation = "vm"
 git = true
 default = false
@@ -9001,6 +9002,78 @@ requires = ["arch={arch}", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/os/{arch}/release-payload/**"]
 timeout_secs = 7200
+default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
+# Rehearse the real thin-LTO image before the runtime exists in the registry.
+# These outputs have no edge to the release, signing or publication checks.
+[[check]]
+name = "os-preview-payload-{arch}"
+run = "bash os/image/build-layer.sh preview-payload {arch}"
+needs = ["image-env-runtime-preview", "os-base-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-builder-{arch}", "os-compiled-apps-release-{arch}", "os-chromium-{arch}", "runtime-package-bun-{arch}", "os-assets-runtime-bun-{arch}"]
+image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
+env = { TILO_OS_FLAVOUR = "release" }
+requires = ["arch={arch}", "disk-100g"]
+isolation = "vm"
+outputs = ["/target/os/{arch}/preview-payload/**"]
+timeout_secs = 7200
+default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
+[[check]]
+name = "os-preview-image-{arch}"
+egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
+run = """
+set -eu
+os=/target/os/{arch}
+# The regular layout exists only inside this VM. Export just the preview.
+ln -sT "$os/preview-payload" "$os/release-payload"
+bash os/image/build-layer.sh layer image {arch} "$os/release-layers/image"
+bash os/image/build-layer.sh compose {arch} "$os/preview-image"
+"""
+needs = ["os-base-{arch}", "os-assets-image-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-layer-packages-{arch}", "os-layer-kernel-{arch}", "os-layer-system-{arch}", "os-layer-trust-release-{arch}", "os-tools-{arch}", "os-compiled-image-release-{arch}", "os-compile-release-{arch}", "os-preview-payload-{arch}"]
+image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
+env = { TILO_OS_FLAVOUR = "release" }
+requires = ["arch={arch}", "disk-100g"]
+isolation = "vm"
+outputs = ["/target/os/{arch}/preview-image/**"]
+git = true
+timeout_secs = 7200
+default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
+[[check]]
+name = "os-preview-seal-{arch}"
+run = "bash tools/ci/publish/os-release.sh seal {arch} /target/os/{arch}/preview-image /target/os/{arch}/preview-sealed"
+needs = ["os-preview-image-{arch}", "tilo-vm-tool-{arch}", "signing-tools"]
+image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
+env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
+requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
+isolation = "vm"
+outputs = ["/target/os/{arch}/preview-sealed/**"]
+evidence = ["/target/os/{arch}/preview-sealed/*.log"]
+git = true
+timeout_secs = 5400
+heavy = true
+default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
+[[check]]
+name = "os-preview-rehearsal-{arch}"
+# The dry-run signer installs its Java tooling from Fedora's mirrors.
+egress = { to = ["0.0.0.0/0", "::/0"] }
+run = "bash tools/ci/publish/os-release.sh rehearse {arch} /target/os/{arch}/preview-sealed /target/os/{arch}/preview-rehearsal"
+needs = ["os-preview-seal-{arch}", "rpm-snapshot-{arch}", "os-assets", "signing-tools"]
+image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
+requires = ["arch={arch}", "disk-100g"]
+isolation = "vm"
+outputs = ["/target/os/{arch}/preview-rehearsal/release/receipt.json"]
+git = true
+timeout_secs = 5400
 default = false
 [check.matrix]
 arch = ["x86_64", "aarch64"]

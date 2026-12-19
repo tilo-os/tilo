@@ -430,6 +430,14 @@ cmd_image() {
   if [[ $flavour == dev ]]; then
     printf '{"secret_key_hex":"%s"}\n' "$dev_owner_secret" > "$scratch/publisher.json"
     layer_args+=(--secret "id=publisher_identity,src=$scratch/publisher.json")
+  elif [[ $name == payload && ${2:-} == preview ]]; then
+    # Only the isolated preview action can use the disposable publisher.
+    # Pull the native child of the same two-platform archive we would publish.
+    local runtime
+    runtime=$(podman pull -q --arch "$(oci_arch)" oci-archive:/target/publish/env-runtime/preview-image/image.oci.tar)
+    export ENV_RUNTIME_REF=localhost/tilo-env-runtime:preview
+    podman tag "$runtime" "$ENV_RUNTIME_REF"
+    layer_args+=(--build-arg TILO_REQUIRE_ENV_RUNTIME=1)
   elif [[ $name == payload ]]; then
     # Both release payloads consume the same Cosign-verified index. Podman
     # selects its native child by platform when it pulls the pinned digest.
@@ -634,8 +642,14 @@ fi
 case ${1:-} in
   rebuild) arch=${2:?} out=${3:?} os=${TILO_OS_ROOT:?}/$arch; cmd_rebuild ;;
   base) arch=${2:?} out=${3:?} os=${TILO_OS_ROOT:-/target/os}/$arch; cmd_base ;;
+  preview-payload)
+    arch=${2:?}
+    [[ $flavour == release && -z $board && $(uname -m) == "$arch" ]] || die "preview needs native release binaries"
+    os=/target/os/$arch
+    out=$os/preview-payload
+    cmd_image payload preview ;;
   image) arch=${3:?} out=${4:?} os=${TILO_OS_ROOT:-/target/os}/$arch; cmd_image "${2:?}" ;;
   layer) arch=${3:?} out=${4:?} os=${TILO_OS_ROOT:-/target/os}/$arch; [[ $(uname -m) == "$arch" ]] || die "the $arch layers build natively"; cmd_layer "${2:?}" ;;
   compose) arch=${2:?} out=${3:?} os=${TILO_OS_ROOT:-/target/os}/$arch; cmd_compose ;;
-  *) die "usage: build-layer.sh rebuild ARCH OUT | base ARCH OUT | image NAME ARCH OUT | layer NAME ARCH OUT | compose ARCH OUT" ;;
+  *) die "usage: build-layer.sh rebuild ARCH OUT | base ARCH OUT | preview-payload ARCH | image NAME ARCH OUT | layer NAME ARCH OUT | compose ARCH OUT" ;;
 esac
