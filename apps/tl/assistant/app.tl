@@ -2362,7 +2362,7 @@ view conversation(
                     and turn == .none
                     and pending_scope != scope {
                     let prev_label = last_assistant_model_label(said)
-                    let next_label = active_agent_model_label(ag)
+                    let next_label = active_model_display(ag)
                     if prev_label != "" and next_label != "" and prev_label != next_label {
                         ui.SectionDivider(
                             std.say("Ready to hand over from {prev_label} to {next_label}"),
@@ -3361,29 +3361,47 @@ fn model_subtitle(m: models.OfferedModel) -> Text {
     parts.join(" · ")
 }
 
-/// Resolves the friendly display name of the model currently active for `ag`.
-fn active_model_display(ag: workspace.Agent) -> Text {
-    let p = models.models
-    let offered = p.providers.filter(x -> offers_models(x))
+/// Resolve the same connection for the composer, handoff and working status.
+/// Only a known provider prefix qualifies a pin. Other slashes belong to the model id.
+fn model_provider(
+    ag: workspace.Agent,
+    offered: List<models.ProviderView>,
+) -> Option<models.ProviderView> {
     let pinned = (ag.model ?? "").trim()
-    let prefix = pinned.split("/").first() ?? ""
-    let named_provider = offered.find(x -> x.id.lower() == prefix.lower())
-        ?? offered.find(x -> x.name.lower() == prefix.lower())
-    let pinned_provider = if pinned.starts_with("{prefix}/") { named_provider } else { .none }
-    let model = if pinned_provider != .none {
-        pinned.slice(prefix.len() + 1, pinned.len()).trim()
-    } else { pinned }
-    let active_provider = if pinned_provider != .none {
-        pinned_provider
-    } else {
-        let by_model = offered.find(x -> x.models.any(m -> m.id == model or m.label == model))
-        if by_model != .none {
-            by_model
-        } else {
-            offered.find(x -> p.default_provider == .some(x.id)) ?? offered.first()
+    if pinned != "" {
+        let prefix = pinned.split("/").first() ?? ""
+        if pinned.starts_with("{prefix}/") {
+            let named = offered.find(x -> x.id.lower() == prefix.lower())
+                ?? offered.find(x -> x.name.lower() == prefix.lower())
+            if named != .none {
+                return named
+            }
+        }
+        let matching = offered.find(x -> x.models.any(m -> m.id == pinned or m.label == pinned))
+        if matching != .none {
+            return matching
         }
     }
-    let active_model = if model != "" { model } else { active_provider?.default_model ?? "" }
+    let default_id = models.models.default_provider
+    offered.find(x -> default_id == .some(x.id)) ?? offered.first()
+}
+
+fn pinned_or_default(ag: workspace.Agent, provider: Option<models.ProviderView>) -> Text {
+    let pinned = (ag.model ?? "").trim()
+    if let connection = provider {
+        let prefix = pinned.split("/").first() ?? ""
+        let qualified = pinned.starts_with("{prefix}/")
+            and (prefix.lower() == connection.id.lower() or prefix.lower() == connection.name.lower())
+        let model = if qualified {
+            pinned.slice(prefix.len() + 1, pinned.len()).trim()
+        } else { pinned }
+        if model != "" { model } else { connection.default_model ?? "" }
+    } else { pinned }
+}
+
+fn active_model_display(ag: workspace.Agent) -> Text {
+    let active_provider = model_provider(ag, models.models.providers.filter(x -> offers_models(x)))
+    let active_model = pinned_or_default(ag, active_provider)
     if let provider = active_provider {
         let entry = provider.models.find(m -> m.id == active_model or m.label == active_model)
         entry?.label ?? active_model
@@ -3395,32 +3413,15 @@ view model_controls(ag: workspace.Agent, place: State<Text>) {
     state refresh_note: Text = ""
     let p = models.models
     let offered = p.providers.filter(x -> offers_models(x))
-    let pinned = (ag.model ?? "").trim()
-    let prefix = pinned.split("/").first() ?? ""
-    let named_provider = offered.find(x -> x.id.lower() == prefix.lower())
-        ?? offered.find(x -> x.name.lower() == prefix.lower())
-    let pinned_provider = if pinned.starts_with("{prefix}/") { named_provider } else { .none }
-    let model = if pinned_provider != .none {
-        pinned.slice(prefix.len() + 1, pinned.len()).trim()
-    } else { pinned }
-    let active_provider = if pinned_provider != .none {
-        pinned_provider
-    } else {
-        let by_model = offered.find(x -> x.models.any(m -> m.id == model or m.label == model))
-        if by_model != .none {
-            by_model
-        } else {
-            offered.find(x -> p.default_provider == .some(x.id)) ?? offered.first()
-        }
-    }
-    let active_model = if model != "" { model } else { active_provider?.default_model ?? "" }
+    let active_provider = model_provider(ag, offered)
+    let active_model = pinned_or_default(ag, active_provider)
     let active_entry = if let provider = active_provider {
         provider.models.find(m -> m.id == active_model or m.label == active_model)
     } else { .none }
     let label = active_entry?.label ?? active_model
     ui.PopoverButton(
         if label != "" { label } else { std.say("Model") },
-        icon: .sparkles,
+        icon: if active_provider?.icon != .none { active_provider?.icon } else { .sparkles },
         role: .bar,
         side: .above,
     ) {
@@ -3442,12 +3443,19 @@ view model_controls(ag: workspace.Agent, place: State<Text>) {
                         }
                         if not chat_models.is_empty() {
                             for m in chat_models {
+                                let current = active_provider?.id == .some(provider.id)
+                                    and (active_model == m.id or active_model == m.label)
                                 ui.ListRow(
                                     m.label,
                                     secondary: model_subtitle(m),
-                                    selected: active_provider?.id == .some(provider.id)
-                                        and (active_model == m.id or active_model == m.label),
+                                    selected: current,
+                                    wrap_title: true,
                                 ) {
+                                    trailing: {
+                                        if current {
+                                            ui.Icon(.check, size: .small)
+                                        }
+                                    }
                                     on activate: if ag.model != .none {
                                         models
                                             .set_default(
@@ -3539,6 +3547,7 @@ view model_controls(ag: workspace.Agent, place: State<Text>) {
             let effort_name = effort_label(.some(effective_effort))
             ui.PopoverButton(
                 std.say("Effort: {effort_name}"),
+                icon_only: space.width < 23.0,
                 icon: .sliders_horizontal,
                 role: .bar,
                 side: .above,
@@ -3674,35 +3683,6 @@ fn last_assistant_model_label(said: List<chat.Message>) -> Text {
         }
     }
     ""
-}
-
-/// Friendly model label currently selected for `ag` (pinned agent override or workspace default).
-fn active_agent_model_label(ag: workspace.Agent) -> Text {
-    let p = models.models
-    let offered = p.providers.filter(x -> offers_models(x))
-    let pinned = (ag.model ?? "").trim()
-    let prefix = pinned.split("/").first() ?? ""
-    let named_provider = offered.find(x -> x.id.lower() == prefix.lower())
-        ?? offered.find(x -> x.name.lower() == prefix.lower())
-    let pinned_provider = if pinned.starts_with("{prefix}/") { named_provider } else { .none }
-    let model = if pinned_provider != .none {
-        pinned.slice(prefix.len() + 1, pinned.len()).trim()
-    } else { pinned }
-    let active_provider = if pinned_provider != .none {
-        pinned_provider
-    } else {
-        let by_model = offered.find(x -> x.models.any(m -> m.id == model or m.label == model))
-        if by_model != .none {
-            by_model
-        } else {
-            offered.find(x -> p.default_provider == .some(x.id)) ?? offered.first()
-        }
-    }
-    let active_model = if model != "" { model } else { active_provider?.default_model ?? "" }
-    if let provider = active_provider {
-        let entry = provider.models.find(m -> m.id == active_model or m.label == active_model)
-        entry?.label ?? active_model
-    } else { active_model }
 }
 
 /// Active assistant turn in `said` (same-module O(1) tail scan so `Collection<Message>` is never

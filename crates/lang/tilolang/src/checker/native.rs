@@ -740,6 +740,11 @@ impl Checker<'_> {
     /// enum case. Text an app writes is no icon.
     fn platform_icon(&mut self, e: &ast::Expr) -> Option<Ex> {
         match &e.kind {
+            // Reading through an optional record flattens an optional icon.
+            // icon_value checks the resulting type before emitting the prop.
+            ExprKind::OptChain {
+                name, args: None, ..
+            } if name.name == "icon" => Some(self.expr(e, None)),
             ExprKind::Field { base, name } if name.name == "icon" => {
                 let b = self.expr(base, None);
                 match b.ty.clone() {

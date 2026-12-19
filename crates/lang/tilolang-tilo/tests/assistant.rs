@@ -2525,7 +2525,7 @@ fn model_picker_effort_picker_model_switches_live_reasoning_and_no_plain_reply_s
             "providers": [
                 {
                     "id": "openai", "name": "OpenAI", "protocol": "open-ai-compatible",
-                    "endpoint": "http://127.0.0.1:1/v1", "configured": true, "enabled": true,
+                    "icon": "openai", "endpoint": "http://127.0.0.1:1/v1", "configured": true, "enabled": true,
                     "signs_in": false, "account": null,
                     "models": [
                         {"id": "gpt-5", "label": "GPT-5"}
@@ -2558,6 +2558,15 @@ fn model_picker_effort_picker_model_switches_live_reasoning_and_no_plain_reply_s
 
     // 1. Model picker and reasoning effort picker are directly available in the main composer.
     assert_shows(&mut open, "GPT-5");
+    assert!(
+        open.tree()
+            .of_kind("ui.PopoverButton")
+            .into_iter()
+            .any(|node| {
+                node.props.get("label") == Some(&Value::text("GPT-5"))
+                    && node.props.get("icon") == Some(&Value::text("openai"))
+            })
+    );
     assert_shows(&mut open, "Effort");
     let sent = Sent::new();
     ada.host.runtime().set_foreign_invoker(sent.clone());

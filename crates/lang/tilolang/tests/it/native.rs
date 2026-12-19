@@ -870,6 +870,14 @@ tilo_test_env::scenario! {
         ok(&row("Text"));
         ok(&row("Option<Text>"));
         expect("E097", &row("Int"));
+        let optional = |icon: &str| {
+            format!(
+                "type R {{\n    icon: {icon}\n}}\nview v(r: Option<R>) {{\n    ui.Button(\"Open\", icon: r?.icon)\n}}"
+            )
+        };
+        ok(&optional("Text"));
+        ok(&optional("Option<Text>"));
+        expect("E097", &optional("Int"));
         // Written out as text, a record's `icon` names one of the set, or none when empty: a name
         // the set lacks would draw its button without a glyph.
         let made = |icon: &str| {
