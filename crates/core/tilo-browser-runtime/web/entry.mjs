@@ -211,6 +211,9 @@ export function initialRoute({link, location, mode, home = null}) {
   return link.parse(bare ? bareHref(location) : location.href);
 }
 
+// A later boot can supersede a slow connection even at the same address.
+const openings = new WeakMap();
+
 /**
  * Boot an entry page. `deps` supplies the runtime (`loadRuntime`) and the
  * admission entries; the page wires the real ones. `onStep` hears the steps
@@ -219,6 +222,9 @@ export function initialRoute({link, location, mode, home = null}) {
  * embed, while nothing joined yet).
  */
 export async function boot({mode, window = globalThis, status, deps, onStep = () => {}}) {
+  const opening = {href: window.location.href};
+  try { opening.key = window.navigation?.currentEntry?.key; } catch { /* No navigation API. */ }
+  openings.set(window, opening);
   const say = text => { if (status) status.textContent = text; };
   // The page's own loading note, which admission progress replaces only
   // while it lasts.
@@ -274,9 +280,10 @@ export async function boot({mode, window = globalThis, status, deps, onStep = ()
   const linked = loaded.then(runtime => grammar(runtime, entry));
   // Awaited below; a failure is the first entry's to report.
   void linked.catch(() => {});
-  let route;
+  let route, choice;
   try {
-    route = chosenRoute({location: window.location, mode, home: entry.home, chosen: deps.chosenWorkspace?.() ?? null})
+    choice = chosenRoute({location: window.location, mode, home: entry.home, chosen: deps.chosenWorkspace?.() ?? null});
+    route = choice
         ?? homeRoute({location: window.location, mode, home: entry.home})
         ?? atSiteServer(initialRoute({link: await linked, location: window.location, mode, home: entry.home}), entry, secrets);
   } catch (error) {
@@ -345,6 +352,29 @@ export async function boot({mode, window = globalThis, status, deps, onStep = ()
     if (url) {
       window.location.replace(url);
       return null;
+    }
+    // Keep the admitted choice in this tab even if another tab changes
+    // the default. A home visit may first learn its workspace on admission.
+    if (mode === 'desktop' && entry.home && !entry.home.app && !route.target.app && !deps.embed && !deps.nativeHost &&
+        !_install && !_link && !Object.keys(secrets).length && bareEntry(window.location)) {
+      try {
+        const selected = choice ?? chosenRoute({location: window.location, mode, home: entry.home,
+          chosen: deps.chosenWorkspace?.()});
+        const scope = selected?.target.scope;
+        if (scope && peer.workspace === scope.workspace && originOf(peer.origin) === scope.host) {
+          const link = await linked;
+          const address = new URL(opening.href);
+          address.hash = new URL(link.format(selected)).hash;
+          const parsed = !bareEntry(address) && atSiteServer(link.parse(address.href), entry);
+          const target = parsed?.target;
+          if (parsed?.mode === mode && !parsed.damaged && !target?.app && target?.scope?.kind === 'workspace' &&
+              target.scope.workspace === scope.workspace && originOf(target.scope.host) === scope.host &&
+              openings.get(window) === opening && window.location.href === opening.href &&
+              window.navigation?.currentEntry?.key === opening.key) {
+            window.history.replaceState(window.history.state, '', address.href);
+          }
+        }
+      } catch { /* An optional address update must never undo admission. */ }
     }
     return {peer, route, entry, peerMode: 'browser'};
   }

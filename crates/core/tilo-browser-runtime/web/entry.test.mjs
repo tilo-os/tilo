@@ -755,3 +755,90 @@ test('server-as-peer hands off to /w/ after admission, skips WASM for returning 
     assert.deepEqual(replaced, []);
   }
 });
+
+test('a bare tab reloading its admitted choice does not follow another tab’s later choice', async () => {
+  const origin = 'https://acme.example';
+  const home = {workspace: 'home', host: {origin}, admission: origin + '/'};
+  const page = workspacePage({href: origin + '/?app=notes', hash: '', parse: url => ({
+    mode: 'desktop', target: {scope: {kind: 'workspace', host: origin, workspace: new URL(url).hash.slice(4)}},
+  })});
+  const {window, runtime} = page;
+  runtime.formatLink = raw => origin + '/#/w/' + JSON.parse(raw).target.scope.workspace;
+  window.history.state = {view: 2};
+  window.history.replaceState = (state, _, href) => {
+    assert.deepEqual(state, {view: 2});
+    window.location.href = String(href);
+    window.location.hash = new URL(href).hash;
+  };
+  let choice = 'garden';
+  const connections = [];
+  const deps = {
+    loadRuntime: async () => runtime,
+    fetch: async () => ({ok: true, json: async () => ({home})}),
+    chosenWorkspace: () => ({origin, workspace: choice}),
+    readAccounts: async () => [{userPublicKey: 'ab', origin}],
+    connectMember: async ({workspace}) => {
+      connections.push(workspace);
+      return {origin, workspace, role: 'editor', whenReady: async () => {}};
+    },
+    enterViaHost: async () => assert.fail('unexpected home admission'),
+  };
+  const open = () => boot({mode: 'desktop', window, deps});
+  await open();
+  choice = 'harbor';
+  const ready = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const connect = deps.connectMember;
+  deps.connectMember = async options => {
+    started.resolve();
+    await ready.promise;
+    return connect(options);
+  };
+  const reloading = open();
+  await started.promise;
+  assert.equal(window.location.hash, '#/w/garden');
+  ready.resolve();
+  const reopened = await reloading;
+  assert.deepEqual(connections, ['garden', 'garden']);
+  assert.equal(window.location.href, origin + '/?app=notes#/w/garden');
+  assert.equal(reopened.peer.role, 'editor');
+  runtime.wayInAfter = () => 'no-access';
+  deps.connectMember = async () => { throw new Error('unavailable'); };
+  await assert.rejects(open, {code: 'no-access'});
+  assert.equal(window.location.hash, '#/w/garden');
+});
+
+test('remembering home during admission is optional and only updates the matching desktop entry', async () => {
+  for (const variant of ['home', 'format', 'parse', 'history', 'wrong', 'moved', 'back', 'embed', 'native', 'unknown']) {
+    const origin = 'https://place.example';
+    const home = {host: {origin}, admission: origin + '/'};
+    const peer = {workspace: 'garden', origin};
+    const fail = () => { throw new Error('address unavailable'); };
+    const {window} = workspacePage({href: origin + '/', hash: ''});
+    window.navigation = {currentEntry: {key: 'first'}};
+    const addresses = [];
+    window.history.replaceState = variant === 'history' ? fail : (_, __, url) => addresses.push(url);
+    let chosen;
+    const runtime = runtimeFake({...entering('entry'),
+      formatLink: variant === 'format' ? fail : () => origin + '/#/w/garden',
+      parseLink: variant === 'parse' ? fail : () => JSON.stringify({mode: 'desktop', target: {
+        scope: {kind: 'workspace', host: origin, workspace: variant === 'wrong' ? 'other' : 'garden'},
+      }}),
+    });
+    const deps = {
+      embed: variant === 'embed', nativeHost: variant === 'native',
+      loadRuntime: async () => runtime,
+      fetch: async () => ({ok: true, json: async () => ({home})}),
+      chosenWorkspace: () => chosen,
+      enterViaHost: async () => {
+        if (variant === 'moved') window.location.href += '?app=tasks';
+        if (variant === 'back') window.navigation.currentEntry.key = 'second';
+        return peer;
+      },
+      onPageFirst: () => { if (variant !== 'unknown') chosen = peer; },
+    };
+    const opened = await boot({mode: 'desktop', window, deps});
+    assert.equal(opened.peer, peer, variant);
+    assert.deepEqual(addresses, variant === 'home' ? [origin + '/#/w/garden'] : [], variant);
+  }
+});
