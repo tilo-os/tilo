@@ -69,8 +69,20 @@ die() {
   on "tail -20 $SCRATCH/registry.log 2>/dev/null" >&2 || true
   exit 1
 }
+added_test=false
+disabled_main=false
 cleanup() {
+  local status=$?
+  # The following store checks use this same workspace. Remove the
+  # loopback source before stopping it, including on an interrupted update.
+  if $disabled_main; then
+    app repo enable "'Tilo main'" >/dev/null || status=1
+  fi
+  if $added_test; then
+    app repo remove test >/dev/null || status=1
+  fi
   on "kill \$(cat $SCRATCH/registry.pid) 2>/dev/null; rm -f $SCRATCH/registry.pid" >/dev/null 2>&1 || true
+  exit "$status"
 }
 
 app() { on "TILO_STORE_CACHE_DIR=$SCRATCH/cache app $*"; }
@@ -209,8 +221,14 @@ unserved_needs="$(jq -r --arg v "$UNSERVED" '.interfaces[$v] | join(",")' <<<"$a
 ok "test registry at $url offers $NEWER, $PREVIOUS and $UNSERVED (needs $unserved_needs)"
 on "grep -q '^system *= *[0-9]' $INTERFACES" || die "the image does not declare the system interface in $INTERFACES"
 ok "the image serves $(on "grep '^system' $INTERFACES" | tr -d '\r')"
+repos=$(app repo list --json) || die "cannot read the workspace repositories"
+jq -e 'all(.registry[]; .name != "test")' <<<"$repos" >/dev/null || die "a test repository already exists"
 app repo add test "$url" --owner-key "$owner" >/dev/null || die "app repo add test failed"
-app repo disable "'Tilo main'" >/dev/null || die "could not disable the main repository for this check"
+added_test=true
+if jq -e 'any(.registry[]; .name == "Tilo main" and .enabled)' <<<"$repos" >/dev/null; then
+  app repo disable "'Tilo main'" >/dev/null || die "could not disable the main repository for this check"
+  disabled_main=true
+fi
 
 # --- 2. update and launch -------------------------------------------------------
 # Rollback follows workspace history. A registry listing alone makes no history.
@@ -318,3 +336,11 @@ on "$ATSPI close-window '$store_bus' so.tilo.store" || die "could not close the 
 expect_launch "$(running_package)"
 
 ok "$APP updated, launched and rolled back through the registry, the CLI and the App Store"
+
+# The installed store reads this workspace's repositories. Exercise it
+# before the EXIT trap removes the test source and stops its server.
+opened="$(open_app Terminal so.tilo.terminal)" || die "could not open Terminal for the store check"
+store_status=0
+RUNNER="$RUNNER" "$REPO/os/tests/booted_app_store.sh" || store_status=$?
+on "$ATSPI close-window '${opened% *}' so.tilo.terminal" || die "could not close Terminal"
+((store_status == 0)) || die "the installed app store check failed"

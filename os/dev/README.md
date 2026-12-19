@@ -290,7 +290,7 @@ check runs on a native KVM worker.
 | Editing and saving | `t test os-acceptance-lean-aarch64 --input tracks=notes` | Type and save text, nest a paragraph and paste a picture in Notes |
 | History and startup | `t test os-acceptance-lean-aarch64 --input tracks=history` | Reopen a long note, inspect its history and measure startup |
 | Keyboard and touch | `t test os-acceptance-lean-aarch64 --input tracks=input` | Hot-plug a keyboard, type by touch, lock and unlock |
-| App updates | `t test os-acceptance-lean-aarch64 --input tracks=updates` | Update and roll back Notes through the CLI and App Store against a test registry |
+| App updates and Store | `t test os-acceptance-lean-aarch64 --input tracks=updates` | Update and roll back Notes, check runtime compatibility and run the management commands’ help in Terminal |
 | Installed desktop | `t test os-acceptance-lean-aarch64 --input tracks=desktop` | Check the boot entries and run the desktop journeys in one session, including the browser, App Store and Flatpak |
 | Installer, encryption or first login | `t test installer-cycle-aarch64` | Install the development image onto an empty virtual disk, cold boot, unlock and check the desktop |
 | Distribution disk or partition handling | `t test medium/cycle-aarch64` | Exercise erase, prepared alongside and guided alongside on the release medium |
@@ -300,6 +300,11 @@ To compare a focused run with the full desktop on the same commit, use
 same [image inputs](../../docs/release-pipeline.md#how-a-source-change-reaches-a-disk),
 `t` can reuse the installed disk. Run the desktop track when a failure depends
 on which windows were opened earlier in the session.
+
+The updates track uses a signed registry inside the guest. The development
+image has its own trust root, so this check cannot verify the public catalogue.
+The track restores the workspace’s repository settings before it stops the
+temporary server.
 
 The single install (`installer-cycle-aarch64`) reuses the development OS build without release LTO.
 For screenshots and logs from that exact run, use

@@ -441,7 +441,7 @@ check_input() {
 check_updates() {
   # The image's apps are installed packages: Notes updates from a registry,
   # launches as the new version, and rolls back.
-  at "the image's app update"
+  at "the image's app update and store"
   VM_KEYS="$vm" RUNNER="$vm ssh" "$repo/os/tests/booted_app_update.sh"
 }
 
@@ -620,11 +620,7 @@ check_input
 at "the dev VM's status"
 "$dev_dir/check-dev-vm.sh" --arch "$arch" ${base_digest:+--base-digest "$base_digest"}
 check_updates
-# The store the image ships works on the running system, not only in the files
-# the build wrote: the registry lists the packages, the runtime bundle matches,
-# and what it offers resolves.
-at "the image's app store"
-RUNNER="$vm ssh" "$repo/os/tests/booted_app_store.sh"
+
 # A real Flathub app through the whole Flatpak path of this signed-in desktop:
 # found by search, installed with its runtime, opened, and removed keeping its
 # data and dropping the runtime nothing uses any more.

@@ -174,10 +174,13 @@ if TILO_APPS_DATA_DIR="$scratch/apps" XDG_DATA_HOME="$scratch/data" \
    app install "$scratch/other.tapp" --allow-self-signed 2>&1; then
   echo INSTALLED
 fi' 2>&1)"
-if grep -q "needs runtime" <<<"$refusal" && ! grep -q INSTALLED <<<"$refusal"; then
+missing="tilo-runtime/$RUNTIME_RELEASE+native.00000000000000000000000000000000"
+if ! grep -q INSTALLED <<<"$refusal" &&
+   grep -Fq "$missing" <<<"$refusal" &&
+   grep -Fq "Install the runtime package" <<<"$refusal"; then
   ok "an app linked against another runtime build is refused with the way to fetch it"
 else
-  bad "an app linked against another runtime build was not refused:
+  bad "expected a refusal naming $missing and how to install it:
 $(printf '%s\n' "$refusal" | tail -5 | sed 's/^/      /')"
 fi
 
@@ -201,18 +204,36 @@ else
 $(on 'systemctl --user status tilo-ush.service 2>&1' | head -8 | sed 's/^/      /')"
 fi
 
-# `app` and `system` inside Terminal are ush-owned shims, not the host binaries
-# accidentally visible through the sandbox. This read-only discovery pass
-# proves the guest created all four shims and can parse their supported surface;
-# the broker request/response and signed update mutation are covered by native
-# Rust integration tests so this boot check never changes the subject machine.
 if on 'test "$(readlink -e /usr/bin/ush)" = /usr/libexec/tilo-ush'; then
   ok "ush is available on PATH through the confined runtime"
 else
   bad "ush is missing from PATH or does not use the confined runtime"
 fi
 
-if on "/usr/bin/ush -c 'app --help >/dev/null && store --help >/dev/null && tilo --help >/dev/null && system --help >/dev/null'"; then
+# Run in Terminal's workspace shell. A fresh ush process over SSH has no
+# Terminal session and cannot speak for the app. The update check opens
+# the window first. A standalone run can open one itself.
+terminal_help() {
+  if ! on 'tilo ls terminal' | grep -E '^#run ' >/dev/null; then
+    on 'tilo open so.tilo.terminal' || return 1
+    local deadline=$((SECONDS + 30))
+    until on 'tilo ls terminal' | grep -E '^#run ' >/dev/null; do
+      ((SECONDS < deadline)) || return 1
+      sleep 1
+    done
+  fi
+  on "timeout 60 tilo do terminal#run 'command=app --help && store --help && tilo --help && system --help' --json" |
+    python3 -c 'import json, sys
+answer = json.load(sys.stdin)
+run = answer.get("result") or {}
+if answer.get("status") != "ok" or run.get("exit") != 0:
+    sys.exit("Terminal did not run the help commands successfully")
+for name in ("app", "store", "tilo", "system"):
+    if "Usage: " + name + " " not in run.get("output", ""):
+        sys.exit("Terminal did not print usage for " + name)'
+}
+
+if terminal_help; then
   ok "the sandboxed Terminal exposes discoverable app and system commands"
 else
   bad "the sandboxed Terminal cannot discover its brokered management commands"
