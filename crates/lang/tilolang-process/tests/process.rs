@@ -2108,7 +2108,16 @@ fn title_of(host: &TilolangProcess, target: &patch::ResourceRef) -> String {
 
 #[test]
 fn an_edit_lands_in_the_note_it_was_typed_into_whatever_the_window_shows_when_it_arrives() {
-    let (mut host, mut window, _sent, _inbox, _route) = running_app("ada", NOTES, notes());
+    // Let the press open its note before the delayed edit arrives. Also keep the opposite
+    // ordering: typing already waiting when the press runs keeps the page being edited.
+    let package = notes();
+    for edit_waiting in [false, true] {
+        edit_across_new_note(package.clone(), edit_waiting);
+    }
+}
+
+fn edit_across_new_note(package: Bundle, edit_waiting: bool) {
+    let (mut host, mut window, _sent, _inbox, _route) = running_app("ada", NOTES, package);
     settle(&mut host, &mut window);
     press_new_note(&mut window);
     settle(&mut host, &mut window);
@@ -2117,13 +2126,10 @@ fn an_edit_lands_in_the_note_it_was_typed_into_whatever_the_window_shows_when_it
         .clone()
         .expect("the first note shows beside the list");
     let title = node_with(window.root.as_ref().unwrap(), "placeholder", "Untitled")
-        .unwrap_or_else(|| panic!("DEBUGDUMP {:#?}", window.root))
+        .expect("the first note's title")
         .key
         .clone();
-    // The person typed into the first note's title; the window sent it just as their next
-    // press made a second note, which the instance shows by the time the typing arrives.
-    press_new_note(&mut window);
-    window.send(&[ToApp::Splice {
+    let edit = ToApp::Splice {
         level: Level::Root,
         target: first.clone(),
         key: title,
@@ -2133,13 +2139,46 @@ fn an_edit_lands_in_the_note_it_was_typed_into_whatever_the_window_shows_when_it
         insert: "Plan ".to_owned(),
         shown: String::new(),
         taken_at: None,
-    }]);
-    settle(&mut host, &mut window);
-    let second = window
+    };
+    press_new_note(&mut window);
+    if !edit_waiting {
+        settle(&mut host, &mut window);
+    }
+    let front = window
         .in_place
         .clone()
-        .expect("the second note shows beside the list");
-    assert_ne!(first, second, "the press opened the second note");
+        .expect("a note is shown before the edit");
+    window.send(&[edit]);
+    settle(&mut host, &mut window);
+    assert_eq!(window.took, 2, "the window heard both presses ran");
+    let live = sole_hosted(&host).instance().host().unwrap();
+    let root = live.root_of(NOTES).unwrap();
+    let Value::List(items) = live.runtime().read(&root, "notes").unwrap() else {
+        panic!("the notebook lists its notes");
+    };
+    let [Value::Ref(original), Value::Ref(created)] = items.as_slice() else {
+        panic!("the two presses made exactly two notes");
+    };
+    assert_eq!(
+        tilolang_tilo::instance::wire::resource(&original.target),
+        first
+    );
+    let second = tilolang_tilo::instance::wire::resource(&created.target);
+    assert_ne!(first, second, "the press made a distinct second note");
+    let shown = if edit_waiting { &first } else { &second };
+    assert_eq!(&front, shown, "the press showed the expected note");
+    assert_eq!(
+        window.in_place.as_ref(),
+        Some(shown),
+        "the edit never switches pages"
+    );
+    let field = node_with(window.root.as_ref().unwrap(), "placeholder", "Untitled")
+        .expect("the open note's title");
+    assert_eq!(
+        window.bound.get(&field.key),
+        Some(&patch::Value::Text(title_of(&host, shown))),
+        "the visible title belongs to the open note"
+    );
     assert_eq!(
         title_of(&host, &first),
         "Plan ",
