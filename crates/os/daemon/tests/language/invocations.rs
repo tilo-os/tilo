@@ -1110,3 +1110,143 @@ fn clearing_the_day_does_not_restore_an_old_time_after_restart() {
         }
     });
 }
+
+#[test]
+fn signed_task_filters_follow_the_record() {
+    host::run_with(&["tasks"], |host| async move {
+        fn group(v: &Value) -> Option<&Value> {
+            if v["items"].is_array() {
+                return Some(v);
+            }
+            v.as_object()
+                .into_iter()
+                .flat_map(|m| m.values())
+                .chain(v.as_array().into_iter().flatten())
+                .find_map(group)
+        }
+        async fn query(
+            agent: &host::Agent,
+            filter: Value,
+            limit: u32,
+            after: Option<&str>,
+        ) -> Value {
+            let mut args = json!({"field":"items","where":filter,"limit":limit});
+            if let Some(id) = after {
+                args["after"] = json!(id);
+            }
+            let v = done(agent, &format!("{TASKS}/Tasks#read"), args, None).await;
+            group(&v)
+                .unwrap_or_else(|| panic!("no collection {v}"))
+                .clone()
+        }
+        host::start_app(&host, TASKS).await.unwrap();
+        let agent = host.agent();
+        let title = "Count lilac ribbons";
+        let states = [
+            "backlog",
+            "todo",
+            "in_progress",
+            "in_review",
+            "done",
+            "cancelled",
+        ];
+        let mut ids = Vec::new();
+        for at in [
+            "2026-07-06T00:00:00Z",
+            "2026-07-06T23:59:59Z",
+            "2026-07-07T00:00:00Z",
+        ] {
+            let made = done(
+                &agent,
+                &format!("{TASKS}#new_task"),
+                json!({"title":title,"at":at}),
+                None,
+            )
+            .await;
+            ids.push(made["made"][0]["id"].as_str().unwrap().to_owned());
+        }
+        let keys: Vec<_> = ids.iter().map(|id| format!("tl:{TASKS}:{id}")).collect();
+        let path = format!("{TASKS}/{}", ids[0]);
+        let info = agent
+            .tool_structured("tilo_ls", &json!({"path":format!("{path}#set_status")}))
+            .await;
+        for state in states {
+            assert!(info.to_string().contains(state));
+        }
+        let mut errors = Vec::new();
+        for state in states {
+            if state != "backlog" {
+                done(
+                    &agent,
+                    &format!("{path}#set_status"),
+                    json!({"status":state}),
+                    None,
+                )
+                .await;
+            }
+            let direct = super::hosted_turns::read_record(
+                &host,
+                host.workspace(),
+                host.person(),
+                TASKS,
+                &keys[0],
+            )
+            .await;
+            assert_eq!(direct["fields"]["title"], title);
+            assert_eq!(direct["fields"]["status"]["variant"], state);
+            assert_eq!(direct["fields"]["due"], "2026-07-06");
+            let fresh = host.agent();
+            for (name, a) in [("same", &agent), ("fresh", &fresh)] {
+                let by_id = a.tool_structured("tilo_read", &json!({"path":path})).await;
+                assert_ne!(by_id["isError"], true);
+                assert_eq!(
+                    by_id["structuredContent"]["fields"]["fields"]["status"]["variant"],
+                    state
+                );
+                let listing = a.tool_structured("tilo_ls", &json!({"path":TASKS})).await;
+                assert!(
+                    listing["structuredContent"]["rows"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|r| r["name"] == title)
+                );
+                let page = query(a, json!({"title":title}), 1, None).await;
+                let next = page["next"].as_str().expect("next");
+                let rest = query(a, json!({"title":title}), 100, Some(next)).await;
+                let rows: Vec<_> = page["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .chain(rest["items"].as_array().unwrap())
+                    .collect();
+                assert_eq!(rows.len(), 3);
+                for key in &keys {
+                    assert!(rows.iter().any(|r| r["item"] == *key));
+                }
+                for wanted in states {
+                    let result = query(a, json!({"status":wanted}), 100, None).await;
+                    let got = result["items"].as_array().unwrap();
+                    let actual: Vec<_> = keys
+                        .iter()
+                        .map(|k| got.iter().any(|r| r["item"] == *k))
+                        .collect();
+                    if actual != [wanted == state, wanted == "backlog", wanted == "backlog"] {
+                        errors.push(format!("{name}/{state}/{wanted}={actual:?}"));
+                    }
+                }
+                let dated = query(a, json!({"due":"2026-07-06"}), 100, None).await;
+                let rows = dated["items"].as_array().unwrap();
+                assert_eq!(
+                    keys.iter()
+                        .map(|k| rows.iter().any(|r| r["item"] == *k))
+                        .collect::<Vec<_>>(),
+                    [true, true, false]
+                );
+            }
+        }
+        assert!(errors.is_empty(), "{errors:?}");
+        let bad=agent.tool_structured("tilo_do",&json!({"path":format!("{TASKS}/Tasks#read"),"args":{"field":"items","where":{"status":"not_a_status"}}})).await;
+        assert!(said(&bad).1);
+    });
+}

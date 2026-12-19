@@ -15,7 +15,7 @@ use tilolang::pred::{CmpOp, Lit, Operand};
 use crate::error::RuntimeError;
 use crate::ids::Actor;
 use crate::meta::{FieldKind, Ty};
-use crate::registry::{FieldInfo, TypeInfo};
+use crate::registry::{FieldInfo, Registry, TypeInfo};
 use crate::runtime::Runtime;
 use crate::store::{FieldRead, FieldSpec, LinkHow, Listing, Pred, Store, StoreError};
 use crate::value::ResourceRef;
@@ -125,7 +125,12 @@ impl Runtime {
             Ty::Collection(inner) | Ty::List(inner) if matches!(**inner, Ty::Union(_)) => None,
             ty => Some(self.core.item_type(ty).map_err(RuntimeError::NotFound)?),
         };
-        let pred = matching(item.as_deref(), &field.name, ask.matching)?;
+        let pred = matching(
+            &self.core.registry.borrow(),
+            item.as_deref(),
+            &field.name,
+            ask.matching,
+        )?;
         let store = self.core.store.borrow();
         let collection = Collection {
             store: &**store,
@@ -186,6 +191,7 @@ fn named_field<'a>(info: &'a TypeInfo, name: &str) -> Result<&'a FieldInfo, Runt
 
 /// What the items of a collection `of`, of the type `item`, must hold to match `matching`.
 fn matching(
+    registry: &Registry,
     item: Option<&TypeInfo>,
     of: &str,
     matching: &[(String, Json)],
@@ -200,7 +206,7 @@ fn matching(
         let field = named_field(item, name)?;
         let read = FieldRead::of(&field.id, field.kind, &field.ty, field.default.as_ref())
             .ok_or_else(|| RuntimeError::BadArgs(format!("`{name}` is not matched by value")))?;
-        let lit = lit_of(&field.ty, value).ok_or_else(|| {
+        let lit = lit_of(registry, &field.ty, value).ok_or_else(|| {
             RuntimeError::BadArgs(format!("`{value}` is not a value of `{name}`"))
         })?;
         reads.push(Pred::Cmp(
@@ -292,12 +298,40 @@ impl Collection<'_> {
 
 /// `value` as a filter compares it with a field of the type `ty`: a reference by the id of the
 /// resource it names, a case of an enum by its name, an option's none as `null`.
-fn lit_of(ty: &Ty, value: &Json) -> Option<Lit> {
+fn lit_of(registry: &Registry, ty: &Ty, value: &Json) -> Option<Lit> {
     match (ty, value) {
         (Ty::Option(_), Json::Null) => Some(Lit::Absent),
-        (Ty::Option(inner), _) => lit_of(inner, value),
+        (Ty::Option(inner), Json::Object(tag))
+            if matches!(**inner, Ty::Enum(_)) && tag.len() == 1 =>
+        {
+            if tag.get("none") == Some(&Json::Null) {
+                return Some(Lit::Absent);
+            }
+            lit_of(registry, inner, tag.get("some").unwrap_or(value))
+        }
+        (Ty::Option(inner), _) => lit_of(registry, inner, value),
         (Ty::Record(_) | Ty::Union(_), Json::String(id)) => Some(Lit::Ref(id.clone())),
-        (Ty::Enum(_), Json::String(case)) => Some(Lit::Variant(case.clone())),
+        // Both the public case name and a projected variant must compare by the
+        // declared case id, just as a compiled predicate does.
+        (Ty::Enum(key), _) => {
+            let case = match value {
+                Json::String(name) => name.as_str(),
+                Json::Object(tag) if tag.len() == 1 => tag.get("variant")?.as_str()?,
+                Json::Object(tag)
+                    if tag.len() == 3 && tag.get("fields")?.as_object()?.is_empty() =>
+                {
+                    let declared = registry
+                        .enum_value(key, tag.get("variant")?.as_str()?)
+                        .ok()?;
+                    if tag.get("enum")?.as_str()? != declared.ty {
+                        return None;
+                    }
+                    return Some(Lit::Variant(declared.variant));
+                }
+                _ => return None,
+            };
+            Some(Lit::Variant(registry.enum_value(key, case).ok()?.variant))
+        }
         _ => Lit::of_json(value),
     }
 }

@@ -821,6 +821,83 @@ fn lists(view: &ViewInstance) -> Vec<List> {
         .collect()
 }
 
+#[test]
+fn task_pages_match_the_declared_status_after_each_move() {
+    use serde_json::{Value as Json, json};
+    use tilolang_tilo::naming::resource_id;
+
+    let (ada, root) = workspace();
+    let id = |item: &Value| resource_id(APP, &target(item).unwrap());
+    let ask = |matching: Json, after: Json, limit: usize| {
+        ada.host.answer_read(
+            &json!({"item":id(&root),"field":"items","where":matching,"after":after,"limit":limit}),
+            ada.host.viewer(),
+        )
+    };
+    let matches = |matching: Json| {
+        let answer = ask(matching, Json::Null, 100).unwrap();
+        answer["fields"]["items"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["item"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let task = call(&ada, "new_task", create(&root, "Pack empty bins"));
+    let other = call(&ada, "new_task", create(&root, "Inspect damaged crates"));
+    ada.commit();
+    let first = ask(json!({"status":"backlog"}), Json::Null, 1).unwrap();
+    let page = &first["fields"]["items"];
+    assert_eq!(page["items"][0]["item"], id(&task));
+    assert_eq!(page["next"], id(&task));
+    let next = ask(json!({"status":"backlog"}), page["next"].clone(), 1).unwrap();
+    assert_eq!(next["fields"]["items"]["items"][0]["item"], id(&other));
+    let states = [
+        "backlog",
+        "todo",
+        "in_progress",
+        "in_review",
+        "done",
+        "cancelled",
+    ];
+    for state in states {
+        if state != "backlog" {
+            call(
+                &ada,
+                "set_status",
+                vec![task.clone(), case(&ada, "Status", state)],
+            );
+            ada.commit();
+        }
+        assert_eq!(status_of(&ada, &task), state);
+        assert_eq!(done(&ada, &task), matches!(state, "done" | "cancelled"));
+        for wanted in states {
+            let found = matches(json!({"status":wanted}));
+            assert_eq!(
+                found.contains(&id(&task)),
+                state == wanted,
+                "{state} / {wanted}"
+            );
+            assert_eq!(found.contains(&id(&other)), wanted == "backlog");
+        }
+        assert_eq!(
+            matches(json!({"title":"Pack empty bins","status":{"variant":state}})),
+            [id(&task)]
+        );
+    }
+    call(&ada, "set_priority_low", vec![task.clone()]);
+    ada.commit();
+    assert_eq!(matches(json!({"priority":"low"})), [id(&task)]);
+    for bad in [
+        json!("high"),
+        json!(1),
+        json!({"variant":"done","extra":true}),
+        json!({"enum":"Priority","variant":"done","fields":{}}),
+    ] {
+        assert!(ask(json!({"status":bad}), Json::Null, 100).is_err());
+    }
+}
+
 /// A task's row is known by its title; its number stands in its facts beside where it stands in its
 /// work, and its card on a board, whose column says that, says its number, how far its steps are
 /// and its labels.
@@ -3543,4 +3620,58 @@ fn identifier_shaped(name: &str) -> bool {
         && name
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+#[test]
+fn task_without_status_matches_default_after_reopen() {
+    use crate::fixtures::{field_id, type_id};
+    use serde_json::json;
+    use tilolang_runtime::origin::OriginWrite;
+    use tilolang_tilo::naming::resource_id;
+    let (ada, root) = workspace();
+    let meta = &ada.host.package(APP).unwrap().meta;
+    let insert = OriginWrite::Insert {
+        owner: ada.host.root_of(APP).unwrap(),
+        field: field_id(meta, "Tasks", "items"),
+        ty: type_id(meta, "Task"),
+        fields: vec![
+            (field_id(meta, "Task", "title"), Value::text("Label jars")),
+            (field_id(meta, "Task", "number"), Value::Int(1)),
+        ],
+    };
+    ada.host
+        .runtime()
+        .write_origin_for("seed", Some(ada.host.viewer().clone()), None, |change| {
+            change.write(vec![insert])
+        })
+        .unwrap();
+    ada.commit();
+    let reread = ada.fork("ben", PACKAGES);
+    let Value::Enum(backlog) = case(&reread, "Status", "backlog") else {
+        panic!()
+    };
+    let ask = |filter: serde_json::Value| {
+        reread.host.answer_read(
+        &json!({"item":resource_id(APP,&target(&root).unwrap()),"field":"items","where":filter,"limit":10}),reread.host.viewer())
+    };
+    let rows = |filter| {
+        ask(filter).unwrap()["fields"]["items"]["items"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let all = rows(json!({"title":"Label jars"}));
+    assert_eq!(all.len(), 1);
+    for value in [
+        json!("backlog"),
+        json!(backlog.variant),
+        json!({"variant":backlog.variant}),
+        json!({"enum":backlog.ty,"variant":backlog.variant,"fields":{}}),
+    ] {
+        assert_eq!(rows(json!({"status":value})).len(), 1, "{value}");
+    }
+    assert!(rows(json!({"status":"todo"})).is_empty());
+    assert!(
+        ask(json!({"status":{"enum":backlog.ty,"variant":"backlog","fields":{"bad":1}}})).is_err()
+    );
 }
