@@ -834,6 +834,7 @@ impl WebUiPage {
         if !trimmed.is_empty() {
             tilo_ui_base::i18n::set_person_locale(Some(trimmed));
             tilo_ui_base::i18n::I18nManager::set_locale(trimmed);
+            self.protocol.instance.person_changed();
         }
         self.exchange();
         self.render()

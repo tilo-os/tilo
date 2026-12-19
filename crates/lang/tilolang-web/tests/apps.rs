@@ -3886,6 +3886,83 @@ fn tasks_checks_a_subtask_in_place_and_updates_progress() {
 }
 
 #[test]
+fn calculator_live_locale_keeps_the_draft() {
+    use serde_json::json;
+    fn key(tag: &str) -> &str {
+        tag.split_once("data-k=\"")
+            .expect("control key")
+            .1
+            .split('"')
+            .next()
+            .expect("key")
+    }
+    let page = open(
+        &files_json(&app_files()),
+        "apps/tl/calculator",
+        r#"{"width":1280,"height":800,"locale":"en-US"}"#,
+    );
+    let h = handle(&page);
+    let input = |page: &Json| {
+        page.get("body")
+            .and_then(Json::as_str)
+            .expect("page")
+            .split('<')
+            .find(|tag| tag.contains("autofocus") && tag.contains("data-k="))
+            .expect("calculation input")
+            .to_owned()
+    };
+    let start = input(&page);
+    assert!(start.contains("Type a calculation"));
+    let cmd = json!({"kind":"edit","mode":"edit","key":key(&start),"text":"2+"});
+    let edit: Json =
+        serde_json::from_str(&tilolang_web::web_act(h, &cmd.to_string())).expect("page response");
+    assert!(input(&edit).contains("2+"));
+    let original = button_with_label(
+        edit.get("body").and_then(Json::as_str).expect("body"),
+        ">=<",
+    );
+    for (locale, label, reason) in [
+        (
+            "de-DE",
+            "Rechnung eingeben",
+            "Der Ausdruck ist noch keine Zahl",
+        ),
+        (
+            "en-US",
+            "Type a calculation",
+            "The expression is no number yet",
+        ),
+    ] {
+        let changed: Json =
+            serde_json::from_str(&tilolang_web::web_set_locale(h, locale)).expect("page response");
+        let entry = input(&changed);
+        let equals = button_with_label(
+            changed
+                .get("body")
+                .and_then(Json::as_str)
+                .expect("page response"),
+            ">=<",
+        );
+        assert_eq!(key(&entry), key(&start));
+        assert_eq!(key(equals), key(original));
+        assert!(entry.contains(r#"value="2+""#), "{entry}");
+        assert!(
+            entry.contains(&format!(r#"placeholder="{label}""#)),
+            "{entry}"
+        );
+        assert!(
+            entry.contains(&format!(r#"aria-label="{label}""#)),
+            "{entry}"
+        );
+        assert!(
+            equals.contains(" disabled") && equals.contains(&format!(r#"title="{reason}""#)),
+            "{equals}"
+        );
+    }
+    assert!(tilolang_web::web_close_app(h));
+}
+
+#[test]
 fn settings_text_size_keeps_the_native_range_and_readout_in_step() {
     let a: Json = serde_json::from_str(&tilolang_web::web_open_app(
         &files_json(&app_files()),
