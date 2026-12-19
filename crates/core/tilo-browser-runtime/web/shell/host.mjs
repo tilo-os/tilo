@@ -1563,31 +1563,52 @@ export function mountWebShell({
       if (!current()) return retire();
       if (!Array.isArray(answer?.value)) throw new Error('Invalid search response');
       const resHits = [];
-      const seen = new Set();
+      const destinations = new Map();
       for (const hit of answer.value) {
         // A record is the backing document. Its open action can name an
         // individual item by anchor. Never substitute the document for it.
         const app = installedApps.find(a => a.key === hit.app);
         if (hit.workspace !== workspace || hit.locked || hit.opener || hit.open !== 'open' ||
-            hit.kind !== 'record' || !hit.label || !app) continue;
+            hit.kind !== 'record' || !app || typeof hit.label !== 'string' || !hit.label.trim()) continue;
         const prefix = 'tl:' + hit.app + ':';
         const args = hit.arguments ?? {};
         if (typeof args !== 'object' || Array.isArray(args) ||
             Object.keys(args).some(name => name !== 'anchor')) continue;
         // An item shown below the opener must be the same item it targets.
         // Never reinterpret another action's arguments or fall back to a title.
-        const resource = Object.hasOwn(args, 'anchor') ? args.anchor : hit.resource;
-        if (hit.shows != null && hit.shows !== resource) continue;
+        const anchor = Object.hasOwn(args, 'anchor') ? args.anchor : hit.resource;
+        let resource = anchor;
+        const paragraph = hit.shows != null && hit.shows !== anchor;
+        if (paragraph) {
+          // A block hit explicitly names its displayed item in shows. Offer
+          // that item by title, with the paragraph as context. The split pane
+          // confirms the item, but cannot promise a caret at the block.
+          if (hit.item !== true || typeof hit.shows !== 'string' ||
+              typeof hit.subtitle !== 'string' || !hit.subtitle.trim() ||
+              typeof anchor !== 'string' || !anchor.startsWith(hit.shows + '#')) continue;
+          // tilolang app.ids assigns eight base32 characters to each field.
+          const block = /^[a-z2-7]{8}\.(0|[1-9][0-9]*)$/.exec(anchor.slice(hit.shows.length + 1));
+          if (!block || !Number.isSafeInteger(Number(block[1]))) continue;
+          resource = hit.shows;
+        }
         if (typeof hit.resource !== 'string' || !hit.resource.startsWith(prefix) ||
             typeof resource !== 'string' || !resource.startsWith(prefix) ||
             !(resource === hit.resource || resource.startsWith(hit.resource + '/'))) continue;
         const record = resource.slice(prefix.length);
-        if (!/^root-[a-z0-9-]+(?:\/[a-zA-Z0-9_-]+)+$/.test(record) || seen.has(resource)) continue;
-        seen.add(resource);
-        const row = {kind: 'resource', app: hit.app, record, current};
-        const context = [hit.place, hit.subtitle || app.name].filter(Boolean).join(' · ');
-        resHits.push(result(row, 'res:' + resource, hit.label, context));
-        if (resHits.length >= 10) break;
+        if (!/^root-[a-z0-9-]+(?:\/[a-zA-Z0-9_-]+)+$/.test(record)) continue;
+        // Keep the first rank and selection key. A direct hit can supply
+        // the item's own caption even after the ten destinations are full.
+        const prior = destinations.get(resource);
+        if (prior ? paragraph || !prior.paragraph : destinations.size >= 10) continue;
+        const context = [hit.place, paragraph ? hit.label : hit.subtitle || app.name].filter(Boolean).join(' · ');
+        destinations.set(resource, {
+          row: {kind: 'resource', app: hit.app, record, current},
+          key: prior?.key ?? 'res:' + anchor,
+          title: paragraph ? hit.subtitle : hit.label, context, paragraph,
+        });
+      }
+      for (const {row, key, title, context} of destinations.values()) {
+        resHits.push(result(row, key, title, context));
       }
       // Only the index supplies display context. Number remaining ties by
       // destination key within this result set, without moving ranked rows.

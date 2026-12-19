@@ -145,6 +145,26 @@ test('global Search opens the selected Notes anchor even when titles match', asy
           });
           if (arg.needle === 'Notes') throw new Error('Unavailable');
           if (arg.needle === 'refused') throw new Error('Denied');
+          if (['paper receipts', 'direct first', 'paragraph first'].includes(arg.needle)) {
+            const block = (id, suffix) => ({...hit(id), subtitle:'Packing', label:'Supplies…',
+              arguments:{anchor:resource + '/' + id + suffix}});
+            const match = block('two', '#olsyp3aw.8');
+            if (arg.needle !== 'paper receipts') {
+              const direct = {...hit('two'), label:'Current title', subtitle:'Note'};
+              const neighbor = block('one', '#2lsyp3aw.0');
+              const value = arg.needle === 'direct first' ? [direct, neighbor, match] : [match, neighbor, direct];
+              return {state:'succeeded',output:{value}};
+            }
+            return {state:'succeeded',output:{value:[
+              {...match, shows:hit('one').shows}, {...match, shows:null},
+              {...block('locked', '#olsyp3aw.8'), locked:true}, {...block('away', '#olsyp3aw.8'), workspace:'away'},
+              {...block('other', '#olsyp3aw.8'), opener:'so.tilo.tasks'},
+              {...block('missing', '#olsyp3aw.8'), item:false},
+              block('bad', '#olsyp3aw.-1'), block('nested', '#olsyp3aw.8#other'), block('unknown', '#section'),
+              block('name', '#body.8'), block('digit', '#1lsyp3aw.8'), block('zero', '#olsyp3aw.08'),
+              {...block('numeric', '#olsyp3aw.8'), label:42}, {...hit('blank'), label:'  '},
+              match, block('two', '#olsyp3aw.9')]}};
+          }
           if (arg.needle === 'Renamed') return {state:'succeeded',output:{value:[
             {...hit('one'),label:'Renamed plan'}, {...hit('two'),label:'Renamed list'}]}};
           const pair = window.context
@@ -209,6 +229,25 @@ test('global Search opens the selected Notes anchor even when titles match', asy
   await checkRefusal(tab, refusedToast);
   assert.equal(await tab.evaluate('document.body.innerText.includes("root-book/decoy")'), false);
   assert.equal(await tab.evaluate('document.querySelector(".w-split-pane article")?.innerText'), 'root-book/one');
+  await tab.evaluate('window.wrong = false');
+  for (const query of ['direct first', 'paragraph first']) {
+    await search(query);
+    await tab.waitFor('picks().length === 2', {timeout:5000});
+    const key = 'res:tl:so.tilo.notes:root-book/two' + (query === 'direct first' ? '' : '#olsyp3aw.8');
+    assert.deepEqual(await tab.evaluate('[picks().map(b => b.innerText), reading.groups.at(-1).rows[0].key]'),
+      [['Current title Note', 'Packing Supplies…'], key]);
+    await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'Escape'});
+  }
+  await search('paper receipts');
+  await tab.waitFor('picks().length === 1', {timeout:5000});
+  assert.deepEqual(await tab.evaluate('[picks()[0].innerText, reading.groups.at(-1).rows[0].key]'),
+    ['Packing Supplies…', 'res:tl:so.tilo.notes:root-book/two#olsyp3aw.8']);
+  await tab.evaluate('picks()[0].click()');
+  await tab.waitFor('document.querySelector(".w-split-pane article")?.innerText === "root-book/two"', {timeout:5000});
+  await search('Packing');
+  await tab.waitFor('picks().length === 2', {timeout:5000});
+  await tab.evaluate('picks()[0].click()');
+  await tab.waitFor('document.querySelector(".w-split-pane article")?.innerText === "root-book/one"', {timeout:5000});
   const escape = () => tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'Escape'});
   const unavailable = 'document.body.innerText.includes("Workspace search is unavailable.")';
   await search('empty');
@@ -257,7 +296,8 @@ test('global Search opens the selected Notes anchor even when titles match', asy
   await tab.waitFor('picks().length === 2');
   await tab.evaluate('retire.abort()');
   await tab.waitFor('picks().length === 0', {timeout:5000});
-  assert.deepEqual(await tab.evaluate('opened'), ['root-book/one','root-book/two','root-book/one','root-book/two']);
+  assert.deepEqual(await tab.evaluate('opened'), [
+    'root-book/one','root-book/two','root-book/one','root-book/two','root-book/two','root-book/one']);
   await tab.evaluate('shell.dispose()');
 });
 
