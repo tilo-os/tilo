@@ -2638,15 +2638,7 @@ view window(n: Notebook) {
         assert!(crate::web_close_app(handle));
     }
 
-    #[test]
-    #[allow(
-        clippy::too_many_lines,
-        reason = "end-to-end web bridge channel creation and immediate send test"
-    )]
-    fn show_made_opens_returned_channel_and_routes_immediate_first_send() {
-        use tilo_ui_base::automerge;
-        use tilo_ui_base::automerge::transaction::Transactable as _;
-
+    fn mini_chat_files() -> BTreeMap<String, String> {
         let mut files = BTreeMap::new();
         files.insert(
             "apps/tl/mini_chat/app.ids".to_owned(),
@@ -2710,6 +2702,122 @@ view channel(c: TextChannel) {
 "#
             .to_owned(),
         );
+        files
+    }
+
+    fn design_channel() -> String {
+        use tilo_ui_base::automerge;
+        use tilo_ui_base::automerge::transaction::Transactable as _;
+
+        let mut doc = automerge::Automerge::new();
+        doc.transact::<_, _, automerge::AutomergeError>(|tx| {
+            tx.put(automerge::ROOT, "w", "*")?;
+            let rec = tx.put_object(
+                automerge::ROOT,
+                "r:root-conv0001/ch-daemon9",
+                automerge::ObjType::Map,
+            )?;
+            tx.put(&rec, "k", "tl.so.tilo.mini_chat.TextChannel")?;
+            tx.put(&rec, "p", "root-conv0001")?;
+            let fields = tx.put_object(&rec, "f", automerge::ObjType::Map)?;
+            let name = tx.put_object(&fields, "name", automerge::ObjType::Text)?;
+            tx.splice_text(&name, 0, 0, "design")?;
+            Ok(())
+        })
+        .unwrap();
+        let mut hex = String::new();
+        for b in doc.save() {
+            let _ = std::fmt::Write::write_fmt(&mut hex, format_args!("{b:02x}"));
+        }
+        hex
+    }
+
+    // An imported root arrives with the workspace, unlike the window's own root.
+    fn conversations_root() -> String {
+        use tilo_ui_base::automerge;
+        use tilo_ui_base::automerge::transaction::Transactable as _;
+        let mut doc = automerge::Automerge::new();
+        doc.transact::<_, _, automerge::AutomergeError>(|tx| {
+            tx.put(automerge::ROOT, "w", "*")?;
+            let root =
+                tx.put_object(automerge::ROOT, "r:root-conv0001", automerge::ObjType::Map)?;
+            tx.put(&root, "k", "tl.so.tilo.mini_chat.Conversations")?;
+            tx.put_object(&root, "f", automerge::ObjType::Map)?;
+            Ok(())
+        })
+        .unwrap();
+        let mut hex = String::new();
+        for b in doc.save() {
+            let _ = std::fmt::Write::write_fmt(&mut hex, format_args!("{b:02x}"));
+        }
+        hex
+    }
+
+    #[test]
+    fn show_made_selects_an_imported_channel_in_the_current_view() {
+        let mut files = mini_chat_files();
+        files.insert(
+            "apps/tl/inbox/app.tl".into(),
+            r#"
+app so.tilo.inbox "Inbox"
+use so.tilo.mini_chat as chat
+type Inbox {}
+root Inbox
+default view window for Inbox
+view window(all: Inbox) {
+    state current: Text = "No selection"
+    on show(c: chat.TextChannel): set(current, c.name)
+    stack {
+        ui.Text("Inbox: {current}")
+        for c in chat.conversations.channels { ui.Text(c.name) }
+    }
+}
+"#
+            .into(),
+        );
+        let parse = |raw: String| -> Json {
+            let result: Json = serde_json::from_str(&raw).unwrap();
+            assert_eq!(result["ok"], true, "{result}");
+            result
+        };
+        let opened = parse(crate::web_open_app(
+            &serde_json::to_string(&files).unwrap(),
+            "apps/tl/inbox",
+            r#"{"viewerId":"ada","viewerName":"Ada"}"#,
+        ));
+        let handle = u32::try_from(opened["handle"].as_u64().unwrap()).unwrap();
+        let hydrated = parse(crate::web_hydrate(
+            handle,
+            &serde_json::json!({
+                "documents": [
+                    ["all/tl.so.tilo.mini_chat.Conversations/root-conv0001~0", conversations_root()],
+                    ["all/tl.so.tilo.mini_chat.TextChannel/ch-daemon9~0", design_channel()]
+                ],
+                "forget": []
+            }).to_string(),
+        ));
+        assert!(
+            hydrated["body"].as_str().unwrap().contains("design"),
+            "{hydrated}"
+        );
+        let shown = parse(crate::web_act(
+            handle,
+            r#"{"kind":"show_made","resources":["tl:so.tilo.mini_chat:root-conv0001/ch-daemon9"],"opens":false}"#,
+        ));
+        assert!(
+            shown["body"].as_str().unwrap().contains("Inbox: design"),
+            "{shown}"
+        );
+        assert!(crate::web_close_app(handle));
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "end-to-end web bridge channel creation and immediate send test"
+    )]
+    fn show_made_opens_returned_channel_and_routes_immediate_first_send() {
+        let files = mini_chat_files();
         let files_json = serde_json::to_string(&files).unwrap();
         let opened: Json = serde_json::from_str(&crate::web_open_app(
             &files_json,
@@ -2762,26 +2870,7 @@ view channel(c: TextChannel) {
 
         // 2. Hydrate the daemon's CRDT document containing the real channel ID `ch-daemon9`
         //    (different from the local optimistic ID created in step 1).
-        let mut doc = automerge::Automerge::new();
-        doc.transact::<_, _, automerge::AutomergeError>(|tx| {
-            tx.put(automerge::ROOT, "w", "*")?;
-            let rec = tx.put_object(
-                automerge::ROOT,
-                "r:root-conv0001/ch-daemon9",
-                automerge::ObjType::Map,
-            )?;
-            tx.put(&rec, "k", "tl.so.tilo.mini_chat.TextChannel")?;
-            tx.put(&rec, "p", "root-conv0001")?;
-            let fields = tx.put_object(&rec, "f", automerge::ObjType::Map)?;
-            let name = tx.put_object(&fields, "name", automerge::ObjType::Text)?;
-            tx.splice_text(&name, 0, 0, "design")?;
-            Ok(())
-        })
-        .unwrap();
-        let mut hex = String::new();
-        for b in doc.save() {
-            let _ = std::fmt::Write::write_fmt(&mut hex, format_args!("{b:02x}"));
-        }
+        let hex = design_channel();
         let hydrated: Json = serde_json::from_str(&crate::web_hydrate(
             handle,
             &serde_json::json!({

@@ -2704,9 +2704,11 @@ impl Instance {
             match host.open_plan(&self.app, anchor, None) {
                 Ok(plan) => {
                     if let Some(target) = plan.target
-                        && plan.app == self.app
                         && plan.view.is_none()
-                        && !self.route_page(&target, Some(ui::Front::Input), press)
+                        // A view can explicitly show an imported resource, such as a
+                        // Chat thread inside Assistant. Page routes remain app-local.
+                        && (plan.app != self.app
+                            || !self.route_page(&target, Some(ui::Front::Input), press))
                         && self.show_in_place(&target)
                     {
                         self.out.push(ToUi::Front {
