@@ -3967,19 +3967,21 @@ fn settings_text_size_keeps_the_native_range_and_readout_in_step() {
     assert!(tilolang_web::web_close_app(h));
 }
 
+fn calculator_body(r: &Json) -> &str {
+    r.get("body")
+        .and_then(Json::as_str)
+        .expect("Calculator page")
+}
+
+fn calculator_calls(r: &Json) -> &[Json] {
+    r.get("pressed")
+        .and_then(Json::as_array)
+        .expect("workspace calls")
+}
+
 #[test]
 fn calculator_workspace_actions() {
     use serde_json::json;
-    fn body(r: &Json) -> &str {
-        r.get("body")
-            .and_then(Json::as_str)
-            .expect("Calculator page")
-    }
-    fn calls(r: &Json) -> &[Json] {
-        r.get("pressed")
-            .and_then(Json::as_array)
-            .expect("workspace calls")
-    }
     fn field<'a>(page: &'a str, label: &str) -> &'a str {
         page.split('<')
             .find(|tag| tag.contains(&format!("aria-label=\"{label}\"")) && tag.contains("data-k="))
@@ -4006,18 +4008,18 @@ fn calculator_workspace_actions() {
         assert_eq!(reply.get("ok"), Some(&json!(true)));
         reply
     };
-    let tag = field(body(&start), "Type a calculation");
+    let tag = field(calculator_body(&start), "Type a calculation");
     let key = attr(tag, "data-k");
     let receiver = format!("tl:so.tilo.calculator:{}", attr(tag, "data-record"));
     let typed = act(json!({"kind":"edit","mode":"edit","key":key,"text":"13*3"}));
-    assert!(calls(&typed).is_empty());
-    let result = field(body(&typed), "Result");
+    assert!(calculator_calls(&typed).is_empty());
+    let result = field(calculator_body(&typed), "Result");
     assert!(
         result.ends_with(">39") || result.contains("value=\"39\""),
         "{result}"
     );
     let sent = act(json!({"kind":"fire","event":"submit","key":key,"value":"13*3"}));
-    let [call] = calls(&sent) else {
+    let [call] = calculator_calls(&sent) else {
         panic!("one history request")
     };
     assert_eq!(call.get("resource"), Some(&json!(receiver)));
@@ -4026,18 +4028,110 @@ fn calculator_workspace_actions() {
         call.get("argument"),
         Some(&json!({"expr":"13*3","in_degrees":false,"answer":0.0,"memory":0.0}))
     );
-    let mut page = fire(h, button_with_label(body(&sent), ">Convert<"));
-    assert!(calls(&page).is_empty());
+    let cleared = calculator_key_states(h, key, &receiver, act);
+    let mut page = fire(h, button_with_label(calculator_body(&cleared), ">Convert<"));
+    assert!(calculator_calls(&page).is_empty());
     for (name, value) in [("Amount", "2.8"), ("From", "km"), ("To", "mi")] {
-        let tag = field(body(&page), name);
+        let tag = field(calculator_body(&page), name);
         let key = attr(tag, "data-k");
         if name != "Amount" {
             let r = act(json!({"kind":"fire","event":attr(tag,"data-ev"),"key":key,"value":value}));
-            assert!(calls(&r).is_empty());
+            assert!(calculator_calls(&r).is_empty());
         }
         page = act(json!({"kind":"edit","mode":"edit","key":key,"text":value}));
-        assert!(calls(&page).is_empty());
+        assert!(calculator_calls(&page).is_empty());
     }
-    assert!(body(&page).contains("2.8 km = 1.73984 mi"));
+    assert!(calculator_body(&page).contains("2.8 km = 1.73984 mi"));
     assert!(tilolang_web::web_close_app(h));
+    let german = open(
+        &files,
+        "apps/tl/calculator",
+        r#"{"width":1280,"height":800,"locale":"de-DE"}"#,
+    );
+    let h = handle(&german);
+    let act = |cmd: Json| {
+        let reply: Json =
+            serde_json::from_str(&tilolang_web::web_act(h, &cmd.to_string())).expect("reply");
+        assert_eq!(reply.get("ok"), Some(&json!(true)));
+        reply
+    };
+
+    let input = field(calculator_body(&german), "Rechnung eingeben");
+    let key = attr(input, "data-k");
+    assert!(input.contains("autofocus"));
+    for (expr, ready) in [("2+", false), ("2+3", true), ("0", true)] {
+        let preview = act(json!({"kind":"edit","mode":"edit","key":key,"text":expr}));
+        assert_eq!(
+            attr(
+                field(calculator_body(&preview), "Rechnung eingeben"),
+                "data-k"
+            ),
+            key
+        );
+        assert!(calculator_calls(&preview).is_empty());
+        let equals = button_with_label(calculator_body(&preview), ">=<");
+        assert_eq!(equals.contains(" disabled"), !ready);
+        if ready {
+            assert!(!equals.contains(" title="), "{equals}");
+        } else {
+            assert_eq!(attr(equals, "title"), "Der Ausdruck ist noch keine Zahl");
+        }
+    }
+    assert!(tilolang_web::web_close_app(h));
+}
+
+fn calculator_key_states(h: u32, key: &str, receiver: &str, act: impl Fn(Json) -> Json) -> Json {
+    use serde_json::json;
+    // Previewing needs no receiver. Only a ready press requests a history entry.
+    for (expr, ready) in [
+        ("7", true),
+        ("2×(", false),
+        ("0", true),
+        ("1,5", false),
+        ("1.5", true),
+        ("2×(12+7)+", false),
+        ("2×(12+7)+5", true),
+    ] {
+        let preview = act(json!({"kind":"edit","mode":"edit","key":key,"text":expr}));
+        assert!(calculator_calls(&preview).is_empty());
+        for label in ["=", "M+", "M−"] {
+            let tag = button_with_label(calculator_body(&preview), &format!(">{label}<"));
+            assert_eq!(tag.contains(" disabled"), !ready, "{expr}: {tag}");
+            assert_eq!(
+                tag.contains("The expression is no number yet"),
+                !ready,
+                "{expr}: {tag}"
+            );
+        }
+        if expr == "2×(12+7)+5" {
+            let result = calculator_body(&preview)
+                .split('<')
+                .find(|tag| tag.contains("aria-label=\"Result\""))
+                .expect("result field");
+            assert!(result.ends_with(">43") || result.contains("value=\"43\""));
+            let pressed = fire(h, button_with_label(calculator_body(&preview), ">=<"));
+            let requests = calculator_calls(&pressed);
+            assert_eq!(requests.len(), 1, "one history request from Equals");
+            let request = requests.first().expect("history request");
+            assert_eq!(request.get("resource"), Some(&json!(receiver)));
+            assert_eq!(request.get("action"), Some(&json!("calculate")));
+            assert_eq!(request.pointer("/argument/expr"), Some(&json!(expr)));
+        }
+    }
+    let number = act(json!({"kind":"edit","mode":"edit","key":key,"text":"7"}));
+    let added = fire(h, button_with_label(calculator_body(&number), ">M+<"));
+    let cleared = fire(h, button_with_label(calculator_body(&added), ">MC<"));
+    for (page, empty) in [(&number, true), (&added, false), (&cleared, true)] {
+        assert!(calculator_calls(page).is_empty());
+        for label in [">MR<", ">MC<"] {
+            let tag = button_with_label(calculator_body(page), label);
+            assert_eq!(tag.contains(" disabled"), empty, "{tag}");
+            assert_eq!(
+                tag.contains("title=\"The calculator remembers nothing yet\""),
+                empty,
+                "{tag}"
+            );
+        }
+    }
+    cleared
 }

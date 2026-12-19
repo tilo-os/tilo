@@ -512,7 +512,7 @@ template view memory_row(
             size: if space.width_class == .wide { .large } else { .small },
             fill: 1.0,
             enabled: valid,
-            description: "The expression is no number yet",
+            description: if valid { "" } else { "The expression is no number yet" },
         ) {
             on press: set(memory, memory + value)
         }
@@ -522,7 +522,7 @@ template view memory_row(
             size: if space.width_class == .wide { .large } else { .small },
             fill: 1.0,
             enabled: valid,
-            description: "The expression is no number yet",
+            description: if valid { "" } else { "The expression is no number yet" },
         ) {
             on press: set(memory, memory - value)
         }
@@ -532,7 +532,7 @@ template view memory_row(
             size: if space.width_class == .wide { .large } else { .small },
             fill: 1.0,
             enabled: memory != 0.0,
-            description: "The calculator remembers nothing yet",
+            description: if memory != 0.0 { "" } else { "The calculator remembers nothing yet" },
         ) {
             on press: set(expr, begun(expr, said(memory), fresh)).then(set(fresh, false))
         }
@@ -542,7 +542,7 @@ template view memory_row(
             size: if space.width_class == .wide { .large } else { .small },
             fill: 1.0,
             enabled: memory != 0.0,
-            description: "The calculator remembers nothing yet",
+            description: if memory != 0.0 { "" } else { "The calculator remembers nothing yet" },
         ) {
             on press: set(memory, 0.0)
         }
@@ -748,7 +748,7 @@ template view keypad(expr: State<Text>, fresh: State<Bool>, valid: Bool, commit:
             role: .primary,
             size: .large,
             enabled: valid,
-            description: "The expression is no number yet",
+            description: if valid { "" } else { "The expression is no number yet" },
             fill: 1.0,
         ) {
             on press: commit
