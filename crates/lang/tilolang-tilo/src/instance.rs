@@ -4085,9 +4085,11 @@ impl Instance {
         typed_at: Option<u64>,
     ) -> Result<(), Words> {
         let place = self.edited(level, target, key)?;
+        // A missing base is not an empty field. A later read in edit_at
+        // cannot restore text already discarded while rebasing the splice.
         let current = wire::runtime_resource(target)
             .and_then(|at| place.view().borrow().text_shown(key, &at))
-            .unwrap_or_default();
+            .ok_or_else(|| Words::phrase("close-save-failed"))?;
         let typed = spliced(before, at as usize, delete as usize, insert);
         let text = tilo_actions::merged(before, &current, &typed);
         self.edit_at(

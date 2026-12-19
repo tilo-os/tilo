@@ -72,6 +72,7 @@ use crate::common::Alone;
 /// and one more for each retry the person asked for.
 #[derive(Default)]
 pub(crate) struct Writes {
+    interrupt_read: Cell<bool>,
     pub(crate) refuse: Cell<bool>,
     /// Whether a write fails on its way rather than being refused: a store error, which says
     /// nothing a person reads.
@@ -88,6 +89,9 @@ struct Refusing {
 
 impl tilo_resource_store::Port for Refusing {
     fn command(&self, command: Command) -> Result<Reply, String> {
+        if matches!(command, Command::Get { .. }) && self.writes.interrupt_read.replace(false) {
+            return Err("interrupted text read".into());
+        }
         if command.writes() {
             self.writes
                 .offered
@@ -601,6 +605,84 @@ mod sheets_retry {
     fn name_reused() {
         run("Sheet1", "C7", "", Change::Replace);
     }
+}
+
+#[test]
+fn unavailable_text_splice_keeps_the_saved_body() {
+    let (mut instance, mut far, writes) = window();
+    let (target, key, write) = told(&mut far)
+        .into_iter()
+        .find_map(|m| match m {
+            ToUi::Open { target, tree, .. } => Some((
+                target,
+                tree.of_kind("ui.TextInput")[0].key.clone(),
+                tree.of_kind("ui.Button")[0].key.clone(),
+            )),
+            _ => None,
+        })
+        .unwrap();
+    let host = instance.host().unwrap();
+    let view = instance.view(Level::Root).unwrap();
+    let record = view.borrow().bound_field_target(&key).unwrap();
+    let check = |text: &str| {
+        host.store().moved();
+        let saved = host.runtime().read(&record, "body").unwrap();
+        assert_eq!(saved.as_text(), Some(text));
+        assert_eq!(view.borrow().bound_value(&key), Some(saved));
+    };
+    let append = |seq, shown: &str| ToApp::Splice {
+        target: target.clone(),
+        key: key.clone(),
+        level: Level::Root,
+        seq,
+        at: u32::try_from(shown.chars().count()).unwrap(),
+        delete: 0,
+        insert: "!".into(),
+        shown: shown.into(),
+        taken_at: None,
+    };
+    check("");
+    tell(&mut instance, &mut far, append(1, ""));
+    check("!");
+    tell(&mut instance, &mut far, press(&write));
+    let _ = told(&mut far);
+    check("written");
+    let before = host.runtime().history(&record.doc).unwrap().len();
+    let offered = writes.offered.get();
+    host.store().moved();
+    writes.interrupt_read.set(true);
+    tell(&mut instance, &mut far, append(2, "written"));
+    let reply = told(&mut far);
+    assert!(!writes.interrupt_read.get());
+    check("written");
+    assert_eq!(writes.offered.get(), offered);
+    assert_eq!(host.runtime().history(&record.doc).unwrap().len(), before);
+    assert!(reply.iter().any(|m| matches!(m, ToUi::Notice { words, .. }
+        if *words == tilo_render_protocol::patch::Words::phrase("close-save-failed"))));
+    assert!(!saves(&reply).contains(&SaveStatus::Saved));
+    let acks: Vec<_> = reply
+        .iter()
+        .filter_map(|m| match m {
+            ToUi::Bound { key: k, acked, .. } if k == &key => Some(*acked),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(acks, [1], "the rejected second splice stays unacknowledged");
+    tell(&mut instance, &mut far, append(3, "written"));
+    check("written!");
+
+    // An older displayed value does not grant permission to overwrite
+    // the newer text. A rejected write leaves the accepted edit in place.
+    let saved = host.runtime().history(&record.doc).unwrap().len();
+    let _ = told(&mut far);
+    writes.refuse.set(true);
+    tell(&mut instance, &mut far, append(4, "written"));
+    assert!(matches!(
+        saves(&told(&mut far)).last(),
+        Some(SaveStatus::Failed(_))
+    ));
+    check("written!");
+    assert_eq!(host.runtime().history(&record.doc).unwrap().len(), saved);
 }
 
 #[test]
