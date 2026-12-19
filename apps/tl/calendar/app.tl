@@ -2888,6 +2888,7 @@ view window(c: Calendars) {
                         ui.DatePicker(
                             bind: picked,
                             label: std.say("Mini month"),
+                            navigator: true,
                             marked: c.events.filter(e -> not e.cancelled).map(e -> e.day.iso()),
                         ) {
                             on change(at): go_to_day(c, at)
@@ -3752,7 +3753,7 @@ view agenda_event(e: Event, at: Time) {
     )
 }
 
-/// The tasks: the list chosen in the sidebar, its entry at the foot, each opening where it
+/// The tasks: the list chosen in the sidebar, its entry under the title, each opening where it
 /// stands.
 view tasks(c: Calendars, smart: Text, project: Option<Project>, searched: Text) {
     let found = if let p = project {
@@ -3765,21 +3766,15 @@ view tasks(c: Calendars, smart: Text, project: Option<Project>, searched: Text) 
     let listed = if searched.is_empty() { found } else { found.matching(searched) }
     let title = if let p = project { p.name } else { task_list_name(smart) }
     let placeholder = if let p = project { "New task in {p.name}" } else { "New task" }
-    stack(gap: .group, fill: true, padding: .section) {
-        ui.Text(title, role: .title)
-        ui.Docked {
-            foot: {
-                stack {
-                    std.add_entry(
-                        placeholder,
-                        new_task(
-                            c,
-                            p: project,
-                            due: if project == .none and smart == "today" { today },
-                        ),
-                    )
-                }
-            }
+    stack(gap: .none, fill: true) {
+        stack(padding: .section, gap: .related) {
+            ui.Text(title, role: .title)
+            std.add_entry(
+                placeholder,
+                new_task(c, p: project, due: if project == .none and smart == "today" { today }),
+            )
+        }
+        ui.Docked(fill: 1.0) {
             if listed.is_empty() {
                 ui.EmptyState(std.say("Nothing in {title}"), icon: .list_checks)
             } else {
