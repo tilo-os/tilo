@@ -259,7 +259,7 @@ board_env() {
   # Only the image's rootfs piece seals the generation. Earlier layers use
   # build-image.sh's unread marker and need no live generation lookup.
   if [[ $1 == image ]]; then
-    TILO_GENERATION=$(bash os/dev/board-generation.sh)
+    TILO_GENERATION=$(bash os/dev/board-generation.sh "$board")
     export TILO_GENERATION
   fi
 }
@@ -590,8 +590,13 @@ esac
 board=${TILO_OS_BOARD:-}
 if [[ -n $board ]]; then
   [[ $flavour == release ]] || die "a board's image is built only for its release: TILO_OS_FLAVOUR=release"
-  python3 -I -c 'import tomllib,sys; sys.exit(sys.argv[2] not in tomllib.load(open(sys.argv[1],"rb"))["release_boards"])' \
-    os/image/layers.toml "$board" || die "$board is not among release_boards in os/image/layers.toml"
+  board_arch=$(python3 -I os/dev/hardware_profile.py --release-architecture "$board")
+  case $1 in
+    base|compose) requested_arch=$2 ;;
+    image|layer) requested_arch=$3 ;;
+    *) die "unknown board build action: $1" ;;
+  esac
+  [[ $board_arch == "$requested_arch" ]] || die "$board requires a native $board_arch image"
 fi
 case ${1:-} in
   base) arch=${2:?} out=${3:?} os=${TILO_OS_ROOT:-/target/os}/$arch; cmd_base ;;

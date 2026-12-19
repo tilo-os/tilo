@@ -154,6 +154,30 @@ else
   bad 'Lenovo firmware input is absent from release provenance or can enter a generic release'
 fi
 
+laptop_provenance() {
+  RELEASE_DIGEST="sha256:$hex" TILO_GENERATION=1 SOURCE_DATE_EPOCH=1 \
+    BASE_REF="base@sha256:$hex" RPMS_REF="$2" KERNEL_RPMS_REF="kernel@sha256:$hex" \
+    SOURCE_REVISION="${hex:0:40}" TILO_HARDWARE_PROFILE="$1" TILO_RELEASE_ARCHITECTURE=aarch64 \
+    "$provenance" "$tmp/$1.json"
+}
+snapshot="registry.tilo.so/tilo/rpms@sha256:$hex"
+for laptop in dell-xps13-9345 lenovo-21n1-lcd lenovo-21n1-oled; do
+  if laptop_provenance "$laptop" "$snapshot" \
+     && jq -e --arg board "$laptop" --arg snapshot "$snapshot" \
+        --arg definition "$(sha256sum "$repo/os/hardware/profiles/$laptop.json" | cut -d' ' -f1)" '
+       .buildDefinition | .externalParameters.hardwareProfile == $board
+       and .externalParameters.hardwareDefinitionSha256 == $definition
+       and .externalParameters.firmwareManifestSha256 == ""
+       and any(.resolvedDependencies[]; .uri == $snapshot)
+     ' "$tmp/$laptop.json" >/dev/null \
+     && ! laptop_provenance "$laptop" "foreign@sha256:$hex" >/dev/null 2>&1 \
+     && ! TILO_FIRMWARE_CANDIDATE="$firmware" laptop_provenance "$laptop" "$snapshot" >/dev/null 2>&1; then
+    ok "$laptop binds its hardware definition and RPM firmware source"
+  else
+    bad "$laptop release provenance does not match its firmware source"
+  fi
+done
+
 fex="registry.tilo.so/tilo/tilo-fex-payload-candidate@sha256:$hex"
 guest="registry.tilo.so/tilo/tilo-development-windows-guest@sha256:$(printf 'b%.0s' {1..64})"
 if RELEASE_DIGEST="sha256:$hex" TILO_GENERATION=1 SOURCE_DATE_EPOCH=1 \

@@ -87,6 +87,10 @@ case "$hardware_profile" in
     [[ "$firmware_candidate" =~ ^code\.tilo\.so/tilo/[a-z0-9][a-z0-9._-]*@sha256:[0-9a-f]{64}$ \
        && "$firmware_manifest" =~ ^[0-9a-f]{64}$ ]] \
       || { printf 'Lenovo provenance requires pinned board firmware\n' >&2; exit 1; } ;;
+  lenovo-21n1-lcd|lenovo-21n1-oled|dell-xps13-9345)
+    [[ $release_architecture == aarch64 && -z $firmware_candidate$firmware_manifest \
+       && $RPMS_REF =~ ^registry\.tilo\.so/tilo/rpms@sha256:[0-9a-f]{64}$ ]] \
+      || { printf '%s requires native aarch64 and firmware from the frozen RPM snapshot\n' "$hardware_profile" >&2; exit 1; } ;;
   orangepi-3b-v2-1)
     [ "$release_architecture" = aarch64 ] && [ -z "$firmware_candidate$firmware_manifest" ] \
       || { printf 'Orange Pi provenance requires native aarch64 and repository firmware\n' >&2; exit 1; } ;;

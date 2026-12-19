@@ -62,10 +62,8 @@ target() {
   case $1 in
     x86_64 | aarch64) arch=$1 ;;
     *)
-      grep -Eq "^release_boards = \[.*\"$1\"" os/image/layers.toml \
-        || die "$1 is neither an architecture nor among release_boards in os/image/layers.toml"
       board=$1
-      arch=$(sed -n 's/^ *"architecture": *"\([^"]*\)".*/\1/p' "os/hardware/profiles/$board.json")
+      arch=$(python3 -I os/dev/hardware_profile.py --release-architecture "$board")
       repository=code.tilo.so/tilo/tilo
       export TILO_OS_REPOSITORY=$repository ;;
   esac
@@ -279,6 +277,8 @@ board_provenance() {
       board_args=(TILO_HARDWARE_PROFILE=lenovo-83ed
         "TILO_FIRMWARE_CANDIDATE=$(publication TILO_LENOVO_FIRMWARE_REF)"
         "TILO_FIRMWARE_MANIFEST_SHA256=$(publication TILO_LENOVO_FIRMWARE_MANIFEST_SHA256)") ;;
+    lenovo-21n1-lcd|lenovo-21n1-oled|dell-xps13-9345)
+      board_args=("TILO_HARDWARE_PROFILE=$board") ;;
     *) die "no release provenance for the board $board" ;;
   esac
 }
@@ -341,7 +341,7 @@ cmd_publish_board() {
   REGISTRY_AUTH_FILE=$scratch/board-registry-auth.json
   export REGISTRY_AUTH_FILE
   registry_login "${repository%%/*}" "$REGISTRY_AUTH_FILE"
-  bash os/dev/board-generation.sh --retain
+  bash os/dev/board-generation.sh "$board" --retain
   publish_board_tags "$dir"
 }
 
@@ -401,7 +401,7 @@ cmd_rehearse() {
   if [[ -n $board ]]; then
     # The series as publishing reads it, and its seed verified where it is empty; moving the
     # registry's tags is the release's alone.
-    [[ $(bash os/dev/board-generation.sh) == "$(cat "$dir/generation")" ]] \
+    [[ $(bash os/dev/board-generation.sh "$board") == "$(cat "$dir/generation")" ]] \
       || die "the image carries generation $(cat "$dir/generation"), not the next of the $board series"
     publish_board_tags "$dir"
   else

@@ -7,6 +7,7 @@ import re
 import stat
 import struct
 import sys
+import tomllib
 
 
 PROFILES_DIR = Path(__file__).resolve().parents[1] / "hardware/profiles"
@@ -126,7 +127,7 @@ def validate_target_imgref(value, *, root=None):
                     trusted_path(root, Path(key), regular=True)
                     return value
             raise ValueError("tilo-vm update origin requires its development repository policy")
-    # Board images carry private firmware and follow the forge's private
+    # Board images can carry private firmware and follow the forge's private
     # repository; every other image follows the public one. Both require
     # the release signature.
     if not isinstance(value, str) or not re.fullmatch(
@@ -652,8 +653,20 @@ def resolve_profile(root: Path, kver: str, architecture: str) -> Path | None:
 
 
 
+def release_architecture(name):
+    """Only a board with its own release build may have an update series."""
+    with (PROFILES_DIR.parents[1] / "image/layers.toml").open("rb") as source:
+        boards = tomllib.load(source)["release_boards"]
+    if not any(board["name"] == name for board in boards):
+        raise ValueError(f"{name} is not a release board")
+    return load_definition(name)["architecture"]
+
+
 def main():
     try:
+        if len(sys.argv) == 3 and sys.argv[1] == "--release-architecture":
+            print(release_architecture(sys.argv[2]))
+            return
         if len(sys.argv) == 3 and sys.argv[1] in ("--architecture", "--devicetree"):
             print(load_definition(sys.argv[2])[sys.argv[1][2:]] or "")
             return

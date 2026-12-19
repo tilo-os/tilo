@@ -20,7 +20,12 @@ helpers = [
 # Boards with a release image of their own (os/hardware/profiles/<board>.json, on its
 # architecture): the release image with the `board` layers, which read the hardware profile, built
 # again for the board (os/image/build-layer.sh, TILO_OS_BOARD).
-release_boards = ["lenovo-83ed"]
+release_boards = [
+  { name = "lenovo-83ed" },
+  { name = "lenovo-21n1-lcd" },
+  { name = "lenovo-21n1-oled" },
+  { name = "dell-xps13-9345" },
+]
 
 # Images the layers are built with, which ship nothing themselves.
 [[image]]

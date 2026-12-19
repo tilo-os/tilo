@@ -8066,116 +8066,132 @@ on = ["dispatch"]
 id_token = ["registry.tilo.so"]
 
 [[check]]
-name = "sign-os-loader-lenovo-83ed"
+name = "sign-os-loader-{board}"
 # Takes an identity token from t (at its deployment's own address) to registries and AWS STS/KMS: no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/publish/sign-boot-loader.sh /target/os/aarch64/release-image-lenovo-83ed /target/publish/os-release/lenovo-83ed/boot-loader"
-needs = ["os-release-image-lenovo-83ed", "os-assets", "signing-tools"]
+run = "bash tools/ci/publish/sign-boot-loader.sh /target/os/aarch64/release-image-{board} /target/publish/os-release/{board}/boot-loader"
+needs = ["os-release-image-{board}", "os-assets", "signing-tools"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 env = { AWS_SIGNING_ROLE_ARN = "arn:aws:iam::125650147312:role/TiloTReleaseSigner", TILO_EFI_SIGNING_KMS_KEY = "arn:aws:kms:us-east-1:125650147312:alias/tilo-efi-signing", TILO_PCR_SIGNING_KMS_KEY = "arn:aws:kms:us-east-1:125650147312:alias/tilo-pcr-prediction" }
 requires = ["arch=arm64"]
 isolation = "vm"
-outputs = ["/target/publish/os-release/lenovo-83ed/boot-loader/**"]
+outputs = ["/target/publish/os-release/{board}/boot-loader/**"]
 on = ["dispatch"]
 id_token = ["sts.amazonaws.com"]
+[check.matrix]
+board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 [[check]]
-name = "os-release-seal-lenovo-83ed"
+name = "os-release-seal-{board}"
 # dnf installs from Fedora's mirrors, which are no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "loader=/target/publish/os-release/lenovo-83ed/boot-loader\nif [ -f \"$loader/oci/index.json\" ]; then image=$loader\nelif case \"${T_REF:-}\" in tag:*) true ;; *) false ;; esac; then echo 'a release signs its boot loader before it seals; sign-os-loader-lenovo-83ed produced nothing' >&2; exit 1\nelse image=/target/os/aarch64/release-image-lenovo-83ed; fi\nbash tools/ci/publish/os-release.sh seal lenovo-83ed \"$image\" /target/publish/os-release/lenovo-83ed/sealed"
-needs = ["os-release-image-lenovo-83ed", "os-release-image-size-lenovo-83ed", "signing-tools"]
-optional_needs = ["sign-os-loader-lenovo-83ed"]
+run = "loader=/target/publish/os-release/{board}/boot-loader\nif [ -f \"$loader/oci/index.json\" ]; then image=$loader\nelif case \"${T_REF:-}\" in tag:*) true ;; *) false ;; esac; then echo 'a release signs its boot loader before it seals; sign-os-loader-{board} produced nothing' >&2; exit 1\nelse image=/target/os/aarch64/release-image-{board}; fi\nbash tools/ci/publish/os-release.sh seal {board} \"$image\" /target/publish/os-release/{board}/sealed"
+needs = ["os-release-image-{board}", "os-release-image-size-{board}", "signing-tools"]
+optional_needs = ["sign-os-loader-{board}"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 requires = ["arch=arm64", "disk-100g"]
 isolation = "vm"
-outputs = ["/target/publish/os-release/lenovo-83ed/sealed/**"]
+outputs = ["/target/publish/os-release/{board}/sealed/**"]
 git = true
 timeout_secs = 5400
 default = false
+[check.matrix]
+board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 [[check]]
-name = "sign-os-boot-lenovo-83ed"
+name = "sign-os-boot-{board}"
 # Takes an identity token from t (at its deployment's own address) to registries and AWS STS/KMS: no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/publish/os-release.sh sign-boot /target/publish/os-release/lenovo-83ed/sealed /target/publish/os-release/lenovo-83ed/boot-signed"
-needs = ["os-release-seal-lenovo-83ed", "os-assets", "signing-tools"]
+run = "bash tools/ci/publish/os-release.sh sign-boot /target/publish/os-release/{board}/sealed /target/publish/os-release/{board}/boot-signed"
+needs = ["os-release-seal-{board}", "os-assets", "signing-tools"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 env = { AWS_SIGNING_ROLE_ARN = "arn:aws:iam::125650147312:role/TiloTReleaseSigner", TILO_EFI_SIGNING_KMS_KEY = "arn:aws:kms:us-east-1:125650147312:alias/tilo-efi-signing", TILO_PCR_SIGNING_KMS_KEY = "arn:aws:kms:us-east-1:125650147312:alias/tilo-pcr-prediction" }
 requires = ["arch=arm64"]
 isolation = "vm"
-outputs = ["/target/publish/os-release/lenovo-83ed/boot-signed/**"]
+outputs = ["/target/publish/os-release/{board}/boot-signed/**"]
 on = ["dispatch"]
 id_token = ["sts.amazonaws.com"]
+[check.matrix]
+board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 [[check]]
-name = "os-release-lenovo-83ed"
+name = "os-release-{board}"
 # dnf installs from Fedora's mirrors, which are no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/publish/os-release.sh apply lenovo-83ed /target/publish/os-release/lenovo-83ed/sealed /target/publish/os-release/lenovo-83ed/boot-signed /target/publish/os-release/lenovo-83ed"
-needs = ["os-release-seal-lenovo-83ed", "sign-os-boot-lenovo-83ed", "os-assets", "signing-tools"]
+run = "bash tools/ci/publish/os-release.sh apply {board} /target/publish/os-release/{board}/sealed /target/publish/os-release/{board}/boot-signed /target/publish/os-release/{board}"
+needs = ["os-release-seal-{board}", "sign-os-boot-{board}", "os-assets", "signing-tools"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 requires = ["arch=arm64", "disk-100g"]
 isolation = "vm"
-outputs = ["/target/publish/os-release/lenovo-83ed/image.oci.tar", "/target/publish/os-release/lenovo-83ed/digest", "/target/publish/os-release/lenovo-83ed/generation", "/target/publish/os-release/lenovo-83ed/sbom.spdx.json", "/target/publish/os-release/lenovo-83ed/provenance.json", "/target/publish/os-release/lenovo-83ed/install.log"]
+outputs = ["/target/publish/os-release/{board}/image.oci.tar", "/target/publish/os-release/{board}/digest", "/target/publish/os-release/{board}/generation", "/target/publish/os-release/{board}/sbom.spdx.json", "/target/publish/os-release/{board}/provenance.json", "/target/publish/os-release/{board}/install.log"]
 git = true
 timeout_secs = 5400
 default = false
+[check.matrix]
+board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 [[check]]
-name = "os-release-reproduce-lenovo-83ed"
+name = "os-release-reproduce-{board}"
 # dnf installs from Fedora's mirrors, which are no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/publish/os-release.sh reproduce lenovo-83ed /target/os/aarch64/recompiled-release /target/publish/os-release/lenovo-83ed/reproduce"
-needs = ["os-release-recompile-aarch64", "os-release-image-lenovo-83ed", "image-rpms-aarch64", "os-assets", "signing-tools"]
+run = "bash tools/ci/publish/os-release.sh reproduce {board} /target/os/aarch64/recompiled-release /target/publish/os-release/{board}/reproduce"
+needs = ["os-release-recompile-aarch64", "os-release-image-{board}", "image-rpms-aarch64", "os-assets", "signing-tools"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 requires = ["arch=arm64", "disk-100g"]
 isolation = "vm"
-outputs = ["/target/publish/os-release/lenovo-83ed/reproduce/**"]
+outputs = ["/target/publish/os-release/{board}/reproduce/**"]
 git = true
 timeout_secs = 10800
 default = false
+[check.matrix]
+board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 [[check]]
-name = "os-release-rehearsal-lenovo-83ed"
+name = "os-release-rehearsal-{board}"
 # dnf installs from Fedora's mirrors, which are no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/publish/os-release.sh rehearse lenovo-83ed /target/publish/os-release/lenovo-83ed/sealed /target/publish/os-release/lenovo-83ed/rehearsal"
-needs = ["os-release-seal-lenovo-83ed", "os-assets", "signing-tools"]
+run = "bash tools/ci/publish/os-release.sh rehearse {board} /target/publish/os-release/{board}/sealed /target/publish/os-release/{board}/rehearsal"
+needs = ["os-release-seal-{board}", "os-assets", "signing-tools"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 requires = ["arch=arm64", "disk-100g"]
 isolation = "vm"
-outputs = ["/target/publish/os-release/lenovo-83ed/rehearsal/release/receipt.json"]
+outputs = ["/target/publish/os-release/{board}/rehearsal/release/receipt.json"]
 git = true
 timeout_secs = 5400
 default = false
+[check.matrix]
+board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 [[check]]
-name = "sign-os-release-lenovo-83ed"
+name = "sign-os-release-{board}"
 # Takes an identity token from t (at its deployment's own address) to registries and AWS STS/KMS: no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/publish/os-release.sh sign-board lenovo-83ed /target/publish/os-release/lenovo-83ed"
+run = "bash tools/ci/publish/os-release.sh sign-board {board} /target/publish/os-release/{board}"
 # It signs bytes its needs left; the node adds nothing of its own architecture.
 requires = ["arch=any"]
-needs = ["os-release-lenovo-83ed", "os-release-reproduce-lenovo-83ed", "signing-tools"]
+needs = ["os-release-{board}", "os-release-reproduce-{board}", "signing-tools"]
 image = "registry.tilo.so/tilo/skopeo@sha256:7e735527d9d64c7456fc82d7f954c380b4a5dd1a8173115ce2ed7b3442ef36e0"
 env = { COSIGN_KEY_REF = "awskms:///arn:aws:kms:us-east-1:125650147312:alias/tilo-release-signing", AWS_SIGNING_ROLE_ARN = "arn:aws:iam::125650147312:role/TiloTReleaseSigner", TILO_SIGNING_AUDIENCE = "sts.amazonaws.com", TILO_SIGN_TLOG = "1" }
-outputs = ["/target/publish/os-release/lenovo-83ed/payload.json", "/target/publish/os-release/lenovo-83ed/signature", "/target/publish/os-release/lenovo-83ed/bundle.json", "/target/publish/os-release/lenovo-83ed/certified/**", "/target/publish/os-release/lenovo-83ed/attestation.json", "/target/publish/os-release/lenovo-83ed/attestation.bundle.json", "/target/publish/os-release/lenovo-83ed/freshness.json", "/target/publish/os-release/lenovo-83ed/freshness.attestation.json", "/target/publish/os-release/lenovo-83ed/freshness.attestation.bundle.json"]
+outputs = ["/target/publish/os-release/{board}/payload.json", "/target/publish/os-release/{board}/signature", "/target/publish/os-release/{board}/bundle.json", "/target/publish/os-release/{board}/certified/**", "/target/publish/os-release/{board}/attestation.json", "/target/publish/os-release/{board}/attestation.bundle.json", "/target/publish/os-release/{board}/freshness.json", "/target/publish/os-release/{board}/freshness.attestation.json", "/target/publish/os-release/{board}/freshness.attestation.bundle.json"]
 on = ["dispatch"]
 id_token = ["sts.amazonaws.com"]
+[check.matrix]
+board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 [[check]]
-name = "publish-os-release-lenovo-83ed"
+name = "publish-os-release-{board}"
 # Publishes with a stored token, to hosts no fixed list names.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/publish/os-release.sh publish-board lenovo-83ed /target/publish/os-release/lenovo-83ed"
-needs = ["os-release-lenovo-83ed", "sign-os-release-lenovo-83ed", "signing-tools"]
+run = "bash tools/ci/publish/os-release.sh publish-board {board} /target/publish/os-release/{board}"
+needs = ["os-release-{board}", "sign-os-release-{board}", "signing-tools"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 requires = ["arch=arm64"]
 isolation = "vm"
-outputs = ["/target/publish/os-release/lenovo-83ed/receipt.json"]
+outputs = ["/target/publish/os-release/{board}/receipt.json"]
 on = ["dispatch"]
 secrets = ["REGISTRY_TOKEN"]
+[check.matrix]
+board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 # Board disks use their own firmware pins. They need no desktop asset cache.
 [[check]]
@@ -9312,85 +9328,97 @@ outputs = ["/target/os/aarch64/release-size/**"]
 default = false
 
 [[check]]
-# All four board layers import pinned firmware from code.tilo.so.
-name = "os-layer-kernel-release-lenovo-83ed"
+# The Yoga imports its pinned OEM firmware. The other profiles use the signed RPM set.
+name = "os-layer-kernel-release-{board}"
 # The kernel layer verifies the kernel's signature as it pulls it: cosign asks Sigstore's trust
 # root and transparency log, as `pins` does.
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443", "tuf-repo-cdn.sigstore.dev:443", "rekor.sigstore.dev:443"], pinned = true }
-run = "bash os/image/build-layer.sh layer kernel aarch64 /target/os/aarch64/board-layers/lenovo-83ed/kernel"
+run = "bash os/image/build-layer.sh layer kernel aarch64 /target/os/aarch64/board-layers/{board}/kernel"
 needs = ["os-base-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
-env = { TILO_OS_FLAVOUR = "release", TILO_OS_BOARD = "lenovo-83ed" }
+env = { TILO_OS_FLAVOUR = "release", TILO_OS_BOARD = "{board}" }
 requires = ["arch=arm64", "disk-100g"]
 isolation = "vm"
-outputs = ["/target/os/aarch64/board-layers/lenovo-83ed/kernel/**"]
+outputs = ["/target/os/aarch64/board-layers/{board}/kernel/**"]
 git = true
 timeout_secs = 7200
 default = false
+[check.matrix]
+board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 [[check]]
-name = "os-layer-system-release-lenovo-83ed"
+name = "os-layer-system-release-{board}"
 # The system layer prepares the font catalog, whose faces tools/font-catalog.py fetches from
 # tilo's package store by the SHA-256 the catalog pins.
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
-run = "bash os/image/build-layer.sh layer system aarch64 /target/os/aarch64/board-layers/lenovo-83ed/system"
-needs = ["os-base-aarch64", "os-assets-system-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-release-lenovo-83ed", "os-builder-aarch64"]
+run = "bash os/image/build-layer.sh layer system aarch64 /target/os/aarch64/board-layers/{board}/system"
+needs = ["os-base-aarch64", "os-assets-system-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-release-{board}", "os-builder-aarch64"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
-env = { TILO_OS_FLAVOUR = "release", TILO_OS_BOARD = "lenovo-83ed" }
+env = { TILO_OS_FLAVOUR = "release", TILO_OS_BOARD = "{board}" }
 requires = ["arch=arm64", "disk-100g"]
 isolation = "vm"
-outputs = ["/target/os/aarch64/board-layers/lenovo-83ed/system/**"]
+outputs = ["/target/os/aarch64/board-layers/{board}/system/**"]
 git = true
 timeout_secs = 7200
 default = false
+[check.matrix]
+board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 [[check]]
-name = "os-layer-trust-release-lenovo-83ed"
+name = "os-layer-trust-release-{board}"
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
-run = "bash os/image/build-layer.sh layer trust aarch64 /target/os/aarch64/board-layers/lenovo-83ed/trust"
-needs = ["os-base-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-release-lenovo-83ed", "os-layer-system-release-lenovo-83ed"]
+run = "bash os/image/build-layer.sh layer trust aarch64 /target/os/aarch64/board-layers/{board}/trust"
+needs = ["os-base-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-release-{board}", "os-layer-system-release-{board}"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
-env = { TILO_OS_FLAVOUR = "release", TILO_OS_BOARD = "lenovo-83ed" }
+env = { TILO_OS_FLAVOUR = "release", TILO_OS_BOARD = "{board}" }
 requires = ["arch=arm64", "disk-100g"]
 isolation = "vm"
-outputs = ["/target/os/aarch64/board-layers/lenovo-83ed/trust/**"]
+outputs = ["/target/os/aarch64/board-layers/{board}/trust/**"]
 git = true
 timeout_secs = 7200
 default = false
+[check.matrix]
+board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 [[check]]
-name = "os-layer-image-release-lenovo-83ed"
+name = "os-layer-image-release-{board}"
 # The rootfs seals the board generation. Cosign verifies its signed series.
 egress = { to = ["tuf-repo-cdn.sigstore.dev:443", "rekor.sigstore.dev:443", "registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
-run = "bash os/image/build-layer.sh layer image aarch64 /target/os/aarch64/board-layers/lenovo-83ed/image"
-needs = ["os-base-aarch64", "os-assets-image-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-release-lenovo-83ed", "os-layer-system-release-lenovo-83ed", "os-layer-trust-release-lenovo-83ed", "os-tools-aarch64", "os-compiled-image-release-aarch64", "os-payload-release-aarch64"]
+run = "bash os/image/build-layer.sh layer image aarch64 /target/os/aarch64/board-layers/{board}/image"
+needs = ["os-base-aarch64", "os-assets-image-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-release-{board}", "os-layer-system-release-{board}", "os-layer-trust-release-{board}", "os-tools-aarch64", "os-compiled-image-release-aarch64", "os-payload-release-aarch64"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
-env = { TILO_OS_FLAVOUR = "release", TILO_OS_BOARD = "lenovo-83ed" }
+env = { TILO_OS_FLAVOUR = "release", TILO_OS_BOARD = "{board}" }
 requires = ["arch=arm64", "disk-100g"]
 isolation = "vm"
-outputs = ["/target/os/aarch64/board-layers/lenovo-83ed/image/**"]
+outputs = ["/target/os/aarch64/board-layers/{board}/image/**"]
 git = true
 timeout_secs = 7200
 default = false
+[check.matrix]
+board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 [[check]]
-name = "os-release-image-lenovo-83ed"
-run = "bash os/image/build-layer.sh compose aarch64 /target/os/aarch64/release-image-lenovo-83ed"
-needs = ["os-base-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-release-lenovo-83ed", "os-layer-system-release-lenovo-83ed", "os-layer-trust-release-lenovo-83ed", "os-layer-image-release-lenovo-83ed", "os-compile-release-aarch64", "os-assets-image-aarch64"]
-env = { TILO_OS_FLAVOUR = "release", TILO_OS_BOARD = "lenovo-83ed" }
+name = "os-release-image-{board}"
+run = "bash os/image/build-layer.sh compose aarch64 /target/os/aarch64/release-image-{board}"
+needs = ["os-base-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-release-{board}", "os-layer-system-release-{board}", "os-layer-trust-release-{board}", "os-layer-image-release-{board}", "os-compile-release-aarch64", "os-assets-image-aarch64"]
+env = { TILO_OS_FLAVOUR = "release", TILO_OS_BOARD = "{board}" }
 requires = ["arch=arm64"]
-outputs = ["/target/os/aarch64/release-image-lenovo-83ed/**"]
+outputs = ["/target/os/aarch64/release-image-{board}/**"]
 default = false
+[check.matrix]
+board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 [[check]]
-name = "os-release-image-size-lenovo-83ed"
-run = "bash tools/ci/os/image-size.sh board-lenovo-83ed /target/os/aarch64/release-image-lenovo-83ed/oci /target/os/aarch64/release-size-lenovo-83ed"
+name = "os-release-image-size-{board}"
+run = "bash tools/ci/os/image-size.sh board-{board} /target/os/aarch64/release-image-{board}/oci /target/os/aarch64/release-size-{board}"
 # It measures the board's aarch64 release image, in a VM of that architecture: a node of the other
 # would run it under emulation.
 requires = ["arch=aarch64"]
-needs = ["os-release-image-lenovo-83ed"]
-outputs = ["/target/os/aarch64/release-size-lenovo-83ed/**"]
+needs = ["os-release-image-{board}"]
+outputs = ["/target/os/aarch64/release-size-{board}/**"]
 default = false
+[check.matrix]
+board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 # The Windows compatibility system extension (os/image/layers.toml image `windows-compat`): built
 # like the OS image's own actions, published beside main's dev images for extension-manifests

@@ -49,13 +49,11 @@ usage() {
 
 # TARGET from os/image/layers.toml: an architecture, or a board and its architecture.
 resolve_target() {
-  local target=$1 table=$2 arch board
+  local target=$1 arch board
   case $target in
     x86_64 | aarch64) arch=$target ;;
     *)
-      grep -Eq "^release_boards = \[.*\"$target\"" "$table" \
-        || { printf '%s is neither an architecture nor among release_boards in %s\n' "$target" "$table" >&2; exit 2; }
-      arch=$(sed -n 's/^ *"architecture": *"\([^"]*\)".*/\1/p' "os/hardware/profiles/$target.json")
+      arch=$(python3 -I os/dev/hardware_profile.py --release-architecture "$target") || return 2
       board=$target ;;
   esac
   printf '%s %s\n' "${arch:-none}" "$board"
@@ -125,7 +123,7 @@ stage() {
 
 if [[ ${1:-} != run ]]; then
   [[ $# -eq 3 ]] || usage
-  read -r arch board <<< "$(resolve_target "$1" os/image/layers.toml)" || exit 2
+  read -r arch board <<< "$(resolve_target "$1")" || exit 2
   [[ $arch != none ]] || { printf '%s names no architecture\n' "$1" >&2; exit 2; }
   exec env TARGET_ARCH="$arch" TARGET_BOARD="$board" bash "${BASH_SOURCE[0]}" run "$1" "$2" "$3"
 fi

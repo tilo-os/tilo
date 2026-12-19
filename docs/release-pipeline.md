@@ -548,17 +548,37 @@ To find the current tag, read the `org.opencontainers.image.version` label of
 - Use artifacts for jobs in one workflow and the generic package registry for
   outputs consumed by later workflow runs.
 
-## Lenovo board successors
+## Snapdragon laptop releases and updates
 
-A Lenovo board release (`os-release.sh sign-board` and `publish-board`, run on a release tag; the board images `os-image.sh board` builds are development images) publishes a separate
-signed dense board series. Its fixed repository is `code.tilo.so/tilo/tilo`: each release retains
-both `lenovo-83ed-<source>`, the update origin its image names, and `lenovo-83ed-gen<N>`.
-`lenovo-83ed-latest` is a registry discovery hint, never permission to install an image. A
-consumer must verify the exact image signature, profile/architecture/source/generation-bound
-SLSA provenance and repository/digest-bound release-freshness attestation, then complete the
-existing owner image-trust and measured-boot checks.
+The four ARM64 release builds share packages and application binaries. Each
+has its own device tree, update origin, signed release history and size check.
+The two ThinkPad panels are separate targets even though both report 21N1.
 
-The Lenovo images published before the series existed all carry generation 1. An empty series
+| Laptop | Release target | Firmware source |
+| --- | --- | --- |
+| Dell XPS 13 9345 | `dell-xps13-9345` | Signed RPM snapshot |
+| ThinkPad T14s Gen 6 21N1 LCD | `lenovo-21n1-lcd` | Signed RPM snapshot |
+| ThinkPad T14s Gen 6 21N1 OLED | `lenovo-21n1-oled` | Signed RPM snapshot |
+| Yoga Slim 7x 83ED | `lenovo-83ed` | Signed RPM snapshot and pinned OEM archive |
+
+For example, run `t test os-layer-trust-release-lenovo-21n1-oled` to build
+through the panel-specific kernel, system and trust layers. Once the signed
+runtime is published, `t test os-release-rehearsal-lenovo-21n1-oled` also
+assembles the image, checks its size, installs to a disposable disk and
+rehearses publication locally. This cannot establish that the laptop boots,
+that the panel works or that recovery succeeds. Keep physical qualification
+separate from the release build.
+
+The release checks use `release_boards` in `os/image/layers.toml`. Publication
+is an explicit dispatch on a release tag. Each release retains immutable
+`<board>-<source>` and `<board>-gen<N>` tags in `code.tilo.so/tilo/tilo`.
+The updater uses `<board>-latest` only for discovery. It verifies the exact
+digest, build provenance, model and firmware source, freshness and both
+immutable tags before any owner endorsement or measured boot checks.
+
+The XPS and each ThinkPad panel start at generation 1. A latest tag
+without its generation history stops allocation. The Yoga predates the
+series and already shipped generation 1 images. Its empty series
 starts from one of them, pinned by digest as `TILO_LENOVO_SERIES_SEED` in
 `os/publication.env` and verified as this board's signed generation 1
 (`os/dev/board-generation.sh`): the build allocates generation 2, and the publication tags the

@@ -1,11 +1,7 @@
 #!/bin/bash
-# The Lenovo 83ED's dense generation series in code.tilo.so/tilo/tilo (lenovo-83ed-gen<N>,
-# lenovo-83ed-latest; next-generation.sh verifies it).
-#
-#   board-generation.sh           the generation the board's next release carries; reads the
-#                                 registry only
-#   board-generation.sh --retain  before that release is published, with registry credentials: an
-#                                 empty series gets its seed as lenovo-83ed-gen1 and -latest
+# Each laptop has its own signed generation history in code.tilo.so/tilo/tilo.
+# board-generation.sh [BOARD] [--retain] reads it, or retains the Yoga seed
+# before publication. Older callers without a board always mean the Yoga.
 #
 # The Lenovo images published before the series existed all carry generation 1, and a device
 # refuses a successor of the generation it runs. So an empty series starts from a seed, one of
@@ -17,13 +13,26 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export TILO_PUBLISH_REPO=code.tilo.so/tilo/tilo
 export TILO_GENERATION_NAMESPACE=lenovo-83ed
+if (( $# )) && [[ $1 != --retain ]]; then
+  TILO_GENERATION_NAMESPACE=${1:?missing board}
+  shift
+fi
 key="${TILO_GENERATION_VERIFY_KEY:-keys/cosign.pub}"
 retain=0
-case "${1:-}" in
-  '') ;;
-  --retain) retain=1 ;;
-  *) echo 'usage: board-generation.sh [--retain]' >&2; exit 2 ;;
-esac
+if [[ $# == 1 && $1 == --retain ]]; then
+  retain=1
+elif (( $# )); then
+  echo 'usage: board-generation.sh [BOARD] [--retain]' >&2
+  exit 2
+fi
+
+# New series start at one. Never copy the Yoga seed into another model.
+if [[ $TILO_GENERATION_NAMESPACE != lenovo-83ed ]]; then
+  if (( retain )); then
+    exec "$HERE/next-generation.sh" --current >/dev/null
+  fi
+  exec "$HERE/next-generation.sh"
+fi
 current="$("$HERE/next-generation.sh" --current)"
 if [[ $current != 0 ]]; then
   (( retain )) && exit 0

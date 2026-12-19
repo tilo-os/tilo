@@ -40,8 +40,11 @@ TILO_PUBLISH_REPO="${TILO_PUBLISH_REPO:-registry.tilo.so/tilo/tilo}"
 TILO_GENERATION_NAMESPACE="${TILO_GENERATION_NAMESPACE:-}"
 case "$TILO_GENERATION_NAMESPACE" in
   '') generation_prefix=gen; latest_tag=latest ;;
-  lenovo-83ed) generation_prefix=lenovo-83ed-gen; latest_tag=lenovo-83ed-latest ;;
-  *) die "unsupported generation namespace: $TILO_GENERATION_NAMESPACE" ;;
+  *)
+    python3 -I "$(dirname "${BASH_SOURCE[0]}")/hardware_profile.py" \
+      --release-architecture "$TILO_GENERATION_NAMESPACE" >/dev/null
+    generation_prefix=$TILO_GENERATION_NAMESPACE-gen
+    latest_tag=$TILO_GENERATION_NAMESPACE-latest ;;
 esac
 
 WANT=next
@@ -217,6 +220,10 @@ generations="$(printf '%s' "$tags" | jq -r --arg prefix "$generation_prefix" '
 ' | sort -n)" || die "the registry returned an invalid tag listing"
 current="$(printf '%s\n' "$generations" | tail -1)"
 current="${current:-0}"
+if [[ -n $TILO_GENERATION_NAMESPACE && $current == 0 ]] &&
+    jq -e --arg latest "$latest_tag" '(.Tags // []) | index($latest) != null' <<<"$tags" >/dev/null; then
+  die "$latest_tag exists without any generation history"
+fi
 
 verify_signed_generation() {
   local generation="$1" image="$TILO_PUBLISH_REPO:$generation_prefix$1" signatures provenance digest

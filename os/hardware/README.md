@@ -149,7 +149,10 @@ profile selects a device tree for Lenovo 83ED. Another Snapdragon X Elite laptop
 can run the same ARM64 programs and still need a different boot image.
 
 Check [the layer definitions](../image/layers.toml) for `release_boards` to see
-which profiles have a dedicated release build. A profile alone tells you how
+which profiles have a dedicated release build. The
+[Snapdragon release targets](../../docs/release-pipeline.md#snapdragon-laptop-releases-and-updates)
+list the two ThinkPad panels separately. Never substitute one for the other.
+A profile alone tells you how
 to build for a machine. Before recommending an install, verify the published
 image and test boot, installation, recovery and updates on that model.
 The [build diagram](../../docs/release-pipeline.md#how-a-source-change-reaches-a-disk)

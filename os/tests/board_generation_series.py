@@ -130,6 +130,40 @@ else:
         self.assertNotEqual(self.run_allocator().returncode, 0)
         self.assertFalse((self.path / "copies").exists())
 
+    def test_snapdragon_models_start_independently_and_never_retain_the_yoga_seed(self):
+        board = "lenovo-21n1-lcd"
+        rows = {board + "-gen1": self.digest, board + "-latest": self.digest}
+        registry = self.path / "registry.json"
+        registry.write_text(json.dumps(rows))
+        for other in ("lenovo-21n1-oled", "dell-xps13-9345"):
+            with self.subTest(other=other):
+                first = self.run_allocator(other)
+                self.assertEqual(first.returncode, 0, first.stderr)
+                self.assertEqual(first.stdout.strip(), "1")
+                retained = self.run_allocator(other, "--retain")
+                self.assertEqual(retained.returncode, 0, retained.stderr)
+                self.assertEqual(json.loads(registry.read_text()), rows)
+                self.assertFalse((self.path / "copies").exists())
+
+        # The LCD tag cannot advance from a release signed for the OLED panel.
+        external = self.predicate["buildDefinition"]["externalParameters"]
+        external["hardwareProfile"] = "lenovo-21n1-oled"
+        self.write_predicate()
+        self.assertNotEqual(self.run_allocator(board).returncode, 0)
+        external["hardwareProfile"] = board
+        self.write_predicate()
+        successor = self.run_allocator(board)
+        self.assertEqual(successor.returncode, 0, successor.stderr)
+        self.assertEqual(successor.stdout.strip(), "2")
+
+    def test_unknown_board_or_missing_history_cannot_start_a_series(self):
+        (self.path / "registry.json").write_text(json.dumps({"dell-xps13-9345-latest": self.digest}))
+        for board in ("dell-xps13-9345", "lenovo-21n1", "lenovo-.*"):
+            with self.subTest(board=board):
+                self.assertNotEqual(self.run_allocator(board).returncode, 0)
+                self.assertNotEqual(self.run_allocator(board, "--retain").returncode, 0)
+        self.assertFalse((self.path / "copies").exists())
+
     def test_existing_foreign_board_provenance_cannot_allocate_next(self):
         (self.path / "registry.json").write_text(json.dumps({
             "lenovo-83ed-gen1": self.digest, "lenovo-83ed-latest": self.digest}))
