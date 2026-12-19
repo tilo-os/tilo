@@ -3,6 +3,7 @@
 
 Runs cargo metadata --no-deps and shell argument expansion only; never compiles.
 """
+from itertools import product
 import json
 import os
 from pathlib import Path
@@ -41,13 +42,14 @@ vm_bins = {"tilo-windows-vm-control", "tilo-windows-rail"}
 desktop_bins = {"tilo-session", "tilo-launcher", "tilo-runtime", "tilo-unlock-helper"}
 excluded = set()
 for browser in ("0", "1"):
-    for desktop in ("0", "1"):
+    for desktop, tilolang in product(("0", "1"), repeat=2):
         script = """build_phase() { :; }
 cargo() { printf '%s\\n' "$@"; }
 """ + command
         argv = subprocess.check_output(["bash", "-ec", script], text=True,
             env=dict(os.environ, TILO_WITH_BROWSER=browser,
-                     TILO_PREBUILT_DESKTOP=desktop)).splitlines()
+                     TILO_PREBUILT_DESKTOP=desktop, TILO_PREBUILT_APPS="0",
+                     TILO_RUST_LTO="thin", build_tilolang=tilolang)).splitlines()
         assert argv[:2] == ["build", "--release"], argv
         assert "--bins" not in argv, argv
         selected = [argv[i + 1] for i, value in enumerate(argv) if value == "--bin"]
@@ -57,12 +59,14 @@ cargo() { printf '%s\\n' "$@"; }
         expected = shipped - vm_bins
         if desktop == "1":
             expected -= desktop_bins
+        if tilolang == "0":
+            expected -= {"tilolang", "tilolang-std"}
         assert len(selected) == len(set(selected)), "duplicate binary selection"
-        assert set(selected) == expected, (browser, desktop, set(selected) ^ expected)
+        assert set(selected) == expected, (browser, desktop, tilolang, set(selected) ^ expected)
         assert set(selected) <= available, set(selected) - available
         # The Browser is a tapp and its engine a runtime: no release binary.
         assert not any("browser" in value for value in argv), argv
         excluded |= available - set(selected)
-        print(f"PASS browser={browser} prebuilt_desktop={desktop}: {len(selected)} shipped binaries")
+        print(f"PASS browser={browser} prebuilt_desktop={desktop} tilolang={tilolang}: {len(selected)} shipped binaries")
 assert "tilo-model-catalog" in excluded, excluded
 print("Unshipped binaries excluded:", ", ".join(sorted(excluded)))
