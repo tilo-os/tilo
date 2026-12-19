@@ -614,3 +614,259 @@ fn a_future_promise_wakes_once_after_restart_without_another_sync() {
         },
     );
 }
+
+/// A delivery can fall wholly between two minute ticks. Nothing wakes the
+/// daemon after the signed upload, and no other client connects until Tasks
+/// has stored a result. This uses elapsed time, not a test clock.
+#[test]
+#[ignore = "waits for a private draft against the real wall clock"]
+fn a_short_delivery_is_ready_privately_by_its_deadline() {
+    host::run(|host| async move {
+        let owner = host.member("Source", host.workspace()).await;
+        let model = enable_drafts(&host, &owner).await;
+        let connection = model.connected.lock().await;
+        let sent = tilo_clock::unix_now_ms_i64();
+        let due = sent.saturating_add(45_000);
+        model
+            .script
+            .then(assessment(due, "waiting-on-other", false));
+        model
+            .script
+            .then(assessment(due, "waiting-on-other", false));
+        model
+            .script
+            .then(Reply::text(&json!({"draft":MESSAGE}).to_string()));
+        upload(&owner, sent, due).await;
+        owner.endpoint().close().await;
+        drop(owner);
+        // Consume the first notification before releasing the initial review.
+        tilo_test_env::within("initial review", model.started.notified()).await;
+        drop(connection);
+        waiting_only(&host, due).await;
+        assert_eq!(model.script.asked().len(), 1);
+
+        let daemon = host.daemon();
+        let services = PersonServices::of(daemon.workspaces());
+        let person = daemon.workspaces().device_person();
+        let book = services.read_device_open_loops(&person);
+        let item = book.items.first().expect("one scheduled update");
+        let prepare = book.preparation[&item.id];
+        assert!(tilo_clock::unix_now_ms_i64() < prepare && prepare < due);
+        tilo_test_env::within("unattended preparation", model.started.notified()).await;
+        let woke = tilo_clock::unix_now_ms_i64();
+        let result = on_return(&host, "in_review", None).await;
+        let ready = tilo_clock::unix_now_ms_i64();
+        let notices = services.told_after(&person, 0);
+        let count = notices
+            .told
+            .iter()
+            .filter(|n| n.id.starts_with("draft:"))
+            .count();
+        assert_eq!(result["finding"], MESSAGE);
+        assert_eq!(result["anchor"], item.id);
+        let requests = model.script.asked();
+        assert_eq!(requests.len(), 3);
+        assert!(requests[2].request.tools.is_empty());
+        assert!(
+            prepare <= woke && ready <= due && count == 0,
+            "delivery relative to send (ms): prepare={}, woke={}, read={}, due={}, notices={count}",
+            prepare - sent,
+            woke - sent,
+            ready - sent,
+            due - sent,
+        );
+    });
+}
+
+/// Wait on the actual clock, without notifying the scheduler.
+async fn wait_until(at: i64) {
+    if let Ok(ms) = u64::try_from(at.saturating_sub(tilo_clock::unix_now_ms_i64())) {
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+    }
+}
+
+#[test]
+#[ignore = "observes two short delivery windows and the following idle tick"]
+fn nearby_updates_do_not_pace_each_other_as_retries() {
+    nearby_updates(false);
+}
+
+/// Keep the first scheduled review in flight while the other delivery
+/// enters its preparation window. No client releases it.
+struct SlowReview {
+    updates: Arc<TwoUpdates>,
+    calls: std::sync::atomic::AtomicUsize,
+    release: i64,
+}
+
+impl ModelProvider for SlowReview {
+    fn answer<'a>(&'a self, call: ProviderCall<'a>, events: Events<'a>) -> ProviderFuture<'a> {
+        let n = self
+            .calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let answer = self.updates.answer(call, events);
+        Box::pin(async move {
+            if n == 1 {
+                wait_until(self.release).await;
+            }
+            answer.await
+        })
+    }
+}
+
+#[test]
+#[ignore = "waits for a second delivery to mature during the first review"]
+fn a_busy_review_prepares_both_due_replies() {
+    nearby_updates(true);
+}
+
+fn nearby_updates(busy: bool) {
+    host::run(move |host| async move {
+        let owner = host.member("Source", host.workspace()).await;
+        let _model = enable_drafts(&host, &owner).await;
+        let now = tilo_clock::unix_now_ms_i64();
+        let first = now.saturating_add(42_000);
+        let second = now.saturating_add(66_000);
+        let pier = format!(
+            "I will update you by {} even if the inspection is pending.",
+            iso(second)
+        );
+        let (data, review) = sent_mail(
+            now,
+            &[(LATER, &promise(first), first), (PIER, &pier, second)],
+            None,
+        );
+        let draft = |text: &str| {
+            ScriptedProvider::answering([Reply::text(&json!({"draft":text}).to_string())])
+        };
+        let responses = Arc::new(TwoUpdates {
+            review: ScriptedProvider::answering([review.clone(), review.clone(), review]),
+            cabins: draft(MESSAGE),
+            pier: draft(PIER_UPDATE),
+        });
+        let daemon = host.daemon();
+        let services = PersonServices::of(daemon.workspaces());
+        let person = daemon.workspaces().device_person();
+        if busy {
+            services.answer_models_with(Arc::new(SlowReview {
+                updates: responses.clone(),
+                calls: std::sync::atomic::AtomicUsize::new(0),
+                release: now.saturating_add(35_000),
+            }));
+        } else {
+            services.answer_models_with(responses.clone());
+        }
+        call(&owner, context::target(context::SYNC), data).await;
+        owner.endpoint().close().await;
+        drop(owner);
+        let waiting = reviewed(&host).await;
+        assert_eq!(waiting.len(), 2);
+        assert_eq!(responses.review.asked().len(), 1);
+        let counts = || {
+            (
+                responses.review.asked().len(),
+                responses.cabins.asked().len(),
+                responses.pier.asked().len(),
+            )
+        };
+        for (due, required) in [(first, LATER), (second, PIER)] {
+            wait_until(due).await;
+            let current = services.read_device_open_loops(&person);
+            let item = current.items.iter().find(|i| i.title == required).unwrap();
+            let rows = daemon
+                .workspaces()
+                .store_found(host.workspace(), Query::of(TASK, 3))
+                .await
+                .unwrap();
+            assert!(
+                rows.iter().any(|(id, row)| {
+                    item.linked_task.as_ref().is_some_and(|t| t.task_id == *id)
+                        && row.scalar("status").as_text() == Some("in_review")
+                }),
+                "{required} missing at deadline. Review and worker counts: {:?}",
+                counts()
+            );
+        }
+        // Both preparation windows have passed. An old tick must have no
+        // reason to ask again, even with the two original messages unchanged.
+        wait_until(second.saturating_add(61_000)).await;
+        assert_eq!(counts(), (if busy { 2 } else { 3 }, 1, 1));
+        assert!(
+            services
+                .told_after(&person, 0)
+                .told
+                .iter()
+                .all(|n| !n.id.starts_with("draft:"))
+        );
+        let reader = host.member("Returning owner", host.workspace()).await;
+        let current = services.read_device_open_loops(&person);
+        for (title, answer) in [(LATER, MESSAGE), (PIER, PIER_UPDATE)] {
+            let original = waiting.iter().find(|item| item.title == title).unwrap();
+            let item = current.items.iter().find(|i| i.id == original.id).unwrap();
+            let id = &item.linked_task.as_ref().unwrap().task_id;
+            let target = task_action(&format!("tl:{TASKS}:{id}"), "assignment_status");
+            let raw = call(&reader, target, json!({})).await;
+            let status: Value = serde_json::from_str(raw.as_str().unwrap()).unwrap();
+            assert_eq!(status["anchor"], original.id);
+            assert_eq!(status["state"], "in_review");
+            assert_eq!(status["finding"], answer);
+        }
+    });
+}
+
+#[test]
+#[ignore = "observes dismissed reminders and a simultaneous exact check"]
+fn only_the_live_check_wakes_after_two_dismissals() {
+    host::run(|host| async move {
+        let owner = host.member("Calendar", host.workspace()).await;
+        let model = enable_drafts(&host, &owner).await;
+        let now = tilo_clock::unix_now_ms_i64();
+        let early = now.saturating_add(14_000);
+        let due = now.saturating_add(35_000);
+        let check = format!("I will check at {} for the pier report.", iso(due));
+        let old = format!("I will check at {} for the gate key.", iso(early));
+        let cancelled = format!("I will check back at {} for the permit.", iso(due));
+        let (source, discovery) = sent_mail(
+            now,
+            &[
+                (PIER, &check, due),
+                ("Collect the gate key", &old, early),
+                ("Find the planning permit", &cancelled, due),
+            ],
+            None,
+        );
+        model.script.then(discovery);
+        call(&owner, context::target(context::SYNC), source).await;
+        let waiting = reviewed(&host).await;
+        assert_eq!(waiting.len(), 3);
+        for item in &waiting {
+            assert!(item.review_at_ms.is_some() && item.linked_task.is_none());
+            if item.title != PIER {
+                let answer = call(
+                    &owner,
+                    context::target(context::RESOLVE_LOOP),
+                    json!({"loopRef":item.id,"status":"dismissed"}),
+                )
+                .await;
+                assert_eq!(answer["item"]["state"], "dismissed");
+            }
+        }
+        owner.endpoint().close().await;
+        drop(owner);
+        let live = waiting.iter().find(|item| item.title == PIER).unwrap();
+        let (_, update) = sent_mail(now, &[(PIER, &check, due)], None);
+        model.script.then(update);
+        model
+            .script
+            .then(Reply::text(&json!({"draft":PIER_UPDATE}).to_string()));
+        tilo_test_env::within("initial check", model.started.notified()).await;
+        assert!(tilo_clock::unix_now_ms_i64() < early);
+        tilo_test_env::within("remaining exact check", model.started.notified()).await;
+        let woke = tilo_clock::unix_now_ms_i64();
+        assert!(woke >= due, "the surviving check started before its time");
+        let result = on_return(&host, "in_review", None).await;
+        assert_eq!(result["anchor"], live.id);
+        assert_eq!(result["finding"], PIER_UPDATE);
+        assert_eq!(model.script.asked().len(), 3);
+    });
+}

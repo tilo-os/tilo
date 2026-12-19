@@ -159,6 +159,8 @@ struct PersonDeviceRuntime {
     /// Each eligible workspace can contribute a wake. A later scan of a
     /// different workspace cannot erase or postpone it.
     next_reviews: BTreeMap<String, i64>,
+    /// Reconsider contention on the next ordinary tick, never immediately.
+    retry_on_tick: bool,
 }
 
 impl PersonDeviceRuntime {
@@ -213,13 +215,19 @@ impl DeviceContextRuntime {
         person: &[u8; 32],
         workspace: Option<&str>,
         min_interval_ms: i64,
-        scheduled: bool,
+        due: Option<&scheduled::Wake>,
     ) -> Option<i64> {
         self.with(person, |e, now| {
+            // A verified promise that matured after the previous selection
+            // could not have been covered by it. Keep the cooldown for the
+            // same wake, questions and ordinary checks.
+            let newly_due =
+                due.is_some_and(|wake| !wake.hourly && wake.at > e.last_live_reconcile_ms);
             if e.last_live_reconcile_ms > 0
                 && now.saturating_sub(e.last_live_reconcile_ms) < min_interval_ms
+                && !newly_due
             {
-                if scheduled {
+                if due.is_some() {
                     let retry = e.last_live_reconcile_ms.saturating_add(min_interval_ms);
                     e.next_reviews
                         .entry(workspace.unwrap_or_default().to_owned())
@@ -718,6 +726,21 @@ impl PersonServices {
         }
     }
 
+    /// A future deadline can mature while the host scans another workspace.
+    /// Keep that wake immediate. Busy retries never enter this calculation.
+    #[must_use]
+    pub fn next_device_review_delay(&self) -> Option<std::time::Duration> {
+        let now = DeviceContextRuntime::now_ms();
+        self.inner
+            .device_context_runtime
+            .people
+            .lock_recover()
+            .values()
+            .flat_map(|runtime| runtime.next_reviews.values().copied())
+            .min()
+            .map(|at| std::time::Duration::from_millis(at.max(now).abs_diff(now)))
+    }
+
     /// Idle ticks only touch memory. On a restart the ordinary first scan
     /// reconstructs this hint from outstanding, verified promises.
     pub fn take_due_device_reviews(&self) -> bool {
@@ -730,6 +753,7 @@ impl PersonServices {
             .lock_recover()
             .values_mut()
         {
+            due |= std::mem::take(&mut runtime.retry_on_tick);
             runtime.next_reviews.retain(|_, when| {
                 due |= *when <= now;
                 *when > now
@@ -743,9 +767,7 @@ impl PersonServices {
     pub fn retry_busy_device_review(&self, person: &[u8; 32]) {
         self.inner
             .device_context_runtime
-            .with(person, |runtime, now| {
-                runtime.next_reviews.insert(String::new(), now);
-            });
+            .with(person, |runtime, _| runtime.retry_on_tick = true);
     }
 
     pub fn set_device_onboarding_hold(&self, person: &[u8; 32], held: bool) {
@@ -1289,10 +1311,14 @@ impl PersonServices {
         // instant. A failed first review must not acknowledge the second one.
         runtime.with(person, |entry, _| {
             let scope = workspace.unwrap_or_default();
-            if let Some(wake) = pending.get(usize::from(due.is_some())) {
+            let next = pending.get(usize::from(due.is_some()));
+            if let Some(wake) = next.filter(|wake| wake.at > now_ms) {
                 entry.next_reviews.insert(scope.to_owned(), wake.at);
             } else {
                 entry.next_reviews.remove(scope);
+                // Work already due together is covered by the same review.
+                // If it fails, give the other item a turn without spinning.
+                entry.retry_on_tick |= next.is_some();
             }
         });
         // A failed upload cannot stand in for an independent due obligation,
@@ -1326,8 +1352,7 @@ impl PersonServices {
                 return None;
             }
         }
-        let claimed_ms =
-            runtime.claim_live_reconcile_slot(person, workspace, gap, due.is_some())?;
+        let claimed_ms = runtime.claim_live_reconcile_slot(person, workspace, gap, due)?;
         let sections = self.live_review_sections(person, &state, chosen)?;
         let bucket = claimed_ms
             .checked_div(min_interval_ms.max(60_000))
@@ -2485,13 +2510,38 @@ mod tests {
         };
         assert!(check(&first).await.is_none());
         assert!(check(&other).await.is_none());
-        assert!(!tick(early - 1));
-        assert!(tick(early));
-        assert!(!tick(early));
+        check_crossing_and_busy_retry(&services, person, early, tick);
         assert!(check(&other).await.is_none());
         assert!(!tick(early));
         assert!(check(&first).await.is_none());
         assert!(tick(early));
+    }
+
+    fn check_crossing_and_busy_retry(
+        services: &PersonServices,
+        person: &[u8; 32],
+        early: i64,
+        tick: impl Fn(i64) -> bool,
+    ) {
+        // The first workspace registered a future deadline. The scan can
+        // finish on another workspace after that deadline has passed.
+        let delay_at = |ms: i64| {
+            tilo_clock::with_wall_ms(ms.try_into().unwrap(), || {
+                services.next_device_review_delay()
+            })
+        };
+        let before = early.saturating_sub(1);
+        let after = early.saturating_add(1);
+        assert_eq!(delay_at(before), Some(std::time::Duration::from_millis(1)));
+        assert_eq!(delay_at(after), Some(std::time::Duration::ZERO));
+        assert!(!tick(before));
+        assert!(tick(early));
+        assert!(!tick(early));
+        assert_eq!(delay_at(after), None);
+        services.retry_busy_device_review(person);
+        assert_eq!(delay_at(after), None);
+        assert!(tick(after));
+        assert!(!tick(after));
     }
 
     #[tokio::test]
@@ -2584,6 +2634,10 @@ mod tests {
         assert_eq!(follow_up.sections, pending.sections);
         assert!(at(due, check()).await.is_none());
         services.retry_busy_device_review(person);
+        assert_eq!(
+            tilo_clock::with_wall_ms(due, || services.next_device_review_delay()),
+            Some(std::time::Duration::from_secs(60))
+        );
         assert!(tilo_clock::with_wall_ms(due, || services.take_due_device_reviews()));
         assert!(!tilo_clock::with_wall_ms(due, || services.take_due_device_reviews()));
         at(due, record()).await.unwrap();
@@ -2596,6 +2650,37 @@ mod tests {
             .clear();
         assert!(at(due + 3_600_000, check()).await.is_none());
         assert!(!tilo_clock::with_wall_ms(due + 3_600_000, || services.take_due_device_reviews()));
+
+        check_withdrawal_before_dispatch(&services, person, follow_up).await;
+    }
+
+    async fn check_withdrawal_before_dispatch(
+        services: &PersonServices,
+        person: &[u8; 32],
+        follow_up: PendingDeviceDistillation,
+    ) {
+        let dispatch = follow_up.dispatch.unwrap();
+        services
+            .clear_device_context(
+                (person, None),
+                ClearDeviceContext {
+                    device_id: Some(follow_up.device_id),
+                    source: Some(ContextSource::Notes),
+                },
+            )
+            .await
+            .unwrap();
+        let deadline = tilo_clock::now()
+            .checked_add(std::time::Duration::from_secs(30))
+            .unwrap();
+        assert!(!dispatch.start(services, None, deadline).await.unwrap());
+        assert!(
+            services
+                .load_device_context_store(person)
+                .unwrap()
+                .review_attempts
+                .is_empty()
+        );
     }
 
     fn transfer(id: &str) -> (SyncDeviceContext, SyncDeviceContext) {

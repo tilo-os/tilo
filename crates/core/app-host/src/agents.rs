@@ -1388,25 +1388,22 @@ impl ServerAgents {
         // certificate this device's person issued is renewed before it runs out.
         let mut again = tokio::time::interval(RUNS_ON_AGAIN);
         again.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let mut reviews = tokio::time::interval(Duration::from_secs(60));
-        reviews.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut next_review = tilo_clock::now();
         loop {
-            tokio::select! {
-                _ = reviews.tick() => {
-                    if PersonServices::of(&self.workspaces).take_due_device_reviews() {
-                        Box::pin(self.distill_all_device_contexts(false)).await;
-                    }
+            let scan = tokio::select! {
+                () = tokio::time::sleep_until(next_review.into()) => {
+                    next_review = later(Duration::from_secs(60));
+                    services.take_due_device_reviews()
                 }
                 _ = again.tick() => {
                     Box::pin(self.read_answering(&mut known)).await;
-                    Box::pin(self.distill_all_device_contexts(false)).await;
+                    true
                 }
                 Ok(()) = settings.changed() => {
                     Box::pin(self.distill_all_device_contexts(true)).await;
+                    continue;
                 }
-                Ok(()) = device_context.changed() => {
-                    Box::pin(self.distill_all_device_contexts(false)).await;
-                }
+                Ok(()) = device_context.changed() => true,
                 answer = asked.recv() => {
                     let Some(Answer { workspace, agent, place, event, saver, invocation, started, reports, explicit_retry }) = answer else {
                         return;
@@ -1416,14 +1413,24 @@ impl ServerAgents {
                         let taken = Box::pin(agents.triggered_turn(&workspace, &agent, place, event, saver, invocation, reports, explicit_retry)).await;
                         started.complete(taken);
                     });
+                    continue;
                 }
                 write = writes.recv() => match write {
-                    Ok(write) if !reaches_agents(&write) => {}
+                    Ok(write) if !reaches_agents(&write) => continue,
                     Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                         Box::pin(self.read_answering(&mut known)).await;
+                        continue;
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                 },
+            };
+            if scan {
+                Box::pin(self.distill_all_device_contexts(false)).await;
+            }
+            // A short delivery window can fit between two minute checks.
+            // Earlier hints shorten the wait. Other work cannot postpone it.
+            if let Some(delay) = services.next_device_review_delay() {
+                next_review = next_review.min(later(delay));
             }
         }
     }

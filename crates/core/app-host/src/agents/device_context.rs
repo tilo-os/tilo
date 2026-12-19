@@ -2966,17 +2966,19 @@ impl ServerAgents {
                 Vec::new()
             };
             ordered.extend_from_slice(&reconciled.newly_opened);
-            // A model hypothesis may be retained for verification. It cannot trigger a
-            // proposal without evidence that was observed during this analysis.
-            ordered.retain(|item| {
-                let prepare = draft_seconds > 0
+            // A second delivery can enter its preparation window while the
+            // first review is in progress. Each must match its own evidence.
+            let preparing = |item: &OpenLoopItem| {
+                draft_seconds > 0
                     && pending.is_live_reconcile
+                    && item.review_at_ms.is_some_and(|at| at > reviewed_at_ms)
                     && existing_loops
                         .preparation
                         .get(&item.id)
                         .is_some_and(|at| *at <= reviewed_at_ms)
                     && existing_loops.items.iter().any(|prior| {
                         prior.id == item.id
+                            && prior.state.is_active()
                             && prior.review_at_ms == item.review_at_ms
                             && prior
                                 .passage_digests
@@ -2988,8 +2990,12 @@ impl ServerAgents {
                             && next.review_at_ms == item.review_at_ms
                             && next.title == item.title
                             && next.source_refs == item.source_refs
-                    });
-                (prepare || item.review_at_ms.is_none_or(|at| at <= reviewed_at_ms))
+                    })
+            };
+            // A model hypothesis may be retained for verification. It cannot trigger a
+            // proposal without evidence that was observed during this analysis.
+            ordered.retain(|item| {
+                (preparing(item) || item.review_at_ms.is_none_or(|at| at <= reviewed_at_ms))
                     && item
                         .source_refs
                         .iter()
@@ -3020,6 +3026,7 @@ impl ServerAgents {
                     // promise or a confirmed answer already has work waiting.
                     if started
                         && fact.is_none()
+                        && !preparing(&item)
                         && !existing_loops.items.iter().any(|prior| {
                             prior.id == item.id
                                 && prior.state.is_active()
