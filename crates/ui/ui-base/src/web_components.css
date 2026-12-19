@@ -284,7 +284,7 @@ html, body {
 }
 @container draft-pane (height < 410px) {
   .w-docked-foot textarea.w-rich-input.w-input {
-    max-height: clamp(44px, 100cqh - 222px, 32cqh);
+    --draft-limit: clamp(44px, 100cqh - 222px, 32cqh);
   }
 }
 
@@ -331,7 +331,7 @@ html, body {
 }
 @container draft-pane (height < 460px) {
   .w-docked-foot:has(.w-scroll.strip.across .w-chip-rm) textarea.w-rich-input.w-input {
-    max-height: clamp(44px, 100cqh - 274px, 32cqh);
+    --draft-limit: clamp(44px, 100cqh - 274px, 32cqh);
   }
 }
 
@@ -510,6 +510,14 @@ html, body {
   @media (pointer: coarse) { font-size: 16px; }
   &:focus { border-color: transparent; box-shadow: none; }
   &::placeholder { color: var(--tilo-text-dim); opacity: 1; }
+}
+/* At the end of a long draft, leave a complete first line above the
+   caret. Only the trailing inset is visible at either scroll limit. */
+.w-docked-foot textarea.w-rich-input.w-input {
+  --draft-cap: var(--draft-limit, min(180px, 32dvh));
+  max-height: var(--draft-cap);
+  max-height: max(44px, round(down, var(--draft-cap) - 6px, 1lh) + 6px);
+  overscroll-behavior: contain;
 }
 .w-docked-foot .w-row:has(> textarea.w-input),
 .w-row:has(> textarea.w-rich-input[data-submit] + :where(.w-btn.icon-only)) {

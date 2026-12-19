@@ -1324,6 +1324,10 @@ export function openingDraft(page, address, typed) {
 // A field can name a default action without a form or a visible submit button.
 // Leave line breaks, completion keystrokes and native forms to the browser.
 export function fieldSubmissions(page, act, composing) {
+  page.addEventListener('focusin', event => {
+    const field = event.target;
+    if (field.matches?.('textarea[data-w="RichInput"][data-submit]')) followDraftEnd(field);
+  });
   page.addEventListener('keydown', event => {
     if (event.key !== 'Enter' || event.defaultPrevented || event.isComposing || composing()
       || event.keyCode === 229 || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;

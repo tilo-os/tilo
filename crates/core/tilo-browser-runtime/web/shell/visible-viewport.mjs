@@ -48,3 +48,40 @@ export function followVisibleViewport(win) {
     clear();
   };
 }
+
+// A split, a side panel or a keyboard can rewrap a focused draft without
+// changing the visual viewport. Track the field itself, independently of
+// the conversation's scroll position. A native caret can leave the last
+// few pixels of bottom padding out of view.
+export function followDraftEnd(field, {fitWidth, reveal, pane} = {}) {
+  const doc = field.ownerDocument;
+  let width, height, atEnd;
+  const rememberEnd = () => {
+    atEnd = field.scrollHeight - field.clientHeight - field.scrollTop <= 12;
+  };
+  field.addEventListener('scroll', rememberEnd, {passive:true});
+  const bounds = new doc.defaultView.ResizeObserver(() => {
+    if (doc.activeElement !== field) return;
+    if (width !== field.clientWidth) fitWidth?.(field);
+    if (atEnd && (width !== field.clientWidth || height > field.clientHeight) &&
+        field.selectionStart === field.value.length) {
+      field.scrollTop = field.scrollHeight;
+    }
+    width = field.clientWidth;
+    height = field.clientHeight;
+    rememberEnd();
+    reveal?.();
+  });
+  bounds.observe(field);
+  if (pane) {
+    bounds.observe(field.parentElement);
+    bounds.observe(pane);
+  }
+  function release() {
+    bounds.disconnect();
+    field.removeEventListener('scroll', rememberEnd);
+    field.removeEventListener('blur', release);
+  }
+  field.addEventListener('blur', release);
+  return release;
+}

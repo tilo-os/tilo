@@ -339,7 +339,10 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
 /* A docked message and its actions share one edge, as in ComposerRow.
    Let the draft grow locally between frames, then scroll within its own bounds. */
 .tilo-view [data-w="Docked"] > :not(:first-child) textarea.tilo-field[data-w="RichInput"][data-submit] {
-  height:auto!important;min-height:36px!important;max-height:clamp(44px,var(--tilo-visible-height,100dvh) / 4,12lh)!important;
+  --draft-cap:clamp(44px,var(--tilo-visible-height,100dvh) / 4,12lh);
+  height:auto!important;min-height:36px!important;max-height:var(--draft-cap)!important;
+  /* Only one 8px inset is visible at either scroll limit. */
+  max-height:max(44px,round(down,var(--draft-cap) - 8px,1lh) + 8px)!important;
   line-height:1.45;overflow-y:auto!important;overflow-wrap:anywhere;overscroll-behavior:contain;
   caret-color:var(--tilo-accent);
 }

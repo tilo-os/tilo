@@ -7177,6 +7177,48 @@ test('hosted composer sends once on Enter and leaves line breaks and composition
   })()`), true);
 });
 
+for (const hosted of [false, true]) {
+  test('a docked draft follows typing through a split and respects rereading' +
+      (hosted ? ' on a hosted page' : ' in the shell'), async t => {
+    const {tab, css} = hosted ? {tab:await hostedConversationFixture(t)} : await assistantReadingFixture(t);
+    await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+    await tab.evaluate(`(async () => {
+      if (${hosted}) {
+        const {fieldSubmissions} = await import(window.hostedURL);
+        document.body.innerHTML = '<div class="tilo-view"><section data-w="Docked"><main></main><footer>' +
+          '<textarea class="tilo-field" rows="1" data-w="RichInput" data-submit="send"></textarea></footer></section></div>';
+        fieldSubmissions(document.body, () => {}, () => false);
+      } else {
+        document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+        const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+        await new Promise(onReady => window.app = mountTilolangApp({container:document.body,
+          appDir:'apps/tl/assistant', appId:'so.tilo.assistant', onReady}));
+        app.setReading('chat', '<div class="w-nav-main"><div class="w-docked"><div class="w-docked-content">Reply</div>' +
+          '<div class="w-docked-foot"><div class="w-row"><textarea class="w-input w-rich-input" rows="1" data-submit data-autogrow></textarea>' +
+          '<button class="w-btn icon-only">Send</button></div></div></div></div>');
+      }
+      window.field = document.querySelector('textarea');
+      window.resizeField = async (width, height) => {
+        field.style.cssText = 'flex:none!important;width:' + width + 'px!important;height:' + height + 'px!important';
+        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+        return field.scrollHeight - field.clientHeight - field.scrollTop;
+      };
+      await resizeField(360, 140);
+      field.focus();
+    })()`);
+    const text = 'Review the desktop preview before sending a summary to Mia. '.repeat(14);
+    await tab.send('Input.insertText', {text});
+    await tab.evaluate('resizeField(360,140)');
+    assert.ok(await tab.evaluate('resizeField(260,84)') <= 1);
+    await tab.evaluate('field.scrollTop = 0; resizeField(260,84)');
+    await tab.evaluate('resizeField(220,74)');
+    assert.equal(await tab.evaluate('field.scrollTop'), 0);
+    await tab.evaluate('field.setSelectionRange(3,12); resizeField(340,120)');
+    assert.deepEqual(await tab.evaluate('[field === document.activeElement, field.value, field.selectionStart, field.selectionEnd]'),
+      [true, text, 3, 12]);
+  });
+}
+
 test('hosted long drafts keep Send and the conversation visible', async t => {
   const tab = await hostedConversationFixture(t);
   for (const [width, height] of [[320,568], [1280,800]]) {

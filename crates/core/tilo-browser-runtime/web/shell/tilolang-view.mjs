@@ -15,6 +15,7 @@ import {isAuthoritativeAccessRefusal, normalizeActionName} from './client.mjs';
 import {paintSlider, sliderSnapshot, syncSlider} from './slider.mjs';
 import {readingCopies} from './reading-copy.mjs';
 import {replyMotion, selectedReply} from './reply-motion.mjs';
+import {followDraftEnd} from './visible-viewport.mjs';
 import {followReplyModels} from './reply-models.mjs';
 
 export const EXTRA_EMBED_PACKAGES = Object.freeze([
@@ -5887,46 +5888,24 @@ export function mountTilolangApp({
   let releaseComposer;
   surface.addEventListener('focusin', event => {
     const field = event.target;
-    if (!field.matches?.(composerField) || field.closest('.w-docked-foot')) return;
-    const pane = field.closest('.w-scroll');
-    if (!pane) return;
+    if (!field.matches?.(composerField)) return;
+    const docked = field.closest('.w-docked-foot');
+    const pane = docked ? null : field.closest('.w-scroll');
     const row = field.parentElement;
     releaseComposer?.();
-    let width, height;
-    // The browser keeps the selection on resize but can leave its last
-    // line below the keyboard. Respect someone scrolling up to reread.
-    let atEnd;
-    const rememberEnd = () => {
-      atEnd = field.scrollHeight - field.clientHeight - field.scrollTop <= 12;
-    };
-    field.addEventListener('scroll', rememberEnd, {passive:true});
-    const bounds = new doc.defaultView.ResizeObserver(() => {
-      if (doc.activeElement !== field || !row.contains(field)) return;
-      if (!nativeSizing && width !== field.clientWidth) autogrowTextarea(field);
-      if (atEnd && (width !== field.clientWidth || height > field.clientHeight) &&
-          field.selectionStart === field.value.length) {
-        field.scrollTop = field.scrollHeight;
-      }
-      width = field.clientWidth;
-      height = field.clientHeight;
-      rememberEnd();
+    releaseComposer = followDraftEnd(field, {
+      fitWidth: nativeSizing ? null : autogrowTextarea,
+      pane,
+      reveal: pane ? revealRow : null,
+    });
+    function revealRow() {
       const box = row.getBoundingClientRect(), view = pane.getBoundingClientRect();
       const scale = view.height / pane.offsetHeight;
       if (!scale || box.height > view.height || box.bottom <= view.top || box.top >= view.bottom) return;
       const margin = Math.min(8 * scale, (view.height - box.height) / 2);
       const delta = Math.min(0, box.top - view.top - margin) + Math.max(0, box.bottom - view.bottom + margin);
       if (Math.abs(delta) >= scale) pane.scrollBy({top:delta / scale, behavior:'instant'});
-    });
-    bounds.observe(row);
-    bounds.observe(pane);
-    releaseComposer = () => {
-      bounds.disconnect();
-      field.removeEventListener('scroll', rememberEnd);
-    };
-  });
-  surface.addEventListener('focusout', () => {
-    releaseComposer?.();
-    releaseComposer = null;
+    }
   });
 
   function autogrowTextarea(ta) {
