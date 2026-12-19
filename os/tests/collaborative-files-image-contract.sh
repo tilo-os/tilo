@@ -29,6 +29,21 @@ at() {
   if [ "$root" = / ]; then printf '/%s\n' "${1#/}"; else printf '%s/%s\n' "$root" "${1#/}"; fi
 }
 die() { echo "collaborative-files-image-contract: FAIL: $*" >&2; exit 1; }
+require_files_reports() {
+  local invocation="$1" needs_fuse_reason="$2"
+  [[ "$invocation" =~ ^[0-9a-f]{32}$ && ! "$invocation" =~ ^0+$ ]] \
+    || die "cannot identify the running Files service"
+  local journal=(-b --no-pager -o cat _SYSTEMD_UNIT=fs.service "_SYSTEMD_INVOCATION_ID=$invocation")
+  if [ "$needs_fuse_reason" = yes ]; then
+    journalctl "${journal[@]}" | grep -Fx 'Backend: FUSE (native backend unavailable in this build)' \
+      || die "/var/workspace is FUSE on a store volume and fs.service logged no reason"
+  fi
+  journalctl "${journal[@]}" | grep -E '^Capability list from the session: [0-9]+ in force$' \
+    || die "the running Files service has not applied the session's access list"
+  systemctl is-active --quiet fs.service &&
+    [ "$(systemctl show -p InvocationID --value fs.service)" = "$invocation" ] \
+    || die "the Files service stopped or changed while checking the mount"
+}
 require_file() { [ -f "$(at "$1")" ] || die "missing $1"; }
 require_exec() { [ -x "$(at "$1")" ] || die "missing or non-executable $1"; }
 require_link() { [ -L "$(at "$1")" ] || die "$1 is not enabled"; }
@@ -314,6 +329,7 @@ if [ "$mode" = runtime ]; then
   systemctl is-enabled --quiet tilo-fs-start.timer || die "tilo-fs-start.timer is not enabled"
   systemctl is-enabled --quiet fs-identity.path || die "fs-identity.path is not enabled"
   systemctl is-active --quiet fs.service || die "fs.service is not active"
+  invocation="$(systemctl show -p InvocationID --value fs.service)"
   mountpoint -q /var/workspace || die "/var/workspace is not mounted"
   # The preparation must exit so a later sign-in can run it again.
   [ "$(systemctl show -p Result --value tilo-store-volume.service)" = success ] \
@@ -324,18 +340,15 @@ if [ "$mode" = runtime ]; then
   [ "$(stat -c %u /var/workspace)" = "$(id -u)" ] && ls -A /var/workspace >/dev/null \
     || die "the signed-in account cannot open its workspace"
   fs_type="$(findmnt -n -o FSTYPE --target /var/workspace)"
-  # The backend follows the store: a mounted, announced store volume means
-  # the native tree is bound at /var/workspace (unless the daemon logged why the
-  # kernel probes refused it); no store means FUSE.
+  needs_fuse_reason=no
+  # A prepared Btrfs store and the workspace mount are distinct. Check
+  # the backend reported by this mount, never an earlier run from this boot.
   if grep -Fq -- '--backend=auto' /run/tilo-store/fs.env; then
     [ "$(findmnt -n -o FSTYPE -M /var/lib/tilo/store)" = btrfs ] \
       || die "a store was announced but /var/lib/tilo/store is not a mounted Btrfs volume"
     case "$fs_type" in
       btrfs) ;;
-      fuse|fuse.*)
-        journalctl -b -u fs.service --no-pager | grep -F 'Backend: FUSE' \
-          || die "/var/workspace is FUSE on a store volume and fs.service logged no reason"
-        ;;
+      fuse|fuse.*) needs_fuse_reason=yes ;;
       *) die "/var/workspace type is $fs_type, neither the native tree nor FUSE" ;;
     esac
   else
@@ -346,11 +359,7 @@ if [ "$mode" = runtime ]; then
   acl=/var/lib/tilo/fs/capabilities.json
   [[ -f "$acl" && -s "$acl" && ! -L "$acl" && ! -w "$acl" ]] \
     || die "live ACL is missing, empty, linked or writable by the login user"
-  invocation="$(systemctl show -p InvocationID --value fs.service)"
-  [[ -n "$invocation" ]] || die "cannot identify the running Files service"
-  journalctl -b --no-pager -o cat "_SYSTEMD_INVOCATION_ID=$invocation" \
-    | grep -E '^Capability list from the session: [0-9]+ in force$' \
-    || die "the running Files service has not applied the session's access list"
+  require_files_reports "$invocation" "$needs_fuse_reason"
 
   # This command is run as the installed login user over SSH, after the
   # graphical login has started its systemd --user manager.

@@ -8,6 +8,12 @@ use super::{
 };
 use tilo_lock::MutexRecover as _;
 
+/// Only automatic selection needs to explain why a store still serves FUSE.
+fn backend_report(choice: Option<super::BackendChoice>) -> Option<&'static str> {
+    (choice == Some(super::BackendChoice::Auto))
+        .then_some("Backend: FUSE (native backend unavailable in this build)")
+}
+
 /// FUSE worker threads: `TILO_FS_FUSE_THREADS` when set, else one per CPU between 2 and 16.
 fn fuse_worker_threads() -> usize {
     std::env::var("TILO_FS_FUSE_THREADS")
@@ -433,6 +439,9 @@ pub(super) async fn run_mount(
         // nothing; the path cannot be mounted again until it is gone.
         tilo_fs::fuse_session::clear_stale_mount(&mp)?;
         let session = fuser::spawn_mount(fs.serve(), &mp, &config)?;
+        if let Some(report) = backend_report(backend.map(|args| args.backend)) {
+            println!("{report}");
+        }
         // Held until the session ends: dropping it stops the signals.
         #[cfg(target_os = "linux")]
         let _signals = change_signal.and_then(|signal| {
@@ -533,6 +542,88 @@ fn account_named(name: &str) -> Option<(u32, u32)> {
     reason = "test fixtures: a failed step is the assertion"
 )]
 mod tests {
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_mount_and_session_reports_must_belong_to_one_running_service() {
+        use super::{super::BackendChoice, backend_report};
+        use std::process::Command;
+        use tilo_test_env::SpawnUnderEnvLock as _;
+
+        assert_eq!(backend_report(None), None);
+        assert_eq!(backend_report(Some(BackendChoice::Fuse)), None);
+        assert_eq!(backend_report(Some(BackendChoice::Native)), None);
+        let report = backend_report(Some(BackendChoice::Auto)).unwrap();
+        let contract = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../os/tests/collaborative-files-image-contract.sh");
+        let syntax = Command::new("bash")
+            .arg("-n")
+            .arg(&contract)
+            .output_locked()
+            .unwrap();
+        assert!(syntax.status.success(), "{syntax:?}");
+        // Run only the journal check. No installed system, service or mount is involved.
+        let source = std::fs::read_to_string(contract).unwrap();
+        let body = source
+            .split_once("require_files_reports() {")
+            .unwrap()
+            .1
+            .split_once("\n}")
+            .unwrap()
+            .0;
+        let script = format!("require_files_reports() {{{body}\n}}\n");
+        let fixture = r#"
+set -euo pipefail
+grep_bin=$(command -v grep)
+PATH=/nonexistent
+grep() { "$grep_bin" "$@"; }
+die() { echo "$*" >&2; exit 42; }
+first=$1 last=$2 recorded=$3 entries=$4
+systemctl() {
+  case "$*" in
+    'is-active --quiet fs.service') [ -n "$last" ] ;;
+    'show -p InvocationID --value fs.service') echo "$last" ;;
+    *) exit 2 ;;
+  esac
+}
+journalctl() {
+  [[ " $* " == *" _SYSTEMD_UNIT=fs.service "* ]] || exit 2
+  [[ " $* " == *" _SYSTEMD_INVOCATION_ID=$recorded "* ]] || return 1
+  printf '%s\n' "$entries"
+}
+require_files_reports "$first" "$5"
+"#;
+        let check = |first: &str, last: &str, recorded: &str, entries: &str, reason: &str, code| {
+            let result = Command::new("bash")
+                .args([
+                    "-c",
+                    &format!("{script}{fixture}"),
+                    "fixture",
+                    first,
+                    last,
+                    recorded,
+                    entries,
+                    reason,
+                ])
+                .output_locked()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(code), "{result:?}");
+        };
+        let a = "11111111111111111111111111111111";
+        let b = "22222222222222222222222222222222";
+        let acl = "Capability list from the session: 3 in force";
+        let both = format!("{acl}\n{report}");
+        check(a, a, a, &both, "yes", 0);
+        check(a, a, a, acl, "no", 0);
+        check(a, a, a, acl, "yes", 42);
+        check(a, a, a, report, "yes", 42);
+        check(a, a, a, &format!("{both} failed"), "yes", 42);
+        check(a, a, b, &both, "yes", 42);
+        check(a, b, a, &both, "yes", 42);
+        check(a, "", a, &both, "yes", 42);
+        check("", "", "", &both, "yes", 42);
+        check("bad", "bad", "bad", &both, "yes", 42);
+    }
+
     /// The apps' account is read from the system's account database, and an account it knows
     /// nothing of names none.
     #[test]
