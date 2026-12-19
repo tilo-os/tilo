@@ -1534,12 +1534,16 @@ function overviewKey(event) {
 }
 
 // Move focus in visual order without taking the modified keys used to reorder items.
-function navigateStrip(event, lane, shortcut, vertical = false, select = false) {
+function navigateStrip(event, lane, shortcut, vertical = false, select = false, turnPage) {
   if (event.defaultPrevented || event.isComposing || event.shiftKey || event.ctrlKey ||
       event.altKey || event.metaKey) return;
   const direction = vertical ? {ArrowUp:-1, ArrowDown:1} : {ArrowLeft:-1, ArrowRight:1};
   const step = Object.hasOwn(direction, event.key) ? direction[event.key] : 0;
   const page = event.key === 'PageDown' ? 1 : event.key === 'PageUp' ? -1 : 0;
+  if (page && turnPage) {
+    if (turnPage(lane, page, event.target)) event.preventDefault();
+    return;
+  }
   let jump = 0;
   if (page && lane.matches('.w-chrome-body .strip')) {
     const span = vertical ? lane.clientHeight : lane.clientWidth;
@@ -1619,19 +1623,73 @@ function documentTools(surface) {
   surface.addEventListener('scroll', event => {
     if (event.target.matches?.(selector)) update(event.target);
   }, true);
+  // A second keypress can arrive before the first frame of smooth
+  // scrolling. Continue from the requested stop until scrolling ends
+  // or the person takes over the strip directly.
+  const turning = new WeakMap();
+  surface.addEventListener('scrollend', event => turning.delete(event.target), true);
+  for (const type of ['pointerdown', 'wheel']) {
+    surface.addEventListener(type, event => {
+      const strip = event.target.closest?.(selector);
+      if (strip) turning.delete(strip);
+    }, {capture:true, passive:true});
+  }
+  // Share the overlap across pages. A short last page otherwise repeats
+  // almost the entire previous one, and Back lands on a different set.
+  function turn(strip, step, focused) {
+    const {slots, toolCount} = strip.parentElement.dataset;
+    const direction = strip.matches(':dir(rtl)') ? -1 : 1;
+    const behavior = win.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+    if (!slots) {
+      if (focused) return false;
+      strip.scrollBy({left:direction * step * Math.max(40, strip.clientWidth - 36), behavior});
+      return true;
+    }
+    const last = toolCount - slots;
+    const end = strip.scrollWidth - strip.clientWidth;
+    if (last <= 0 || end <= 0) return false;
+    const intervals = Math.ceil(last / slots);
+    const pending = turning.get(strip);
+    const current = pending?.end === end && pending.last === last
+      ? pending.start : Math.round(Math.abs(strip.scrollLeft) * last / end);
+    // A swipe can finish on any command. Find the next stop in that direction.
+    let page = Math.round(current * intervals / last);
+    let start = Math.round(page * last / intervals);
+    if ((start - current) * step <= 0) {
+      page += step;
+      if (page < 0 || page > intervals) return false;
+      start = Math.round(page * last / intervals);
+    }
+    if (focused) {
+      const buttons = [...strip.querySelectorAll(':scope > button')];
+      const column = buttons.indexOf(focused) - current;
+      const visible = buttons.slice(start, start + Number(slots));
+      let target, distance = Infinity;
+      for (const [index, button] of visible.entries()) {
+        const delta = Math.abs(index - column);
+        if (delta < distance && button.matches(':enabled')) {
+          target = button;
+          distance = delta;
+        }
+      }
+      if (!target) return false;
+      target.focus({preventScroll:true});
+    }
+    const left = direction * start * end / last;
+    if (behavior === 'smooth' && Math.abs(strip.scrollLeft - left) > 1) {
+      turning.set(strip, {start, last, end});
+    } else turning.delete(strip);
+    strip.scrollTo({left, behavior});
+    return true;
+  }
   surface.addEventListener('click', event => {
     const page = event.target.closest?.('.w-tool-page');
-    if (!page) return;
-    const strip = page.parentElement.querySelector(':scope > .w-toolbar');
-    const direction = strip.matches(':dir(rtl)') ? -1 : 1;
-    const step = strip.parentElement.dataset.slots ? strip.clientWidth : Math.max(40, strip.clientWidth - 36);
-    strip.scrollBy({left:direction * Number(page.dataset.step) * step,
-      behavior:win.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+    if (page) turn(page.parentElement.querySelector(':scope > .w-toolbar'), Number(page.dataset.step));
   });
   surface.addEventListener('keydown', event => {
     if (!event.target.matches?.('.w-toolbar > button')) return;
     const strip = event.target.closest(selector);
-    if (strip) navigateStrip(event, strip, ':scope > button');
+    if (strip) navigateStrip(event, strip, ':scope > button', false, false, turn);
   });
   return {
     scrollTools,
@@ -1683,6 +1741,7 @@ function composePageHeaders(root) {
         ? ':scope > :not(button,.w-toolbar-spacer:first-child,.w-toolbar-sep,.w-menu-popup[data-menu-for])'
         : ':scope > :not(button,.w-toolbar-sep,.w-menu-popup[data-menu-for])')) {
       header.classList.add('document-tools');
+      header.dataset.toolCount = commands.querySelectorAll(':scope > button').length;
       for (const [step, label] of [[-1, 'Previous tools'], [1, 'Next tools']]) {
         const page = header.ownerDocument.createElement('button');
         page.type = 'button';

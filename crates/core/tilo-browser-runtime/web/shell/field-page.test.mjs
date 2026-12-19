@@ -4218,6 +4218,74 @@ test('a touch file grid keeps two columns, folder navigation and selection separ
   assert.deepEqual(result, {paired:true, controls:true, path:true, clear:true});
 });
 
+test('narrow document pages reverse to the same tools and keyboard focus follows the column', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const html = '<header class="w-nav-head" style="width:254px"><div class="w-toolbar">' +
+    Array.from({length:11}, (_, i) => '<button class="w-btn icon-only" style="height:32px">' + i + '</button>').join('') +
+    '</div></header>';
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, body:${JSON.stringify(html)}, css:${JSON.stringify(css)}});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/notes', appId:'so.tilo.notes', onReady}));
+  })()`);
+  await tab.waitFor("!!document.querySelector('.document-tools[data-paged]')");
+  for (const dir of ['ltr', 'rtl']) {
+    const pages = await tab.evaluate(`(async () => {
+      const strip = pane.surface.querySelector('.w-toolbar');
+      strip.parentElement.dir = '${dir}';
+      const [prev, next] = pane.surface.querySelectorAll('.w-tool-page');
+      const tick = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const visible = () => [...strip.children].filter(b => {
+        const r = b.getBoundingClientRect();
+        return b.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2));
+      }).map(b => b.textContent);
+      await tick();
+      const path = [visible()];
+      for (const page of [next, next, prev, prev]) {
+        page.click();
+        await tick();
+        path.push(visible());
+      }
+      strip.children[1].focus();
+      return path;
+    })()`);
+    assert.deepEqual(pages[0], ['0','1','2','3','4']);
+    assert.deepEqual(pages[2], ['6','7','8','9','10']);
+    assert.deepEqual(pages[3], pages[1]);
+    assert.deepEqual(pages[4], pages[0]);
+    for (const [key, tool] of [['PageDown',pages[1][1]],['PageUp','1']]) {
+      await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key,code:key});
+      assert.equal(await tab.evaluate('document.activeElement.textContent'), tool);
+    }
+    await tab.evaluate("document.querySelector('.w-toolbar').children[4].disabled = true");
+    await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'PageDown',code:'PageDown'});
+    assert.ok(['3','5'].includes(await tab.evaluate('document.activeElement.textContent')));
+    await tab.evaluate(`(() => {
+      const tools = document.querySelector('.w-toolbar');
+      tools.children[4].disabled = false;
+      tools.scrollLeft = 0;
+    })()`);
+  }
+  await tab.send('Emulation.setEmulatedMedia', {features:[]});
+  await tab.evaluate(`(() => {
+    const tools = document.querySelector('.w-toolbar');
+    tools.children[1].focus();
+    for (let i = 0; i < 2; i++) {
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'PageDown', bubbles:true, cancelable:true}));
+    }
+  })()`);
+  await tab.waitFor("document.querySelector('.w-toolbar + .w-tool-page').disabled");
+  assert.equal(await tab.evaluate('document.activeElement.textContent'), '7');
+});
+
 test('a style menu stays below its tool without disturbing toolbar paging', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const html = open => '<header class="w-nav-head" style="width:320px"><div class="w-toolbar" role="toolbar">' +
