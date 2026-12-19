@@ -168,21 +168,27 @@ OCI index.
 For a boot rehearsal before the runtime is published, run
 `t test os-preview-seal-x86_64 os-preview-seal-aarch64`. These jobs build the
 native release binaries and use the temporary runtime publisher above.
-The install job checks the image and installs it in a private VM. The boot
-job starts the installed disk on native KVM through a disposable overlay.
-It checks that the greeter accepts input and no unit failed. Inspect ARM
-installation with `t log os-preview-install-aarch64` and boot with
-`t log os-preview-seal-aarch64`. For the complete signing rehearsal, run
-`t test os-preview-rehearsal-x86_64 os-preview-rehearsal-aarch64`. The
-signer uses temporary keys and writes to a local OCI layout. Preview
-artifacts stay out of the release jobs.
+For the complete signing rehearsal, run
+`t test os-preview-rehearsal-x86_64 os-preview-rehearsal-aarch64`.
+The signer uses temporary keys and writes to a local OCI layout.
+Preview artifacts stay out of the release jobs.
+
+To investigate a failure, use `t log --run RUN_ID CHECK` with the check
+that failed. Each stage can reuse its predecessors on unchanged inputs.
+
+| ARM64 check (substitute `x86_64` for an Intel or AMD guest) | What it verifies |
+| --- | --- |
+| `os-preview-install-aarch64` | The image passes its smoke checks and installs to a disk in a private VM. |
+| `os-preview-seal-aarch64` | Native KVM boots a disposable overlay of that disk. The greeter accepts input and no system unit fails. |
+| `os-preview-rehearsal-apply-aarch64` | The image installs again with test boot signatures and the sealed filesystem digest still matches. |
+| `os-preview-rehearsal-aarch64` | The saved archive matches its digest. Syft inventories it outside the VM, then the rehearsal signs and publishes locally. |
 
 For a Snapdragon laptop, use its exact profile, for example
 `t test os-preview-rehearsal-lenovo-21n1-oled`. The four profiles share
 the ARM64 programs, payload, kernel and system. Each preview checks its
 image size, hardware profile, update origin and generation before writing
-a local publication receipt. Record a boot
-and recovery on the exact laptop and panel separately.
+a local publication receipt. The generic ARM64 guest cannot exercise the
+laptop's device tree. Record boot and recovery on the exact laptop and panel.
 
 Run `t test os-release-runtime` before requesting the production image builds.
 It resolves the runtime for this checkout, verifies the Cosign signature on
