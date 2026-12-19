@@ -44,6 +44,8 @@ const SCRIPT: &str = concat!(
     "\n",
     include_str!("../../../../../tilo-browser-runtime/web/shell/pane-divider.mjs"),
     "\n",
+    include_str!("../../../../../tilo-browser-runtime/web/shell/visible-viewport.mjs"),
+    "\n",
     include_str!("page/page.mjs"),
 );
 

@@ -5239,7 +5239,7 @@ test('fallback touch message actions stay below the reply and fit a narrow conve
 
 async function hostedConversationFixture(t, options = {}) {
   const tab = await fixture(t, null, {}, options);
-  const script = ['./reply-motion.mjs', './reading-copy.mjs', './pane-divider.mjs', '../../../tilo-runtime/src/device/keep/web/page/page.mjs']
+  const script = ['./reply-motion.mjs', './reading-copy.mjs', './pane-divider.mjs', './visible-viewport.mjs', '../../../tilo-runtime/src/device/keep/web/page/page.mjs']
     .map(path => readFileSync(new URL(path, import.meta.url), 'utf8')).join('\n');
   const css = readFileSync(new URL('../../../../ui/ui-base/src/page.css', import.meta.url), 'utf8');
   await tab.evaluate(`(() => {
@@ -9045,4 +9045,79 @@ test('hosted Assistant keeps early words local across refusal, conflicting draft
   })()`);
   assert.deepEqual(cases, Array.from({length:6}, (_, index) =>
     [true,'My question',index === 3 ? 'Other draft' : '',0]));
+});
+
+// Headless Chromium has no software keyboard. Change only visual viewport
+// geometry, as on a phone where the layout viewport stays full height.
+async function phoneKeyboard(tab) {
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:390,height:780,deviceScaleFactor:1,mobile:false});
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.evaluate(`(() => {
+    const viewport = Object.assign(new EventTarget(), {scale:1, height:780, offsetTop:0});
+    Object.defineProperty(window,'visualViewport',{value:viewport});
+    window.keyboard = async (height, offsetTop = 0, scale = 1) => {
+      const event = height === viewport.height ? 'scroll' : 'resize';
+      Object.assign(viewport, {height, offsetTop, scale});
+      viewport.dispatchEvent(new Event(event));
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    };
+  })()`);
+}
+
+test('the phone keyboard leaves the early draft, conversation and split switch in reach', async t => {
+  const tab = await hostedConversationFixture(t);
+  await phoneKeyboard(tab);
+  const css = readFileSync(new URL('../../../tilo-runtime/src/device/keep/web/page/questions.css', import.meta.url), 'utf8');
+  await tab.evaluate(`(async () => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const {openingDraft,followVisibleViewport} = await import(window.hostedURL);
+    followVisibleViewport(window);
+    window.page = document.body.appendChild(document.createElement('div'));
+    page.id = 'tilo-page';
+    window.draft = openingDraft(page,{app:'assistant'}, () => {});
+    draft.waiting('opening');
+    document.querySelector('.tilo-opening textarea').focus();
+    await keyboard(286, 40);
+  })()`);
+  await tab.send('Input.insertText', {text:'Long question\n'.repeat(40)});
+  assert.deepEqual(await tab.evaluate(`(() => {
+    const box = document.querySelector('.tilo-opening-box').getBoundingClientRect();
+    return [box.top >= 40, box.bottom <= 326, document.activeElement.scrollHeight > document.activeElement.clientHeight];
+  })()`), [true,true,true]);
+  await tab.evaluate(`(() => {
+    page.innerHTML = '<div class="tilo-view"><section data-w="Docked"><main><p style="height:900px"></p></main>' +
+      '<footer><textarea class="tilo-field" data-submit data-p="12" data-a="value" data-w="RichInput"></textarea></footer></section></div>';
+    draft.shown('so.tilo.assistant');
+    window.editor = page.querySelector('textarea');
+    window.bounds = () => [page.getBoundingClientRect().top, editor.getBoundingClientRect().bottom,
+      editor === document.activeElement, editor.selectionEnd];
+  })()`);
+  await tab.evaluate("Promise.all(editor.getAnimations().map(a => a.finished)).then(() => true)");
+  assert.equal(await tab.evaluate("editor.scrollTop + editor.clientHeight >= editor.scrollHeight - 1"),true);
+  const [top, end, focused, caret] = await tab.evaluate('bounds()');
+  assert.deepEqual([top, end <= 326 && end > 310, focused, caret], [40,true,true,560]);
+  await tab.evaluate("page.dataset.beside=''; keyboard(286, 90)");
+  const split = await tab.evaluate('bounds()');
+  assert.deepEqual(split,[147,end + 50,true,560]);
+  await tab.evaluate('keyboard(143, 110, 2)');
+  assert.deepEqual(await tab.evaluate('bounds()'),split);
+  await tab.evaluate('keyboard(780)');
+  assert.deepEqual(await tab.evaluate('bounds()'),[57,end + 454,true,560]);
+  await tab.evaluate("keyboard(248)");
+  assert.equal(await tab.evaluate("editor.scrollTop + editor.clientHeight >= editor.scrollHeight - 1"),true);
+});
+
+test('the web shell fits above a keyboard and stops tracking it after disposal', async t => {
+  const tab = await fixture(t);
+  await phoneKeyboard(tab);
+  await tab.evaluate(`(async () => {
+    const {mountWebShell} = await import('/shell/host.mjs');
+    window.shell = mountWebShell({peer:{workspace:'test'}});
+    await keyboard(340, 64);
+  })()`);
+  assert.deepEqual(await tab.evaluate(`[document.body.getBoundingClientRect().top,
+    document.body.getBoundingClientRect().bottom, document.querySelector('.w-split-stage').clientHeight > 0]`),
+    [64,404,true]);
+  await tab.evaluate('shell.dispose(); keyboard(280, 40)');
+  assert.equal(await tab.evaluate('document.body.offsetHeight'),780);
 });

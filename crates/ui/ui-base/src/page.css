@@ -4,7 +4,8 @@
 @font-face{font-family:"Tilo Sans";font-style:italic;font-weight:400 700;font-display:swap;src:url("/fonts/TiloSans-Italic-Extended.woff2") format("woff2");unicode-range:U+0100-0107,U+010A-0113,U+0116-011B,U+011E-0123,U+0126-012B,U+012E-0130,U+0132-0133,U+0136-0137,U+0139-013E,U+0141-0148,U+014A-014D,U+0150-0151,U+0154-015B,U+015E-0161,U+0164-0165,U+0168-017E,U+01A0-01A1,U+01AF-01B0,U+01CD-01CE,U+0218-021B,U+0237,U+02C7,U+02D8-02D9,U+02DB,U+02DD,U+0300-0303,U+0306-0307,U+0309-030C,U+0312,U+031B,U+0323,U+0326-0328,U+0374-0375,U+037E,U+0384-038A,U+038C,U+038E-03A1,U+03A3-03CE,U+1E80-1E85,U+1E9E,U+1EA0-1EF9,U+20AB,U+2116,U+2190,U+2192,U+2194-2199;}
 *,*::before,*::after{box-sizing:border-box;}
 html,body{margin:0;height:100%;background:var(--tilo-ground);}
-.tilo-view{position:relative;height:100dvh;font-family:var(--tilo-faces,"Tilo Sans",system-ui,-apple-system,"Segoe UI",sans-serif);font-size:var(--tilo-body-size,14px);letter-spacing:var(--tilo-body-tracking,0);line-height:var(--tilo-body-leading,1.4);font-weight:var(--tilo-body-weight,400);color:var(--tilo-text);caret-color:var(--tilo-focus);--tilo-mono:ui-monospace,"SF Mono",Menlo,monospace;font-synthesis:none;text-rendering:geometricPrecision;-webkit-font-smoothing:antialiased;overflow:hidden;}
+#tilo-page:where(:not([data-state])){position:relative;top:var(--tilo-visible-top,0px);}
+.tilo-view{position:relative;height:var(--tilo-visible-height,100dvh);font-family:var(--tilo-faces,"Tilo Sans",system-ui,-apple-system,"Segoe UI",sans-serif);font-size:var(--tilo-body-size,14px);letter-spacing:var(--tilo-body-tracking,0);line-height:var(--tilo-body-leading,1.4);font-weight:var(--tilo-body-weight,400);color:var(--tilo-text);caret-color:var(--tilo-focus);--tilo-mono:ui-monospace,"SF Mono",Menlo,monospace;font-synthesis:none;text-rendering:geometricPrecision;-webkit-font-smoothing:antialiased;overflow:hidden;}
 .tilo-view ::selection{background:var(--tilo-selection-tint);}
 .tilo-view,.tilo-view *{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--tilo-text-dim) 35%,transparent) transparent;}
 .tilo-view::-webkit-scrollbar,.tilo-view *::-webkit-scrollbar{width:6px;height:6px;}
@@ -333,7 +334,7 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
 /* A docked message and its actions share one edge, as in ComposerRow.
    Let the draft grow locally between frames, then scroll within its own bounds. */
 .tilo-view [data-w="Docked"] > :not(:first-child) textarea.tilo-field[data-w="RichInput"][data-submit] {
-  height:auto!important;min-height:36px!important;max-height:clamp(44px,25dvh,12lh)!important;
+  height:auto!important;min-height:36px!important;max-height:clamp(44px,var(--tilo-visible-height,100dvh) / 4,12lh)!important;
   line-height:1.45;overflow-y:auto!important;overflow-wrap:anywhere;overscroll-behavior:contain;
   caret-color:var(--tilo-accent);
 }
@@ -414,7 +415,7 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
   contain:paint;
 }
 .tilo-result {
-  position:fixed;inset-block:0;inset-inline:var(--conversation-width,clamp(400px,44%,720px)) 0;z-index:10;
+  position:fixed;top:var(--tilo-visible-top,0px);height:var(--tilo-visible-height,100dvh);inset-inline:var(--conversation-width,clamp(400px,44%,720px)) 0;z-index:10;
   display:flex;flex-direction:column;min-width:0;
   background:var(--tilo-ground);color:var(--tilo-text);border-inline-start:1px solid var(--tilo-border);
   font:var(--tilo-label-size,14px)/1.4 var(--tilo-faces,"Tilo Sans",system-ui,sans-serif);
@@ -457,7 +458,7 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
 .tilo-result[data-expanded] {inset-inline:0;border:0;}
 @media (max-width:899px) {
   #tilo-page[data-beside],.tilo-result {--result-header:57px;}
-  #tilo-page[data-beside] {width:100%;position:fixed;inset:var(--result-header) 0 0;}
+  #tilo-page[data-beside] {width:100%;position:fixed;inset:calc(var(--tilo-visible-top,0px) + var(--result-header)) 0 auto;height:calc(var(--tilo-visible-height,100dvh) - var(--result-header));}
   #tilo-page[data-beside] .tilo-view {height:100%;}
   .tilo-result header {flex:none;height:var(--result-header);padding-inline:8px;pointer-events:auto;}
   .tilo-result header > :is(strong,.expand-work) {display:none;}

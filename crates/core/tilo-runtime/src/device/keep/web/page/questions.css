@@ -59,7 +59,10 @@
 }
 .tilo-opening {
     position: fixed;
-    inset: 0;
+    inset: var(--tilo-visible-top, 0px) 0 auto;
+    height: var(--tilo-visible-height, 100dvh);
+    box-sizing: border-box;
+    container: opening / size;
     z-index: 10;
     display: grid;
     place-items: center;
@@ -72,7 +75,7 @@
 .tilo-opening > div {
     width: min(100%, 660px);
     min-width: 0;
-    padding-bottom: 8dvh;
+    padding-bottom: 8cqh;
 }
 .tilo-opening h1 {
     margin: 0 0 22px;
@@ -97,7 +100,10 @@
     display: block;
     box-sizing: border-box;
     min-height: 3em;
-    max-height: 32dvh;
+    max-height: 32cqh;
+    max-height: round(down, 32cqh, 1lh);
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
     field-sizing: content;
     width: 100%;
     padding: 0;
@@ -130,8 +136,20 @@
     margin: 0 8px 1px 0;
     border-radius: 50%;
 }
+@container opening (height < 360px) {
+    .tilo-opening > div { padding-bottom: 0; }
+    .tilo-opening h1 { margin-bottom: 12px; font-size: 22px; }
+    .tilo-opening-box { padding: 10px 14px; }
+    .tilo-opening-bar { margin-top: 6px; }
+    .tilo-opening textarea { max-height: round(down, 100cqh - 100px, 1lh); }
+}
+@container opening (height < 240px) {
+    .tilo-opening h1 { display: none; }
+    .tilo-opening textarea { max-height: round(down, 100cqh - 54px, 1lh); }
+}
 .tilo-opening.local {
-    inset: 0 0 auto;
+    container-type: normal;
+    height: auto;
     padding: 12px;
     background: transparent;
     pointer-events: none;
@@ -140,7 +158,7 @@
 .tilo-opening.local + #tilo-page[data-state="refused"] { min-height: auto; }
 .tilo-opening.local > div { padding: 0; pointer-events: auto; }
 .tilo-opening.local h1 { display: none; }
-.tilo-opening.local textarea { max-height: 16dvh; }
+.tilo-opening.local textarea { max-height: calc(var(--tilo-visible-height, 100dvh) * .16); }
 .tilo-opening button {
     background: var(--tp-hover);
     color: var(--tp-ink);

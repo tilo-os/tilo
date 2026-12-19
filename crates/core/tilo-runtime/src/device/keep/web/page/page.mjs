@@ -1040,8 +1040,16 @@ export function openingDraft(page, address, typed) {
       field.setSelectionRange(input.selectionStart, input.selectionEnd, input.selectionDirection);
       typed(field);
     }
-    close();
+    // Move focus before removing the old editor so the keyboard stays up.
+    // preventScroll also leaves a long textarea showing its first line.
     if (active) field.focus({preventScroll:true});
+    if (input.value) {
+      const range = input.scrollHeight - input.clientHeight;
+      const atEnd = input.selectionStart === input.value.length;
+      const fraction = range > 0 ? input.scrollTop / range : 0;
+      field.scrollTop = (field.scrollHeight - field.clientHeight) * (atEnd ? 1 : fraction);
+    }
+    close();
     if (matchMedia('(prefers-reduced-motion: no-preference)').matches) {
       field.animate([{opacity:.65, translate:'0 4px'}, {opacity:1, translate:'0 0'}],
         {duration:160, easing:'cubic-bezier(.2,.8,.2,1)'});
@@ -1271,6 +1279,7 @@ function start() {
   };
   addEventListener('pagehide', closeCalls);
 
+  followVisibleViewport(window);
   const draft = openingDraft(page, config.address, field => typed(field));
   const say = (state, problem = null) => {
     page.dataset.state = state;

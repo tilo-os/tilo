@@ -9,6 +9,7 @@
 import {createWorkspaceClient, normalizeAppId} from './client.mjs';
 import {openWorkspaceCommand, workspaceCommands} from './workspace-commands.mjs';
 import {openNativeEditor} from './native-editor.mjs';
+import {followVisibleViewport} from './visible-viewport.mjs';
 import {workspaceStage, STAGE_CSS} from './stage.mjs';
 import {mountWindowGroup, takeWindowGroup, WINDOW_TABS_CSS} from './window-tabs.mjs';
 import {sharedPages, SHARED_PAGES_CSS} from './shared-pages.mjs';
@@ -388,7 +389,7 @@ const SPLIT_STAGE_CSS = `
 }
 .tilo-web-rail[data-launcher] {
   & .w-layer > .w-col > .w-row > .w-btn { min-height: 44px; }
-  & .w-panel { margin: 0; max-height: min(560px, 100dvh - 76px); }
+  & .w-panel { margin: 0; max-height: min(560px, var(--tilo-visible-height,100dvh) - 76px); }
   & .w-panel-body:empty { display: none; }
   & .w-panel-body > .w-list-row { flex: none; min-height: 44px; }
   & .w-panel-head { min-height: 0; overflow-y: auto; }
@@ -614,7 +615,8 @@ export function mountWebShell({
 
   // Minimal full-viewport 2-column (or compact bottom-bar) layout container; all visuals come from tilo-ui
   doc.documentElement.style.cssText = 'margin:0;padding:0;height:100%;overflow:hidden;';
-  doc.body.style.cssText = 'margin:0;padding:0;height:100%;overflow:hidden;display:flex;flex-direction:row;';
+  doc.body.style.cssText = 'margin:0;padding:0;height:var(--tilo-visible-height,100%);margin-top:var(--tilo-visible-top,0px);overflow:hidden;display:flex;flex-direction:row;';
+  const stopViewport = followVisibleViewport(doc.defaultView);
   applyThemeChrome(dark);
   doc.body.innerHTML = '';
 
@@ -890,9 +892,9 @@ export function mountWebShell({
     railSlot.querySelector('.w-view-toggle').hidden = overlayHere !== 'none' || Boolean(pageViewer?.watching);
     if (overlayHere !== 'none') {
       railSlot.style.position = 'fixed';
-      railSlot.style.inset = '0';
+      railSlot.style.inset = 'var(--tilo-visible-top,0px) 0 auto';
       railSlot.style.width = '100%';
-      railSlot.style.height = '100%';
+      railSlot.style.height = 'var(--tilo-visible-height,100%)';
       railSlot.style.overflow = 'visible';
       railSlot.style.zIndex = '50';
       railSlot.style.borderRight = '';
@@ -1848,6 +1850,7 @@ export function mountWebShell({
     },
     dispose() {
       commandDialog?.close();
+      stopViewport();
       if (resizeRaf) {
         (globalThis.cancelAnimationFrame || clearTimeout)(resizeRaf);
         resizeRaf = 0;
