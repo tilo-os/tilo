@@ -105,6 +105,43 @@ export async function launcherStarts(tab, url) {
   await key(tab, 'ArrowDown');
   assert.ok(await tab.evaluate('document.activeElement === rows()[0]'));
 
+  // Use the actual page keys, including their native scrolling default.
+  const page = async key => {
+    for (const type of ['rawKeyDown', 'keyUp']) {
+      await tab.send('Input.dispatchKeyEvent', {type, key, code:key, windowsVirtualKeyCode:key === 'PageDown' ? 34 : 33});
+    }
+  };
+  await tab.evaluate(`window.rowInView = () => {
+    const row = document.activeElement;
+    const r = row.getBoundingClientRect(), list = row.parentElement.getBoundingClientRect();
+    return r.top >= list.top - 1 && r.bottom <= list.bottom + 1 &&
+      row.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  }`);
+  await size(390, 844);
+  await until(tab, 'innerWidth === 390 && rowInView()', 'the compact catalogue');
+  await page('PageDown');
+  const portrait = await tab.evaluate('rows().indexOf(document.activeElement)');
+  assert.ok(portrait > 1 && portrait < await tab.evaluate('rows().length - 1') && await tab.evaluate('rowInView()'),
+    'PageDown moves the keyboard to a visible app without opening it');
+  await size(844, 270);
+  await until(tab, `innerHeight === 270 && rows()[${portrait}] === document.activeElement && rowInView()`,
+    'the same app visible after rotation');
+  await page('PageDown');
+  const landscape = await tab.evaluate('rows().indexOf(document.activeElement)');
+  console.log('Catalogue PageDown indices', {portrait, landscape});
+  assert.ok(landscape > portrait && landscape < portrait * 2 && await tab.evaluate('rowInView()'),
+    'a shorter panel pages fewer apps');
+  await page('PageUp');
+  assert.ok(await tab.evaluate(`rows()[${portrait}] === document.activeElement && rowInView()`));
+  await key(tab, 'End');
+  await page('PageDown');
+  assert.ok(await tab.evaluate('document.activeElement === rows().at(-1) && rowInView()'));
+  await key(tab, 'Home');
+  await page('PageUp');
+  assert.ok(await tab.evaluate('document.activeElement === rows()[0] && rowInView() && !pending.length'));
+  await size(1200, 800);
+  await until(tab, 'innerWidth === 1200 && rowInView()', 'the catalogue back at desktop width');
+
   await press('Search');
   await until(tab, 'field() === document.activeElement && !field().value', 'a fresh query');
   assert.ok(await tab.evaluate("!!trigger('Open') && !rail.innerText.includes('so.tilo.')"));
@@ -179,6 +216,15 @@ export async function launcherStarts(tab, url) {
   await until(tab, "document.activeElement === trigger('Search')", 'focus on the remounted compact trigger');
   await key(tab, 'k', 2);
   assert.ok(await tab.evaluate("field() === document.activeElement && !field().value && !rail.innerText.includes('Browser draft')"));
+  await page('PageDown');
+  assert.ok(await tab.evaluate('document.activeElement === field()'), 'a page key never leaves the query');
+  await key(tab, 'ArrowDown');
+  await tab.evaluate('window.start = document.activeElement');
+  await page('PageDown');
+  assert.ok(await tab.evaluate(`document.activeElement !== start && document.activeElement.matches('.w-ac-item') &&
+    rowInView() && !field().value`), 'paging the short results list only moves focus');
+  await key(tab, 'Escape');
+  await key(tab, 'k', 2);
   await tab.send('Input.insertText', {text: 'ca'});
   await key(tab, 'ArrowDown');
   await until(tab, "pending.length && document.activeElement.matches('.w-ac-item')", 'the first matching app');
@@ -200,6 +246,22 @@ export async function launcherStarts(tab, url) {
   await until(tab, "document.activeElement === trigger('Workspace') && !rail.querySelector('[role=menu]')",
     'focus returning to the live workspace button');
   await press('All apps');
+  assert.ok(await tab.evaluate('rows()[0] === document.activeElement && rowInView()'));
+  await page('PageDown');
+  const selected = await tab.evaluate("document.activeElement.innerText.trim()");
+  assert.ok(selected && await tab.evaluate('rows().indexOf(document.activeElement) > 0 && rowInView()'));
+  await key(tab, 'Enter');
+  await until(tab, `!rows().length && document.title === ${JSON.stringify(selected + ' — Tilo')}`,
+    'Enter opening the app reached by PageDown');
+  // The compact rail remounts after the full-screen panel disappears.
+  // A closed panel alone cannot establish that the next press reached it.
+  await until(tab, `(() => {
+    const button = trigger('All apps'), r = button?.getBoundingClientRect();
+    return r?.height && button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  })()`, 'the restored All apps button receiving hits');
+  await press('All apps');
+  assert.ok(await tab.evaluate(`rows()[0] === document.activeElement && rowInView() &&
+    rows()[0].innerText.trim() !== ${JSON.stringify(selected)}`), 'reopening Apps focuses a different row');
   await key(tab, 'Enter');
   await until(tab, "!rows().length && location.search !== '?app=assistant'", 'opening the focused application');
   assert.ok(await tab.evaluate("document.activeElement !== trigger('All apps')"));

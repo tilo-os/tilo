@@ -2190,11 +2190,21 @@ export function mountWebShell({
   };
   globalThis.addEventListener?.('hashchange', onHashChange);
 
+  // The catalogue and Search each scroll their own rows. Leave the query,
+  // filters and the rest of the desktop to their own keyboard handling.
+  function launcherRow() {
+    const row = doc.activeElement;
+    if (!railSlot.contains(row)) return;
+    if (overlayHere === 'apps' && row.matches('.w-panel-body > .w-list-row.interactive')) return row;
+    if (overlayHere === 'launcher' && row.matches('.w-ac-list > .w-ac-item:enabled')) return row;
+  }
+
   const onWindowResize = () => {
     if (resizeRaf) return;
     resizeRaf = (globalThis.requestAnimationFrame || (fn => setTimeout(fn, 16)))(() => {
       resizeRaf = 0;
       updateRailWidth();
+      launcherRow()?.scrollIntoView({block:'nearest', inline:'nearest', behavior:'instant'});
     });
   };
   globalThis.addEventListener?.('resize', onWindowResize);
@@ -2212,16 +2222,37 @@ export function mountWebShell({
   // Global Ctrl+K / Cmd+K opens real `apps/tl/shell/launcher.tl`
   const onKeyDown = ev => {
     if (recovery || switching || commandDialog?.open || ev.isComposing || ev.keyCode === 229) return;
-    if (overlayHere === 'apps' && !ev.altKey && !ev.metaKey && !ev.ctrlKey &&
-        ev.target?.matches?.('.w-list-row.interactive')) {
-      const apps = [...railSlot.querySelectorAll('.w-panel-body .w-list-row.interactive')];
-      const index = apps.indexOf(ev.target);
-      const next = {Home: 0, End: apps.length - 1, ArrowDown: index + 1, ArrowUp: index - 1};
-      if (index >= 0 && Object.hasOwn(next, ev.key)) {
+    const page = ev.key === 'PageDown' ? 1 : ev.key === 'PageUp' ? -1 : 0;
+    const appMove = overlayHere === 'apps' && ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(ev.key);
+    if ((page || appMove) && !ev.defaultPrevented && !ev.altKey && !ev.metaKey &&
+        !ev.ctrlKey && !ev.shiftKey && ev.target === launcherRow()) {
+      const list = ev.target.parentElement;
+      const rows = [...list.querySelectorAll(overlayHere === 'apps'
+        ? ':scope > .w-list-row.interactive' : ':scope > .w-ac-item:enabled')]
+        .filter(row => !row.matches('[inert], [hidden], [aria-disabled=true], [aria-hidden=true]') &&
+          row.getClientRects().length);
+      const index = rows.indexOf(ev.target);
+      if (index < 0) return;
+      if (page) {
+        // Measure the live page, including wrapped titles and group headings.
+        // At either end keep the last row focused instead of scrolling past it.
         ev.preventDefault();
-        apps[(next[ev.key] + apps.length) % apps.length].focus();
+        const top = ev.target.getBoundingClientRect().top;
+        let target = index;
+        while (rows[target + page]) {
+          const distance = rows[target + page].getBoundingClientRect().top - top;
+          if (target !== index && Math.abs(distance) > list.clientHeight) break;
+          target += page;
+        }
+        if (target === index) ev.target.scrollIntoView({block:'nearest', inline:'nearest', behavior:'instant'});
+        else list.scrollBy({top: rows[target].getBoundingClientRect().top - top, behavior:'instant'});
+        rows[target].focus();
         return;
       }
+      const next = {Home: 0, End: rows.length - 1, ArrowDown: index + 1, ArrowUp: index - 1};
+      ev.preventDefault();
+      rows[(next[ev.key] + rows.length) % rows.length].focus();
+      return;
     }
     if ((ev.metaKey || ev.ctrlKey) && String(ev.key || '').toLowerCase() === 'k') {
       ev.preventDefault();
