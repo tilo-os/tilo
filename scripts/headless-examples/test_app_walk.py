@@ -683,6 +683,103 @@ def live_action(app, resource, action, params=(), peer="12"):
                        "params": [{"name": p, "ty": "text", "required": True} for p in params]}}
 
 
+class ShellStoryName(unittest.TestCase):
+    """The actual story and session codec, with an in-memory wire and saved-name read."""
+
+    @classmethod
+    def setUpClass(cls):
+        shell = HERE.parents[1] / "os/containers/tilo-lounge/stories/shell"
+        with mock.patch.object(sys, "path", [str(shell), *sys.path]):
+            import story
+        cls.story = story
+
+    def setUp(self):
+        # Skip Person's setup of a desktop. No session or identity is created.
+        self.one = self.story.Person.__new__(self.story.Person)
+        self.one.key, self.one.name = "ada", "Ada"
+        self.one.story = mock.Mock()
+        self.one.session = walk.real_apps.Session(HERE)
+        self.one.session.control = self.control
+        self.one.state = mock.MagicMock()
+        self.record = self.one.state.__truediv__.return_value
+        self.record.is_file.return_value = True
+        self.record.read_text.return_value = json.dumps({"display_name": "Ada"})
+        self.address = {"resource": "session:people", "action": "set-name"}
+        self.offer = {"app_id": "so.tilo.session", "provider": "session.services",
+                      "action": {"address": self.address}}
+        self.rows = [self.offer]
+        self.calls = []
+        self.reads = 0
+        self.face = "Ada: open your card"
+        self.shown = [20, 0, 40, 30]
+        self.status = {"Completed": {"output": {}}}
+        self.stale = False
+
+    def control(self, request):
+        if request.get("op") == "list_targets":
+            self.reads += 1
+            return {"targets": [{"name": self.face, "shown": self.shown, "pressable": True}]}
+        message = request["message"]
+        if "CatalogueRequest" in message:
+            page = {"revision": "1", "exhausted": True, "rows": self.rows}
+            return walk.real_apps.frame({"CatalogueResponse": {"correlation": 1, "result": {"Ok": page}}})
+        call = message["Invoke"]
+        self.calls.append(call)
+        return walk.real_apps.frame({"Receipt": {
+            "invocation": "earlier" if self.stale else call["invocation"], "status": self.status,
+        }})
+
+    def test_only_the_sessions_offered_rename_can_reach_either_face(self):
+        other = dict(self.offer, app_id="other", provider="other")
+        for label in ("Ada: open your card", "Ada: style and workspaces"):
+            self.rows = [other, self.offer]
+            self.face = label
+            self.one.name_self("Ada")
+            self.assertEqual(self.calls[-1]["target"], {"provider": "session.services",
+                                                        "address": self.address})
+            self.assertEqual(self.calls[-1]["argument"], {"Json": {"name": "Ada"}})
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(self.record.read_text.call_count, 2)
+        for rows in ([], [other], [self.offer, self.offer]):
+            self.rows = rows
+            with self.assertRaises(walk.Failed):
+                self.one.name_self("Ada")
+        self.assertEqual(len(self.calls), 2)
+
+    def test_no_bar_poll_or_replay_for_an_unverified_rename_even_if_the_name_already_matches(self):
+        failed = {"code": "refused", "message": "private marker", "retryable": False}
+        for status, stale in (
+            ({"Completed": {"output": {}}}, True), ("Accepted", False),
+            ({"Failed": {"error": failed}}, False), ({"Rejected": {"error": "NotPermitted"}}, False),
+            ({"Cancelled": {"message": "private marker"}}, False),
+        ):
+            with self.subTest(status=next(iter(status)) if isinstance(status, dict) else status):
+                self.status, self.stale = status, stale
+                self.calls.clear()
+                with self.assertRaises(walk.Failed) as denied:
+                    self.one.name_self("Ada")
+                self.assertNotIn("private marker", str(denied.exception))
+                self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.reads, 0)
+        self.record.read_text.assert_not_called()
+
+    def test_a_completed_rename_still_needs_the_exact_face_and_the_kept_name(self):
+        for label, shown in (("Dr Ada: open your card", self.shown), (self.face, None)):
+            with mock.patch.object(self, "face", label), mock.patch.object(self, "shown", shown), \
+                    mock.patch.object(walk.real_apps, "time") as clock:
+                clock.monotonic.return_value = 0
+                clock.sleep.side_effect = lambda _: setattr(clock.monotonic, "return_value", 15)
+                with self.assertRaisesRegex(walk.Failed, "bar naming"):
+                    self.one.name_self("Ada")
+        self.record.read_text.assert_not_called()
+        self.record.read_text.return_value = json.dumps({"display_name": "Adele"})
+        with self.assertRaisesRegex(walk.Failed, "identity"):
+            self.one.name_self("Ada")
+        self.record.read_text.return_value = json.dumps({"display_name": "Ada"})
+        self.one.name_self("Ada")
+        self.assertEqual(len(self.calls), 4)
+
+
 class BrowserStory(unittest.TestCase):
     """The Nextcloud stories use the real session codec with an offline transport."""
 

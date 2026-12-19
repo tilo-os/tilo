@@ -42,7 +42,9 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[4]
 sys.path.insert(0, str(REPO / "scripts/headless-examples"))
 
-from real_apps import BUILD, Failed, Session, address, prepare, run, until  # noqa: E402,F401
+from real_apps import (  # noqa: E402,F401
+    BUILD, Failed, Session, address, checked_output, invocation, prepare, run, until,
+)
 
 BUDGETS = json.loads((HERE.parent / "budgets.json").read_text())
 # How often a running shell is filmed. A snapshot of a software-rendered shell takes a while of
@@ -237,20 +239,23 @@ class Person:
         """Give this person the name `name` as a person does: the session renames the person at
         this device, which is the one action their own card's name field runs. Read back off the
         bar and the identity record the rename keeps it in."""
-        def rename() -> dict:
-            rows = self.session.actions("set-name")
-            found = next((row for row in rows if address(row) == ("session:people", "set-name")),
-                         None)
-            if found is None:
-                raise Failed(f"{self.name}'s session offers no rename of the person at this "
-                             f"device; it lists "
-                             f"{[row.get('title') or row.get('name') for row in rows][:20]}")
-            self.session.invoke_row(found, {"name": name})
-            return found
-
-        self.story.note(f"{self.key}-rename", str(rename().get("title") or "set-name"))
+        offers = [row for row in self.session.actions("set-name")
+                  if row.get("app_id") == SHELL and address(row) == ("session:people", "set-name")]
+        if len(offers) != 1:
+            raise Failed("expected one session rename for the person at this device")
+        offer, = offers
+        # Completion is the session taking the rename. Its bar and the saved name
+        # must still agree, even when the previous name already matched.
+        request = invocation(offer["provider"], *address(offer), {"name": name}, 10000)
+        try:
+            checked_output(self.session, request, "the session rename")
+        except Failed:
+            raise Failed("no matching completed reply to the session rename") from None
+        self.story.note(f"{self.key}-rename", str(offer.get("title") or "set-name"))
+        faces = face_names(name)
         until(f"{self.name}'s bar naming them",
-              lambda: any(self.shows(named) for named in face_names(name)), 15, 0.2)
+              lambda: any(target.get("name") in faces and target.get("shown")
+                          for target in self.targets()), 15, 0.2)
         record = self.state / "config/tilo/identity/primary.json"
         kept = json.loads(record.read_text()).get("display_name") if record.is_file() else None
         if kept != name:
