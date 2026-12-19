@@ -3675,3 +3675,57 @@ fn task_without_status_matches_default_after_reopen() {
         ask(json!({"status":{"enum":backlog.ty,"variant":"backlog","fields":{"bad":1}}})).is_err()
     );
 }
+
+#[test]
+fn project_pages_match_the_declared_kind() {
+    use serde_json::{Value as Json, json};
+    use tilolang_tilo::naming::resource_id;
+
+    let (ada, root) = workspace();
+    let project = call(&ada, "new_project", vec![root.clone()]);
+    let area = call(&ada, "new_project", vec![root.clone()]);
+    call(&ada, "rename", vec![area.clone(), Value::text("Orchard")]);
+    call(
+        &ada,
+        "set_kind",
+        vec![area.clone(), case(&ada, "Kind", "area")],
+    );
+    ada.commit();
+    let read = ada.fork("ben", PACKAGES);
+    let id = |item: &Value| resource_id(APP, &target(item).unwrap());
+    let ask = |filter: Json| {
+        read.host.answer_read(
+            &json!({"item":id(&root),"field":"projects","where":filter,"limit":10}),
+            read.host.viewer(),
+        )
+    };
+    let ids = |filter| {
+        ask(filter).unwrap()["fields"]["projects"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["item"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(json!({})).len(), 2);
+    assert_eq!(ids(json!({"name":"Orchard"})), [id(&area)]);
+    for (name, expected) in [("project", &project), ("area", &area)] {
+        let Value::Enum(kind) = case(&read, "Kind", name) else {
+            panic!()
+        };
+        for value in [
+            json!(name),
+            json!(kind.variant),
+            json!({"variant":name}),
+            json!({"enum":kind.ty,"variant":kind.variant,"fields":{}}),
+        ] {
+            assert_eq!(ids(json!({"kind":value})), [id(expected)], "{value}");
+        }
+    }
+    assert!(ids(json!({"kind":"project","name":"Orchard"})).is_empty());
+    let Value::Enum(low) = case(&read, "Priority", "low") else {
+        panic!()
+    };
+    assert!(ask(json!({"kind":low.variant})).is_err());
+    assert!(ask(json!({"kind":"unknown"})).is_err());
+}
