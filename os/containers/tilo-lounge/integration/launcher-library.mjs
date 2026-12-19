@@ -17,14 +17,19 @@ export async function launcherLibrary(tab, url) {
   await new Promise(resolve => site.listen(0, '127.0.0.1', resolve));
   try {
     const origin = 'http://127.0.0.1:' + site.address().port;
-    await exercise(tab, url, origin, requests);
+    await exercise(tab, url, origin, true);
+    assert.deepEqual(requests.splice(0), ['/bread','/bread','/bread','/bread']);
+    await exercise(tab, url, origin, false, requests);
   } finally { site.closeAllConnections(); site.close(); }
 }
 
-async function exercise(tab, url, origin, requests) {
-  await tab.send('Emulation.setDeviceMetricsOverride', {width:1200, height:800, deviceScaleFactor:1, mobile:false});
-  await tab.navigate(url + '/blank.html?app=browser');
-  await tab.waitFor('location.pathname === "/blank.html" && !!document.body');
+async function exercise(tab, url, origin, strip, requests) {
+  const [width, height, deviceScaleFactor] = strip ? [1000, 596, 2] : [1200, 800, 1];
+  await tab.send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor, mobile:false});
+  await tab.send('Network.setUserAgentOverride', {userAgent:await tab.evaluate('navigator.userAgent'),acceptLanguage:strip ? 'de-DE' : 'en-US'});
+  const page = url + '/blank.html?app=browser&strip=' + strip;
+  await tab.navigate(page);
+  await tab.waitFor('location.href === ' + JSON.stringify(page) + ' && !!document.body');
   await tab.evaluate(`import('/v/previous/shell/host.mjs').then(({mountWebShell}) => {
     const person = 'a'.repeat(64), workspace = 'garden';
     window.reports = [];
@@ -77,6 +82,7 @@ async function exercise(tab, url, origin, requests) {
     await click(tab, ...pos);
   }
   await until(tab,'!!address() && !document.querySelector(".w-window-bar").hidden','Browser ready');
+  if (strip) return sixthTab(tab, origin, press);
   await press('address()');
   await tab.send('Input.insertText',{text:origin + '/garden'});
   await key(tab,'Enter');
@@ -195,4 +201,49 @@ async function exercise(tab, url, origin, requests) {
   await tab.evaluate('session.abort()');
   await until(tab,'!original.isConnected && !document.querySelector(".w-webview-frame") && !sessionStorage.getItem("tilo-window-group")','retirement');
   assert.deepEqual(requests,['/garden','/seeds','/garden']);
+}
+
+async function sixthTab(tab, origin, press) {
+  for (let count = 2; count <= 6; count++) {
+    await press('newTab()');
+    await until(tab, 'document.querySelectorAll(".w-window-tab").length === ' + count +
+      ' && address() === document.activeElement', 'fresh address');
+  }
+  await tab.send('Input.insertText', {text:origin + '/bread'});
+  await tab.evaluate(`(() => {
+    window.strip = document.querySelector('.w-window-tabs');
+    window.position = () => {
+      const r = selected().getBoundingClientRect(), b = strip.getBoundingClientRect();
+      return [b.left, b.right, strip.scrollLeft, r.left, r.right,
+        selected().contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2)), document.activeElement === address()];
+    };
+  })()`);
+  const settle = () => tab.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(position()))))');
+  const submit = async n => {
+    await key(tab,'Enter');
+    await until(tab,'reports.length === ' + n, 'page submission ' + n);
+    const p = await settle();
+    console.log('Sixth tab', n, p);
+    assert.ok(p[6], 'address still focused');
+    if (n === 4) assert.equal(p[2], 0);
+    else assert.ok(p[5] && p[3] >= p[0] && p[4] <= p[1], 'title in reach');
+  };
+  await submit(1);
+  await submit(2);
+  assert.equal(await tab.evaluate('address().value'),origin + '/bread');
+  assert.equal(await tab.evaluate('JSON.parse(sessionStorage.getItem("tilo-window-group")).tabs[5].origin'),origin);
+  // Model a temporary loss of the button's intrinsic width. The browser
+  // clamps the offset before the strip returns to its former width.
+  await tab.evaluate(`window.addEventListener('keydown', () => {
+    const again = document.querySelector('.w-window-again');
+    again.style.cssText = "width:46px;white-space:nowrap;overflow:hidden";
+    window.wide = position();
+    again.removeAttribute('style');
+    window.clipped = position();
+  }, {once:true, capture:true})`);
+  await submit(3);
+  assert.ok(await tab.evaluate('wide[1] > clipped[1] && !clipped[5]'));
+  await tab.evaluate('strip.scrollLeft = 0');
+  await settle();
+  await submit(4);
 }

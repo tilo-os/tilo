@@ -319,7 +319,8 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
     back.disabled = !enabled || !at(current, -1);
     forward.disabled = !enabled || !at(current, 1);
     again.hidden = !enabled || !canRepeat(current);
-    again.textContent = say('again', 'Open starting address in a new tab…');
+    const againLabel = say('again', 'Open starting address in a new tab…');
+    if (again.textContent !== againLabel) again.textContent = againLabel;
     resume.hidden = !current.resume && !offer;
     resume.disabled = !enabled || !current.view?.addressReady();
     resume.textContent = current.resume ? say('resume', 'Open { $site }/', {site:current.resume}) : '';
@@ -336,7 +337,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
       tab.button.setAttribute('aria-selected', String(selected));
       tab.button.classList.toggle('active', selected);
       const name = caption(tab);
-      tab.title.textContent = name;
+      if (tab.title.textContent !== name) tab.title.textContent = name;
       label(tab.button, name);
       label(tab.close, say('close', 'Close tab { $name }', {name}));
       tab.close.tabIndex = selected ? 0 : -1;
@@ -361,6 +362,10 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
     } else return;
     remember();
     render();
+    // A transiently wider strip can clamp its scroll offset and settle at
+    // the same width, with no resize callback. Measure the final bar on a
+    // submission only if the person was still following the selected tab.
+    if (followSelection && submitted && at(tab) === submitted && tab === current) alignStrip(true);
   }
   function visit(event, by) {
     const tab = current;
