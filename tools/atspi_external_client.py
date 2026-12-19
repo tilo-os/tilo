@@ -512,7 +512,8 @@ def open_in_session(
         windows = session_windows(shell)
         command("tilo", "open", package)
         return opened_window(address, shell, before_buses, before_pids, windows, app_name)
-    query = action or app_name
+    label = action or app_name
+    query = label
     field = open_search_field(shell)
     deadline = time.monotonic() + LAUNCH_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
@@ -530,8 +531,19 @@ def open_in_session(
         except CheckError:
             field = wait_for_shell_node(shell, APP_QUERY, editable=True)
             continue
-        rows = palette.clickable(tree, query)
+        rows = palette.clickable(tree, label)
         if not rows:
+            continue
+        # A recent place and the app can both be called "Notes".
+        # Narrow the search before pressing anything. The installed id is
+        # searchable, but the app's accessible name stays the same.
+        if len(rows) > 1 and not action:
+            if query == app_name:
+                app_id = package_id_for(app_name)
+                if not app_id or app_id == query:
+                    raise CheckError(f"cannot distinguish {len(rows)} results named {label!r}")
+                query = app_id
+            # The old suggestions can remain while the new query runs.
             continue
         # Live search can replace the initial local result. Re-read the
         # list only when AT-SPI explicitly refused or removed that row.
