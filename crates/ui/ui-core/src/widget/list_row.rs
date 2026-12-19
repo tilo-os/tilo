@@ -1302,6 +1302,7 @@ pub struct ListRow {
     hand_on: tilo_ui_base::motion::HandOn<KeptRow>,
     card: bool,
     card_lift: Option<Box<super::card::CardLift>>,
+    painted_selection: Option<bool>,
     measured_title_lines: u8,
     dense: bool,
     /// Stands as a row of an outline ([`Self::outline`]).
@@ -1430,6 +1431,7 @@ impl ListRow {
             hand_on: tilo_ui_base::motion::HandOn::default(),
             card: false,
             card_lift: None,
+            painted_selection: None,
             measured_title_lines: 1,
             dense: false,
             outline: false,
@@ -3312,6 +3314,7 @@ impl Widget for ListRow {
         let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
         if env.should_cull(self.outer()) {
             self.card_lift = None;
+            self.painted_selection = None;
             return;
         }
         self.follow_portraits();
@@ -3336,13 +3339,28 @@ impl Widget for ListRow {
             );
             self.check_pose = Some(self.check.pose(now));
         }
-        // Only allocate motion for a card the pointer actually visits.
+        // Keep resting rows allocation-free. Keyboard and remote selection
+        // changes can arrive without the pointer ever visiting this card.
         let mut lift = self.card_lift.take();
+        if self.card
+            && lift.is_none()
+            && let Some(previous) = self.painted_selection
+            && previous != self.selected
+        {
+            lift = Some(Box::new(super::card::CardLift::at_selection(previous)));
+        }
+        self.painted_selection = self.card.then_some(self.selected);
         self.title_elided = self.with_face(|face| {
             let state = face.interaction;
             let fill = if face.card && (state.hovered || state.pressed || lift.is_some()) {
                 let motion = lift.get_or_insert_with(Default::default);
-                let fill = motion.fill(theme, state, true, self.feel.over(theme.motion()));
+                let fill = motion.fill(
+                    theme,
+                    state,
+                    true,
+                    face.selected,
+                    self.feel.over(theme.motion()),
+                );
                 if !motion.pending && !state.pressed && !state.hovered {
                     lift = None;
                 }

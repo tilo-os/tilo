@@ -13,9 +13,9 @@ view layouts(s: Shell) {
         workspace_gallery(viewing)
         window_button_picker(s)
         section("Bars and docks") {
-            row(gap: .related, align: .center) {
-                ui.Text(access(s), role: .subheading)
-                if s.tuned {
+            if s.tuned {
+                row(gap: .related, align: .center, wrap: true) {
+                    ui.Text(access(s), role: .label)
                     spacer
                     button(reset(s))
                 }
@@ -235,11 +235,11 @@ view layout_card(s: Shell, preset: ChromePreset) {
             row(align: .center, gap: .tight) {
                 ui.Text(preset_title(preset), role: .label, fill)
                 if chosen {
-                    ui.Badge("In use", tone: .success)
+                    ui.Icon(.circle_check, accent: true, size: .small)
                 }
             }
-            preview(preset)
-            ui.Text(describe(preset), role: .caption, secondary: true, lines: 2)
+            preview(preset, chosen)
+            ui.Text(describe(preset), role: .caption, secondary: true)
         }
         on activate: apply(s, preset)
     }
@@ -248,23 +248,21 @@ view layout_card(s: Shell, preset: ChromePreset) {
 /// What a preset is, in a sentence.
 fn describe(preset: ChromePreset) -> Text {
     if preset == .tilo {
-        "Top bar and a floating dock with app tiles."
+        "Top bar and a floating dock."
     } else if preset == .macos {
-        "App menus above and a magnifying dock below."
+        "App menus and a magnifying dock."
     } else if preset == .windows {
-        "Centered apps and status in one taskbar."
+        "Centered apps in a single taskbar."
     } else if preset == .gnome {
-        "Top bar with the overview on demand."
+        "Top bar with an overview."
     } else if preset == .windows_desktop {
-        "Floating windows, app menus and a small dock."
-    } else {
-        "Move to an edge to reveal the bar or dock."
-    }
+        "App menus and a smaller dock."
+    } else { "Reveal the bar and dock at the edges." }
 }
 
 /// A preset's shell in miniature: where its bar and dock stand, how they sit, and what they hold,
 /// drawn with the same views and materials the shell itself uses at the size a card gives them.
-view preview(preset: ChromePreset) {
+view preview(preset: ChromePreset, chosen: Bool) {
     let has_bar = preset == .tilo
         or preset == .macos
         or preset == .gnome
@@ -273,7 +271,7 @@ view preview(preset: ChromePreset) {
         or preset == .macos
         or preset == .windows
         or preset == .windows_desktop
-    stack(gap: .tight, height: 9.5rem) {
+    stack(gap: .tight, height: 11.5rem) {
         if preset == .minimal {
             row(align: .center, distribute: .center, padding: .tight) {
                 ui.Badge("Top edge", tone: .neutral)
@@ -292,11 +290,13 @@ view preview(preset: ChromePreset) {
         }
         // Keep the same windows between the real bar and dock so their
         // placement stays easy to compare across presets.
+        let lift = if chosen { 0.08 } else { 0.0 }
         row(align: .center, distribute: .center, fill) {
             ui.Drawing(
                 preview_sheet(0.33, 0.04, 0.52, 0.74, false)
-                    + preview_sheet(0.12, 0.2, 0.52, 0.74, true),
+                    + preview_sheet(0.12, 0.2 - lift, 0.52, 0.74, true),
                 meaning: .decoration,
+                motion: .brisk,
                 width: .some(132.0),
                 height: .some(44.0),
             )
@@ -312,9 +312,7 @@ view preview(preset: ChromePreset) {
                     fill: if preset == .windows { 1 } else { 0 },
                     material: if preset == .windows { .calm } else { .glass },
                 ) {
-                    row(align: .center, padding: .tight) {
-                        preview_dock(preset)
-                    }
+                    preview_dock(preset)
                 }
             }
         }
@@ -334,7 +332,9 @@ view preview_bar(preset: ChromePreset) {
         }
         spacer
         ui.Text("4:28", role: .caption, numeric: true)
-        spacer
+        if preset != .macos and preset != .windows_desktop {
+            spacer
+        }
         ui.Icon(.bell, size: .small)
     }
 }
@@ -343,15 +343,30 @@ view preview_bar(preset: ChromePreset) {
 view preview_dock(preset: ChromePreset) {
     row(
         gap: .tight,
-        align: .center,
+        align: if preset == .macos { .end } else { .center },
         distribute: .center,
         fill: if preset == .windows { 1 } else { 0 },
     ) {
-        ui.Icon(.layout_grid, size: if preset == .macos { .large } else { .regular }, tile: true)
+        // Show the wave at its peak without putting a second set of
+        // interactive shortcuts inside the card.
+        if preset == .windows {
+            spacer
+        }
+        ui.Icon(.layout_grid, size: .regular, tile: true)
         ui.Icon(.notebook, size: if preset == .macos { .large } else { .regular }, tile: true)
-        ui.Icon(.mail, size: if preset == .macos { .large } else { .regular }, tile: true)
+        ui.Icon(
+            .mail,
+            size: if preset == .macos {
+                .preview
+            } else if preset == .windows_desktop { .large } else { .regular },
+            tile: true,
+        )
         ui.Icon(.message_square, size: if preset == .macos { .large } else { .regular }, tile: true)
-        ui.Icon(.folder, size: if preset == .macos { .large } else { .regular }, tile: true)
+        ui.Icon(.folder, size: .regular, tile: true)
+        if preset == .windows {
+            spacer
+            ui.Text("4:28", role: .caption, numeric: true)
+        }
     }
 }
 

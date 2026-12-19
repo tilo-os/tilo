@@ -763,7 +763,6 @@ d-outvdzmi = Layouts
     .w-bars-and-docks = Leisten und Docks
 
 d-5q3okayl = Layoutkarte
-    .w-in-use = In Gebrauch
 
 d-mwph24zz = Vorschau
     .w-top-edge = Oberer Rand
@@ -1324,12 +1323,12 @@ d-ye5kpa4r = Vorlagentitel
     .w-minimal = Minimal
 
 d-3rrz5qxq = Beschreibung
-    .w-top-bar-and-a-floating-dock = Obere Leiste und schwebendes Dock mit App-Kacheln.
-    .w-app-menus-above-and-a-magnifying = App-Menüs oben und ein Dock mit Vergrößerung unten.
-    .w-centered-apps-and-status-in-one = Taskleiste mit zentrierten Apps und Statusanzeige.
-    .w-top-bar-with-the-overview-on = Obere Leiste mit Übersicht auf Abruf.
-    .w-floating-windows-app-menus-and-a = Frei bewegliche Fenster, App-Menüs und ein kleines Dock.
-    .w-move-to-an-edge-to-reveal = Bewege den Zeiger zum Rand, um Leiste oder Dock einzublenden.
+    .w-top-bar-and-a-floating-dock = Obere Leiste und schwebendes Dock.
+    .w-app-menus-and-a-magnifying-dock = App-Menüs und Dock mit Vergrößerung.
+    .w-centered-apps-in-a-single-taskbar = Eine Taskleiste mit zentrierten Apps.
+    .w-top-bar-with-an-overview = Obere Leiste mit Übersicht.
+    .w-app-menus-and-a-smaller-dock = App-Menüs und kleineres Dock.
+    .w-reveal-the-bar-and-dock-at = Leiste und Dock am Rand einblenden.
 
 d-lpwr6szi = Ungelesen-Zeile
     .w-all-read = Alles gelesen

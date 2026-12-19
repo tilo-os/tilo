@@ -156,7 +156,7 @@ impl ListRowFace<'_> {
 
         let (ground, under) = if self.card {
             let under = fill.unwrap_or_else(|| {
-                crate::widget::card::surface_fill(theme, self.interaction, true)
+                crate::widget::card::surface_fill(theme, self.interaction, true, self.selected)
             });
             crate::widget::card::paint_surface(
                 ctx,

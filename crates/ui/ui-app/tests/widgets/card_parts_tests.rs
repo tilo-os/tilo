@@ -451,6 +451,56 @@ fn a_pressable_card_activates_but_its_own_actions_do_not_open_it() {
 }
 
 #[test]
+fn selecting_a_card_without_hover_fades_in_place_and_can_reverse() {
+    for row in [false, true] {
+        let item: Element = if row {
+            Box::new(
+                ListRow::new("open", "Release notes")
+                    .card()
+                    .on_activate(|| {}),
+            )
+        } else {
+            Box::new(Card::new(Box::new(Text::new("Workshop"))).on_activate("open", || {}))
+        };
+        let mut driver = Driver::new_with_theme(
+            tilo_ui_app::State::new(),
+            Box::new(Column::new().with_no_padding().push(item)),
+            (400, 300),
+            Theme::light().with_reduce_motion(false),
+        );
+        let start = rect(find(&driver.inspection().root, "open"));
+        let moving = |driver: &mut Driver| {
+            if row {
+                driver.with_widget_mut(|item: &mut ListRow| item.needs_animation_frame())
+            } else {
+                driver.with_widget_mut(|item: &mut Card| item.needs_animation_frame())
+            }
+        };
+        assert_eq!(moving(&mut driver), Some(false));
+        for selected in [true, false, true] {
+            if row {
+                driver
+                    .with_widget_mut(|item: &mut ListRow| item.set_selected(selected))
+                    .unwrap();
+            } else {
+                driver
+                    .with_widget_mut(|item: &mut Card| item.set_selected(selected))
+                    .unwrap();
+            }
+            driver.relayout();
+            if selected {
+                assert_eq!(moving(&mut driver), Some(true));
+            }
+            assert_eq!(rect(find(&driver.inspection().root, "open")), start);
+        }
+        assert!(driver.wait_until(Duration::from_secs(3), |driver| {
+            driver.next_frame().is_none()
+        }));
+        assert_eq!(moving(&mut driver), Some(false));
+    }
+}
+
+#[test]
 fn card_hover_settles_without_moving_the_target() {
     for reduced in [false, true] {
         let card = Card::new(Box::new(Text::new("Workshop"))).on_activate("open", || {});
