@@ -846,6 +846,38 @@ export function conversationResults(page, address) {
   };
 }
 
+// Markdown can turn plain text into several styled runs mid-stream.
+// Map the ends independently so a selection can cross a patch boundary.
+// Never carry a highlight onto different words or into another resource.
+export function replacePageElement(old, fresh) {
+  const selection = selectedReply(old);
+  if (!selection || !old.closest('[data-follow-end]')) {
+    old.replaceWith(fresh);
+    return;
+  }
+  const doc = old.ownerDocument;
+  const point = (node, offset) => {
+    if (!old.contains(node)) return [node, offset];
+    const range = doc.createRange();
+    range.selectNodeContents(old);
+    range.setEnd(node, offset);
+    const prefix = range.toString();
+    if (!fresh.textContent.startsWith(prefix)) return null;
+    let remaining = prefix.length;
+    const walker = doc.createTreeWalker(fresh, NodeFilter.SHOW_TEXT);
+    for (let text; (text = walker.nextNode());) {
+      if (remaining <= text.length) return [text, remaining];
+      remaining -= text.length;
+    }
+    return null;
+  };
+  const anchor = point(selection.anchorNode, selection.anchorOffset);
+  const focus = point(selection.focusNode, selection.focusOffset);
+  old.replaceWith(fresh);
+  if (anchor && focus) selection.setBaseAndExtent(...anchor, ...focus);
+  else selection.removeAllRanges();
+}
+
 // A hosted page may replace an entire conversation in one answer. Keep
 // reading positions outside those nodes, local to this tab and address.
 export function followConversations(page) {
@@ -877,6 +909,7 @@ export function followConversations(page) {
       if (!pane.hasAttribute('tabindex')) pane.tabIndex = -1;
       pane.focus({preventScroll:true});
     }
+    selectedReply(pane)?.removeAllRanges();
     state.position.pinTop = pane.scrollTop;
     state.position.pinned = true;
     state.move.follow(state.position, pane.scrollHeight - pane.clientHeight, true, true);
@@ -951,7 +984,11 @@ export function followConversations(page) {
       }
       previous?.move.stop();
       const position = positions.get(key) ?? {pinned: true, pinTop: 0};
-      const move = replyMotion(pane, motion, () => remember(pane));
+      const move = replyMotion(pane, motion, () => {
+        remember(pane);
+        // Selecting a line can stop motion without a scroll event.
+        updateJump(pane, live.get(pane));
+      });
       live.set(pane, {key, list, position, move, awaitingLayout: true});
       positions.delete(key);
       positions.set(key, position);
@@ -1925,7 +1962,7 @@ function start() {
         if (!old) continue;
         const fresh = fromHtml(step.replace.html);
         if (editing(active) && old.contains(active)) morph(old, fresh, active);
-        else old.replaceWith(fresh);
+        else replacePageElement(old, fresh);
       } else if (step.insert) {
         const parent = element(step.insert.parent);
         if (!parent) continue;

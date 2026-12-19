@@ -6413,6 +6413,42 @@ test('Assistant keeps the first draft focused as it settles below the reply', as
   }
 });
 
+test('selecting part of a live answer holds the shell transcript while the same paragraph grows', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  const result = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady => {
+      app = mountTilolangApp({container:document.body, appDir:'apps/tl/assistant',
+        appId:'so.tilo.assistant', client:{onChanges(){return () => {}; }}, onReady});
+    });
+    try {
+      const write = n => app.setReading('thread',
+        '<div class="w-docked" style="width:340px;height:360px;flex:none">' +
+        '<div class="w-docked-content"><div class="w-vlist" data-page-column data-follow-end="true">' +
+        '<div class="w-msg" data-k="question" style="height:480px">Question</div>' +
+        '<div class="w-msg" data-agent="1" data-k="reply"><p style="width:270px;line-height:24px">' +
+        'North inlet' + ' along the shore'.repeat(n) + '</p></div></div><div class="w-history-jump">' +
+        '<button data-jump="latest" class="w-btn">Latest</button></div></div></div>');
+      const paint = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+      write(0);
+      await paint();
+      const pane = app.surface.querySelector('.w-docked-content');
+      const text = pane.querySelector('p').firstChild;
+      getSelection().setBaseAndExtent(text, 0, text, text.length);
+      const top = pane.scrollTop;
+      write(6);
+      await paint();
+      write(12);
+      await paint();
+      return [getSelection().toString(), pane.scrollTop === top && top > 0,
+        !!app.surface.querySelector('[data-show~="latest"]')];
+    } finally { app.dispose(); }
+  })()`);
+  assert.deepEqual(result, ['North inlet',true,true]);
+});
+
 test('streamed Assistant lines settle together and yield to the reader', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
@@ -8709,6 +8745,58 @@ test('dock and switcher share a local layout picture and clear on revocation wit
     assert.equal(await tab.evaluate('painted()'), true);
   }
   assert.equal(await tab.evaluate('pane.dispose(); pixels().every(value => value === blank)'), true);
+});
+
+test('hosted Assistant holds selected words across a rich reply patch until Latest', async t => {
+  const tab = await hostedConversationFixture(t);
+  for (const reduced of [true, false]) {
+    await tab.send('Emulation.setEmulatedMedia', {features:[
+      {name:'prefers-reduced-motion',value:reduced ? 'reduce' : 'no-preference'},
+    ]});
+    const result = await tab.evaluate(`(async () => {
+      const {followConversations, replacePageElement} = await import(window.hostedURL);
+      const page = document.body;
+      const update = window.updateConversation ??= followConversations(page);
+      const paint = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+      page.innerHTML = '<div class="tilo-view" style="height:300px"><section data-w="Docked">' +
+        '<main><div data-follow-end="true"><div style="height:720px"></div>' +
+        '<p>The North inlet</p></div></main><footer style="height:40px"></footer>' +
+        '<button class="tilo-jump-latest" inert>Latest</button></section></div>';
+      const pane = page.querySelector('main'), jump = page.querySelector('button');
+      const refresh = () => update('/thread/' + ${reduced});
+      refresh();
+      await paint();
+      const start = pane.scrollTop;
+      const selection = getSelection();
+      const old = pane.querySelector('p');
+      selection.setBaseAndExtent(old.firstChild, 15, old.firstChild, 4);
+      const template = document.createElement('template');
+      template.innerHTML = '<p>The <strong>North</strong> inlet<br>Second line<br>Third line</p>';
+      replacePageElement(old, template.content.firstChild);
+      refresh();
+      await paint();
+      const held = [selection.toString(), selection.focusNode.parentNode.tagName,
+        start > 0 && pane.scrollTop === start, !jump.inert];
+      jump.click();
+      await paint();
+      for (let i = 0; i < 40 && pane.scrollHeight - pane.clientHeight > pane.scrollTop + 1; i++) await paint();
+      const returned = jump.inert && selection.isCollapsed && pane.scrollHeight - pane.clientHeight <= pane.scrollTop + 1;
+      // Select from the previous paragraph into this one as the next words
+      // appear, then change the words themselves. Never select the correction.
+      const reply = pane.querySelector('p');
+      const earlier = pane.querySelector("[data-follow-end] > div");
+      earlier.textContent = 'Question';
+      selection.setBaseAndExtent(earlier.firstChild, 3, reply.querySelector('strong').firstChild, 5);
+      template.innerHTML = '<p>The North inlet<br>Second line<br>Third line continued</p>';
+      replacePageElement(reply, template.content.firstChild);
+      const crossed = selection.anchorNode === earlier.firstChild && selection.anchorOffset === 3 &&
+        selection.focusNode === pane.querySelector('p').firstChild && selection.focusOffset === 9;
+      template.innerHTML = '<p>The South inlet</p>';
+      replacePageElement(pane.querySelector('p'), template.content.firstChild);
+      return [...held, returned, crossed, selection.isCollapsed];
+    })()`);
+    assert.deepEqual(result, ['North inlet','P',true,true,true,true,true]);
+  }
 });
 
 test('hosted readers can return to a moving reply above the draft and interrupt the trip', async t => {

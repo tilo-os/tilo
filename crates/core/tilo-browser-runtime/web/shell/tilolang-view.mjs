@@ -12,7 +12,7 @@ import {windowPictures} from './window-pictures.mjs';
 import {browserSiteAddress, keepsBrowserPage, prepareBrowserPage} from './browser-page.mjs';
 import {isAuthoritativeAccessRefusal, normalizeActionName} from './client.mjs';
 import {readingCopies} from './reading-copy.mjs';
-import {replyMotion} from './reply-motion.mjs';
+import {replyMotion, selectedReply} from './reply-motion.mjs';
 import {followReplyModels} from './reply-models.mjs';
 
 export const EXTRA_EMBED_PACKAGES = Object.freeze([
@@ -459,7 +459,11 @@ function identifyMessage(tools) {
 
 function morphNode(existing, next, activeEl, preserveInputValue) {
   if (existing.nodeType === 3 || existing.nodeType === 8) {
-    if (existing.nodeValue !== next.nodeValue) existing.nodeValue = next.nodeValue;
+    // Setting nodeValue resets both selection endpoints in a live answer.
+    // Appending only the new words leaves even a backward selection intact.
+    if (existing.data === next.data) return;
+    if (next.data.startsWith(existing.data)) existing.appendData(next.data.slice(existing.length));
+    else existing.data = next.data;
     return;
   }
   if (existing.nodeType !== 1 || next.nodeType !== 1) return;
@@ -6078,6 +6082,7 @@ export function mountTilolangApp({
           }
           if (!action || !jump.dataset.show?.split(' ').includes(action)) return;
           cancelJump();
+          if (action === 'latest') selectedReply(pane)?.removeAllRanges();
           if (action === 'latest' && state.later) {
             arrival?.cancel();
             sendWebCmd({kind:'history', key:list.dataset.k, start:Number(list.dataset.rowTotal)});

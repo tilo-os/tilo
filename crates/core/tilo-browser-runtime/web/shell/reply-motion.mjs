@@ -1,4 +1,12 @@
 // Shared by the browser shell and the hosted page (inlined by page.rs).
+// A document selection belongs to one transcript. A selection in the
+// draft or another pane must not stop the reply in this one.
+export function selectedReply(pane) {
+  const selection = pane.ownerDocument.getSelection();
+  return selection && !selection.isCollapsed &&
+    (pane.contains(selection.anchorNode) || pane.contains(selection.focusNode)) ? selection : null;
+}
+
 // Follow small line advances without queuing a scroll for each token.
 export function replyMotion(pane, motion, interrupted) {
   const win = pane.ownerDocument.defaultView;
@@ -7,6 +15,15 @@ export function replyMotion(pane, motion, interrupted) {
     if (glide) win.cancelAnimationFrame(glide.frame);
     glide = null;
   }
+  // A drag or long press can start between two frames of the same line.
+  // Leave the reader at that offset, just as if they had scrolled back.
+  function reading(state) {
+    if (!selectedReply(pane)) return false;
+    stop();
+    state.pinned = false;
+    interrupted();
+    return true;
+  }
   function advance(now) {
     const {state, position, velocity, to, time} = glide;
     if (!state.pinned || Math.abs(pane.scrollTop - state.pinTop) > 1) {
@@ -14,6 +31,7 @@ export function replyMotion(pane, motion, interrupted) {
       interrupted();
       return;
     }
+    if (reading(state)) return;
     // Solve a critically damped spring at the display cadence. Keep
     // fractional position and velocity (pixels per 24 ms) across chunks,
     // even when the browser rounds scrollTop to a pixel.
@@ -36,6 +54,7 @@ export function replyMotion(pane, motion, interrupted) {
   }
   function follow(state, to, animate, returning = false) {
     const from = pane.scrollTop;
+    if (to > from + 2 && reading(state)) return;
     const height = pane.clientHeight;
     // Count only the new lines, excluding unfinished travel.
     const growth = to - (glide?.to ?? from);
