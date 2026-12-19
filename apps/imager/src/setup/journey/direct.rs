@@ -1,15 +1,23 @@
 //! The direct route: Full Tilo installed beside the system the person is using.
 use super::native::NativeSetup;
 use super::{Destination, InstallerPreview, Page};
-use tilo_ui_base::format::{Formats, Units, sized};
+use tilo_ui_base::format::{Formats, Units, sized, sized_of};
 
 /// The size picker and final review describe the same planned disk change.
 pub(super) fn partition_effect(plan: &crate::backend::plan::Plan) -> String {
     use crate::setup::strings::{t, t_args};
     if let Some(shrink) = &plan.shrink {
+        let partition = plan
+            .basis
+            .disk
+            .partitions
+            .iter()
+            .find(|p| crate::backend::same_guid(&p.guid, &shrink.partition_guid))
+            .expect("the reviewed shrink partition belongs to the probed disk");
         t_args(
             "installer-review-resize",
             &[
+                ("partition", partition.number.to_string().into()),
                 ("before", sized(shrink.from_bytes, Units::Binary).into()),
                 ("after", sized(shrink.to_bytes, Units::Binary).into()),
             ],
@@ -21,17 +29,63 @@ pub(super) fn partition_effect(plan: &crate::backend::plan::Plan) -> String {
 
 /// The verified download may need less staging space. The review sets the
 /// upper bound on what the installer can take from the disk.
-pub(super) fn space_needed(plan: &crate::backend::plan::Plan) -> String {
+fn allocation(plan: &crate::backend::plan::Plan) -> (String, String) {
     let sector = plan.basis.disk.sector_bytes;
     let temporary = (plan.staging_esp.extent().lbas() + plan.staging_root.extent().lbas()) * sector;
     let total = plan.target_extent.lbas() * sector + temporary;
+    (sized(total, Units::Binary), sized(temporary, Units::Binary))
+}
+
+pub(super) fn space_needed(plan: &crate::backend::plan::Plan) -> String {
+    let (total, temporary) = allocation(plan);
     crate::setup::strings::t_args(
         "installer-storage-total",
-        &[
-            ("total", sized(total, Units::Binary).into()),
-            ("temporary", sized(temporary, Units::Binary).into()),
-        ],
+        &[("total", total.into()), ("temporary", temporary.into())],
     )
+}
+
+pub(super) fn drive_preview(plan: &crate::backend::plan::Plan) -> ui::widget::Column {
+    use super::{Row, Text, TextRole, illustration::SetupArt, layout, t, t_args};
+    let (total, temporary) = allocation(plan);
+    let disk = &plan.basis.disk;
+    let allocated = disk
+        .partitions
+        .iter()
+        .map(|part| part.extent().lbas() * disk.sector_bytes)
+        .sum();
+    let track = |label: &str, value: String, id: &'static str, proposed| {
+        let heading = Row::new()
+            .with_justify(taffy::JustifyContent::SpaceBetween)
+            .with_align_items(taffy::AlignItems::Center)
+            .push(Box::new(Text::new(label).with_role(TextRole::Label)))
+            .push(Box::new(Text::new(&value).with_id(id)));
+        layout::related()
+            .push(Box::new(heading))
+            .push(Box::new(SetupArt::drive(plan, proposed)))
+    };
+    let before = track(
+        &t("installer-storage-before"),
+        sized_of(allocated, disk.size_bytes, Units::Binary),
+        "installer.storage.before",
+        false,
+    );
+    let after = track(
+        &t("installer-storage-after"),
+        t_args("installer-storage-allocation", &[("total", total.into())]),
+        "installer.storage.impact",
+        true,
+    );
+    let reclaim = t_args(
+        "installer-storage-reclaim",
+        &[("temporary", temporary.into())],
+    );
+    layout::stack()
+        .with_rhythm(super::Rhythm::Sibling)
+        .push(Box::new(before))
+        .push(Box::new(after))
+        .push(Box::new(
+            Text::new(&reclaim).with_id("installer.storage.temporary"),
+        ))
 }
 
 impl InstallerPreview {
@@ -212,6 +266,7 @@ mod tests {
             let resize = t_args(
                 "installer-review-resize",
                 &[
+                    ("partition", "3".into()),
                     ("before", sized(shrink.from_bytes, Units::Binary).into()),
                     ("after", sized(shrink.to_bytes, Units::Binary).into()),
                 ]

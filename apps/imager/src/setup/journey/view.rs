@@ -73,19 +73,12 @@ impl InstallerPreview {
         }
         let mut header = layout::related();
         let direct_storage = key == "storage";
-        if self.room_for_illustration() && theme.text_scale <= 1.25 {
-            let foreground = if direct_storage && self.storage.bounds.is_some() {
-                Some(illustration::Foreground::Disk)
-            } else if j.page == Page::Migrate
-                && (self.sign_in.arrival.is_none() || self.sign_in.signed_in)
-            {
-                Some(illustration::Foreground::Phone)
-            } else {
-                None
-            };
-            if let Some(device) = foreground {
-                header = header.push(Box::new(illustration::WorkspaceArt::new(device)));
-            }
+        if j.page == Page::Migrate
+            && (self.sign_in.arrival.is_none() || self.sign_in.signed_in)
+            && self.room_for_illustration()
+            && theme.text_scale <= 1.25
+        {
+            header = header.push(Box::new(illustration::SetupArt::workspace()));
         }
         header = header.push(Box::new(title));
         if !intro.is_empty() {

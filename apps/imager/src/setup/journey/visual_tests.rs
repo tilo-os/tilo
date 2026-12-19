@@ -226,18 +226,44 @@ fn themes() -> [(&'static str, Theme); 3] {
 }
 
 fn paint_storage(viewport: (u32, u32), theme: Theme, tag: &str) {
-    paint_screen(
+    let mut app = TestHost::capture_at(Some("installer-storage"), viewport);
+    app.harness().set_theme(theme.with_reduce_motion(true));
+    paint_app(
+        &mut app,
         "installer-storage",
         &[
             "installer.storage.size",
             "installer.storage.slider",
-            "installer.storage.details",
             "installer.next",
         ],
         viewport,
-        theme,
         tag,
     );
+    // At large text sizes the disk details can be below the fold. Keyboard
+    // focus must reveal the whole button above the pinned navigation.
+    let id = "installer.storage.details";
+    app.harness()
+        .perform_named(id, &tilo_ui_base::a11y::Action::Focus)
+        .unwrap();
+    app.settle();
+    let point = app
+        .with_widget::<InstallerPreview, _>(|preview| {
+            inspect_controls(preview, &[id, "installer.next"], viewport);
+            let rect = control(preview, id).unwrap().get_rect();
+            let (body, _) = body_scroll_geometry(preview).unwrap();
+            assert!(
+                rect.y0 >= body.y0 && rect.y1 <= body.y1,
+                "{rect:?} outside {body:?}"
+            );
+            rect.center()
+        })
+        .unwrap();
+    app.harness().click_at(point.x, point.y);
+    app.settle();
+    app.with_widget::<InstallerPreview, _>(|preview| {
+        assert!(control(preview, "installer.storage.capacity").is_some());
+    })
+    .unwrap();
 }
 
 #[test]

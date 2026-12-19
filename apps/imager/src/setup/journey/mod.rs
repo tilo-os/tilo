@@ -502,7 +502,7 @@ impl InstallerPreview {
                 let size = Row::new()
                     .with_justify(taffy::JustifyContent::SpaceBetween)
                     .with_align_items(taffy::AlignItems::Center)
-                    .push(Box::new(Text::new(&label)))
+                    .push(Box::new(Text::new(&label).with_role(TextRole::Subheading)))
                     .push(Box::new(input));
                 let mut picker = layout::related().push(Box::new(size));
                 if min < max {
@@ -527,11 +527,9 @@ impl InstallerPreview {
                                 .push(Box::new(endpoint(max))),
                         ));
                 }
-                picker = picker.push(Box::new(
-                    Text::new(&direct::space_needed(plan)).with_id("installer.storage.impact"),
-                ));
                 content = content.push(Box::new(picker));
             }
+            content = content.push(Box::new(direct::drive_preview(plan)));
 
             let details = self
                 .button(
@@ -552,7 +550,7 @@ impl InstallerPreview {
             content = content.push(Box::new(details));
             if self.storage.details {
                 let disk = &plan.basis.disk;
-                let mut summary = ListRow::new(
+                let summary = ListRow::new(
                     "installer.storage.capacity",
                     t_args(
                         "installer-preview-storage-capacity",
@@ -560,25 +558,12 @@ impl InstallerPreview {
                     ),
                 )
                 .icon(Icon::HardDrive)
+                .secondary(t_args(
+                    "installer-storage-drive",
+                    &[("drive", disk.id.clone().into())],
+                ))
                 .secondary_lines(3);
-                // A resize already has a before/after explanation above. Otherwise
-                // report allocated partitions, not the free space inside them.
-                if plan.shrink.is_none() {
-                    let existing: u64 = disk
-                        .partitions
-                        .iter()
-                        .map(|p| (p.last_lba - p.first_lba + 1) * disk.sector_bytes)
-                        .sum();
-                    summary = summary.secondary(t_args(
-                        "installer-preview-storage-existing",
-                        &[("size", sized(existing, Units::Binary).into())],
-                    ));
-                }
                 content = content.push(Box::new(summary));
-                content = content.push(Box::new(
-                    Text::new(&t("installer-storage-reclaim"))
-                        .with_id("installer.storage.temporary"),
-                ));
                 if let (Some(volume), Some(shrink)) = (&plan.basis.linux_btrfs_volume, &plan.shrink)
                 {
                     content = content.push(Box::new(

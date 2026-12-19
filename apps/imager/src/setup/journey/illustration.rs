@@ -1,34 +1,69 @@
-//! Setup illustrations share a laptop and landscape. The foreground shows
-//! the other device for identity setup or the local disk for installation.
+//! The workspace illustration and the direct installer's partition preview.
 use super::*;
 use tilo_ui_base::paint::with_alpha_scaled;
 use tilo_ui_base::widget::TaffyTreeExt;
 use vello::kurbo::{BezPath, Circle, RoundedRect, Stroke};
 use vello::peniko::Fill;
 
-#[derive(Clone, Copy)]
-pub(super) enum Foreground {
-    Phone,
-    Disk,
+use std::ops::Range;
+
+enum Picture {
+    Workspace,
+    Drive {
+        partitions: Vec<Range<f64>>,
+        tilo: Option<Range<f64>>,
+    },
 }
 
-pub(super) struct WorkspaceArt {
+pub(super) struct SetupArt {
     rect: Rect,
-    foreground: Foreground,
+    picture: Picture,
 }
 
-impl WorkspaceArt {
-    pub(super) fn new(foreground: Foreground) -> Self {
+impl SetupArt {
+    pub(super) fn workspace() -> Self {
         Self {
             rect: Rect::ZERO,
-            foreground,
+            picture: Picture::Workspace,
+        }
+    }
+
+    /// Both tracks use the same physical offsets, including gaps and recovery
+    /// partitions. The planner places the installer immediately after Tilo.
+    pub(super) fn drive(plan: &crate::backend::plan::Plan, proposed: bool) -> Self {
+        let disk = &plan.basis.disk;
+        let scale = disk.sector_bytes as f64 / disk.size_bytes as f64;
+        let partitions = disk
+            .partitions
+            .iter()
+            .map(|part| {
+                let start = part.first_lba as f64 * scale;
+                let end = match &plan.shrink {
+                    Some(shrink)
+                        if proposed
+                            && crate::backend::same_guid(&part.guid, &shrink.partition_guid) =>
+                    {
+                        start + shrink.to_bytes as f64 / disk.size_bytes as f64
+                    }
+                    _ => (part.last_lba as f64 + 1.) * scale,
+                };
+                start..end
+            })
+            .collect();
+        let tilo = proposed.then_some({
+            plan.target_extent.first_lba as f64 * scale
+                ..(plan.staging_root.last_lba as f64 + 1.) * scale
+        });
+        Self {
+            rect: Rect::ZERO,
+            picture: Picture::Drive { partitions, tilo },
         }
     }
 }
 
-impl Widget for WorkspaceArt {
+impl Widget for SetupArt {
     fn name(&self) -> &'static str {
-        "WorkspaceArt"
+        "SetupArt"
     }
 
     fn build_layout(
@@ -41,7 +76,10 @@ impl Widget for WorkspaceArt {
             Style {
                 size: Size {
                     width: Dimension::percent(1.0),
-                    height: Dimension::length(120.0),
+                    height: Dimension::length(match self.picture {
+                        Picture::Workspace => 120.0,
+                        Picture::Drive { .. } => 16.0,
+                    }),
                 },
                 flex_shrink: 0.0,
                 ..Style::default()
@@ -55,6 +93,27 @@ impl Widget for WorkspaceArt {
 
     fn draw(&mut self, ctx: &mut tilo_ui_base::DrawCtx<'_>) {
         let (scene, transform, _, theme, _) = ctx.parts();
+        if let Picture::Drive { partitions, tilo } = &self.picture {
+            let palette = &theme.tokens.colors;
+            let base = palette.text_primary;
+            let mut segment = |span: &Range<f64>, ink| {
+                let x = |fraction| self.rect.x0 + self.rect.width() * fraction;
+                let start = x(span.start);
+                let end = x(span.end);
+                if end > start {
+                    let shape = RoundedRect::new(start, self.rect.y0, end, self.rect.y1, 4.);
+                    scene.fill(Fill::NonZero, transform, ink, None, &shape);
+                }
+            };
+            segment(&(0.0..1.0), with_alpha_scaled(base, 0.09));
+            for partition in partitions {
+                segment(partition, with_alpha_scaled(base, 0.46));
+            }
+            if let Some(span) = tilo {
+                segment(span, palette.intent.accent_ink);
+            }
+            return;
+        }
         let scale = (self.rect.width() / 248.0).min(self.rect.height() / 120.0);
         if scale <= 0.0 {
             return;
@@ -131,32 +190,15 @@ impl Widget for WorkspaceArt {
             wave.close_path();
             scene.fill(Fill::NonZero, at, blue, None, &wave);
         };
-        match self.foreground {
-            Foreground::Phone => {
-                landscape(scene, -79., 37., 36.);
-                outline(scene, RoundedRect::new(41., -21., 88., 54., 9.));
-                landscape(scene, 45., 84., 50.);
-                scene.fill(
-                    Fill::NonZero,
-                    at,
-                    ink,
-                    None,
-                    &RoundedRect::new(58., -17., 71., -14., 1.5),
-                );
-            }
-            Foreground::Disk => {
-                landscape(scene, -79., 55., 36.);
-                outline(scene, RoundedRect::new(12., 2., 100., 54., 9.));
-                outline(scene, RoundedRect::new(12., 30., 100., 54., 9.));
-                scene.fill(Fill::NonZero, at, blue, None, &Circle::new((85., 42.), 4.));
-                scene.fill(
-                    Fill::NonZero,
-                    at,
-                    ink,
-                    None,
-                    &RoundedRect::new(23., 40., 54., 44., 2.),
-                );
-            }
-        }
+        landscape(scene, -79., 37., 36.);
+        outline(scene, RoundedRect::new(41., -21., 88., 54., 9.));
+        landscape(scene, 45., 84., 50.);
+        scene.fill(
+            Fill::NonZero,
+            at,
+            ink,
+            None,
+            &RoundedRect::new(58., -17., 71., -14., 1.5),
+        );
     }
 }
