@@ -13,7 +13,45 @@ use crate::py;
 use crate::{Error, Result, require};
 
 pub const REPOSITORY: &str = "code.tilo.so/tilo/tilo";
-pub const PROFILE: &str = "lenovo-83ed";
+/// A board with an independent, signed update history. Only the Yoga
+/// needs an external firmware manifest. The other releases get firmware
+/// from their immutable RPM snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Board(&'static str);
+
+impl Board {
+    pub const YOGA: Self = Self("lenovo-83ed");
+
+    #[must_use]
+    pub fn for_id(id: &str) -> Option<Self> {
+        [
+            Self::YOGA,
+            Self("lenovo-21n1-lcd"),
+            Self("lenovo-21n1-oled"),
+            Self("dell-xps13-9345"),
+        ]
+        .into_iter()
+        .find(|board| board.0 == id)
+    }
+
+    pub(crate) fn owns_origin(self, origin: &str) -> bool {
+        let Some(reference) = origin.strip_prefix(REPOSITORY) else {
+            return false;
+        };
+        if let Some(digest) = reference.strip_prefix("@sha256:") {
+            return is_hex(digest);
+        }
+        reference
+            .strip_prefix(&format!(":{}-", self.0))
+            .is_some_and(|source| {
+                source.len() == 40
+                    && source
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            })
+    }
+}
+
 pub const FRESHNESS: &str = "https://tilo.sh/security/release-freshness/v1";
 pub const SLSA: &str = "https://slsa.dev/provenance/v1";
 pub const MAX_OUTPUT: usize = 8 * 1024 * 1024;
@@ -144,7 +182,7 @@ pub fn signature(output: &str, digest: &str) -> Result<()> {
 
 /// The source revision and generation the SLSA provenance binds to this
 /// board's release of `digest`.
-pub fn provenance(output: &str, digest: &str) -> Result<(String, u64)> {
+pub fn provenance(board: Board, output: &str, digest: &str) -> Result<(String, u64)> {
     let predicate = statements(output, SLSA, digest)?;
     let empty = json!({});
     let definition = get(&predicate, "buildDefinition")?.unwrap_or(&empty);
@@ -168,14 +206,18 @@ pub fn provenance(output: &str, digest: &str) -> Result<(String, u64)> {
         let hex_field = |key: &str| field(key).and_then(Value::as_str).is_some_and(is_hex);
         Ok(
             get(internal, "expectedReleaseDigest")?.and_then(Value::as_str) == Some(digest)
-                && field("hardwareProfile").and_then(Value::as_str) == Some(PROFILE)
+                && field("hardwareProfile").and_then(Value::as_str) == Some(board.0)
                 && field("architecture").and_then(Value::as_str) == Some("aarch64")
                 && field("generation")
                     .and_then(py::as_int)
                     .is_some_and(|g| 0 < g && g < (1i128 << 64))
                 && field("children").is_none()
                 && hex_field("hardwareDefinitionSha256")
-                && hex_field("firmwareManifestSha256"),
+                && if board == Board::YOGA {
+                    hex_field("firmwareManifestSha256")
+                } else {
+                    field("firmwareManifestSha256").and_then(Value::as_str) == Some("")
+                },
         )
     };
     require(
@@ -206,14 +248,19 @@ pub fn provenance(output: &str, digest: &str) -> Result<(String, u64)> {
         .filter(|uri| FIRMWARE.as_ref().is_some_and(|re| re.is_match(uri)))
         .count();
     let [source] = sources.as_slice() else {
-        return Err(Error::value(
-            "release has no unique source and immutable board firmware",
-        ));
+        return Err(Error::value("release has no unique source revision"));
     };
-    require(
-        firmware == 1,
-        "release has no unique source and immutable board firmware",
-    )?;
+    if board == Board::YOGA {
+        require(firmware == 1, "release has no unique board firmware")?;
+    } else {
+        let mut snapshots = uris
+            .iter()
+            .filter_map(|uri| uri.strip_prefix("registry.tilo.so/tilo/rpms@sha256:"));
+        require(
+            firmware == 0 && snapshots.next().is_some_and(is_hex) && snapshots.next().is_none(),
+            "release needs one immutable RPM snapshot for firmware",
+        )?;
+    }
     let proof = json!({"name": "independent-rebuild", "uri": "urn:tilo:verification:manifest-digest-equal"});
     require(
         matches!(get(details, "byproducts")?, Some(Value::Array(items)) if items.contains(&proof)),
@@ -282,8 +329,14 @@ pub struct Successor {
 /// the pinned key signed it, its provenance and freshness bind it, its
 /// generation is at least the running one and at most 64 ahead, and the
 /// generation and source tags point at the same digest.
-pub fn select(current_generation: u64, now: i128, runner: &dyn Runner) -> Result<Successor> {
-    let hint = format!("docker://{REPOSITORY}:{PROFILE}-latest");
+pub fn select(
+    board: Board,
+    current_generation: u64,
+    now: i128,
+    runner: &dyn Runner,
+) -> Result<Successor> {
+    let profile = board.0;
+    let hint = format!("docker://{REPOSITORY}:{profile}-latest");
     let output = runner.run(&[SKOPEO, "inspect", "--format", "{{.Digest}}", &hint])?;
     let digest = py::strip(&output).to_owned();
     require(
@@ -304,7 +357,7 @@ pub fn select(current_generation: u64, now: i128, runner: &dyn Runner) -> Result
         "slsaprovenance1",
         &exact,
     ])?;
-    let (source, generation) = provenance(&attestation, &digest)?;
+    let (source, generation) = provenance(board, &attestation, &digest)?;
     require(
         generation >= current_generation,
         "release hint regressed below the running generation",
@@ -324,8 +377,8 @@ pub fn select(current_generation: u64, now: i128, runner: &dyn Runner) -> Result
     ])?;
     let expires = freshness(&fresh, &digest, &source, generation, now)?;
     for tag in [
-        format!("{PROFILE}-gen{generation}"),
-        format!("{PROFILE}-{source}"),
+        format!("{profile}-gen{generation}"),
+        format!("{profile}-{source}"),
     ] {
         let tagged = format!("{REPOSITORY}:{tag}");
         signature(

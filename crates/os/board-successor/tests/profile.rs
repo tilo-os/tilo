@@ -128,7 +128,8 @@ tilo_test_env::scenario! {
         ] {
             let image = Image::lenovo(&target);
             let profile = installed_profile(&image.root).unwrap().unwrap();
-            assert_eq!(profile["target_update_ref"], json!(target));
+            assert_eq!(profile, tilo_board_successor::release::Board::YOGA);
+            assert_eq!(read_profile(&image.root).unwrap().unwrap()["target_update_ref"], json!(target));
         }
     }
 
@@ -149,6 +150,19 @@ tilo_test_env::scenario! {
         ] {
             let image = Image::lenovo(target);
             assert!(read_profile(&image.root).is_err(), "{target}");
+        }
+    }
+
+    phase each_laptop_follows_only_its_own_release;
+    {
+        for id in ["dell-xps13-9345", "lenovo-21n1-lcd", "lenovo-21n1-oled"] {
+            let image = Image::new();
+            let target = format!("code.tilo.so/tilo/tilo:{id}-{}", "a".repeat(40));
+            image.board(&shipped(id), &target);
+            let installed = installed_profile(&image.root).unwrap().unwrap();
+            assert_eq!(Some(installed), tilo_board_successor::release::Board::for_id(id));
+            image.set_profile("target_update_ref", json!(release_tag()));
+            assert!(installed_profile(&image.root).is_err());
         }
     }
 

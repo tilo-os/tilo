@@ -23,7 +23,8 @@ use serde_json::{Value, json};
 use tilo_board_successor::command;
 use tilo_board_successor::registry::Registry;
 use tilo_board_successor::release::{
-    FRESHNESS, MAX_OUTPUT, REPOSITORY, SLSA, Successor, freshness, provenance, select, signature,
+    Board, FRESHNESS, MAX_OUTPUT, REPOSITORY, SLSA, Successor, freshness, provenance, select,
+    signature,
 };
 use tilo_board_successor::{Error, Result};
 
@@ -109,7 +110,48 @@ impl Releases {
     }
 
     fn select(&self, current: u64) -> Result<Successor> {
-        select(current, NOW, &|args: &[&str]| Ok(self.answer(args)))
+        select(Board::YOGA, current, NOW, &|args: &[&str]| {
+            Ok(self.answer(args))
+        })
+    }
+}
+
+#[test]
+fn laptop_successors_require_the_installed_panel_and_a_pinned_firmware_source() {
+    for id in ["lenovo-21n1-lcd", "lenovo-21n1-oled", "dell-xps13-9345"] {
+        let board = Board::for_id(id).unwrap();
+        let mut registry = Releases::new();
+        let definition = &mut registry.provenance["buildDefinition"];
+        definition["externalParameters"]["hardwareProfile"] = json!(id);
+        definition["externalParameters"]["firmwareManifestSha256"] = json!("");
+        definition["resolvedDependencies"][1]["uri"] = json!(format!(
+            "registry.tilo.so/tilo/rpms@sha256:{}",
+            "e".repeat(64)
+        ));
+        let check = |board, registry: &Releases| {
+            select(board, 1, NOW, &|args: &[&str]| Ok(registry.answer(args)))
+        };
+        assert_eq!(check(board, &registry).unwrap().generation, 2);
+        for suffix in ["latest".to_owned(), "gen2".to_owned(), source()] {
+            let tag = format!("{REPOSITORY}:{id}-{suffix}");
+            assert!(
+                registry
+                    .calls
+                    .borrow()
+                    .iter()
+                    .any(|args| args.last().unwrap().ends_with(&tag))
+            );
+        }
+        let other = if id == "lenovo-21n1-lcd" {
+            "lenovo-21n1-oled"
+        } else {
+            "lenovo-21n1-lcd"
+        };
+        assert!(check(Board::for_id(other).unwrap(), &registry).is_err());
+        assert!(check(Board::YOGA, &registry).is_err());
+        registry.provenance["buildDefinition"]["resolvedDependencies"][1]["uri"] =
+            json!("registry.tilo.so/tilo/rpms:latest");
+        assert!(check(board, &registry).is_err());
     }
 }
 
@@ -203,19 +245,19 @@ tilo_test_env::scenario! {
         for (index, mutation) in mutations.iter().enumerate() {
             let mut predicate = original.clone();
             mutation(&mut predicate);
-            let result = provenance(&envelope(&predicate, SLSA), &digest());
+            let result = provenance(Board::YOGA, &envelope(&predicate, SLSA), &digest());
             assert!(is_value_error(&result), "mutation {index}: {result:?}");
         }
         let rows: Vec<Value> = serde_json::from_str(&envelope(&original, SLSA)).unwrap();
         let doubled = json!([rows[0], rows[0]]).to_string();
-        assert!(is_value_error(&provenance(&doubled, &digest())));
+        assert!(is_value_error(&provenance(Board::YOGA, &doubled, &digest())));
         assert_eq!(
-            provenance(&envelope(&original, SLSA), &digest()).unwrap(),
+            provenance(Board::YOGA, &envelope(&original, SLSA), &digest()).unwrap(),
             (source(), 2)
         );
         // One JSON document per line is read as well.
         let lines = format!("{}\n\n{}\n", rows[0], json!({"payload": "!!"}));
-        assert_eq!(provenance(&lines, &digest()).unwrap(), (source(), 2));
+        assert_eq!(provenance(Board::YOGA, &lines, &digest()).unwrap(), (source(), 2));
     }
 
     phase expiry_repository_source_generation_and_oversized_lifetime_refuse;
@@ -295,7 +337,7 @@ tilo_test_env::scenario! {
                 );
                 Ok(format!("{hint}\n"))
             };
-            assert!(is_value_error(&select(1, NOW, &answer)), "{hint}");
+            assert!(is_value_error(&select(Board::YOGA, 1, NOW, &answer)), "{hint}");
         }
     }
 }

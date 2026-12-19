@@ -30,11 +30,11 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::profile::{Root, development_origin, read_profile};
 use crate::registry::Registry;
-use crate::release::{MAX_OUTPUT, PROFILE, select};
+use crate::release::{Board, MAX_OUTPUT, select};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -145,29 +145,30 @@ pub fn json_loads_bytes(bytes: &[u8]) -> Result<Value> {
 
 /// The installed profile when this is an official release image of the
 /// board this helper serves; `None` for any other image.
-pub fn installed_profile(root: &Root) -> Result<Option<Map<String, Value>>> {
+pub fn installed_profile(root: &Root) -> Result<Option<Board>> {
     let Some(profile) = read_profile(root)? else {
         return Ok(None);
     };
     if development_origin(root)?.is_some() {
         return Ok(None);
     }
-    if profile.get("id").and_then(Value::as_str) != Some(PROFILE) {
+    let Some(board) = profile
+        .get("id")
+        .and_then(Value::as_str)
+        .and_then(Board::for_id)
+    else {
         return Ok(None);
-    }
+    };
     let origin = profile
         .get("target_update_ref")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let official = regex::Regex::new(
-        r"^(?:code\.tilo\.so/tilo/tilo(?::lenovo-83ed-[0-9a-f]{40}|@sha256:[0-9a-f]{64}))$",
-    )
-    .is_ok_and(|re| re.is_match(origin));
     require(
-        profile.get("architecture").and_then(Value::as_str) == Some("aarch64") && official,
+        profile.get("architecture").and_then(Value::as_str) == Some("aarch64")
+            && board.owns_origin(origin),
         "installed board update origin is not an official immutable release",
     )?;
-    Ok(Some(profile))
+    Ok(Some(board))
 }
 
 /// The running image's generation, from the sealed image.
@@ -191,9 +192,9 @@ fn selected(args: &[String]) -> Result<i32> {
         ));
     };
     let root = Root::system();
-    if installed_profile(&root)?.is_none() {
+    let Some(board) = installed_profile(&root)? else {
         return Ok(3);
-    }
+    };
     if argument == "applicable" {
         return Ok(0);
     }
@@ -207,6 +208,7 @@ fn selected(args: &[String]) -> Result<i32> {
         let trusted = |relative: &str| root.trusted_path(relative, true);
         let registry = Registry::new(&root.path, &trusted, Path::new("/run"), 0)?;
         select(
+            board,
             generation,
             now_ns / 1_000_000_000,
             &|arguments: &[&str]| registry.run(arguments),
