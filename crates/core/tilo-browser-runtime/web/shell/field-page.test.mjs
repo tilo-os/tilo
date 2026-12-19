@@ -10752,9 +10752,15 @@ test('Browser keeps a filled form when its starting address redirects and a fres
   };
   // Receiving /form only tells us the request started. Wait for the redirected
   // document to load before clicking, or the keystrokes can go to about:blank.
-  await tab.evaluate(`document.addEventListener('load', event => {
-    if (event.target === frame()) window.formLoaded = true;
-  }, true)`);
+  // The frame's load doesn't bubble or mutate the outer document. Await
+  // the event directly so a quiet page doesn't strand the condition.
+  await tab.evaluate(`void (window.formLoaded = new Promise(resolve => {
+    document.addEventListener('load', function loaded(event) {
+      if (event.target !== frame()) return;
+      document.removeEventListener('load', loaded, true);
+      resolve(true);
+    }, true);
+  }))`);
   await type(url);
   await key('Enter');
   await tab.waitFor('window.formLoaded', {timeout:5000});
