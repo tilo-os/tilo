@@ -230,4 +230,9 @@ assistant-start-chat = Chat starten
 assistant-starting-chat = Chat wird gestartet…
 assistant-review-draft = Das Gespräch hat sich geändert. Prüfe deinen Entwurf vor dem Senden.
 
+workspace-members-read = Die Mitglieder des Arbeitsbereichs konnten nicht geladen werden.
+workspace-access-read = Die Berechtigungen des Arbeitsbereichs konnten nicht geladen werden.
+workspace-read-denied = Bitte einen Eigentümer des Arbeitsbereichs, deinen Zugriff zu prüfen.
+workspace-read-network = Dein Tilo-Host ist nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.
+workspace-read-help = Wende dich an einen Eigentümer des Arbeitsbereichs, wenn das Problem weiter auftritt.
 editor-unsaved = Deine Änderungen konnten nicht gespeichert werden. Kopiere sie, bevor du die Seite verlässt.

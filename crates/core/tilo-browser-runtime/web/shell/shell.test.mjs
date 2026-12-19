@@ -1716,3 +1716,52 @@ test('a refused entry is available to copy but does not follow a reused list con
   });
   assert.deepEqual(sent.slice(-2), ['Hike', 'Hike on Saturday']);
 });
+
+test('a later workspace read failure does not report a failed calculator action', async () => {
+  const app = 'so.tilo.calculator';
+  const address = {resource:'tl:so.tilo.calculator', action:'calculate'};
+  const target = {provider:app, address};
+  const calls = [], notices = [], staged = new Map();
+  let refused = '';
+  const client = createWorkspaceClient({actions:{
+    async catalogue() { return {rows:[{target}]}; },
+    async once(to, args) {
+      calls.push({to, args});
+      return {state:'succeeded', output:{value:'{"result":"39"}'}};
+    },
+    async read(provider, record) {
+      if (provider === 'tilo.workspace' && record === refused) {
+        throw Object.assign(new Error('no such action is offered'), {code:'unknown_action'});
+      }
+      return {records:[]};
+    },
+  }});
+  const engine = {mod:{web_set_reading(_handle, key, value) {
+    staged.set(key, JSON.parse(value));
+    return '{"ok":true}';
+  }}};
+  const read = () => hydratePlatformReadings({engine, handle:1, client, onToast:notice => notices.push(notice)});
+  const args = {expr:'13*3', in_degrees:false, answer:0, memory:0};
+  try {
+    const out = await client.invoke(app, 'calculate', args, {resource:'tl:so.tilo.calculator:root-4ny5ora6'});
+    assert.deepEqual(out.value, {result:'39'});
+    await read();
+    assert.deepEqual(notices, []);
+    refused = 'workspace/members';
+    await read();
+    assert.equal(staged.get(refused), null);
+    assert.equal(notices.length, 1);
+    assert.match(notices[0], /workspace members/i);
+    assert.doesNotMatch(notices[0], /action/i);
+    refused = 'workspace/access';
+    await read();
+    assert.equal(staged.get(refused), null);
+    assert.equal(notices.length, 2);
+    assert.match(notices[1], /workspace permissions/i);
+    assert.doesNotMatch(notices[1], /action/i);
+    refused = '';
+    await read();
+    assert.equal(notices.length, 2);
+    assert.deepEqual(calls, [{to:target, args}]);
+  } finally { client.dispose(); }
+});

@@ -3880,3 +3880,78 @@ fn settings_text_size_keeps_the_native_range_and_readout_in_step() {
     assert!(slider(&read(1.1)).contains("value=\"1.1\""));
     assert!(tilolang_web::web_close_app(h));
 }
+
+#[test]
+fn calculator_workspace_actions() {
+    use serde_json::json;
+    fn body(r: &Json) -> &str {
+        r.get("body")
+            .and_then(Json::as_str)
+            .expect("Calculator page")
+    }
+    fn calls(r: &Json) -> &[Json] {
+        r.get("pressed")
+            .and_then(Json::as_array)
+            .expect("workspace calls")
+    }
+    fn field<'a>(page: &'a str, label: &str) -> &'a str {
+        page.split('<')
+            .find(|tag| tag.contains(&format!("aria-label=\"{label}\"")) && tag.contains("data-k="))
+            .expect("Calculator field")
+    }
+    fn attr<'a>(tag: &'a str, name: &str) -> &'a str {
+        tag.split_once(&format!("{name}=\""))
+            .unwrap_or_else(|| panic!("missing {name} on {tag}"))
+            .1
+            .split_once('"')
+            .expect("attribute close")
+            .0
+    }
+    let files = files_json(&app_files());
+    let start = open(
+        &files,
+        "apps/tl/calculator",
+        r#"{"width":1280,"height":800}"#,
+    );
+    let h = handle(&start);
+    let act = |cmd: Json| {
+        let reply: Json =
+            serde_json::from_str(&tilolang_web::web_act(h, &cmd.to_string())).expect("reply");
+        assert_eq!(reply.get("ok"), Some(&json!(true)));
+        reply
+    };
+    let tag = field(body(&start), "Type a calculation");
+    let key = attr(tag, "data-k");
+    let receiver = format!("tl:so.tilo.calculator:{}", attr(tag, "data-record"));
+    let typed = act(json!({"kind":"edit","mode":"edit","key":key,"text":"13*3"}));
+    assert!(calls(&typed).is_empty());
+    let result = field(body(&typed), "Result");
+    assert!(
+        result.ends_with(">39") || result.contains("value=\"39\""),
+        "{result}"
+    );
+    let sent = act(json!({"kind":"fire","event":"submit","key":key,"value":"13*3"}));
+    let [call] = calls(&sent) else {
+        panic!("one history request")
+    };
+    assert_eq!(call.get("resource"), Some(&json!(receiver)));
+    assert_eq!(call.get("action"), Some(&json!("calculate")));
+    assert_eq!(
+        call.get("argument"),
+        Some(&json!({"expr":"13*3","in_degrees":false,"answer":0.0,"memory":0.0}))
+    );
+    let mut page = fire(h, button_with_label(body(&sent), ">Convert<"));
+    assert!(calls(&page).is_empty());
+    for (name, value) in [("Amount", "2.8"), ("From", "km"), ("To", "mi")] {
+        let tag = field(body(&page), name);
+        let key = attr(tag, "data-k");
+        if name != "Amount" {
+            let r = act(json!({"kind":"fire","event":attr(tag,"data-ev"),"key":key,"value":value}));
+            assert!(calls(&r).is_empty());
+        }
+        page = act(json!({"kind":"edit","mode":"edit","key":key,"text":value}));
+        assert!(calls(&page).is_empty());
+    }
+    assert!(body(&page).contains("2.8 km = 1.73984 mi"));
+    assert!(tilolang_web::web_close_app(h));
+}

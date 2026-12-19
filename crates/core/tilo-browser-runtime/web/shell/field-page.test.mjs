@@ -12614,3 +12614,66 @@ test('rapid date steps keep focus through an earlier workspace read', async t =>
   await t.waitFor(async () => assert.equal(await tab.evaluate('rendered.at(-1).two'), '2027-01-08'));
   assert.deepEqual(await tab.evaluate('[document.activeElement === other, other.value, calls.length]'), [true, 'Maps', 11]);
 });
+
+test('workspace notices never hold up a page or follow a later operation, owner or read', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    let next = 0;
+    export function web_open_app() { return JSON.stringify({ok:true, handle:++next, body:'Opening'}); }
+    export function web_set_reading() { return '{"ok":true}'; }
+    export function web_hydrate(h) {
+      draws[h] = (draws[h] ?? 0) + 1;
+      return JSON.stringify({ok:true, body:'<button data-k="next" data-ev="press">Next</button>'});
+    }
+    export function web_act() { return JSON.stringify({ok:true,body:'Other record'}); }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const original = window.fetch;
+    window.gate = Promise.withResolvers();
+    window.fetch = async (url,...args) => {
+      if (String(url).endsWith('/locales/de-DE.ftl')) {
+        window.waiting = true;
+        await gate.promise;
+      }
+      return original(url,...args);
+    };
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    window.draws = {}; window.notices = []; window.failures = []; window.writes = 0;
+    window.panes = {};
+    for (const name of ['refresh','owner','close','navigate','denied','offline']) {
+      const client = {
+        workspace:'garden', peer:{userPublicKey:'owner', workspace:'garden'}, onChanges() {},
+        async invoke() { writes++; },
+        async read(id, record) {
+          if (id.startsWith('store:')) return {records:[{record:'tasks'}]};
+          if (id === 'tilo.workspace' && record === 'workspace/members' && !client.recovered) {
+            failures.push(name);
+            throw new Error(name === 'offline' ? 'Failed to fetch' : 'Permission denied');
+          }
+          return {records:[{document:'{}'}]};
+        },
+      };
+      const container = document.body.appendChild(document.createElement('section'));
+      await new Promise((onReady, reject) => {
+        const timeout = setTimeout(() => reject(new Error(name + ' ' + container.textContent.slice(-120))), 4000);
+        const pane = mountTilolangApp({container,appDir:'apps/tl/tasks',appId:'so.tilo.tasks',
+          client,locale:'de-DE',onToast:text => notices.push([name,text]),onReady:() => {clearTimeout(timeout); onReady();}});
+        panes[name] = {pane, client};
+      });
+    }
+    panes.refresh.client.recovered = true;
+    panes.refresh.pane.refresh();
+    panes.owner.client.peer.userPublicKey = 'other';
+    panes.close.pane.dispose();
+    panes.navigate.pane.surface.querySelector('button').click();
+  })()`);
+  await t.waitFor(async () => assert.deepEqual(await tab.evaluate('[draws[1], window.waiting, panes.navigate.pane.surface.textContent]'), [2,true,'Other record']));
+  assert.deepEqual(await tab.evaluate('[failures.length, notices.length, writes]'), [6,0,0]);
+  await tab.evaluate('gate.resolve()');
+  await t.waitFor(async () => assert.equal(await tab.evaluate('notices.length'), 2));
+  const notices = await tab.evaluate('Object.fromEntries(notices)');
+  assert.match(notices.denied, /Mitglieder.*Eigentümer/);
+  assert.match(notices.offline, /Mitglieder.*Verbindung/);
+  assert.deepEqual(await tab.evaluate('[notices.length, writes]'), [2,0]);
+});

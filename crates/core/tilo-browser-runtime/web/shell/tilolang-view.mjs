@@ -5078,6 +5078,7 @@ export function mountTilolangApp({
   let unsubDurable = null;
   let hydrating = false;
   let hydrateQueued = null;
+  let noticeGeneration = 0;
   let hydratePromise = null;
   let lastRenderedHtml = '';
   let replyModels = null;
@@ -6556,6 +6557,9 @@ export function mountTilolangApp({
   async function hydrateFromWorkspace({force = false} = {}) {
     if (!engine || handle == null || disposed || !client || watchedApps.size === 0) return;
     if (typeof engine.mod.web_hydrate !== 'function') return;
+    const generation = ++noticeGeneration;
+    const epoch = navEpoch;
+    const page = handle;
     if (hydrating) {
       if (force) hydrateQueued = {force};
       else hydrateQueued ??= {};
@@ -6588,6 +6592,16 @@ export function mountTilolangApp({
             applyWebBody,
             onToast,
             isDisposed: obsolete,
+            // Translation must never hold up rendering or outlive the requesting view.
+            onReadFailure(resource, error) {
+              const record = activeRecordControl()?.dataset.record;
+              const current = () => !obsolete() && generation === noticeGeneration
+                && epoch === navEpoch && page === handle && record === activeRecordControl()?.dataset.record;
+              if (!current()) return;
+              void localeMessagesSoon(1500, globalThis, locale || undefined).then(messages => {
+                if (current()) onToast(workspaceReadFailure(resource, error, messages));
+              });
+            },
             inviteState: lastInviteState,
             settingReading: resolvedAppId === 'so.tilo.settings' && client.peer
               ? record => switches.reading(record, {epoch:navEpoch, handle, peer:client.peer,
@@ -7756,6 +7770,7 @@ export function mountTilolangApp({
   function sendWebCmd(cmd, {debounceForward = false, editor = null, composer = null, entry = null, question = null, note = null, submitted = null, gesture = null} = {}) {
     if (!engine || handle == null || disposed) return null;
     try {
+      noticeGeneration += 1;
       const beforeRecord = activeRecordControl()?.dataset?.record ?? '';
       const active = gesture && cmd.kind === 'fire' && doc.defaultView.navigator.userActivation?.isActive !== false;
       const res = JSON.parse(active && engine.mod.web_gesture
@@ -9567,6 +9582,7 @@ export function mountTilolangApp({
       }
     },
     setLocale(next) {
+      noticeGeneration += 1;
       locale = next;
       firstSendMessages = null;
       modelComputers = null;
@@ -9718,6 +9734,23 @@ export function buildPeopleReading(client, {mayInvite = false} = {}) {
   };
 }
 
+// A background read can fail after a successful write, or with no write at all.
+function workspaceReadFailure(resource, error, messages) {
+  const subject = resource === 'workspace/members'
+    ? localized(messages, 'workspace-members-read', 'Couldn’t load workspace members.')
+    : localized(messages, 'workspace-access-read', 'Couldn’t load workspace permissions.');
+  const reason = String(error?.code ?? '') + ' ' + String(error?.message ?? error);
+  let detail;
+  if (/permission[-_ ]denied|^denied\b|forbidden|unauthorized|access denied|not permitted|may not invoke/i.test(reason)) {
+    detail = localized(messages, 'workspace-read-denied', 'Ask a workspace owner to check your access.');
+  } else if (/unreachable|offline|network[-_ ]error|failed to fetch|networkerror|load failed|connection refused/i.test(reason)) {
+    detail = localized(messages, 'workspace-read-network', 'Couldn’t reach your Tilo host. Check your connection and try again.');
+  } else {
+    detail = localized(messages, 'workspace-read-help', 'Check with a workspace owner if this continues.');
+  }
+  return subject + ' ' + detail;
+}
+
 /**
  * Stage live workspace platform readings (`models`, workspace agents, authoritative
  * `workspace/members`, `workspace/access`, `workspace/content`, `accounts`, `session:invite`,
@@ -9735,6 +9768,7 @@ export async function hydratePlatformReadings({
   isDisposed = () => false,
   inviteState = null,
   settingReading = () => null,
+  onReadFailure = (resource, error) => onToast(workspaceReadFailure(resource, error)),
 }) {
   const pushReading = (resource, value, force = false) => {
     if (isDisposed()) return;
@@ -9781,7 +9815,7 @@ export async function hydratePlatformReadings({
     pushReading('workspace/members', null);
     if (!isDisposed()) {
       console.warn(`tilolang-web workspace/members read failed:`, err);
-      onToast(formatFriendlyError('read', err?.message ?? err));
+      onReadFailure('workspace/members', err);
     }
   }
 
@@ -9827,7 +9861,7 @@ export async function hydratePlatformReadings({
       /\b(not offered|unknown resource|unsupported)\b/i.test(msg);
     if (!isDisposed() && !unsupportedHost) {
       console.warn('tilolang-web workspace/access read failed:', err);
-      onToast(formatFriendlyError('read', msg));
+      onReadFailure('workspace/access', err);
     }
   }
 
