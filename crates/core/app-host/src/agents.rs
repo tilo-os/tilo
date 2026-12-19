@@ -741,8 +741,11 @@ pub struct Turn {
     /// change answers ([`Turn::person`]): one more link in the line of who asked, bounding what
     /// the turn may do. None for a turn no saved shortcut started, or where one person did both.
     pub saved_by: Option<String>,
-    /// Whether it was asked where only the person and the agent read: their own direct
-    /// conversation. What the agent learns of them is kept and read only in such a turn.
+    /// The triggering Chat conversation has only the asker and this agent, even
+    /// when other people belong to the workspace.
+    pub direct: bool,
+    /// A direct conversation in the person's own private workspace. Only these
+    /// turns may use personal context and retain what the agent learns.
     pub private: bool,
     /// Where a sub-agent's turn stands in its team ([`Line`]): none for an agent a person made.
     pub line: Option<Line>,
@@ -1697,9 +1700,8 @@ impl ServerAgents {
         let person = asker.clone().unwrap_or_else(|| saver.clone());
         let saved_by = asker.filter(|asker| asker != &saver).map(|_| saver.clone());
         let member = agent.member();
-        let private = if triggered::alone_with(&event, &member, &person)
-            && let Ok(owner) = assistant::person_of(&person)
-        {
+        let direct = triggered::alone_with(&event, &member, &person);
+        let private = if direct && let Ok(owner) = assistant::person_of(&person) {
             turn_context::owns_workspace(&self.workspaces, &owner, workspace).await
         } else {
             false
@@ -1719,6 +1721,7 @@ impl ServerAgents {
             // ([`going::Going::hand`]).
             typed: triggered::typed(&event),
             saved_by,
+            direct,
             private,
             line,
             task,
@@ -3162,7 +3165,7 @@ impl TurnScope {
             app: CHAT.to_owned(),
             record: triggered::published(CHAT, &place.record),
         };
-        if turn.private && turn.typed && turn.saved_by.is_none() {
+        if turn.direct && turn.typed && turn.saved_by.is_none() {
             // A device turn's broker exposes no person reader. Check the same
             // agent's grant on the held workspace in that case. Only Chat's
             // signed action below reads the messages, after checking membership.

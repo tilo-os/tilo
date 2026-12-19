@@ -576,6 +576,7 @@ fn build_child_turn(
         invocation: None,
         typed: true,
         saved_by: ctx.parent_turn.saved_by.clone(),
+        direct: false,
         private: false,
         line: Some(Line {
             root: live_payer.clone(),

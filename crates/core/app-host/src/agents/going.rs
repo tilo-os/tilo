@@ -373,6 +373,7 @@ pub(super) mod tests {
             invocation: None,
             typed: true,
             saved_by: None,
+            direct: false,
             private: false,
             line: None,
             task: None,
