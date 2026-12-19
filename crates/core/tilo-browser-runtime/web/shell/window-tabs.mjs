@@ -549,6 +549,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
         current.panel.inert = true;
         current.panel.hidden = true;
         current.view?.setVisible(false);
+        current.entryRevision = null;
       }
       current = tab;
       tab.panel.hidden = false;
@@ -570,6 +571,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
             if (disposed || !tabs.includes(tab)) return;
             tab.ready = true;
             blank = layout;
+            finishEntry(tab);
             if (current === tab && (tab.resume || offer)) render();
           },
         });
@@ -579,6 +581,14 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
     remember();
     alignStrip(true);
     if (moveFocus && !address) tab.button.focus({preventScroll:true});
+  }
+
+  // Either layout or membership can arrive last. Only this tab, in the
+  // same access check, may take the keyboard from the pane we just opened.
+  function finishEntry(tab) {
+    if (!tab?.ready || tab !== current || tab.entryRevision !== revision || !usable()) return;
+    tab.entryRevision = null;
+    if (doc.activeElement === container && doc.hasFocus()) tab.view.focusAddress();
   }
 
   function session(pressed, event) {
@@ -692,6 +702,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
     if (!current) begin();
     else if (!current.view) select(current, false, false);
     else { render(); remember(); }
+    finishEntry(current);
   }
   // A transport can briefly return to admission even during reload. Freeze
   // the controls until the live membership is checked again. A refusal,
@@ -735,6 +746,12 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
       root.hidden = !next;
       current?.view?.setVisible(next);
       if (next) render();
+      else if (current) current.entryRevision = null;
+    },
+    focusEntry() {
+      if (!current || !visible || disposed || !admitted(peer)) return;
+      current.entryRevision = revision;
+      finishEntry(current);
     },
     setTheme(dark) { for (const tab of tabs) tab.view?.setTheme(dark); },
     dispose() {

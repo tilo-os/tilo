@@ -66,6 +66,11 @@ try {
   await search(tab, 2, 'waiting', 'Waiting to join');
   await until(tab, "!!document.querySelector('.tilo-waiting .tilo-entry-error:not([hidden])')", 'the access refusal');
   assert.equal(await tab.evaluate('window.reads'), 0);
+  for (const interrupt of [false, true]) {
+    const compact = await browser.tab();
+    await keyboardLaunch(compact, server.url, interrupt);
+    await compact.close();
+  }
   await railMenus(await browser.tab(), server.url);
   await launcherStarts(await browser.tab(), server.url);
   await launcherCards(await browser.tab(), server.url);
@@ -77,14 +82,11 @@ try {
 
 // Use the versioned engine and the real rail. The frame is a local, opaque
 // page, and the only workspace data available to the tab is its fixture.
-async function railMenus(tab, url) {
-  const size = (width, height) => tab.send('Emulation.setDeviceMetricsOverride',
-    {width, height, deviceScaleFactor: 2, mobile: false});
-  await size(1200, 800);
+async function mountRail(tab, url, app) {
   await tab.send('Network.setUserAgentOverride', {
     userAgent: await tab.evaluate('navigator.userAgent'), acceptLanguage: 'de-DE',
   });
-  await tab.navigate(url + '/blank.html?app=browser');
+  await tab.navigate(url + '/blank.html?app=' + app);
   await tab.waitFor('location.pathname === "/blank.html" && !!document.body');
   await tab.evaluate(`import('/v/previous/shell/host.mjs').then(({mountWebShell}) => {
     const person = 'a'.repeat(64);
@@ -95,6 +97,7 @@ async function railMenus(tab, url) {
         health: {transport: {authenticated: true, phase: 'connected'}}}),
       actions: {async read(app, record) {
         if (app === 'tilo.workspace' && record === 'workspace/members') {
+          if (window.delay) await window.delay;
           return {records: [{value: {people: [{actor: {member: {person}}, role: 'editor', removed: false}]}}]};
         }
         return null;
@@ -116,6 +119,74 @@ async function railMenus(tab, url) {
         ![...rail.querySelectorAll('.ts-tl-host, .w-layer, .w-layer > *')].some(el => el.scrollLeft);
     };
   })`);
+}
+
+async function keyboardLaunch(tab, url, interrupt) {
+  await tab.send('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: false});
+  await mountRail(tab, url, 'assistant');
+  await until(tab, "document.documentElement.dataset.arrival === 'done' && !!profile()", 'the compact rail');
+  const point = await tab.evaluate(`(() => {
+    const apps = [...rail.querySelectorAll('button')].find(b => b.ariaLabel === 'Alle Apps');
+    const r = apps.getBoundingClientRect();
+    return [r.x + r.width / 2, r.y + r.height / 2];
+  })()`);
+  await click(tab, ...point);
+  const steps = await tab.evaluate(`[...rail.querySelectorAll('.w-panel-body .w-list-row')]
+    .findIndex(row => row.innerText.trim() === 'Browser')`);
+  assert.ok(steps >= 0);
+  for (let i = 0; i < steps; i++) await key(tab, 'ArrowDown');
+  assert.ok(await tab.evaluate("document.activeElement.innerText.trim() === 'Browser'"));
+  await tab.evaluate('window.delay = new Promise(resolve => { window.finish = resolve; }); true');
+  await key(tab, 'Enter');
+  await until(tab, '!!panel()?.querySelector("input") && !rail.hasAttribute("data-launcher")', 'the first Browser tab');
+  assert.ok(await tab.evaluate(`document.activeElement.matches('.w-split-primary[aria-label]:focus-visible') &&
+    document.querySelector('.w-window-bar').hidden && document.activeElement.contains(panel())`),
+    'the named pane holds focus while membership is pending');
+  const tree = (await tab.send('Accessibility.getFullAXTree')).result.nodes;
+  const pane = tree.find(node => !node.ignored && node.role.value === 'region' &&
+    node.properties?.some(p => p.name === 'focused' && p.value.value));
+  assert.ok(pane?.name.value && pane.name.value === await tab.evaluate('document.activeElement.ariaLabel'),
+    'the focused app has the same accessible name as its pane');
+  if (interrupt) {
+    await key(tab, 'k', 2);
+    await until(tab, 'document.activeElement.matches(".w-autocomplete input")', 'switching to Search');
+    await tab.send('Input.insertText', {text: 'Dateien'});
+  }
+  await tab.evaluate('window.address = panel().querySelector("input"); finish()');
+  await until(tab, '!document.querySelector(".w-window-bar").hidden', 'the verified tab bar');
+  if (interrupt) {
+    assert.ok(await tab.evaluate(`document.activeElement.matches('.w-autocomplete input') &&
+      document.activeElement.value === 'Dateien' && !address.value`), 'a late answer cannot take focus from Search');
+    return;
+  }
+  assert.ok(await tab.evaluate(`(() => {
+    const r = address.getBoundingClientRect();
+    return document.activeElement === address && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === address;
+  })()`), 'Enter in Apps reaches the visible address without a pointer');
+  await tab.send('Input.dispatchKeyEvent', {type: 'keyDown', key: 'd', code: 'KeyD', text: 'd'});
+  await tab.send('Input.dispatchKeyEvent', {type: 'keyUp', key: 'd', code: 'KeyD'});
+  await tab.send('Input.insertText', {text: 'raft'});
+  await key(tab, 'a', 2);
+  for (const action of ['Escape', 'Enter']) {
+    await key(tab, 'k', 2);
+    await until(tab, 'document.activeElement.matches(".w-autocomplete input")', 'Search owning the keyboard');
+    if (action === 'Enter') {
+      await tab.send('Input.insertText', {text: 'Browser'});
+      await until(tab, `!!rail.querySelector('[data-val="row:applications:so.tilo.browser"]')`, 'the app result');
+    }
+    await key(tab, action);
+    await until(tab, '!rail.hasAttribute("data-launcher")', 'leaving Search');
+    assert.ok(await tab.evaluate(`document.activeElement === address && address.value === 'draft' &&
+      address.selectionStart === 0 && address.selectionEnd === 5 && !panel().querySelector('iframe')`),
+      action + ' in Search preserves the address and selection');
+  }
+}
+
+async function railMenus(tab, url) {
+  const size = (width, height) => tab.send('Emulation.setDeviceMetricsOverride',
+    {width, height, deviceScaleFactor: 2, mobile: false});
+  await size(1200, 800);
+  await mountRail(tab, url, 'browser');
   await until(tab, 'profile() && panel()?.querySelector("input") && !document.querySelector(".w-window-bar").hidden',
     'the Browser and the workspace menu');
   await tab.evaluate('shell.setTheme(false)');

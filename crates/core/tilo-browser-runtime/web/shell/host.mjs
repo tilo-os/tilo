@@ -442,6 +442,7 @@ const SPLIT_STAGE_CSS = `
   position: relative;
   overflow: hidden;
 }
+.w-split-primary:focus-visible { outline: 2px solid var(--tilo-focus); outline-offset: -2px; }
 .w-split-resizer {
   flex: none;
   cursor: col-resize;
@@ -726,7 +727,6 @@ export function mountWebShell({
     if (recovery) {
       recovery.remove();
       recovery = null;
-      splitPrimary.tabIndex = -1;
       splitPrimary.focus({preventScroll:true});
     }
   }
@@ -778,8 +778,9 @@ export function mountWebShell({
   const splitStage = doc.createElement('div');
   splitStage.className = 'w-split-stage';
 
-  const splitPrimary = doc.createElement('div');
+  const splitPrimary = doc.createElement('section');
   splitPrimary.className = 'w-split-primary';
+  splitPrimary.tabIndex = -1;
 
   const splitResizer = doc.createElement('div');
   splitResizer.className = 'w-split-resizer';
@@ -1669,14 +1670,16 @@ export function mountWebShell({
     updateRailWidth();
   }
 
-  function openApp(appKeyOrSlug, {section = '', page = ''} = {}) {
+  function openApp(appKeyOrSlug, {section = '', page = '', keyboard = false} = {}) {
     if (switching || !destination.current()) return;
     pageViewer?.leave();
     const appDir = resolveAppDir(appKeyOrSlug);
     const slug = appDir.replace(/^apps\/tl\//, '');
     if (!slug) return;
     const requestedSection = String(section || page || '').trim();
-    if (overlayHere !== 'none') setOverlay('none');
+    if (overlayHere !== 'none') {
+      setOverlay('none', keyboard && slug === activeSlug && splitPrimary.contains(returnFocus?.trigger));
+    }
     activeSlug = slug;
     const matchedApp = installedApps.find(a => resolveAppDir(a.key) === appDir);
     const niceTitle = matchedApp?.name || slug.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
@@ -1839,6 +1842,12 @@ export function mountWebShell({
       }
     }
     publishWindows();
+    // Removing a launcher row leaves the keyboard on the document. Enter the
+    // named pane unless the app or a restored editor already took focus.
+    if (keyboard && doc.activeElement === doc.body && doc.hasFocus()) {
+      splitPrimary.focus({preventScroll:true});
+      mountedApps.get(slug)?.focusEntry?.();
+    }
     notificationBridge.onActiveViewChanged();
   }
 
@@ -1985,10 +1994,12 @@ export function mountWebShell({
     if (mountedApps.get(activeSlug)?.session?.({...pressed, action}, event)) return true;
     if (['focus', 'close-tab', 'bar-back', 'bar-forward'].includes(action) ||
         (action === 'open-app' && typeof pressed.argument?.beside === 'string' && pressed.argument.beside)) return true;
-    return handleSessionAction(pressed);
+    const keyboard = (overlayHere === 'apps' || overlayHere === 'launcher') &&
+      railSlot.contains(doc.activeElement) && doc.activeElement.matches(':focus-visible');
+    return handleSessionAction(pressed, keyboard);
   }
 
-  function handleSessionAction(pressed) {
+  function handleSessionAction(pressed, keyboard = false) {
     const action = String(pressed?.action || '').replace(/_/g, '-');
     if ((switching || !destination.current()) && action !== 'switch-workspace') return true;
     const arg = pressed?.argument ?? {};
@@ -2016,7 +2027,7 @@ export function mountWebShell({
         return openSplitPane({...arg, app: target});
       }
       if (target) {
-        openApp(target, {section: arg.section || arg.page || ''});
+        openApp(target, {section: arg.section || arg.page || '', keyboard});
         return true;
       }
     }
@@ -2113,7 +2124,7 @@ export function mountWebShell({
           if (source.current()) showToast(localized(messages, 'search-result-unavailable', 'This result is unavailable.'));
         });
       } else if (hit?.app) {
-        openApp(hit.app);
+        openApp(hit.app, {keyboard});
       }
       return true;
     }

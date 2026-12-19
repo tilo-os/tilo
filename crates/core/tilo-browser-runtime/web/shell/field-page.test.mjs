@@ -10436,6 +10436,25 @@ async function browserTabs(t, sandbox = '', {barWithoutNotice = false} = {}) {
   return {tab, key, submit, type, start};
 }
 
+test('a pending keyboard launch cannot follow the Browser into another view or owner', async t => {
+  const {tab} = await browserTabs(t);
+  await tab.evaluate(`window.focuses = 0;
+    document.addEventListener('focusin', event => { if (event.target === input()) focuses++; });
+    views.focusEntry()`);
+  assert.equal(await tab.evaluate('document.activeElement === input() && focuses'), 1);
+  await tab.evaluate(`input().blur();
+    recheck(); views.focusEntry(); views.setVisible(false); views.setVisible(true); answer(true)`);
+  await tab.waitFor('!newTab().disabled');
+  assert.equal(await tab.evaluate('focuses'), 1);
+  await tab.evaluate(`recheck(); views.focusEntry(); window.old = answer; recheck(); old(true); answer(true)`);
+  await tab.waitFor('!newTab().disabled');
+  assert.equal(await tab.evaluate('focuses'), 1, 'another access check retires the original request');
+  await tab.evaluate(`recheck(); views.focusEntry();
+    peer.userPublicKey = 'other'; update(); answer(true)`);
+  await tab.waitFor('!input()');
+  assert.deepEqual(await tab.evaluate('[focuses, views.readings().length, !!window.sent]'), [1, 0, false]);
+});
+
 test('Browser rejects a malformed port before submitting and keeps the live document', async t => {
   const {tab, key, submit, type} = await browserTabs(t);
   await tab.evaluate("views.setLocale('de-DE')");

@@ -97,6 +97,7 @@ export async function launcherStarts(tab, url) {
   };
   await press('All apps');
   await until(tab, 'rows().length > 12 && rows()[0] === document.activeElement', 'the full application list');
+  const firstTitle = await tab.evaluate('rows()[0].innerText.trim()');
   assert.ok(await tab.evaluate("!field() && !pending.length && trigger('All apps').ariaPressed === 'true'"));
   assert.ok(await tab.evaluate(`rows().every(row =>
     row.querySelector('.w-row-icon svg') && !row.innerText.includes('so.tilo.'))`));
@@ -265,4 +266,7 @@ export async function launcherStarts(tab, url) {
   await key(tab, 'Enter');
   await until(tab, "!rows().length && location.search !== '?app=assistant'", 'opening the focused application');
   assert.ok(await tab.evaluate("document.activeElement !== trigger('All apps')"));
+  assert.equal(await tab.evaluate("document.title"), firstTitle + ' — Tilo');
+  assert.ok(await tab.evaluate("document.querySelector('.w-split-primary').contains(document.activeElement)"),
+    'the keyboard reaches the opened app');
 }
