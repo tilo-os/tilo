@@ -21,7 +21,7 @@ import {refusalCopy, localeMessages, localeMessagesSoon, localized, refusedByHos
 import {servedVersion} from './bundle-update.mjs';
 import {loadPage, offerFront, offerInvite, offerWaitList} from './public-entry.mjs';
 import {boot, grammar} from './entry.mjs';
-import {serverPageUrl} from './entry.mjs';
+import {BROWSER_PEER_WORKSPACES_KEY, PEER_PREFERENCE_KEY, serverPageUrl} from './entry.mjs';
 import {loadRuntime} from './host.mjs';
 import {connectPeer, forgetDeviceCertificate, httpsPost, identityProfile, inspectInvitation, invitedServer, joinWorkspace, openInvitation, profileDevice, withDeviceKey} from './peer.mjs';
 import {attachNativeHost, nativeHostPresent} from './native-host.mjs';
@@ -460,6 +460,30 @@ globalThis.addEventListener?.('pageshow', event => {
   if (arrival === 'open' || arrival === 'join' || arrival === 'load') globalThis.location.reload();
 });
 
+/** Clear any browser-peer override for `workspace` and switch cleanly to the
+ * server-rendered `/w/<workspace>[/<app>]` page (no query parameters). */
+function switchToServerPeer({entry, route, app = null}) {
+  const targetRoute = app && route?.target?.scope
+    ? {...route, target: {...route.target, app}}
+    : route;
+  const url = serverPageUrl({entry, route: targetRoute});
+  if (!url) return false;
+  const workspace = targetRoute?.target?.scope?.workspace;
+  try { localStorage.removeItem(PEER_PREFERENCE_KEY); } catch { /* ignore */ }
+  if (workspace) {
+    try {
+      const raw = JSON.parse(sessionStorage.getItem(BROWSER_PEER_WORKSPACES_KEY) ?? '[]');
+      if (Array.isArray(raw)) {
+        const next = raw.filter(item => item !== workspace);
+        if (next.length) sessionStorage.setItem(BROWSER_PEER_WORKSPACES_KEY, JSON.stringify(next));
+        else sessionStorage.removeItem(BROWSER_PEER_WORKSPACES_KEY);
+      }
+    } catch { /* ignore */ }
+  }
+  globalThis.location.assign(url);
+  return true;
+}
+
 // A refusal or wait-list confirmation needs no desktop code. Import the
 // shell only once admission and any first-screen choice have finished; in
 // server-as-peer mode, hand the browser to the server-rendered `/w/` page.
@@ -472,7 +496,14 @@ async function openWorkspacePage(page) {
   const {peer, route = null, entry = null} = page;
   if (!peer || !globalThis.document?.body?.appendChild || !document.head?.appendChild) return;
   const {mountWebShell} = await import('./shell/host.mjs');
-  mountWebShell({peer, route, entry, onShowRecoveryWords: () => showPersonalRecoveryWords({peer})});
+  const canUseServerPeer = Boolean(!nativeHostPresent() && serverPageUrl({entry, route}));
+  mountWebShell({
+    peer,
+    route,
+    entry,
+    onShowRecoveryWords: () => showPersonalRecoveryWords({peer}),
+    ...(canUseServerPeer ? {onUseServerPeer: ({app} = {}) => switchToServerPeer({entry, route, app})} : {}),
+  });
 }
 
 export async function startEntryPage({mode, signInRequested = false}) {

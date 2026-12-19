@@ -25,12 +25,12 @@ test('every entry page starts compiling the runtime module right after the scrub
 });
 
 /** Run the inline script on a page holding `href` as the runtime's preload. */
-function runCompile({href = 'https://tilo.example/v/1/pkg/tilo_browser_runtime_bg.wasm', streaming = true, media, search = '', hash = '', kept = null, indexedDB} = {}) {
+function runCompile({href = 'https://tilo.example/v/1/pkg/tilo_browser_runtime_bg.wasm', streaming = true, media, search = '', hash = '', kept = null, peerPref = null, indexedDB} = {}) {
   const fetched = [];
   const compiled = [];
   const context = {
     location: {search, hash}, URLSearchParams, indexedDB,
-    localStorage: {getItem: key => key === 'tilo-host-memberships' ? kept : null},
+    localStorage: {getItem: key => key === 'tilo-host-memberships' ? kept : key === 'tilo-web-peer' ? peerPref : null},
     document: {querySelector: selector => (selector.includes('tilo_browser_runtime_bg.wasm') && href ? {href, media} : null)},
     fetch: (url, init) => { fetched.push([url, init]); return Promise.resolve({url}); },
     WebAssembly: {compileStreaming: streaming ? response => { compiled.push(response); return Promise.resolve({module: true}); } : undefined},
@@ -105,7 +105,7 @@ test('a returning hosted visit skips both speculative starts and still supports 
   release();
   await Promise.all([host.loadRuntime(), host.loadRuntime()]);
   assert.deepEqual(steps, ['init fetch', 'ready']);
-  for (const visit of [{kept:null}, {search:'?peer=browser'}, {hash:'#/file'}, {media:undefined}]) {
+  for (const visit of [{kept:null}, {peerPref:'browser'}, {search:'?peer=browser'}, {hash:'#/file'}, {media:undefined}]) {
     assert.equal(runCompile({...returning, ...visit}).fetched.length, 1);
   }
 });

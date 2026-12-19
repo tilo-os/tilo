@@ -262,22 +262,30 @@ test('every page refusal and connection failure yields a specific explanation, a
 
   assert.equal(
     browserPeerUrl({workspace: 'w1', app: '', show: null}),
-    '/?peer=browser#/w/w1',
+    '/#/w/w1',
   );
   assert.equal(
     browserPeerUrl({workspace: 'w1', app: 'assistant', show: 'thread-7'}, {base: '/open/'}),
-    '/open/?peer=browser#/w/w1/so.tilo.assistant/-/thread-7',
+    '/open/#/w/w1/so.tilo.assistant/-/thread-7',
   );
 
   const stored = describePageProblem('server_refusal', {refusal: 'stored_copy', address, link});
   assert.equal(stored.actions[0].label, 'Open in browser');
   assert.equal(stored.actions[0].primary, true);
-  assert.equal(stored.actions[0].href, `/?peer=browser#/w/${address.workspace}/so.tilo.chat`);
+  assert.equal(stored.actions[0].action, 'browser_peer');
+  assert.equal(stored.actions[0].href, `/#/w/${address.workspace}/so.tilo.chat`);
 
   const noWt = describePageProblem('no_webtransport', {address, link});
   assert.equal(noWt.actions[0].label, 'Open in browser');
   assert.equal(noWt.actions[0].primary, true);
-  assert.equal(noWt.actions[0].href, `/?peer=browser#/w/${address.workspace}/so.tilo.chat`);
+  assert.equal(noWt.actions[0].action, 'browser_peer');
+  assert.equal(noWt.actions[0].href, `/#/w/${address.workspace}/so.tilo.chat`);
+
+  const storeErr = describePageProblem('device_store_failed', {address, link, error: new Error('the site answered 500')});
+  assert.match(storeErr.heading, /sign-in key/);
+  assert.match(storeErr.body, /the site answered 500/);
+  assert.ok(storeErr.actions.some(a => a.action === 'retry'));
+  assert.ok(storeErr.actions.some(a => a.action === 'browser_peer' && a.href === `/#/w/${address.workspace}/so.tilo.chat`));
 });
 
 test('a page in no call answers every step but a join itself, so no live peer opens for it', () => {

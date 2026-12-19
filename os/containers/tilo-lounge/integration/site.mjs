@@ -42,6 +42,7 @@ const TYPES = {
 const entry = JSON.stringify({
   home: {name, host: info ? {origin, info} : {origin}, admission},
   directory: `${origin}/peer/v1/directory`,
+  peer: 'server',
 });
 
 /** The file at `path` below the bundle, or `null`. */

@@ -538,6 +538,7 @@ export function mountWebShell({
   entry = null,
   switchWorkspace = null,
   onShowRecoveryWords = null,
+  onUseServerPeer = null,
 }) {
   const doc = globalThis.document;
   if (!doc?.body) return null;
@@ -567,8 +568,9 @@ export function mountWebShell({
       return s && /^[a-z0-9-]+$/i.test(s) ? s.toLowerCase() : null;
     } catch { return null; }
   })();
+  const routeApp = route?.target?.app ?? route?.app ?? null;
   let activeSlug = queryApp
-    || (route?.app ? route.app.replace(/^so\.tilo\./, '').replace(/_/g, '-') : null)
+    || (routeApp ? String(routeApp).replace(/^so\.tilo\./, '').replace(/_/g, '-') : null)
     || storedApp
     || 'assistant';
   const MAX_MOUNTED_APPS = 8;
@@ -1575,6 +1577,13 @@ export function mountWebShell({
       void openRecoveryWords();
       return true;
     }
+    if (action === 'use-server-peer') {
+      if (typeof onUseServerPeer === 'function') {
+        const app = typeof arg.app === 'string' && arg.app ? arg.app : (activeSlug ? `so.tilo.${activeSlug}` : null);
+        onUseServerPeer({app});
+      }
+      return true;
+    }
     if (action === 'open-split' || action === 'open-beside' || action === 'split-open') {
       return openSplitPane(arg);
     }
@@ -1628,6 +1637,15 @@ export function mountWebShell({
       }
       if (surface === 'recovery-words') {
         void openRecoveryWords();
+        return true;
+      }
+      if (surface === 'server-peer') {
+        if (typeof onUseServerPeer === 'function') {
+          const app = activeSlug ? `so.tilo.${activeSlug}` : null;
+          onUseServerPeer({app});
+        } else {
+          showToast('This workspace runs directly in your browser.');
+        }
         return true;
       }
       setOverlay(overlayHere === surface ? 'none' : surface, true);

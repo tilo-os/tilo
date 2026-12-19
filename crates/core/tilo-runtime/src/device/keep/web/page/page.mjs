@@ -441,15 +441,34 @@ async function session(config, device) {
 // is what approves a browser waiting to be signed in, and the browser's device keys do too
 // (`device-key.mjs`). A page pressed before it is in waits on it.
 const modules = new Map();
-function siteModule(name) {
-  if (!modules.has(name)) {
-    modules.set(name, (async () => {
+let moduleBase = null;
+function resolveModuleBase() {
+  if (!moduleBase) {
+    moduleBase = (async () => {
       const at = location.pathname.indexOf('/w/');
       const base = new URL(at < 0 ? '/' : location.pathname.slice(0, at + 1), location.href);
       const response = await fetch(new URL('version.json', base), {cache: 'no-store'});
-      if (!response.ok) throw new Error(`the site answered ${response.status}`);
-      const {version} = await response.json();
-      return import(new URL(`v/${version}/${name}`, base).href);
+      if (response.ok) {
+        const {version} = await response.json();
+        if (typeof version === 'string' && version) return new URL(`v/${version}/`, base);
+      } else if (response.status !== 404) {
+        throw new Error(`the site answered ${response.status}`);
+      }
+      // Unversioned bundle (local `cargo web` or integration `site.mjs`):
+      // modules sit directly at the site's base.
+      return base;
+    })().catch(error => {
+      moduleBase = null;
+      throw error;
+    });
+  }
+  return moduleBase;
+}
+function siteModule(name) {
+  if (!modules.has(name)) {
+    modules.set(name, (async () => {
+      const base = await resolveModuleBase();
+      return import(new URL(name, base).href);
     })().catch(error => {
       modules.delete(name);
       throw error;
@@ -541,20 +560,45 @@ export function browserNotices({hidden, Notification: Kind, answer, focus}) {
 
 // ---- The page ----
 
-/** The browser-as-peer URL (`/?peer=browser#/w/<workspace>[/<app>/-/<show>]`)
- * for `address` under `base`: used automatically when the server cannot render
- * the workspace (`stored_copy`, no WebTransport) or when the person explicitly
- * chooses to run the peer in their browser. */
+const PEER_PREFERENCE_KEY = 'tilo-web-peer';
+const BROWSER_PEER_WORKSPACES_KEY = 'tilo-browser-peer-workspaces';
+
+/** Remember `workspace` as needing browser-as-peer in this tab/session so the
+ * entry opens it directly in the browser without adding query parameters to
+ * the URL. */
+function rememberBrowserPeerWorkspace(workspace, storage = globalThis.sessionStorage) {
+  if (!workspace || !storage) return;
+  try {
+    const raw = JSON.parse(storage.getItem(BROWSER_PEER_WORKSPACES_KEY) ?? '[]');
+    const list = Array.isArray(raw) ? raw.filter(item => typeof item === 'string' && item) : [];
+    if (!list.includes(workspace)) list.push(workspace);
+    storage.setItem(BROWSER_PEER_WORKSPACES_KEY, JSON.stringify(list));
+  } catch { /* No storage: fall back silently. */ }
+}
+
+/** Whether this browser already holds a remembered host membership (signed in). */
+function hasStoredMembership(storage = globalThis.localStorage) {
+  try {
+    const raw = JSON.parse(storage?.getItem('tilo-host-memberships') ?? 'null');
+    return Boolean(raw && typeof raw === 'object' && Object.keys(raw).length > 0);
+  } catch {
+    return false;
+  }
+}
+
+/** The canonical browser-as-peer URL (`/#/w/<workspace>[/<app>/-/<show>]`)
+ * for `address` under `base`: never puts execution-mode query parameters into
+ * the address bar. */
 export function browserPeerUrl(address, {base = '/'} = {}) {
   const root = typeof base === 'string' && base ? (base.endsWith('/') ? base : `${base}/`) : '/';
-  if (!address?.workspace) return `${root}?peer=browser`;
+  if (!address?.workspace) return root;
   let hash = `#/w/${encodeURIComponent(address.workspace)}`;
   if (address.app && address.app !== 'desktop') {
     const appId = address.app.includes('.') ? address.app : `so.tilo.${address.app}`;
     hash += `/${encodeURIComponent(appId)}`;
     if (address.show) hash += `/-/${encodeURIComponent(address.show)}`;
   }
-  return `${root}?peer=browser${hash}`;
+  return `${root}${hash}`;
 }
 
 /** Classify a page refusal or connection failure into user-facing copy,
@@ -565,7 +609,7 @@ export function describePageProblem(kind, {refusal = null, address = null, link 
   const hasApp = Boolean(address?.app);
   const homeAction = {label: 'Open Tilo', href: base};
   const workspaceAction = hasApp ? {label: 'Open workspace', href: workspaceUrl} : null;
-  const browserPeerAction = address?.workspace ? {label: 'Open in browser', href: browserPeerUrl(address, {base})} : null;
+  const browserPeerAction = address?.workspace ? {label: 'Open in browser', href: browserPeerUrl(address, {base}), action: 'browser_peer'} : null;
   const retryAction = {label: 'Try again', action: 'retry'};
 
   const reasonKey = kind === 'server_refusal'
@@ -656,6 +700,15 @@ export function describePageProblem(kind, {refusal = null, address = null, link 
         heading: 'Sign in to open this page',
         body: 'This browser isn’t signed in to Tilo yet.',
         actions: [{label: 'Sign in', href: base, primary: true}, retryAction],
+        details,
+      };
+    case 'device_store_failed':
+      return {
+        heading: 'Couldn’t read this browser’s sign-in key',
+        body: error?.message
+          ? `This browser couldn’t load its device key (${error.message}). Try again or open this workspace directly in your browser.`
+          : 'This browser couldn’t load its device key. Try again or open this workspace directly in your browser.',
+        actions: [{...retryAction, primary: true}, ...(browserPeerAction ? [browserPeerAction] : []), homeAction],
         details,
       };
     case 'connection_failed':
@@ -1469,6 +1522,11 @@ function start() {
           a.className = `tilo-state-btn${act.primary ? ' tilo-state-primary' : ''}`;
           a.href = act.href;
           a.textContent = act.label;
+          if (act.action === 'browser_peer') {
+            a.addEventListener('click', () => {
+              rememberBrowserPeerWorkspace(config.address.workspace);
+            });
+          }
           actions.append(a);
         } else {
           const btn = document.createElement('button');
@@ -1527,13 +1585,15 @@ function start() {
   };
   const fallbackKey = `tilo-browser-peer-fallback:${config.address.workspace}`;
   // Automatically hand over to browser-as-peer once when the server cannot
-  // render this workspace (store-only E2EE copy, or a browser without WebTransport).
+  // render this workspace (store-only E2EE copy, no WebTransport, or non-WebCrypto
+  // device key). Uses clean canonical `#/w/…` URLs — never a query param.
   const tryBrowserPeerFallback = reason => {
     if (draft?.pending) return false;
     try {
       if (sessionStorage.getItem(fallbackKey)) return false;
       sessionStorage.setItem(fallbackKey, reason);
     } catch { /* No storage: still allow one hand-off. */ }
+    rememberBrowserPeerWorkspace(config.address.workspace);
     location.replace(browserPeerUrl(config.address, {base: entryBase()}));
     return true;
   };
@@ -1610,7 +1670,9 @@ function start() {
         console.warn('pairing:', error);
       }).finally(() => { pair.disabled = false; });
     });
-    const inBrowser = pairButton('Open in browser', () => {
+    const inBrowser = pairButton('Run in this browser', () => {
+      try { localStorage.setItem(PEER_PREFERENCE_KEY, 'browser'); } catch { /* ignore */ }
+      rememberBrowserPeerWorkspace(config.address.workspace);
       location.assign(browserPeerUrl(config.address, {base: entryBase()}));
     });
     const close = pairButton('Close', () => card.remove());
@@ -2247,7 +2309,10 @@ function start() {
     tellLook();
     // The page says it arrived, as the entry it came from did: what a tool
     // waits for is the same marker on either.
-    try { sessionStorage.removeItem(fallbackKey); } catch { /* ignore */ }
+    try {
+      sessionStorage.removeItem(fallbackKey);
+      sessionStorage.removeItem(`tilo-page-reauth:${config.address.workspace}`);
+    } catch { /* ignore */ }
     document.documentElement.dataset.arrival = 'done';
     if (!performance.getEntriesByName('tilo-page-shown').length) performance.mark('tilo-page-shown');
   };
@@ -2673,12 +2738,38 @@ function start() {
       console.warn("tilo-page: reading browser devices failed", error);
       return [];
     });
+    if (devicesError) {
+      say('refused', describePageProblem('device_store_failed', {
+        address: config.address,
+        link: config.link,
+        error: devicesError,
+        base: entryBase(),
+      }));
+      return;
+    }
     if (!found.length) {
+      // If this browser IS signed in (holds a host membership) but holds no
+      // pure-JS WebCrypto Ed25519 certificate yet (e.g. sealed-seed key on
+      // Firefox/Safari, or a certificate not yet indexed in tilo-browser-devices),
+      // never lie and tell the person they aren't signed in.
+      if (hasStoredMembership()) {
+        const reauthKey = `tilo-page-reauth:${config.address.workspace}`;
+        let alreadyReauthed = false;
+        try {
+          alreadyReauthed = sessionStorage.getItem(reauthKey) === '1';
+          if (!alreadyReauthed) sessionStorage.setItem(reauthKey, '1');
+        } catch { /* ignore */ }
+        if (!alreadyReauthed) {
+          markFastServerSkip();
+          location.replace(browserPeerUrl(config.address, {base: entryBase()}));
+          return;
+        }
+        if (tryBrowserPeerFallback('no_webcrypto_device_cert')) return;
+      }
       markFastServerSkip();
       say('refused', describePageProblem('not_signed_in', {
         address: config.address,
         link: config.link,
-        error: devicesError,
         base: entryBase(),
       }));
       return;

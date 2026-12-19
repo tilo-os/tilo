@@ -109,6 +109,9 @@ async function publicVisit() {
   if (!('firstScreenHold' in document.documentElement.dataset)) return false;
   if (new URLSearchParams(location.search).get('peer') === 'browser') return false;
   try {
+    if (localStorage.getItem('tilo-web-peer') === 'browser') return false;
+  } catch { /* no storage */ }
+  try {
     if ((await indexedDB.databases()).length) return false;
     const signal = AbortSignal.timeout(1500);
     return offerFront({fetch: (url, options) => fetch(url, {...options, signal})});

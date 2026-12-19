@@ -321,6 +321,11 @@ fn serve_one(
         resolve_bundle_file(root, path)
     };
     let Some(file) = file else {
+        if path.starts_with("/fonts/")
+            && let Some(origin) = host_origin
+        {
+            return proxy_server_page(&mut stream, method, raw_target, origin);
+        }
         return write_response(
             &mut stream,
             404,

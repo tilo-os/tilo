@@ -154,7 +154,7 @@
 	}
 
 	# Client-side tilolang-web WASM engine and bundled `.tl` app catalog
-	# (used in browser-as-peer mode, e.g. store-only E2EE workspaces or `?peer=browser`).
+	# (used in browser-as-peer mode, e.g. store-only E2EE workspaces or browser-peer preference).
 	handle /tilolang-web/* {
 		encode zstd gzip
 		root * {$TILO_WEB_SITE:/srv/tilo-web}

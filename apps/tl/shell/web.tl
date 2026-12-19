@@ -192,6 +192,9 @@ view web_profile_menu(a: Layout, icon_only: Bool) {
         ui.MenuItem("Settings", icon: .settings) {
             on choose: session.open_app(app: "so.tilo.settings")
         }
+        ui.MenuItem("Use hosted page", icon: .globe) {
+            on choose: device.show_surface(device.overlays, surface: "server-peer")
+        }
         ui.MenuSeparator()
         ui.MenuItem("Switch appearance", icon: .sun) {
             on choose: device.show_surface(device.overlays, surface: "toggle-theme")

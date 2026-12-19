@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {boot, chosenRoute, initialRoute, readEntry, resolvePeerMode, serverPageUrl} from './entry.mjs';
+import {
+  boot, BROWSER_PEER_WORKSPACES_KEY, chosenRoute, initialRoute, PEER_PREFERENCE_KEY,
+  readEntry, resolvePeerMode, serverPageUrl,
+} from './entry.mjs';
 import {runtimeFake} from './runtime-surface.mjs';
 
 /** The runtime's way in (tilo-session-client's `way_in`, tested there),
@@ -584,7 +587,7 @@ test('a page opened at an address ending in #/ goes in through its home’s entr
   assert.deepEqual(order, ['entry']);
 });
 
-test('readEntry and resolvePeerMode support server-as-peer default and browser-as-peer overrides', async () => {
+test('readEntry and resolvePeerMode support server-as-peer default, device preference, and per-workspace browser fallback without query params', async () => {
   const home = {name: 'Lounge', host: {origin: 'https://eu1.tilo.sh'}};
   const fromConfig = config => readEntry({
     mode: 'desktop',
@@ -598,13 +601,21 @@ test('readEntry and resolvePeerMode support server-as-peer default and browser-a
   const ignored = await fromConfig({home, peer: 'invalid'});
   assert.equal(ignored.peer, undefined);
 
-  assert.equal(resolvePeerMode({entry: serverEntry, location: {href: 'https://tilo.sh/'}}), 'server');
-  assert.equal(resolvePeerMode({entry: serverEntry, location: {href: 'https://tilo.sh/?peer=browser'}}), 'browser');
-  assert.equal(resolvePeerMode({entry: serverEntry, location: {href: 'https://tilo.sh/'}, embed: true}), 'browser');
-  assert.equal(resolvePeerMode({entry: serverEntry, location: {href: 'https://tilo.sh/'}, nativeHost: true}), 'browser');
-  assert.equal(resolvePeerMode({entry: browserEntry, location: {href: 'https://tilo.sh/'}}), 'browser');
-  assert.equal(resolvePeerMode({entry: browserEntry, location: {href: 'https://tilo.sh/?peer=server'}}), 'server');
-  assert.equal(resolvePeerMode({entry: {base: 'https://static.example/'}, location: {href: 'https://static.example/?peer=server'}}), 'browser');
+  const mem = entries => {
+    const map = new Map(Object.entries(entries));
+    return {getItem: k => map.get(k) ?? null};
+  };
+
+  assert.equal(resolvePeerMode({entry: serverEntry, location: {href: 'https://tilo.sh/'}, localStorage: mem({}), sessionStorage: mem({})}), 'server');
+  assert.equal(resolvePeerMode({entry: serverEntry, location: {href: 'https://tilo.sh/'}, localStorage: mem({[PEER_PREFERENCE_KEY]: 'browser'}), sessionStorage: mem({})}), 'browser');
+  assert.equal(resolvePeerMode({entry: serverEntry, location: {href: 'https://tilo.sh/'}, workspace: 'e2ee-ws', localStorage: mem({}), sessionStorage: mem({[BROWSER_PEER_WORKSPACES_KEY]: JSON.stringify(['e2ee-ws'])})}), 'browser');
+  assert.equal(resolvePeerMode({entry: serverEntry, location: {href: 'https://tilo.sh/'}, workspace: 'hosted-ws', localStorage: mem({}), sessionStorage: mem({[BROWSER_PEER_WORKSPACES_KEY]: JSON.stringify(['e2ee-ws'])})}), 'server');
+  assert.equal(resolvePeerMode({entry: serverEntry, location: {href: 'https://tilo.sh/?peer=browser'}, localStorage: mem({}), sessionStorage: mem({})}), 'browser');
+  assert.equal(resolvePeerMode({entry: serverEntry, location: {href: 'https://tilo.sh/'}, embed: true, localStorage: mem({}), sessionStorage: mem({})}), 'browser');
+  assert.equal(resolvePeerMode({entry: serverEntry, location: {href: 'https://tilo.sh/'}, nativeHost: true, localStorage: mem({}), sessionStorage: mem({})}), 'browser');
+  assert.equal(resolvePeerMode({entry: browserEntry, location: {href: 'https://tilo.sh/'}, localStorage: mem({}), sessionStorage: mem({})}), 'browser');
+  assert.equal(resolvePeerMode({entry: browserEntry, location: {href: 'https://tilo.sh/'}, localStorage: mem({[PEER_PREFERENCE_KEY]: 'server'}), sessionStorage: mem({})}), 'server');
+  assert.equal(resolvePeerMode({entry: {base: 'https://static.example/'}, location: {href: 'https://static.example/'}, localStorage: mem({[PEER_PREFERENCE_KEY]: 'server'}), sessionStorage: mem({})}), 'browser');
 });
 
 test('serverPageUrl builds /w/ URLs only for workspaces hosted by this site', () => {
@@ -675,16 +686,18 @@ test('server-as-peer hands off to /w/ after admission, skips WASM for returning 
     assert.deepEqual(replaced, ['https://tilo.sh/w/WS1']);
   }
 
-  // 3. Explicit ?peer=browser override keeps the tab in browser-as-peer mode.
+  // 3. Device preference (`tilo-web-peer = 'browser'`) keeps clean URLs in browser-as-peer mode.
   {
-    const {window, replaced} = makeWindow('https://tilo.sh/?peer=browser');
+    const {window, replaced} = makeWindow('https://tilo.sh/');
     const peer = {workspace: 'WS1', origin: 'https://eu1.tilo.sh', whenReady: async () => {}};
     const opened = await boot({
       mode: 'desktop',
       window,
       deps: {
+        localStorage: {getItem: k => k === PEER_PREFERENCE_KEY ? 'browser' : null},
+        sessionStorage: {getItem: () => null},
         fetch: async () => ({ok: true, json: async () => ({home, peer: 'server'})}),
-        fastServerPage: () => { throw new Error('fastServerPage must not run when ?peer=browser is set'); },
+        fastServerPage: () => { throw new Error('fastServerPage must not run when device preference is browser'); },
         loadRuntime: async () => runtimeFake({...entering('entry'), parseLink: noRoute, formatLink: () => 'https://tilo.sh/#/w/WS1'}),
         enterViaHost: async () => peer,
       },
@@ -694,7 +707,32 @@ test('server-as-peer hands off to /w/ after admission, skips WASM for returning 
     assert.deepEqual(replaced, []);
   }
 
-  // 4. External self-hosted workspace stays on browser-as-peer even on a server-as-peer site.
+  // 4. Per-workspace automatic fallback (`stored_copy`) keeps only that workspace in browser-as-peer on clean URLs.
+  {
+    const {window, replaced} = makeWindow('https://tilo.sh/#/w/E2EE', '#/w/E2EE');
+    const peer = {workspace: 'E2EE', origin: 'https://eu1.tilo.sh', whenReady: async () => {}};
+    const opened = await boot({
+      mode: 'desktop',
+      window,
+      deps: {
+        localStorage: {getItem: () => null},
+        sessionStorage: {getItem: k => k === BROWSER_PEER_WORKSPACES_KEY ? JSON.stringify(['E2EE']) : null},
+        fetch: async () => ({ok: true, json: async () => ({home, peer: 'server'})}),
+        loadRuntime: async () => runtimeFake({
+          ...entering('accounts', 'member'),
+          parseLink: () => JSON.stringify({mode: 'desktop', target: {scope: {kind: 'workspace', host: 'https://eu1.tilo.sh', workspace: 'E2EE'}}}),
+          formatLink: () => 'https://tilo.sh/#/w/E2EE',
+        }),
+        readAccounts: async () => [{userPublicKey: 'ab'}],
+        connectMember: async () => peer,
+      },
+    });
+    assert.equal(opened.peer, peer);
+    assert.equal(opened.peerMode, 'browser');
+    assert.deepEqual(replaced, []);
+  }
+
+  // 5. External self-hosted workspace stays on browser-as-peer even on a server-as-peer site.
   {
     const {window, replaced} = makeWindow('https://tilo.sh/#/@other.example/w/EXT', '#/@other.example/w/EXT');
     const peer = {workspace: 'EXT', origin: 'https://other.example', whenReady: async () => {}};

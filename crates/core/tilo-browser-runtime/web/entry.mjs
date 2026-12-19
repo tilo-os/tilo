@@ -22,6 +22,43 @@ import {takeLinkSecrets} from './link-secrets.mjs';
 import {nameSiteServer} from './site-host.mjs';
 import {listedWorkspaces, workspaceAt} from './workspaces.mjs';
 
+/** Browser-local device preference (`'browser'` | `'server'`). Unset follows
+ * the site's `entry.json` default (`'server'` on tilo.sh, `'browser'` on
+ * static bundles). */
+export const PEER_PREFERENCE_KEY = 'tilo-web-peer';
+
+/** Workspaces that automatically fell back to browser-as-peer in this session
+ * (e.g. store-only E2EE workspaces or missing WebTransport), kept in
+ * `sessionStorage` so URLs stay clean canonical Tilo links. */
+export const BROWSER_PEER_WORKSPACES_KEY = 'tilo-browser-peer-workspaces';
+
+function safeStorage(given, name) {
+  if (given !== undefined) return given;
+  try { return globalThis[name] ?? null; } catch { return null; }
+}
+
+/** Set of workspace ids recorded as needing browser-as-peer in `storage`. */
+export function readBrowserPeerWorkspaces(storage) {
+  const store = safeStorage(storage, 'sessionStorage');
+  try {
+    const raw = JSON.parse(store?.getItem?.(BROWSER_PEER_WORKSPACES_KEY) ?? '[]');
+    return new Set(Array.isArray(raw) ? raw.filter(item => typeof item === 'string' && item) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/** Read the person's device-local peer preference (`'browser'` | `'server'` | `null`). */
+export function readPeerPreference(storage) {
+  const store = safeStorage(storage, 'localStorage');
+  try {
+    const value = store?.getItem?.(PEER_PREFERENCE_KEY);
+    return value === 'browser' || value === 'server' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Read query parameter `name` from `location` (tolerating mocks without `.search`). */
 function queryParam(location, name) {
   if (typeof location?.search === 'string') return new URLSearchParams(location.search).get(name);
@@ -38,16 +75,31 @@ function queryParam(location, name) {
  *   (zero WASM; browser authenticates and signs every action with its device key);
  * - `'browser'`: run the peer in this browser tab (`mountWebShell`).
  *
+ * Decided by deployment capability (`entry.json`), per-workspace fallback
+ * (`sessionStorage`), and this browser's own device preference (`localStorage`)
+ * — never requiring execution-mode parameters in user-facing URLs.
  * Embeds and native web-view hosts always stay on the entry page (`'browser'`).
- * `?peer=browser` and `?peer=server` override the site's `entry.json` default.
  */
-export function resolvePeerMode({entry, location, embed = false, nativeHost = false} = {}) {
+export function resolvePeerMode({
+  entry,
+  location,
+  workspace = null,
+  localStorage,
+  sessionStorage,
+  embed = false,
+  nativeHost = false,
+} = {}) {
   if (embed || nativeHost) return 'browser';
+  const hasServer = Boolean(entry?.peer === 'server' || entry?.peer === 'browser' || entry?.home);
+  // Diagnostic/test override only; user-facing navigation uses device preference
+  // and per-workspace fallback storage instead of query parameters.
   const requested = queryParam(location, 'peer');
   if (requested === 'browser') return 'browser';
-  if (requested === 'server' && (entry?.peer === 'server' || entry?.peer === 'browser' || entry?.home)) {
-    return 'server';
-  }
+  if (requested === 'server' && hasServer) return 'server';
+  if (workspace && readBrowserPeerWorkspaces(sessionStorage).has(workspace)) return 'browser';
+  const preferred = readPeerPreference(localStorage);
+  if (preferred === 'browser') return 'browser';
+  if (preferred === 'server' && hasServer) return 'server';
   return entry?.peer === 'server' ? 'server' : 'browser';
 }
 
@@ -173,6 +225,8 @@ export async function boot({mode, window = globalThis, status, deps, onStep = ()
   const loading = status?.textContent ?? '';
   // A machine to set up, or an account to link, is not admission.
   const {install: _install, link: _link, ...secrets} = takeLinkSecrets(window);
+  const localStore = deps.localStorage !== undefined ? deps.localStorage : safeStorage(undefined, 'localStorage');
+  const sessionStore = deps.sessionStorage !== undefined ? deps.sessionStorage : safeStorage(undefined, 'sessionStorage');
   // Returning server-as-peer visits on a bare entry can hand straight off to
   // `/w/<workspace>` once `entry.json` is read, without downloading WASM. For
   // every other visit, start loading the runtime immediately in parallel with
@@ -182,7 +236,8 @@ export async function boot({mode, window = globalThis, status, deps, onStep = ()
     && bareEntry(window.location)
     && !deps.embed
     && !deps.nativeHost
-    && queryParam(window.location, 'peer') !== 'browser';
+    && queryParam(window.location, 'peer') !== 'browser'
+    && readPeerPreference(localStore) !== 'browser';
   let loaded = mayFastServer ? null : deps.loadRuntime();
   const entry = await readEntry({mode, location: window.location, fetch: deps.fetch});
   // The server the site names with its home workspace: the page dials it as named.
@@ -190,12 +245,25 @@ export async function boot({mode, window = globalThis, status, deps, onStep = ()
   const peerMode = resolvePeerMode({
     entry,
     location: window.location,
+    localStorage: localStore,
+    sessionStorage: sessionStore,
     embed: Boolean(deps.embed),
     nativeHost: Boolean(deps.nativeHost),
   });
   if (mayFastServer && peerMode === 'server') {
     const fast = deps.fastServerPage({entry, mode});
-    if (fast?.url) {
+    const fastMode = fast?.workspace
+      ? resolvePeerMode({
+        entry,
+        location: window.location,
+        workspace: fast.workspace,
+        localStorage: localStore,
+        sessionStorage: sessionStore,
+        embed: Boolean(deps.embed),
+        nativeHost: Boolean(deps.nativeHost),
+      })
+      : peerMode;
+    if (fast?.url && fastMode === 'server') {
       say(loading);
       onStep('open');
       window.location.replace(fast.url);
@@ -263,8 +331,17 @@ export async function boot({mode, window = globalThis, status, deps, onStep = ()
   }
   if (peer && route.target.scope.kind === 'workspace' && route.target.scope.workspace) {
     deps.onPageFirst?.(peer);
-    const url = peerMode === 'server' ? serverPageUrl({entry, route}) : null;
-    if (deps.holdFirstScreen?.({url, workspace: route.target.scope.workspace, entry, peer, route, peerMode})) return null;
+    const effectivePeerMode = resolvePeerMode({
+      entry,
+      location: window.location,
+      workspace: route.target.scope.workspace,
+      localStorage: localStore,
+      sessionStorage: sessionStore,
+      embed: Boolean(deps.embed),
+      nativeHost: Boolean(deps.nativeHost),
+    });
+    const url = effectivePeerMode === 'server' ? serverPageUrl({entry, route}) : null;
+    if (deps.holdFirstScreen?.({url, workspace: route.target.scope.workspace, entry, peer, route, peerMode: effectivePeerMode})) return null;
     if (url) {
       window.location.replace(url);
       return null;

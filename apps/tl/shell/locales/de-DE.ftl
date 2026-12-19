@@ -3101,6 +3101,7 @@ d-qvniqlpb = Konto-Menü
     .w-recovery-words = Wiederherstellungswörter
     .w-members-permissions = Mitglieder & Berechtigungen
     .w-settings = Einstellungen
+    .w-use-hosted-page = Gehostete Seite verwenden
     .w-switch-appearance = Erscheinungsbild wechseln
 
 d-3ouu3yqn = Layout wechseln
