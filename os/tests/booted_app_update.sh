@@ -137,7 +137,7 @@ rollback_to_image() {
 # retries once the desktop has reread the store.
 open_app() {
   local opened
-  opened="$(on "timeout 60 $ATSPI open '$1' ${2:+--package $2}" | tr -d '\r' | tail -1)" || return 1
+  opened="$(on "timeout 60 $ATSPI open '$1' ${2:+--package $2}" | tr -d '\r' | tail -1)" || return "$?"
   # Only a hosted window can be closed through the shell. A spare process
   # may have no identifiable PID, but its window still needs closing.
   [[ $opened =~ ^:[0-9]+[.][0-9]+@/[a-zA-Z0-9_/]+[[:space:]][0-9]+$ ]] || return 1
@@ -156,22 +156,28 @@ expect_launch() {
 # so an earlier launch of the same package cannot satisfy a rollback check.
 expect_launch_of() {
   local name="$1" app_id="$2" package="$3" deadline=$((SECONDS + 90))
-  local log='$HOME/.local/state/tilo/session-logs/latest.log' offset opened bound
+  local log='$HOME/.local/state/tilo/session-logs/latest.log' offset opened open_status bound
   while :; do
-    offset="$(on "wc -c < \"$log\"" | tr -d '[:space:]')"
+    offset="$(on "wc -c < \"$log\"" | tr -d '[:space:]')" || offset=""
     [[ $offset =~ ^[0-9]+$ ]] || die "cannot read the session log before opening $name"
-    opened="$(open_app "$name")"
-    if [[ -n $opened ]]; then
-      bound="$(on "tail -c +$((offset + 1)) \"$log\"" | tr -d '\r' |
-        grep -E '^[^ ]+ +INFO tilo::launch_latency: a window was bound to the app ' |
-        grep -F " app=$app_id " | sed -n 's/.* package_hash=\([0-9a-f]\{64\}\).*/\1/p' | tail -1)"
+    open_status=0
+    opened="$(open_app "$name")" || open_status=$?
+    # A binding can precede a timed-out window lookup. Report this attempt's
+    # binding even then, and discard partial output from a failed log read.
+    bound="$(on "tail -c +$((offset + 1)) \"$log\"" | tr -d '\r' |
+      awk -v app="$app_id" '
+        /^[^ ]+ +INFO tilo::launch_latency: a window was bound to the app / &&
+          index($0, " app=" app " ") { last = $0 }
+        END { print last }
+      ' | sed -nE 's/.* package_hash=([0-9a-f]{64})([[:space:]].*)?$/\1/p')" || bound=unreadable
+    if [[ $open_status == 0 && -n $opened ]]; then
       on "$ATSPI close-window '${opened% *}' '$app_id'" || die "could not close $name"
-      if [[ -n $bound && $bound == "$package" ]]; then
+      if [[ $bound =~ ^[0-9a-f]{64}$ && $bound == "$package" ]]; then
         ok "$name launched from package $package"
         return
       fi
     fi
-    [ "$SECONDS" -lt "$deadline" ] || die "$name expected package $package, last binding: ${bound:-none}, last open: '$opened'"
+    [ "$SECONDS" -lt "$deadline" ] || die "$name expected package $package, last binding: ${bound:-none}, open status: $open_status, last open: '$opened'"
     sleep 5
   done
 }
