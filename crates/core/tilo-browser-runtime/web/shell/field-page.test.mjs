@@ -4484,6 +4484,32 @@ test('drawing grip captures beyond its bounds and discards a cancelled resize', 
   await tab.evaluate('window.pane.dispose()');
 });
 
+const sliderCss = readFileSync(new URL('../../../../ui/ui-base/src/slider.css', import.meta.url), 'utf8');
+
+test('a focused range keeps its live fill when a delayed view arrives', async t => {
+  const tab = await fixture(t);
+  const positions = await tab.evaluate(`(async () => {
+    const {morphChildren} = await import('/shell/tilolang-view.mjs');
+    const row = document.body.appendChild(document.createElement('div'));
+    const view = value => '<input type="range" data-k="level" min="-20" max="20" step="5" ' +
+      'value="' + value + '" style="--w-pct:25%">';
+    row.innerHTML = view(-10);
+    const slider = row.firstChild;
+    slider.focus();
+    slider.value = '14';
+    const update = value => {
+      const next = document.createElement('div');
+      next.innerHTML = view(value);
+      morphChildren(row, next, document.activeElement, false);
+      return [row.firstChild === slider, slider.valueAsNumber, parseFloat(slider.style.getPropertyValue('--w-pct'))];
+    };
+    const held = update(-10);
+    slider.blur();
+    return [held, update(0)];
+  })()`);
+  assert.deepEqual(positions, [[true,15,87.5], [true,0,50]]);
+});
+
 test('a device slider sends a numeric change and a bound slider edits its field', async t => {
   const tab = await fixture(t, `
     export default function init() {}
@@ -4522,7 +4548,7 @@ test('a device slider sends a numeric change and a bound slider edits its field'
 
 test('media controls keep touch targets and both sliders usable as the pane narrows', async t => {
   const tab = await fixture(t);
-  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const css = sliderCss + readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
   await tab.send('Emulation.setDeviceMetricsOverride', {width:1200,height:660,deviceScaleFactor:1,mobile:false});
   await tab.evaluate(`(() => {
@@ -5490,15 +5516,38 @@ test('fallback touch message actions stay below the reply and fit a narrow conve
 
 async function hostedConversationFixture(t, options = {}) {
   const tab = await fixture(t, null, {}, options);
-  const script = ['./reply-motion.mjs', './reading-copy.mjs', './pane-divider.mjs', './visible-viewport.mjs', '../../../tilo-runtime/src/device/keep/web/page/page.mjs']
+  const script = ['./reply-motion.mjs', './reading-copy.mjs', './pane-divider.mjs', './visible-viewport.mjs', './slider.mjs', '../../../tilo-runtime/src/device/keep/web/page/page.mjs']
     .map(path => readFileSync(new URL(path, import.meta.url), 'utf8')).join('\n');
-  const css = readFileSync(new URL('../../../../ui/ui-base/src/page.css', import.meta.url), 'utf8');
+  const css = sliderCss + readFileSync(new URL('../../../../ui/ui-base/src/page.css', import.meta.url), 'utf8');
   await tab.evaluate(`(() => {
     window.hostedURL = URL.createObjectURL(new Blob([${JSON.stringify(script)}], {type:'text/javascript'}));
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
   })()`);
   return tab;
 }
+
+test('hosted range feedback tracks native keyboard steps before any workspace reply', async t => {
+  const tab = await hostedConversationFixture(t);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.evaluate(`(async () => {
+    document.body.innerHTML = '<div id="tilo-page"></div><script id="tilo-page-config" type="application/json">' +
+      JSON.stringify({address:{workspace:'home',app:'settings'}}) + '</script>';
+    // Start the real input listeners offline, with no workspace to answer.
+    await import(window.hostedURL);
+    const page = document.querySelector('#tilo-page');
+    page.innerHTML = '<div class="tilo-view"><input type="range" class="tilo-slider" min="-40" max="60" ' +
+      'step="5" value="-20" data-a="value" data-p="14" style="--tilo-slider-pct:20%"></div>';
+    window.slider = page.querySelector('input');
+    slider.focus();
+  })()`);
+  for (const [key, code, expected] of [['ArrowRight',39,25],['End',35,100],['Home',36,0]]) {
+    await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key,code:key,windowsVirtualKeyCode:code});
+    await tab.send('Input.dispatchKeyEvent',{type:'keyUp',key,code:key,windowsVirtualKeyCode:code});
+    assert.equal(await tab.evaluate("parseFloat(getComputedStyle(slider).getPropertyValue('--stop'))"), expected);
+  }
+  assert.ok(await tab.evaluate('slider.offsetHeight >= 44'));
+  assert.equal(await tab.evaluate("slider.dir = 'rtl'; getComputedStyle(slider).getPropertyValue('--direction').trim()"), 'to left');
+});
 
 test('hosted composer sends once on Enter and leaves line breaks and composition alone', async t => {
   const tab = await hostedConversationFixture(t);

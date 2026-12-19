@@ -389,7 +389,7 @@ pub fn theme_css(theme: &Theme) -> String {
     );
     let [close, minimize, zoom] = colors.window_lights.map(rgba);
     let semantic_props = format!(
-        "--tilo-window-close:{close};--tilo-window-minimize:{minimize};--tilo-window-zoom:{zoom};--tilo-success:{};--tilo-success-wash:{};--tilo-warning:{};--tilo-warning-wash:{};--tilo-info:{};--tilo-info-wash:{};--tilo-danger:{};--tilo-danger-wash:{};--tilo-on-state:{};--tilo-value-fill:{};--tilo-value-track:{};--tilo-field-bg:{};--tilo-font-mono:ui-monospace,\"SF Mono\",Menlo,Consolas,monospace;--tilo-font-serif:Georgia,\"Iowan Old Style\",\"Palatino Linotype\",serif;",
+        "--tilo-window-close:{close};--tilo-window-minimize:{minimize};--tilo-window-zoom:{zoom};--tilo-success:{};--tilo-success-wash:{};--tilo-warning:{};--tilo-warning-wash:{};--tilo-info:{};--tilo-info-wash:{};--tilo-danger:{};--tilo-danger-wash:{};--tilo-on-state:{};--tilo-value-fill:{};--tilo-value-track:{};--tilo-slider-track:{};--tilo-field-bg:{};--tilo-font-mono:ui-monospace,\"SF Mono\",Menlo,Consolas,monospace;--tilo-font-serif:Georgia,\"Iowan Old Style\",\"Palatino Linotype\",serif;",
         rgba(success),
         rgba(success_wash),
         rgba(warning),
@@ -401,6 +401,7 @@ pub fn theme_css(theme: &Theme) -> String {
         rgba(colors.intent.on_state),
         rgba(colors.intent.value_fill),
         rgba(colors.intent.value_track),
+        rgba(colors.empty_value_track_on(colors.surfaces.content)),
         rgba(colors.surfaces.raised),
     );
     let tok_props = if look == "dark" {
@@ -457,8 +458,11 @@ pub fn theme_css(theme: &Theme) -> String {
 /// `text-rendering:geometricPrecision` keeps the faces' advances unhinted, as the app sets them.
 /// Under it Chromium floors the face's ascent: a 13 px label (ascent 12.61) stands its baseline
 /// 1 px above the app's, while 12, 14, 16 and 20 px land on the app's row.
-pub const PAGE_CSS: &str = include_str!("page.css");
+pub const PAGE_CSS: &str = concat!(include_str!("slider.css"), include_str!("page.css"));
 
 /// Stylesheet for the unified semantic web component renderers (`impl WebRender for W` across
 /// `crates/ui/*`), driven exclusively by `--tilo-*` custom properties from [`theme_css`].
-pub const WEB_COMPONENTS_CSS: &str = include_str!("web_components.css");
+pub const WEB_COMPONENTS_CSS: &str = concat!(
+    include_str!("slider.css"),
+    include_str!("web_components.css")
+);

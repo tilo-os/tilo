@@ -11,6 +11,7 @@
 import {windowPictures} from './window-pictures.mjs';
 import {browserSiteAddress, keepsBrowserPage, prepareBrowserPage} from './browser-page.mjs';
 import {isAuthoritativeAccessRefusal, normalizeActionName} from './client.mjs';
+import {syncSlider} from './slider.mjs';
 import {readingCopies} from './reading-copy.mjs';
 import {replyMotion, selectedReply} from './reply-motion.mjs';
 import {followReplyModels} from './reply-models.mjs';
@@ -553,6 +554,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     const val = next.getAttribute(attr);
     if (existing.getAttribute(attr) !== val) existing.setAttribute(attr, val);
   }
+  if (existing.tagName === 'INPUT') syncSlider(existing);
   if (existing.tagName === 'INPUT' && existing.type === 'checkbox' && !nextNames.has('checked')) {
     existing.checked = false;
   }
@@ -7534,11 +7536,8 @@ export function mountTilolangApp({
     // carries the string "on", even when the person just unchecked it.
     if (el.tagName === 'INPUT' && el.type === 'checkbox' && !el.dataset.inputEvent) return;
     if (el.tagName === 'INPUT' && el.type === 'range') {
-      const min = Number(el.min ?? 0);
-      const max = Number(el.max ?? 1);
-      const val = Number(el.value ?? 0);
-      const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
-      el.style.setProperty('--w-pct', `${pct.toFixed(2)}%`);
+      syncSlider(el);
+      const val = el.valueAsNumber;
       if (el.dataset.a === 'slide') {
         sendWebCmd({kind:'fire', key:el.dataset.k, event:el.dataset.slide ?? 'change', value:val}, {debounceForward:true});
         return;

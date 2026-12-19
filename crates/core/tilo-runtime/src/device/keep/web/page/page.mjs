@@ -1977,6 +1977,7 @@ function start() {
   /** What each search field has out, and what it holds meanwhile. */
   const searching = new Map();
   const typed = element => {
+    syncSlider(element);
     if (element.dataset?.t !== 'search') { act(element, {value: valueOf(element)}); return; }
     clearTimeout(typing.get(element));
     typing.set(element, setTimeout(() => askSettled(element), TYPING_PAUSE));
@@ -2020,6 +2021,7 @@ function start() {
   const morph = (old, fresh, active) => {
     if (old === active) {
       sameAttributes(old, fresh);
+      syncSlider(old);
       settled.set(old, fresh.matches('input,textarea') ? fresh.value : fresh.textContent);
       return;
     }
@@ -2133,8 +2135,10 @@ function start() {
     for (const [field, value] of settled) {
       settled.delete(field);
       if (!field.isConnected || valueOf(field) === value) continue;
-      if (field.matches('input,textarea')) field.value = value;
-      else field.textContent = value;
+      if (field.matches('input,textarea')) {
+        field.value = value;
+        syncSlider(field);
+      } else field.textContent = value;
     }
   };
 
@@ -2152,6 +2156,7 @@ function start() {
     if (!field) return;
     if (field.matches('input,textarea')) {
       field.value = held.value;
+      syncSlider(field);
       if (held.start != null) field.setSelectionRange(held.start, held.end);
     } else {
       field.textContent = held.value;

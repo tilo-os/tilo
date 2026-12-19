@@ -1,0 +1,47 @@
+/* The browser positions the thumb. Keep its track on the same axis and
+   leave both parts to the browser in forced-colour mode. */
+:is(.tilo-slider, .w-slider-input) {
+  accent-color: var(--tilo-value-fill, var(--tilo-accent));
+  margin: 0;
+}
+:is(.tilo-slider, .w-slider-input):disabled { opacity: .55; cursor: default; }
+:is(.tilo-slider, .w-slider-input):enabled { cursor: pointer; }
+@media (forced-colors: none) {
+  :is(.tilo-slider, .w-slider-input) {
+    --track: var(--tilo-slider-track, var(--tilo-value-track, var(--tilo-border)));
+    --ink: var(--tilo-value-fill, var(--tilo-accent));
+    --direction: to right;
+    --stop: var(--w-pct, var(--tilo-slider-pct, 50%));
+    --rail: linear-gradient(var(--direction), var(--ink) var(--stop), var(--track) var(--stop));
+    --thumb-shadow: 0 1px 4px rgb(0 0 0 / 21%);
+    appearance: none; height: 32px; border-radius: 10px; background: transparent;
+  }
+  :is(.tilo-slider, .w-slider-input):dir(rtl) { --direction: to left; }
+  input[type=range]:is(.tilo-slider, .w-slider-input):focus-visible {
+    outline: none;
+    --thumb-shadow: 0 0 0 2px var(--tilo-ground), 0 0 0 4px var(--tilo-focus, var(--tilo-accent));
+  }
+  :is(.tilo-slider, .w-slider-input)::-webkit-slider-runnable-track {
+    height: 10px; border-radius: 10px; background: var(--rail);
+  }
+  :is(.tilo-slider, .w-slider-input)::-moz-range-track {
+    height: 10px; border-radius: 10px; background: var(--rail);
+  }
+  :is(.tilo-slider, .w-slider-input)::-webkit-slider-thumb {
+    appearance: none; margin-top: -5px; width: 20px; height: 20px; border-radius: 50%;
+    background: var(--tilo-base); border: 3px solid var(--ink); box-shadow: var(--thumb-shadow);
+    transition: var(--thumb-motion, none); scale: var(--thumb-scale, 1);
+  }
+  :is(.tilo-slider, .w-slider-input)::-moz-range-thumb {
+    width: 14px; height: 14px; border-radius: 50%;
+    background: var(--tilo-base); border: 3px solid var(--ink); box-shadow: var(--thumb-shadow);
+    transition: var(--thumb-motion, none); scale: var(--thumb-scale, 1);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :is(.tilo-slider, .w-slider-input) { --thumb-motion: scale var(--tilo-move, 140ms) var(--tilo-settle, ease-out); }
+    @media (hover: hover) {
+      :is(.tilo-slider, .w-slider-input):enabled:hover { --thumb-scale: 1.08; }
+    }
+    :is(.tilo-slider, .w-slider-input):enabled:active { --thumb-scale: 1.15; }
+  }
+}
