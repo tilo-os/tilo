@@ -4235,7 +4235,6 @@ fn read_held(
     command: &collab_types::store::wire::Command,
 ) -> Result<collab_types::store::wire::Reply, String> {
     use collab_types::store::wire::{Command, Reply};
-    use tilo_resource_store::wire::read;
     let answer = match command {
         Command::Versions { kind, id } if store.get(kind, id, &may_read).is_some() => {
             Reply::Versions(
@@ -4278,7 +4277,9 @@ fn read_held(
                     .map_err(|error| error.to_string()),
             )
         }
-        _ => read(store, command, &may_read).unwrap_or(Reply::Written),
+        _ => store
+            .read_sourced(command, may_read)?
+            .unwrap_or(Reply::Written),
     };
     Ok(answer)
 }

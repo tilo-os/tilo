@@ -100,6 +100,18 @@ pub(super) struct StoreGuard<'a> {
     at: &'static Location<'static>,
 }
 
+impl StoreGuard<'_> {
+    /// Reading can bring a saved document into memory without changing the
+    /// index. Keep the published copy and any earlier write's changed flag.
+    pub(super) fn read_sourced(
+        &mut self,
+        command: &collab_types::store::wire::Command,
+        may_read: &dyn Fn(&str) -> bool,
+    ) -> Result<Option<collab_types::store::wire::Reply>, String> {
+        tilo_resource_store::wire::read_sourced(&mut self.store, command, may_read)
+    }
+}
+
 impl std::ops::Deref for StoreGuard<'_> {
     type Target = Store;
 

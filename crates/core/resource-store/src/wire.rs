@@ -337,6 +337,71 @@ pub fn read_index(
     })
 }
 
+/// Read from a workspace with a backing source. The index survives eviction, so a
+/// missing resident document is not evidence that a record has never held content.
+///
+/// # Errors
+/// An indexed document cannot be recovered at its committed heads.
+pub fn read_sourced(
+    store: &mut Store,
+    command: &Command,
+    may_read: &dyn Fn(&str) -> bool,
+) -> Result<Option<Reply>, String> {
+    let mut content = |kind: &str, id: &str| {
+        with_saved_content(store, kind, id, may_read, |held| {
+            held.content_json(kind, id)
+        })
+        .map(Option::flatten)
+    };
+    Ok(match command {
+        Command::Content { kind, id } => Some(Reply::Content(content(kind, id)?)),
+        Command::Contents { kind, ids } => Some(Reply::Contents(
+            ids.iter()
+                .map(|id| content(kind, id))
+                .collect::<Result<_, _>>()?,
+        )),
+        Command::ObserveRich { kind, id } => {
+            with_saved_content(store, kind, id, may_read, |held| {
+                read(held, command, may_read)
+            })?
+            .flatten()
+        }
+        _ => read(store, command, may_read),
+    })
+}
+
+/// Only load a readable record that has actually been written. Release just that
+/// temporary copy, even on a version mismatch, before the next row is read.
+fn with_saved_content<T>(
+    store: &mut Store,
+    kind: &str,
+    id: &str,
+    may_read: &dyn Fn(&str) -> bool,
+    answer: impl FnOnce(&Store) -> T,
+) -> Result<Option<T>, String> {
+    if store.get(kind, id, may_read).is_none() {
+        return Ok(None);
+    }
+    let unavailable = || "The saved record content is unavailable.".to_owned();
+    let doc = store.content_doc(kind, id).ok_or_else(unavailable)?;
+    if store.document(&doc).is_some() || store.index().heads(&doc).is_none_or(<[_]>::is_empty) {
+        return Ok(Some(answer(store)));
+    }
+    let mut heads = store
+        .content_document(kind, id)
+        .map_err(|_| unavailable())?
+        .ok_or_else(unavailable)?
+        .get_heads();
+    let mut expected = store.index().heads(&doc).unwrap_or_default().to_vec();
+    expected.sort_unstable();
+    heads.sort_unstable();
+    let result = (heads == expected)
+        .then(|| answer(store))
+        .ok_or_else(unavailable);
+    store.drop_cached(&doc);
+    result.map(Some)
+}
+
 /// Answers the read `command` from `store`, of only what `may_read` admits; `None` for a write.
 #[must_use]
 pub fn read(store: &Store, command: &Command, may_read: &dyn Fn(&str) -> bool) -> Option<Reply> {

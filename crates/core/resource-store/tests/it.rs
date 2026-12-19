@@ -3101,6 +3101,150 @@ mod store {
         }
     }
 
+    fn edit_body(store: &mut Store, id: &str, body: &str, call: &str) {
+        use collab_types::store::wire::{Command, Edit};
+        use tilo_resource_store::wire::write;
+        write(
+            store,
+            Command::Edit {
+                kind: ISSUE.into(),
+                id: id.into(),
+                stamp: stamp("edit", call),
+                edits: vec![Edit::Set {
+                    field: "body".into(),
+                    value: serde_json::json!(body),
+                }],
+            },
+        )
+        .unwrap();
+    }
+
+    fn saved_issues(
+        saved: &std::sync::Arc<std::sync::Mutex<BTreeMap<String, Vec<u8>>>>,
+        loads: &std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    ) -> Store {
+        let source = saved.clone();
+        let reads = loads.clone();
+        let mut here = Store::with_source(
+            crate::WORKSPACE,
+            Box::new(move |doc| {
+                reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                source.lock().unwrap().get(doc).cloned()
+            }),
+        );
+        here.declare(issues().schema().clone()).unwrap();
+        for id in ["a", "b", "c"] {
+            put(&mut here, id, resource("board", id, id, "open"));
+        }
+        edit_body(&mut here, "a", "Workshop", "i1");
+        edit_body(&mut here, "b", "Garden", "i2");
+        here
+    }
+
+    #[test]
+    fn saved_content_survives_eviction_on_the_wire() {
+        use collab_types::store::wire::{Command, Reply};
+        use serde_json::json;
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+        use std::sync::{Arc, Mutex};
+        use tilo_resource_store::wire::read_sourced;
+
+        let saved = Arc::new(Mutex::new(BTreeMap::new()));
+        let loads = Arc::new(AtomicUsize::new(0));
+        let mut here = saved_issues(&saved, &loads);
+        let one = Command::Content {
+            kind: ISSUE.into(),
+            id: "a".into(),
+        };
+        let rich = Command::ObserveRich {
+            kind: ISSUE.into(),
+            id: "a".into(),
+        };
+        let batch = Command::Contents {
+            kind: ISSUE.into(),
+            ids: vec!["b".into(), "a".into(), "c".into()],
+        };
+        let expected = json!({"body":"Workshop"});
+        assert_eq!(content_of(&here), Some(expected.clone()));
+        let heads = observed_heads(&here);
+        assert!(!heads.is_empty());
+        let doc = here.content_doc(ISSUE, "a").unwrap();
+        let bytes = here.evict(&doc).unwrap();
+        let resident = here.in_memory();
+        let before = loads.load(Relaxed);
+        assert_eq!(
+            listed(&here, &Query::of(ISSUE, 10), &anyone),
+            ["a", "b", "c"]
+        );
+        // The resident-only reader cannot distinguish this row from an unwritten one.
+        assert!(content_of(&here).is_none());
+        assert!(matches!(
+            read_sourced(&mut here, &one, &|_| false),
+            Ok(Some(Reply::Content(None)))
+        ));
+        assert!(
+            read_sourced(&mut here, &rich, &|_| false)
+                .unwrap()
+                .is_none()
+        );
+        assert!(matches!(
+            read_sourced(&mut here, &batch, &|_| false),
+            Ok(Some(Reply::Contents(values))) if values == [None, None, None]
+        ));
+        assert_eq!(loads.load(Relaxed), before);
+        for command in [&one, &rich, &batch] {
+            assert!(read_sourced(&mut here, command, &anyone).is_err());
+        }
+        saved.lock().unwrap().insert(doc.clone(), vec![0xff]);
+        assert!(read_sourced(&mut here, &batch, &anyone).is_err());
+        assert_eq!(here.in_memory(), resident);
+        saved.lock().unwrap().insert(doc.clone(), bytes);
+        let before = loads.load(Relaxed);
+        // Even with the saved source available, the previous wire path still sees no body.
+        assert!(content_of(&here).is_none());
+        for _ in 0..16 {
+            assert!(matches!(
+                read_sourced(&mut here, &batch, &anyone),
+                Ok(Some(Reply::Contents(values))) if values == [Some(json!({"body":"Garden"})), Some(expected.clone()), None]
+            ));
+            assert_eq!(here.in_memory(), resident);
+        }
+        assert_eq!(loads.load(Relaxed), before + 16);
+        let Some(Reply::ObservedRich {
+            content,
+            heads: seen,
+        }) = read_sourced(&mut here, &rich, &anyone).unwrap()
+        else {
+            panic!("missing observation");
+        };
+        assert_eq!(
+            seen.into_iter().collect::<BTreeSet<_>>(),
+            heads.iter().cloned().collect()
+        );
+        assert_eq!(content, Some(expected.clone()));
+        assert!(
+            matches!(read_sourced(&mut here, &one, &anyone), Ok(Some(Reply::Content(Some(value)))) if value == expected)
+        );
+        assert_eq!(here.in_memory(), resident);
+        let empty = here.content_doc(ISSUE, "c").unwrap();
+        assert!(here.document(&empty).is_none());
+        here.content_document(ISSUE, "a").unwrap().unwrap();
+        assert_eq!(content_of(&here), Some(expected));
+        edit_body(&mut here, "a", "Workshop moved", "i3");
+        assert!(matches!(
+            read_sourced(&mut here, &one, &anyone),
+            Ok(Some(Reply::Content(Some(value)))) if value == json!({"body":"Workshop moved"})
+        ));
+        let changed = here.evict(&doc).unwrap();
+        // The previous saved bytes cannot answer a newer committed version.
+        assert!(read_sourced(&mut here, &one, &anyone).is_err());
+        assert!(here.document(&doc).is_none());
+        saved.lock().unwrap().insert(doc, changed);
+        assert!(
+            matches!(read_sourced(&mut here, &one, &anyone), Ok(Some(Reply::Content(Some(value)))) if value == json!({"body":"Workshop moved"}))
+        );
+    }
+
     #[test]
     fn observed_rich_refuses_a_suffix_on_a_reused_unnamed_map() {
         use automerge::ReadDoc as _;
