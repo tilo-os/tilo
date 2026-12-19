@@ -3513,6 +3513,17 @@ function dockMotion(surface, followDock) {
   }
   function showHint() {
     hintFrame = null;
+    // A scroll can carry the focused shortcut out of the lane without
+    // changing focus. Never pin its name to a different visible shortcut.
+    if (keyboard && target) {
+      const lane = laneOf(target);
+      if (lane) {
+        const bounds = lane.getBoundingClientRect();
+        const box = target.getBoundingClientRect();
+        if (box.right <= bounds.left || box.left >= bounds.right ||
+            box.bottom <= bounds.top || box.top >= bounds.bottom) return hideHint();
+      }
+    }
     renderHint();
   }
   function renderHint(item, offset) {
@@ -3630,7 +3641,7 @@ function dockMotion(surface, followDock) {
   // Transforming a tile can generate pointer boundary events even though the
   // mouse hasn't moved. Only real input takes over from keyboard navigation.
   surface.addEventListener('pointerover', event => {
-    if (!active?.pointer?.layer) offerHint(event);
+    if (!(keyboard && target) && !active?.pointer?.layer) offerHint(event);
   });
   surface.addEventListener('focusin', event => {
     if (!event.target.matches?.(shortcut) || !event.target.matches(':focus-visible')) return;
@@ -4171,10 +4182,11 @@ function dockMotion(surface, followDock) {
   reduced.addEventListener('change', cancelLaunches);
   surface.addEventListener('click', event => {
     const tile = event.target.closest?.('.w-magnify.tiled > button:enabled')?.parentElement;
-    if (!tile || reduced.matches) return;
+    if (!tile) return;
+    if (target?.parentElement === tile) hideHint();
+    if (reduced.matches) return;
     const edge = tile.closest('.w-chrome-body')?.dataset.edge;
     if (!edge) return;
-    if (target?.parentElement === tile) hideHint();
     // Repeated activation should never stack two kicks on the same icon.
     for (const motion of launches) if (motion.effect.target === tile) return;
     const restore = tile.hasAttribute('data-landing');
@@ -4209,6 +4221,13 @@ function dockMotion(surface, followDock) {
   surface.addEventListener('pointermove', event => {
     const resume = resumeHover && !active?.pointer;
     resumeHover = false;
+    // Reduced motion has no wave to hold keyboard ownership. A scroll
+    // under a stationary mouse must not take it, but actual movement can.
+    if (!active && keyboard && target) {
+      hideHint();
+      offerHint(event);
+      return move(event);
+    }
     if (resume || (!active && target && !reduced.matches && target.matches(shortcut))) {
       if (event.buttons || event.pointerType === 'touch') return;
       offerHint(event);

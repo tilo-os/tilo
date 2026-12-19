@@ -3886,6 +3886,9 @@ test('dock focus lifts the chosen icon under a stationary pointer and hands back
   await key('ArrowRight',39);
   await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 1'");
   assert.equal(await tab.evaluate('document.activeElement.getBoundingClientRect().width'), rest);
+  await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'});
+  await tab.waitFor("window.dockClicks?.includes('app1')", {timeout:3000});
+  assert.ok(await tab.evaluate("!document.querySelector('.w-dock-label') && buttons[1].title === 'Launch'"));
   await tab.evaluate('pane.dispose()');
 });
 
@@ -3977,6 +3980,23 @@ test('crowded docks keep both ends reachable when magnified on every edge', asyn
     assert.ok(focused > 1 && focused < 19 && await tab.evaluate('hit('+focused+')'), edge);
     await page('PageUp',33);
     assert.deepEqual(await tab.evaluate('[document.activeElement.textContent,hit(1)]'), ['1',true], edge);
+    // Page navigation scrolled a different face under the stationary
+    // mouse. With no wave, the caption still belongs to keyboard focus.
+    await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 1'");
+    await tab.evaluate('new Promise(resolve=>setTimeout(resolve,260))');
+    assert.equal(await tab.evaluate("document.querySelector('.w-dock-label')?.textContent"), 'App 1', edge);
+    const face = await tab.evaluate(`(() => {
+      const r = strip.querySelectorAll('button')[3].getBoundingClientRect();
+      return {x:r.x+r.width/2,y:r.y+r.height/2};
+    })()`);
+    await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved',...face});
+    await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 3'");
+    assert.equal(await tab.evaluate('document.activeElement.textContent'), '1', edge);
+    await page('Home',36);
+    await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 0'");
+    await tab.evaluate('strip.scrollTo({left:range(),top:range(),behavior:"instant"})');
+    await tab.waitFor("!document.querySelector('.w-dock-label')");
+    assert.equal(await tab.evaluate('document.activeElement.textContent'), '0', edge);
     await tab.send('Emulation.setEmulatedMedia', {features:[]});
     await tab.evaluate("strip.querySelector('button').focus()");
     await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'End',code:'End',windowsVirtualKeyCode:35});
