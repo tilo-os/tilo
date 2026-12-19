@@ -84,6 +84,29 @@ html, body {
   scrollbar-color: color-mix(in srgb, var(--tilo-text-dim) 32%, transparent) transparent;
 }
 
+/* Keep native scrolling and the same gutter when a pointer enters a
+   pane. Reveal the thumb for mouse and keyboard navigation independently
+   of adjacent panes, leaving the OS in charge of contrast overrides. */
+@media not (pointer: coarse) {
+  @media (forced-colors: none) and (prefers-contrast: no-preference) {
+    .w-root :is(.w-nav-pane-body, .w-nav-content, .w-docked-content, .w-nav-inspector) {
+      scrollbar-color: color-mix(in srgb, var(--tilo-text-tertiary, var(--tilo-text-dim)) 24%, transparent) transparent;
+      &:is(:hover, :focus-within) {
+        scrollbar-color: color-mix(in srgb, var(--tilo-text-dim) 68%, transparent) transparent;
+      }
+      /* The global reduced-motion duration still starts a transition
+         for every property. Keep the gutter instantaneous there. */
+      transition-property: none;
+      @media (prefers-reduced-motion: no-preference) {
+        transition: scrollbar-color var(--tilo-fade, 130ms) ease-out;
+      }
+    }
+  }
+}
+@media (forced-colors: active), (prefers-contrast: more) {
+  .w-root, .w-root * { scrollbar-width: auto; scrollbar-color: auto; }
+}
+
 /* ── Focus-visible & Reduced Motion ── */
 .w-btn:focus-visible,
 .w-nav-item:focus-visible,
@@ -4980,7 +5003,10 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
     & > .w-nav-columns > .w-nav-sidebar > .w-nav-pane-head {
       padding-inline-start: var(--window-controls); min-height: 52px;
     }
-    & > .w-nav-columns > .w-nav-overview > .w-nav-pane-head.shares-window::after { display: none; }
+    & > .w-nav-columns > .w-nav-overview {
+      --controls-in-sidebar: 1;
+      & > .w-nav-pane-head.shares-window::after { display: none; }
+    }
   }
 }
 /* Keep the window controls and the current list on one line. Use the
@@ -4988,7 +5014,9 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 @container app-window (320px <= width < 544px) {
   .w-nav-pane-head.shares-window:has(.w-view-tabs) {
     padding: 4px 8px 8px; gap: 4px;
-    & > .w-nav-pane-title-wrap { min-height: 44px; gap: 4px; }
+    /* Account for the title before flex collects the next line. Its
+       toggle and count must never sit under the view switcher. */
+    & > .w-nav-pane-title-wrap { flex-basis: 100px; min-height: 44px; gap: 4px; }
     & > .w-nav-pane-actions > .w-view-tabs {
       order: 1; flex: 1 0 calc(100% - 100px); min-width: 0;
     }
@@ -5019,7 +5047,8 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   .w-window-frame.controls-leading:has(> .w-window-bar > .w-row > .window-light.zoom:nth-child(3):nth-last-child(2)) {
     --window-controls: 152px;
   }
-  @container (width >= 572px) or ((width >= 528px) and style(--window-controls: 152px)) {
+  @container (width >= 572px) or ((width >= 528px) and style(--window-controls: 152px))
+    or ((width >= 480px) and style(--controls-in-sidebar: 1)) {
     .w-nav-pane-head.shares-window:has(.w-view-tabs) {
       padding: 6px; gap: 2px; flex-wrap: nowrap;
       & > .w-nav-pane-title-wrap { min-height: 0; gap: 4px; flex: 1 0 110px; }
@@ -5044,7 +5073,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
       & > .w-nav-pane-actions > .w-view-tabs .w-seg { padding-inline: 8px; }
     }
   }
-  @container (528px <= width < 700px) {
+  @container (528px <= width < 700px) and (not style(--controls-in-sidebar: 1)) {
     .w-nav-pane-head.shares-window .w-view-tabs .w-seg:has(> span) > .tilo-glyph { display: none; }
   }
 }

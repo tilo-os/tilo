@@ -3156,7 +3156,11 @@ test('an overview shares its title row with window controls and leaves every act
     const tabs = header.querySelector('.w-view-tabs');
     const bar = frame.querySelector('header');
     const lights = [...bar.querySelectorAll('button')].slice(0,3);
-    return [[true,528],[false,580],[true,900],[false,900]].map(([leading,width])=>{
+    const label = header.querySelector('.w-nav-pane-title');
+    // The lights need less room than regular window buttons. At compact
+    // widths that extra space used to put the tabs on top of the title.
+    return [[true,320],[true,379],[false,320],[false,379],[true,528],[false,580],
+      [true,769],[true,900],[false,900]].map(([leading,width])=>{
       frame.classList.toggle('controls-leading',leading);
       lights.forEach((el,i)=>{
         el.classList.toggle('window-light',leading);
@@ -3167,11 +3171,52 @@ test('an overview shares its title row with window controls and leaves every act
         const r = el.getBoundingClientRect();
         return r.width && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
       });
-      return [header.offsetHeight===bar.offsetHeight, tabs.clientWidth===tabs.scrollWidth,
+      const title = label.getBoundingClientRect();
+      const row = bar.getBoundingClientRect();
+      const firstLine = title.top >= row.top && title.bottom <= row.bottom &&
+        label.clientWidth > 0 && label.scrollWidth <= label.clientWidth;
+      const rowsFit = width < 380 ? tabs.getBoundingClientRect().top >= row.bottom :
+        header.offsetHeight === bar.offsetHeight;
+      return [firstLine, rowsFit, tabs.clientWidth===tabs.scrollWidth,
         visible, header.scrollWidth===header.clientWidth];
     });
   })()`);
-  assert.deepEqual(desktop,Array(4).fill([true,true,true,true]));
+  assert.deepEqual(desktop,Array(9).fill([true,true,true,true,true]));
+});
+
+test('keyboard focus reveals only the active pane scrollbar without shifting its contents', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, 'export default function init() {}');
+  await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    document.body.innerHTML = '<div class="w-root" style="--tilo-text-dim:#456;--tilo-fade:1s">' +
+      '<div class="w-row" style="margin:60px;height:150px">' +
+      '<div class="w-nav-pane-body" style="height:100%"><button>Today</button><div style="flex:none;height:600px"></div></div>'.repeat(2) +
+      '</div></div>';
+    window.panes = [...document.querySelectorAll('.w-nav-pane-body')];
+    window.ink = el => getComputedStyle(el).scrollbarColor;
+    window.widths = () => panes.map(el => el.clientWidth);
+    window.idle = ink(panes[0]);
+    window.before = widths();
+  })()`);
+  await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+  assert.ok(await tab.evaluate(`(async () => {
+    const [first, other] = panes;
+    ink(first);
+    const fade = first.getAnimations().find(a => a.transitionProperty === 'scrollbar-color');
+    if (!fade) return false;
+    fade.finish();
+    return first.contains(document.activeElement) && ink(first) !== idle && ink(other) === idle &&
+      widths().every((w,i) => w === before[i] && w > 0);
+  })()`));
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  assert.ok(await tab.evaluate(`(() => {
+    panes[1].querySelector('button').focus();
+    return ink(panes[0]) === idle && ink(panes[1]) !== idle &&
+      panes.every(p => !p.getAnimations().some(a => a.transitionProperty === 'scrollbar-color'));
+  })()`));
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-contrast',value:'more'}]});
+  assert.ok(await tab.evaluate("panes.every(p => ink(p) === 'auto' && getComputedStyle(p).scrollbarWidth === 'auto')"));
 });
 
 test('view tabs keep focus and reverse the moving highlight without shifting the buttons', async t => {
