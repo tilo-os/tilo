@@ -1726,7 +1726,8 @@ impl Inner {
         apps.sort_by_key(|app| app.rank);
         // A live roster may grow while the person is choosing an app. Keep
         // first-use actions ahead of that patch, also in reading order.
-        let first = apps.partition_point(|app| app.rank < FIRST_APPS.len());
+        let (shortcuts, catalogue) =
+            apps.split_at(apps.partition_point(|app| app.rank < FIRST_APPS.len()));
         let links = |apps: &[LauncherApp], class: &str| {
             if apps.is_empty() {
                 return String::new();
@@ -1752,12 +1753,12 @@ impl Inner {
                  <a class=\"tilo-home-search\" href=\"/w/{workspace_id}/{SEARCH_APP}\">\
                  {search}Search the workspace</a>\
                  <a class=\"tilo-home-desktop\" href=\"/w/{workspace_id}/{DESKTOP}\">{desktop}Desktop</a>{shortcuts}",
-                shortcuts = links(&apps[..first], "tilo-shortcuts"),
+                shortcuts = links(shortcuts, "tilo-shortcuts"),
                 search = glyph_svg(Icon::Search),
                 desktop = glyph_svg(Icon::Monitor),
             ),
             people: self.people(workspace_id, dispatch, caller),
-            after: format!("{}</div></aside>", links(&apps[first..], "tilo-catalogue")),
+            after: format!("{}</div></aside>", links(catalogue, "tilo-catalogue")),
         })
     }
 
@@ -1810,7 +1811,7 @@ fn people_section(roster: &[Here], present: &[Present], viewer: Option<&str>) ->
             runs.push(shown);
         }
     }
-    let count = match here.len() + runs.len() {
+    let count = match here.len().saturating_add(runs.len()) {
         0 => "People".to_owned(),
         n => format!("{n} here"),
     };
