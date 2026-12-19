@@ -73,6 +73,20 @@ struct MacContextScope: Equatable {
         return status.introHeld ? .held : nil
     }
 
+    // A ready briefing passes check only with explicit introHeld:false.
+    // Missing/null is unavailable, true is held. Exclude the other nil-check
+    // cases (empty, failed or in progress) before accepting a release.
+    static func releasedBriefing(_ status: DeviceContextStatusDTO) -> [String: String]? {
+        guard status.briefingReady, !status.distillationPending, status.distillationStage != "failed",
+              check(status) == nil else { return nil }
+        return revisions(status)
+    }
+
+    // Only call after check has established unique device IDs.
+    static func revisions(_ status: DeviceContextStatusDTO) -> [String: String] {
+        Dictionary(uniqueKeysWithValues: status.devices.map { ($0.deviceId, $0.contentHash) })
+    }
+
     func retryOffer(for status: DeviceContextStatusDTO) -> MacReviewRetry? {
         guard status.distillationPending, !status.briefingReady, status.distillationStage == "failed",
               let id = status.retryId, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
@@ -178,6 +192,8 @@ public final class MacContextCoordinator {
     private var allowStartupScan = false
     private var readingStatus = false
     private var introHeld = false
+    private var heldRevisions: [String: String]?
+    private var releaseUnconfirmed = false
     private var current: MacContextScope? {
         guard !Task.isCancelled, let session, session.matches(engine.state) else { return nil }
         return session
@@ -358,6 +374,8 @@ public final class MacContextCoordinator {
 
     public func suspend() {
         session = nil; retryingReview = nil; readingStatus = false; introHeld = false
+        heldRevisions = nil
+        releaseUnconfirmed = false
         verifyPrimary = { false }
         statusRevision += 1
         stopLocalWork()
@@ -417,7 +435,7 @@ public final class MacContextCoordinator {
             finishOnboarding()
             return
         }
-        guard state.canReleaseIntroduction else { return }
+        guard state.canReleaseIntroduction, let displayed = heldRevisions else { return }
         // Only Continue on a verified briefing can release a hold. Never repeat
         // a lost or refused write. Reconcile against a fresh signed read.
         readingStatus = true
@@ -428,15 +446,13 @@ public final class MacContextCoordinator {
             return
         }
         applyRemoteStatus(latest)
-        guard state.canReleaseIntroduction else { return }
+        guard state.canReleaseIntroduction, heldRevisions == displayed else { return }
+        releaseUnconfirmed = true
         let receipt = try? await scope.hold(false, using: engine)
         guard current == scope else { return }
-        let released = receipt.map {
-            $0.briefingReady && !$0.distillationPending && $0.distillationStage != "failed" &&
-                MacContextScope.check($0) == nil
-        } ?? false
-        await reconcileStatus(in: scope, afterFailedRelease: !released)
-        if current == scope, released, state.allowsLocalContext, state.isBriefingReady {
+        let released = receipt.flatMap(MacContextScope.releasedBriefing) == displayed
+        await reconcileStatus(in: scope, confirmed: released ? displayed : nil)
+        if current == scope, !releaseUnconfirmed, state.allowsLocalContext, state.isBriefingReady {
             finishOnboarding()
         }
     }
@@ -1121,7 +1137,7 @@ public final class MacContextCoordinator {
         await reconcileStatus(in: scope)
     }
 
-    private func reconcileStatus(in scope: MacContextScope, afterFailedRelease: Bool = false) async {
+    private func reconcileStatus(in scope: MacContextScope, confirmed: [String: String]? = nil) async {
         let revision = statusRevision
         let status = try? await scope.status(using: engine)
         guard current == scope, statusRevision == revision else { return }
@@ -1130,11 +1146,8 @@ public final class MacContextCoordinator {
             return
         }
         guard current == scope, statusRevision == revision else { return }
-        // A concurrent release can make a read look ready without confirming
-        // our write. Keep a verified hold actionable, otherwise require a check.
-        guard !afterFailedRelease || status.introHeld else { unavailable(); return }
         let starting = state.contextCheck == .checking
-        applyRemoteStatus(status)
+        applyRemoteStatus(status, confirmed: confirmed)
         if state.allowsLocalContext, !localStarted {
             localStarted = true
             // A status check after a stop must not resume a previous scan.
@@ -1178,11 +1191,21 @@ public final class MacContextCoordinator {
         }
     }
 
-    private func applyRemoteStatus(_ status: DeviceContextStatusDTO) {
+    private func applyRemoteStatus(_ status: DeviceContextStatusDTO, confirmed: [String: String]? = nil) {
         statusRevision += 1
+        // A later poll cannot substitute for our receipt. A still-held
+        // briefing remains available for another explicit Continue.
+        if releaseUnconfirmed, !status.introHeld {
+            guard let confirmed, MacContextScope.releasedBriefing(status) == confirmed else {
+                unavailable()
+                return
+            }
+            releaseUnconfirmed = false
+        }
         let check = MacContextScope.check(status)
         guard check != .unavailable else { unavailable(); return }
         let offer = check == nil ? current?.retryOffer(for: status).flatMap { submittedOffers.contains($0.id) ? nil : $0 } : nil
+        heldRevisions = check == .held ? MacContextScope.revisions(status) : nil
         introHeld = status.introHeld
         let own = status.devices.first { $0.deviceId == deviceId }
         if let scope = current, !status.distillationPending, check == nil,

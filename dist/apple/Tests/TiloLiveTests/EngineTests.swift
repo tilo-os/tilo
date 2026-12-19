@@ -506,12 +506,15 @@ final class EngineTests: XCTestCase {
         location.hash = '#/w/ws-1/so.tilo.chat';
         window.calls = [];
         window.empty = {devices:[],hasContext:false,distillationPending:false,briefingReady:false,introHeld:false,lifeSummary:''};
-        const device = {deviceId:'fictional',contentHash:'version',distilledHash:'',presentSources:['notes'],distillationPending:true};
+        const device = {deviceId:'fictional',deviceName:'Studio',platform:'macos',osVersion:'26.4',
+            updatedAtMs:1794900000000,contentHash:'version',distilledHash:'',distilledAtMs:0,distilledFactsCount:0,
+            enabledSources:['notes'],presentSources:['notes'],itemCounts:{notes:1},lifeSummary:'',distillationPending:true};
         window.pending = {...empty,devices:[device],hasContext:true,distillationPending:true};
         window.failed = {...pending,distillationStage:'failed',distillationDetail:'Analysis stopped.'};
         window.eligible = {...failed,retryId:'fixture-A'};
         window.ready = {...empty,hasContext:true,briefingReady:true,lifeSummary:'Ready',
                         devices:[{...device,distilledHash:'version',distillationPending:false}]};
+        window.newer = {...ready,devices:[{...ready.devices[0],contentHash:'next',distilledHash:'next'}]};
         window.reply = empty;
         window.delay = false;
         tiloNativeHost.device({person:'owner',workspace:'ws-1',async invoke({provider,address:{resource,action}}, args) {
@@ -522,7 +525,14 @@ final class EngineTests: XCTestCase {
           } else if(action === 'distill' && Object.keys(args).join() === 'holdIntro' && args.holdIntro === false && reply.introHeld) {
             if(!window.allowRelease) throw Object.assign(Error('no release'),{code:'not_permitted'});
             window.reply = ready;
-            if (window.allowRelease === 'partial') return {state:'succeeded',invocation:'test',output:{value:{}}};
+            const receipt = value => ({state:'succeeded',invocation:'test',output:{value}});
+            if (window.allowRelease === 'partial') return receipt({});
+            if (window.allowRelease === 'held') return receipt({...ready,introHeld:true});
+            if (window.allowRelease === 'missing') return receipt({...ready,introHeld:undefined});
+            if (window.allowRelease === 'null') return receipt({...ready,introHeld:null});
+            if (window.allowRelease === 'differentReceipt') return receipt(newer);
+            if (window.allowRelease === 'differentRead') { window.reply = newer; return receipt(ready); }
+            if (window.allowRelease === 'delayed') await new Promise(resolve => { window.finishRelease = resolve; });
             if (window.allowRelease === 'refused') throw Object.assign(Error('no release'),{code:'not_permitted'});
           } else if (action !== 'status' || args) throw Error('unexpected write');
           const value = reply;
@@ -619,9 +629,19 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(refused, "status,status,distill,status")
         XCTAssertFalse(coordinator.currentState.hasCompletedOnboardingStep)
         XCTAssertEqual(activations, 2)
+        // A new Continue after refusal can race a release on another device.
+        try await run("window.reply = ready")
+        await coordinator.completeOnboardingStep()
+        await coordinator.completeOnboardingStep()
+        XCTAssertEqual(coordinator.currentState.contextCheck, .unavailable)
+        XCTAssertFalse(coordinator.currentState.hasCompletedOnboardingStep)
+        XCTAssertEqual(activations, 2)
+        let concurrent = try await said("return calls.join(',')")
+        XCTAssertEqual(concurrent, "status,status,distill,status,status")
+
         // A concurrent release can make the read look ready even when this
         // client's own release was denied or returned no usable receipt.
-        for mode in ["partial", "refused"] {
+        for mode in ["partial", "refused", "held", "missing", "null", "differentReceipt", "differentRead"] {
             try await run("window.reply = {...ready,introHeld:true}; window.allowRelease = '\(mode)'; window.calls = []")
             connect()
             try await settled()
@@ -629,15 +649,47 @@ final class EngineTests: XCTestCase {
             XCTAssertFalse(coordinator.currentState.hasCompletedOnboardingStep)
             XCTAssertEqual(coordinator.currentState.contextCheck, .unavailable)
             XCTAssertEqual(activations, 2)
+            await coordinator.refreshRemoteStatus()
+            XCTAssertEqual(coordinator.currentState.contextCheck, .unavailable, mode)
+            XCTAssertFalse(coordinator.currentState.hasCompletedOnboardingStep, mode)
+            XCTAssertEqual(activations, 2, mode)
             let afterFailure = try await said("return calls.join(',')")
-            XCTAssertEqual(afterFailure, "status,status,distill,status")
+            XCTAssertEqual(afterFailure, "status,status,distill,status,status")
         }
+        try await run("window.reply = {...ready,introHeld:true}; window.allowRelease = 'delayed'; window.calls = []")
+        connect()
+        try await settled()
+        let releasing = Task { await coordinator.completeOnboardingStep() }
+        try await until("release awaiting receipt") { (try? await self.said("return typeof window.finishRelease")) == "function" }
+        coordinator.handleSignedIn(personID: "owner", workspaceID: "ws-2", verifyPrimary: { true })
+        try await run("finishRelease()")
+        await releasing.value
+        await coordinator.refreshRemoteStatus()
+        XCTAssertEqual(coordinator.currentState.contextCheck, .unavailable)
+        XCTAssertFalse(coordinator.currentState.hasCompletedOnboardingStep)
+        XCTAssertEqual(activations, 2)
+        let switched = try await said("return calls.join(',')")
+        XCTAssertEqual(switched, "status,status,distill")
+
         try await run("window.reply = {...ready,introHeld:true}; window.calls = []")
         connect()
         try await settled()
-        try await run("window.allowRelease = true")
+        try await run("window.reply = {...newer,introHeld:true}; window.allowRelease = true")
+        await coordinator.completeOnboardingStep()
+        let changed = try await said("return calls.join(',')")
+        XCTAssertEqual(changed, "status,status")
+        XCTAssertFalse(coordinator.currentState.hasCompletedOnboardingStep)
+        XCTAssertEqual(activations, 2)
+        try await run("window.allowRelease = false")
+        await coordinator.completeOnboardingStep()
+        XCTAssertTrue(coordinator.currentState.canReleaseIntroduction)
+        XCTAssertFalse(coordinator.currentState.hasCompletedOnboardingStep)
+        XCTAssertEqual(activations, 2)
+        try await run("window.ready = newer; window.allowRelease = true; window.calls = []")
+        await coordinator.refreshRemoteStatus()
         await coordinator.completeOnboardingStep()
         XCTAssertTrue(coordinator.currentState.hasCompletedOnboardingStep)
+        XCTAssertEqual(activations, 3)
         let releaseCalls = try await said("return calls.join(',')")
         XCTAssertEqual(releaseCalls, "status,status,distill,status")
     }
