@@ -44,7 +44,21 @@
     "ath12k_wifi7",
     "pwrseq-qcom-wcn",
     "pci-pwrctrl-pwrseq",
-    "phy-qcom-qmp-pcie"
+    "phy-qcom-qmp-pcie",
+    "dwc3",
+    "dwc3-qcom",
+    "xhci-plat-hcd",
+    "phy-snps-eusb2",
+    "phy-qcom-eusb2-repeater",
+    "phy-qcom-qmp-combo",
+    "phy-qcom-qmp-usb",
+    "phy-nxp-ptn3222",
+    "pmic_glink",
+    "ucsi_glink",
+    "ps883x",
+    "usb-storage",
+    "uas",
+    "sd_mod"
   ],
   "firmware": {
     "adsp_dtbs.elf": "qcom/x1e80100/dell/latitude-7455/adsp_dtbs.elf",

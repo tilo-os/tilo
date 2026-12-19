@@ -44,7 +44,19 @@
     "ath12k_wifi7",
     "pwrseq-qcom-wcn",
     "pci-pwrctrl-pwrseq",
-    "phy-qcom-qmp-pcie"
+    "phy-qcom-qmp-pcie",
+    "dwc3",
+    "dwc3-qcom",
+    "xhci-plat-hcd",
+    "phy-snps-eusb2",
+    "phy-qcom-eusb2-repeater",
+    "phy-qcom-qmp-combo",
+    "pmic_glink",
+    "ucsi_glink",
+    "ps883x",
+    "usb-storage",
+    "uas",
+    "sd_mod"
   ],
   "firmware": {
     "qcdxkmsuc8380.mbn": "qcom/x1e80100/LENOVO/83ED/qcdxkmsuc8380.mbn",

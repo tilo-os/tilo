@@ -156,6 +156,22 @@ generated profile. The UKI builder checks both files' ownership and permissions,
 their matching identity and architecture, and the exact kernel-specific DTB
 path and hash. Adding a board does not add a new branch to the UKI builder.
 
+### External storage on Snapdragon X laptops
+
+An external disk can disappear between the firmware loading Tilo and Linux
+mounting the root filesystem. The Snapdragon X profiles require the USB host,
+port and storage drivers at that point, including both USB mass storage and
+UAS for SSD enclosures. The image build checks the installed kernel and reads
+back the initramfs. A driver can be built in or shipped in the initramfs.
+
+For a new model, trace each enabled USB port in the packaged device tree.
+Check its PHY, repeater and Type-C switch against that kernel’s module aliases.
+The Yoga Slim 7x and ThinkPad T14s have different port hardware. Before claiming
+support, cold boot from each port on the laptop and confirm the external disk
+remains the root device after startup. Leave the internal Windows disk intact.
+
+### Lenovo Yoga Slim 7x
+
 The first registered profile, `lenovo-83ed`, describes the Lenovo Yoga Slim 7x.
 Its kernel must supply `dtb/qcom/x1e80100-lenovo-yoga-slim7x.dtb`.
 Older MSM kernels request `a740_sqe.fw`; the installed 7.2.7 kernel requests
