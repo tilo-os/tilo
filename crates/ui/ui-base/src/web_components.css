@@ -365,6 +365,23 @@ html, body {
     left: clamp(0px, anchor(center) - min(160px, 50%), 100% - 320px);
     max-height: min(360px, 65dvh, max(96px, 100cqh - 88px));
     overflow-wrap: anywhere;
+    /* Let the catalogue yield space before its actions. Shrinking the
+       action row leaves its buttons overflowing into a second scroller. */
+    & > .w-col:has(> .w-scroll) {
+      & > .w-scroll {
+        flex: 1 1 auto;
+        min-height: 48px;
+        overscroll-behavior: contain;
+        scrollbar-width: thin;
+      }
+      & > :not(.w-scroll) { flex: none; }
+      & > .w-rule { margin: 0; }
+      & > .w-rule + .w-row > .w-btn {
+        flex: 1 1 0; min-width: 0; height: auto; min-height: 32px;
+        padding: 6px; white-space: normal;
+        @media (pointer: coarse) { min-height: 44px; }
+      }
+    }
     @media (pointer: coarse) {
       & :is(.w-btn, .w-list-row.interactive) { min-height: 44px; }
     }

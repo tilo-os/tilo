@@ -7029,6 +7029,19 @@ export function mountTilolangApp({
         panels.set(popover, watchPanel(popover, pane, row));
       }
       panels.get(popover).place();
+      // Reveal the selection once on opening. Only scroll the catalogue,
+      // leaving the conversation, composer focus and later browsing alone.
+      if (!panel && popover.closest('.w-docked-foot')) {
+        const list = popover.querySelector(':scope > .w-col > .w-scroll');
+        const selected = list?.querySelector('.w-list-row.selected');
+        if (selected) {
+          const item = selected.getBoundingClientRect();
+          const clip = list.getBoundingClientRect();
+          if (item.bottom > clip.bottom || item.top < clip.top) {
+            list.scrollTop += item.top - clip.top - (clip.height - item.height) / 2;
+          }
+        }
+      }
     }
     for (const menu of surface.querySelectorAll('.w-menu-popup[data-menu-for], .w-menu-wrap.open > .w-menu-popup')) {
       if (menu === floating) continue;
@@ -9276,6 +9289,7 @@ export function mountTilolangApp({
     if (ev.key === 'Escape' && surface.querySelector('.w-menu-wrap.open, .w-menu-popup[data-menu-for]')) {
       ev.preventDefault();
       const trigger = railMenu?.menu.parentElement.querySelector('button[data-a=menu_toggle]')
+        ?? ev.target.closest('.w-docked-foot .w-menu-wrap.open')?.querySelector(':scope > button[data-a=menu_toggle]')
         ?? menuAnchors.get(ev.target.closest('.w-ctx-popup'))?.trigger
         ?? surface.querySelector('.w-toolbar > button[data-menu-toggle][aria-expanded=true]');
       ctxMenuAnchor = null;
@@ -9293,6 +9307,24 @@ export function mountTilolangApp({
       if (back?.getClientRects().length) {
         ev.preventDefault();
         back.click();
+        return;
+      }
+    }
+    // Navigate choices from their trigger or a row. Leave editors and the
+    // footer in the regular tab order, including when a picker is open.
+    if (['ArrowDown','ArrowUp','Home','End'].includes(ev.key) &&
+        !ev.altKey && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey &&
+        ev.target.matches('button[data-a=menu_toggle], .w-list-row[data-ev=activate]')) {
+      const wrap = ev.target.closest('.w-docked-foot .w-menu-wrap.open');
+      const choices = wrap?.querySelectorAll(':scope > .w-popover-body .w-list-row[data-ev=activate][tabindex="0"]');
+      if (choices?.length) {
+        ev.preventDefault();
+        const at = Array.prototype.indexOf.call(choices, ev.target);
+        const step = ev.key === 'ArrowDown' ? 1 : -1;
+        const index = ev.key === 'Home' ? 0 : ev.key === 'End' ? choices.length - 1
+          : at >= 0 ? (at + step + choices.length) % choices.length
+          : Array.prototype.findIndex.call(choices, item => item.classList.contains('selected'));
+        choices[index >= 0 ? index : step > 0 ? 0 : choices.length - 1].focus();
         return;
       }
     }

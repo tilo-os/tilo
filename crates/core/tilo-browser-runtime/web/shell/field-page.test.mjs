@@ -9133,6 +9133,58 @@ test('a narrow pane opens its own sidebar, keeps focus inside and releases it on
   await tab.evaluate('pane.dispose()');
 });
 
+test('a draft picker opens at the chosen model and keeps its actions in reach', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:390, height:720, deviceScaleFactor:1, mobile:false});
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:'reduce'}]});
+  const result = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady => app = mountTilolangApp({container:document.body, appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant', client:{onChanges() {}}, onReady}));
+    const rows = Array.from({length:40}, (_, i) =>
+      '<div tabindex="0" data-ev="activate" class="w-list-row interactive' + (i === 32 ? ' selected' : '') + '">Model ' + i + '</div>').join('');
+    const body = '<main class="w-nav-main" style="width:320px;height:300px;flex:none"><div class="w-docked">' +
+      '<div class="w-docked-content">Reply</div><div class="w-docked-foot"><div class="w-col">' +
+      '<div class="w-row"><textarea class="w-input w-rich-input"></textarea></div><div class="w-row">' +
+      '<div class="w-menu-wrap open"><button class="w-btn" data-a="menu_toggle">Model 32</button>' +
+      '<div class="w-popover-body" data-side="above"><div class="w-col"><div class="w-scroll">' +
+      '<div class="w-col">' + rows + '</div></div><hr class="w-rule"><div class="w-row" style="flex-wrap:wrap">' +
+      '<button class="w-btn plain small">Refresh models</button><button class="w-btn plain small">Models &amp; API keys</button>' +
+      '</div></div></div></div></div></div></div></div></main>';
+    const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    app.setReading('thread', body);
+    await frame();
+    const popup = document.querySelector('.w-popover-body');
+    const list = popup.querySelector('.w-scroll');
+    const bounds = node => node.getBoundingClientRect();
+    const current = bounds(list.querySelector('.selected'));
+    const chosen = current.top >= bounds(list).top && current.bottom <= bounds(list).bottom;
+    const reachable = () => popup.scrollHeight === popup.clientHeight && [...popup.querySelectorAll('button')].every(button => {
+      const r = bounds(button);
+      return r.height >= 44 && r.top >= bounds(list).bottom && r.bottom <= bounds(popup).bottom &&
+        document.elementFromPoint(r.left + r.width/2, r.top + r.height/2)?.closest('button') === button;
+    });
+    const small = reachable();
+    const trigger = popup.parentElement.querySelector('button[data-a=menu_toggle]');
+    trigger.focus();
+    const keys = ['ArrowDown', 'ArrowUp', 'End', 'ArrowDown', 'Home'].map(key => {
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles:true, cancelable:true}));
+      return document.activeElement.textContent;
+    });
+    list.scrollTop = 0;
+    document.querySelector('.w-nav-main').style.height = '560px';
+    await frame();
+    const held = list.scrollTop === 0 && reachable();
+    app.dispose();
+    return {chosen, small, held, keys};
+  })()`);
+  assert.deepEqual(result, {chosen:true, small:true, held:true,
+    keys:['Model 32', 'Model 31', 'Model 39', 'Model 0', 'Model 0']});
+});
+
 test('long drafts and picker popovers fit a short Assistant split pane', async t => {
   const tab = await fixture(t);
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
