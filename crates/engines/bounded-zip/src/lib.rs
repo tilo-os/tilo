@@ -460,6 +460,26 @@ pub fn read_zip_parts(
     BoundedArchive::from_bytes(bytes, *limits)?.read_all()
 }
 
+/// Read an app's `File.files()` import under the same limits as [`read_zip_parts`].
+///
+/// # Errors
+///
+/// Reject duplicate names, inconsistent headers and overlapping entries before
+/// returning files, in addition to the errors from [`read_zip_parts`].
+pub fn read_zip_files(
+    bytes: &[u8],
+    limits: &ZipLimits,
+) -> Result<Vec<(String, Vec<u8>)>, ZipError> {
+    let mut archive = BoundedArchive::from_bytes(bytes, *limits)?;
+    // The ZIP index keeps only the last file with each name. Checking names
+    // while iterating would already be too late to detect a missing file.
+    archive
+        .archive
+        .validate_header_consistency()
+        .map_err(ZipError::Open)?;
+    archive.read_all()
+}
+
 /// Write `entries` — each name inside the archive and its bytes — into one
 /// archive, in that order, under `limits`: what it is written within is what it is
 /// read back under. A name that could place a file outside the folder the archive
@@ -604,6 +624,38 @@ mod tests {
                 .unwrap()
                 .copy_from_slice(&size.to_le_bytes());
         }
+    }
+
+    #[test]
+    fn file_import_refuses_two_pages_with_the_same_path() {
+        // ZipWriter requires distinct names. Give the second page the first
+        // page's name in both headers, keeping the two payloads distinct.
+        let mut bytes = zip_with(
+            &[("Entry.md", b"First"), ("Other.md", b"Second")],
+            CompressionMethod::Stored,
+        );
+        let mut renamed = 0;
+        while let Some(at) = bytes.windows(8).position(|name| name == b"Other.md") {
+            bytes[at..at + 8].copy_from_slice(b"Entry.md");
+            renamed += 1;
+        }
+        assert_eq!(renamed, 2);
+        let error = read_zip_files(&bytes, &ZipLimits::default()).unwrap_err();
+        assert!(
+            error.to_string().contains("duplicate file names"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn file_import_keeps_distinct_paths_and_archive_order() {
+        let entries = vec![
+            ("Shelf/Entry.md".to_owned(), b"First".to_vec()),
+            ("Entry.md".to_owned(), b"Second".to_vec()),
+        ];
+        let limits = ZipLimits::default();
+        let bytes = write_zip(&entries, &limits).unwrap();
+        assert_eq!(read_zip_files(&bytes, &limits).unwrap(), entries);
     }
 
     #[test]

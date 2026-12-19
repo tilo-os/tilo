@@ -499,7 +499,7 @@ fn files_of(blobs: &dyn BlobHost, file: &FileValue) -> Result<Vec<Value>, String
             "an archive may be",
         ));
     }
-    let parts = bounded_zip::read_zip_parts(&bytes, &ARCHIVE)
+    let parts = bounded_zip::read_zip_files(&bytes, &ARCHIVE)
         .map_err(|why| format!("`{}` is not an archive that reads: {why}", file.name))?;
     let mut out = Vec::with_capacity(parts.len());
     for (name, content) in parts {
