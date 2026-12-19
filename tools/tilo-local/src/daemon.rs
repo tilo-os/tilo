@@ -461,7 +461,7 @@ fn start(
         let owner = include_str!("../../../os/publication.env")
             .lines()
             .find_map(|line| line.strip_prefix("TILO_OFFICIAL_REGISTRY_OWNER_PUBKEY="))
-            .expect("registry owner in publication.env");
+            .ok_or("os/publication.env is missing the registry owner key")?;
         match fs::File::create_new(&registries) {
             Ok(mut file) => writeln!(
                 file,
