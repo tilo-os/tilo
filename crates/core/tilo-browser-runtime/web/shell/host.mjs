@@ -1719,7 +1719,7 @@ export function mountWebShell({
         dark,
         locale,
         initialSection: requestedSection,
-        onToast: message => { if (source.current()) showToast(message); },
+        onToast: message => source.current() ? showToast(message) : null,
         onSessionAction: pressed => !activeView() || appSessionAction(pressed),
         onSplitOpen: target => activeView() && openSplitPane(target),
         onNoticesChanged: positionToastHost,
