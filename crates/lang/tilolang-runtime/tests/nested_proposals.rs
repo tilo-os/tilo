@@ -82,6 +82,15 @@ view compose(l: Letter) {
     ui.Text(l.to)
 }
 
+view draft_reply(l: Letter) {
+    state draft: RichText = RichText("")
+    rich_input(bind: draft)
+    ui.Text(draft.text)
+    ui.Button("Send") {
+        on press: send_long(l, "Reply", draft.text).then(set(draft, RichText("")))
+    }
+}
+
 /// A letter, answered with one press; the note says what came of it.
 view letter(l: Letter) {
     state note: Text = "unanswered"
@@ -224,6 +233,36 @@ default view errand for Errand
     /// The agent calling: an agent's call asks the person for what it reaches.
     fn helper() -> tilolang_runtime::ids::Actor {
         agent("helper")
+    }
+
+    #[test]
+    fn a_delayed_send_only_consumes_the_draft_that_was_accepted() {
+        use tilolang_runtime::rich::RichValue;
+        for (accepted, followup, expected) in [
+            (true, None, ""),
+            (false, None, "First"),
+            (true, Some("Second"), "Second"),
+            (true, Some("First"), "First"),
+        ] {
+            let p = post();
+            let mut view = view_of(&p, "draft_reply");
+            let key = of_kind(view.tree(), "ui.RichInput")[0].key.clone();
+            let edit = |view: &mut ViewInstance, words: &str| {
+                view.edit(&key, &Value::Rich(RichValue::from_text(words)))
+                    .unwrap();
+                view.poll_patches().unwrap();
+            };
+            edit(&mut view, "First");
+            let InvokeOutcome::Asked(call) = press(&view, false) else {
+                panic!("the send waits for confirmation");
+            };
+            if let Some(next) = followup {
+                edit(&mut view, "");
+                edit(&mut view, next);
+            }
+            assert!(p.rt.call_ended(&call, accepted));
+            assert_eq!(note(&mut view), expected);
+        }
     }
 
     /// The letter's view as `who` sees it.

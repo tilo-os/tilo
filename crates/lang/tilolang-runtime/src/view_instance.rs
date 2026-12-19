@@ -142,6 +142,15 @@ pub enum EditOutcome {
     Denied,
 }
 
+/// A deferred step keeps the revision it was asked to clear. A person may
+/// already be writing the next message when the first one is acknowledged.
+#[derive(Clone)]
+struct Followup {
+    action: ActionRef,
+    gesture: Option<String>,
+    draft: Option<(StateKey, u64)>,
+}
+
 pub struct ViewInstance {
     core: Rc<Core>,
     live: Live,
@@ -160,7 +169,7 @@ pub struct ViewInstance {
     streams: HashMap<String, u64>,
     /// What follows a step that waited (`a.then(b)`, whose `a` waits on a call): the
     /// invocation it waits on to end, and `b` with the act it is part of, run once `a` is done.
-    then_waiting: RefCell<Vec<(crate::ids::RunId, ActionRef, Option<String>)>>,
+    then_waiting: RefCell<Vec<(crate::ids::RunId, Followup)>>,
     /// A composer whose submission runs on the workspace. Remember only the
     /// slot and its generation, never a second copy of a person's draft.
     submitting: RefCell<HashMap<String, (StateKey, u64)>>,
@@ -455,14 +464,16 @@ impl ViewInstance {
     /// it would have once the step was done; a step that failed or was refused ends the press
     /// there, as it would have had it not waited. Returns whether any continuation ran.
     fn run_followups(&self) -> bool {
-        let ended: Vec<(bool, ActionRef, Option<String>)> = {
+        let ended = {
             let mut waiting = self.then_waiting.borrow_mut();
             let mut ended = Vec::new();
             let mut finished = Vec::new();
             waiting.retain(
-                |(invocation, next, gesture)| match self.core.awaited_end(invocation) {
+                |(invocation, next)| match self.core.awaited_end(invocation) {
                     Some(done) => {
-                        ended.push((done, next.clone(), gesture.clone()));
+                        if done {
+                            ended.push(next.clone());
+                        }
                         finished.push(invocation.clone());
                         false
                     }
@@ -473,10 +484,15 @@ impl ViewInstance {
             ended
         };
         let mut ran = false;
-        for (done, next, gesture) in ended {
-            if !done || !self.applies_here(&next) {
+        for step in ended {
+            if !self.still_applies(&step) {
                 continue;
             }
+            let Followup {
+                action: next,
+                gesture,
+                ..
+            } = step;
             ran = true;
             if let Err(error) = self.run_in(&next, gesture.as_deref()) {
                 tracing::warn!(action = %next.action, %error, "what followed a waiting step failed");
@@ -1511,19 +1527,35 @@ impl ViewInstance {
         })
     }
 
-    /// Run `next` once the paused run `run` has ended, as the step of a `then` it waits on.
-    fn then_after(
-        &self,
-        run: &crate::ids::RunId,
-        next: &ActionRef,
-        gesture: Option<&str>,
-    ) -> Result<(), RuntimeError> {
+    fn draft_clear(&self, action: &ActionRef) -> Option<(StateKey, u64)> {
+        if action.action != SET_ACTION {
+            return None;
+        }
+        let (key, value) = Self::set_slot(action).ok()?;
+        if !matches!(value, Value::Rich(empty) if empty.is_empty()) {
+            return None;
+        }
+        let generation = self.core.view_states.borrow().generation(&key);
+        Some((key, generation))
+    }
+
+    fn followup(&self, next: &ActionRef, gesture: Option<&str>) -> Followup {
+        Followup {
+            action: next.clone(),
+            gesture: gesture.map(str::to_owned),
+            draft: self.draft_clear(next),
+        }
+    }
+
+    fn still_applies(&self, step: &Followup) -> bool {
+        step.draft.as_ref().is_none_or(|(key, generation)| {
+            self.core.view_states.borrow().generation(key) == *generation
+        }) && self.applies_here(&step.action)
+    }
+
+    fn then_after(&self, run: &crate::ids::RunId, step: Followup) -> Result<(), RuntimeError> {
         let invocation = self.core.await_end(run)?;
-        self.then_waiting.borrow_mut().push((
-            invocation,
-            ActionRef::clone(next),
-            gesture.map(str::to_owned),
-        ));
+        self.then_waiting.borrow_mut().push((invocation, step));
         Ok(())
     }
 
@@ -1543,22 +1575,20 @@ impl ViewInstance {
             // The step waits on a call: what follows it runs when the step is done, not
             // now, while it is paused.
             InvokeOutcome::Waits { run, call } => {
-                self.then_after(&run, next, gesture)?;
+                self.then_after(&run, self.followup(next, gesture))?;
                 Ok(InvokeOutcome::Waits { run, call })
             }
             InvokeOutcome::WaitsJob { run, job } => {
-                self.then_after(&run, next, gesture)?;
+                self.then_after(&run, self.followup(next, gesture))?;
                 Ok(InvokeOutcome::WaitsJob { run, job })
             }
             // The step waits for a person's yes to the call it is: what follows it runs when
             // that call ends, as one that waits on an answer does.
             InvokeOutcome::Asked(call) => {
                 self.core.await_call(&call);
-                self.then_waiting.borrow_mut().push((
-                    call.clone(),
-                    ActionRef::clone(next),
-                    gesture.map(str::to_owned),
-                ));
+                self.then_waiting
+                    .borrow_mut()
+                    .push((call.clone(), self.followup(next, gesture)));
                 Ok(InvokeOutcome::Asked(call))
             }
             other @ InvokeOutcome::Denied => Ok(other),
@@ -1713,21 +1743,7 @@ impl ViewInstance {
         if action.action != THEN_ACTION || send.from.is_none() || clear.action != SET_ACTION {
             return None;
         }
-        let [
-            Value::Text(window),
-            _,
-            Value::Text(state),
-            Value::Rich(empty),
-        ] = clear.args.as_slice()
-        else {
-            return None;
-        };
-        if !empty.is_empty() {
-            return None;
-        }
-        let key = StateKey::view(window, self.live.viewer.clone(), state);
-        let states = self.core.view_states.borrow();
-        let generation = states.generation(&key);
+        let (key, generation) = self.draft_clear(clear)?;
         let mut pending = self.submitting.borrow_mut();
         if pending.values().any(|(k, g)| *k == key && *g == generation) {
             return Some(false);
@@ -1776,13 +1792,13 @@ impl ViewInstance {
                 None => Ok(None),
             };
         }
-        let pending_thens: Vec<(ActionRef, Option<String>)> = {
+        let pending_thens = {
             let mut waiting = self.then_waiting.borrow_mut();
             let mut matched = Vec::new();
             let mut kept = Vec::with_capacity(waiting.len());
             for entry in std::mem::take(&mut *waiting) {
                 if entry.0 == call_id {
-                    matched.push((entry.1, entry.2));
+                    matched.push(entry.1);
                 } else {
                     kept.push(entry);
                 }
@@ -1796,30 +1812,30 @@ impl ViewInstance {
             }
             let mut last = None;
             let mut iter = pending_thens.into_iter();
-            while let Some((next, gesture)) = iter.next() {
-                if !self.applies_here(&next) {
+            while let Some(step) = iter.next() {
+                if !self.still_applies(&step) {
                     continue;
                 }
-                let outcome = self.run_in(&next, gesture.as_deref())?;
+                let outcome = self.run_in(&step.action, step.gesture.as_deref())?;
                 match outcome {
                     InvokeOutcome::Done(_) => last = Some(outcome),
                     InvokeOutcome::Waits { run, call } => {
-                        for (rem, rem_gesture) in iter {
-                            self.then_after(&run, &rem, rem_gesture.as_deref())?;
+                        for rem in iter {
+                            self.then_after(&run, rem)?;
                         }
                         return Ok(Some(InvokeOutcome::Waits { run, call }));
                     }
                     InvokeOutcome::WaitsJob { run, job } => {
-                        for (rem, rem_gesture) in iter {
-                            self.then_after(&run, &rem, rem_gesture.as_deref())?;
+                        for rem in iter {
+                            self.then_after(&run, rem)?;
                         }
                         return Ok(Some(InvokeOutcome::WaitsJob { run, job }));
                     }
                     InvokeOutcome::Asked(next_call) => {
                         self.core.await_call(&next_call);
                         let mut waiting = self.then_waiting.borrow_mut();
-                        for (rem, rem_gesture) in iter {
-                            waiting.push((next_call.clone(), rem, rem_gesture));
+                        for rem in iter {
+                            waiting.push((next_call.clone(), rem));
                         }
                         return Ok(Some(InvokeOutcome::Asked(next_call)));
                     }
@@ -2108,10 +2124,7 @@ impl ViewInstance {
         self.run(&after)
     }
 
-    /// `set(name, value)`: change the view state slot the reference names, in this view's
-    /// person's window. A slot belongs to the person it was rendered for; nobody presses
-    /// another's controls.
-    fn platform_set(&self, aref: &ActionRef) -> Result<InvokeOutcome, RuntimeError> {
+    fn set_slot(aref: &ActionRef) -> Result<(StateKey, &Value), RuntimeError> {
         let [window, actor, state, value] = aref.args.as_slice() else {
             return Err(RuntimeError::BadArgs("a malformed `set`".into()));
         };
@@ -2133,6 +2146,14 @@ impl ViewInstance {
             state,
             declared: true,
         };
+        Ok((key, value))
+    }
+
+    /// `set(name, value)`: change the view state slot the reference names, in this view's
+    /// person's window. A slot belongs to the person it was rendered for; nobody presses
+    /// another's controls.
+    fn platform_set(&self, aref: &ActionRef) -> Result<InvokeOutcome, RuntimeError> {
+        let (key, value) = Self::set_slot(aref)?;
         self.core.view_states.borrow_mut().write(key, value.clone());
         Ok(InvokeOutcome::Done(Value::Unit))
     }
