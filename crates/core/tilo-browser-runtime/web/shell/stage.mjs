@@ -84,7 +84,7 @@ export const STAGE_CSS = `
   /* A slow editor can spend the entire entrance waiting for its record.
      Keep the progress line stationary and reveal the actual content. */
   .w-workbench-content > .w-split-primary:not([hidden]),
-  .w-split-pane:not([hidden]) > .w-split-body:not([aria-busy]) {
+  .w-split-pane:not([hidden]) > .w-split-body:not([aria-busy]):not(:empty) {
     animation: tilo-view-enter 190ms cubic-bezier(.2,.75,.25,1);
   }
   .w-split-primary { --enter-from: -14px; }

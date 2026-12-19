@@ -936,6 +936,7 @@ export function mountWebShell({
 
   let discardDialog;
   let openingPane;
+  let openingNotice;
   function guardEdits(handles, proceed) {
     if (discardDialog) return true;
     if (!handles.some(h => h?.hasUnconfirmedEdits?.())) return false;
@@ -975,6 +976,8 @@ export function mountWebShell({
   }
 
   function cancelOpening() {
+    openingNotice?.close();
+    openingNotice = null;
     openingPane?.dispose();
     openingPane = null;
   }
@@ -1062,7 +1065,7 @@ export function mountWebShell({
           if (splitHandle) {
             const error = doc.createElement('div');
             workbench.unavailable(error);
-            showToast(error.textContent);
+            openingNotice = showToast(error.textContent);
             return;
           }
         }

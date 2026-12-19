@@ -51,6 +51,27 @@ async function fixture(t, engineModule, files = {}, browserOptions = {}) {
 }
 
 
+const unavailableItem = 'This item is unavailable. Check your access or try again.';
+const refusedToast = '.w-toast-host[aria-live="polite"] > [role="status"][data-toast-text="' + unavailableItem + '"]';
+
+async function checkRefusal(tab, selector) {
+  await tab.waitFor(`document.querySelector(${JSON.stringify(selector)})?.checkVisibility({visibilityProperty:true})`, {timeout:5000});
+  assert.equal(await tab.evaluate(`document.querySelectorAll(${JSON.stringify(selector)}).length`), 1);
+  const {result:{root}} = await tab.send('DOM.getDocument');
+  const {result:{nodeId}} = await tab.send('DOM.querySelector', {nodeId:root.nodeId, selector});
+  const {result:{node}} = await tab.send('DOM.describeNode', {nodeId});
+  const {result:{nodes:tree}} = await tab.send('Accessibility.getFullAXTree');
+  const status = tree.find(n => n.backendDOMNodeId === node.backendNodeId);
+  assert.equal(status?.role?.value, 'status');
+  assert.equal(status.ignored, false);
+  const parents = new Map(tree.map(n => [n.nodeId,n.parentId]));
+  assert.ok(tree.some(n => {
+    if (n.ignored || n.role?.value !== 'StaticText' || n.name?.value !== unavailableItem) return false;
+    for (let id = n.parentId; id; id = parents.get(id)) if (id === status.nodeId) return true;
+    return false;
+  }));
+}
+
 test('global Search opens the selected Notes anchor even when titles match', async t => {
   const tab = await fixture(t, `
     const app = 'so.tilo.notes';
@@ -184,7 +205,7 @@ test('global Search opens the selected Notes anchor even when titles match', asy
   await tab.waitFor('picks().length === 2', {timeout:5000});
   assert.deepEqual(await tab.evaluate('picks().map(b => b.innerText)'), ['Packing Dock · Note','Packing Loft · Note']);
   await tab.evaluate('picks()[1].click()');
-  await tab.waitFor('document.body.innerText.includes("This item is unavailable.")', {timeout:5000});
+  await checkRefusal(tab, refusedToast);
   assert.equal(await tab.evaluate('document.body.innerText.includes("root-book/decoy")'), false);
   assert.equal(await tab.evaluate('document.querySelector(".w-split-pane article")?.innerText'), 'root-book/one');
   const escape = () => tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'Escape'});
@@ -321,7 +342,7 @@ test('the native editor reports the displayed detail and withdraws it on loss of
   });
 });
 
-async function splitNote(t, paragraph) {
+async function splitNote(t, paragraph, withNotice = false) {
   const tab = await fixture(t, `
     const app = 'so.tilo.notes';
     const paragraph = ${paragraph};
@@ -330,7 +351,9 @@ async function splitNote(t, paragraph) {
     const render = h => {
       const row = rows.get(h);
       const bind = ' data-record="tl:' + app + ':' + row.id + '" data-a="edit"';
-      return JSON.stringify({ok:true,handle:h,app:{app},body:
+      const notice = ${withNotice} && row.id === 'root-book/main'
+        ? '<div class="w-notices"><div class="w-notice" role="status"><span>Attachment pending</span></div></div>' : '';
+      return JSON.stringify({ok:true,handle:h,app:{app},body:notice +
         (paragraph ? '<textarea class="w-block-editor" data-k="words" data-field="body"'
           : '<textarea data-single-line data-k="title" data-field="dpj7scfe"') + bind + '>' + row.title + '</textarea>'});
     };
@@ -348,7 +371,11 @@ async function splitNote(t, paragraph) {
     export function web_act(h, raw) {
       const cmd = JSON.parse(raw);
       const row = rows.get(h);
-      if (cmd.kind === 'open') {row.id=cmd.open; return render(h);}
+      if (cmd.kind === 'open') {
+        row.id = cmd.open === 'root-book/missing' ? 'root-book/decoy' : cmd.open;
+        if (row.id === 'root-book/decoy') row.title = 'Wrong destination';
+        return render(h);
+      }
       if (paragraph ? !cmd.note : cmd.kind !== 'edit') return '{"ok":true}';
       const resource = 'tl:' + app + ':' + row.id;
       row.title = cmd.text;
@@ -413,6 +440,41 @@ async function splitNote(t, paragraph) {
   const until = expression => t.waitFor(async () => assert.equal(await tab.evaluate(expression),true),{timeout:5000});
   return {tab, until};
 }
+
+test('a refused replacement keeps the editor and retires only its own notice on recovery', async t => {
+  const {tab} = await splitNote(t, true, true);
+  const otherNotice = 'document.querySelector(".w-split-primary .w-notice[role=status]")';
+  await tab.evaluate(`window.original = side(); start(original);
+    window.openNote = key => shell.openSplitPane({app:'so.tilo.notes',record:'root-book/'+key});
+    window.activePane = document.querySelector('.w-split-pane');
+    window.gate = window.delay = Promise.withResolvers();
+    window.attempt = openNote('missing'); true`);
+  await tab.waitFor('window.waiting === true', {timeout:5000});
+  assert.deepEqual(await tab.evaluate(`(() => {
+    const next = activePane.querySelector('.w-split-body[aria-busy=true]');
+    next.querySelector('textarea')?.focus();
+    return [next.inert, getComputedStyle(next).visibility, activePane.ariaLabel, document.activeElement === original];
+  })()`), [true,'hidden','Map',true]);
+  assert.equal(await tab.evaluate('gate.resolve(); attempt'), false);
+  await checkRefusal(tab, refusedToast);
+  assert.equal(await tab.evaluate(otherNotice + '.innerText'), 'Attachment pending');
+  assert.equal(await tab.evaluate('activePane.innerText.includes("Wrong destination")'), false);
+  assert.deepEqual(await tab.evaluate(`[activePane.ariaLabel,side() === original,document.activeElement === original,
+    original.dataset.record,activePane.querySelectorAll('textarea').length,!!activePane.querySelector('[aria-busy]')]`),
+    ['Map',true,true,'tl:so.tilo.notes:root-book/side',1,false]);
+  assert.equal(await tab.evaluate("openNote('other')"), true);
+  assert.equal(await tab.evaluate(`!!document.querySelector(${JSON.stringify(refusedToast)})`), false);
+  assert.equal(await tab.evaluate(otherNotice + '.innerText'), 'Attachment pending');
+  assert.deepEqual(await tab.evaluate('[side().dataset.record,original.isConnected,calls]'),
+    ['tl:so.tilo.notes:root-book/other',false,[]]);
+  await tab.evaluate('shell.closeSplitPane()');
+  assert.equal(await tab.evaluate("openNote('missing')"), false);
+  await checkRefusal(tab, '.w-split-pane:not([hidden]) > .w-split-body:not([aria-busy]) > .w-empty[role=status]');
+  assert.equal(await tab.evaluate('side() === null'), true);
+  assert.equal(await tab.evaluate("openNote('other')"), true);
+  assert.equal(await tab.evaluate("activePane.querySelector('.w-empty[role=status]') === null"), true);
+  await tab.evaluate('shell.dispose()');
+});
 
 test('a delayed document cannot displace a new draft or a more recent pane', async t => {
   const {tab, until} = await splitNote(t, true);
@@ -2350,8 +2412,8 @@ test('Assistant opens a published result in its live editor and keeps the conver
         log.scrollTop = 328;
         const plan = chat.querySelector('[data-k=one]');
         const narrow = innerWidth === 390;
-        const body = pane.querySelector('.w-split-body');
-        const entering = () => body.getAnimations().some(a => a.animationName === 'tilo-view-enter');
+        const entering = () => [...pane.querySelectorAll('.w-split-body')].some(body =>
+          body.getAnimations().some(a => a.animationName === 'tilo-view-enter'));
         const side = document.querySelector('.w-side-view');
         if (!narrow) {
           chat.querySelector('[data-k=slow]').click();
@@ -2384,9 +2446,14 @@ test('Assistant opens a published result in its live editor and keeps the conver
           await back;
         }
         const returned = !chat.hidden && document.activeElement === plan && log.scrollTop === 328 && draft.value === 'Next question';
+        const article = pane.querySelector('article');
         chat.querySelector('[data-k=missing]').click();
-        await until(() => pane.querySelector('[role=status]') && answers.missing === false);
-        const refused = !pane.querySelector('article') && side.textContent === 'Notes';
+        await until(() => answers.missing === false);
+        const notice = document.querySelector(${JSON.stringify(refusedToast)});
+        const refused = !!notice?.checkVisibility({visibilityProperty:true}) && side.textContent === 'Release plan'
+          && pane.ariaLabel === 'Release plan' && pane.querySelector('article') === article
+          && article.textContent === 'root-book/one' && !pane.querySelector('[aria-busy]')
+          && document.activeElement === plan && draft.value === 'Next question' && log.scrollTop === 328;
         return {shown, fits, returned, refused};
       } finally { release(); shell.dispose(); }
     })()`);
@@ -2466,9 +2533,14 @@ test('workspace stage preserves edits through focus, resizing and refused docume
       const focused = primary.hidden && !pane.hidden;
       both.click();
       const kept = draft.isConnected && draft.value === 'Half a sentence' && !primary.hidden;
-      shell.openSplitPane({app:'so.tilo.notes', record:'root-notes/denied'});
-      await until(() => pane.querySelector('[role=status]'));
-      const refused = !pane.querySelector('textarea') && !draft.isConnected;
+      draft.focus();
+      draft.setSelectionRange(5,6);
+      const title = pane.ariaLabel;
+      const opened = await shell.openSplitPane({app:'so.tilo.notes', record:'root-notes/denied'});
+      const notice = document.querySelector(${JSON.stringify(refusedToast)});
+      const refused = !opened && !!notice?.checkVisibility({visibilityProperty:true}) && pane.ariaLabel === title
+        && pane.querySelector('textarea') === draft && draft.isConnected && draft.value === 'Half a sentence'
+        && document.activeElement === draft && draft.selectionStart === 5 && draft.selectionEnd === 6;
       end.click();
       return {resized, hidden, focused, kept, refused, closed:pane.hidden && !primary.hidden};
     } finally { shell.dispose(); }
