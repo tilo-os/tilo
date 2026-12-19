@@ -50,7 +50,7 @@ class HardwareProfileTest(unittest.TestCase):
         (self.work / "os/dev").symlink_to(SCRIPT.parent)
         export = self.work / "export" / "drivers"
         export.mkdir(parents=True)
-        for name in NAMES:
+        for name in (*NAMES, "adsp_dtb.mbn", "cdsp_dtb.mbn"):
             (export / name.upper()).write_bytes(name.encode())
         (export / "unrelated.inf").write_bytes(b"other driver")
         for path in hardware_profile.PROFILES_DIR.glob("x1e80100-*.json"):
@@ -84,6 +84,17 @@ class HardwareProfileTest(unittest.TestCase):
                 changed = subprocess.run(command, text=True, capture_output=True)
                 self.assertNotEqual(changed.returncode, 0)
                 self.assertIn("SHA-256", changed.stderr)
+
+    def test_surface_export_requires_the_correct_dsp_pair_and_display_tree(self):
+        # The Laptop and Pro driver sets share the GPU filename. A Laptop
+        # export must never produce a partially staged Surface Pro.
+        with self.assertRaisesRegex(ValueError, "adsp_dtb.mbn.*cdsp_dtb.mbn"):
+            stage_board_firmware.stage("x1e80100-microsoft-denali-oled", self.firmware, self.work)
+        small = "x1e80100-microsoft-romulus13"
+        large = "x1e80100-microsoft-romulus15"
+        staged = stage_board_firmware.stage(small, self.firmware, self.work)
+        with self.assertRaisesRegex(ValueError, "profile"):
+            prepare.firmware_payload(large, hardware_profile.load_definition(large)["firmware"], staged)
 
     def test_driver_selection_fails_closed_and_keeps_existing_input(self):
         profile = "x1e80100-asus-vivobook-s15"

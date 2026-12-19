@@ -30,20 +30,30 @@ mmd -i "$esp" ::/EFI ::/EFI/BOOT
 mcopy -i "$esp" "${1:?supply an ARM64 EFI application}" ::/EFI/BOOT/BOOTAA64.EFI
 digest=$(<"$work/seal")
 uki="/EFI/Linux/bootc/bootc_composefs-$digest.efi"
-python3 -I os/tests/board_boot_fixture.py "$work" "$esp" lenovo-21n1-lcd lenovo-21n1-oled
-qemu-img convert -f raw -O qcow2 "$raw" "$work/disk/disk.qcow2"
+python3 -I os/tests/board_boot_fixture.py "$work" "$esp" lenovo-21n1-lcd lenovo-21n1-oled \
+  x1e80100-microsoft-romulus13 x1e80100-microsoft-romulus15
 echo revision > "$work/revision"
 echo digest > "$work/digest"
-echo lenovo-21n1-lcd > "$work/board"
-bash tools/ci/publish/board-media.sh usb lenovo-21n1-lcd "$work" "$work/lcd" "$work"
-zstd -dc "$work/lcd/tilo-dev-lenovo-21n1-lcd.img.zst" | cmp "$raw" -
-echo lenovo-21n1-oled > "$work/board"
-if bash tools/ci/publish/board-media.sh usb lenovo-21n1-oled "$work" "$work/oled" "$work" 2>"$work/error"; then
-  echo 'exported the LCD disk as OLED' >&2
-  exit 1
-fi
-grep -Fq 'x1e78100-lenovo-thinkpad-t14s-oled.dtb' "$work/error"
-test ! -e "$work/oled"
+
+# Both ThinkPad panels and both Surface sizes share driver filenames. The
+# installed tree distinguishes them even when the disk label is wrong.
+check_variants() {
+  local board=$1 other=$2 expected=$3
+  mcopy -o -i "$esp" "$work/$board.efi" "::$uki"
+  qemu-img convert -f raw -O qcow2 "$raw" "$work/disk/disk.qcow2"
+  echo "$board" > "$work/board"
+  bash tools/ci/publish/board-media.sh usb "$board" "$work" "$work/$board" "$work"
+  zstd -dc "$work/$board/tilo-dev-$board.img.zst" | cmp "$raw" -
+  echo "$other" > "$work/board"
+  if bash tools/ci/publish/board-media.sh usb "$other" "$work" "$work/$other" "$work" 2>"$work/error"; then
+    echo "exported the $board disk as $other" >&2
+    exit 1
+  fi
+  grep -Fq "$expected" "$work/error"
+  test ! -e "$work/$other"
+}
+check_variants lenovo-21n1-lcd lenovo-21n1-oled x1e78100-lenovo-thinkpad-t14s-oled.dtb
+check_variants x1e80100-microsoft-romulus13 x1e80100-microsoft-romulus15 x1e80100-microsoft-romulus15.dtb
 
 # Apple needs the exact kernel and a device tree supplied at boot.
 echo apple-j274 > "$work/board"
