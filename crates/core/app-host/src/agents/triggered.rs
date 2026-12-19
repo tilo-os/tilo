@@ -713,6 +713,11 @@ struct Answer {
 /// new work on a current host.
 fn ignored_change(place: &Where, event: &DocumentEvent) -> Option<&'static str> {
     match place.kind.as_str() {
+        // Sync can deliver the message before its rich text or files. Claiming
+        // that empty change would consume the one answer for the whole item.
+        tilo_workspace_service::agent_shortcuts::MESSAGE if said(event).is_empty() => {
+            Some("the message has no text or files yet")
+        }
         MAIL_MESSAGE if !offers_mail(event) => Some("not a new inbox delivery"),
         TASK if !offers_work(event) => Some("this change did not assign work"),
         _ => None,

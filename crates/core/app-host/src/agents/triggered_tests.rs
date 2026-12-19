@@ -44,6 +44,23 @@ fn posted(actor: Acting) -> DocumentEvent {
     }
 }
 
+#[test]
+fn a_message_waits_for_its_words_or_files_before_starting_a_reply() {
+    let mut event = posted(Acting::person("ada"));
+    event.item = Some(tilo_automation::dispatch::ItemRef {
+        id: "m1".into(),
+        label: "Question".into(),
+        kind: MESSAGE.into(),
+    });
+    let place = Where::of(&event).unwrap();
+    event.after = Some(json!({"body":{"blocks":[]}}));
+    assert!(super::ignored_change(&place, &event).is_some());
+    event.after = Some(json!({"body":{"blocks":[{"spans":[{"text":"hello"}]}]}}));
+    assert!(super::ignored_change(&place, &event).is_none());
+    event.after = Some(json!({"$held":[{"blob":"tilo-blob://file", "name":"report"}]}));
+    assert!(super::ignored_change(&place, &event).is_none());
+}
+
 fn reply_request(question: &DocumentEvent) -> tilo_actions::remote::InvokeRequest {
     use tilo_actions::remote::{InvokeRequest, RemoteActionTarget};
     use tilo_workspace_service::agent_shortcuts::{PROVIDER, answer_address};
