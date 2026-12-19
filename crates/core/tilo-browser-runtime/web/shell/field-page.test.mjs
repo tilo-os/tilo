@@ -4868,9 +4868,12 @@ test('window flights follow repeated resizes without jumping or restarting', asy
     const surface = pane.surface;
     Object.assign(surface.style, {position:'relative', flex:'none', width:'700px', height:'500px'});
     const tile = '<div data-landing="doc" style="position:absolute;right:32px;bottom:10px;width:48px;height:48px"></div>';
-    const show = outgoing => {
-      pane.setReading('frame', '<section data-k="win" style="position:absolute;inset:20px 32px 84px 44px" ' +
+    const layout = (outgoing, inset, title = 'Notes') => {
+      pane.setReading('frame', '<section data-k="win" title="' + title + '" style="position:absolute;inset:' + inset + '" ' +
         (outgoing ? 'inert data-flight-to="doc"></section>' + tile : 'data-flight-from="doc"></section>'));
+    };
+    const show = outgoing => {
+      layout(outgoing, '20px 32px 84px 44px');
       const motion = surface.querySelector('section').getAnimations()[0];
       motion.pause();
       motion.currentTime = 0;
@@ -4892,7 +4895,21 @@ test('window flights follow repeated resizes without jumping or restarting', asy
       checkPose(before);
       if (surface.querySelector('section').getAnimations()[0] !== motion) throw Error('Restarted');
     };
+    // A shell update can snap or maximize a window without resizing
+    // the browser. Keep the painted rectangle and animation clock.
+    const reflow = (motion, outgoing, time, inset) => {
+      motion.currentTime = time;
+      const before = pose();
+      layout(outgoing, inset);
+      checkPose(before);
+      if (surface.querySelector('section').getAnimations()[0] !== motion) throw Error('Restarted on reflow');
+      motion.currentTime = time + 10;
+      const frames = JSON.stringify(motion.effect.getKeyframes());
+      layout(outgoing, inset, 'Renamed note');
+      if (JSON.stringify(motion.effect.getKeyframes()) !== frames) throw Error('Rebuilt motion on title change');
+    };
     const down = show(true);
+    reflow(down, true, 40, '24px 28px 80px 40px');
     await resize(down, 65, 550, 620);
     await resize(down, 135, 390, 560);
     await resize(down, 200, 610, 420);
@@ -4903,6 +4920,7 @@ test('window flights follow repeated resizes without jumping or restarting', asy
     pane.setReading('frame', tile);
     const up = show(false);
     await resize(up, 60, 470, 540);
+    reflow(up, false, 90, '0px 0px 72px 0px');
     await resize(up, 135, 680, 480);
     const returning = pose();
     window.reversed = show(true);
@@ -4955,6 +4973,7 @@ test('minimize follows its dock tile, reverses in place and respects reduced mot
     first.pause();
     first.currentTime = 115;
     const outgoing = windowPose();
+    if (outgoing[4] !== 1) throw Error('Background shows through the departing window');
     press('restore');
     if (first.playState !== 'idle' || !samePose(outgoing)) throw Error('jump on restore');
     const reverse = document.querySelector('section').getAnimations()[0];

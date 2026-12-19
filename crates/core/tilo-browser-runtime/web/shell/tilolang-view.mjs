@@ -3167,7 +3167,7 @@ function windowFlights(surface, send) {
       height = area.height;
       redirect();
     });
-    function redirect(landing) {
+    function redirect(landing, onlyIfMoved = false) {
       if (!surface.contains(frame) || animation.playState === 'idle') return;
       // The existing transform is relative to the new frame by now.
       // Recover its old screen rectangle from the eased animation time.
@@ -3179,6 +3179,12 @@ function windowFlights(surface, send) {
       const current = {};
       for (const key of ['x','y','width','height']) {
         current[key] = start[key] + (end[key] - start[key]) * fraction;
+      }
+      // A shell patch can change the frame or its parent without a viewport
+      // resize. Leave the compositor alone on ordinary content updates.
+      if (onlyIfMoved) {
+        const painted = frame.getBoundingClientRect();
+        if (['x','y','width','height'].every(key => Math.abs(painted[key] - current[key]) < .5)) return;
       }
       effect.setKeyframes([]);
       const next = frame.getBoundingClientRect();
@@ -3202,7 +3208,10 @@ function windowFlights(surface, send) {
   }
   function refresh() {
     for (const [frame, flight] of arriving) {
-      if (surface.contains(frame) && frame.dataset.flightFrom === flight.from) continue;
+      if (surface.contains(frame) && frame.dataset.flightFrom === flight.from) {
+        retarget.get(flight.animation)?.(null, true);
+        continue;
+      }
       arriving.delete(frame);
       frame.removeAttribute('data-restoring');
       flight.animation.cancel();
@@ -3230,7 +3239,7 @@ function windowFlights(surface, send) {
     // Another minimize can recenter the dock without resizing the desktop.
     // Only the new window gets to scroll the strip. Aim its neighbours at
     // their shifted positions without restarting their motion or fade.
-    const moving = [...active.values()].filter(flight => flight.animation && flight.to);
+    const moving = [...active.values()].filter(flight => flight.animation);
     for (const frame of pending) {
       const {flightTo: to, k: key, controlPoint} = frame.dataset;
       const flight = {to, key};
@@ -3260,11 +3269,12 @@ function windowFlights(surface, send) {
       const start = starts.get(to);
       const opacity = start?.opacity ?? 1;
       flight.tile = tile;
-      // Opacity offsets follow the eased travel, not elapsed time. Keep
-      // the window readable until it meets the miniature on the shelf.
+      // Hold the starting opacity until the final approach. An early fade
+      // ghosts the text of the newly exposed window through the moving one.
+      // A reversed restore may already be partly transparent.
       const fadeAt = tile ? .86 : .68;
       flight.animation = animate(frame, from, start?.rect ?? from, destination(from, tile),
-        [{opacity, offset:0}, {opacity:Math.min(.96, opacity), offset:fadeAt}, {opacity:0, offset:1}],
+        [{opacity, offset:0}, {opacity, offset:fadeAt}, {opacity:0, offset:1}],
         {duration:to ? 270 : 160, easing:'cubic-bezier(.32,0,.18,1)', fill:'forwards'},
         (next, landing) => {
           if (!landing) {
@@ -3288,19 +3298,20 @@ function windowFlights(surface, send) {
     }
     const redirects = [];
     for (const flight of moving) {
-      const target = targets.get(flight.to);
-      if (!target) continue;
-      const rect = landingRect(target);
-      if (!rect.width || !rect.height) continue;
+      const target = flight.to && targets.get(flight.to);
+      const rect = target && landingRect(target);
+      if (!rect?.width || !rect.height) {
+        redirects.push([flight.animation, flight.tile, true]);
+        continue;
+      }
       const lane = target.closest('.w-scroll.strip');
       const shift = shifts.get(lane);
       if (shift?.across) rect.x -= (shift.to - lane.scrollLeft) * shift.scale;
       else if (shift) rect.y -= (shift.to - lane.scrollTop) * shift.scale;
-      if (!flight.tile || ['x','y','width','height'].some(k => Math.abs(flight.tile[k] - rect[k]) > .5)) {
-        redirects.push([flight.animation, rect]);
-      }
+      const sameTile = flight.tile && ['x','y','width','height'].every(k => Math.abs(flight.tile[k] - rect[k]) <= .5);
+      redirects.push([flight.animation, rect, sameTile]);
     }
-    for (const [motion, rect] of redirects) retarget.get(motion)?.(rect);
+    for (const [motion, rect, sameTile] of redirects) retarget.get(motion)?.(rect, sameTile);
   }
   function settle() {
     if (!reduced.matches && !doc.hidden) return;
