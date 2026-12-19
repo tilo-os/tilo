@@ -153,11 +153,11 @@ export function installWebTransportGuard({
   GuardedWebTransport.prototype = NativeWebTransport.prototype;
   Object.setPrototypeOf(GuardedWebTransport, NativeWebTransport);
 
+  // beforeunload can still be cancelled. Closing here would strand the
+  // very changes the person stayed to save.
   const onPageHide = e => { if (!e?.persisted) closeAll(); };
-  const onBeforeUnload = () => { closeAll(); };
   const onOnline = () => { for (const [k, s] of origins) if (!s.halted) resetOrigin(k); };
   scope.addEventListener?.('pagehide', onPageHide);
-  scope.addEventListener?.('beforeunload', onBeforeUnload);
   scope.addEventListener?.('online', onOnline);
 
   const guard = {
@@ -177,7 +177,6 @@ export function installWebTransportGuard({
     uninstall() {
       closeAll();
       scope.removeEventListener?.('pagehide', onPageHide);
-      scope.removeEventListener?.('beforeunload', onBeforeUnload);
       scope.removeEventListener?.('online', onOnline);
       if (NativeWebTransport.prototype && typeof nativeClose === 'function') {
         defineClose(NativeWebTransport.prototype, nativeClose);

@@ -4979,6 +4979,48 @@ export function mountTilolangApp({
       && client.workspace === workspace && peer.workspace === workspace;
   }
 
+  // A paragraph merge can replace the action object. Read the resulting
+  // queue and keep its bound drafts until each corresponding call settles.
+  const editOf = p => p?._note ?? textActions.get(p);
+  const sendingEdits = new Set();
+  let guardingEdits = false;
+  let checkRefusedFields = false;
+  function hasUnconfirmedEdits() {
+    if (disposed) return false;
+    for (const p of pendingEditPressed) {
+      const draft = editOf(p);
+      if (draft && connectedEditor(draft)) return true;
+    }
+    for (const draft of sendingEdits) {
+      if (connectedEditor(draft)) return true;
+    }
+    if (!checkRefusedFields) return false;
+    // A refused field is still copyable. Saving another field cannot
+    // dismiss it, but replacing the record or retiring its owner can.
+    for (const field of surface.querySelectorAll(recordEditor)) {
+      const draft = textDrafts.get(field);
+      if (draft?.sequence.refused && connectedEditor(draft)
+          && field.dataset.record === (draft.visibleRecord ?? draft.record)
+          && field.dataset.field === draft.field) return true;
+    }
+    checkRefusedFields = false;
+    return false;
+  }
+  function warnBeforeLeaving(event) {
+    if (!updateLeaveWarning()) return;
+    event.preventDefault();
+    event.returnValue = true;
+  }
+  function updateLeaveWarning() {
+    const needed = hasUnconfirmedEdits();
+    if (needed !== guardingEdits) {
+      guardingEdits = needed;
+      if (needed) doc.defaultView.addEventListener('beforeunload', warnBeforeLeaving);
+      else doc.defaultView.removeEventListener('beforeunload', warnBeforeLeaving);
+    }
+    return needed;
+  }
+
   // Keep an unconfirmed edit only in its original control. Never replay it
   // when a document is reopened or the workspace connection changes.
   let noteDraft = null;
@@ -4990,6 +5032,8 @@ export function mountTilolangApp({
   function refuseNote(draft) {
     if (draft.sequence.refused) return;
     draft.sequence.refused = true;
+    checkRefusedFields = true;
+    updateLeaveWarning();
     if (client.peer && surface.contains(draft.control)) void warnUnsaved(editorOwner());
   }
   const noteEditor = 'textarea.w-block-editor[data-record][data-field]';
@@ -5022,6 +5066,7 @@ export function mountTilolangApp({
     noteOwner = null;
     noteDraft = null;
     paragraphSelection = null;
+    if (guardingEdits) updateLeaveWarning();
     lastRenderedHtml = '';
     return true;
   }
@@ -5606,7 +5651,18 @@ export function mountTilolangApp({
     if (!Array.isArray(pressedList) || pressedList.length === 0 || !client) {
       return forwardChain;
     }
-    return enqueueForward(() => runForwardPressed(pressedList));
+    const drafts = pressedList.map(editOf).filter(Boolean);
+    if (!drafts.length) return enqueueForward(() => runForwardPressed(pressedList));
+    for (const draft of drafts) sendingEdits.add(draft);
+    updateLeaveWarning();
+    return enqueueForward(async () => {
+      try {
+        await runForwardPressed(pressedList);
+      } finally {
+        for (const draft of drafts) sendingEdits.delete(draft);
+        if (guardingEdits) updateLeaveWarning();
+      }
+    });
   }
 
   function enqueueForward(run) {
@@ -5623,7 +5679,7 @@ export function mountTilolangApp({
     for (const p of pressedList) {
       if (!p?.action) continue;
       if (p._creator && !currentOwner(p._creator)) continue;
-      const edit = p._note ?? textActions.get(p);
+      const edit = editOf(p);
       const targetApp = parseTargetApp(p, resolvedAppId || appId);
       const normAction = normalizeActionName(p.action);
 
@@ -6022,6 +6078,7 @@ export function mountTilolangApp({
           // A peer's edit may have rendered behind the unconfirmed draft.
           lastRenderedHtml = '';
         }
+        if (edit && sendingEdits.delete(edit)) updateLeaveWarning();
         if (p._creator && !currentOwner(p._creator)) continue;
         if (p._question) finishQuestion(p._question, true);
         const createdResources = Array.isArray(out?.resources)
@@ -6192,6 +6249,7 @@ export function mountTilolangApp({
     const typing = p?._note || text;
     if (typing?.sequence.refused) return;
     pendingEditPressed = mergePendingEdits(pendingEditPressed, pressedList);
+    if (typing || guardingEdits) updateLeaveWarning();
     clearTimeout(editForwardTimer);
     // Debounce ordinary typing, with a bound even when the person never
     // pauses. Commands and unbound controls keep their normal timing.
@@ -6279,6 +6337,7 @@ export function mountTilolangApp({
           for (const draft of beforeForget) {
             if (!surface.contains(draft.control)) draft.sequence.withdrawn = true;
           }
+          if (beforeForget.length && guardingEdits) updateLeaveWarning();
           replyModels?.hydrated();
         }
       } catch (err) {
@@ -7269,6 +7328,7 @@ export function mountTilolangApp({
           el.blur();
         }
       }
+      if (guardingEdits) updateLeaveWarning();
       if (windowBar && isBrowser()) windowBar.onAddress(frameAddress(), submitted);
       if (noteDraft) {
         const {control, record, field, text} = noteDraft;
@@ -9178,6 +9238,7 @@ export function mountTilolangApp({
     dispose() {
       disposed = true;
       closeModelPopup(modelPopup?.id);
+      if (guardingEdits) updateLeaveWarning();
       maskSecret();
       sendFailure?.close?.();
       clearAddressNotice();

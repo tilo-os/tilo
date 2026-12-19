@@ -11514,6 +11514,9 @@ async function pendingParagraph(t, suffix = ' path') {
     window.original = note();
     original.focus();
     original.setSelectionRange(6, 6);
+    window.wouldWarn = () => !window.dispatchEvent(new Event('beforeunload', {cancelable:true}));
+    window.clean = !wouldWarn();
+    document.addEventListener('input', () => { window.queued = wouldWarn(); }, {once:true});
   })()`);
   await tab.send('Input.insertText', {text:suffix});
   await t.waitFor(async () => assert.equal(await tab.evaluate('calls.length'), 1), {timeout:5000});
@@ -11525,6 +11528,93 @@ async function nativeHistory(tab, redo = false) {
     await tab.send('Input.dispatchKeyEvent', {type, key:'z', code:'KeyZ', windowsVirtualKeyCode:90, modifiers:redo ? 10 : 2});
   }
 }
+
+test('leaving warns while typing and awaiting the receipt but not after a confirmed save', async t => {
+  const tab = await pendingParagraph(t);
+  assert.deepEqual(await tab.evaluate('[clean, queued, wouldWarn(), calls.length]'), [true,true,true,1]);
+  await tab.evaluate("gate.resolve({state:'succeeded'})");
+  await t.waitFor(async () => assert.equal(await tab.evaluate('receipts.length === 1 && !wouldWarn()'), true));
+  assert.deepEqual(await tab.evaluate('[calls.length, original.value]'), [1,'Garden path']);
+});
+
+test('a refused draft warns on leaving without replay and releases the warning on disposal', async t => {
+  const tab = await pendingParagraph(t);
+  await tab.evaluate("gate.resolve({state:'failed',error:{code:'permission-denied'}})");
+  await t.waitFor(async () => assert.equal(await tab.evaluate('toasts.length'), 1));
+  assert.deepEqual(await tab.evaluate('[wouldWarn(), original.value, calls.length]'), [true,'Garden path',1]);
+  assert.equal(await tab.evaluate('pane.dispose(); wouldWarn()'), false);
+});
+
+test('leaving tracks the merged passage through a second edit and releases only after its receipt', async t => {
+  const tab = await pendingParagraph(t);
+  await tab.evaluate(`window.second = Promise.withResolvers();
+    const observe = peer.actions.observe;
+    peer.actions.observe = id => id === 2 ? second.promise : observe(id);`);
+  await tab.send('Input.insertText',{text:' by'});
+  await tab.send('Input.insertText',{text:' sea'});
+  await tab.evaluate("original.blur(); gate.resolve({state:'succeeded'})");
+  await t.waitFor(async () => assert.equal(await tab.evaluate('calls.length'),2));
+  assert.deepEqual(await tab.evaluate('[wouldWarn(),calls.map(c=>c.slice(2))]'),
+    [true,[['Garden','Garden path'],['Garden path','Garden path by sea']]]);
+  await tab.evaluate("second.resolve({state:'succeeded'})");
+  await t.waitFor(async () => assert.equal(await tab.evaluate('wouldWarn()'),false));
+  assert.equal(await tab.evaluate('calls.length'),2);
+});
+
+test('a refused title still warns after another field saves and stops when the record leaves', async t => {
+  const tab = await taskEditors(t);
+  await tab.evaluate(`window.wouldWarn = () => !window.dispatchEvent(new Event('beforeunload', {cancelable:true}));
+    const once = peer.actions.once;
+    peer.actions.once = (target, arg) => {
+      if (!arg.field) return once(target, arg);
+      calls.push([target.address.resource,arg]);
+      return {state:'failed',error:{code:'permission-denied'}};
+    };
+    start(titleField())`);
+  assert.equal(await tab.evaluate('wouldWarn()'),false);
+  await tab.send('Input.insertText',{text:' plan'});
+  assert.equal(await tab.evaluate('wouldWarn()'),true);
+  await tab.evaluate('start(description())');
+  await tab.send('Input.insertText',{text:' tomorrow'});
+  await tab.evaluate('description().blur(); offer.resolve()');
+  await tab.until('warnings.length === 1 && calls.length === 2');
+  await tab.evaluate("write.resolve({state:'succeeded'})");
+  await tab.until("saved[1] === 'Walk tomorrow' && shown.length > 1");
+  assert.deepEqual(await tab.evaluate('[wouldWarn(),titleField().value,calls.length]'),[true,'Harbor plan',2]);
+  await tab.evaluate("pane.setReading('two',''); saved=['Library','Club']; pane.refresh()");
+  await tab.until("titleField().value === 'Library'");
+  assert.deepEqual(await tab.evaluate('[wouldWarn(),calls.length]'),[false,2]);
+});
+
+test('an unknown receipt keeps the merged title unsaved without retry', async t => {
+  const tab = await taskEditors(t);
+  await tab.evaluate(`window.wouldWarn = () => !window.dispatchEvent(new Event('beforeunload', {cancelable:true}));
+    start(titleField())`);
+  for (const text of [' by', ' boat']) await tab.send('Input.insertText',{text});
+  await tab.evaluate('titleField().blur(); offer.resolve()');
+  await tab.until('calls.length === 1');
+  assert.deepEqual(await tab.evaluate('[wouldWarn(),calls[0][1].value]'), [true,'Harbor by boat']);
+  await tab.evaluate("write.resolve({state:'unknown'})");
+  await tab.until('warnings.length === 1');
+  await tab.evaluate('pane.refresh()');
+  await tab.until('shown.length > 1');
+  assert.deepEqual(await tab.evaluate('[wouldWarn(),titleField().value,saved[0],calls.length]'),
+    [true,'Harbor by boat','Harbor',1]);
+  assert.equal(await tab.evaluate('pane.dispose(); wouldWarn()'),false);
+});
+
+test('a pending edit cannot warn or write for the next workspace member', async t => {
+  const tab = await taskEditors(t);
+  await tab.evaluate(`window.wouldWarn = () => !window.dispatchEvent(new Event('beforeunload', {cancelable:true}));
+    window.old = titleField(); start(old)`);
+  await tab.send('Input.insertText',{text:' private'});
+  await tab.evaluate('old.blur()');
+  await tab.until('!!window.checking && wouldWarn()');
+  assert.equal(await tab.evaluate("peer.userPublicKey='visitor'; wouldWarn()"),false);
+  await tab.evaluate('pane.refresh(); offer.resolve()');
+  await tab.until('!old.isConnected');
+  assert.deepEqual(await tab.evaluate('[wouldWarn(),calls,titleField().value]'),[false,[],'Harbor']);
+});
 
 test('a pending paragraph keeps native undo across an older empty read', async t => {
   const tab = await pendingParagraph(t, ' mistake');

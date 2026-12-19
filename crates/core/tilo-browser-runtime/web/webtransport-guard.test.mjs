@@ -91,8 +91,12 @@ test('backoff, circuit breaker, haltOrigin/allowOrigin across ports, socket cap,
   new scope.WebTransport(URL_S).close();
   const a = new scope.WebTransport('https://a.example:8443/s'), b = new scope.WebTransport('https://b.example:8443/s');
   await assert.rejects(new scope.WebTransport('https://c.example:8443/s').ready, {code: 'transport-limit'});
+  scope.dispatch('beforeunload', {defaultPrevented: false});
+  assert.deepEqual([guard.activeCount(), a.closedCalls.length, b.closedCalls.length], [2, 0, 0]);
   scope.dispatch('pagehide', {persisted: true}); assert.equal(guard.activeCount(), 2);
   scope.dispatch('pagehide', {persisted: false});
   assert.deepEqual([guard.activeCount(), a.closedCalls.length, b.closedCalls.length], [0, 1, 1]);
+  scope.dispatch('pagehide', {persisted: false});
   guard.uninstall();
+  assert.deepEqual([guard.activeCount(), a.closedCalls.length, b.closedCalls.length], [0, 1, 1]);
 });
