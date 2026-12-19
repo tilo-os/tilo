@@ -2544,10 +2544,18 @@ view transcript(
     ) {
         for m in said {
             let made = created(m)
-            let prev_model = previous_assistant_model(said, m)
-            let prev_model_label = previous_assistant_model_label(said, m)
-            let same_prev = is_same_turn_prev(said, m)
-            let same_next = is_same_turn_next(said, m)
+            // Only agent turns need neighbors. Share their position across
+            // grouping and the model divider, including on streamed updates.
+            let position: Option<Int> = if m.turn != "" { said.index_of(m) } else { .none }
+            let same_prev = if let i = position {
+                i > 0 and said.at(i - 1)?.turn == .some(m.turn)
+            } else { false }
+            let same_next = if let i = position {
+                said.at(i + 1)?.turn == .some(m.turn)
+            } else { false }
+            let prev_model = if let i = position {
+                if same_prev { "" } else { previous_assistant_model(said, m, i) }
+            } else { "" }
             let mine = made?.owner == invoker
             let from_agent = m.turn != ""
                 or if let created_by = made { created_by.who.kind() == .agent } else { false }
@@ -2569,7 +2577,6 @@ view transcript(
                     held,
                     thread,
                     prev_model,
-                    prev_model_label,
                     same_prev,
                     same_next,
                     composer_turn,
@@ -2662,7 +2669,6 @@ view answer(
     held: Option<chat.Direct>,
     thread: Option<chat.Thread>,
     prev_model: Text,
-    prev_model_label: Text,
     same_prev: Bool,
     same_next: Bool,
     composer_turn: Option<host.Invoked>,
@@ -3615,78 +3621,16 @@ fn friendly_model_name(provider_id: Text, model_id: Text) -> Text {
     clean
 }
 
-/// Whether the message immediately before `m` belongs to the same assistant turn (O(1)).
-fn is_same_turn_prev(said: List<chat.Message>, m: chat.Message) -> Bool {
-    if m.turn == "" {
-        return false
-    }
-    if let idx = said.index_of(m) {
-        if idx > 0 {
-            if let prev = said.at(idx - 1) {
-                return prev.turn == m.turn
-            }
-        }
-    }
-    false
-}
-
-/// Whether the message immediately after `m` belongs to the same assistant turn (O(1)).
-fn is_same_turn_next(said: List<chat.Message>, m: chat.Message) -> Bool {
-    if m.turn == "" {
-        return false
-    }
-    if let idx = said.index_of(m) {
-        if idx + 1 < said.len() {
-            if let next = said.at(idx + 1) {
-                return next.turn == m.turn
-            }
-        }
-    }
-    false
-}
-
-/// The model key of the preceding assistant turn before `m`, checked in O(1) via `index_of` and
-/// `at` (bounded to at most 6 preceding messages so 100k-message conversations stay O(1)).
-fn previous_assistant_model(said: List<chat.Message>, m: chat.Message) -> Text {
-    if m.turn == "" {
-        return ""
-    }
-    let pos = said.index_of(m)
-    if let idx = pos {
-        for step in [1, 2, 3, 4, 5, 6] {
-            if idx >= step {
-                if let prev = said.at(idx - step) {
-                    if prev.turn != "" and prev.turn != m.turn {
-                        if let t = invoked(prev.turn) {
-                            let key = turn_model_key(t)
-                            if key != "" {
-                                return key
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    ""
-}
-
-/// Friendly model label of the preceding assistant turn before `m`, for handover banners.
-fn previous_assistant_model_label(said: List<chat.Message>, m: chat.Message) -> Text {
-    if m.turn == "" {
-        return ""
-    }
-    let pos = said.index_of(m)
-    if let idx = pos {
-        for step in [1, 2, 3, 4, 5, 6] {
-            if idx >= step {
-                if let prev = said.at(idx - step) {
-                    if prev.turn != "" and prev.turn != m.turn {
-                        if let t = invoked(prev.turn) {
-                            let label = friendly_model_name(t.provider, t.model)
-                            if label != "" {
-                                return label
-                            }
+/// Look back at most six messages for a model change at the start of a turn.
+fn previous_assistant_model(said: List<chat.Message>, m: chat.Message, idx: Int) -> Text {
+    for step in [1, 2, 3, 4, 5, 6] {
+        if idx >= step {
+            if let prev = said.at(idx - step) {
+                if prev.turn != "" and prev.turn != m.turn {
+                    if let t = invoked(prev.turn) {
+                        let key = turn_model_key(t)
+                        if key != "" {
+                            return key
                         }
                     }
                 }
