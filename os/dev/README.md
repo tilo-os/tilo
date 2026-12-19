@@ -287,11 +287,21 @@ check runs on a native KVM worker.
 | Pairing or returning to a workspace | `t test os-acceptance-lean-aarch64 --input tracks=devices` | Issue a code in Settings, sign in on a second VM, exchange notes both ways and verify a typed note saves |
 | First call in a new workspace | `t test os-acceptance-lean-aarch64 --input tracks=call` | Finish first use, start a call from search and check that Chat offers Leave call |
 | Desktop CLI and workspace actions | `t test os-acceptance-lean-aarch64 --input tracks=admin` | Sign in, finish setup, open Notes, create and find a note, then close Notes |
-| Installed desktop or development boot entries | `t test os-acceptance-lean-aarch64 --input tracks=desktop` | Boot the development disk and check its separate kernel and initrd |
+| Editing and saving | `t test os-acceptance-lean-aarch64 --input tracks=notes` | Type and save text, nest a paragraph and paste a picture in Notes |
+| History and startup | `t test os-acceptance-lean-aarch64 --input tracks=history` | Reopen a long note, inspect its history and measure startup |
+| Keyboard and touch | `t test os-acceptance-lean-aarch64 --input tracks=input` | Hot-plug a keyboard, type by touch, lock and unlock |
+| App updates | `t test os-acceptance-lean-aarch64 --input tracks=updates` | Update and roll back Notes through the CLI and App Store against a test registry |
+| Installed desktop | `t test os-acceptance-lean-aarch64 --input tracks=desktop` | Check the boot entries and run the desktop journeys in one session, including the browser, App Store and Flatpak |
 | Installer, encryption or first login | `t test installer-cycle-aarch64` | Install the development image onto an empty virtual disk, cold boot, unlock and check the desktop |
 | Distribution disk or partition handling | `t test medium/cycle-aarch64` | Exercise erase, prepared alongside and guided alongside on the release medium |
 
-The single install reuses the development OS build without release LTO.
+To compare a focused run with the full desktop on the same commit, use
+`--rev <commit>` on both commands. Each track boots a fresh guest. With the
+same [image inputs](../../docs/release-pipeline.md#how-a-source-change-reaches-a-disk),
+`t` can reuse the installed disk. Run the desktop track when a failure depends
+on which windows were opened earlier in the session.
+
+The single install (`installer-cycle-aarch64`) reuses the development OS build without release LTO.
 For screenshots and logs from that exact run, use
 `t outputs --run RUN_ID installer-cycle-aarch64` and look under
 `target/installer-cycle/aarch64/`. The development disk is unsigned.
