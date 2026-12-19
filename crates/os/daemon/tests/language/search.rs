@@ -640,3 +640,75 @@ fn a_window_on_the_persons_layout_is_found_by_its_name() {
         assert!(!failed, "the agent brings the window forward: {activated}");
     });
 }
+
+/// A typed resource result, kept as a reference for the next MCP call.
+async fn made_ref(agent: &host::Agent, path: &str, args: serde_json::Value) -> serde_json::Value {
+    let reply = agent
+        .tool_structured("tilo_do", &json!({"path":path,"args":args}))
+        .await;
+    let result = &reply["structuredContent"];
+    assert_eq!(result["status"], "ok", "{path}");
+    let v = &result["result"];
+    json!({"app":v["app"],"kind":v["kind"],"id":v["id"],"label":v["label"]})
+}
+
+/// A key lookup may see only one row of a directory. The path it returns must still
+/// read that row when another note under a different parent has the same title.
+#[test]
+fn keyed_note_paths_round_trip_across_parents() {
+    host::run_deciding(&[], |host| async move {
+        let agent = host.agent();
+        let create = "so.tilo.notes#new_note";
+        for (parent, body) in [
+            ("North dispatch", "North bay"),
+            ("South dispatch", "South bay"),
+        ] {
+            let at = made_ref(&agent, create, json!({"title":parent})).await;
+            made_ref(
+                &agent,
+                create,
+                json!({"parent":at,"title":"Gate change","body":body}),
+            )
+            .await;
+        }
+        let list = agent
+            .tool_structured("tilo_ls", &json!({"path":NOTES,"kind":"resources"}))
+            .await;
+        let rows: Vec<_> = list["structuredContent"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["label"] == "Gate change")
+            .collect();
+        assert_eq!(rows.len(), 2);
+        assert_ne!(rows[0]["key"], rows[1]["key"]);
+        assert_eq!(rows[1]["name"], "Gate change 2");
+        for (row, body) in rows.iter().zip(["North bay", "South bay"]) {
+            let key = row["key"].as_str().unwrap();
+            let id = key.strip_prefix("tl:so.tilo.notes:").unwrap();
+            let asked = format!("{NOTES}/{}", id.rsplit('/').next().unwrap());
+            for tool in ["tilo_read", "tilo_ls"] {
+                let r = agent.tool_structured(tool, &json!({"path":asked})).await;
+                let path = r["structuredContent"]["path"].as_str().unwrap();
+                for address in [path, row["path"].as_str().unwrap()] {
+                    let again = agent
+                        .tool_structured("tilo_read", &json!({"path":address}))
+                        .await;
+                    let record = &again["structuredContent"]["fields"];
+                    assert_eq!(record["id"], id, "{tool} returned {address}");
+                    assert_eq!(record["fields"]["title"], "Gate change");
+                    assert_eq!(record["fields"]["body"], body);
+                }
+            }
+        }
+        for tool in ["tilo_read", "tilo_ls"] {
+            let missing = agent
+                .tool_structured(
+                    tool,
+                    &json!({"path":"so.tilo.notes/i00000000000000000000000000000000"}),
+                )
+                .await;
+            assert_eq!(missing["isError"], true);
+        }
+    });
+}

@@ -2136,7 +2136,15 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
             here.children.extend(related);
         }
         let mut previous: Option<Node> = None;
-        for (node, siblings) in chain.iter().zip(&among) {
+        for ((node, siblings), segment) in chain.iter().zip(&among).zip(below_app(parsed)) {
+            // A lookup by key can return just that row. Its title then looks unique even
+            // when a sibling owns the unsuffixed name. Keep the key that resolved here.
+            let asked = segment.written();
+            if node.names_id(&asked) {
+                written = format!("{written}/{}", path_name(&asked));
+                previous = Some(node.clone());
+                continue;
+            }
             // Named against what it sits among and the resource it sits
             // under, whose title it may share.
             let mut named = siblings.clone();
