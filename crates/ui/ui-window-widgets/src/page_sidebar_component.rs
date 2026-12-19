@@ -6,6 +6,8 @@ use vello::kurbo::{Affine, Point, Rect};
 use vello::peniko::Fill;
 use winit::event::WindowEvent;
 
+use tilo_ui::pictures::Pictures;
+use tilo_ui::widget::PictureSource;
 use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::{
     component::Component, component::Described, component::Event, component::Value,
@@ -70,8 +72,9 @@ pub struct DeclaredRail {
     cursor: Point,
     /// How many pages it was last laid out for: its height where nothing gives it one.
     laid_out: Option<usize>,
-    /// The pages the last draw showed as placeholders while their pictures were on their way.
-    waiting: Vec<usize>,
+    /// The last draw's pending thumbnails. The host can check for redraw outside this
+    /// window's scope, so check the same store and address that painted each placeholder.
+    waiting: Vec<(Pictures, PictureSource)>,
 }
 
 impl DeclaredRail {
@@ -103,17 +106,9 @@ impl DeclaredRail {
 
     /// Whether a picture a placeholder waited for came, or failed, since the last draw.
     fn picture_came(&self) -> bool {
-        let pictures = tilo_ui::pictures::Pictures::window();
-        let mut waiting = self
-            .waiting
+        self.waiting
             .iter()
-            .filter_map(|page| self.pictures.get(*page));
-        waiting.any(|address| {
-            let source = tilo_ui::widget::PictureSource {
-                src: address.clone(),
-            };
-            pictures.loaded(&source).is_some() || pictures.failed(&source)
-        })
+            .any(|(pictures, source)| pictures.loaded(source).is_some() || pictures.failed(source))
     }
 
     /// Report what the person asked since the last frame, as the view's events; `true` when
@@ -275,9 +270,9 @@ impl tilo_ui_base::widget::Widget for DeclaredRail {
             // The page's own picture stands on the tile once it is here; until then the tile is
             // the placeholder it always was.
             if let Some(address) = self.pictures.get(i)
-                && paint_page_picture(scene, base, rect, radius, address)
+                && let Some(pending) = paint_page_picture(scene, base, rect, radius, address)
             {
-                waiting.push(i);
+                waiting.push(pending);
             }
         };
         self.rail.render(scene, transform, text, theme, &mut thumb);
@@ -382,27 +377,27 @@ impl Described for DeclaredRail {
 
 /// Paint the page's picture at `address` on the tile `rect`, whole and centred, cut at the
 /// tile's rounded corners. Nothing is painted while its bytes are on their way or it names
-/// nothing: the tile stays the placeholder. Whether it waits for the picture's bytes.
+/// nothing: the tile stays the placeholder. Return the request only while it is pending.
 fn paint_page_picture(
     scene: &mut vello::Scene,
     base: Affine,
     rect: Rect,
     radius: f64,
     address: &str,
-) -> bool {
+) -> Option<(Pictures, PictureSource)> {
     if address.is_empty() {
-        return false;
+        return None;
     }
-    let source = tilo_ui::widget::PictureSource {
+    let source = PictureSource {
         src: address.to_owned(),
     };
-    let pictures = tilo_ui::pictures::Pictures::window();
+    let pictures = Pictures::window();
     let Some(image) = pictures.get(&source) else {
-        return !pictures.failed(&source);
+        return (!pictures.failed(&source)).then_some((pictures, source));
     };
     let (wide, tall) = (f64::from(image.width), f64::from(image.height));
     if wide <= 0.0 || tall <= 0.0 || rect.width() <= 0.0 || rect.height() <= 0.0 {
-        return false;
+        return None;
     }
     let scale = (rect.width() / wide).min(rect.height() / tall);
     let (drawn_w, drawn_h) = (wide * scale, tall * scale);
@@ -423,5 +418,5 @@ fn paint_page_picture(
     let placement = Affine::translate((dest.x0, dest.y0)) * Affine::scale_non_uniform(scale, scale);
     scene.fill(Fill::NonZero, base, &brush, Some(placement), &dest);
     scene.pop_layer();
-    false
+    None
 }

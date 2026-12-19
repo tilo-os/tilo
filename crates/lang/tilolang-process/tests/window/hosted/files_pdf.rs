@@ -152,6 +152,28 @@ fn a_pdf_opened_from_files_draws_and_names_its_page() {
 }
 
 #[test]
+fn a_new_reader_paints_after_the_previous_window_closes() {
+    // Bind the in-memory device store once, as the launcher does. No detached
+    // picture request precedes the first window on this drawing thread.
+    let content = tilolang_process::hosted::memory_content();
+    Session::keeping_files_in(&content);
+    ui_core::content::bind_window_store(Some(content.clone()));
+    let closed = {
+        let (_handler, mut first, item) = reader(&content, WALK);
+        page(&mut first, &item);
+        first.window.harness().wake_handle()
+    };
+    assert!(!closed.is_active());
+
+    let (_handler, mut second, item) = reader(&content, WALK);
+    let current = second.window.harness().wake_handle();
+    assert!(current.is_active());
+    page(&mut second, &item);
+    resize(&mut second, (640, 640));
+    page(&mut second, &item);
+}
+
+#[test]
 fn an_unreadable_pdf_reports_the_problem_instead_of_a_page() {
     let content = tilolang_process::hosted::memory_content();
     Session::keeping_files_in(&content);

@@ -11,8 +11,8 @@ pub const FIXTURE_PICTURE: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgA
 use vello::peniko::ImageData as PenikoImage;
 
 use crate::widget::PictureSource;
-use tilo_ui_base::ImageStore;
-use tilo_ui_base::image_store::Fetcher;
+use tilo_ui_base::image_store::{Fetcher, is_served};
+use tilo_ui_base::{ImageStore, WakeHandle};
 
 /// How an app names a picture by its content address.
 pub const BLOB_SCHEME: &str = "tilo-blob://";
@@ -22,6 +22,21 @@ pub const BLOB_SCHEME: &str = "tilo-blob://";
 #[derive(Clone)]
 pub struct Pictures {
     store: ImageStore,
+}
+
+thread_local! {
+    // A loader publishes to the wake scope it was built in. Windows on one thread can
+    // have different hosts, and a window opened later must not inherit a closed route.
+    static WINDOWS: std::cell::RefCell<Vec<(WakeHandle, Pictures)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Release the pictures of windows whose wake scopes have closed, even when no further
+/// window opens on this thread. The thread itself may already be tearing down.
+pub fn release_closed_windows() {
+    let _ = WINDOWS.try_with(|windows| {
+        windows.borrow_mut().retain(|(owner, _)| owner.is_active());
+    });
 }
 
 impl std::fmt::Debug for Pictures {
@@ -41,10 +56,25 @@ impl Pictures {
     /// host serves), with content addresses read from the process's content store.
     #[must_use]
     pub fn window() -> Self {
-        thread_local! {
-            static WINDOW: std::cell::OnceCell<Pictures> = const { std::cell::OnceCell::new() };
+        let here = WakeHandle::new();
+        let kept = WINDOWS.with_borrow_mut(|windows| {
+            windows.retain(|(owner, _)| owner.is_active());
+            windows
+                .iter()
+                .find(|(owner, _)| {
+                    owner.same_open_scope(&here) || (owner.is_detached() && here.is_detached())
+                })
+                .map(|(_, pictures)| pictures.clone())
+        });
+        if let Some(pictures) = kept {
+            return pictures;
         }
-        WINDOW.with(|window| window.get_or_init(Self::own).clone())
+        // The host may call back into the toolkit while making the store.
+        let pictures = Self::own();
+        if here.is_active() {
+            WINDOWS.with_borrow_mut(|windows| windows.push((here, pictures.clone())));
+        }
+        pictures
     }
 
     /// The pictures this window reads, loading their bytes from the content store the process holds
@@ -63,10 +93,7 @@ impl Pictures {
             }
             data_bytes(url).or_else(|| remote_bytes(url))
         });
-        Self::new(ImageStore::with_max_dimension(
-            &fetch,
-            PICTURE_MAX_DIMENSION,
-        ))
+        Self::new(ImageStore::window_pictures(&fetch, PICTURE_MAX_DIMENSION))
     }
 
     /// The store it loads through, for a component that shows more than one picture.
@@ -168,6 +195,18 @@ fn lent_content() -> Option<tilo_content::ContentStore> {
     LENT_CONTENT.read().ok().and_then(|lent| lent.clone())
 }
 
+// A process source can arrive outside any window. Only stores using the process fetcher
+// benefit from it. A window served by its own host keeps its host's answers.
+fn source_available() {
+    WINDOWS.with_borrow(|windows| {
+        for (window, pictures) in windows {
+            if window.is_active() && !is_served(window) {
+                pictures.store().forget_failed();
+            }
+        }
+    });
+}
+
 /// Let the windows this process draws read their content addresses from `store`: what a session lends
 /// the windows it draws in its own process, once it knows the store the workspaces' content is read
 /// through. The pictures keep the store they were built with, so what this changes is where their bytes
@@ -183,7 +222,7 @@ pub fn lend_content(store: Option<tilo_content::ContentStore>) {
     if fresh {
         // A picture asked for before one answered failed, and a failure is kept so it is not
         // asked for every frame: what failed against no store is asked for again now.
-        Pictures::window().store().forget_failed();
+        source_available();
     }
 }
 
@@ -205,7 +244,7 @@ pub fn set_remote_fetcher(fetch: Option<Fetcher>) {
     *remote = fetch;
     drop(remote);
     if fresh {
-        Pictures::window().store().forget_failed();
+        source_available();
     }
 }
 
@@ -503,6 +542,112 @@ mod tests {
     #![allow(clippy::expect_used, reason = "in a test this is the assertion")]
 
     use super::*;
+
+    #[test]
+    fn pictures_follow_their_window_across_overlapping_and_successive_scopes() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use tilo_ui_base::WakeScope;
+        use tilo_ui_base::image_store::HostImageLoader;
+
+        fn served(scope: &WakeScope) -> (Pictures, HostImageLoader) {
+            let loader = Rc::new(RefCell::new(None));
+            let slot = Rc::clone(&loader);
+            ImageStore::serve_window(
+                &scope.handle(),
+                Rc::new(move |limit, _| {
+                    let (store, host) = ImageStore::host_driven_with_max_dimension(limit);
+                    *slot.borrow_mut() = Some(host);
+                    store
+                }),
+            );
+            let _entered = scope.enter();
+            let pictures = Pictures::window();
+            let host = loader
+                .take()
+                .expect("this window's host serves its pictures");
+            (pictures, host)
+        }
+
+        let address = PictureSource {
+            src: "tilo-blob://page".to_owned(),
+        };
+        let bytes = tilo_ui_base::png::encode_rgba8(2, 1, &[255; 8]).expect("a page");
+        let mut first = WakeScope::new();
+        let (a, mut a_host) = served(&first);
+        assert!(a.get(&address).is_none());
+        assert_eq!(a_host.take_requests(), [address.src.as_str()]);
+        assert!(a_host.complete(&address.src, Some(&bytes)));
+        let second = WakeScope::new();
+        let (b, mut b_host) = served(&second);
+        assert!(b.loaded(&address).is_none());
+        assert!(b.get(&address).is_none());
+        assert_eq!(b_host.take_requests(), [address.src.as_str()]);
+        assert!(b_host.complete(&address.src, None));
+        assert!(b.failed(&address));
+        {
+            let _entered = first.enter();
+            assert!(Pictures::window().get(&address).is_some());
+        }
+        let late = PictureSource {
+            src: "tilo-blob://late".to_owned(),
+        };
+        assert!(a.get(&late).is_none());
+        assert_eq!(a_host.take_requests(), [late.src.as_str()]);
+        first.close();
+        release_closed_windows();
+        assert!(!a_host.complete(&late.src, Some(&bytes)));
+        assert!(a.loaded(&late).is_none());
+        assert!(a.get(&address).is_none());
+        {
+            let _entered = second.enter();
+            assert!(Pictures::window().failed(&address));
+            assert!(Pictures::window().get(&address).is_none());
+            assert!(b_host.take_requests().is_empty());
+        }
+        let replacement = WakeScope::new();
+        let (c, mut c_host) = served(&replacement);
+        assert!(c.get(&address).is_none());
+        assert_eq!(c_host.take_requests(), [address.src.as_str()]);
+        assert!(c_host.complete(&address.src, Some(&bytes)));
+        assert!(c.get(&address).is_some());
+        assert!(b.failed(&address));
+    }
+
+    #[test]
+    fn a_store_lent_between_frames_reaches_a_window_that_already_asked() {
+        let _env = tilo_test_env::lock();
+        let content = tilo_content::ContentStore::memory();
+        let bytes = tilo_ui_base::png::encode_rgba8(2, 1, &[255; 8]).expect("a page");
+        let hash = content.put(&bytes).expect("store the page");
+        let page = PictureSource {
+            src: format!("{BLOB_SCHEME}{hash}"),
+        };
+        lend_content(None);
+        let window = tilo_ui_base::WakeScope::new();
+        {
+            let _entered = window.enter();
+            let pictures = Pictures::window();
+            assert!(!pictures.failed(&page));
+            assert!(pictures.get(&page).is_none());
+            pictures
+                .store()
+                .block_until_idle(tilo_test_env::hang_bound());
+            assert!(pictures.failed(&page));
+        }
+        lend_content(Some(content));
+        {
+            let _entered = window.enter();
+            let pictures = Pictures::window();
+            assert!(!pictures.failed(&page));
+            assert!(pictures.get(&page).is_none());
+            pictures
+                .store()
+                .block_until_idle(tilo_test_env::hang_bound());
+            assert!(pictures.get(&page).is_some());
+        }
+        lend_content(None);
+    }
 
     /// A session's own process — the shell drawing the windows it runs itself — holds no device store
     /// of its own: the launcher hands one only to the apps it starts.

@@ -217,7 +217,10 @@ fn a_picture_viewer_waiting_on_its_source_draws_no_frame() {
 /// waits, and draws the page once its bytes come: their arrival wakes the window.
 #[test]
 fn a_page_rail_waiting_on_a_picture_draws_no_frame() {
+    use tilo_ui_app::pictures::Pictures;
+    use tilo_ui_base::ImageStore;
     use tilo_ui_base::component::Described;
+    let address = "https://pages.example/1.png";
     let (answer, answered) = std::sync::mpsc::channel::<Vec<u8>>();
     let answered = std::sync::Mutex::new(answered);
     tilo_ui_app::pictures::set_remote_fetcher(Some(std::sync::Arc::new(move |_url: &str| {
@@ -230,7 +233,7 @@ fn a_page_rail_waiting_on_a_picture_draws_no_frame() {
             aspect: 1.414,
             count: 2,
             current: 0,
-            pictures: vec!["https://pages.example/1.png".to_owned(), String::new()],
+            pictures: vec![address.to_owned(), String::new()],
             ..tilo_ui_window_widgets::PageSidebarProps::default()
         },
     );
@@ -243,12 +246,34 @@ fn a_page_rail_waiting_on_a_picture_draws_no_frame() {
         "a rail waiting on a page's picture drew {idle} frames in a second"
     );
 
-    // The page's bytes come: the window wakes and draws the page, then rests again.
+    // The clock runs outside the frame. Wait on the very store the rail asked.
+    let pictures = {
+        let _entered = window.app().enter_wake_scope();
+        Pictures::window()
+    };
+    assert!(pictures.store().is_known(address));
+    assert_eq!(pictures.store().pending(), 1);
     let png = tilo_ui_app::png::encode_rgba8(4, 4, &[255; 4].repeat(16)).expect("a picture");
+
+    // A host drawing two windows can ask about one while in the other. The same
+    // address being ready there does not make the waiting rail owe a frame.
+    {
+        let other = tilo_ui_base::WakeScope::new();
+        let _entered = other.enter();
+        let (store, mut loader) = ImageStore::host_driven();
+        ImageStore::serve_window(&other.handle(), std::rc::Rc::new(move |_, _| store.clone()));
+        assert!(Pictures::window().store().get(address).is_none());
+        assert_eq!(loader.take_requests(), [address]);
+        assert!(loader.complete(address, Some(&png)));
+        assert!(!window.frame_owed(), "the other window's picture is ready");
+    }
+
+    // The page's bytes come: the window wakes and draws the page, then rests again.
     answer.send(png).expect("the source is waiting");
-    tilo_ui_app::pictures::Pictures::window()
+    pictures
         .store()
         .block_until_idle(std::time::Duration::from_secs(5));
+    assert!(pictures.store().loaded(address).is_some());
     assert!(clock.second(&mut window) > 0, "the page's picture is drawn");
     assert_eq!(clock.second(&mut window), 0, "and then it rests");
 }

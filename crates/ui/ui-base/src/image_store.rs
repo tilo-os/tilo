@@ -4,7 +4,8 @@
 //! [`HostImageLoader`] — and the decoded `peniko::ImageData` is cached and handed back on a later
 //! frame; until then the caller paints a placeholder.
 
-use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
@@ -35,25 +36,20 @@ enum Slot {
 struct SlotEntry {
     slot: Slot,
     last_used: u64,
+    waiting: Vec<WakeHandle>,
 }
 
-#[derive(Default)]
+type Entries = HashMap<String, SlotEntry>;
+
+// A store owns its own address space. The native stores of windows on one drawing
+// thread compete for the same space and worker slots, never for the same answer.
 struct CacheState {
-    slots: HashMap<String, SlotEntry>,
+    stores: HashMap<u64, Entries>,
+    next_owner: u64,
+    byte_limit: u64,
     clock: u64,
-    /// The windows that asked for a picture still loading, by its address: its answer wakes each,
-    /// so none has to ask for frames until it comes.
-    waiting: HashMap<String, Vec<WakeHandle>>,
-    /// The windows whose request was turned away, every slot loading or the queue full: the next
-    /// answer makes room, so it wakes each to ask again.
+    /// When no slot is free, the next completion lets these windows try again.
     turned_away: Vec<WakeHandle>,
-}
-
-impl CacheState {
-    /// The window asking now waits for `url`'s answer.
-    fn wait_for(&mut self, url: &str) {
-        keep_asking(self.waiting.entry(url.to_owned()).or_default());
-    }
 }
 
 fn keep_asking(waiting: &mut Vec<WakeHandle>) {
@@ -64,6 +60,20 @@ fn keep_asking(waiting: &mut Vec<WakeHandle>) {
 }
 
 impl CacheState {
+    fn new(byte_limit: u64) -> Self {
+        Self {
+            stores: HashMap::new(),
+            next_owner: 0,
+            byte_limit,
+            clock: 0,
+            turned_away: Vec::new(),
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.stores.values().map(HashMap::len).sum()
+    }
+
     fn next_tick(&mut self) -> u64 {
         if self.clock == u64::MAX {
             self.rebase_lru_clock();
@@ -80,18 +90,16 @@ impl CacheState {
     }
 
     fn rebase_lru_clock(&mut self) {
-        // This is a process-local LRU clock, not a persisted identity.
-        // Rebase the (at most 64) live timestamps in their existing order
-        // before issuing another tick, so no two cache entries become
-        // indistinguishable through counter wraparound.
-        let mut order: Vec<_> = self.slots.keys().cloned().collect();
-        order.compact_sort_by_key(|url| self.slots.get(url).map_or(0, |entry| entry.last_used));
-        for (tick, url) in (1_u64..).zip(order) {
-            if let Some(entry) = self.slots.get_mut(&url) {
-                entry.last_used = tick;
-            }
+        let mut order: Vec<_> = self
+            .stores
+            .values_mut()
+            .flat_map(HashMap::values_mut)
+            .collect();
+        order.compact_sort_by_key(|entry| entry.last_used);
+        self.clock = u64::try_from(order.len()).unwrap_or(u64::MAX);
+        for (tick, entry) in (1_u64..).zip(order) {
+            entry.last_used = tick;
         }
-        self.clock = u64::try_from(self.slots.len()).unwrap_or(u64::MAX);
     }
 }
 
@@ -117,31 +125,28 @@ fn slot_bytes(slot: &Slot) -> u64 {
 
 fn cache_bytes(cache: &CacheState) -> u64 {
     cache
-        .slots
+        .stores
         .values()
+        .flat_map(HashMap::values)
         .map(|entry| slot_bytes(&entry.slot))
         .sum()
 }
 
 fn evict_one_settled(cache: &mut CacheState) -> bool {
     let victim = cache
-        .slots
+        .stores
         .iter()
-        .filter(|(_, entry)| !matches!(entry.slot, Slot::Loading(_)))
-        .min_by_key(|(_, entry)| entry.last_used)
-        .map(|(url, _)| url.clone());
-    victim.is_some_and(|url| cache.slots.remove(&url).is_some())
-}
-
-fn insert_settled(cache: &mut CacheState, url: String, slot: Slot) {
-    cache.slots.remove(&url);
-    let incoming_bytes = slot_bytes(&slot);
-    while (cache.slots.len() >= IMAGE_CACHE_ENTRY_LIMIT
-        || cache_bytes(cache).saturating_add(incoming_bytes) > IMAGE_CACHE_BYTE_LIMIT)
-        && evict_one_settled(cache)
-    {}
-    let last_used = cache.next_tick();
-    cache.slots.insert(url, SlotEntry { slot, last_used });
+        .flat_map(|(&owner, entries)| entries.iter().map(move |(url, entry)| (owner, url, entry)))
+        .filter(|(_, _, entry)| !matches!(entry.slot, Slot::Loading(_)))
+        .min_by_key(|(_, _, entry)| entry.last_used)
+        .map(|(owner, url, _)| (owner, url.clone()));
+    let Some((owner, url)) = victim else {
+        return false;
+    };
+    cache
+        .stores
+        .get_mut(&owner)
+        .is_some_and(|entries| entries.remove(&url).is_some())
 }
 
 /// Loads in flight across every store in the process, so a capture can wait for the thumbnails a frame
@@ -176,44 +181,93 @@ struct RequestIdentity {
 }
 
 struct Shared {
-    slots: Mutex<CacheState>,
+    slots: Arc<Mutex<CacheState>>,
+    owner: u64,
     /// Count of in-flight (queued or decoding) loads, for `is_idle` / `block_until_idle` and to know
     /// when to keep animation frames flowing.
     pending: Pending,
     wake: WakeHandle,
 }
 
+impl Drop for Shared {
+    fn drop(&mut self) {
+        self.slots.lock_recover().stores.remove(&self.owner);
+    }
+}
+
 impl Shared {
-    fn new() -> Arc<Self> {
+    fn new(slots: Arc<Mutex<CacheState>>) -> Arc<Self> {
+        let owner = {
+            let mut cache = slots.lock_recover();
+            // Never replace a live store, even after the counter wraps.
+            loop {
+                let id = cache.next_owner;
+                cache.next_owner = id.wrapping_add(1);
+                if let Entry::Vacant(slot) = cache.stores.entry(id) {
+                    slot.insert(Entries::new());
+                    break id;
+                }
+            }
+        };
         Arc::new(Self {
-            slots: Mutex::new(CacheState::default()),
+            slots,
+            owner,
             pending: Pending(AtomicUsize::new(0)),
             wake: WakeHandle::new(),
         })
     }
 
+    fn entries<'a>(&self, cache: &'a CacheState) -> &'a Entries {
+        &cache.stores[&self.owner]
+    }
+
+    fn entries_mut<'a>(&self, cache: &'a mut CacheState) -> &'a mut Entries {
+        cache.stores.entry(self.owner).or_default()
+    }
+
     /// Exact request identity, rather than its URL, owns pending ownership.
     fn settle(&self, url: &str, request: &Arc<RequestIdentity>, slot: Slot) -> bool {
         let mut cache = self.slots.lock_recover();
-        if !cache.slots.get(url).is_some_and(
-            |entry| matches!(&entry.slot, Slot::Loading(current) if Arc::ptr_eq(current, request)),
-        ) {
+        let Some(entry) = self.entries_mut(&mut cache).get_mut(url) else {
+            return false;
+        };
+        if !matches!(&entry.slot, Slot::Loading(current) if Arc::ptr_eq(current, request)) {
             return false;
         }
+        let waiting = std::mem::take(&mut entry.waiting);
         let authorized = self.wake.authorize_publication();
         if authorized {
-            insert_settled(&mut cache, url.to_owned(), slot);
+            let bytes = slot_bytes(&slot);
+            let slot = if bytes > cache.byte_limit {
+                Slot::Failed
+            } else {
+                slot
+            };
+            // The Loading entry already owns a position and cannot be evicted.
+            while cache_bytes(&cache).saturating_add(slot_bytes(&slot)) > cache.byte_limit
+                && evict_one_settled(&mut cache)
+            {}
+            let last_used = cache.next_tick();
+            self.entries_mut(&mut cache).insert(
+                url.to_owned(),
+                SlotEntry {
+                    slot,
+                    last_used,
+                    waiting: Vec::new(),
+                },
+            );
         } else {
-            cache.slots.remove(url);
+            self.entries_mut(&mut cache).remove(url);
         }
         self.pending.sub(1);
-        let mut waiting = cache.waiting.remove(url).unwrap_or_default();
-        waiting.append(&mut cache.turned_away);
+        let turned_away = std::mem::take(&mut cache.turned_away);
         drop(cache);
         if authorized {
             self.wake.wake();
             waiting.iter().for_each(WakeHandle::wake);
         }
+        // A cancelled load frees room for other windows too.
+        turned_away.iter().for_each(WakeHandle::wake);
         authorized
     }
 }
@@ -223,8 +277,7 @@ impl Shared {
 #[derive(Clone)]
 pub struct ImageStore {
     shared: Arc<Shared>,
-    tx: SyncSender<String>,
-    native: Option<Arc<NativeLoader>>,
+    source: Source,
     background: Background,
 }
 
@@ -266,7 +319,7 @@ impl HostImageLoader {
     pub fn reserve(&mut self, url: &str) -> Option<ImageCompletionTicket> {
         let request = self.in_flight.get(url)?.clone();
         let cache = self.shared.slots.lock_recover();
-        if !cache.slots.get(url).is_some_and(
+        if !self.shared.entries(&cache).get(url).is_some_and(
             |entry| matches!(&entry.slot, Slot::Loading(current) if Arc::ptr_eq(current, &request)),
         ) {
             return None;
@@ -303,13 +356,6 @@ impl HostImageLoader {
         )
     }
 
-    fn complete_slot(&mut self, ticket: &ImageCompletionTicket, slot: Slot) -> bool {
-        if !Arc::ptr_eq(&self.shared, &ticket.shared) {
-            return false;
-        }
-        self.settle(&ticket.url, &ticket.request, slot)
-    }
-
     /// Cancel one exact reservation. A late result or later ticket drop is inert.
     pub fn cancel(&mut self, ticket: &ImageCompletionTicket) -> bool {
         if !Arc::ptr_eq(&self.shared, &ticket.shared) {
@@ -331,12 +377,12 @@ impl HostImageLoader {
             let Some(SlotEntry {
                 slot: Slot::Loading(request),
                 ..
-            }) = slots.slots.get(&url)
+            }) = self.shared.entries(&slots).get(&url)
             else {
                 continue;
             };
             self.in_flight.retain(|url, request| {
-                slots.slots.get(url).is_some_and(|entry| {
+                self.shared.entries(&slots).get(url).is_some_and(|entry| {
                     matches!(&entry.slot, Slot::Loading(current) if Arc::ptr_eq(current, request))
                 })
             });
@@ -366,7 +412,7 @@ impl HostImageLoader {
         let Ok(mut slots) = self.shared.slots.lock() else {
             return false;
         };
-        let Some(entry) = slots.slots.get_mut(url) else {
+        let Some(entry) = self.shared.entries_mut(&mut slots).get_mut(url) else {
             return false;
         };
         if !matches!(entry.slot, Slot::Failed) {
@@ -382,9 +428,7 @@ impl HostImageLoader {
     /// Whether `url` has settled with a decoded image.
     pub fn loaded(&self, url: &str) -> bool {
         self.shared
-            .slots
-            .lock_recover()
-            .slots
+            .entries(&self.shared.slots.lock_recover())
             .get(url)
             .is_some_and(|entry| matches!(entry.slot, Slot::Ready(_)))
     }
@@ -409,8 +453,8 @@ impl Drop for HostImageLoader {
         self.requests.take();
         let unfinished: Vec<_> = {
             let slots = self.shared.slots.lock_recover();
-            slots
-                .slots
+            self.shared
+                .entries(&slots)
                 .iter()
                 .filter_map(|(url, entry)| {
                     if let Slot::Loading(request) = &entry.slot {
@@ -427,60 +471,84 @@ impl Drop for HostImageLoader {
     }
 }
 
-/// Pairs a [`HostImageLoader`] with a [`Fetcher`] on a [`Background`]: at most `workers` loads run at
-/// once, one background job per URL.
-struct NativeLoader {
-    state: Mutex<NativeState>,
+#[derive(Clone)]
+enum Source {
+    Host(SyncSender<String>),
+    Native {
+        loader: Arc<NativeLoader>,
+        fetch: Fetcher,
+        max_dimension: u32,
+    },
+}
+
+// The queue carries the requesting store, including its own authority to publish. A
+// fetcher belongs to that request, never to the first window on the thread.
+struct Job {
+    ticket: ImageCompletionTicket,
     fetch: Fetcher,
     background: Background,
+}
+
+struct NativeLoader {
+    slots: Arc<Mutex<CacheState>>,
+    state: Mutex<NativeState>,
     workers: usize,
 }
 
+#[derive(Default)]
 struct NativeState {
-    loader: HostImageLoader,
+    queue: VecDeque<Job>,
     running: usize,
 }
 
 impl NativeLoader {
-    fn state(&self) -> std::sync::MutexGuard<'_, NativeState> {
-        self.state.lock_recover()
+    fn new(workers: usize, byte_limit: u64) -> Arc<Self> {
+        Arc::new(Self {
+            slots: Arc::new(Mutex::new(CacheState::new(byte_limit))),
+            state: Mutex::new(NativeState::default()),
+            workers: workers.clamp(1, MAX_IMAGE_WORKERS),
+        })
     }
 
     /// Start a job for each queued request while a worker slot is free.
     fn start_queued(self: &Arc<Self>) {
         loop {
-            let ticket = {
-                let mut state = self.state();
+            let job = {
+                let mut state = self.state.lock_recover();
                 if state.running >= self.workers {
                     return;
                 }
-                let Some(url) = state.loader.next_request() else {
+                let Some(job) = state.queue.pop_front() else {
                     return;
                 };
-                let Some(ticket) = state.loader.reserve(&url) else {
-                    continue;
-                };
                 state.running = state.running.saturating_add(1);
-                ticket
+                job
             };
             let this = Arc::clone(self);
-            let job_url = ticket.url.clone();
-            let spawned = self.background.spawn("ui-image", move || {
-                let slot = decoded_slot((this.fetch)(&job_url).as_deref(), ticket.max_dimension());
-                {
-                    let mut state = this.state();
-                    state.loader.complete_slot(&ticket, slot);
-                    state.running = state.running.saturating_sub(1);
+            let Job {
+                ticket,
+                fetch,
+                background,
+            } = job;
+            let spawned = background.spawn("ui-image", move || {
+                if ticket.shared.wake.authorize_publication() {
+                    let slot = decoded_slot(fetch(&ticket.url).as_deref(), ticket.max_dimension());
+                    ticket.shared.settle(&ticket.url, &ticket.request, slot);
                 }
+                drop(ticket);
+                this.finished();
                 this.start_queued();
             });
             if spawned.is_err() {
-                // This host runs no background work: settle instead of
-                // leaving the request loading forever.
-                let mut state = self.state();
-                state.running = state.running.saturating_sub(1);
+                // Dropping the ticket settles it even on a host without background work.
+                self.finished();
             }
         }
+    }
+
+    fn finished(&self) {
+        let mut state = self.state.lock_recover();
+        state.running = state.running.saturating_sub(1);
     }
 }
 
@@ -592,7 +660,9 @@ impl ImageStore {
     /// A host-driven store with a bounded document-image decode dimension (clamped to 1..=4096).
     pub fn host_driven_with_max_dimension(max_dimension: u32) -> (Self, HostImageLoader) {
         let (tx, requests) = std::sync::mpsc::sync_channel(IMAGE_JOB_QUEUE_LIMIT);
-        let shared = Shared::new();
+        let shared = Shared::new(Arc::new(Mutex::new(CacheState::new(
+            IMAGE_CACHE_BYTE_LIMIT,
+        ))));
         let loader = HostImageLoader {
             shared: Arc::clone(&shared),
             requests: Some(requests),
@@ -601,30 +671,56 @@ impl ImageStore {
         };
         let store = Self {
             shared,
-            tx,
-            native: None,
+            source: Source::Host(tx),
             background: Background::current(),
         };
         (store, loader)
     }
 
     fn with_decode_options(fetch: &Fetcher, workers: usize, max_dimension: u32) -> Self {
-        let (mut store, loader) = Self::host_driven_with_max_dimension(max_dimension);
-        store.native = Some(Arc::new(NativeLoader {
-            state: Mutex::new(NativeState { loader, running: 0 }),
-            fetch: fetch.clone(),
-            background: store.background.clone(),
-            workers: workers.clamp(1, MAX_IMAGE_WORKERS),
-        }));
-        store
+        Self::native(
+            fetch,
+            max_dimension,
+            NativeLoader::new(workers, IMAGE_CACHE_BYTE_LIMIT),
+        )
+    }
+
+    /// The shared toolkit pictures of a window. A host supplies its own store. Native
+    /// windows on one drawing thread retain the same aggregate cache and worker bounds.
+    #[must_use]
+    pub fn window_pictures(fetch: &Fetcher, max_dimension: u32) -> Self {
+        let limit = max_dimension.clamp(1, IMAGE_MAX_DIMENSION);
+        if let Some((factory, window)) = host_factory() {
+            return factory(limit, &window);
+        }
+        thread_local! {
+            static LOADER: Arc<NativeLoader> =
+                NativeLoader::new(DEFAULT_IMAGE_WORKERS, IMAGE_CACHE_BYTE_LIMIT);
+        }
+        LOADER.with(|loader| Self::native(fetch, limit, Arc::clone(loader)))
+    }
+
+    fn native(fetch: &Fetcher, max_dimension: u32, loader: Arc<NativeLoader>) -> Self {
+        Self {
+            shared: Shared::new(Arc::clone(&loader.slots)),
+            source: Source::Native {
+                loader,
+                fetch: fetch.clone(),
+                max_dimension,
+            },
+            background: Background::current(),
+        }
     }
 
     /// The decoded image at `url` when it is here, admitting nothing: what a map draws of a
     /// coarser tile under one that is still on its way, without asking the network for it.
     #[must_use]
     pub fn loaded(&self, url: &str) -> Option<PenikoImage> {
+        if !self.shared.wake.is_active() {
+            return None;
+        }
         let slots = self.shared.slots.lock().ok()?;
-        match &slots.slots.get(url)?.slot {
+        match &self.shared.entries(&slots).get(url)?.slot {
             Slot::Ready(image) => Some(image.clone()),
             Slot::Loading(_) | Slot::Failed => None,
         }
@@ -644,7 +740,7 @@ impl ImageStore {
             return None;
         };
         let last_used = slots.next_tick();
-        if let Some(entry) = slots.slots.get_mut(url) {
+        if let Some(entry) = self.shared.entries_mut(&mut slots).get_mut(url) {
             entry.last_used = last_used;
             let loading = match &entry.slot {
                 Slot::Ready(img) => return Some(img.clone()),
@@ -652,51 +748,71 @@ impl ImageStore {
                 Slot::Failed => false,
             };
             if loading {
-                slots.wait_for(url);
+                keep_asking(&mut entry.waiting);
             }
             return None;
         }
-        if slots.slots.len() >= IMAGE_CACHE_ENTRY_LIMIT && !evict_one_settled(&mut slots) {
+        if slots.len() >= IMAGE_CACHE_ENTRY_LIMIT && !evict_one_settled(&mut slots) {
             // Every slot is still loading. Avoid an unbounded work queue: the
             // next answer wakes the asking window to retry.
             keep_asking(&mut slots.turned_away);
             return None;
         }
         let request = Arc::new(RequestIdentity::default());
-        slots.slots.insert(
+        // Admit before publishing a pending slot. A full queue is retried when
+        // another job settles. No drawing thread waits for image I/O.
+        let mut waiting = Vec::new();
+        keep_asking(&mut waiting);
+        if let Source::Native {
+            loader,
+            fetch,
+            max_dimension,
+        } = &self.source
+        {
+            let mut state = loader.state.lock_recover();
+            if state.queue.len() >= IMAGE_JOB_QUEUE_LIMIT {
+                keep_asking(&mut slots.turned_away);
+                return None;
+            }
+            state.queue.push_back(Job {
+                ticket: ImageCompletionTicket {
+                    shared: Arc::clone(&self.shared),
+                    request: Arc::clone(&request),
+                    url: url.to_owned(),
+                    max_dimension: *max_dimension,
+                },
+                fetch: fetch.clone(),
+                background: self.background.clone(),
+            });
+        }
+        self.shared.entries_mut(&mut slots).insert(
             url.to_string(),
             SlotEntry {
                 slot: Slot::Loading(request.clone()),
                 last_used,
+                waiting,
             },
         );
-        slots.wait_for(url);
         self.shared.pending.add(1);
         drop(slots);
-        // Never block the UI thread behind image I/O. A full queue removes the
-        // provisional Loading slot, and the next answer wakes the window to
-        // retry; a loader that is gone will never answer, so the request
-        // settles as failed.
-        match self.tx.try_send(url.to_string()) {
-            Ok(()) => {
-                if let Some(native) = &self.native {
-                    native.start_queued();
+        match &self.source {
+            Source::Native { loader, .. } => loader.start_queued(),
+            Source::Host(tx) => match tx.try_send(url.to_string()) {
+                Ok(()) => {}
+                Err(TrySendError::Full(_)) => {
+                    let mut cache = self.shared.slots.lock_recover();
+                    if self.shared.entries(&cache).get(url).is_some_and(|entry| {
+                        matches!(&entry.slot, Slot::Loading(current) if Arc::ptr_eq(current, &request))
+                    }) {
+                        self.shared.entries_mut(&mut cache).remove(url);
+                        keep_asking(&mut cache.turned_away);
+                        self.shared.pending.sub(1);
+                    }
                 }
-            }
-            Err(TrySendError::Full(_)) => {
-                let mut cache = self.shared.slots.lock_recover();
-                if cache.slots.get(url).is_some_and(|entry| {
-                    matches!(&entry.slot, Slot::Loading(current) if Arc::ptr_eq(current, &request))
-                }) {
-                    cache.slots.remove(url);
-                    cache.waiting.remove(url);
-                    keep_asking(&mut cache.turned_away);
-                    self.shared.pending.sub(1);
+                Err(TrySendError::Disconnected(_)) => {
+                    self.shared.settle(url, &request, Slot::Failed);
                 }
-            }
-            Err(TrySendError::Disconnected(_)) => {
-                self.shared.settle(url, &request, Slot::Failed);
-            }
+            },
         }
         None
     }
@@ -708,18 +824,17 @@ impl ImageStore {
         let Ok(mut slots) = self.shared.slots.lock() else {
             return false;
         };
-        let before = slots.slots.len();
-        slots
-            .slots
-            .retain(|_, entry| !matches!(entry.slot, Slot::Failed));
-        slots.slots.len() != before
+        let entries = self.shared.entries_mut(&mut slots);
+        let before = entries.len();
+        entries.retain(|_, entry| !matches!(entry.slot, Slot::Failed));
+        entries.len() != before
     }
 
     /// Whether the last load of `url` failed: its bytes are not here, or do not decode.
     pub fn failed(&self, url: &str) -> bool {
         self.shared.slots.lock().is_ok_and(|slots| {
-            slots
-                .slots
+            self.shared
+                .entries(&slots)
                 .get(url)
                 .is_some_and(|entry| matches!(entry.slot, Slot::Failed))
         })
@@ -731,7 +846,7 @@ impl ImageStore {
         self.shared
             .slots
             .lock()
-            .is_ok_and(|slots| slots.slots.contains_key(url))
+            .is_ok_and(|slots| self.shared.entries(&slots).contains_key(url))
     }
 
     /// Number of in-flight loads (queued or decoding).

@@ -299,3 +299,121 @@ fn a_store_a_served_window_builds_later_loads_through_its_host() {
         "closed windows are let go"
     );
 }
+
+#[test]
+fn native_windows_share_capacity_but_never_answers() {
+    fn window(scope: &WakeScope, loader: &Arc<NativeLoader>, red: u8) -> ImageStore {
+        let bytes = crate::png::encode_rgba8(2, 2, &[red, 0, 0, 255].repeat(4)).unwrap();
+        let fetch: Fetcher = Arc::new(move |url| (url != "missing").then(|| bytes.clone()));
+        let _entered = scope.enter();
+        ImageStore::native(&fetch, IMAGE_MAX_DIMENSION, Arc::clone(loader))
+    }
+
+    let pumped = crate::background::Pumped::new();
+    let _executor = pumped.background().enter();
+    // Two 2x2 RGBA images fit together. A third has to displace the oldest
+    // picture, even when it belongs to a different window.
+    let pool = NativeLoader::new(1, 32);
+    let mut first = WakeScope::new();
+    let second = WakeScope::new();
+    let a = window(&first, &pool, 20);
+    pool.slots.lock().unwrap().next_owner = u64::MAX;
+    let b = window(&second, &pool, 90);
+    assert!(a.get("page").is_none());
+    assert_eq!(pumped.run_pending(), 1);
+    assert!(first.is_pending());
+    assert!(!second.is_pending());
+    // Wrapping the owner counter must neither lend nor evict the first page.
+    {
+        let third = WakeScope::new();
+        let c = window(&third, &pool, 50);
+        assert!(c.loaded("page").is_none());
+    }
+    assert!(a.loaded("page").is_some());
+    assert!(b.loaded("page").is_none());
+    assert!(b.get("page").is_none());
+    assert_eq!(pumped.run_pending(), 1);
+    assert_eq!(b.get("page").unwrap().data.data().first(), Some(&90));
+    assert_eq!(a.get("page").unwrap().data.data().first(), Some(&20));
+    assert_eq!(cache_bytes(&pool.slots.lock().unwrap()), 32);
+    assert!(a.get("other").is_none());
+    assert_eq!(pumped.run_pending(), 1);
+    assert!(b.loaded("page").is_none());
+    assert!(a.loaded("page").is_some() && a.loaded("other").is_some());
+    assert_eq!(cache_bytes(&pool.slots.lock().unwrap()), 32);
+    assert!(b.get("missing").is_none());
+    assert_eq!(pumped.run_pending(), 1);
+    assert!(b.failed("missing") && !a.failed("missing"));
+    assert!(!a.forget_failed());
+    assert!(b.failed("missing"));
+
+    first.close();
+    assert!(a.loaded("page").is_none());
+    drop(a);
+    assert_eq!(cache_bytes(&pool.slots.lock().unwrap()), 0);
+    assert!(b.failed("missing"));
+    drop(b);
+    assert!(pool.slots.lock().unwrap().stores.is_empty());
+}
+
+#[test]
+fn closed_picture_loads_make_room_for_another_window() {
+    let pumped = crate::background::Pumped::new();
+    let _executor = pumped.background().enter();
+    let mut closing = WakeScope::new();
+    let remaining = WakeScope::new();
+    let fetches = Arc::new(AtomicUsize::new(0));
+    let count = fetches.clone();
+    let fetch: Fetcher = Arc::new(move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+        None
+    });
+    let old = {
+        let _scope = closing.enter();
+        ImageStore::window_pictures(&fetch, IMAGE_MAX_DIMENSION)
+    };
+    let other = {
+        let _scope = remaining.enter();
+        ImageStore::window_pictures(&fetch, IMAGE_MAX_DIMENSION)
+    };
+    assert!(Arc::ptr_eq(&old.shared.slots, &other.shared.slots));
+    let admitted = DEFAULT_IMAGE_WORKERS + IMAGE_JOB_QUEUE_LIMIT;
+    for index in 0..admitted {
+        assert!(old.get(&index.to_string()).is_none());
+    }
+    {
+        let _scope = remaining.enter();
+        assert!(other.get("0").is_none());
+        assert!(!other.is_known("0"));
+    }
+    assert_eq!(old.pending(), admitted);
+    assert!(other.is_idle());
+    assert!(!remaining.is_pending());
+    closing.close();
+    pumped.run_pending();
+    assert!(old.is_idle() && !old.is_known("0"));
+    assert_eq!(fetches.load(Ordering::SeqCst), 0);
+    assert!(remaining.is_pending());
+    drop(old);
+    // A new window can request the very same address. Cache failures count
+    // against the same entry budget as images in its still-open neighbour.
+    let next = WakeScope::new();
+    let fresh = {
+        let _scope = next.enter();
+        ImageStore::window_pictures(&fetch, IMAGE_MAX_DIMENSION)
+    };
+    for index in 0..=IMAGE_CACHE_ENTRY_LIMIT {
+        let window = if index % 2 == 0 { &other } else { &fresh };
+        assert!(window.get(&index.to_string()).is_none());
+        assert_eq!(pumped.run_pending(), 1);
+    }
+    assert_eq!(fetches.load(Ordering::SeqCst), IMAGE_CACHE_ENTRY_LIMIT + 1);
+    assert_eq!(
+        other.shared.slots.lock().unwrap().len(),
+        IMAGE_CACHE_ENTRY_LIMIT
+    );
+    assert!(!other.is_known("0"));
+    assert!(fresh.failed("1") && !other.is_known("1"));
+    assert!(other.is_idle() && fresh.is_idle());
+    assert_eq!(pumped.run_pending(), 0);
+}

@@ -1289,6 +1289,7 @@ impl App {
         }
         if let Some(scope) = self.wake_scope.as_mut() {
             scope.close();
+            crate::pictures::release_closed_windows();
         }
     }
 
