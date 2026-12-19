@@ -10839,3 +10839,55 @@ test('a workspace change retires native history even for identical paragraph mar
     ['orchard', 'tl:so.tilo.notes:root-book/one', 'Garden', 'Garden gate'],
   ]);
 });
+
+test('check events carry the new Boolean once and bound switches still toggle', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    window.checks = [];
+    window.gestures = [];
+    export function web_gesture(handle, raw) {
+      window.gestures.push([JSON.parse(raw).key, navigator.userActivation.isActive]);
+      return web_act(handle, raw);
+    }
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, body:
+        '<label><input type="checkbox" role="switch" data-k="record" data-a="fire" data-ev="check">Record</label>' +
+        '<input type="checkbox" data-k="show" data-a="fire" data-ev="check" checked>' +
+        '<input type="checkbox" data-k="locked" data-a="fire" data-ev="check" disabled>' +
+        '<input type="checkbox" role="switch" data-k="bound" data-a="toggle">'});
+    }
+    export function web_act(handle, raw) {
+      window.checks.push(JSON.parse(raw));
+      return JSON.stringify({ok:true, pressed:[]});
+    }
+    export function web_close_app() {}
+  `);
+  const point = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/notes', appId:'so.tilo.notes', client:{onChanges(){return ()=>{};}}, onReady}));
+    const box = pane.surface.querySelector('input[data-k="record"]').getBoundingClientRect();
+    return {x:box.x + box.width/2, y:box.y + box.height/2};
+  })()`);
+  const record = value => ({kind:'fire', level:'root', key:'record', event:'check', value});
+  await tab.send('Input.dispatchMouseEvent', {type:'mousePressed', ...point, button:'left', buttons:1, clickCount:1});
+  assert.deepEqual(await tab.evaluate('window.checks'), []);
+  await tab.send('Input.dispatchMouseEvent', {type:'mouseReleased', ...point, button:'left', buttons:0, clickCount:1});
+  assert.deepEqual(await tab.evaluate('window.checks'), [record(true)]);
+  for (const type of ['keyDown', 'keyUp']) {
+    await tab.send('Input.dispatchKeyEvent', {type, key:' ', code:'Space', windowsVirtualKeyCode:32, text:type === 'keyDown' ? ' ' : ''});
+  }
+  assert.deepEqual(await tab.evaluate('window.checks'), [record(true), record(false)]);
+  assert.deepEqual(await tab.evaluate('window.gestures'), [['record', true], ['record', true]]);
+  const events = await tab.evaluate(`(() => {
+    for (const key of ['show', 'locked', 'bound']) {
+      pane.surface.querySelector('input[data-k="' + key + '"]').click();
+    }
+    return window.checks;
+  })()`);
+  assert.deepEqual(events, [
+    record(true), record(false),
+    {kind:'fire', level:'root', key:'show', event:'check', value:false},
+    {kind:'toggle', level:'root', key:'bound', checked:true},
+  ]);
+});

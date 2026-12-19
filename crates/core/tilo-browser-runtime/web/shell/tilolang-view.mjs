@@ -7582,7 +7582,9 @@ export function mountTilolangApp({
         dialog.addEventListener('close', () => { if (emojiPicker === open) emojiPicker = null; });
         return;
       }
-      if (evEl.matches('summary.w-disclosure-header[data-ev="toggle"]')) {
+      if (evEl.matches('input[type="checkbox"][data-ev="check"]')) {
+        cmd.value = evEl.checked;
+      } else if (evEl.matches('summary.w-disclosure-header[data-ev="toggle"]')) {
         const details = evEl.parentElement;
         cmd.value = !details.open;
         // A controlled row gets its contents from the app response.
