@@ -2505,11 +2505,82 @@ function edgeGestures(surface, send) {
     }
     return icon;
   }
+  // Only carry the shell's passive artwork. Cloning a live dock would
+  // duplicate command keys, drop targets and application previews.
+  // Secondary docks take their name from Edge.label(). Reuse the editor's
+  // localized edge choices when shown, including during a two-dock swap.
+  function edgeChoice(body, edge, title) {
+    const key = at => at === 'leading' ? 'left' : at === 'trailing' ? 'right' : at;
+    for (const group of inspector?.querySelectorAll('.w-toggle-group') || []) {
+      const option = at => group.querySelector('.w-seg[data-k$="/' + key(at) + '"] > span');
+      if (option(body.dataset.edge)?.textContent === title) {
+        return option(edge);
+      }
+    }
+  }
+  function shelfHandle(source, edge) {
+    const glyph = source?.querySelector('.w-icon > .tilo-glyph');
+    if (!glyph) return null;
+    const handle = doc.createElement('span');
+    handle.className = 'w-edge-grip';
+    handle.style.width = source.offsetWidth + 'px';
+    handle.style.height = source.offsetHeight + 'px';
+    handle.append(glyph.cloneNode(true));
+    const label = source.querySelector('.w-text');
+    const body = source.closest('.w-chrome-body');
+    const title = body.getAttribute('aria-label');
+    if (label && title) {
+      const name = doc.createElement('span');
+      name.className = label.className;
+      const choice = source.dataset.title !== title && edgeChoice(body, edge, source.dataset.title);
+      name.textContent = choice?.textContent || title;
+      if (choice?.offsetWidth) {
+        // The segment and the handle can use different type sizes. Budget
+        // for the segment, but let the handle fit the label at its own size.
+        handle.style.minWidth = 'max-content';
+        handle.style.boxSizing = 'border-box';
+        handle.style.paddingInline = win.getComputedStyle(label.parentElement).paddingInline;
+        handle.style.width = source.offsetWidth - label.offsetWidth + choice.offsetWidth + 'px';
+      }
+      handle.append(name);
+    }
+    return handle;
+  }
+  function previewMark(tile, side) {
+    const drawing = tile.parentElement.querySelector(':scope > .w-magnify + [data-at] .w-drawing[data-reading] > svg');
+    if (!drawing) return null;
+    const mark = doc.createElement('span');
+    mark.className = 'w-edge-mark';
+    const graphic = drawing.cloneNode(true);
+    graphic.removeAttribute('class');
+    const {width, height} = drawing.viewBox.baseVal;
+    graphic.style.width = width + 'px';
+    graphic.style.height = height + 'px';
+    if (side !== tile.classList.contains('vertical')) graphic.style.rotate = '90deg';
+    mark.append(graphic);
+    return mark;
+  }
   function previewAt(body, edge) {
     const side = edge === 'leading' || edge === 'trailing';
     const bounds = held.bounds;
-    const top = edge === 'bottom' ? bounds.top : held.belowBar;
-    const span = side ? bounds.bottom - top : bounds.width;
+    // Lay horizontal shelves out first. When two docks trade places,
+    // the vertical one should be centred in the remaining work area.
+    let top = edge === 'bottom' ? bounds.top : held.belowBar;
+    let bottom = bounds.bottom;
+    if (side) {
+      for (const {row, edge} of rows || []) {
+        if (row.contains(held.dock)) continue;
+        const box = row.getBoundingClientRect();
+        if (edge === 'top') top = Math.max(top, box.bottom);
+        else bottom = Math.min(bottom, box.top);
+      }
+      for (const {preview, depth} of held.previews) {
+        if (preview.dataset.edge === 'top') top += depth;
+        if (preview.dataset.edge === 'bottom') bottom -= depth;
+      }
+    }
+    const span = side ? bottom - top : bounds.width;
+    if (span <= 0) return;
     const preview = doc.createElement('div');
     preview.className = 'w-edge-preview';
     preview.inert = true;
@@ -2518,7 +2589,10 @@ function edgeGestures(surface, send) {
     const floating = body.classList.contains('rounded');
     preview.classList.toggle('rounded', floating);
     preview.toggleAttribute('data-glass', body.hasAttribute('data-glass'));
-    const inset = floating ? 10 : 0;
+    const source = body.querySelector('[data-edge-handle]');
+    const handle = floating && shelfHandle(source, edge);
+    const primary = source && source.dataset.title === body.getAttribute('aria-label');
+    const inset = floating ? (side && primary ? 6 : 10) : 0;
     preview.style[side ? 'top' : 'left'] = (side ? top : bounds.left) + span / 2 + 'px';
     preview.style[side ? 'maxHeight' : 'maxWidth'] = Math.max(0, span - inset * 2) + 'px';
     if (!floating) preview.style[side ? 'height' : 'width'] = span + 'px';
@@ -2532,36 +2606,80 @@ function edgeGestures(surface, send) {
     if (!buttons.length) return;
     // Fit the destination, including the frame and both margins. A
     // scrolling run ends with a count instead of a clipped last icon.
-    const room = Math.floor(span - 2 * inset - 22);
-    const gap = room < buttons.length * 44 ? 6 : 10;
+    const first = buttons[0].parentElement;
+    const scale = Number(first.style.zoom) || 1;
+    const slot = first.offsetWidth * scale;
+    const spacing = parseFloat(win.getComputedStyle(first.closest('.w-drag-run') || first).gap);
+    const gap = Number.isFinite(spacing) ? spacing : 4;
+    const grip = body.querySelector('.w-drawing[data-drag-start]');
+    const gripSize = grip ? Math.min(grip.offsetWidth, grip.offsetHeight) : 0;
+    const available = Math.floor(span - 2 * inset - 14);
+    const handleSize = handle ? parseFloat(side ? handle.style.height : handle.style.width) : 0;
+    const ends = (handleSize ? handleSize + 8 : 0) + (gripSize ? gripSize + 8 : 0);
+    // A short edge spends the edit handles before shrinking the artwork.
+    const tools = ends && available - ends >= Math.min(buttons.length, 3) * 30;
+    const room = available - (tools ? ends : 0);
     const pitch = 24 + gap;
     const overflow = buttons.length * pitch > room + gap;
     const counter = overflow ? 18 + 8 * String(buttons.length).length : 0;
     const count = overflow ? Math.max(0, Math.floor((room - counter) / pitch)) : buttons.length;
     if (room < counter) return;
-    const limit = Math.floor((room - counter + (overflow ? 0 : gap)) / Math.max(1, count)) - gap;
-    preview.style.gap = gap + 'px';
+    const limit = (room - counter + (overflow ? 0 : gap)) / Math.max(1, count) - gap;
+    if (tools && handle) preview.append(handle);
+    const run = doc.createElement('span');
+    run.className = 'w-edge-run';
+    run.style.gap = gap + 'px';
+    preview.append(run);
     for (let i = 0; i < count; i++) {
       const button = buttons[i];
-      const size = button.offsetWidth * (Number(button.parentElement.style.zoom) || 1);
-      if (size) preview.append(artwork(button, Math.min(size, limit), true));
+      const tile = button.parentElement;
+      const zoom = Number(tile.style.zoom) || 1;
+      const size = button.offsetWidth * zoom;
+      if (!size) continue;
+      const step = Math.min(limit, tile.offsetWidth * zoom || size);
+      const cell = doc.createElement('span');
+      cell.className = 'w-edge-cell';
+      cell.style.setProperty('--pitch', step + 'px');
+      const face = Math.min(size, Math.max(24, step - (tile.offsetWidth - button.offsetWidth) * zoom));
+      const icon = artwork(button, button.offsetWidth, true);
+      icon.style.zoom = face / button.offsetWidth;
+      cell.append(icon);
+      const mark = previewMark(tile, side);
+      if (mark) cell.append(mark);
+      run.append(cell);
+    }
+    if (tools && gripSize && !overflow) {
+      const end = doc.createElement('span');
+      end.className = 'w-edge-resize';
+      end.style.flexBasis = gripSize + 'px';
+      end.style.setProperty('--length', Math.min(36, slot * .6) + 'px');
+      preview.append(end);
     }
     if (overflow) {
       const more = doc.createElement('span');
       more.className = 'w-edge-more';
       more.textContent = '+' + (buttons.length - count);
-      preview.append(more);
+      run.append(more);
     }
-    if (!preview.childElementCount) return;
-    held.previews.push({body,preview});
+    if (!run.childElementCount) return;
+    const depth = 2 * inset + 14 + Math.max(tools && handle ? source.offsetHeight : 0,
+      Math.min(slot, limit)) + 8;
+    held.previews.push({body,preview,depth});
   }
   function previewDrop(next) {
     clearPreview(held);
     held.over = next;
     if (!next?.edge || !held.dock) return;
     const other = held.docks.find(body => body.dataset.edge === next.edge);
-    previewAt(held.dock, next.edge);
-    if (other) previewAt(other, held.dock.dataset.edge);
+    const from = held.dock.dataset.edge;
+    if (other && (from === 'top' || from === 'bottom')) {
+      previewAt(other, from);
+      previewAt(held.dock, next.edge);
+      held.previews.reverse();
+    } else {
+      previewAt(held.dock, next.edge);
+      if (other) previewAt(other, from);
+    }
     if (!held.previews.length) return;
     ghost.hidden = true;
     next.lane.setAttribute('data-previewing','');

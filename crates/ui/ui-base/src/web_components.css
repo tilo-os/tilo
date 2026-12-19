@@ -1495,11 +1495,11 @@ html, body {
   position: absolute; inset-inline-end: -3px; top: -3px;
   box-shadow: 0 0 0 1.5px var(--tilo-raised);
 }
-.w-btn.tile .w-badge {
+.w-btn.tile .w-badge, .w-edge-cell .w-badge {
   box-sizing: border-box; min-width: 16px; height: 16px; padding: 0 3px;
   font-size: 11px; line-height: 16px;
 }
-.w-btn.tile .w-dot { width: 10px; height: 10px; }
+.w-btn.tile .w-dot, .w-edge-cell .w-dot { width: 10px; height: 10px; }
 /* Counts and dots follow the corner without growing into the artwork.
    The button's own zoom still sets the resting size. */
 .w-magnify.tiled > .w-btn.tile > :is(.w-badge, .w-dot) {
@@ -6468,9 +6468,9 @@ dialog.w-emoji-pane {
 .w-chrome-body[data-placing] { opacity: .12; }
 .w-edge-preview {
   position: fixed; z-index: 101; pointer-events: none; box-sizing: border-box;
-  display: flex; align-items: center; justify-content: safe center; gap: 10px;
-  overflow: hidden; padding: 9px; background: var(--tilo-raised);
-  box-shadow: var(--tilo-floating-lift); border: 2px solid var(--tilo-accent);
+  display: flex; align-items: center; justify-content: safe center; gap: 8px;
+  overflow: hidden; padding: 7px; background: var(--tilo-raised);
+  box-shadow: var(--tilo-floating-lift); outline: 2px solid var(--tilo-accent); outline-offset: -2px;
   &.rounded { border-radius: 20px; box-shadow: var(--shelf-rim, inset 0 1px transparent), var(--tilo-floating-lift); }
   &[data-glass] {
     background: var(--glass-face);
@@ -6481,15 +6481,49 @@ dialog.w-emoji-pane {
   &:is([data-edge="leading"],[data-edge="trailing"]) { flex-direction: column; }
   &[data-edge="leading"] { translate: 0 -50%; --enter-x: -10px; }
   &[data-edge="trailing"] { translate: -100% -50%; --enter-x: 10px; }
-  & > .w-edge-more {
+  & > .w-edge-grip {
+    flex: none; display: flex; align-items: center; justify-content: center; gap: 6px;
+    & > svg { width: 20px; height: 20px; flex: none; color: var(--tilo-accent-ink); }
+  }
+  & > .w-edge-resize {
+    display: grid; place-items: center; flex: none;
+    &::before { content: ""; width: 1px; height: var(--length); background: var(--tilo-track, var(--tilo-border)); }
+  }
+  &:is([data-edge="leading"],[data-edge="trailing"]) > .w-edge-resize::before {
+    width: var(--length); height: 1px;
+  }
+  & > .w-edge-run { display: flex; flex-direction: inherit; align-items: center; }
+  & .w-edge-cell {
+    flex: none; position: relative; display: grid; place-items: center;
+    width: var(--pitch); height: var(--pitch);
+    & > .w-icon { translate: 0 -2px; }
+    & > .w-edge-mark {
+      position: absolute; inset: auto 0 0; height: 6px; display: grid; place-items: center;
+      & > svg { grid-area: 1 / 1; }
+      grid-template: 100% / 100%;
+    }
+  }
+  &[data-edge="top"] .w-edge-cell {
+    & > .w-icon { translate: 0 2px; }
+    & > .w-edge-mark { inset: 0 0 auto; }
+  }
+  &:is([data-edge="leading"],[data-edge="trailing"]) .w-edge-mark {
+    inset: 0 0 0 auto; width: 6px; height: auto;
+  }
+  &[data-edge="leading"] .w-edge-cell {
+    & > .w-icon { translate: 2px 0; }
+    & > .w-edge-mark { inset: 0 auto 0 0; }
+  }
+  &[data-edge="trailing"] .w-edge-cell > .w-icon { translate: -2px 0; }
+  & .w-edge-more {
     flex: none; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
     color: var(--tilo-text); line-height: 24px; min-width: 24px; text-align: center;
     background: var(--tilo-hover); border-radius: 12px; padding-inline: 4px; box-sizing: border-box;
   }
-  & > .w-icon {
+  & .w-edge-cell > .w-icon {
     position: relative; flex: none; display: grid; place-items: center;
     width: var(--tile-size); height: var(--tile-size);
-    & > :is(.w-badge,.w-dot) { position: absolute; inset-inline-end: -3px; top: -3px; }
+    & > :is(.w-badge,.w-dot) { position: absolute; inset-inline-end: -2px; top: -2px; box-shadow: 0 0 0 1.5px var(--tilo-raised); }
   }
 }
 @media (prefers-reduced-motion: no-preference) {

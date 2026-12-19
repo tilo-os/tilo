@@ -2927,10 +2927,13 @@ test('desktop handles only offer matching edges and commit once on release', asy
       '<div class="w-drop-target" data-k="' + edge + '" data-guide-for="[&quot;' +
       (i ? 'dock' : 'other') + '&quot;]"><div style="width:76px;height:180px"></div></div></div></div>'
     ).join('') +
-    '<div class="w-layer"><div class="w-chrome-body" data-edge="bottom">' +
+    '<div class="w-layer"><div class="w-chrome-body rounded" data-edge="bottom" aria-label="Dock">' +
     '<div class="w-drag-source" draggable="true" data-resource="dock" data-k="handle" data-title="Dock" ' +
-    'data-a="fire" data-ev="activate" style="width:100px;height:48px;margin:90px auto">Dock</div>' +
-    tile('Notes') + tile('Files') + '</div><div class="w-chrome-body rounded" data-edge="trailing">' +
+    'data-a="fire" data-ev="activate" style="width:100px;height:48px;margin:90px auto"><span class="w-icon">' +
+    '<svg class="tilo-glyph"></svg></span>Dock</div>' +
+    '<div class="w-layer">' + tile('Notes') + '<div data-at="bottom"><div class="w-drawing" data-reading>' +
+    '<svg viewBox="0 0 16 6" width="16" height="6"><circle cx="8" cy="3" r="2"/></svg></div></div></div>' +
+    '<div class="w-drawing" data-drag-start style="width:14px;height:36px"></div>' + tile('Files') + '</div><div class="w-chrome-body rounded" data-edge="trailing">' +
     tile('Mail') + '</div></div></div>';
   const tab = await fixture(t, `
     export default function init() { window.events = []; }
@@ -2961,6 +2964,15 @@ test('desktop handles only offer matching edges and commit once on release', asy
     [p.dataset.edge, p.textContent, p.inert, !!p.querySelector('button,[data-k]')])`);
   const swap = [['trailing','NotesFiles',true,false],['bottom','Mail',true,false]];
   assert.deepEqual(await preview(), swap);
+  assert.ok(await tab.evaluate(`(() => {
+    const side = document.querySelector('.w-edge-preview[data-edge=trailing]');
+    const bottom = document.querySelector('.w-edge-preview[data-edge=bottom]');
+    const mark = side.querySelector('.w-edge-mark svg').getBoundingClientRect();
+    const rect = side.getBoundingClientRect();
+    return side.querySelectorAll('.w-edge-mark').length === 1 && side.firstElementChild.matches('.w-edge-grip') &&
+      side.lastElementChild.matches('.w-edge-resize') && mark.width === 6 && mark.height === 16 &&
+      mark.right <= rect.right && rect.y + rect.height / 2 < bottom.getBoundingClientRect().top / 2;
+  })()`));
   await mouse('mouseMoved',420,300);
   await tab.evaluate('new Promise(r => requestAnimationFrame(() => r(true)))');
   assert.deepEqual(await preview(), []);
