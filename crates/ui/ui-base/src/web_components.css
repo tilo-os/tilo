@@ -4590,7 +4590,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 }
 .w-drag-run > .w-part:has(> .w-spacer) { flex: 1; }
 .w-drag-run > .w-part > .w-layer { overflow: visible; height: auto; }
-.w-drag-run > .w-part > .w-layer > :first-child { flex: none; height: auto; width: auto; }
+.w-drag-run > .w-part > .w-layer > :nth-child(1 of :where(:not([hidden]))) { flex: none; height: auto; width: auto; }
 .w-map.canvas {
   min-height: 0; border: none; border-radius: 0; cursor: default; overflow: clip;
   background: transparent; isolation: isolate;
@@ -5084,6 +5084,8 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   /* Keep list actions in reach when the card is shorter than its contents. */
   & > .w-place-body .w-col > .w-row:has(+ .w-vlist) { flex-shrink: 0; }
   & > .w-place-body .w-col > .w-row + .w-vlist {
+    box-sizing: border-box;
+    padding: 12px clamp(6px, 3%, 16px);
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -5857,7 +5859,7 @@ dialog.w-emoji-pane {
   clip-path: inset(var(--start) 0 var(--end) round 20px);
 }
 .w-layer:has(> .w-magnify) { flex: none; height: auto; overflow: visible; }
-.w-layer > .w-magnify:first-child { flex: none; width: auto; height: auto; align-self: center; }
+.w-layer > .w-magnify:nth-child(1 of :where(:not([hidden]))) { flex: none; width: auto; height: auto; align-self: center; }
 /* The shell centres its drawing inside this row. Span the whole tile
    along the wave so its percentage shift tracks the face, but keep only
    the drawing's depth across the wave, flush with the outward edge. */
@@ -6290,22 +6292,28 @@ dialog.w-emoji-pane {
 }
 
 .w-layer { position: relative; flex: 1; min-height: 0; height: 100%; display: flex; flex-direction: column; overflow: hidden; }
-.w-layer > :first-child { flex: 1; min-height: 0; width: 100%; height: 100%; }
-.w-layer > :not(:first-child) { position: absolute; z-index: 10; height: auto; pointer-events: none; }
-.w-layer > :not(:first-child) > * { pointer-events: auto; }
-.w-layer > :not(:first-child):empty { display: none; }
+/* Timers and other hidden bindings can precede the content or follow the
+   last overlay. Only painted children occupy a slot in a layer. */
+.w-layer > :nth-child(1 of :where(:not([hidden]))) { flex: 1; min-height: 0; width: 100%; height: 100%; }
+.w-layer > :nth-child(n+2 of :where(:not([hidden]))) {
+  position: absolute; z-index: 10; height: auto; pointer-events: none;
+  & > * { pointer-events: auto; }
+  &:empty { display: none; }
+  &:nth-last-child(1 of :where(:not([hidden]))):not([data-at]) {
+    bottom: 8px; left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: center;
+  }
+}
 .w-layer > [data-at="top"] { top: 12px; left: 12px; right: 64px; }
 .w-layer > [data-at="bottom"] { bottom: 38px; left: 12px; right: 64px; }
 /* Dock rows already include the shell's edge padding. Keep the rest of
    their width available to the canvas underneath. */
 .w-layer > .w-row[data-at="bottom"]:has(> .w-chrome-body[data-edge="bottom"]) { inset: auto 0 0; }
 .w-layer > .w-row[data-at="top"]:has(> .w-chrome-body[data-edge="top"]) { inset: 0 0 auto; }
-.w-layer > [data-at="trailing"], .w-layer > :nth-child(2):not([data-at]) { top: 12px; right: 12px; }
-.w-layer > :last-child:not(:first-child):not([data-at]) { bottom: 8px; left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: center; }
+.w-layer > [data-at="trailing"], .w-layer > :nth-child(2 of :where(:not([hidden]))):not([data-at]) { top: 12px; right: 12px; }
 
 /* The outgoing compact window overlays the next one. Its content still
    fills the same frame while the dock takes its new size. */
-.w-layer > .w-window-frame[data-flight-to]:not(:first-child):not([data-at]) {
+.w-layer > .w-window-frame[data-flight-to]:nth-child(n+2 of :where(:not([hidden]))):not([data-at]) {
   inset: 0; height: 100%; width: 100%; align-items: stretch; justify-content: start;
 }
 
