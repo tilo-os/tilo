@@ -1264,8 +1264,8 @@ readers = [
 package = "tilo-local"
 # The launcher runs the development session's scripts, the web bundle's build and the local
 # hosting stack from the checkout it is built in.
-inputs = ["dist/dev/nested-session.sh", "dist/dev/nested-session-build.sh", "os/containers/tilo-sh/", "crates/core/tilo-browser-runtime/scripts/build.sh"]
-readers = ["tools/tilo-local/src/main.rs"]
+inputs = ["dist/dev/nested-session.sh", "dist/dev/nested-session-build.sh", "os/containers/tilo-sh/", "crates/core/tilo-browser-runtime/scripts/build.sh", "os/publication.env"]
+readers = ["tools/tilo-local/src/main.rs", "tools/tilo-local/src/daemon.rs"]
 
 [[cargo]]
 package = "tilo-peer-state"
