@@ -2235,6 +2235,34 @@ fn files_marks_the_previewed_row_and_formats_its_modification_time() {
 }
 
 #[test]
+fn chat_message_actions_keep_their_names_and_use_the_shared_icon_face() {
+    fn action<'a>(page: &'a Json, name: &str) -> &'a str {
+        let label = format!(r#"aria-label="{name}""#);
+        page["body"]
+            .as_str()
+            .expect("chat page")
+            .split("<button ")
+            .filter_map(|part| part.split_once('>').map(|(tag, _)| tag))
+            .find(|tag| tag.contains("icon-only") && tag.contains(&label))
+            .unwrap_or_else(|| panic!("missing message action {name}"))
+    }
+    let initial = open(
+        &files_json(&app_files()),
+        "apps/tl/chat",
+        r#"{"scenario":"a team's channels","viewerId":"robin","viewerName":"Leo","width":1050,"height":720}"#,
+    );
+    let h = handle(&initial);
+    for name in ["Copy text", "Pin"] {
+        let button = action(&initial, name);
+        assert!(button.contains("w-btn plain"), "{button}");
+    }
+    let pinned = fire(h, action(&initial, "Pin"));
+    let unpin = action(&pinned, "Unpin");
+    assert!(unpin.contains("w-btn plain"), "{unpin}");
+    assert!(tilolang_web::app_close(h));
+}
+
+#[test]
 fn chat_reactions_toggle_on_the_message_and_keep_the_other_people() {
     fn party(page: &Json) -> &str {
         page["body"]

@@ -1108,10 +1108,11 @@ impl Checker<'_> {
                     if let Some(icon) = &callee.present.icon {
                         self.prop(node.clone(), "icon", Ex::str(icon), span);
                     }
-                    // A button in content stands on its own: `secondary` unless the action says.
-                    let role = callee.present.role.clone();
-                    let role = role.as_deref().unwrap_or("secondary");
-                    self.prop(node.clone(), "role", Ex::str(role), span);
+                    // Keep an action's explicit role. Otherwise let Button choose
+                    // its face from the live icon_only value, just as for ui.Button.
+                    if let Some(role) = &callee.present.role {
+                        self.prop(node.clone(), "role", Ex::str(role), span);
+                    }
                     self.applied_presentation(callee, value, n);
                     if !act.ty.is_error() {
                         self.emit(host(Imp::UiOn, vec![node.clone(), Ex::str("press"), act]));
