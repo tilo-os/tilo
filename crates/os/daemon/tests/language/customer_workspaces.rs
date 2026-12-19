@@ -383,8 +383,8 @@ fn a_workspace_key_reaches_no_other_workspace_through_any_tool_or_route() {
     });
 }
 
-/// A server key deletes a customer's workspace when they leave: it leaves every listing, the
-/// key minted for it is revoked with it, and deleting it again finds no such workspace.
+/// A server key asks to delete a customer's workspace. Once the owner agrees, it leaves
+/// every listing, its key is revoked, and deleting it again finds no such workspace.
 #[test]
 fn a_server_key_deletes_a_customers_workspace_and_everything_it_kept_goes() {
     host::run(|host| async move {
@@ -396,13 +396,44 @@ fn a_server_key_deletes_a_customers_workspace_and_everything_it_kept_goes() {
             .await;
         assert_eq!(status, 200, "{minted}");
 
-        let (status, deleted) = key
+        let (status, started) = key
             .post(
                 &account("workspaces", "delete"),
                 &json!({"workspace": workspace}),
             )
             .await;
-        assert_eq!(status, 200, "the backend deletes it: {deleted}");
+        assert_eq!(status, 202, "the owner's decision is required: {started}");
+        assert_eq!(started["status"], "pending");
+        let invocation = started["invocation"]
+            .as_str()
+            .expect("a deletion to follow");
+        // This is an account action. Follow it as the requesting key, but only the
+        // owner's own shell can answer the question in their personal workspace.
+        let deleted =
+            tilo_test_env::within("the owner confirms and the deletion finishes", async {
+                let mut approved = false;
+                loop {
+                    let answer = key
+                        .tool_structured("tilo_status", &json!({"invocation_id": invocation}))
+                        .await;
+                    let state = &answer["structuredContent"];
+                    match state["status"].as_str() {
+                        Some("asked") if !approved => {
+                            let record = state["record"].as_str().expect("the owner's question");
+                            let (owner, _) = record.split_once('/').expect("workspace and record");
+                            assert_eq!(owner, host.workspace());
+                            assert!(listed(&key, json!({})).await.contains(&workspace));
+                            host::answer_ask(&host, record, "approve").await;
+                            approved = true;
+                        }
+                        Some("pending" | "asked") => {}
+                        Some("ok") if approved => break state.clone(),
+                        _ => panic!("unexpected deletion status: {answer}"),
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+            })
+            .await;
         assert_eq!(
             deleted["result"]["deleted"],
             workspace.as_str(),
