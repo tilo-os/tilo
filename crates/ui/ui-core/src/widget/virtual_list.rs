@@ -1008,10 +1008,20 @@ impl VirtualRows {
 
     fn update_edges(&mut self) -> bool {
         let width = (self.rect.width() - self.lead - self.trailing_inset()).max(0.0);
+        // In a short column give four standard rows priority over the top
+        // margin. Keep spacing independent of item count and measurements so
+        // adding a row or wrapping its title never moves the rows above it.
+        let top =
+            if self.fill_height && self.stance == RowStance::Column && self.rect.height() > 0.0 {
+                let row = self.row_line.max(self.viewport.minimum_height());
+                (self.rect.height() - 4.0 * row).clamp(0.0, self.content_gutter)
+            } else {
+                self.content_gutter
+            };
         let (lead, trail) = self
             .edges
             .as_mut()
-            .map_or((self.content_gutter, 0.0), |edges| edges.edges(width));
+            .map_or((top, 0.0), |edges| edges.edges(width));
         self.viewport.set_edges(lead, trail)
     }
 

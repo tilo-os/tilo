@@ -4943,7 +4943,8 @@ test('canvas fits the settled viewport until navigation and Home uses the curren
     export function web_open_app() {
       const body = '<div class="w-map canvas ground" data-k="room" tabindex="0" style="width:320px;height:600px;flex:none">' +
         '<div class="w-map-pins"><div class="w-map-pin canvas-pin" data-item="folder" style="position:absolute;left:40px;top:48px;width:500px;height:392px">' +
-        '<section class="w-canvas-place"><header class="w-place-controls">Files</header></section></div></div></div>';
+        '<section class="w-canvas-place"><header class="w-place-controls">Files</header>' +
+        '<div class="w-place-body"><button style="height:44px">Preview</button></div></section></div></div></div>';
       return JSON.stringify({ok:true, handle:1, body});
     }
     export function web_close_app() {}
@@ -4964,13 +4965,14 @@ test('canvas fits the settled viewport until navigation and Home uses the curren
     ${action}
     await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
     const card = map.querySelector('.canvas-pin').getBoundingClientRect();
-    return [Math.round(card.x - map.getBoundingClientRect().x), Math.round(card.width)];
+    const preview = map.querySelector('button').getBoundingClientRect();
+    return [Math.round(card.x - map.getBoundingClientRect().x), Math.round(card.width), Math.round(preview.height)];
   })()`);
-  assert.deepEqual(await bounds(''), [12,296]);
-  assert.deepEqual(await bounds("map.style.width = '1280px';"), [40,500]);
-  assert.deepEqual(await bounds("map.dispatchEvent(new WheelEvent('wheel',{deltaX:80}));"), [-40,500]);
-  assert.deepEqual(await bounds("map.style.width = '390px';"), [-40,500]);
-  assert.deepEqual(await bounds("map.dispatchEvent(new KeyboardEvent('keydown',{key:'Home'}));"), [12,366]);
+  assert.deepEqual(await bounds(''), [12,296,44]);
+  assert.deepEqual(await bounds("map.style.width = '1280px';"), [40,500,44]);
+  assert.deepEqual(await bounds("map.dispatchEvent(new WheelEvent('wheel',{deltaX:80}));"), [-40,500,44]);
+  assert.deepEqual(await bounds("map.style.width = '390px';"), [-40,500,44]);
+  assert.deepEqual(await bounds("map.dispatchEvent(new KeyboardEvent('keydown',{key:'Home'}));"), [12,366,44]);
 });
 
 test('canvas gestures keep camera changes local and send logical coordinates through the shell', async t => {

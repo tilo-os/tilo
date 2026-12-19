@@ -4575,7 +4575,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   background-size: 24px 24px;
 }
 .w-map.canvas > .w-map-empty { pointer-events: none; user-select: none; }
-.w-map-pins { transform-origin: top left; }
+.w-map-pins { transform-origin: top left; --place-reading-scale: 1; }
 .w-map-pin { position: absolute; pointer-events: auto; box-sizing: border-box; cursor: auto; }
 /* A window and all its controls move through the stack as one unit.
    A raised toolbar in a covered window must never steal a click. */
@@ -5039,6 +5039,22 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   }
   @container (528px <= width < 700px) {
     .w-nav-pane-head.shares-window .w-view-tabs .w-seg:has(> span) > .tilo-glyph { display: none; }
+  }
+}
+/* Let fitted canvas cards wrap text and keep controls at reading size.
+   Leave the outer rectangle, handles and drag coordinates in canvas units. */
+.w-map-pins > .canvas-pin > .w-canvas-place {
+  & > .w-place-body, & > .w-place-controls > .w-row { zoom: var(--place-reading-scale); }
+  /* Keep list actions in reach when the card is shorter than its contents. */
+  & > .w-place-body .w-col > .w-row:has(+ .w-vlist) { flex-shrink: 0; }
+  & > .w-place-body .w-col > .w-row + .w-vlist {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  @media (pointer: coarse) {
+    & > .w-place-controls .w-btn.icon-only { width: 44px; height: 44px; }
+    & > .w-place-controls > .w-row { align-self: flex-end; }
   }
 }
 .w-place-controls { transition: opacity var(--tilo-fade, 120ms) ease; }

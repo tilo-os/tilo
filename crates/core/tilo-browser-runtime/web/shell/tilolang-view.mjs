@@ -2881,15 +2881,23 @@ function canvasMotion(surface, send) {
     const pins = ':scope > .w-map-pins > .canvas-pin';
     const fits = pin => !fixed && (pin?.hasAttribute('data-grows') ||
       pin?.querySelector(':scope > .w-canvas-place > .w-place-controls'));
+    // Reflow the contents at the fitted width once. Keep the resulting
+    // typesetting stable while the person pans or pinches the canvas.
+    let readingScale = 1;
     function home() {
+      readingScale = 1;
       const first = map.querySelector(pins);
       if (!fits(first) || !map.clientWidth || !map.clientHeight) return [0,0,initialScale];
       const scale = Math.max(.2, Math.min(initialScale, (map.clientWidth-24)/first.offsetWidth,
         (map.clientHeight-24)/first.offsetHeight));
-      const inset = (room, size, start) =>
-        Math.max(12, Math.min(start * scale, room - 12 - size * scale)) - start * scale;
+      readingScale = Math.max(1, Math.min(2, initialScale / scale));
+      // Touch controls grow up from the card edge. Leave room for them
+      // even when the saved card sits at the very top of the canvas.
+      const above = win.matchMedia('(pointer: coarse)').matches ? band(first) * (readingScale-1) * scale : 0;
+      const inset = (room, size, start, extra = 0) =>
+        Math.max(12 + extra, Math.min(start * scale, room - 12 - size * scale)) - start * scale;
       return [inset(map.clientWidth, first.offsetWidth, first.offsetLeft),
-        inset(map.clientHeight, first.offsetHeight, first.offsetTop), scale];
+        inset(map.clientHeight, first.offsetHeight, first.offsetTop, above), scale];
     }
     let [x,y,scale] = home();
     function leaveOpening() {
@@ -2961,6 +2969,10 @@ function canvasMotion(surface, send) {
       const plane = map.querySelector(':scope > .w-map-pins');
       if (!plane) return;
       plane.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0) scale(' + scale + ')';
+      const reading = readingScale === 1 ? '' : String(readingScale);
+      if (plane.style.getPropertyValue('--place-reading-scale') !== reading) {
+        plane.style.setProperty('--place-reading-scale', reading);
+      }
       const pitch = 24 * (scale < .5 ? scale * 2 : scale);
       map.style.backgroundSize = pitch + 'px ' + pitch + 'px';
       map.style.backgroundPosition = x + 'px ' + y + 'px';
@@ -3017,6 +3029,7 @@ function canvasMotion(surface, send) {
       else if (e.key === 'Home') glide(home());
       else if (e.key === 'f' || e.key === 'F' || e.key === '!') glide(overview());
       else if (['+','=','-','0'].includes(e.key)) {
+        if (e.key === '0') readingScale = 1;
         const next = e.key === '0' ? 1 : Math.min(3, Math.max(.2, z * (e.key === '-' ? .8 : 1.25)));
         const cx = map.clientWidth/2, cy = map.clientHeight/2;
         glide([cx+(u-cx)*next/z, cy+(v-cy)*next/z, next]);

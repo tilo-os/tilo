@@ -26,6 +26,29 @@ fn probe_list(
     .with_viewport_height(viewport_height)
 }
 
+#[test]
+fn a_short_touch_column_shows_its_rows_before_spending_space_on_the_margin() {
+    let mut list = probe_list(vec![1, 2, 3, 4], 48.0, 196.0)
+        .filling()
+        .in_column();
+    list.set_interaction_environment(tilo_ui_base::interaction::InteractionEnvironment::TOUCH);
+    for height in [196.0, 460.0, 196.0] {
+        list.set_viewport_height(height);
+        lay_out(&mut list, 366.0);
+        lay_out(&mut list, 366.0);
+        let first = list.test_row_box(0).unwrap();
+        let last = list.test_row_box(3).unwrap();
+        assert!(first.y0 >= 0.0 && last.y1 <= f64::from(height));
+        assert!(first.height() >= 48.0 && last.height() >= 48.0);
+        if height > 400.0 {
+            assert!(
+                first.y0 > 10.0,
+                "restore the column margin when there is room"
+            );
+        }
+    }
+}
+
 fn semantic_action<M: ListModel + 'static>(
     list: &mut VirtualList<M>,
     target: &str,
