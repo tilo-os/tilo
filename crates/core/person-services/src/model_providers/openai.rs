@@ -1,14 +1,7 @@
 //! Signing a person in with their `OpenAI` account on the server.
 //!
-//! `OpenAI` lets no other application sign people in to a `ChatGPT` plan,
-//! so this signs in the way `OpenAI`'s own Codex CLI does where it has no
-//! browser beside it (`codex login --device-auth`), with Codex's public
-//! client: the server asks `OpenAI` for a one-time code, the person enters it
-//! on `OpenAI`'s own page in any browser, and the server's polling is then
-//! handed an authorization code and its PKCE verifier, which it exchanges
-//! for the account's tokens. Nothing comes back to a loopback address, so a
-//! page with no device of the person's behind it signs in as well as a
-//! computer does.
+//! Local deployments use Sign in with ChatGPT (authorization code and
+//! PKCE). Hosts without a browser on the same machine use device codes.
 //!
 //! The grant is kept in the workspace's vault in the place a provider's key
 //! takes, bound to the backend it is sent to, and refreshed there before it
@@ -18,6 +11,8 @@
 //! With [`AccountUse::ApiUsage`] the server has `OpenAI` issue an API key for
 //! the account's API organisation instead, as Codex does, and keeps that as
 //! an ordinary `OpenAI` provider key.
+
+mod browser;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -91,15 +86,13 @@ impl OpenAiSignIn {
 
 /// A `ChatGPT` plan's grant, as the vault keeps it.
 #[derive(Clone, Serialize, Deserialize)]
-#[expect(
-    clippy::struct_field_names,
-    reason = "OpenAI's own names for its tokens, kept as it writes them"
-)]
 pub(crate) struct Grant {
     access_token: String,
     refresh_token: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     id_token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    registration: Option<browser::Registration>,
 }
 
 impl std::fmt::Debug for Grant {
@@ -140,6 +133,9 @@ impl Grant {
     /// (seconds since the epoch). One that says nothing of when is used
     /// until the backend turns it away.
     fn stale(&self, now: u64) -> bool {
+        if let Some(registration) = &self.registration {
+            return registration.expires <= now.saturating_add(REFRESH_AHEAD_SECS);
+        }
         transform::token_claims(&self.access_token)
             .and_then(|claims| claims.get("exp")?.as_u64())
             .is_some_and(|expires| expires <= now.saturating_add(REFRESH_AHEAD_SECS))
@@ -148,10 +144,6 @@ impl Grant {
 
 /// What `OpenAI` grants at the end of a sign-in and at each refresh.
 #[derive(Deserialize)]
-#[expect(
-    clippy::struct_field_names,
-    reason = "OpenAI's own names for its tokens, as it writes them"
-)]
 struct Tokens {
     #[serde(default)]
     access_token: Option<String>,
@@ -159,6 +151,8 @@ struct Tokens {
     refresh_token: Option<String>,
     #[serde(default)]
     id_token: Option<String>,
+    scope: Option<String>,
+    expires_in: Option<u64>,
 }
 
 impl Drop for Tokens {
@@ -219,6 +213,14 @@ impl crate::PersonServices {
         call: Option<tilo_actions::remote::InvokeRequest>,
     ) -> Result<Started, String> {
         let openai = self.openai();
+        if using == AccountUse::Subscription
+            && openai == OpenAiSignIn::default()
+            && let Some(path) = std::env::var_os("TILO_CHATGPT_LOCAL_HOST")
+        {
+            return self
+                .start_browser_sign_in((person, workspace), reach, call, Path::new(&path))
+                .await;
+        }
         let code: UserCode = post_json(
             &reach,
             &format!("{}/api/accounts/deviceauth/usercode", openai.issuer()),
@@ -321,6 +323,7 @@ impl crate::PersonServices {
                     access_token,
                     refresh_token,
                     id_token,
+                    registration: None,
                 };
                 let mut profile = kept_provider(root, openai, using)?;
                 keys.put_named(&mut profile, &grant.sealed(), &account)
@@ -378,17 +381,21 @@ impl Models {
         }
         let openai = self.openai();
         let reach = Reach::of(self);
-        let refreshed: Tokens = post_json(
-            &reach,
-            &openai.token_url(),
-            &serde_json::json!({
-                "client_id": openai.client_id,
-                "grant_type": "refresh_token",
-                "refresh_token": grant.refresh_token,
-                "scope": "openid profile email",
-            }),
-        )
-        .await
+        let refreshed: Tokens = if let Some(registration) = &grant.registration {
+            browser::refresh(&reach, registration, &grant.refresh_token).await
+        } else {
+            post_json(
+                &reach,
+                &openai.token_url(),
+                &serde_json::json!({
+                    "client_id": openai.client_id,
+                    "grant_type": "refresh_token",
+                    "refresh_token": grant.refresh_token,
+                    "scope": "openid profile email",
+                }),
+            )
+            .await
+        }
         .map_err(|failure| match failure {
             // Turned away: only signing in again mends it.
             Failure::Status(400 | 401 | 403) => signed_out(),
@@ -400,6 +407,11 @@ impl Models {
             }
         })?;
         let renewed = Grant {
+            registration: grant.registration.clone().map(|mut registration| {
+                registration.expires =
+                    now_secs().saturating_add(refreshed.expires_in.unwrap_or_default());
+                registration
+            }),
             access_token: refreshed
                 .access_token
                 .clone()
@@ -428,10 +440,6 @@ impl Models {
 
 /// `OpenAI`'s one-time code for a sign-in.
 #[derive(Clone, Deserialize)]
-#[expect(
-    clippy::struct_field_names,
-    reason = "OpenAI's own name for the code, as it writes it"
-)]
 struct UserCode {
     device_auth_id: String,
     #[serde(alias = "usercode")]
@@ -668,24 +676,34 @@ async fn post<T: serde::de::DeserializeOwned>(
     content_type: &'static str,
     body: Vec<u8>,
 ) -> Result<T, Failure> {
-    let body = Zeroizing::new(body);
+    request(reach, url, Some((content_type, Zeroizing::new(body)))).await
+}
+
+async fn request<T: serde::de::DeserializeOwned>(
+    reach: &Reach,
+    url: &str,
+    body: Option<(&'static str, Zeroizing<Vec<u8>>)>,
+) -> Result<T, Failure> {
     let url = tilo_net::Url::parse(url).map_err(|_| Failure::Unreachable)?;
     tilo_net::proxy::host::check_destination(&url, reach.destinations)
         .map_err(|_| Failure::Unreachable)?;
     let client = guarded_client(reach.destinations, Arc::clone(&reach.lookup))
         .map_err(|_| Failure::Unreachable)?;
-    let mut response = client
-        .post(url)
-        .timeout(REQUEST_TIMEOUT)
-        .header("content-type", content_type)
-        .header("accept", "application/json")
-        .body(body.to_vec())
-        .send()
-        .await
-        .map_err(|error| {
-            tracing::info!(error = %error.without_url(), "OpenAI's sign-in did not answer");
-            Failure::Unreachable
-        })?;
+    let mut response = match body {
+        Some((content_type, body)) => client
+            .post(url)
+            .header("content-type", content_type)
+            .body(body.to_vec()),
+        None => client.get(url),
+    }
+    .timeout(REQUEST_TIMEOUT)
+    .header("accept", "application/json")
+    .send()
+    .await
+    .map_err(|error| {
+        tracing::info!(error = %error.without_url(), "OpenAI's sign-in did not answer");
+        Failure::Unreachable
+    })?;
     let status = response.status().as_u16();
     if !(200..=299).contains(&status) {
         return Err(Failure::Status(status));

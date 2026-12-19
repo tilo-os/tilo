@@ -45,8 +45,12 @@ fn wake(stop: &AtomicU8, reason: u8, address: SocketAddr) {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum RedirectResult {
-    Code { code: String, state: String },
-    Error(String),
+    Code {
+        code: String,
+        state: String,
+        client_id: Option<String>,
+    },
+    Error(String, String),
 }
 
 impl LoopbackServer {
@@ -134,6 +138,20 @@ impl LoopbackServer {
         expected_state: &str,
         timeout: Duration,
     ) -> Result<String, OAuthError> {
+        self.wait_for_registration(expected_state, timeout)
+            .map(|(code, _)| code)
+    }
+
+    /// Return the issued client ID as well when the issuer registers this
+    /// installation during authorization.
+    ///
+    /// # Errors
+    /// The same cancellation, denial and validation errors as [`Self::wait_for_code`].
+    pub fn wait_for_registration(
+        &self,
+        expected_state: &str,
+        timeout: Duration,
+    ) -> Result<(String, Option<String>), OAuthError> {
         let (finished, deadline) = mpsc::channel::<()>();
         let stop = Arc::clone(&self.stop);
         let address = self.address;
@@ -150,7 +168,10 @@ impl LoopbackServer {
         result
     }
 
-    fn accept_redirect(&self, expected_state: &str) -> Result<String, OAuthError> {
+    fn accept_redirect(
+        &self,
+        expected_state: &str,
+    ) -> Result<(String, Option<String>), OAuthError> {
         loop {
             let (mut stream, _) = self
                 .listener
@@ -163,7 +184,11 @@ impl LoopbackServer {
             }
             let line = read_request_line(&mut stream);
             match parse_redirect_at(&line, &self.redirect.path) {
-                Some(RedirectResult::Code { code, state }) => {
+                Some(RedirectResult::Code {
+                    code,
+                    state,
+                    client_id,
+                }) => {
                     if state != expected_state {
                         respond(
                             &mut stream,
@@ -176,9 +201,13 @@ impl LoopbackServer {
                         &mut stream,
                         "Signed in. You can close this tab and return to Tilo.",
                     );
-                    return Ok(code);
+                    return Ok((code, client_id));
                 }
-                Some(RedirectResult::Error(error)) => {
+                Some(RedirectResult::Error(error, state)) => {
+                    if state != expected_state {
+                        respond(&mut stream, "This reply belongs to a different sign-in.");
+                        return Err(OAuthError::StateMismatch);
+                    }
                     respond(
                         &mut stream,
                         "Sign-in was not completed. You can close this tab.",
@@ -237,10 +266,12 @@ fn parse_redirect_at(line: &str, expected_path: &str) -> Option<RedirectResult> 
         return None;
     }
     let mut code = None;
+    let mut client_id = None;
     let mut state = String::new();
     let mut error = None;
     for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
         match key.as_ref() {
+            "client_id" => client_id = Some(value.into_owned()),
             "code" => code = Some(value.into_owned()),
             "state" => state = value.into_owned(),
             "error" => error = Some(value.into_owned()),
@@ -253,9 +284,13 @@ fn parse_redirect_at(line: &str, expected_path: &str) -> Option<RedirectResult> 
             .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
             .take(64)
             .collect();
-        return Some(RedirectResult::Error(error));
+        return Some(RedirectResult::Error(error, state));
     }
-    code.map(|code| RedirectResult::Code { code, state })
+    code.map(|code| RedirectResult::Code {
+        code,
+        state,
+        client_id,
+    })
 }
 
 #[cfg(test)]
@@ -270,6 +305,29 @@ mod tests {
         let mut response = String::new();
         let _ = stream.read_to_string(&mut response);
         response
+    }
+
+    #[test]
+    fn registration_returns_the_issued_client_and_checks_denial_state() {
+        for (query, expected) in [
+            (
+                "code=ok&state=S&client_id=registered",
+                Ok(("ok".to_owned(), Some("registered".to_owned()))),
+            ),
+            (
+                "error=access_denied&state=other",
+                Err(OAuthError::StateMismatch),
+            ),
+        ] {
+            let server = LoopbackServer::bind().unwrap();
+            let port = server.port();
+            let browser = std::thread::spawn(move || browser_get(port, &format!("/oauth?{query}")));
+            assert_eq!(
+                server.wait_for_registration("S", tilo_test_env::hang_bound()),
+                expected
+            );
+            browser.join().unwrap();
+        }
     }
 
     tilo_test_env::scenario! {

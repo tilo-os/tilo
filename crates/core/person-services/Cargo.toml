@@ -47,6 +47,8 @@ serde_json.workspace = true
 ed25519-dalek = { workspace = true, features = ["serde", "rand_core"] }
 tilo-content = { path = "../content", default-features = false, features = ["dir"] }
 blake3.workspace = true
+base64.workspace = true
+ring = "0.17.14"
 hex.workspace = true
 hmac.workspace = true
 rand.workspace = true

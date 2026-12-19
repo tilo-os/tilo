@@ -453,7 +453,10 @@ fn start(
             fs::write(&cfg_path, cfg)
                 .map_err(|error| format!("{}: {error}", cfg_path.display()))?;
         }
-        cmd.env("TILO_SERVER_CONFIG", &cfg_path)
+        // This development host and its browser share a loopback interface.
+        // A remote host must never assume it can receive a browser callback.
+        cmd.env("TILO_CHATGPT_LOCAL_HOST", state.join("chatgpt-host-id"))
+            .env("TILO_SERVER_CONFIG", &cfg_path)
             .env("TILO_WEB_PLAIN_LISTEN", format!("127.0.0.1:{plain}"))
             .env(
                 "TILO_SERVER_ALLOWED_ORIGINS",

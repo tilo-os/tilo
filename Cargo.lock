@@ -19440,6 +19440,7 @@ version = "0.1.0"
 dependencies = [
  "account-credentials",
  "async-trait",
+ "base64 0.22.1",
  "blake3",
  "ed25519-dalek 3.0.0",
  "fake-model-providers",
@@ -19449,6 +19450,7 @@ dependencies = [
  "libunftp",
  "rand 0.10.3",
  "rcgen",
+ "ring",
  "russh",
  "rustls",
  "serde",
