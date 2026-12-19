@@ -293,6 +293,48 @@ function controlKey(node) {
     ? key + ':' + node.dataset.val : key;
 }
 
+// Widget keys are local to a view. Assign document IDs to the live nodes
+// after reconciliation so two panes can show the same autocomplete.
+let nextCompletion = 0;
+const completionIds = new WeakMap();
+function completionId(node) {
+  if (node.id) return node.id;
+  let id = completionIds.get(node);
+  while (!id || node.ownerDocument.getElementById(id)) id = 'tilo-ac-' + ++nextCompletion;
+  completionIds.set(node, id);
+  node.id = id;
+  return id;
+}
+
+function visibleCompletion(node) {
+  return node?.isConnected && !node.closest('[hidden], [inert], [aria-hidden=true]') &&
+    (node.checkVisibility?.({visibilityProperty:true}) ?? node.getClientRects().length > 0);
+}
+
+function completionList(control) {
+  const list = control.querySelector(':scope > .w-ac-list[role=listbox]');
+  return visibleCompletion(list) ? list : null;
+}
+
+function syncCompletions(root) {
+  for (const input of root.querySelectorAll('.w-autocomplete > input[role=combobox]')) {
+    const list = completionList(input.parentElement);
+    input.setAttribute('aria-expanded', String(!!list));
+    input.removeAttribute('aria-activedescendant');
+    if (!list) {
+      input.removeAttribute('aria-controls');
+      continue;
+    }
+    input.setAttribute('aria-controls', completionId(list));
+    for (const option of list.querySelectorAll(':scope > .w-ac-item[role=option]')) {
+      const id = completionId(option);
+      const selected = option.classList.contains('selected') && visibleCompletion(option);
+      option.setAttribute('aria-selected', String(selected));
+      if (selected) input.setAttribute('aria-activedescendant', id);
+    }
+  }
+}
+
 // Enter the group once with Tab. Arrow navigation uses the same buttons
 // and typed change actions as a pointer, including individually bound items.
 function prepareSegments(root) {
@@ -7214,6 +7256,7 @@ export function mountTilolangApp({
         } else noteDraft = null;
       }
     }
+    if (html.includes('w-autocomplete')) syncCompletions(surface);
     if (html.includes('data-tree-toggle')) {
       for (const toggle of surface.querySelectorAll('[data-tree-toggle]')) navBranch(toggle);
     }
@@ -7323,6 +7366,15 @@ export function mountTilolangApp({
         }
         if (gesture && pressed.length === 1) {
           const [call] = pressed;
+          // A pointer need not focus the button it activates. Let the shell
+          // remember the actual opener before its rail is replaced.
+          if (resolvedAppId === 'so.tilo.shell' && doc.hasFocus() && surface.contains(gesture)
+              && gesture.matches('button[data-k]') && gesture.dataset.k === cmd.key
+              && ['so.tilo.device', 'desktop'].includes(parseTargetApp(call, resolvedAppId))
+              && normalizeActionName(call.action) === 'show-surface'
+              && ['apps', 'launcher'].includes(call.argument?.surface)) {
+            gesture.focus({preventScroll:true});
+          }
           if (active && resolvedAppId === 'so.tilo.assistant' &&
               parseTargetApp(call, resolvedAppId) === 'tilo.workspace' &&
               normalizeActionName(call.action) === 'create-agent' && call.argument?.name === 'Assistant' &&
@@ -8595,15 +8647,17 @@ export function mountTilolangApp({
       ev.preventDefault();
       if (ev.repeat) return;
       flushPendingEditPressed();
-      const selected = ev.target.closest('.w-autocomplete').querySelector('.w-ac-item.selected');
+      const selected = completionList(ev.target.parentElement)?.querySelector(':scope > .w-ac-item.selected:not(:disabled)');
       sendWebCmd({
         kind: 'fire', key: ev.target.dataset.k, event: 'accept',
-        value: selected?.dataset.val ?? ev.target.value,
+        value: (visibleCompletion(selected) ? selected.dataset.val : undefined) ?? ev.target.value,
       });
       return;
     }
     if ((ev.key === 'ArrowDown' || ev.key === 'ArrowUp') && ev.target?.closest?.('.w-autocomplete')) {
-      const opts = [...ev.target.closest('.w-autocomplete').querySelectorAll('.w-ac-item')];
+      const list = completionList(ev.target.closest('.w-autocomplete'));
+      if (!list) return;
+      const opts = [...list.querySelectorAll(':scope > .w-ac-item:not(:disabled)')].filter(visibleCompletion);
       if (opts.length > 0) {
         ev.preventDefault();
         const idx = opts.indexOf(doc.activeElement);
@@ -9061,6 +9115,7 @@ export function mountTilolangApp({
       }
       if (!visible) clearAddressNotice();
       host.style.display = visible ? 'flex' : 'none';
+      if (lastRenderedHtml.includes('w-autocomplete')) syncCompletions(surface);
       tickLiveWidgets();
       replyModels?.setVisible(visible);
       if (visible && engine && handle != null && !disposed) {

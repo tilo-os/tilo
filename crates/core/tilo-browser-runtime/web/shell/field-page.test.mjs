@@ -816,6 +816,173 @@ test('the launcher takes the first key, keeps app drafts private and returns the
   })()`), ['Harbor', 2, 4, [['search', 'change', 'T'], ['search', 'change', 'Tasks'], ['search', 'accept', 'Tasks']]]);
 });
 
+test('launcher navigation returns to its rail button and exposes only live search results', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    let next = 0;
+    const rail = '<button data-k="grid" data-ev="press" aria-label="Apps"></button>'
+      + '<button data-k="find" data-ev="press" aria-label="Search" data-icon="search"></button>';
+    function search(empty = false) {
+      return '<div class="w-autocomplete"><input data-input-event="change" role="combobox" data-k="query" autofocus>'
+        + (empty ? '<div class="w-ac-status">No matches</div>' :
+          '<div class="w-ac-list" role="listbox"><div class="w-ac-heading">Apps</div>'
+          + '<button class="w-ac-item selected" role="option" data-k="query" data-ev="accept" data-val="notes">Notes</button>'
+          + '<button class="w-ac-item" role="option" data-k="query" data-ev="accept" data-val="tasks">Tasks</button></div>')
+        + '</div>';
+    }
+    export function web_open_app(_, path) {
+      return JSON.stringify({ok:true, handle:++next, body:path === 'apps/tl/shell' ? rail : '<textarea autofocus data-k="draft"></textarea>'});
+    }
+    export function web_set_reading(_, name, json) {
+      if (name !== 'desktop:overlays') return '{"ok":true}';
+      const {here} = JSON.parse(json);
+      return JSON.stringify({ok:true, body:here === 'launcher' ? search() : here === 'apps'
+        ? '<button data-ev="press" data-k="find">Search</button><div class="w-panel-body"><button class="w-list-row interactive">Notes</button></div>'
+        : rail});
+    }
+    export function web_act(_, raw) {
+      const cmd = JSON.parse(raw);
+      if (cmd.event === 'change') return JSON.stringify({ok:true, body:search(!!cmd.value)});
+      const call = cmd.event === 'accept'
+        ? {app:'so.tilo.session', action:'open-app', argument:{app:'so.tilo.' + cmd.value}}
+        : {app:'so.tilo.device', action:'show-surface', argument:{surface:cmd.key === 'grid' ? 'apps' : 'launcher'}};
+      return JSON.stringify({ok:true, pressed:[call]});
+    }
+    export function web_close_app() {}
+  `, {'apps/tl/tasks/app.tl':'app so.tilo.tasks "Tasks" ()'});
+  await tab.evaluate(`(async () => {
+    const {mountWebShell} = await import('/shell/host.mjs');
+    window.shell = mountWebShell({peer:{workspace:'test'}});
+    window.rail = document.querySelector('.tilo-web-rail');
+    window.hit = key => rail.querySelector('[data-k="' + key + '"]').click();
+    window.combo = () => rail.querySelector('[role=combobox]');
+  })()`);
+  await tab.waitFor('document.documentElement.dataset.entry === "open"', {timeout:3000});
+  const press = key => tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown', key});
+  // Activation need not focus a button, as with a pointer on WebKit.
+  const point = await tab.evaluate(`(() => {
+    document.querySelector('.w-split-primary textarea').focus();
+    const button = rail.querySelector('[data-k=find]');
+    button.addEventListener('mousedown', event => event.preventDefault(), {once:true});
+    const {x, y, width, height} = button.getBoundingClientRect();
+    return {x:x + width / 2, y:y + height / 2};
+  })()`);
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await tab.send('Input.dispatchMouseEvent', {type, ...point, button:'left', clickCount:1});
+  }
+  await tab.waitFor('combo() && document.activeElement === combo()', {timeout:3000});
+  await press('Escape');
+  assert.equal(await tab.evaluate('document.activeElement.dataset.k'), 'find');
+  await tab.evaluate('document.activeElement.blur()');
+  await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown', key:'k', modifiers:2});
+  await tab.waitFor('combo() && document.activeElement === combo()', {timeout:3000});
+  await press('Escape');
+  assert.equal(await tab.evaluate('document.activeElement.dataset.k'), 'find');
+  await tab.evaluate('rail.querySelector("[data-k=grid]").focus()');
+  await tab.send('Input.dispatchKeyEvent', {type:'keyDown', key:'Enter', code:'Enter', windowsVirtualKeyCode:13, text:'\r'});
+  await tab.waitFor('document.activeElement.matches(".w-list-row")', {timeout:3000});
+  await tab.evaluate('hit("find")');
+  await tab.waitFor('combo() && document.activeElement === combo()', {timeout:3000});
+  assert.deepEqual(await tab.evaluate(`(() => {
+    const input = combo();
+    const list = document.getElementById(input.getAttribute('aria-controls'));
+    const option = document.getElementById(input.getAttribute('aria-activedescendant'));
+    return [input.getAttribute('aria-expanded'), list === rail.querySelector('[role=listbox]'),
+      option?.textContent, option?.getAttribute('aria-selected')];
+  })()`), ['true', true, 'Notes', 'true']);
+  await tab.evaluate(`for (const ime of [{isComposing:true}, {keyCode:229}]) {
+    combo().dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true, ...ime}));
+  }`);
+  assert.equal(await tab.evaluate('document.activeElement === combo()'), true);
+  await press('ArrowDown');
+  assert.equal(await tab.evaluate('document.activeElement.getAttribute("role")'), 'option');
+  await press('Escape');
+  assert.equal(await tab.evaluate('document.activeElement.dataset.k'), 'grid');
+  await tab.evaluate('hit("find")');
+  await tab.waitFor('combo() && document.activeElement === combo()', {timeout:3000});
+  await tab.send('Input.insertText', {text:'xyz'});
+  await tab.waitFor('rail.querySelector(".w-ac-status")', {timeout:3000});
+  assert.deepEqual(await tab.evaluate(`[combo().value, combo().getAttribute('aria-expanded'),
+    combo().hasAttribute('aria-controls'), combo().hasAttribute('aria-activedescendant')]`),
+    ['xyz', 'false', false, false]);
+  await tab.evaluate('rail.click()');
+  assert.equal(await tab.evaluate('document.activeElement.dataset.k'), 'find');
+  await tab.evaluate('hit("find")');
+  await tab.waitFor('combo() && document.activeElement === combo()', {timeout:3000});
+  await tab.evaluate('window.other = document.body.appendChild(document.createElement("button")); other.focus()');
+  await press('Escape');
+  assert.equal(await tab.evaluate('!combo() && document.activeElement === other'), true);
+  await tab.evaluate('hit("find")');
+  await tab.waitFor('combo() && document.activeElement === combo()', {timeout:3000});
+  await press('Enter');
+  await tab.waitFor('!combo() && document.title.startsWith("Notes")', {timeout:3000});
+  assert.equal(await tab.evaluate('document.activeElement.matches(".w-split-primary textarea")'), true);
+  await tab.evaluate('shell.dispose()');
+});
+
+test('two autocompletes keep their own live options and leave focus with the reader', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() { return '{"ok":true,"handle":1,"body":"<main></main>"}'; }
+    export function web_set_reading(_, name, json) {
+      return JSON.stringify({ok:true, body:JSON.parse(json)});
+    }
+    export function web_act(_, raw) {
+      window.events.push(JSON.parse(raw));
+      return '{"ok":true}';
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    window.events = [];
+    const other = document.body.appendChild(document.createElement('button'));
+    other.id = 'tilo-ac-1';
+    other.focus();
+    await new Promise(onReady => window.app = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/shell', appId:'so.tilo.shell', client:{onChanges(){return ()=>{};}}, onReady}));
+    const control = (key, mode, supplied) => {
+      const row = value => '<button class="w-ac-item' + (value === 'a' ? ' selected' : '') +
+        '" role="option" data-val="' + value + '" data-k="' + key + '" data-ev="accept"' +
+        (supplied ? ' id="choice-' + value + '"' : '') + '>' + value + '</button>';
+      return '<div class="w-autocomplete"><input role="combobox" data-input-event="change" data-k="' + key + '">' +
+        (mode === 'absent' ? '' : '<div role="listbox" class="w-ac-list" ' + mode +
+          (supplied ? ' id="languages"' : '') + '>' + row('a') + row('b') + '</div>') + '</div>';
+    };
+    window.render = mode => app.setReading('choices', JSON.stringify(
+      control('one', mode, false) + control('two', '', true)));
+    window.inputs = () => [...app.surface.querySelectorAll('input')];
+    window.read = () => inputs().map(i => {
+      const list = document.getElementById(i.getAttribute('aria-controls'));
+      const row = document.getElementById(i.getAttribute('aria-activedescendant'));
+      return [i.getAttribute('aria-expanded'), i.parentNode.contains(list), list?.contains(row) ?? false,
+        list?.id ?? null, row?.id ?? null, row?.getAttribute('aria-selected') ?? null];
+    });
+    render('');
+    inputs()[0].focus();
+    other.focus();
+  })()`);
+  const [first, second] = await tab.evaluate('read()');
+  assert.deepEqual(first.slice(0, 3), ['true', true, true]);
+  assert.deepEqual(second, ['true', true, true, 'languages', 'choice-a', 'true']);
+  assert.ok(await tab.evaluate(`[...document.querySelectorAll('[id]')].every(e =>
+    document.querySelectorAll('#' + CSS.escape(e.id)).length === 1)`));
+  for (const mode of ['hidden', 'aria-hidden=true', 'style="display:none"', 'absent']) {
+    assert.deepEqual(await tab.evaluate(`render(${JSON.stringify(mode)}); read()`),
+      [['false', false, false, null, null, null], second]);
+    assert.deepEqual(await tab.evaluate(`[document.activeElement.id, events.length,
+      inputs()[0].hasAttribute('aria-controls'), inputs()[0].hasAttribute('aria-activedescendant')]`),
+      ['tilo-ac-1', 0, false, false]);
+  }
+  await tab.evaluate("render('hidden'); inputs()[0].focus()");
+  await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown', key:'ArrowDown'});
+  assert.ok(await tab.evaluate('document.activeElement === inputs()[0] && !events.length'));
+  await tab.evaluate("render(''); app.setVisible(false)");
+  assert.deepEqual(await tab.evaluate("read().map(row => row.slice(0, 3))"), Array(2).fill(['false', false, false]));
+  assert.deepEqual(await tab.evaluate("app.setVisible(true); read()[1]"), second);
+  await tab.evaluate('app.dispose()');
+});
+
 test('submitting through a list entry again keeps its receiver and recovers a refused title', async t => {
   const tab = await fixture(t, `
     export default function init() {}

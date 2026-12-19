@@ -1104,12 +1104,17 @@ export function mountWebShell({
 
   function setOverlay(surface, restoreFocus = false) {
     if (overlayHere === 'none' && surface !== 'none') {
-      const active = doc.activeElement;
+      // A shortcut from the page background has no field to return to.
+      const active = doc.activeElement === doc.body && surface === 'launcher'
+        ? railSlot.querySelector('button[data-icon="search"]') ?? doc.body
+        : doc.activeElement;
       const trigger = railSlot.contains(active)
         ? active.closest('.w-menu-wrap')?.querySelector('button[aria-haspopup=menu]') ?? active
         : active;
       returnFocus = {trigger, client, rail: railSlot.contains(trigger)};
     }
+    // A user who already moved outside the rail owns the new focus.
+    const returning = restoreFocus && (railSlot.contains(doc.activeElement) || doc.activeElement === doc.body);
     if (overlayHere === 'launcher' && surface !== 'launcher') {
       // Retire both the visible results and any outstanding workspace read.
       ++searchSeq;
@@ -1130,7 +1135,7 @@ export function mountWebShell({
     } else if (overlayHere === 'none') {
       const previous = returnFocus;
       returnFocus = null;
-      if (restoreFocus && previous?.client === client && doc.hasFocus()) {
+      if (returning && previous?.client === client && doc.hasFocus()) {
         let {trigger} = previous;
         if (previous.rail && !trigger.isConnected && trigger.matches('button[data-k][aria-label]')) {
           // Resolve the live rail before focusing it. The compact layout uses
@@ -1792,14 +1797,14 @@ export function mountWebShell({
   railSlot.addEventListener('click', ev => {
     if (overlayHere === 'launcher' || overlayHere === 'apps') {
       if (!ev.target?.closest?.('.w-panel, input, button, dialog, [role="menu"], [role="listbox"]')) {
-        setOverlay('none');
+        setOverlay('none', true);
       }
     }
   }, true);
 
   // Global Ctrl+K / Cmd+K opens real `apps/tl/shell/launcher.tl`
   const onKeyDown = ev => {
-    if (commandDialog?.open || ev.isComposing) return;
+    if (commandDialog?.open || ev.isComposing || ev.keyCode === 229) return;
     if (overlayHere === 'apps' && !ev.altKey && !ev.metaKey && !ev.ctrlKey &&
         ev.target?.matches?.('.w-list-row.interactive')) {
       const apps = [...railSlot.querySelectorAll('.w-panel-body .w-list-row.interactive')];
