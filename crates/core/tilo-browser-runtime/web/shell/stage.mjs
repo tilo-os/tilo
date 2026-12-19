@@ -97,13 +97,16 @@ export const STAGE_CSS = `
 }
 .w-workbench-content { flex: 1 1 0%; display: flex; min-width: 0; min-height: 0; }
 .w-workbench-content[data-mode="both"] .w-split-primary { flex: 0 0 var(--first); }
+/* Size an incoming editor to its final pane while the existing document
+   stays interactive. The progress line belongs to that visible pane. */
+.w-split-pane { position: relative; }
 .w-split-body[aria-busy] > * { visibility: hidden; }
-.w-split-body[aria-busy]::after {
-  content: ""; position: absolute; inset: 0 0 auto; height: 2px;
+.w-split-pane:has(> .w-split-body[aria-busy])::after {
+  content: ""; position: absolute; inset: 0 0 auto; height: 2px; z-index: 1; pointer-events: none;
   background: var(--tilo-accent, currentColor); opacity: .55;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .w-split-body[aria-busy]::after {
+  .w-split-pane:has(> .w-split-body[aria-busy])::after {
     animation: tilo-opening 1.1s ease-in-out 160ms infinite backwards;
   }
   @keyframes tilo-opening {

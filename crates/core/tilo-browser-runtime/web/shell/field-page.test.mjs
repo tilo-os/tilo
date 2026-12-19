@@ -452,10 +452,19 @@ test('a refused replacement keeps the editor and retires only its own notice on 
   await tab.waitFor('window.waiting === true', {timeout:5000});
   assert.deepEqual(await tab.evaluate(`(() => {
     const next = activePane.querySelector('.w-split-body[aria-busy=true]');
+    const progress = getComputedStyle(activePane, '::after');
+    const box = next.getBoundingClientRect();
+    const pane = activePane.getBoundingClientRect();
+    if (Math.abs(box.x-pane.x) > 1 || Math.abs(box.width-pane.width) > 1 ||
+        Math.abs(box.height-pane.height) > 1 || progress.content === 'none' ||
+        progress.pointerEvents !== 'none' || progress.visibility !== 'visible') {
+      throw Error('Pending editor or loading indicator escaped the side pane');
+    }
     next.querySelector('textarea')?.focus();
     return [next.inert, getComputedStyle(next).visibility, activePane.ariaLabel, document.activeElement === original];
   })()`), [true,'hidden','Map',true]);
   assert.equal(await tab.evaluate('gate.resolve(); attempt'), false);
+  assert.equal(await tab.evaluate("getComputedStyle(activePane,'::after').content"), 'none');
   await checkRefusal(tab, refusedToast);
   assert.equal(await tab.evaluate(otherNotice + '.innerText'), 'Attachment pending');
   assert.equal(await tab.evaluate('activePane.innerText.includes("Wrong destination")'), false);
@@ -2425,6 +2434,9 @@ test('Assistant opens a published result in its live editor and keeps the conver
         if (narrow) {
           await until(() => delayed);
           if (entering() || side.textContent === 'Release plan') throw Error('Revealed unverified document');
+          const progress = getComputedStyle(pane, '::after');
+          if (progress.content === 'none' || (progress.animationName !== 'none') !==
+              matchMedia('(prefers-reduced-motion: no-preference)').matches) throw Error('Unexpected progress motion');
           release();
         }
         await until(() => pane.querySelector('article') && answers.one);
