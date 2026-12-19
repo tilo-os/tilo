@@ -1406,25 +1406,53 @@ def run_together(root: Path, runs: list[Lint], keep: Path | None = None,
         process = subprocess.Popen(run.command, cwd=tree or root, stdout=log,
                                    stderr=subprocess.STDOUT, text=True, env=env)
         running.append((run, process, log))
-    finished: dict[int, float] = {}
+    finished: dict[int, tuple[int, str, float]] = {}
     while len(finished) < len(running):
-        for index, (_run, process, _log) in enumerate(running):
-            if index not in finished and process.poll() is not None:
-                finished[index] = time.monotonic() - started
-        time.sleep(0.2)
+        ready = []
+        for index, (run, process, log) in enumerate(running):
+            if index in finished or process.poll() is None:
+                continue
+            log.seek(0)
+            output = log.read()
+            log.close()
+            finished[index] = process.returncode, output, time.monotonic() - started
+            if process.returncode:
+                ready.append((run, output))
+        if len(finished) < len(running):
+            for run, output in ready:
+                preview_failure(run, output)
+            time.sleep(0.2)
     results = []
-    for index, (run, process, log) in enumerate(running):
-        log.seek(0)
-        output = log.read()
-        results.append((run, process.returncode, output))
-        log.close()
+    for index, run in enumerate(runs):
+        status, output, elapsed = finished[index]
+        results.append((run, status, output))
         if keep is not None:
             keep.mkdir(parents=True, exist_ok=True)
             name = re.sub(r"[^a-z0-9]+", "-", run.label.lower()).strip("-")
             (keep / f"{index}-{name}.log").write_text(
-                f"$ {shlex.join(run.command)}\n# exit {process.returncode} after {finished[index]:.0f}s\n"
+                f"$ {shlex.join(run.command)}\n# exit {status} after {elapsed:.0f}s\n"
                 + output)
     return results, time.monotonic() - started
+
+
+def preview_failure(run: Lint, output: str) -> None:
+    """Show a diagnostic while slower checks finish. Only report() decides what blocks a push."""
+    if run.t:
+        checks, errors = t_outcomes(output)
+        output = next((check["excerpt"] for check in checks
+                       if check.get("outcome") == "fail" and check.get("excerpt")
+                       and not inherited(check)), "")
+        if not output and errors:
+            output = errors[0].get("message") or ""
+    lines = output.splitlines()
+    markers = ("error[", "error:", "Diff in ")
+    start = next((i for i, line in enumerate(lines) if line.lstrip().startswith(markers)),
+                 0 if run.t else None)
+    if start is None or not lines:
+        return
+    say(f"pre-push: {run.label} diagnostic while other checks finish")
+    for line in lines[start:start + 6]:
+        say(f"  {line}")
 
 
 def packages(count: int) -> str:

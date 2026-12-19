@@ -1766,6 +1766,38 @@ def pre_push_lint():
     return module
 
 
+class ParallelLintTests(unittest.TestCase):
+    def test_diagnostic_arrives_before_slow_compile_and_full_results_stay_in_order(self):
+        module = pre_push_lint()
+        diagnostic = "error[clippy::example]: example\n --> src/lib.rs:42"
+        output = json.dumps({"body": {"finished": {
+            "check": "clippy/example", "outcome": "fail", "excerpt": diagnostic}}})
+        runs = [module.Lint("compile", ["compile"]), module.Lint("lint", ["lint"], t=True)]
+        messages = []
+        compile_done = False
+
+        def launch(command, *, stdout, **kwargs):
+            process = unittest.mock.Mock()
+            if command == ["compile"]:
+                process.poll.side_effect = lambda: 0 if compile_done else None
+                process.returncode = 0
+            else:
+                stdout.write(output)
+                process.poll.return_value = process.returncode = 1
+            return process
+
+        def finish_compile(_):
+            nonlocal compile_done
+            self.assertIn("src/lib.rs:42", "\n".join(messages))
+            compile_done = True
+
+        with unittest.mock.patch.object(module.subprocess, "Popen", launch), \
+             unittest.mock.patch.object(module.time, "sleep", finish_compile), \
+             unittest.mock.patch.object(module, "say", messages.append):
+            results, _ = module.run_together(ROOT, runs)
+        self.assertEqual(results, [(runs[0], 0, ""), (runs[1], 1, output)])
+
+
 class BuilderLicenseGateTests(unittest.TestCase):
     """A push whose manifests put AGPL code under a published builder crate is refused."""
 
