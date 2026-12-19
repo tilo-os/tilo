@@ -56,7 +56,9 @@ impl WebRender for BlockEditor {
         let ph = props.placeholder.as_deref().unwrap_or("Start writing…");
         let rich = props.rich.state.get();
         let prose = ctx.has_binding() && editable_prose(&rich, &text);
-        if prose {
+        // Keep the bound textarea under the same parent across redraws.
+        // Losing the optional styled preview must not discard focus or undo.
+        if ctx.has_binding() {
             out.push_str(r#"<div class="w-prose-field">"#);
         }
         out.push_str(
@@ -92,7 +94,10 @@ impl WebRender for BlockEditor {
                 render_rich_inline(&block.text, &block.marks, &rich, out);
                 out.push_str("</div>");
             }
-            out.push_str("</div></div>");
+            out.push_str("</div>");
+        }
+        if ctx.has_binding() {
+            out.push_str("</div>");
         }
     }
 }
