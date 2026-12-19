@@ -79,6 +79,9 @@ fn choosing_an_api_key_adds_the_matching_provider() {
         let mut open = window(&ada);
         let sent = Sent::new();
         ada.host.runtime().set_foreign_invoker(sent.clone());
+        let choose = button_in(&mut open, "Choose a model");
+        open.fire(&choose, "press").unwrap();
+        open.poll_patches().unwrap();
         let row = open
             .tree()
             .of_kind("ui.ListRow")
@@ -106,7 +109,10 @@ fn a_reading_that_arrives_later_offers_the_providers_it_names() {
     models(&ada, false);
     agents(&ada, false);
     let mut open = window(&ada);
-    assert_shows(&mut open, "ChatGPT");
+    let choose = button_in(&mut open, "Choose a model");
+    open.fire(&choose, "press").unwrap();
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "Continue with ChatGPT");
     models_with_presets(&ada);
     open.poll_patches().expect("the reading reaches the window");
     assert_shows(&mut open, "Other provider or API key");
@@ -341,7 +347,12 @@ fn a_workspace_skill_starts_the_selected_chat_and_tracks_the_reply() {
     let thread = target(threads.first().unwrap());
     assert_eq!(ada.read(&thread, "name"), Value::text(prompt));
     assert!(matches!(ada.read(&thread, "messages"), Value::List(messages) if messages.len() == 1));
-    assert_shows(&mut open, "Thinking");
+    assert_shows(&mut open, "Waiting for a reply");
+    assert!(
+        !shown(&mut open)
+            .iter()
+            .any(|text| text.starts_with("Thinking"))
+    );
 }
 
 #[test]
@@ -721,11 +732,11 @@ fn setup_refusal_stays_in_the_requesting_window_and_can_be_retried() {
     agents(&ada, false);
     let mut open = window(&ada);
     ada.host.runtime().set_foreign_invoker(Refuse);
-    open.fire(&key_of(&open, "ui.EmptyState"), "act")
-        .expect("request setup");
+    let start = button_in(&mut open, "Start chat");
+    open.fire(&start, "press").expect("request setup");
     open.poll_patches().expect("show the refusal");
-    assert_shows(&mut open, "Ask a workspace owner");
-    assert_shows(&mut open, "Try again");
+    let refusal = "You couldn’t start a chat. Check your workspace permissions.";
+    assert_shows(&mut open, refusal);
     let root = ada.host.root_of(ASSISTANT_APP).expect("Assistant root");
     let mut other = ada
         .host
@@ -737,15 +748,15 @@ fn setup_refusal_stays_in_the_requesting_window_and_can_be_retried() {
             vec![Value::resource(&root)],
         )
         .expect("another window on the same resource");
-    assert_shows(&mut other, "Your assistant is almost ready");
+    assert_shows(&mut other, "Start chat");
+    assert!(!shown(&mut other).iter().any(|text| text == refusal));
 
     let sent = Sent::new();
     ada.host.runtime().set_foreign_invoker(sent.clone());
-    open.fire(&key_of(&open, "ui.EmptyState"), "act")
-        .expect("retry setup");
+    open.fire(&start, "press").expect("retry setup");
     open.poll_patches().expect("clear the refusal");
     assert_eq!(sent.called().1, "create-agent");
-    assert_shows(&mut open, "Your assistant is almost ready");
+    assert_shows(&mut open, "Start chat");
 }
 
 #[test]
@@ -755,18 +766,17 @@ fn the_assistant_asks_for_a_model_makes_itself_and_shows_what_its_answer_did() {
     models(&ada, false);
     agents(&ada, false);
     let mut open = window(&ada);
-    assert_shows(&mut open, "Connect your assistant");
-    assert_shows(&mut open, "ChatGPT");
+    assert_shows(&mut open, "Choose a model");
 
     // A model set up in Settings: the window offers to make the assistant, and makes nothing
     // until the person presses for it.
     models(&ada, true);
     open.poll_patches().expect("the model reaches the window");
-    assert_shows(&mut open, "Your assistant is almost ready");
+    assert_shows(&mut open, "Start chat");
     let sent = Sent::new();
     ada.host.runtime().set_foreign_invoker(sent.clone());
-    let set_up = key_of(&open, "ui.EmptyState");
-    open.fire(&set_up, "act").expect("the person presses");
+    let set_up = button_in(&mut open, "Start chat");
+    open.fire(&set_up, "press").expect("the person presses");
     open.poll_patches().expect("the window asks");
     let made = sent.last_args("create-agent");
     assert!(
@@ -789,7 +799,7 @@ fn the_assistant_asks_for_a_model_makes_itself_and_shows_what_its_answer_did() {
     open.fire(&input, "submit").expect("Enter sends");
     open.poll_patches().expect("the message is sent");
     assert_shows(&mut open, "Plan my week");
-    assert_shows(&mut open, "Thinking…");
+    assert_shows(&mut open, "Waiting for a reply");
     // A message's menu here is the message's, not Chat's sidebar: nothing of Chat's to make.
     let made_here = menu_of_first_row(&mut open);
     assert!(
@@ -2322,7 +2332,7 @@ fn the_assistant_offers_only_the_hosts_enabled_keyless_local_models() {
     offered["enabled"] = json!(false);
     publish(&offered);
     open.poll_patches().unwrap();
-    assert_shows(&mut open, "Connect your assistant");
+    assert_shows(&mut open, "Choose a model");
     assert!(!asks_for_key(&open));
 
     offered["enabled"] = json!(true);
@@ -2330,7 +2340,7 @@ fn the_assistant_offers_only_the_hosts_enabled_keyless_local_models() {
     offered["models"] = json!([]);
     publish(&offered);
     open.poll_patches().unwrap();
-    assert_shows(&mut open, "Connect your assistant");
+    assert_shows(&mut open, "Choose a model");
 
     offered["models"] = models;
     publish(&offered);

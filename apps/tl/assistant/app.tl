@@ -1932,11 +1932,7 @@ view sub_agent_pane(
                     revised,
                 )
                 working_hint(
-                    a,
                     s,
-                    who,
-                    held,
-                    .none,
                     said.last(),
                     turn,
                     failed_turn,
@@ -2369,11 +2365,7 @@ view conversation(
                     }
                 }
                 working_hint(
-                    a,
                     ag,
-                    who,
-                    held,
-                    thread,
                     said.last(),
                     turn,
                     failed_turn,
@@ -3125,16 +3117,9 @@ view turn_trace(
     }
 }
 
-/// Calm in-stream status indicator rendered inside the conversation stream (never glued naked
-/// above the prompt input): shows approval prompts while waiting, a clear inline error banner
-/// with Retry and Switch model whenever a turn fails, is stopped, or times out (never staying
-/// stuck on "Thinking…"), or a subtle spinner immediately after sending a prompt.
+/// A sent message can wait for a device. Only a running turn has model progress.
 view working_hint(
-    a: Assistant,
     ag: workspace.Agent,
-    who: Actor,
-    held: Option<chat.Direct>,
-    thread: Option<chat.Thread>,
     last: Option<chat.Message>,
     turn: Option<host.Invoked>,
     failed_turn: Option<host.Invoked>,
@@ -3236,94 +3221,21 @@ view working_hint(
                         }
                     }
                 } else if pending_timed_out == scope {
-                    stack(gap: .related, padding: .related, align: .center) {
-                        ui.EmptyState(
-                            "No response arrived yet",
-                            icon: .triangle_alert,
-                            message: "Your message is in the chat. Retrying sends it again.",
-                            error: true,
-                            inline: true,
+                    row(gap: .related, align: .center, wrap: true, padding: .related) {
+                        ui.Text(
+                            "No reply yet. Check that a device approved to run your assistant is online.",
+                            role: .caption,
+                            secondary: true,
                         )
-                        row(gap: .related, align: .center, wrap: true) {
-                            ui.Button("Retry", icon: .refresh, role: .primary, size: .small) {
-                                on press: if let th = thread {
-                                    chat
-                                        .send_with_files(
-                                            chat.conversations,
-                                            th,
-                                            m.body,
-                                        )
-                                        .then(
-                                            set(pending_timed_out, ""),
-                                        )
-                                        .then(
-                                            set(pending_scope, scope),
-                                        )
-                                } else if let d = held {
-                                    chat
-                                        .send_with_files(
-                                            chat.conversations,
-                                            d,
-                                            m.body,
-                                        )
-                                        .then(
-                                            set(pending_timed_out, ""),
-                                        )
-                                        .then(
-                                            set(pending_scope, scope),
-                                        )
-                                } else {
-                                    chat
-                                        .write_to(
-                                            chat.conversations,
-                                            who,
-                                            m.body,
-                                        )
-                                        .then(
-                                            set(pending_timed_out, ""),
-                                        )
-                                        .then(
-                                            set(pending_scope, scope),
-                                        )
-                                }
-                            }
-                            ui.Button("Switch model", icon: .sparkles, role: .plain, size: .small) {
-                                on press: set(pending_scope, "")
-                                    .then(
-                                        set(pending_timed_out, ""),
-                                    )
-                                    .then(set(place, "/models"))
-                            }
-                            ui.Button("Dismiss", role: .plain, size: .small) {
-                                on press: set(pending_scope, "").then(set(pending_timed_out, ""))
-                            }
+                        ui.Button("Dismiss", role: .plain, size: .small) {
+                            on press: set(pending_scope, "").then(set(pending_timed_out, ""))
                         }
                     }
                 } else {
                     after 45s: set(pending_timed_out, scope)
-                    every 1s: set(wait_secs, wait_secs + 1)
-                    let model_name = active_model_display(ag)
-                    let status_copy = if wait_secs >= 12 and model_name != "" {
-                        std.say("{model_name} is still working…")
-                    } else if model_name != "" {
-                        std.say("Thinking… ({model_name})")
-                    } else { std.say("Thinking…") }
-                    row(gap: .tight, align: .center, padding: .related) {
-                        chat.pending_status(status_copy)
-                        if wait_secs >= 2 {
-                            ui.Text(
-                                chat.format_duration(wait_secs * 1000),
-                                role: .caption,
-                                secondary: true,
-                            )
-                        }
-                    }
+                    ui.Text("Waiting for a reply", role: .caption, secondary: true)
                 }
             }
-        }
-    } else if let m = last {
-        if m.turn == "" and created(m)?.who == invoker.principal() {
-            chat.pending_status("Thinking…")
         }
     }
 }
