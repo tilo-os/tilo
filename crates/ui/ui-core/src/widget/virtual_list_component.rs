@@ -257,6 +257,9 @@ pub struct VirtualListProps {
     /// viewer's own messages align to the trailing edge as compact prompt pills without a
     /// repeated self-header, while the other party's messages flow cleanly on the leading edge.
     pub dialogue: bool,
+    /// The reader of a dialogue. Only an exact author match gets a trailing prompt.
+    /// Without a reader, the native list keeps all author labels.
+    pub viewer: Option<Person>,
     /// The title over the list's tail group: the rows whose item says it is one of those done
     /// with ([`ListItemProps::tail`]) stand after every group, under it, closed until the
     /// person opens them. `None` leaves those rows among the others.
@@ -984,6 +987,7 @@ struct Face {
     page_column: bool,
     at_measure: bool,
     dialogue: bool,
+    viewer: Option<Person>,
     /// The rows stand in a tree: each under the row of the item it names.
     tree: bool,
     /// The rows the host renders as they are shown, by identity: they then change through
@@ -1008,6 +1012,7 @@ impl Face {
             page_column: props.page_column,
             at_measure: props.at_measure,
             dialogue: props.dialogue,
+            viewer: props.viewer.clone(),
             tree: props.tree,
             rendered: rendered(&props.rows),
             removed: props.removed.keys(),
@@ -1638,6 +1643,58 @@ fn attach(
     }
 }
 
+fn transcript_line(
+    author: &Person,
+    at: Option<Moment>,
+    clock: &ConversationClock,
+    continues: bool,
+    said: Element,
+    viewer: Option<&Person>,
+) -> Row {
+    use crate::widget::arrange::{Distribute, Sizing};
+    use crate::widget::{Surface, SurfaceLevel};
+
+    let message = Row::row().fill_width().align(Align::Start);
+    if viewer.is_some_and(|reader| reader.identity == author.identity) {
+        let prompt = Surface::new(SurfaceLevel::Raised, said).padded(Rhythm::Sibling);
+        return message.distribute(Distribute::End).push_fit(
+            Box::new(prompt),
+            Fit::hug().width(Sizing::hug().max(Length::Rem(34.0))),
+        );
+    }
+    // The author's face as every surface draws a member: an agent's mark or a person's disc,
+    // in the hue the workspace wears them in, showing the picture they set where they set one.
+    let avatar = Avatar::of(author.clone());
+    let message = if continues {
+        message.push(Box::new(avatar.placeholder()))
+    } else {
+        message.push(Box::new(avatar))
+    };
+    let said = if continues {
+        said
+    } else {
+        let name = author.name.clone();
+        let mut head = Row::row().push(Box::new(
+            Text::dynamic(move || name.clone()).with_role(TextRole::Label),
+        ));
+        if let Some(at) = at {
+            let time = clock.clock(at.0);
+            head = head.push(Box::new(
+                Text::dynamic(move || time.clone())
+                    .with_role(TextRole::Caption)
+                    .dimmed(),
+            ));
+        }
+        Box::new(
+            Stack::stack()
+                .gap(Rhythm::Tight)
+                .push(Box::new(head))
+                .push(said),
+        )
+    };
+    message.push_fit(said, Fit::fill(1.0))
+}
+
 /// A message of a transcript: its item's row, under its author and the time when the item names
 /// them. One author's messages, each within [`GROUPING_WINDOW_SECS`] of the one before it on the
 /// same day, show the author's avatar and name once, over the first of them; the others line up
@@ -1648,6 +1705,7 @@ fn message_of(
     unread: Option<&str>,
     feel: tilo_ui_base::motion::Feel,
     measure: Option<Length>,
+    viewer: Option<&Person>,
 ) -> Element {
     let first_unread = unread.is_some_and(|item| {
         rows.with_facts(key, |props| {
@@ -1692,44 +1750,13 @@ fn message_of(
         let row = row_of(rows, key, feel, None, RowBuild::default());
         return page_row(under_unread(row, first_unread), RUN_GAP, measure);
     };
-    // The author's face as every surface draws a member: an agent's mark or a person's disc,
-    // in the hue the workspace wears them in, showing the picture they set where they set one.
-    let avatar = Avatar::of(author.clone());
-    let message = Row::row().fill_width().align(Align::Start);
-    let message = if continues {
-        message.push(Box::new(avatar.placeholder()))
-    } else {
-        message.push(Box::new(avatar))
-    };
-    let said = if continues {
-        said
-    } else {
-        let name = author.name.clone();
-        let mut head = Row::row().push(Box::new(
-            Text::dynamic(move || name.clone()).with_role(TextRole::Label),
-        ));
-        if let Some(at) = at {
-            let time = clock.clock(at.0);
-            head = head.push(Box::new(
-                Text::dynamic(move || time.clone())
-                    .with_role(TextRole::Caption)
-                    .dimmed(),
-            ));
-        }
-        Box::new(
-            Stack::stack()
-                .gap(Rhythm::Tight)
-                .push(Box::new(head))
-                .push(said),
-        )
-    };
+    let message = transcript_line(&author, at, &clock, continues, said, viewer);
     let read_by: Vec<Person> = rows
         .with_facts(key, |item| item.read_by)
         .unwrap_or_default()
         .into_iter()
         .filter(|who| who.identity != author.identity)
         .collect();
-    let message = message.push_fit(said, Fit::fill(1.0));
     let message = if read_by.is_empty() {
         message
     } else {
@@ -1904,7 +1931,8 @@ impl Described for DescribedList {
             narrow,
             page_column,
             at_measure,
-            dialogue: _,
+            dialogue,
+            viewer,
             tail_title,
             tree,
             ungrouped_title,
@@ -1946,9 +1974,10 @@ impl Described for DescribedList {
             let marked = unseen.borrow().clone();
             let divider = Rc::clone(&unseen);
             let measure = at_measure.then_some(Length::Rem(MEASURE_REM));
+            let reader = viewer.filter(|_| dialogue);
             let mut list = VirtualList::new(rows, MESSAGE_ESTIMATE, move |rows, _, key| {
                 let unread = divider.borrow().clone();
-                message_of(rows, key, unread.as_deref(), feel, measure)
+                message_of(rows, key, unread.as_deref(), feel, measure, reader.as_ref())
             })
             .flush()
             // Messages use the full column between scrolls. The shared

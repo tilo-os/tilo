@@ -2576,6 +2576,7 @@ view transcript(
         page_column: true,
         at_measure: true,
         dialogue: true,
+        viewer: .some(invoker.principal()),
         unseen_from: unseen,
     ) {
         for m in said {

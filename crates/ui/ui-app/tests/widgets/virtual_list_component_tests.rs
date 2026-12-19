@@ -270,6 +270,48 @@ fn find_widget(node: &tilo_ui_app::headless::InspectionNode, widget: &str, out: 
     }
 }
 
+#[test]
+fn a_dialogue_sets_only_the_readers_own_words_on_the_trailing_edge() {
+    use tilo_ui_app::headless::InspectionNode;
+
+    fn prompt(node: &InspectionNode) -> Option<&InspectionNode> {
+        if node.widget == "Surface" {
+            return Some(node);
+        }
+        node.children.iter().find_map(prompt)
+    }
+
+    for dialogue in [true, false] {
+        let laid = laid_out(DescribedList::from_props(
+            "transcript",
+            VirtualListProps {
+                page_column: true,
+                dialogue,
+                // The reader has the same name as a different author.
+                viewer: Some(Person::new(
+                    tilo_actions::MemberId::person("person-1"),
+                    "Writer 0",
+                )),
+                rows: transcript_messages(|_| Vec::new()),
+                ..VirtualListProps::default()
+            },
+        ));
+        let mut faces = Vec::new();
+        find_widget(&laid, "Avatar", &mut faces);
+        assert!(faces.iter().any(|name| name == "Writer 0"));
+        assert_eq!(faces.iter().any(|name| name == "Writer 1"), !dialogue);
+        if dialogue {
+            let [x, _, width, _] = prompt(&laid).expect("reader's prompt").rect;
+            assert!(
+                width > 0.0 && x > laid.rect[2] - x - width,
+                "prompt at {x} with width {width}"
+            );
+        } else {
+            assert!(prompt(&laid).is_none());
+        }
+    }
+}
+
 /// Who has read to a line shows on that line alone: each reader's face stands once, on the
 /// message their reading ends at, and the author never beside their own words.
 #[test]
