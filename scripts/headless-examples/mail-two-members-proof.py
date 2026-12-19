@@ -276,7 +276,8 @@ def main() -> int:
         build(apps="")
     summary: dict = {"proof": "mail-two-members", "passed": False}
     try:
-        with joined(out, apps="", tapps=mail_tapp(out / "tapps"), names=("Ada", "Bo")) as (
+        with joined(out, apps="", new_workspace=True, tapps=mail_tapp(out / "tapps"),
+                names=("Ada", "Bo")) as (
                 ada, bo, workspace, _link):
             summary["workspace"] = workspace
             # Ada opens Mail on the strip they share and lets it reach the servers it names;

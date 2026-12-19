@@ -173,7 +173,8 @@ def main() -> int:
     out = args.out.resolve()
     if args.build:
         build(apps="")
-    with joined(out, apps="", tapps=chat_tapp(out / "tapps"), names=("Ada", "Bo")) as (
+    with joined(out, apps="", new_workspace=True, tapps=chat_tapp(out / "tapps"),
+            names=("Ada", "Bo")) as (
             ada, bo, _workspace, _link):
         reads, her_reads = accessibility_bus(bo), accessibility_bus(ada)
         last: dict[str, list[str]] = {}

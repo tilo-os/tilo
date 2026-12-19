@@ -57,6 +57,44 @@ def front_workspace(session: Session) -> dict | None:
     return next(iter(held.values()), None)
 
 
+def active_held(state: dict) -> str | None:
+    """The shell and its workspace service must agree in the same reading."""
+    if (state.get("chrome") or {}).get("session_locked") is not False:
+        return None
+    tree = state.get("workspace_tree") or {}
+    active = tree.get("active")
+    if (active and any(row["id"] == active for row in tree.get("workspaces") or [])
+            and any(row["workspace"] == active for row in state.get("held_workspaces") or [])):
+        return active
+    return None
+
+
+def make_shared_workspace(host: Session) -> str:
+    """The first workspace is personal. Make one from the bar and wait for it to be held."""
+    def initial():
+        state = host.state_dump()
+        if active_held(state):
+            return {row["id"] for row in state["workspace_tree"]["workspaces"]}
+        return None
+
+    before = until("the host's first workspace", initial)
+    answer = host.invoke(SHELL, WORKSPACE_COMMANDS, "new-workspace", {})
+    if not isinstance(answer, dict) or set(answer) != {"Completed"}:
+        raise Failed("the shell did not complete making a workspace")
+
+    def founded():
+        state = host.state_dump()
+        active = active_held(state)
+        if not active or active in before:
+            return None
+        added = {row["id"] for row in state["workspace_tree"]["workspaces"]} - before
+        if added != {active}:
+            raise Failed("more than one workspace appeared while making the shared workspace")
+        return active
+
+    return until("the host to hold its new workspace in front", founded)
+
+
 def identity_record(state: Path) -> Path:
     """The person's active identity record, resolved the way the product resolves it
     (`tilo_identity::store::account_active_identity_path`): each account keeps its own store under
@@ -92,13 +130,19 @@ def members_of(workspace: dict) -> list[str]:
     return sorted(members) if isinstance(members, dict) else []
 
 
-def invitation(host: Session) -> str:
+def invitation(host: Session, expected: str | None = None) -> str:
     """The link the host makes into the workspace in front, through the device's own action: the
     invitation resource's verb, named by its address and found in the catalogue whoever lists it."""
     row = until("the desktop to offer making an invitation",
                 lambda: next((row for row in host.actions("")
                               if address(row) == (INVITATIONS, "issue-invitation")), None))
-    answer = host.invoke_row(row, {"role": "editor", "expires_in_seconds": 3600})
+    if expected is not None and active_held(host.state_dump()) != expected:
+        raise Failed("the host left the shared workspace before inviting")
+    args = {"role": "editor", "expires_in_seconds": 3600}
+    if expected is not None:
+        # A switch between the last reading and dispatch must not redirect the invitation.
+        args["workspace"] = expected
+    answer = host.invoke_row(row, args)
     issued = (answer.get("Completed") or {}).get("output", {}).get("value") or {}
     link = issued.get("link")
     if not link:
@@ -135,12 +179,14 @@ def joined(
     apps: str = "notes",
     tapps: Callable[[Path], list[Path]] | None = None,
     build_first: bool = False,
+    new_workspace: bool = False,
     remote: str | None = None,
     names: tuple[str, str] | None = None,
-) -> Iterator[tuple[Session, Session, dict, str]]:
+) -> Iterator[tuple[Session, Session, str, str]]:
     """The host's session and the peer's, in one workspace, both in it.
 
     `out` is the run directory: each session's state, its log and the invitation go under it.
+    `new_workspace` starts with clean profiles and creates a shared workspace before inviting.
     `tapps` builds what both sessions install besides `apps`, from the host's prepared state, so an
     app that is not the tree's own signed package is installed by both. What is yielded is the two
     sessions, the workspace's id, and the link the peer came in by; both
@@ -148,6 +194,8 @@ def joined(
     each person's own card keeps the name they gave; without them each goes by their account's.
     """
     out = Path(out).resolve()
+    if new_workspace and any((out / side).exists() for side in ("host", "peer")):
+        raise Failed("a new shared workspace needs a fresh run directory")
     if build_first:
         build(apps=apps, remote=remote)
     if not (BUILD / "bin/tilo-session").is_file():
@@ -164,19 +212,26 @@ def joined(
             name_person(session.state, name)
         installed = tapps(host.state) if tapps is not None else None
         host.start(apps=apps, fresh=True, out=out, tag="host", tapps=installed)
-        workspace = front_workspace(host)
-        if workspace is None:
-            raise Failed("the host's shell holds no workspace to invite into")
-        link = invitation(host)
+        if new_workspace:
+            workspace = make_shared_workspace(host)
+        else:
+            front = front_workspace(host)
+            if front is None:
+                raise Failed("the host's shell holds no workspace to invite into")
+            workspace = front["id"]
+        link = invitation(host, workspace if new_workspace else None)
         invitation_path = out / "invitation.txt"
         invitation_path.write_text(link)
         peer.start(apps=apps, fresh=True, out=out, tag="peer", tapps=installed,
                    env={JOIN_INVITATION: str(invitation_path)})
-        workspace = until("the peer to hold the host's workspace",
-                     lambda: (workspace["id"] if workspace["id"] in workspaces(peer) else None),
-                     JOINING_BOUND, 0.5)
+        until("the peer to show the host's workspace in its tree",
+              lambda: workspace in workspaces(peer), JOINING_BOUND, 0.5)
         for session in (host, peer):
             stand_in(session, workspace)
+        if new_workspace:
+            until("both devices to hold the shared workspace in front",
+                  lambda: all(active_held(device.state_dump()) == workspace
+                              for device in (host, peer)), JOINING_BOUND, 0.5)
         yield host, peer, workspace, link
     except Exception:
         # Both desktops as they stood when a step failed.
