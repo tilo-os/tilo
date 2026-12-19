@@ -1365,6 +1365,7 @@ fn toml_like(value: serde_json::Value) -> tilo_actions::surface::Surface {
 mod placed_reads;
 
 mod store {
+    mod compound;
     use super::*;
     use collab_types::store::Resource;
     use tilo_resource_store::store::DOCUMENT_LIMIT;

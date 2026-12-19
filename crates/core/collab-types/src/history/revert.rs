@@ -150,6 +150,22 @@ pub fn run_bounds(
     run: &ChangeRange,
 ) -> Result<(Vec<ChangeHash>, Vec<ChangeHash>, usize), RevertError> {
     let versions = tilo_resource::history::versions(doc);
+    let bounds = locate(doc, run, &versions)?;
+    Ok((bounds.before, bounds.after, bounds.covered))
+}
+
+struct Bounds {
+    before: Vec<ChangeHash>,
+    after: Vec<ChangeHash>,
+    covered: usize,
+    next: usize,
+}
+
+fn locate(
+    doc: &mut AutoCommit,
+    run: &ChangeRange,
+    versions: &[tilo_resource::history::Version],
+) -> Result<Bounds, RevertError> {
     let mut first = None;
     let mut last = None;
     for (index, v) in versions.iter().enumerate() {
@@ -178,7 +194,15 @@ pub fn run_bounds(
     let after = tilo_resource::history::prefix_heads(doc, i1);
     // `i1 >= i0` was just checked above, so the subtraction never
     // saturates and the result matches `i1 - i0 + 1` exactly.
-    Ok((before, after, i1.saturating_sub(i0).saturating_add(1)))
+    Ok(Bounds {
+        before,
+        after,
+        covered: i1.saturating_sub(i0).saturating_add(1),
+        // The entire frontier above belongs to this exact prefix, even
+        // with concurrent heads. Each new change adds its own unique hash,
+        // so no earlier prefix can have the same frontier.
+        next: i1.saturating_add(1),
+    })
 }
 
 /// Structural sequence work returns `None` on purpose: `write_patches`
@@ -218,25 +242,6 @@ fn writes_text(doc: &AutoCommit, p: &Patch) -> bool {
             | PatchAction::Insert { .. }
             | PatchAction::PutSeq { .. }
     ) && matches!(doc.object_type(&p.obj), Ok(ObjType::Text))
-}
-
-/// Index of the first change after the run bracketed by `after`.
-///
-/// Found by walking prefix frontiers rather than comparing hashes, because
-/// the run's last change need not be the only head of that prefix — with
-/// two members a prefix can have several concurrent frontiers.
-fn first_index_after(doc: &mut AutoCommit, after: &[ChangeHash], total: usize) -> usize {
-    let after_set: HashSet<ChangeHash> = after.iter().copied().collect();
-    for i in 0..total {
-        let hs: HashSet<ChangeHash> = tilo_resource::history::prefix_heads(doc, i)
-            .into_iter()
-            .collect();
-        if hs == after_set {
-            // `i < total` inside this loop, so this never saturates.
-            return i.saturating_add(1);
-        }
-    }
-    total
 }
 
 /// Objects the run brought into existence.
@@ -351,14 +356,15 @@ fn made_after_run(
 /// the inverse would delete it outright.
 fn later_writers(
     doc: &mut AutoCommit,
-    (before, after): (&[ChangeHash], &[ChangeHash]),
+    bounds: &Bounds,
+    versions: &[tilo_resource::history::Version],
     by: Option<&str>,
     invoker: Option<&tilo_actions::Actor>,
     forward: &mut Option<Vec<Patch>>,
 ) -> Later {
-    let versions = tilo_resource::history::versions(doc);
+    let (before, after) = (&bounds.before, &bounds.after);
     let saw_run = made_after_run(doc, before, after);
-    let start_at = first_index_after(doc, after, versions.len());
+    let start_at = bounds.next;
     // What the step made and what it wrote are read only where a change was
     // made after it: with none, nobody could have built on it, so taking the
     // step back reads none of its characters (a paste nobody touched since).
@@ -633,8 +639,9 @@ pub fn plan_revert(
     by: Option<&str>,
     authors: &dyn ResolveAuthor,
 ) -> Result<RevertOutcome, RevertError> {
-    let (before, after, covered) = run_bounds(doc, run)?;
-    Ok(plan(doc, (&before, &after, covered), (by, None), authors).0)
+    let versions = tilo_resource::history::versions(doc);
+    let bounds = locate(doc, run, &versions)?;
+    Ok(plan(doc, &bounds, &versions, (by, None), authors).0)
 }
 
 /// The revert of the changes between `before` and `after` (`covered` of
@@ -643,13 +650,15 @@ pub fn plan_revert(
 /// to write it.
 fn plan(
     doc: &mut AutoCommit,
-    (before, after, covered): (&[ChangeHash], &[ChangeHash], usize),
+    bounds: &Bounds,
+    versions: &[tilo_resource::history::Version],
     (by, invoker): (Option<&str>, Option<&tilo_actions::Actor>),
     authors: &dyn ResolveAuthor,
 ) -> (RevertOutcome, Vec<(Patch, bool)>) {
+    let (before, after) = (&bounds.before, &bounds.after);
     let inverse = doc.diff(after, before);
     let mut forward = None;
-    let later = later_writers(doc, (before, after), by, invoker, &mut forward);
+    let later = later_writers(doc, bounds, versions, by, invoker, &mut forward);
     let rewritten = text::rewritten(
         doc,
         forward.as_deref().unwrap_or_default(),
@@ -661,7 +670,7 @@ fn plan(
         inverse,
         (&later.slots, &rewritten),
         after,
-        covered,
+        bounds.covered,
         authors,
     )
 }
@@ -685,8 +694,9 @@ pub fn revert_invocation(
     by: Option<&str>,
     authors: &dyn ResolveAuthor,
 ) -> Result<RevertOutcome, RevertError> {
-    let (before, after, covered) = run_bounds(doc, run)?;
-    let (mut outcome, patches) = plan(doc, (&before, &after, covered), (by, None), authors);
+    let versions = tilo_resource::history::versions(doc);
+    let bounds = locate(doc, run, &versions)?;
+    let (mut outcome, patches) = plan(doc, &bounds, &versions, (by, None), authors);
 
     if !patches.iter().any(|(_, apply)| *apply) {
         return Ok(outcome);
@@ -694,7 +704,7 @@ pub fn revert_invocation(
     let pending_before = doc.pending_ops();
     // `after` is the state the reverted elements still exist in; `before` is the
     // state a re-inserted element's boundary is expressed in.
-    write_selected_patches(doc, patches, &before, &after);
+    write_selected_patches(doc, patches, &bounds.before, &bounds.after);
     outcome.wrote = doc.pending_ops() > pending_before;
     Ok(outcome)
 }
@@ -763,21 +773,28 @@ fn revert_changes_keeping(
     authors: &dyn ResolveAuthor,
     keep: &dyn Fn(&Patch) -> bool,
 ) -> Result<Vec<RevertOutcome>, RevertError> {
+    if changes.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Planning reads one committed snapshot. No patches are written until
+    // every plan is complete. A subsequent command reads its own versions.
+    let versions = tilo_resource::history::versions(doc);
     let mut plans = Vec::with_capacity(changes.len());
     for (hash, actor) in changes {
         let run = ChangeRange::single(entry_id_from_hash(&hash.to_string()));
-        let (before, after, covered) = run_bounds(doc, &run)?;
+        let bounds = locate(doc, &run, &versions)?;
         let invoker = tilo_actions::entry_of(doc.committed_document(), *hash)
             .and_then(|context| context.invoker)
             .map(|invoker| invoker.acting.by);
         let (outcome, mut patches) = plan(
             doc,
-            (&before, &after, covered),
+            &bounds,
+            &versions,
             (Some(actor), invoker.as_ref()),
             authors,
         );
         patches.retain(|(patch, _)| keep(patch));
-        plans.push((outcome, patches, before, after));
+        plans.push((outcome, patches, bounds.before, bounds.after));
     }
     Ok(plans
         .into_iter()
@@ -975,6 +992,39 @@ mod replay_regressions {
         let block = doc.insert_object(list, index, ObjType::Map).unwrap();
         doc.put(&block, "label", label).unwrap();
         block
+    }
+
+    #[test]
+    fn a_revert_at_concurrent_heads_keeps_the_next_peer_edit() {
+        let mut doc = AutoCommit::new().with_actor(ActorId::from(b"alice".as_slice()));
+        let mut peer = doc.fork().with_actor(ActorId::from(b"bob".as_slice()));
+        for (writer, key) in [(&mut doc, "title"), (&mut peer, "place")] {
+            writer.put(ROOT, key, "Maple").unwrap();
+            writer.put(ROOT, format!("{key}-draft"), true).unwrap();
+            writer.commit();
+        }
+        tilo_automerge::ApplyIncoming::merge_incoming(&mut doc, &mut peer).unwrap();
+        assert_eq!(doc.get_heads().len(), 2);
+        let versions = tilo_resource::history::versions(&mut doc);
+        let last = versions.last().unwrap();
+        let key = if last.actor == doc.get_actor().to_hex_string() {
+            "title"
+        } else {
+            "place"
+        };
+        doc.set_actor(ActorId::from(b"casey".as_slice()));
+        doc.put(ROOT, key, "Cedar").unwrap();
+        doc.commit();
+        let run = ChangeRange::single(entry_id_from_hash(&last.hash.to_string()));
+        let result = revert_invocation(&mut doc, &run, None, &crate::history::TestWords).unwrap();
+        assert!(result.wrote);
+        assert_eq!(result.kept.len(), 1);
+        assert_eq!(
+            doc.get(ROOT, key).unwrap().unwrap().0.as_str(),
+            Some("Cedar")
+        );
+        assert!(doc.get(ROOT, format!("{key}-draft")).unwrap().is_none());
+        assert_eq!(doc.length(ROOT), 3);
     }
 
     #[test]

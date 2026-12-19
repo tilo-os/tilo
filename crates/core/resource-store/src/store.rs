@@ -55,11 +55,13 @@ use crate::schema::{MIGRATE_VERB, Schema};
 use tilo_actions::remote::argument_parts::Held as Kept;
 use tilo_automerge::read::ReadTyped as _;
 
+mod inverse;
 mod layered;
 mod named;
 mod past;
 mod readers;
 mod recent;
+mod undo;
 pub use readers::RecordReader;
 
 /// The most resources one document holds before the next one starts.
@@ -1913,48 +1915,6 @@ impl Store {
         out
     }
 
-    /// What an undo of a step that touched `doc_id` leaves out: a dropped field's write.
-    fn gone_fields(&mut self, doc_id: &str) -> impl Fn(&Patch) -> bool + 'static {
-        let held: BTreeSet<String> = match collab_types::touch::content_of(doc_id) {
-            Some((_, resource)) => BTreeSet::from([resource]),
-            None => self
-                .index
-                .held(doc_id)
-                .map(|(_, id)| id.to_owned())
-                .collect(),
-        };
-        let contents: Vec<String> = self
-            .index
-            .documents()
-            .filter(|doc| collab_types::touch::content_of(doc).is_some())
-            .map(str::to_owned)
-            .collect();
-        let mut names: BTreeSet<String> = BTreeSet::new();
-        for content in contents {
-            let Some((_, resource)) = collab_types::touch::content_of(&content) else {
-                continue;
-            };
-            if held.contains(&resource)
-                && let Ok(Some(doc)) = self.existing(&content)
-            {
-                names.extend(retired_in(doc));
-            }
-        }
-        move |patch: &Patch| {
-            let last = match &patch.action {
-                PatchAction::PutMap { key, .. } | PatchAction::DeleteMap { key } => key.as_str(),
-                _ => match patch.path.last().and_then(|(_, prop)| match prop {
-                    Prop::Map(key) => Some(key.as_str()),
-                    Prop::Seq(_) => None,
-                }) {
-                    Some(key) => key,
-                    None => return false,
-                },
-            };
-            names.contains(last)
-        }
-    }
-
     /// The gesture a change of `invocation` in `docs` names, with the invoker it names: `None`
     /// for an invocation that is a step of its own.
     fn gesture_of(&mut self, docs: &[String], invocation: &str) -> Option<(String, String)> {
@@ -1992,45 +1952,7 @@ impl Store {
     /// # Errors
     /// When a document cannot be read, or refuses the change.
     pub fn undo(&mut self, invocation: &str, stamp: &Stamp) -> Result<Vec<Written>, StoreError> {
-        // The resources first, then their contents: a resource the undo puts back holds its
-        // content again, and the content of one it removes goes with it.
-        let mut docs: Vec<String> = self.index.documents().map(str::to_owned).collect();
-        docs.sort_by_key(|doc| collab_types::touch::content_resource(doc).is_some());
-        // The gesture the invocation is one call of (a letter of a burst of typing, each letter a
-        // press of its own), and whose: the undo takes back the whole of it, in one change of
-        // each document, as it takes back one invocation.
-        let gesture = self.gesture_of(&docs, invocation);
-        let gesture = gesture
-            .as_ref()
-            .map(|(gesture, invoker)| (gesture.as_str(), invoker.as_str()));
-        let mut written = Vec::new();
-        for doc_id in docs {
-            let readers = self.index.readers(&doc_id).unwrap_or_default().to_owned();
-            // A step through history says what it takes back in arguments of its own.
-            let called = self.stamp_for(&doc_id, stamp, &Kept::mark());
-            // A field the type no longer declares is no-op of the undo: it was dropped when the
-            // version that retired it began running, and taking an older step back must not put
-            // it back, nor fail the rest of the step over it.
-            let gone = self.gone_fields(&doc_id);
-            let kept = |patch: &Patch| !gone(patch);
-            let Some(doc) = self.existing(&doc_id)? else {
-                continue;
-            };
-            let Some(change) = collab_types::history::revert::revert_changes_stamped(
-                doc, invocation, gesture, &called, &kept,
-            )?
-            else {
-                continue;
-            };
-            self.kept_call(&doc_id, &called);
-            self.apply(&doc_id, &readers, change.clone())?;
-            written.push(Written {
-                doc: doc_id,
-                readers,
-                change,
-            });
-        }
-        Ok(written)
+        self.undo_many(&[invocation], stamp)
     }
 
     /// The invocations of `invoker`'s last `steps` steps still in effect (`undo`), newest first: a
@@ -4272,9 +4194,8 @@ impl Store {
         Ok(())
     }
 
-    /// Applies `change`, admitted, to `doc_id`, and indexes the resources it touched.
-    fn apply(&mut self, doc_id: &str, readers: &str, change: AmChange) -> Result<(), StoreError> {
-        if let Some(stamp) = Stamp::of(&change) {
+    fn note_applied(&mut self, doc_id: &str, change: &AmChange) {
+        if let Some(stamp) = Stamp::of(change) {
             self.note_group(doc_id, &stamp);
             // A store takes many documents' writes; the calls of writes long taken in are read
             // from their documents again when a change names one.
@@ -4283,6 +4204,11 @@ impl Store {
             }
             self.calls.keep(&stamp);
         }
+    }
+
+    /// Applies `change`, admitted, to `doc_id`, and indexes the resources it touched.
+    fn apply(&mut self, doc_id: &str, readers: &str, change: AmChange) -> Result<(), StoreError> {
+        self.note_applied(doc_id, &change);
         let doc = self.doc(doc_id)?;
         let before = doc.get_heads();
         // A document of one record's content holds no resources of the store's and names no
@@ -4296,8 +4222,13 @@ impl Store {
         let mut log = PatchLog::active();
         doc.apply_changes_log_patches(vec![change], &mut log)?;
         let patches = doc.make_patches(&mut log);
+        let touched = Self::touched_rows(&patches);
+        self.index_resources(doc_id, readers, Some((touched, &patches, &before)))
+    }
+
+    fn touched_rows(patches: &[Patch]) -> BTreeSet<String> {
         let mut touched = BTreeSet::new();
-        for patch in &patches {
+        for patch in patches {
             let top = match (patch.path.first(), &patch.action) {
                 (Some((_, Prop::Map(key))), _)
                 | (
@@ -4311,7 +4242,7 @@ impl Store {
                 touched.insert(id.to_owned());
             }
         }
-        self.index_resources(doc_id, readers, Some((touched, &patches, &before)))
+        touched
     }
 
     /// Reads from `doc` the resources `only` names, beside what the change that touched them did
@@ -4323,10 +4254,26 @@ impl Store {
         readers: &str,
         only: Option<(BTreeSet<String>, &[automerge::Patch], &[ChangeHash])>,
     ) -> Result<(), StoreError> {
+        self.doc(doc_id)?;
+        let doc = Arc::clone(
+            self.docs
+                .get(doc_id)
+                .ok_or(StoreError::Document(automerge::AutomergeError::Fail))?,
+        );
+        self.index_loaded(doc_id, readers, &doc, only);
+        Ok(())
+    }
+
+    fn index_loaded(
+        &mut self,
+        doc_id: &str,
+        readers: &str,
+        doc: &Automerge,
+        only: Option<(BTreeSet<String>, &[Patch], &[ChangeHash])>,
+    ) {
         let (touched, edited) = only.map_or((None, None), |(touched, patches, before)| {
             (Some(touched), Some((patches, before)))
         });
-        let doc = self.doc(doc_id)?;
         let reads: Vec<(String, Option<(String, Resource)>)> = match touched {
             Some(touched) => touched
                 .into_iter()
@@ -4378,7 +4325,6 @@ impl Store {
                 self.know_document(doc_id, readers, parent.as_deref().unwrap_or(kind), count);
             }
         }
-        Ok(())
     }
 
     /// Notes that `doc` is a document of `owner`'s holding `count` resources, so a new resource
@@ -5708,6 +5654,19 @@ fn latest_steps(
             .map(|step| step.invocation.as_str()),
     );
     let undone: std::collections::HashSet<String> = undone.into_iter().map(str::to_owned).collect();
+    // A grouped Undo names several original calls. Taking that group back
+    // restores those calls to Undo. The move that restored them is not
+    // itself another Redo of the group.
+    let mut links = HashMap::new();
+    let mut grouped = BTreeSet::new();
+    for step in &all {
+        if let Some(target) = &step.undoes
+            && let Some(previous) = links.insert(&step.invocation, target)
+            && previous != target
+        {
+            grouped.insert(step.invocation.clone());
+        }
+    }
     all.sort_by_key(|step| std::cmp::Reverse((step.moment, step.op)));
     // Each step once, by its gesture where it is one: the newest call of a gesture stands for
     // it, and an undo of that call takes the rest of it back too.
@@ -5719,6 +5678,7 @@ fn latest_steps(
             continue;
         }
         let (picked, of) = match &step.undoes {
+            Some(target) if grouped.contains(target) => continue,
             Some(_) => (&mut redo, step.invocation.clone()),
             None => (
                 &mut undo,

@@ -222,9 +222,8 @@ fn write_into(
         Command::Remove { kind, id, stamp } => written.push(store.remove(&kind, &id, &stamp)?),
         Command::Undo { invocation, stamp } => written.extend(store.undo(&invocation, &stamp)?),
         Command::UndoMany { invocations, stamp } => {
-            for invocation in &invocations {
-                written.extend(store.undo(invocation, &stamp)?);
-            }
+            let steps: Vec<_> = invocations.iter().map(String::as_str).collect();
+            written.extend(store.undo_many(&steps, &stamp)?);
         }
         Command::Checkpoint {
             kind,
