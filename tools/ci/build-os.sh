@@ -108,6 +108,14 @@ case $arch in
   x86_64|aarch64) ;;
   *) echo "the OS builds on x86_64 or aarch64, not $arch" >&2; exit 2 ;;
 esac
+# Check every requested board before even the first image starts. A board
+# may follow other targets and shares their native compiler and RPM snapshot.
+for what in "${wanted[@]}"; do
+  [[ $what == board:* ]] || continue
+  board=${what#board:}
+  board_arch=$(python3 -I os/dev/hardware_profile.py --architecture "$board") || exit 2
+  [[ $board_arch == "$arch" ]] || { echo "the $board image builds on $board_arch, not on $arch" >&2; exit 2; }
+done
 mkdir -p "$target"
 target=$(realpath "$target")
 repo=$PWD
@@ -399,10 +407,7 @@ build_dev_image() {
 }
 
 build_board() {
-  local board=$1 board_arch
-  [[ -f os/hardware/profiles/$board.json ]] || { echo "no hardware profile os/hardware/profiles/$board.json" >&2; exit 2; }
-  board_arch=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["architecture"])' "os/hardware/profiles/$board.json")
-  [[ $board_arch == "$arch" ]] || { echo "the $board image builds on $board_arch, not on $arch" >&2; exit 2; }
+  local board=$1
   say "the $board image"
   assembler "bash tools/ci/publish/os-image.sh board $board /target/publish/os-dev/$arch /target/publish/os-board/$board"
 }

@@ -333,9 +333,7 @@ case ${1:-} in
     board=${2:?usage: os-image.sh board BOARD IN OUT}
     in=${3:?}
     out=${4:?}
-    profile=os/hardware/profiles/$board.json
-    [[ -f $profile ]] || die "no hardware profile $profile"
-    arch=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["architecture"])' "$profile")
+    arch=$(python3 -I os/dev/hardware_profile.py --architecture "$board")
     [[ $(uname -m) == "$arch" ]] || die "the $board image builds natively on $arch, not on $(uname -m)"
     guest_tools
     revision=$(git rev-parse --verify HEAD) || die 'the build names its commit: git = true'

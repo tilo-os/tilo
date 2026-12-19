@@ -620,6 +620,9 @@ def resolve_profile(root: Path, kver: str, architecture: str) -> Path | None:
 
 def main():
     try:
+        if len(sys.argv) == 3 and sys.argv[1] == "--architecture":
+            print(load_definition(sys.argv[2])["architecture"])
+            return
         if len(sys.argv) == 3 and sys.argv[1] == "--development-target":
             print(development_target(sys.argv[2])["target_update_ref"])
             return

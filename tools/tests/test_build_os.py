@@ -105,11 +105,24 @@ class BuildOsTests(unittest.TestCase):
             self.skipTest("no board of the other architecture")
         with tempfile.TemporaryDirectory() as target:
             result = subprocess.run(
-                ["bash", "tools/ci/build-os.sh", "--target", target, "--dry-run", "board", other],
+                ["bash", "tools/ci/build-os.sh", "--target", target, "--dry-run", "image", "board", other],
                 cwd=ROOT, capture_output=True, text=True,
             )
         self.assertEqual(result.returncode, 2)
         self.assertIn(f"the {other} image builds on", result.stderr)
+        self.assertNotIn("podman ", result.stderr)
+
+    def test_unknown_board_stops_before_creating_the_build_directory(self):
+        with tempfile.TemporaryDirectory() as work:
+            target = Path(work) / "build"
+            result = subprocess.run(
+                ["bash", "tools/ci/build-os.sh", "--target", target, "--dry-run",
+                 "image", "board", "missing-board"],
+                cwd=ROOT, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("unsupported hardware profile: missing-board", result.stderr)
+            self.assertFalse(target.exists())
 
     def test_a_local_kernel_reaches_every_layer_that_installs_one(self):
         board = board_for(ARCH)
