@@ -2193,12 +2193,15 @@ view making(a: Assistant, draft: State<RichText>, p: models.ModelProviders) {
                 }
             }
             if show_picker {
-                ui.ModalDialog(title: "Connect a model", open: show_picker, secondary: "Close") {
+                ui.ModalDialog(
+                    title: if sign_in != "" {
+                        std.say("Finish signing in")
+                    } else { std.say("Connect a model") },
+                    open: show_picker,
+                    secondary: if sign_in != "" { std.say("Cancel") } else { std.say("Close") },
+                ) {
                     on act_secondary: if sign_in != "" {
-                        models
-                            .cancel_sign_in(signIn: sign_in)
-                            .then(set(sign_in, ""))
-                            .then(close_picker)
+                        models.cancel_sign_in(signIn: sign_in).then(set(sign_in, ""))
                     } else { close_picker }
                     on dismiss: if sign_in != "" {
                         models
@@ -4010,18 +4013,24 @@ view setup(a: Assistant, p: models.ModelProviders, sign_in: State<Text>, onboard
                                 on press: copy_sign_in_code(sign_in_code)
                             }
                         }
+                    } else {
+                        ui.Text("Continue in the ChatGPT tab.", secondary: true)
                     }
                     row(gap: .related, align: .center, wrap: true) {
                         if sign_in_page != "" {
                             ui.Link(sign_in_page, label: "Open sign-in page")
                         }
-                        ui.Button("Cancel", role: .plain) {
-                            on press: models
-                                .cancel_sign_in(signIn: sign_in)
-                                .then(set(sign_in, ""))
-                                .then(set(sign_in_code, ""))
-                                .then(set(sign_in_page, ""))
-                                .then(set(note, ""))
+                        if not onboarding {
+                            ui.Button("Cancel", role: .plain) {
+                                on press: models
+                                    .cancel_sign_in(
+                                        signIn: sign_in,
+                                    )
+                                    .then(set(sign_in, ""))
+                                    .then(set(sign_in_code, ""))
+                                    .then(set(sign_in_page, ""))
+                                    .then(set(note, ""))
+                            }
                         }
                     }
                 }

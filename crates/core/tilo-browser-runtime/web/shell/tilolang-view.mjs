@@ -5427,6 +5427,14 @@ export function mountTilolangApp({
   /** Forward every typed action pressed inside the `.tl` view to the live workspace. */
   let forwardChain = Promise.resolve();
   let modelSignIn = null;
+  // The provider tab belongs to the whole sign-in, including gaps between polls.
+  let modelPopup = null;
+  function closeModelPopup(id) {
+    if (!modelPopup || modelPopup.id !== id) return;
+    const {tab} = modelPopup;
+    modelPopup = null;
+    try { if (!tab.closed) tab.close(); } catch { /* detached by the provider */ }
+  }
   let startingAssistant = null;
   let firstSendMessages;
   // With a model connected, the first Enter or Send can both create the
@@ -5808,6 +5816,7 @@ export function mountTilolangApp({
             return;
           }
           modelSignIn = null;
+          if (result?.state !== 'waiting') closeModelPopup(attempt.id);
           await answerPendingCall(p.call_id, {ok:true, output:result});
           if (result?.state === 'done') await hydrateFromWorkspace();
         });
@@ -5818,9 +5827,10 @@ export function mountTilolangApp({
         continue;
       }
 
-      if (targetApp === 'tilo.models' && normAction === 'cancel-sign-in' &&
-          modelSignIn?.id === (p.argument?.signIn ?? p.argument?.sign_in)) {
-        modelSignIn = null;
+      if (targetApp === 'tilo.models' && normAction === 'cancel-sign-in') {
+        const id = p.argument?.signIn ?? p.argument?.sign_in;
+        if (modelSignIn?.id === id) modelSignIn = null;
+        closeModelPopup(id);
       }
 
       // OAuth / device-code sign-in flow (`Sign in with ChatGPT`, `Sign in with GitHub Copilot`, accounts)
@@ -5844,6 +5854,11 @@ export function mountTilolangApp({
             const url = new URL(page);
             if (url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === '127.0.0.1')) {
               p._signInTab.location.replace(url.href);
+              const id = data?.signIn ?? data?.sign_in;
+              if (targetApp === 'tilo.models' && id) {
+                closeModelPopup(modelPopup?.id);
+                modelPopup = {id, tab:p._signInTab};
+              }
             } else p._signInTab.close();
           } else if (!page) p._signInTab?.close();
         } catch (err) {
@@ -8989,6 +9004,7 @@ export function mountTilolangApp({
     },
     dispose() {
       disposed = true;
+      closeModelPopup(modelPopup?.id);
       maskSecret();
       sendFailure?.close?.();
       clearAddressNotice();

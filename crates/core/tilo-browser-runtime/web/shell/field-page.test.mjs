@@ -10818,6 +10818,53 @@ test('checking a secret keeps the selection and masks it again outside the field
   })()`), ['text', 'text', 'password', 'password', 'replacement', 'password']);
 });
 
+test('Cancel closes only the matching model sign-in tab before the first poll', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, body:
+        '<button data-ev="press" data-k="start">Sign in</button>' +
+        '<button data-ev="press" data-k="old">Old</button>' +
+        '<button data-ev="press" data-k="current">Cancel</button>'});
+    }
+    export function web_act(_, raw) {
+      const {key} = JSON.parse(raw);
+      return JSON.stringify({ok:true, pressed:[{app:'tilo.models', call_id:key,
+        action:key === 'start' ? 'begin-sign-in' : 'cancel-sign-in', argument:{signIn:key}}]});
+    }
+    export function web_answer_call(_, id) {
+      window.lastAnswer = id;
+      return web_open_app();
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    window.open = () => window.popup = {opener:window, document:{body:{}}, closed:false,
+      location:{replace(url){window.destination = url;}}, close(){this.closed = true;}};
+    const client = {workspace:'garden', peer:{userPublicKey:'editor'}, onChanges(){return ()=>{};},
+      async invoke(app, action) {
+        return action === 'begin-sign-in' ? {signIn:'current', page:'https://example.test/auth'} : {};
+      }};
+    await new Promise(onReady => window.pane = mountTilolangApp({client, container:document.body,
+      appDir:'apps/tl/notes', appId:'so.tilo.notes', onReady}));
+  })()`);
+  const point = await tab.evaluate(`(() => {
+    const {x,y,width,height} = pane.surface.querySelector('button[data-k=start]').getBoundingClientRect();
+    return {x:x+width/2, y:y+height/2};
+  })()`);
+  for (const type of ['mousePressed','mouseReleased']) {
+    await tab.send('Input.dispatchMouseEvent', {...point, type, button:'left', clickCount:1});
+  }
+  await tab.waitFor('window.destination === "https://example.test/auth"');
+  assert.equal(await tab.evaluate('popup.opener === null'), true);
+  await tab.evaluate('pane.surface.querySelector("button[data-k=old]").click()');
+  await tab.waitFor('window.lastAnswer === "old"');
+  assert.equal(await tab.evaluate('popup.closed'), false);
+  await tab.evaluate('pane.surface.querySelector("button[data-k=current]").click()');
+  await tab.waitFor('popup.closed');
+});
+
 test('a sign-in timer pauses when hidden and Cancel wins over a late answer', async t => {
   const tab = await fixture(t, `
     export default function init() {}
