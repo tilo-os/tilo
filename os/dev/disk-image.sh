@@ -512,6 +512,9 @@ OUTDIR="$(cd "$OUTDIR" && pwd)"
 if [ "$(stat -f -c %T "$OUTDIR")" = v9fs ]; then
   die "disk image output $OUTDIR is on a 9p filesystem; use a native Linux filesystem for the raw build, then export the qcow2"
 fi
+if [ "$ENCRYPT" = 1 ] && { [ -e "$OUTDIR/recovery-key.txt" ] || [ -L "$OUTDIR/recovery-key.txt" ]; }; then
+  die "recovery-key.txt already exists; choose an empty output directory"
+fi
 RAW="$OUTDIR/disk.raw"
 QCOW="$OUTDIR/disk.qcow2"
 MNT="$OUTDIR/.mnt"
@@ -959,7 +962,6 @@ fi
 # `--require-tpm` is there for a caller that must not go on without it.
 RECOVERY_FILE=""
 if [ "$ENCRYPT" = 1 ]; then
-  enrolment_log="$OUTDIR/.enrol.log"
   enrol_args=(enrol "$ENC_LUKS" --key-file "$ENC_KEY")
   if [ -n "$ENC_STORE_PART" ]; then
     enrol_args+=(--store-part "$ENC_STORE_PART" --store-key-file "$ENC_STORE_KEY")
@@ -976,14 +978,20 @@ if [ "$ENCRYPT" = 1 ]; then
       break
     done
   fi
-  sudo -n "$ENC_DISK_ENCRYPT" "${enrol_args[@]}" >"$enrolment_log" 2>&1 \
-    || { cat "$enrolment_log" >&2; die "enrolling the encrypted root failed; see $enrolment_log"; }
+  # Never persist or replay the helper transcript, even on a late failure.
+  recovery_value=$(sudo -n "$ENC_DISK_ENCRYPT" "${enrol_args[@]}" 2>&1 | LC_ALL=C awk '
+    /::tilo-recovery-key::/ {
+      count++
+      if (sub(/^::tilo-recovery-key::/, "") && !/::tilo-recovery-key::/) value = $0
+    }
+    END { if (count == 1 && value ~ /^[[:graph:]]+$/) print value }
+  ') || {
+    status=$?
+    printf 'error: enrolling the encrypted root failed\n' >&2
+    exit "$status"
+  }
+  [ -n "$recovery_value" ] || die "expected exactly one recovery key from disk enrollment"
   RECOVERY_FILE="$OUTDIR/recovery-key.txt"
-  sed -n 's/^::tilo-recovery-key:://p' "$enrolment_log" | tail -1 > "$RECOVERY_FILE"
-  chmod 0600 "$RECOVERY_FILE"
-  [ -s "$RECOVERY_FILE" ] \
-    || die "no recovery key in the enrolment output; refusing a disk nothing can open"
-  msg "the encrypted root's recovery key is in $RECOVERY_FILE (0600), never in this log"
 fi
 
 # --- bib's customizations.user, replaced --------------------------------------
@@ -1276,7 +1284,7 @@ if [ "$ENCRYPT" = 1 ]; then
   # only what its owner's factors open.
   sudo -n "$ENC_DISK_ENCRYPT" finish "$ENC_LUKS" --key-file "$ENC_KEY" --mnt "$MNT" >&2 \
     || die "could not close the encrypted install"
-  msg "the encrypted root is closed; its recovery key is $RECOVERY_FILE"
+  msg "the encrypted root is closed"
 fi
 
 cleanup
@@ -1305,7 +1313,7 @@ if [ "$KEEP_RAW" = 1 ]; then
   sudo -n chown "$(id -u):$(id -g)" "$RAW"
   # As for the qcow2 below: a VM that boots it must not wait on its writeback.
   inenv "sync -- '$RAW'"
-  msg "DONE: $RAW"
+  finished_image=$RAW
 else
   msg "4/4 qemu-img convert -> $QCOW"
   sudo -n chown "$(id -u):$(id -g)" "$RAW"
@@ -1323,6 +1331,24 @@ else
   # sync() at switch-root) waits for that writeback: the release check's boot
   # budget then measured the host's disk, not the OS (run 60770, 47 s).
   inenv "sync -- '$QCOW'"
-  msg "DONE: $QCOW"
+  finished_image=$QCOW
   ls -lh "$QCOW" >&2
 fi
+
+# Publish only after the final image operation has succeeded.
+if [ -n "$RECOVERY_FILE" ]; then
+  (
+    private=$(mktemp "$OUTDIR/.recovery.XXXXXXXX")
+    trap 'rm -f -- "$private"' EXIT
+    printf '%s\n' "$recovery_value" > "$private" || {
+      status=$?
+      printf 'error: could not write the recovery file\n' >&2
+      exit "$status"
+    }
+    # Publish only a complete private file. Never follow a prior output link.
+    ln -T -- "$private" "$RECOVERY_FILE"
+  )
+  unset recovery_value
+  msg "the encrypted root's recovery key is in $RECOVERY_FILE (0600), never in this log" || true
+fi
+msg "DONE: $finished_image" || true

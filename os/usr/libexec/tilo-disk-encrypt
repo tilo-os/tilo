@@ -550,44 +550,54 @@ cmd_enrol() {
   # a shape here is what once aborted the whole enrolment: the pattern expected
   # eight groups of six characters, systemd emits eight groups of eight, and
   # under `set -e` the failed match took the remaining factors down with it.
-  if ! rec_key="$(systemd-cryptenroll "${unlock[@]}" --recovery-key "$dev" 2>"$scratch/rec.err")"; then
-    die "recovery-key enrolment failed; aborting rather than shipping a disk with no recoverable factor:"$'\n'"$(cat "$scratch/rec.err")"
-  fi
-  # Last non-blank line. The temporary install key still exists at this point,
-  # so an unreadable recovery key is a safe installation failure rather than a
-  # reason to finish a system whose owner has no usable hardware-loss fallback.
-  rec_key="$(printf '%s\n' "$rec_key" | sed -e 's/[[:space:]]*$//' -e '/^$/d' | tail -1 || true)"
-
-  if [ -n "$rec_key" ]; then
-    log ""
-    log "  ============================================================"
-    log "   RECOVERY KEY — write this down / save it off-device NOW."
-    log "   It unlocks the disk when no other factor can."
-    log ""
-    log "       $rec_key"
-    # The graphical installer consumes this into a persistent recovery-key
-    # card, so verbose image-copy output cannot scroll the only backup away.
-    log "::tilo-recovery-key::$rec_key"
-    log ""
-    if command -v qrencode >/dev/null 2>&1; then
-      qrencode -t ANSIUTF8 "$rec_key" 2>/dev/null || true
-    fi
-    log "  ============================================================"
-    log ""
-    # Prove the string just shown actually opens the volume. A recovery key that
-    # was displayed but does not work is indistinguishable, to its owner, from
-    # no recovery key at all — so read it back through cryptsetup rather than
-    # trusting that what we parsed is what was enrolled.
-    ( umask 0077; printf '%s' "$rec_key" > "$scratch/recovery" )
-    if cryptsetup open --test-passphrase --key-file "$scratch/recovery" "$dev" 2>/dev/null; then
-      log "  recovery key verified: it opens the volume."
-    else
-      die "the recovery key just enrolled did not open $dev; refusing to finish without a verified recovery factor"
-    fi
+  rec_key="$(systemd-cryptenroll "${unlock[@]}" --recovery-key "$dev" 2>/dev/null)" || {
+    local status=$?
+    log "error: recovery-key enrolment failed; refusing a disk without a recovery factor"
+    exit "$status"
+  }
+  # Accept exactly one unambiguous value, without assuming group lengths.
+  if [[ $rec_key =~ ^[[:graph:]]+$ && $rec_key != *::tilo-recovery-key::* ]]; then
+    # Verify before releasing anything to the owner.
+    ( umask 0077; printf '%s' "$rec_key" > "$scratch/recovery" ) || {
+      local status=$?
+      log "error: could not stage the recovery key for verification"
+      exit "$status"
+    }
+    private_factor "refusing to finish without a verified recovery factor" \
+      cryptsetup open --test-passphrase --key-file "$scratch/recovery" "$dev"
+    log "  recovery key verified: it opens the volume."
   else
     die "a recovery key slot was enrolled but its value could not be read back; refusing to finish without showing a usable recovery key"
   fi
 
+  # Return here even when a factor has its own early success return.
+  enrol_remaining_factors
+  # Diagnostics on stderr never carry recovery data. A direct terminal gets a
+  # card, while a consuming installer gets a single machine-readable line.
+  if [ -t 1 ]; then
+    printf '\nRECOVERY KEY — save it off-device now.\n%s\n' "$rec_key"
+    if command -v qrencode >/dev/null 2>&1; then
+      printf '%s' "$rec_key" | qrencode -t ANSIUTF8 2>/dev/null || true
+    fi
+  else
+    printf '::tilo-recovery-key::%s\n' "$rec_key"
+  fi
+}
+
+# A tool reading the recovery file may echo it even on failure. Only the
+# caller's fixed diagnostic and the tool's exit status are public.
+private_factor() {
+  local message=$1 status
+  shift
+  "$@" >/dev/null 2>&1 || {
+    status=$?
+    log "error: $message"
+    exit "$status"
+  }
+}
+
+# Uses the validated arguments and private scratch of cmd_enrol.
+enrol_remaining_factors() {
   # The store unlocks from its key file inside the root. Should the root ever
   # be unreadable, the same recovery key opens the store from any rescue
   # system, so the person's workspaces are never behind a factor they were not
@@ -595,11 +605,11 @@ cmd_enrol() {
   # does for the root's recovery slot, stretching it buys nothing.
   if [ -n "$store_part" ]; then
     log "  adding the recovery key to the store volume…"
-    cryptsetup luksAddKey --batch-mode "${INSTALL_KEY_KDF[@]}" --key-file "$store_key" \
-      --new-keyfile "$scratch/recovery" "$store_part" \
-      || die "could not add the recovery key to the store volume $store_part"
-    cryptsetup open --test-passphrase --key-file "$scratch/recovery" "$store_part" 2>/dev/null \
-      || die "the recovery key was added to $store_part but does not open it"
+    private_factor "could not add the recovery key to the store volume $store_part" \
+      cryptsetup luksAddKey --batch-mode "${INSTALL_KEY_KDF[@]}" --key-file "$store_key" \
+        --new-keyfile "$scratch/recovery" "$store_part"
+    private_factor "the recovery key did not open the store volume" \
+      cryptsetup open --test-passphrase --key-file "$scratch/recovery" "$store_part"
     log "  recovery key verified: it opens the store volume."
   fi
 
@@ -626,16 +636,16 @@ cmd_enrol() {
       log "  enrolling the TPM keyslot that opens this signed boot chain with nothing typed…"
       rollback_args=(--predictions "$predictions")
       [ -z "$rollback_state" ] || rollback_args+=(--state "$rollback_state")
-      tilo-rollback "${rollback_args[@]}" enroll --device "$dev" \
-        --generation "$generation" --recovery-key-file "$scratch/recovery" --automatic \
-        || die "TPM enrolment failed; the volume is unchanged and the recovery key remains valid"
+      private_factor "TPM enrolment failed; the encrypted install cannot finish" \
+        tilo-rollback "${rollback_args[@]}" enroll --device "$dev" \
+          --generation "$generation" --recovery-key-file "$scratch/recovery" --automatic
       log "  TPM keyslot enrolled and verified."
     fi
     [ "$require_tpm" -eq 0 ] \
       || die "enrol: --require-tpm needs a signed prediction for generation '${generation:-}', a TPM, and tilo-rollback"
     log "  no signed boot chain for this image (prediction for generation"
     log "  '${generation:-}', TPM and tilo-rollback), so no keyslot opens by itself."
-    log "  The recovery key above is this machine's way in."
+    log "  The recovery key below is this machine's way in."
   fi
 
   # (2) FIDO2, if a token was asked for. An explicit installer choice is a
@@ -643,8 +653,8 @@ cmd_enrol() {
   # still exists, stop and let the UI ask the owner to insert/touch the token.
   if [ "$want_fido2" -eq 1 ]; then
     log "  enrolling a FIDO2 security key (touch it now if prompted)…"
-    systemd-cryptenroll "${unlock[@]}" --fido2-device=auto "$dev" \
-      || die "FIDO2 enrolment failed; insert a compatible key, make sure it supports hmac-secret, and retry"
+    private_factor "FIDO2 enrolment failed; insert a compatible key with hmac-secret and retry" \
+      systemd-cryptenroll "${unlock[@]}" --fido2-device=auto "$dev"
     log "  FIDO2 key enrolled."
   fi
 
@@ -667,10 +677,10 @@ cmd_enrol() {
       log "  enrolling TPM2 + startup PIN against the signed generation $generation prediction…"
       rollback_args=(--predictions "$predictions")
       [ -z "$rollback_state" ] || rollback_args+=(--state "$rollback_state")
-      tilo-rollback "${rollback_args[@]}" enroll --device "$dev" \
-        --generation "$generation" --recovery-key-file "$scratch/recovery" \
-        --pin-file "$scratch/pin" \
-        || die "signed measured-boot TPM enrollment failed; the recovery key remains valid"
+      private_factor "signed measured-boot TPM enrollment failed" \
+        tilo-rollback "${rollback_args[@]}" enroll --device "$dev" \
+          --generation "$generation" --recovery-key-file "$scratch/recovery" \
+          --pin-file "$scratch/pin"
       log "  TPM2 + PIN enrolled and verified."
       [ "$account_password" -eq 0 ] || mark_account_password "$dev" "$slots_before"
       return 0
@@ -691,7 +701,7 @@ cmd_enrol() {
     log "  passphrase enrolled and verified to open the volume."
     [ "$account_password" -eq 0 ] || mark_account_password "$dev" "$slots_before"
   else
-    log "  no passphrase was supplied, so the RECOVERY KEY above is the boot"
+    log "  no passphrase was supplied, so the RECOVERY KEY below is the boot"
     log "  passphrase. Keep it; there is no other way in."
   fi
 }
