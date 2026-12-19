@@ -714,7 +714,9 @@ view dock_tile(
             }
         }
         ui.Magnify(
-            active: focused and look == .tiles and s.dock_fit == .full and extra == .none,
+            active: focused
+                and look == .tiles
+                and (s.editing != "" or s.dock_fit == .full and extra == .none),
             keep: if focused { front },
             scale: scale,
             tile: if look == .tiles {

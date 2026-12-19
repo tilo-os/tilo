@@ -1726,6 +1726,29 @@ fn changing_one_docks_size_leaves_the_other_at_its_chosen_size() {
 }
 
 #[test]
+fn preview_returns_to_the_moved_shortcut_on_its_own_dock() {
+    let mut shell = StagedWindow::staged(
+        "editing a dock shortcut",
+        (1280, 800),
+        tilo_ui_base::Theme::dark(),
+    );
+    settle(&mut shell);
+    assert!(shell.shows("2 / 3"), "{:?}", shell.said());
+    shell.press("Move later");
+    settle(&mut shell);
+    assert!(shell.shows("3 / 3"), "{:?}", shell.said());
+    shell.press("Preview");
+    settle(&mut shell);
+    assert!(!shell.shows("Move earlier"));
+    shell.press("Edit desktop");
+    settle(&mut shell);
+    assert!(shell.shows("3 / 3"), "{:?}", shell.said());
+    shell.press("Move earlier");
+    settle(&mut shell);
+    assert!(shell.shows("2 / 3"), "{:?}", shell.said());
+}
+
+#[test]
 fn the_dock_inspector_switches_pages_and_edits_the_live_run() {
     let mut shell = StagedWindow::staged(
         "editing the desktop",

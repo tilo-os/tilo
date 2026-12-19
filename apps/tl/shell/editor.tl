@@ -71,15 +71,17 @@ action move_chrome(s: Shell, element: Text, edge: Edge) (label: "Move to edge") 
 }
 
 action dock_drop(s: Shell, held: host.Resource, edge: Edge) (label: "Move to edge") {
+    // Moving the selected dock keeps its shortcut inspector open.
+    let shortcut = s.editing_shortcut
     if held.id() == s.id() {
         move_chrome(s, "dock", edge)
-        edit_desktop(s, "dock")
+        edit_desktop(s, "dock", if s.editing == "dock" { shortcut } else { "" })
     } else if held.id() == viewing.id() {
         move_chrome(s, "bar", edge)
         edit_desktop(s, "bar")
     } else if s.docks.any(d -> d.id() == held.id()) {
         move_chrome(s, held.id(), edge)
-        edit_desktop(s, held.id())
+        edit_desktop(s, held.id(), if s.editing == held.id() { shortcut } else { "" })
     }
 }
 
@@ -566,6 +568,9 @@ view desktop_editor(
     height_px: Float,
     previewing: State<Text>,
 ) {
+    // Keep the inspector's place when moving it to the other side of the screen.
+    state dock_page: Int = 0
+    state preview_shortcut: Text = ""
     let wide = not compact and room >= 1060.0
     let viewport = (height_px - if compact { 304.0 } else { 350.0 }).max(100.0).min(480.0)
     let element = if s.editing != "" { s.editing } else { previewing }
@@ -585,7 +590,16 @@ view desktop_editor(
     let between = room - 2.0 * (side + 24.0)
     if compact and has_left and has_right and between >= 176.0 {
         stack(at: if low { .bottom } else { .center }) {
-            edit_panel(s, compact, viewport, width.min(between), previewing, low)
+            edit_panel(
+                s,
+                compact,
+                viewport,
+                width.min(between),
+                previewing,
+                preview_shortcut,
+                dock_page,
+                low,
+            )
         }
     } else if compact and (leading or trailing) {
         stack(
@@ -600,12 +614,14 @@ view desktop_editor(
                 viewport,
                 width.min((room - side - 56.0).max(216.0)),
                 previewing,
+                preview_shortcut,
+                dock_page,
                 low,
             )
         }
     } else if not wide {
         stack(at: if low { .bottom } else { .center }) {
-            edit_panel(s, compact, viewport, width, previewing, low)
+            edit_panel(s, compact, viewport, width, previewing, preview_shortcut, dock_page, low)
         }
     } else {
         // Leave the edge drop lane clear, including when a handle other
@@ -622,7 +638,16 @@ view desktop_editor(
                     stack(min: edge_lane() * 1dp) {
                     }
                 }
-                edit_panel(s, compact, viewport, width, previewing, low)
+                edit_panel(
+                    s,
+                    compact,
+                    viewport,
+                    width,
+                    previewing,
+                    preview_shortcut,
+                    dock_page,
+                    low,
+                )
                 if not left {
                     stack(min: edge_lane() * 1dp) {
                     }
@@ -632,15 +657,26 @@ view desktop_editor(
     }
 }
 
+fn inspected_shortcut(s: Shell, extra: Option<ExtraDock>, key: Text) -> Option<DockItem> {
+    if key == "" {
+        .none
+    } else if let d = extra {
+        d.items.find(i -> i.key == key)
+    } else {
+        s.dock_items.find(i -> i.key == key) ?? unfiled_running(s).find(i -> i.key == key)
+    }
+}
+
 view edit_panel(
     s: Shell,
     compact: Bool,
     viewport: Float,
     width: Float,
     previewing: State<Text>,
+    preview_shortcut: State<Text>,
+    dock_page: State<Int>,
     low: Bool,
 ) {
-    state dock_page: Int = 0
     let desktop = s.editing == "windows" or s.editing == "layout"
     let dock_selected = not desktop and s.editing != "bar"
     // The bar and a dock may occupy the same edge. Shift the inspector
@@ -655,14 +691,9 @@ view edit_panel(
     let free = cases(Edge)
         .filter(edge -> edge != s.dock_edge and not s.docks.any(d -> d.edge == edge))
     let selected = s.docks.find(d -> d.id() == s.editing)
-    let picked: Option<DockItem> = if not dock_selected or s.editing_shortcut == "" {
-        .none
-    } else if let d = selected {
-        d.items.find(i -> i.key == s.editing_shortcut)
-    } else {
-        s.dock_items.find(i -> i.key == s.editing_shortcut)
-            ?? unfiled_running(s).find(i -> i.key == s.editing_shortcut)
-    }
+    let picked = if dock_selected {
+        inspected_shortcut(s, selected, s.editing_shortcut)
+    } else { .none }
     let room = if desktop or compact and dock_selected and picked == .none {
         (available - 44.0).max(100.0)
     } else { available }
@@ -692,12 +723,16 @@ view edit_panel(
             or s.docks.any(d -> d.id() == previewing) {
             previewing
         } else { "dock" }
+        // A removed dock must never select a same-named item on the primary dock.
+        let shortcut = if resume == previewing {
+            inspected_shortcut(s, s.docks.find(d -> d.id() == resume), preview_shortcut)?.key ?? ""
+        } else { "" }
         stack(gap: .none) {
             ui.FloatingPanel(width: width.min(208.0)) {
                 body: {
                     row(align: .center, distribute: .center) {
                         ui.Button("Edit desktop", icon: .sliders_horizontal, role: .plain) {
-                            on press: edit_desktop(s, resume).then(set(previewing, ""))
+                            on press: edit_desktop(s, resume, shortcut).then(set(previewing, ""))
                         }
                         ui.Button("Done", icon: .check, icon_only: true, role: .primary) {
                             on press: set(previewing, "")
@@ -741,6 +776,9 @@ view edit_panel(
                             } else if let d = selected { d.id() } else { s.id() }
                             editor_handle(s, s.editing, address, active)
                         }
+                        let preview = set(preview_shortcut, picked?.key ?? "")
+                            .then(set(previewing, s.editing))
+                            .then(finish_editing(s))
                         let inline_add = width >= 272.0 and not grip
                         ui.MenuButton(active, role: .plain) {
                             ui.MenuItem("Desktop", checked: desktop) {
@@ -759,7 +797,7 @@ view edit_panel(
                             }
                             if width < 244.0 {
                                 ui.MenuItem("Preview", icon: .eye) {
-                                    on choose: set(previewing, s.editing).then(finish_editing(s))
+                                    on choose: preview
                                 }
                             }
                             if not inline_add {
@@ -773,7 +811,7 @@ view edit_panel(
                         spacer()
                         if width >= 244.0 {
                             ui.Button("Preview", icon: .eye, icon_only: true, role: .plain) {
-                                on press: set(previewing, s.editing).then(finish_editing(s))
+                                on press: preview
                             }
                         }
                         if inline_add and not free.is_empty() {
