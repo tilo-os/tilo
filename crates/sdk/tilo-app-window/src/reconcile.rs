@@ -3184,7 +3184,7 @@ mod tests {
         fn draft(widget: &mut dyn Widget) -> &mut dyn Widget {
             if widget
                 .as_any()
-                .is_some_and(|any| any.is::<tilo_rich_edit::RichInput>())
+                .is_some_and(<dyn std::any::Any>::is::<tilo_rich_edit::RichInput>)
             {
                 return widget;
             }
