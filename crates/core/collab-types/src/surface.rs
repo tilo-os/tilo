@@ -259,6 +259,7 @@ pub struct KindSurface {
     resource: Arc<Surface>,
     /// Store actions on other resources in the same file that return this kind.
     producers: Vec<String>,
+    record_editable: bool,
 }
 
 impl KindSurface {
@@ -266,12 +267,13 @@ impl KindSurface {
     #[must_use]
     pub fn new(resource: Arc<Surface>) -> Self {
         Self {
+            record_editable: record_unit_editable(&resource.fields),
             resource,
             producers: Vec::new(),
         }
     }
 
-    fn from_file(file: &SurfaceFile, resource: &Surface) -> Self {
+    fn from_file(file: &SurfaceFile, resource: &Surface, in_store: bool) -> Self {
         let producers = file
             .resources
             .iter()
@@ -285,10 +287,39 @@ impl KindSurface {
             .map(|verb| verb.id.clone())
             .collect();
         Self {
+            record_editable: if in_store {
+                store_record_editable(file, resource)
+            } else {
+                record_unit_editable(&resource.fields)
+            },
             resource: Arc::new(resource.clone()),
             producers,
         }
     }
+}
+
+/// A collection of resources places each item as a record of its own kind.
+/// Its fields appear under the parent in the package for addressing edits,
+/// but neither the parent's placement nor its content stores them. Keep the
+/// collection itself and every inline field subject to the parent's checks.
+fn store_record_editable(file: &SurfaceFile, resource: &Surface) -> bool {
+    // The tilolang host declares its root creation verb. Native records
+    // can keep their items inline even when the app also names an item type.
+    if resource.verb(tilo_actions::CREATE_ACTION).is_none() {
+        return record_unit_editable(&resource.fields);
+    }
+    let mut fields = resource.fields.clone();
+    for field in resource.fields.iter().filter(|f| !f.path.contains('.')) {
+        if field.stored == "collection"
+            && let FieldType::Collection(item) = &field.ty
+            && let FieldType::Resource(kind) = item.as_ref()
+            && file.resource(kind).is_some()
+        {
+            let prefix = format!("{}.*.", field.path);
+            fields.retain(|f| !f.path.starts_with(&prefix));
+        }
+    }
+    record_unit_editable(&fields)
 }
 
 /// The storage patterns of a surface's unit fields: the keys a write falls under from the
@@ -400,7 +431,7 @@ impl ReceiptSurface for KindSurface {
             // one that could not refuses the edit whenever a read-only field sits anywhere in
             // it. A field kept as its own unit is not in the record unit, and the fields inside
             // such a unit are its own.
-            record_unit_editable(&self.resource.fields)
+            self.record_editable
         } else {
             // An edit inside a field (an outbox entry settled, a map's key) edits the field it
             // reaches, as the app offers it.
@@ -463,9 +494,9 @@ impl ReceiptSurface for KindSurface {
 /// Reads content by lowercase hex hash, from the record's workspace and app.
 type ReadContent = dyn Fn(&WrittenDocument<'_>, &str) -> Option<Vec<u8>> + Send + Sync;
 
-/// A surface file by its hash, and the kind of it a change is judged against (its own resource
-/// when `None`).
-type JudgedAs = ([u8; 32], Option<String>);
+/// A surface file by hash, the kind being judged (its own resource when
+/// `None`), and whether the store or the app holds the record.
+type JudgedAs = ([u8; 32], Option<String>, bool);
 
 /// Maximum number of parsed [`SurfaceFile`] entries retained per
 /// [`ContentSurfaces`] instance; past it the oldest parsed entry is evicted
@@ -496,7 +527,7 @@ impl ParsedSurfaces {
             };
             self.entries.remove(&oldest);
             self.judged
-                .retain(|(entry_hash, _), _| *entry_hash != oldest);
+                .retain(|(entry_hash, _, _), _| *entry_hash != oldest);
         }
         self.entries.insert(hash, file);
         self.order.push_back(hash);
@@ -561,7 +592,8 @@ impl SurfaceSource for ContentSurfaces {
             }
         }
         let named = named?;
-        let key = (*named, kind.map(str::to_owned));
+        let in_store = crate::is_store_document(document.document);
+        let key = (*named, kind.map(str::to_owned), in_store);
         if let Some(judged) = self.parsed.lock_recover().judged.get(&key) {
             return Some(Arc::clone(judged) as Arc<dyn ReceiptSurface>);
         }
@@ -570,7 +602,7 @@ impl SurfaceSource for ContentSurfaces {
             Some(kind) => file.resource(kind)?,
             None => file.own_resource()?,
         };
-        let judged = Arc::new(KindSurface::from_file(&file, surface));
+        let judged = Arc::new(KindSurface::from_file(&file, surface, in_store));
         self.parsed
             .lock_recover()
             .judged
@@ -694,6 +726,66 @@ field = "comments"
 params = []
 writes = ["document", "comments.*"]
 "#;
+
+    #[test]
+    fn a_store_record_does_not_include_the_records_in_its_collection() {
+        use crate::claim::ChangeClaim;
+        use crate::receipt::{Receipt, ReceiptRefusal, check_claims_by_kind};
+
+        let json = canonical(&serde_json::json!({"resources": [
+            {"kind":"Inbox","label":"Inbox","version":1,
+             "verbs":[{"id":"$create","label":"Create","kind":"undoable"}],
+             "fields":[
+                {"path":"reports","stored":"collection","type":{"collection":{"resource":"Report"}}},
+                {"path":"reports.*.decision","stored":"value","type":"text","readonly":true}
+             ]},
+            {"kind":"Report","label":"Report","version":1,"fields":[
+                {"path":"decision","stored":"value","type":"text","readonly":true}
+            ]}
+        ]}));
+        let hash = *blake3::hash(json.as_bytes()).as_bytes();
+        let source = ContentSurfaces::new(move |_, _| Some(json.as_bytes().to_vec()));
+        let decide = |kind: &str, document: &str, grant| {
+            let doc = WrittenDocument {
+                workspace: "w",
+                app: "inbox",
+                document,
+            };
+            let claim = ChangeClaim {
+                change: [1; 32],
+                action: ClaimedAction::whole_resource_edit(kind.to_owned()),
+                units: vec![vec![]],
+                invoker: None,
+                call: None,
+            };
+            check_claims_by_kind(
+                &[claim],
+                &doc,
+                None,
+                false,
+                &|kind| source.surface(&doc, kind, Some(&hash)),
+                &|_, _, _| grant,
+            )
+        };
+        // The same cached surface judges both kinds of document.
+        for document in ["*/Inbox#0", "*/Inbox/id~0"] {
+            assert_eq!(decide("Inbox", document, true), Ok(Receipt::Admit));
+            assert!(matches!(
+                decide("Inbox", document, false),
+                Err(ReceiptRefusal::NotGranted { .. })
+            ));
+        }
+        for (kind, document) in [
+            ("Report", "*/inbox-id#0"),
+            ("Report", "*/Report/id~0"),
+            ("Inbox", "inline"),
+        ] {
+            assert!(matches!(
+                decide(kind, document, true),
+                Err(ReceiptRefusal::NotPublished(_))
+            ));
+        }
+    }
 
     #[test]
     fn placing_a_returned_record_requires_its_own_edit_grant() {
