@@ -14,6 +14,9 @@
 #   board BOARD  BOARD's sealed development image (os/Containerfile.board) over the development
 #                image, into DIR/publish/os-board/BOARD, and its flashable disk, which needs loop
 #                devices
+#   board-usb BOARD  Snapdragon X development disk for an external SSD, with
+#                verified boot files and checksums, into DIR/publish/os-board-usb/BOARD.
+#                Needs loop devices, qemu-img, mcopy, sfdisk and zstd.
 #
 # --kernel-ref REF and --kernel-trust signed|unsigned hand every layer the kernel to install from
 # and how far to trust it, instead of letting the layers resolve the pinned one
@@ -73,7 +76,7 @@ while (($#)); do
     --kernel-trust) kernel_trust=${2:?}; shift 2 ;;
     --dry-run) dry_run=1; shift ;;
     image | tilo-vm | medium | dev-image) wanted+=("$1"); shift ;;
-    board) wanted+=("board:${2:?board names a board}"); shift 2 ;;
+    board | board-usb) wanted+=("$1:${2:?missing board name}"); shift 2 ;;
     *) usage ;;
   esac
 done
@@ -111,12 +114,23 @@ esac
 # Check every requested board before even the first image starts. A board
 # may follow other targets and shares their native compiler and RPM snapshot.
 for what in "${wanted[@]}"; do
-  [[ $what == board:* ]] || continue
-  board=${what#board:}
+  [[ $what == board:* || $what == board-usb:* ]] || continue
+  board=${what#*:}
   board_arch=$(python3 -I os/dev/hardware_profile.py --architecture "$board") || exit 2
   [[ $board_arch == "$arch" ]] || { echo "the $board image builds on $board_arch, not on $arch" >&2; exit 2; }
   if [[ $board == x1e80100-* ]]; then
     bash tools/ci/publish/board-firmware.sh "$board"
+  fi
+  if [[ $what == board-usb:* ]]; then
+    tree=$(python3 -I os/dev/hardware_profile.py --devicetree "$board")
+    [[ $tree == qcom/x1e*.dtb ]] || { echo "board-usb needs a Snapdragon X profile" >&2; exit 2; }
+    [[ ! -e $target/publish/os-board-usb/$board && ! -L $target/publish/os-board-usb/$board ]] ||
+      { echo "move aside the existing USB export for $board first" >&2; exit 2; }
+    if ((!dry_run)); then
+      for tool in qemu-img mcopy sfdisk zstd; do
+        command -v "$tool" >/dev/null || { echo "board-usb needs $tool" >&2; exit 2; }
+      done
+    fi
   fi
 done
 mkdir -p "$target"
@@ -415,6 +429,18 @@ build_board() {
   assembler "bash tools/ci/publish/os-image.sh board $board /target/publish/os-dev/$arch /target/publish/os-board/$board"
 }
 
+build_board_usb() {
+  local board=$1
+  local disks=os/$arch/board-disks/$board
+  say "the $board external disk"
+  assembler "bash tools/ci/publish/os-image.sh board-disk $board /target/publish/os-dev/$arch /target/$disks"
+  # The disk can contain private OEM files. Keep conversion on the builder's
+  # scratch disk and check the installed tree against the original kernel layer.
+  (umask 077
+   TMPDIR="$work/tmp" step bash tools/ci/publish/board-media.sh usb "$board" \
+     "$target/$disks" "$target/publish/os-board-usb/$board" "$os/layers/kernel")
+}
+
 # Each step once, after what it needs.
 declare -A done_steps=()
 run() {
@@ -425,6 +451,7 @@ run() {
     medium) run image; run tilo-vm; build_medium ;;
     dev-image) run image; build_dev_image ;;
     board:*) run dev-image; build_board "${1#board:}" ;;
+    board-usb:*) run dev-image; build_board_usb "${1#board-usb:}" ;;
   esac
   done_steps[$1]=1
 }

@@ -410,13 +410,33 @@ A processor name alone cannot select the right panel, storage or firmware.
 | ASUS Zenbook A14 (UX3407RA) | `x1e80100-asus-zenbook-a14` |
 | Dell Inspiron 14 Plus 7441 | `x1e80100-dell-inspiron-14-plus-7441` |
 | Dell Latitude 7455 | `x1e80100-dell-latitude-7455` |
+| HP EliteBook Ultra G1q | `x1e80100-hp-elitebook-ultra-g1q` |
 | HP OmniBook X 14-fe0 | `x1e80100-hp-omnibook-x14` |
+| Medion SPRCHRGD 14 S1 | `x1e80100-medion-sprchrgd-14-s1` |
+| Microsoft Surface Laptop 7, 13.8″ | `x1e80100-microsoft-romulus13` |
+| Microsoft Surface Laptop 7, 15″ | `x1e80100-microsoft-romulus15` |
+| Microsoft Surface Pro 11, OLED only | `x1e80100-microsoft-denali-oled` |
 
-The 7.2.10 kernel carries the device trees. The pinned Fedora package supplies
-the audio topology but lacks the matching GPU and DSP binaries. Use a driver
-export from the exact laptop, with one revision of each driver. On the local
-ARM64 builder, point the following command at that export. For example, for
-the Latitude 7455 run
+The 7.2.10 kernel carries these device trees. The two Surface Laptop sizes
+share firmware filenames but need different trees. The Surface Pro OLED
+needs `adsp_dtb.mbn` and `cdsp_dtb.mbn` in place of the Laptop’s
+`adsp_dtbs.elf` and `cdsp_dtbs.elf`. The Surface profiles include the
+Surface Aggregator and HID drivers. Bring a USB keyboard and mouse for
+recovery. The pinned firmware package lacks matching audio topology files
+for the EliteBook, Medion and Surface Pro OLED. Leave audio unqualified.
+
+To obtain the missing GPU and DSP files, export the drivers on the exact
+Windows machine you plan to test. Use [PnPUtil](https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/pnputil-command-syntax#export-driver)
+in an elevated PowerShell window. Choose a
+new directory on a drive you control.
+
+```powershell
+$destination = New-Item -ItemType Directory -Path "$env:USERPROFILE\TiloDrivers"
+pnputil.exe /export-driver * $destination.FullName
+```
+
+Keep this directory private. Copy it to the local ARM64 builder and select
+one revision of each driver. For example, for the Latitude 7455 run
 
 ```sh
 export TILO_HARDWARE_PROFILE=x1e80100-dell-latitude-7455
@@ -430,17 +450,39 @@ directory. Keep each DSP and its device tree together. The hashes detect later
 changes. They cannot tell whether the files came from the right laptop.
 Keep the inputs and resulting images local unless redistribution is permitted.
 
-For a local development disk, use a clean checkout on the ARM64 Linux
-builder. Set the profile as above and choose a fresh build directory.
+### Build a private external SSD image
+
+Use a clean checkout and a fresh, private build directory on the ARM64
+machine. The builder needs loop devices, `qemu-img`, `sfdisk`, `mcopy` and
+`zstd` in addition to the [usual tools](../../docs/release-pipeline.md#building-the-os-on-one-machine).
+Keep the profile selected above.
 
 ```sh
-bash tools/ci/build-os.sh --target "../build-$TILO_HARDWARE_PROFILE" board "$TILO_HARDWARE_PROFILE"
+build="../build-$TILO_HARDWARE_PROFILE"
+mkdir -m 700 "$build" &&
+  bash tools/ci/build-os.sh --target "$build" board-usb "$TILO_HARDWARE_PROFILE"
 ```
 
-The builder checks the staged files before compiling and again when preparing
-the image. The disk is under `publish/os-board/<profile>/disk/disk.qcow2`
-in the build directory. It contains local firmware. Keep it private and
-preserve the laptop's existing installation.
+The builder checks the driver hashes before compiling and again when
+assembling the image. It reads back the ARM64 bootloader, boot entry and
+embedded device tree and compares the tree with the kernel layer. It leaves
+a compressed disk and checksums locally. No drive is written.
+
+```sh
+cd "$build/publish/os-board-usb/$TILO_HARDWARE_PROFILE" &&
+  sha256sum -c SHA256SUMS &&
+  zstd -d "tilo-dev-$TILO_HARDWARE_PROFILE.img.zst" &&
+  sha256sum -c "tilo-dev-$TILO_HARDWARE_PROFILE.img.sha256"
+```
+
+Stop on any error. Writing the expanded disk erases its destination. Use
+only a spare external SSD larger than 64 GiB and keep the internal disk
+intact. This unsigned, unencrypted system has a shared development account.
+Use disposable data on an isolated network. Keep both the archive and
+expanded disk private.
+
+For a QCOW2 disk and the container archive, use `board` instead of
+`board-usb`. The disk is in `publish/os-board/<profile>/disk/disk.qcow2`.
 
 For a container alone, use [container-only development staging](../../docs/development-signing.md#container-only-development-staging)
 with the same `TILO_HARDWARE_PROFILE` set in the rootful build environment.
