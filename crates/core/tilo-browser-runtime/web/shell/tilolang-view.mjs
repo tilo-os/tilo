@@ -483,7 +483,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     return;
   }
   if (existing.nodeType !== 1 || next.nodeType !== 1) return;
-  if (existing.tagName === 'IFRAME' && keepsBrowserPage(existing, next)) return;
+  if (keepsBrowserPage(existing, next)) return;
   // A reused control key can now edit a different record. Keep the caret and
   // local text only while the control still edits the same field.
   if (existing.tagName !== next.tagName
@@ -6933,7 +6933,7 @@ export function mountTilolangApp({
       const tpl = doc.createElement('template');
       tpl.innerHTML = html;
       if (html.includes('w-block-editor')) prepareProse(tpl.content);
-      if (isBrowser()) prepareBrowserPage(surface, tpl.content, submitted);
+      if (isBrowser()) prepareBrowserPage(surface, tpl.content, submitted, windowBar?.ownsPage);
       if (reorder) prepareRuns(tpl.content);
       if (html.includes('w-nav-head') || html.includes('w-view-tabs') || html.includes('w-toolbar-spacer')) composePageHeaders(tpl.content);
       if (html.includes('w-seg-group')) prepareSegments(tpl.content);
@@ -7441,10 +7441,16 @@ export function mountTilolangApp({
     const backEl = ev.target?.closest?.('[data-a="back"]');
     if (backEl) {
       ev.preventDefault();
+      const covered = isBrowser() && doc.activeElement === backEl && surface.querySelector('[data-covered-page]');
+      const opener = covered?.dataset?.coveredTrigger;
       const current = backEl.closest('.w-nav-shell')?.parentElement.closest('.w-nav-columns.showing-item')
         ?.querySelector(':scope > .w-nav-overview .w-open-item[aria-current]');
       sendWebCmd({kind: 'back'});
       if (current?.isConnected) openOverviewRow(current, true);
+      if (covered?.isConnected && !covered.inert && doc.activeElement === doc.body && windowBar?.selected()) {
+        const trigger = opener && surface.querySelector(`button[data-k="${CSS.escape(opener)}"][aria-haspopup=menu]`);
+        (trigger || addressField())?.focus({preventScroll:true});
+      }
       return;
     }
 

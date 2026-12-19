@@ -126,6 +126,12 @@ export const WINDOW_TABS_CSS = `
   color: var(--tilo-text); background: var(--tilo-sidebar, var(--tilo-ground));
   border-block-end: 1px solid var(--tilo-border); container-type: inline-size;
 }
+/* A collapsed frame can forget its scroll position. Leave the covered
+   page its viewport without taking space from the active detail. */
+.w-window-panel .w-nav-content:has(> [data-covered-page]) { position: relative; }
+.w-window-panel .w-nav-content > [data-covered-page] {
+  position: absolute; inset: 0; visibility: hidden; opacity: 0; pointer-events: none; overflow: clip;
+}
 .w-window-tabs.w-tab-strip {
   display: flex; min-width: 0; flex: 1; gap: 4px; overflow-x: auto;
   overscroll-behavior-inline: contain; scrollbar-width: thin; padding: 2px; background: transparent; border: 0;
@@ -412,6 +418,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
           focusAddress:address,
           blank:address && blank,
           selected:() => current === tab && usable(),
+          ownsPage:source => allowed() && tabs.includes(tab) && tab.accepted === peer.actions && at(tab) === source,
           // Identify the writer while membership is being checked. Only
           // selected() can authorize a visit, at the time of the gesture.
           draftOwner:() => current === tab && visible && !disposed ? draftOwner(peer) : null,

@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {click, key, until} from './shell.mjs';
+
+// Real Browser package and shell, an opaque site with its own form, and a
+// fictional workspace. The test only hears what the site voluntarily posts.
+export async function launcherLibrary(tab, url) {
+  const requests = [];
+  const site = createServer((request, response) => {
+    requests.push(request.url);
+    response.writeHead(200, {'Content-Type':'text/html', 'Cache-Control':'no-store'});
+    response.end('<!doctype html><body style="margin:0;height:3500px"><style>a,input,button{position:fixed;left:0;top:0;width:100%;height:50px}button{top:50px}</style>' +
+      (request.url === '/garden' ? '<a href="/seeds">Seed list</a>' :
+        '<input aria-label="Plant"><button onclick="report()">Check</button>') +
+      '<script>function report(){parent.postMessage([location.pathname,document.querySelector("input")?.value,scrollY],"*")}report()</script>');
+  });
+  await new Promise(resolve => site.listen(0, '127.0.0.1', resolve));
+  try {
+    const origin = 'http://127.0.0.1:' + site.address().port;
+    await exercise(tab, url, origin, requests);
+  } finally { site.closeAllConnections(); site.close(); }
+}
+
+async function exercise(tab, url, origin, requests) {
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:1200, height:800, deviceScaleFactor:1, mobile:false});
+  await tab.navigate(url + '/blank.html?app=browser');
+  await tab.waitFor('location.pathname === "/blank.html" && !!document.body');
+  await tab.evaluate(`import('/v/previous/shell/host.mjs').then(({mountWebShell}) => {
+    const person = 'a'.repeat(64), workspace = 'garden';
+    window.reports = [];
+    window.invocations = [];
+    window.panel = () => document.querySelector('.w-window-panel:not([hidden])');
+    window.frame = () => panel()?.querySelector('iframe[sandbox][src]');
+    window.selected = () => document.querySelector('.w-window-tab [aria-selected=true]');
+    window.address = () => panel()?.querySelector('input.w-input[data-submit]');
+    window.button = label => [...panel().querySelectorAll('button,[role=menuitem]')].find(el =>
+      el.getClientRects().length && (el.ariaLabel === label || el.innerText.trim() === label));
+    window.back = () => panel()?.querySelector('[data-a=back]');
+    window.newTab = () => document.querySelector('.w-window-bar > .w-window-icon:last-child');
+    addEventListener('message', e => {
+      if (e.source === frame()?.contentWindow) document.body.dataset.report = reports.push(e.data);
+    });
+    window.observers = new Set();
+    window.session = new AbortController();
+    window.peer = {
+      workspace,userPublicKey:person,resourceScope:{workspace,origin:location.origin,hostDevice:'host'},
+      getSnapshot:()=>({phase:'ready',deviceId:'desktop',health:{transport:{authenticated:true,phase:'connected'}}}),
+      subscribe(f) {observers.add(f);return ()=>observers.delete(f);},
+      actions:{
+        retired:session.signal,
+        async catalogue(){return {providers:[],rows:[{provider:'so.tilo.browser',address:{resource:'tl:so.tilo.browser',action:'open_library'}}]};},
+        async once(target, arg){
+          invocations.push([target.address.action,arg.section]);
+          return window.refuse ? {state:'failed',error:{message:'Library is unavailable'}} : {state:'succeeded',output:null};
+        },
+        async read(app, record) {
+          if (app === 'tilo.workspace' && record === 'workspace/members')
+            return {records:[{value:{people:[{actor:{member:{person}},role:'editor',removed:false}]}}]};
+          return null;
+        }
+      },
+    };
+    window.shell = mountWebShell({peer});
+  })`);
+  async function press(target, dy) {
+    const pos = await tab.evaluate(`(async () => {
+      const el = ${target};
+      if (!el) return null;
+      el.scrollIntoView({block:'nearest'});
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const r = el.getBoundingClientRect();
+      const xy = [r.x + r.width / 2, r.y + (${dy ?? 'r.height / 2'})];
+      if (!el.contains(document.elementFromPoint(...xy))) throw Error(el.tagName + ' not reachable ' + JSON.stringify(r));
+      return xy;
+    })()`);
+    assert.ok(pos, target);
+    await click(tab, ...pos);
+  }
+  await until(tab,'!!address() && !document.querySelector(".w-window-bar").hidden','Browser ready');
+  await press('address()');
+  await tab.send('Input.insertText',{text:origin + '/garden'});
+  await key(tab,'Enter');
+  await until(tab, 'reports.length === 1', 'the garden link');
+  await press('frame()', 20);
+  await until(tab, 'reports.at(-1)?.[0] === "/seeds"', 'following the site link',3000);
+  await press('frame()', 22);
+  await tab.send('Input.insertText',{text:'Marigold'});
+  const point = await tab.evaluate('(() => {const r=frame().getBoundingClientRect();return {x:r.x+32,y:r.y+125}})()');
+  await tab.send('Input.dispatchMouseEvent', {type:'mouseWheel', ...point, deltaX:0, deltaY:1400});
+  await tab.send('Page.captureScreenshot',{format:'png'});
+  await press('frame()', 74);
+  const filled = await tab.evaluate('reports.at(-1)');
+  assert.deepEqual(filled.slice(0,2),['/seeds','Marigold']);
+  assert.ok(filled[2] > 0);
+  await tab.evaluate('window.original = frame(); window.originalTab = selected(); window.titleBefore = selected().ariaLabel; true');
+  const check = async () => {
+    const n = await tab.evaluate('reports.length');
+    await press('frame()', 74);
+    await until(tab,'reports.length > ' + n, 'site reports its original form');
+    assert.deepEqual(await tab.evaluate('reports.slice(' + n + ')'), [filled]);
+    assert.deepEqual(requests,['/garden','/seeds']);
+  };
+  const inactive = async () => {
+    assert.ok(await tab.evaluate(`(() => {
+      const active = document.activeElement;
+      original.focus();
+      const r = original.getBoundingClientRect();
+      return active === document.activeElement && !!original.closest('[inert]') &&
+        r.height > 0 && getComputedStyle(original).visibility === 'hidden' &&
+        document.elementFromPoint(r.x+5,r.y+5) !== original;
+    })()`));
+    const tree = (await tab.send('Accessibility.getFullAXTree')).result.nodes;
+    assert.ok(!tree.some(n => !n.ignored && n.role.value === 'Iframe'));
+  };
+  const enter = async () => {
+    for (const type of ['keyDown','keyUp']) await tab.send('Input.dispatchKeyEvent',
+      {type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:type==='keyDown'?'\r':''});
+  };
+  async function tabTo(selector) {
+    for (let i=0; i<40; i++) {
+      if (await tab.evaluate('document.activeElement === ' + selector)) return;
+      for (const type of ['rawKeyDown','keyUp']) await tab.send('Input.dispatchKeyEvent',
+        {type,key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+    }
+    assert.fail('Not keyboard reachable: ' + selector);
+  }
+  for (const section of ['History','Bookmarks']) {
+    if (section === 'History') {
+      await press('button("Library")');
+      await press('button("History")');
+    } else {
+      await tabTo('button("Library")');
+      await enter();
+      await until(tab,'!!button("Bookmarks")','Bookmarks in the keyboard menu');
+      if (!await tab.evaluate('document.activeElement === button("Bookmarks")')) await key(tab,'ArrowDown');
+      assert.ok(await tab.evaluate('document.activeElement === button("Bookmarks")'));
+      await enter();
+    }
+    await until(tab,'!!back()',section);
+    assert.equal(await tab.evaluate('back().closest(".w-nav-head").querySelector("h1").innerText'),section);
+    assert.ok(await tab.evaluate('original === frame() && original.isConnected && selected().ariaLabel === titleBefore'));
+    await inactive();
+    if (section === 'History') await press('back()');
+    else { await tabTo('back()'); await enter(); }
+    await until(tab,'!back()', 'the original page');
+    assert.ok(await tab.evaluate('original === frame() && originalTab === selected() && !frame().closest("[inert]") && selected().ariaLabel === titleBefore'));
+    assert.equal(await tab.evaluate('address().value'),origin + '/garden');
+    assert.ok(await tab.evaluate('document.activeElement === button("Library")'));
+    await check();
+  }
+  assert.deepEqual(await tab.evaluate('invocations'),[['open_library','history'],['open_library','bookmarks']]);
+  await tab.evaluate('window.refuse=true');
+  await press('button("Library")');
+  await press('button("History")');
+  await until(tab,'!!back() && document.body.innerText.includes("Library is unavailable")','the Library error');
+  assert.deepEqual(await tab.evaluate('invocations.slice(2)'),[['open_library','history']]);
+  await press('back()');
+  await check();
+}

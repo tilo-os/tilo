@@ -40,8 +40,47 @@ function startingAddress(frame, url) {
   return help;
 }
 
-export function prepareBrowserPage(surface, fragment, submitted) {
+// A window detail replaces the canvas's children, but not its address
+// bar. Keep the live page in its original slot under the detail. Moving
+// even an ancestor of an iframe can reload it and lose a filled form.
+function coverPage(frame, fragment, ownsPage) {
+  const column = frame.parentElement.parentElement;
+  if (!column.matches('.w-nav-content[data-kind=canvas] > .w-col[data-k]')) return;
+  const root = column.closest('.w-nav-shell');
+  const next = fragment.querySelector('.w-root > .w-nav-shell');
+  const canvas = next?.querySelector(':scope > .w-nav-columns > .w-nav-main > .w-nav-content[data-kind=canvas]');
+  const detail = canvas?.querySelector(':scope > .w-nav-shell[data-record]:only-child');
+  if (!detail && !column.dataset.coveredPage) return;
+  const address = ':scope > .w-nav-columns > .w-nav-main > .w-nav-head input.w-input[data-submit][data-record]';
+  const field = root?.querySelector(address);
+  const incoming = next?.querySelector(address);
+  const same = root?.dataset.k && root.dataset.k === next?.dataset.k &&
+    root.dataset.record && root.dataset.record === next.dataset.record &&
+    field?.dataset.k && field.dataset.k === incoming?.dataset.k &&
+    field.dataset.record === root.dataset.record && field.dataset.record === incoming.dataset.record &&
+    frame.closest('[data-record]')?.dataset.record === root.dataset.record && ownsPage?.(frame.getAttribute('src'));
+  if (column.dataset.coveredPage && (!same || (detail && column.dataset.coveredPage !== detail.dataset.record))) {
+    frame.remove();
+    return;
+  }
+  if (!same || !detail?.dataset.record.startsWith(root.dataset.record + '/') ||
+      !detail.querySelector('[data-a=back]') || fragment.querySelector('iframe')) return;
+  // The slot has no descendants or source. On return the normal keyed
+  // patch removes inert and the cover, checking the frame below as usual.
+  const slot = column.cloneNode(false);
+  if (!column.dataset.coveredPage) {
+    const trigger = field.closest('.w-nav-head')?.querySelector('button[aria-haspopup=menu][aria-expanded=true]');
+    if (trigger?.dataset.k) column.dataset.coveredTrigger = trigger.dataset.k;
+  }
+  column.dataset.coveredPage = detail.dataset.record;
+  column.inert = true;
+  retained.set(slot, column);
+  canvas.prepend(slot);
+}
+
+export function prepareBrowserPage(surface, fragment, submitted, ownsPage) {
   const current = surface.querySelector('.w-webview > iframe.w-webview-frame');
+  if (current && !submitted) coverPage(current, fragment, ownsPage);
   for (const frame of fragment.querySelectorAll('iframe')) {
     const url = frame.getAttribute('src');
     const help = startingAddress(frame, url);

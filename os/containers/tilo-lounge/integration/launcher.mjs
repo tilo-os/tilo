@@ -8,6 +8,7 @@ import {launch, serve} from '../../../../tools/web/chrome.mjs';
 import {click, key, searcher, until} from './shell.mjs';
 import {launcherStarts, launcherTabs} from './launcher-starts.mjs';
 import {launcherCards} from './launcher-cards.mjs';
+import {launcherLibrary} from './launcher-library.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'tilo-launcher-'));
 let browser, server;
@@ -20,6 +21,7 @@ try {
   writeFileSync(join(root, 'blank.html'), '<!doctype html><body></body>');
   server = await serve(root);
   browser = await launch();
+  await launcherLibrary(await browser.tab(), server.url);
   const tab = await browser.tab();
   await tab.navigate(server.url + '/blank.html');
   await tab.waitFor('location.pathname === "/blank.html" && !!document.body');
