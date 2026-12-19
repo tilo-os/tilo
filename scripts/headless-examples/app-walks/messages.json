@@ -14,7 +14,7 @@
         { "wait_for": "window" },
         { "wait_for": "actions" },
         { "targets": true },
-        { "must": { "see": ["Messages", "Accounts"] } }
+        { "must": { "see": ["Messages", "Accounts", ["No conversations yet", "Choose a person"]] } }
       ],
       "dark": true,
       "budget_ms": 30000
@@ -34,7 +34,8 @@
       "said": "Close the setup, back to the people",
       "ops": [
         { "press": "Close setup" },
-        { "must_not": { "see": ["Your accounts"] } }
+        { "must_not": { "see": ["Your accounts", "Link an account", "Close setup"] } },
+        { "must": { "see": ["Messages", "Accounts", ["No conversations yet", "Choose a person"]] } }
       ],
       "budget_ms": 30000
     }
