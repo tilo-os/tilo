@@ -1199,7 +1199,20 @@ async fn a_joined_device_reads_a_record_its_earlier_version_declared() {
     desk_keys.hand_every_member_of(&home_keys, &workspace);
     desk_keys.hand_group_of(&home_keys, &workspace, &readers);
     let desk = desk_joins(desk_dir.path(), &home, &workspace, Arc::clone(&desk_keys)).await;
+    // Opening the desk replaced the process-wide surface cache. Keep the writing host's
+    // declaration there again before the desk replaces the process's running version.
+    // Otherwise only a replay that happens to run before that replacement can find it.
+    let hash = blake3::hash(&earlier).to_hex();
+    let written = home
+        .workspaces()
+        .inner
+        .host
+        .surfaces
+        .bytes_of(EARLIER)
+        .expect("the writing device keeps the earlier version");
+    crate::surfaces::keep(&hash, written);
     declare_app(&desk, EARLIER, &surface_of(ITS));
+    assert_eq!(crate::surfaces::read(&hash).as_deref(), Some(written));
     tilo_test_env::within(
         "the copy reads the record as the writing device does",
         async {
