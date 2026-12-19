@@ -3514,16 +3514,25 @@ on = ["main"]
 id_token = ["registry.tilo.so"]
 
 [[check]]
-name = "web-entry-wasm"
+name = "web-entry-split"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 cargo = "build --locked -p tilo-browser-runtime --lib --target wasm32-unknown-unknown --profile wasm-split"
-run = "bash tools/ci/publish/web-entry-bundle.sh wasm /target/publish/web-entry/wasm"
+run = "bash tools/ci/publish/web-entry-bundle.sh wasm /target/publish/web-entry/split release --no-wasm-opt"
 # The page's modules the fonts come from are fixture-built: a node has no
 # network, so the seeded cache is the only source (`test-assets`).
 needs = ["test-assets"]
-# build.sh runs four wasm-opt processes at once. Bound each thread pool
-# independently of the worker's host CPU count.
-env = { BINARYEN_CORES = "4", CARGO_BUILD_JOBS = "8", TILO_TEST_ASSET_SEED = "/target/test-assets" }
+env = { CARGO_BUILD_JOBS = "8", TILO_TEST_ASSET_SEED = "/target/test-assets" }
+requires = ["arch=x86_64"]
+outputs = ["/target/publish/web-entry/split/**"]
+default = false
+
+# As in web-entry-dev-split, key Binaryen by the modules it optimizes.
+# Cargo sees changes to pages in the same crate even when the modules match.
+[[check]]
+name = "web-entry-wasm"
+run = "crates/core/tilo-browser-runtime/scripts/build.sh /target/publish/web-entry/wasm --profile release --wasm-only --wasm-from /target/publish/web-entry/split"
+needs = ["web-entry-split"]
+env = { BINARYEN_CORES = "4" }
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/web-entry/wasm/**"]
 # Built on main's newest head at most every 60 minutes (`idle:60m`): `os/containers/tilo-sh/stack.sh`
