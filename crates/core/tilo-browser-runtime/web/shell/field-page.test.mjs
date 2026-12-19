@@ -5230,7 +5230,14 @@ test('a touch file grid keeps two columns, folder navigation and selection separ
       const b = button.getBoundingClientRect();
       return b.width >= 44 && b.height >= 44 && document.elementFromPoint(b.left+5,b.top+5) === button;
     });
-    const art = grid.querySelector('.file-preview').getBoundingClientRect();
+    const art = grid.querySelector('.file-preview');
+    const clear = [null, 'preview', 'large'].every(size => {
+      if (size) art.dataset.iconSize = size;
+      const box = art.getBoundingClientRect();
+      return box.width > 0 && box.right < grid.querySelector('button').getBoundingClientRect().left &&
+        (size !== 'large' || box.width === 24);
+    });
+    art.removeAttribute('data-icon-size');
     const [long, short] = grid.querySelectorAll('.w-text.path');
     const [size, other] = grid.querySelectorAll('.w-text.path + .w-row');
     const suffix = long.querySelector('.w-path > :last-child');
@@ -5243,7 +5250,7 @@ test('a touch file grid keeps two columns, folder navigation and selection separ
     }
     return {paired:boxes[0].top === boxes[1].top && boxes[2].top > boxes[1].bottom,
       controls, path:crumb.clientWidth === crumb.scrollWidth,
-      clear:art.right < grid.querySelector('button').getBoundingClientRect().left};
+      clear};
   })()`);
   assert.deepEqual(result, {paired:true, controls:true, path:true, clear:true});
 });

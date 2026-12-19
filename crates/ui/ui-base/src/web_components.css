@@ -2095,10 +2095,9 @@ button.w-change-mark {
    between the corner controls and keep its layout fixed on hover. */
 .w-grid > .w-card.interactive:has(> .w-hover-toolbar) {
   container: selectable-card / inline-size;
-  & .w-icon.file-preview[data-icon-size="preview"] {
-    --preview-size: clamp(48px, 26cqi, 62px);
-    width: clamp(28px, 100cqi - 72px, var(--preview-size));
-    height: var(--preview-size);
+  & .w-icon.file-preview {
+    max-width: max(28px, 100cqi - 72px);
+    &[data-icon-size="preview"] { --tile-size: clamp(48px, 26cqi, 62px); }
     justify-content: center;
     align-items: center;
   }
