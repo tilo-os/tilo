@@ -1802,6 +1802,8 @@ test('a live split commits the release and rolls back Escape, touch cancellation
   await tab.evaluate('settle()');
   assert.equal(await width(), start - 70);
   await touch('touchCancel');
+  // Chromium can acknowledge the injected touch before dispatching pointercancel.
+  await tab.waitFor("!divider.dataset.dragging");
   assert.equal(await width(), start);
 
   await mouse('mousePressed', point);
