@@ -9453,9 +9453,17 @@ test('a landscape draft returns a line to the conversation without covering the 
       });
       main.style.width = '360px';
       const narrow = box(tools).top >= box(field).bottom && main.scrollWidth === main.clientWidth;
-      return {compact, fits, reachable, narrow, kept:document.activeElement === field && field.selectionEnd === 8};
+      main.style.width = '320px';
+      const labels = [...tools.querySelectorAll('.w-menu-wrap span')];
+      labels[0].textContent = 'Claude Sonnet 4';
+      for (const label of labels) label.insertAdjacentHTML('beforebegin', '<svg class="tilo-glyph" width="14" height="14"></svg>');
+      const legible = labels.every(label => label.scrollWidth <= label.clientWidth &&
+        box(label.parentElement).height >= 44 && box(label).width > 50);
+      for (const icon of tools.querySelectorAll(".tilo-glyph")) icon.remove();
+      labels[0].textContent = 'Provider-'.repeat(14);
+      return {compact, fits, reachable, narrow, legible, kept:document.activeElement === field && field.selectionEnd === 8};
     })()`);
-    assert.deepEqual(result, {compact:true, fits:true, reachable:true, narrow:true, kept:true}, dir);
+    assert.deepEqual(result, {compact:true, fits:true, reachable:true, narrow:true, legible:true, kept:true}, dir);
   }
 });
 

@@ -404,6 +404,16 @@ html, body {
     padding-inline: 6px;
     gap: 4px;
   }
+  /* With only two pickers, give the model name the space taken by
+     the second decorative icon. Keep the effort setting readable. */
+  .w-docked-foot .w-row:has(> textarea.w-rich-input) + .w-row:has(> .w-menu-wrap ~ .w-menu-wrap):not(:has(
+    > .w-spacer + .w-row, > .w-menu-wrap ~ .w-menu-wrap ~ .w-menu-wrap
+  )) {
+    gap: 3px !important;
+    & > .w-menu-wrap ~ .w-menu-wrap > .w-btn:not(.icon-only) > .tilo-glyph:has(+ span:not(:empty)) {
+      display: none;
+    }
+  }
 }
 
 /* Preserve the model label when controls compete with session usage.
