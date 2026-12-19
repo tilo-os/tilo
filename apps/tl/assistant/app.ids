@@ -1,13 +1,8 @@
 # tilolang ids: generated, commit it. Edit only through `tilolang ids --rename`.
 Assistant = diz5denw
 SuggestionKind = dhiu4nu3
-SuggestionKind.devices = ytofg5wq
-SuggestionKind.files = skxfcc5z
-SuggestionKind.mail = ggt342gl
-SuggestionKind.note = uridm6z6
 SuggestionKind.recent = h2f4k2ch
 SuggestionKind.skill = czvhxvhy
-SuggestionKind.tasks = ztt2ppok
 active_agent_model_label = 4wrsqsbw
 active_model_display = i7kdzvwa
 active_turn = xglct6ts
@@ -160,6 +155,11 @@ workspace_view.rename_draft = cbonxdgv
 workspace_view.show_archived = 26pwpt2j
 
 # retired
+SuggestionKind.devices = ytofg5wq
+SuggestionKind.files = skxfcc5z
+SuggestionKind.mail = ggt342gl
+SuggestionKind.note = uridm6z6
+SuggestionKind.tasks = ztt2ppok
 acted_in = uha7kacu
 composer_bar.pending_scope = zafg7kel
 conversation.typed = gcy7u7rf

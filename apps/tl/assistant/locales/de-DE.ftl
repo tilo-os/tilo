@@ -17,13 +17,8 @@ d-h2f4k2ch = Zuletzt
 
 d-czvhxvhy = Fähigkeit
 
-d-ztt2ppok = Aufgaben
 
-d-uridm6z6 = Notiz
 
-d-ytofg5wq = Geräte
-d-skxfcc5z = Dateien
-d-ggt342gl = E-Mail
 
 d-dfa355zv = Den Assistenten fragen
     .doc = Schreibt `body` an den Assistenten des Arbeitsbereichs in der Direktunterhaltung mit ihm.
@@ -82,10 +77,6 @@ d-hjrrt35d = Arbeitsbereichs-Berechtigungen öffnen
 d-aiozyv63 = Ideen
     .w-catch-me-up-on = Bring mich zu { $title } auf den neuesten Stand
     .w-use-the-skill = Nutze die Fähigkeit { $name }
-    .w-what-s-on-my-plate-today = Was steht heute bei mir an?
-    .w-write-a-note-with-my-ideas = Schreib eine Notiz mit meinen Ideen für diese Woche
-    .w-what-changed-in-the-workspace-lately = Was hat sich im Arbeitsbereich zuletzt geändert?
-    .w-summarize-my-unread-mail-and-messages = Fasse meine ungelesenen Mails und Nachrichten zusammen
 
 d-usrn4eqr = Durchlauf-Kopfzeile
     .w-failed = Fehlgeschlagen
@@ -281,13 +272,7 @@ d-k3y3wvcj = Fenster
     .w-ask-your-assistant = Frag deinen Assistenten
     .w-chat-title = Titel des Chats
     .w-what-can-i-do-for-you = Was kann ich für dich tun?
-    .w-review-a-setup-request-or-send = Prüfe den Einrichtungsauftrag oder stell deinem Assistenten eine Frage.
-    .w-ask-a-question-draft-a-note = Stell eine Frage, entwirf eine Notiz, ordne Aufgaben oder delegiere Arbeit an einen Unterassistenten.
     .w-review = „{ $task }“ prüfen
-    .w-plan-my-tilo-setup = Meine Tilo-Einrichtung planen
-    .w-how-do-my-devices-stay-in = Wie bleiben meine Geräte synchron?
-    .w-who-can-see-the-files-i = Wer kann die Dateien sehen, die ich übertrage?
-    .w-how-do-i-connect-my-email = Wie verbinde ich mein E-Mail-Konto?
     .w-ready-to-hand-over-from-to = Bereit für die Übergabe von { $prev_label } an { $next_label }
     .w-up-next = Als Nächstes
     .w-agents = Agenten
