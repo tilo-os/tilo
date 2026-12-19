@@ -712,6 +712,103 @@ class BrowserStory(unittest.TestCase):
         self.assertEqual(call["argument"], {"Json": {}})
         self.assertNotIn("confirmation", call)
 
+    def wait_for_page(self, *wakeups, at_deadline=None):
+        """Use the ordinary wait loop and advance its clock only when it sleeps."""
+        times = iter((*wakeups, 60))
+        with mock.patch.object(walk.real_apps, "time") as clock:
+            clock.monotonic.return_value = 0
+
+            def wake(seconds):
+                self.assertEqual(seconds, 1.0)
+                clock.monotonic.return_value = next(times)
+                if clock.monotonic.return_value == 60 and at_deadline:
+                    at_deadline()
+
+            clock.sleep.side_effect = wake
+            return self.story.wait_for_sign_in_page(self.one)
+
+    def test_page_timeout_does_not_read_a_later_page_to_explain_the_last_poll(self):
+        schedule = {"ok": True, "outline": "Orchard workshop timetable", "title": "Grant access"}
+        refusal = {"ok": False, "outline": "Grant access", "message": "Orchard invitation"}
+        for last, later, reason in (
+            (schedule, refusal, "no recognized sign-in step"),
+            (refusal, schedule, "unsuccessful Browser reply"),
+        ):
+            with self.subTest(reason=reason):
+                self.calls.clear()
+                self.value = last
+                with self.assertRaises(walk.Failed) as failure:
+                    self.wait_for_page(at_deadline=lambda: setattr(self, "value", later))
+                self.assertEqual(str(failure.exception),
+                                 f"Could not verify the Nextcloud sign-in page ({reason})")
+                self.assertIs(self.value, later)
+                self.assertEqual([c["target"]["address"]["action"] for c in self.calls], ["read_page"])
+
+    def test_page_timeout_keeps_the_last_failed_check_when_the_window_closes(self):
+        def closed(request):
+            reply = self.control(request)
+            if "Invoke" in request.get("message", {}):
+                self.windows.clear()
+            return reply
+
+        self.session.control = closed
+        self.value = {"ok": False, "message": "Orchard workshop is private"}
+        with self.assertRaises(walk.Failed) as failure:
+            self.wait_for_page(1)
+        self.assertEqual(str(failure.exception), "Could not verify the Nextcloud sign-in page "
+                                                "(unverified Browser window or reader)")
+        self.assertEqual(len(self.calls), 1)
+
+    def test_page_wait_distinguishes_an_unavailable_reader_offer_and_outline(self):
+        for obj, change, reason, reads in (
+            (self.state, {"peers": None}, "unverified Browser window or reader", 0),
+            (self.page, {"providers": []}, "unverified live Browser page action", 0),
+            (self.page, {"rows": [self.row, self.row]}, "unverified live Browser page action", 0),
+            (self.page, {"rows": []}, "no page read offered", 0),
+            (self.value, {"outline": None}, "missing or invalid Browser page outline", 1),
+            (self.value, {"outline": ""}, "empty Browser page outline", 1),
+        ):
+            with self.subTest(reason=reason), mock.patch.dict(obj, change):
+                self.calls.clear()
+                with self.assertRaises(walk.Failed) as failure:
+                    self.wait_for_page()
+                self.assertEqual(str(failure.exception),
+                                 f"Could not verify the Nextcloud sign-in page ({reason})")
+                self.assertEqual(len(self.calls), reads)
+
+    def test_page_wait_requires_a_fresh_receipt_even_when_the_words_match(self):
+        def delayed(request):
+            reply = self.control(request)
+            if "Invoke" in request.get("message", {}) and len(self.calls) == 1:
+                reply["message"]["Receipt"]["invocation"] = "previous"
+                self.value = {"ok": True, "outline": "Connect to your account"}
+            return reply
+
+        self.session.control = delayed
+        self.value = {"ok": True, "outline": "Grant access"}
+        with self.assertRaisesRegex(walk.Failed, "no matching completed Browser reply"):
+            self.wait_for_page()
+        self.assertEqual(len(self.calls), 1)
+        self.calls.clear()
+        self.value = {"ok": True, "outline": "Grant access"}
+        self.assertEqual(self.wait_for_page(1), "Connect to your account")
+        self.assertEqual([c["target"]["address"]["action"] for c in self.calls], ["read_page"] * 2)
+
+    def test_page_wait_rechecks_the_provider_before_recognizing_the_step(self):
+        def replaced(request):
+            reply = self.control(request)
+            if "Invoke" in request.get("message", {}):
+                self.page["providers"][0]["provider"] = self.row["provider"] = "13"
+            return reply
+
+        self.session.control = replaced
+        self.value = {"ok": True, "outline": "Grant access"}
+        with self.assertRaisesRegex(walk.Failed, "could not reverify the Browser page"):
+            self.wait_for_page()
+        self.assertEqual([c["target"]["provider"] for c in self.calls], ["12"])
+        self.assertEqual(self.wait_for_page(), "Grant access")
+        self.assertEqual([c["target"]["provider"] for c in self.calls], ["12", "13"])
+
     def test_a_page_without_a_saved_address_requires_a_unique_live_target_in_either_order(self):
         self.window["resource"] = None
         self.assertEqual(self.story.page_says(self.one), "First section")
