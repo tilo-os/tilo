@@ -978,7 +978,18 @@ impl WebRender for CodeEditor {
         ctx.write_key_attr(out);
         out.push('>');
         if props.read_only {
-            out.push_str("<pre class=\"w-code-pre\"><code>");
+            out.push_str("<pre class=\"w-code-pre\"");
+            if props.min_lines.is_some() || props.max_lines.is_some() {
+                out.push_str(" style=\"");
+                if let Some(min) = props.min_lines {
+                    let _ = write!(out, "min-block-size:{}lh;", min.max(1));
+                }
+                if let Some(max) = props.max_lines {
+                    let _ = write!(out, "max-block-size:{}lh;", max.max(1));
+                }
+                out.push('"');
+            }
+            out.push_str("><code>");
             out.push_str(&escape(&code));
             out.push_str("</code></pre>");
         } else {

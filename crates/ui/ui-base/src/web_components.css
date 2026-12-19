@@ -4253,7 +4253,7 @@ button.w-change-mark {
 .w-board-col-head > :last-child:not(span) { margin-inline-start: auto; }
 .w-board-col-body { overflow-y: auto; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
 .w-board-col-foot { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--tilo-border) 60%, transparent); }
-.w-code-pre { margin: 0; padding: 12px; border-radius: var(--tilo-radius, 8px); background: var(--tilo-base); border: 1px solid var(--tilo-border); overflow-x: auto; font-family: var(--tilo-font-mono); font-size: 12.5px; }
+.w-code-pre { margin: 0; padding: 12px; border-radius: var(--tilo-radius, 8px); background: var(--tilo-base); border: 1px solid var(--tilo-border); box-sizing: content-box; overflow: auto; line-height: 1.5; tab-size: 4; font-family: var(--tilo-font-mono); font-size: 12.5px; }
 .w-toolbar { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 4px; border-radius: var(--tilo-radius, 8px); background: var(--tilo-raised); border: 1px solid var(--tilo-border); }
 .w-toolbar.vertical { flex-direction: column; }
 /* Inline containment removes the path’s intrinsic width. Give it the space

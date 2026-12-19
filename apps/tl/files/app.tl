@@ -3357,9 +3357,7 @@ view selection_preview(f: Files) {
                             ui.Image(src: picture.url, alt: e.name, fit: .contain, fill)
                         }
                     } else if s.previewed == e.path and s.words != "" {
-                        scroll(fill) {
-                            ui.Text(s.words)
-                        }
+                        text_excerpt(s, e, true)
                     } else if thumbnail != "" {
                         ui.Image(src: thumbnail, alt: e.name, fit: .contain, fill)
                     } else {
@@ -5077,6 +5075,62 @@ view table_excerpt(sample: TableSample, e: Entry) {
     )
 }
 
+// Show only the excerpt already read for the current selection. Keep
+// source literal and selectable, even for markup and incomplete JSON.
+view text_excerpt(s: Session, e: Entry, canvas: Bool) {
+    let ext = extension(e.name)
+    if ext == "txt" or ext == "md" {
+        let words = s.words.replace("\r\n", "\n")
+        if canvas {
+            scroll(fill) {
+                prose_excerpt(words, ext == "md")
+            }
+        } else if words.len() > 240 or words.split("\n").len() > 8 {
+            scroll(height: 14rem) {
+                prose_excerpt(words, ext == "md")
+            }
+        } else {
+            prose_excerpt(words, ext == "md")
+        }
+    } else {
+        ui.CodeEditor(
+            bind: s.words,
+            language: if ext == "rs" {
+                .rust
+            } else if ext == "tl" {
+                .tilolang
+            } else if ext == "json" { .json } else if ext == "toml" { .toml } else { .plain_text },
+            read_only: true,
+            gutter: canvas,
+            min_lines: 3,
+            max_lines: if canvas { 24 } else { 10 },
+        )
+    }
+}
+
+// A short opening line separated by a blank line reads as a title.
+// Never interpret file content as UI markup or load embedded links.
+view prose_excerpt(words: Text, markdown: Bool) {
+    let first = words.slice(0, words.len().min(82)).split("\n").first() ?? ""
+    let heading = markdown and first.starts_with("# ") and first.trim() != "#"
+    let separated = words.starts_with(first + "\n\n")
+    if first.len() <= 80 and first.trim() != "" and (heading or separated) {
+        let title = if heading { first.slice(2, first.len()) } else { first }
+        let body = words.slice(
+            (first.len() + if separated { 2 } else { 1 }).min(words.len()),
+            words.len(),
+        )
+        stack(gap: .sibling) {
+            ui.Text(title, role: .heading)
+            if body != "" {
+                ui.Text(body)
+            }
+        }
+    } else {
+        ui.Text(words)
+    }
+}
+
 /// The inspector and column browser show the same excerpt. A current
 /// thumbnail can stand in while the full preview is being read.
 view file_excerpt(s: Session, e: Entry) {
@@ -5092,9 +5146,7 @@ view file_excerpt(s: Session, e: Entry) {
             ui.Image(src: picture.url, alt: e.name, fit: .contain, aspect: 3 / 2)
         }
     } else if s.previewed == e.path and s.words != "" {
-        ui.Card {
-            ui.Text(s.words, lines: 8, truncate)
-        }
+        text_excerpt(s, e, false)
     } else if thumbnail != "" {
         ui.Image(src: thumbnail, alt: e.name, fit: .contain, aspect: 3 / 2)
     }

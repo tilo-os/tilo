@@ -675,10 +675,7 @@ impl Widget for CodeEditor {
         if known.height.is_none() && (self.min_lines.is_some() || self.max_lines.is_some()) {
             let line = self.inner.body_line_height();
             if line > 0.0 {
-                // The padding around the lines stays: what is left after whole rows.
-                let total = self.inner.content_height();
-                let rows = (total / line).floor().max(1.0);
-                let chrome = (total - rows * line).max(0.0);
+                let chrome = self.inner.text_top_inset() * 2.0;
                 let lines = |n: usize| {
                     #[allow(
                         clippy::cast_precision_loss,

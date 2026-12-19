@@ -2039,6 +2039,40 @@ fn a_quick_copy_never_flashes_a_transfer_row_but_a_failed_one_says_why() {
 }
 
 #[test]
+fn text_previews_follow_the_selection_in_both_open_views() {
+    let app = Files::new();
+    let home = &app.disk.home;
+    write(home, "Field/survey.toml", "[station]\nactive = true");
+    write(home, "Field/notes.md", "# North inlet\r\n\r\nAt low tide.");
+    app.call("arrive", vec![app.root_value()]);
+    app.call("go", vec![app.root_value(), Files::text("~/Field")]);
+    app.call(
+        "show",
+        vec![app.root_value(), Files::text("~/Field/survey.toml")],
+    );
+    let mut canvas = files_view(&app, "selection_preview");
+    let mut window = app.window();
+    for view in [&mut window, &mut canvas] {
+        let editors = nodes_of(view, "ui.CodeEditor");
+        assert_eq!(editors.len(), 1);
+        assert!(matches!(
+            editors[0].props.get("read_only"),
+            Some(Value::Bool(true))
+        ));
+    }
+    app.call(
+        "show",
+        vec![app.root_value(), Files::text("~/Field/notes.md")],
+    );
+    for view in [&mut window, &mut canvas] {
+        view.poll_patches().expect("the preview updates");
+        assert!(nodes_of(view, "ui.CodeEditor").is_empty());
+        assert!(has(view, "North inlet"));
+        assert!(has(view, "At low tide."));
+    }
+}
+
+#[test]
 fn a_large_table_previews_complete_records_and_leaves_with_the_selection() {
     let app = Files::new();
     let home = &app.disk.home;

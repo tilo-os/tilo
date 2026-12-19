@@ -399,6 +399,12 @@ file = "apps/tl/files/0005-a-table-preview.scenario.tl"
 title = "a table preview"
 
 [[scenario]]
+name = "files/a-source-preview"
+app = "files"
+file = "apps/tl/files/0006-a-source-preview.scenario.tl"
+title = "a source preview"
+
+[[scenario]]
 name = "firewall/an-active-firewall-with-zones"
 app = "firewall"
 file = ""

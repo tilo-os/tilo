@@ -1732,3 +1732,5 @@ d-rnfvbleb = Tabelle
 d-rb1nrssu-filter-table = Tabelle
 
 d-cbal66il = Tabellenausschnitt
+d-pngoqpys = Textvorschau
+d-2mhafhp3 = Textauszug

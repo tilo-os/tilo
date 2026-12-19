@@ -3258,6 +3258,27 @@ fn files_grid_selects_without_opening_and_keeps_the_other_files_selected() {
 }
 
 #[test]
+fn files_keeps_source_read_only_and_scrollable_to_the_last_line() {
+    let initial = open(
+        &files_json(&app_files()),
+        "apps/tl/files",
+        r#"{"scenario":"a source preview","width":1280,"height":800}"#,
+    );
+    let page = handle(&initial);
+    let body = initial["body"].as_str().expect("Files");
+    let preview = body
+        .split_once("<pre class=\"w-code-pre\"")
+        .expect("read-only code")
+        .1
+        .split_once("</pre>")
+        .unwrap()
+        .0;
+    assert!(preview.contains("max-block-size:10lh"));
+    assert!(preview.contains("[station]") && preview.contains("channel = 2"));
+    assert!(tilolang_web::app_close(page));
+}
+
+#[test]
 fn files_marks_the_previewed_row_and_formats_its_modification_time() {
     let files = files_json(&app_files());
     let initial = open(

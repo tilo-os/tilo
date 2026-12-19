@@ -2869,6 +2869,20 @@ impl TextInput {
         self.multiline_shaped = true;
         self.lines.clear();
 
+        // A scrolling preview keeps the same breathing room at both ends.
+        // Clip in the existing layer so the next row cannot peek through the inset.
+        let inset = self.multiline_padding_y();
+        let body;
+        let shape = if self.read_only
+            && self.rect.height() > 2.0 * inset
+            && f64::from(layout_height) + 2.0 * inset > self.rect.height() + 0.5
+        {
+            body = RoundedRect::from_rect(self.rect.inflate(0.0, -inset), shape.radii());
+            &body
+        } else {
+            shape
+        };
+
         scene.push_layer(
             vello::peniko::Fill::NonZero,
             BlendMode::default(),
