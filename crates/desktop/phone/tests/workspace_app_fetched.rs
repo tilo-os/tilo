@@ -25,6 +25,7 @@ mod server;
 mod support;
 
 use server::Joined;
+use tilolang_process::window::hosted::HostedWindow;
 use ui::widget::Widget as _;
 
 /// An app the APK does not carry (its `tilolang` list names Notes, Chat, Files and the shell).
@@ -80,9 +81,47 @@ fn a_phone_fetches_and_runs_an_app_its_workspace_installed_from_a_file() {
             .map(drop)
             .ok_or_else(|| "the app is starting".to_owned())
     });
-    server::press("the app offers its own action", &mut window, "increment");
+    let mut window =
+        ui::headless::Driver::for_root(ui::State::new(), window, (390, 844), ui::Theme::dark());
+    shows_count(&mut window, "0");
+    server::press(
+        "the app offers its own action",
+        &mut window.root_mut::<HostedWindow>(),
+        "increment",
+    );
+    shows_count(&mut window, "1");
 
     drop(window);
     phone.stop().expect("the phone's daemon stops");
     drop(laptop);
+}
+
+fn shows_count(window: &mut ui::headless::Driver, expected: &str) {
+    support::until("the fetched Counter shows its value", || {
+        let _ = window.poll_frame();
+        window.relayout();
+        assert_eq!(window.root::<HostedWindow>().app(), Some(COUNTER));
+        let inspection = window.inspection();
+        let numbers = inspection
+            .root
+            .nodes()
+            .into_iter()
+            .filter(|node| {
+                let [x, y, w, h] = node.rect;
+                w > 0.0 && h > 0.0 && x < 390.0 && y < 844.0 && x + w > 0.0 && y + h > 0.0
+            })
+            .filter_map(|node| node.semantics.as_ref())
+            .filter(|field| {
+                matches!(
+                    field.role,
+                    ui::a11y::Role::StaticText | ui::a11y::Role::Heading { .. }
+                )
+            })
+            .filter_map(|field| field.name.as_deref())
+            .filter(|text| text.parse::<i64>().is_ok())
+            .collect::<Vec<_>>();
+        (numbers == [expected])
+            .then_some(())
+            .ok_or_else(|| format!("expected {expected}, saw {numbers:?}"))
+    });
 }
