@@ -411,6 +411,18 @@ mod tests {
 
     use crate::workspaces::fixtures::{admit_device, hosting_device, test_host as test_holder};
 
+    async fn create_idle(workspaces: &super::Workspaces, name: &str) -> super::WorkspaceSummary {
+        // The founding install can wake the workspace even after its records are
+        // visible: it flushes them and then looks up the apps to make their roots.
+        let (done, installed) = tokio::sync::oneshot::channel();
+        *workspaces.inner.creating.founding_done.lock_recover() = Some(done);
+        let created = workspaces.create(name).await.unwrap();
+        tilo_test_env::within("the founding install finishes", installed)
+            .await
+            .unwrap();
+        created
+    }
+
     #[tokio::test]
     async fn hibernate_and_transparently_wake_preserves_metadata_and_state() {
         let dir = tempfile::tempdir().unwrap();
@@ -418,15 +430,8 @@ mod tests {
         let server = test_holder(dir.path(), &key, &cert).await;
         let workspaces = server.workspaces().clone();
 
-        // The founding install can wake the workspace even after its records are
-        // visible: it flushes them and then looks up the apps to make their roots.
-        let (done, installed) = tokio::sync::oneshot::channel();
-        *workspaces.inner.creating.founding_done.lock_recover() = Some(done);
-        let created = workspaces.create("Hibernation Test").await.unwrap();
-        let ws_id = created.workspace.clone();
-        tilo_test_env::within("the founding install finishes", installed)
-            .await
-            .unwrap();
+        let created = create_idle(&workspaces, "Hibernation Test").await;
+        let ws_id = created.workspace;
         let apps = workspaces
             .workspace(&ws_id)
             .await
@@ -470,7 +475,7 @@ mod tests {
         let (key, cert) = hosting_device();
         let server = test_holder(dir.path(), &key, &cert).await;
         let workspaces = server.workspaces().clone();
-        let made = workspaces.create("Sleeping").await.unwrap();
+        let made = create_idle(&workspaces, "Sleeping").await;
         assert_eq!(workspaces.hibernate_idle(Duration::ZERO).await, 1);
 
         let refused = workspaces
@@ -494,7 +499,7 @@ mod tests {
         let (key, cert) = hosting_device();
         let server = test_holder(dir.path(), &key, &cert).await;
         let workspaces = server.workspaces().clone();
-        let made = workspaces.create("Sleeping").await.unwrap();
+        let made = create_idle(&workspaces, "Sleeping").await;
         let (_, member) = admit_device(&workspaces, &made.workspace, &cert, 7).await;
         assert_eq!(workspaces.hibernate_idle(Duration::ZERO).await, 1);
         assert!(workspaces.is_hibernated(&made.workspace));
@@ -534,7 +539,7 @@ mod tests {
         let (key, cert) = hosting_device();
         let server = test_holder(dir.path(), &key, &cert).await;
         let workspaces = server.workspaces().clone();
-        let made = workspaces.create("Sleeping").await.unwrap();
+        let made = create_idle(&workspaces, "Sleeping").await;
         assert_eq!(workspaces.hibernate_idle(Duration::ZERO).await, 1);
         assert!(workspaces.is_hibernated(&made.workspace));
 
@@ -544,5 +549,17 @@ mod tests {
             .expect("its owner deletes it while it sleeps");
         assert!(workspaces.deleted(made.workspace_id));
         server.shutdown().await;
+        drop(workspaces);
+
+        let reopened = test_holder(dir.path(), &key, &cert).await;
+        assert!(reopened.workspaces().deleted(made.workspace_id));
+        assert!(
+            reopened
+                .workspaces()
+                .summary(&made.workspace)
+                .await
+                .is_err()
+        );
+        reopened.shutdown().await;
     }
 }

@@ -87,10 +87,15 @@ async fn question(
         .await
         .unwrap()
         .unwrap();
-    let doc = automerge::AutoCommit::load(&bytes).unwrap();
-    let (_, calls) = doc.get(ROOT, "calls").unwrap().unwrap();
-    let (_, op) = doc.get(&calls, &ask.at.record).unwrap().unwrap();
-    let change = doc.hash_for_opid(&op).unwrap();
+    let change = {
+        let doc = automerge::AutoCommit::load(&bytes).unwrap();
+        let (_, calls) = doc.get(ROOT, "calls").unwrap().unwrap();
+        let (_, op) = doc.get(&calls, &ask.at.record).unwrap().unwrap();
+        doc.hash_for_opid(&op).unwrap()
+    };
+    // The store exposes the change before the writer follows its envelope into
+    // the replica. Both steps hold the workspace, so read after that turn ends.
+    drop(workspaces.workspace(workspace).await.unwrap().lock().await);
     let history = workspaces
         .state(workspace)
         .await
