@@ -82,6 +82,7 @@ recent_turns = cajqmv4l
 rename_chat@Assistant = nf3ae7yt
 rename_chat@Assistant~present = 64j4vrtv
 scenario "an assistant window" = gbmuhl5m
+scenario "entering a provider key" = fsb6lhpk
 setup = 6m2aq7fg
 setup.key = axze3hrw
 setup.note = 4yxi44ep

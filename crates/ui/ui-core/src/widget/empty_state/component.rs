@@ -24,6 +24,8 @@ pub struct EmptyStateProps {
     pub hint: Option<String>,
     /// Sit within the content, as a list without rows, rather than fill the window.
     pub inline: bool,
+    /// A page title and symbol above a set of choices. Takes only the height it needs.
+    pub introduction: bool,
     /// Something failed: the glyph takes the danger colour and the message reads as an error.
     pub error: bool,
     /// The action was pressed.
@@ -45,6 +47,7 @@ impl Described for EmptyState {
             action,
             hint,
             inline,
+            introduction,
             error,
             act,
             hint_act,
@@ -73,7 +76,13 @@ impl Described for EmptyState {
                 Event::View(intent) => state.on_hint_open(intent.sender()),
             };
         }
-        if inline { state.inline() } else { state }
+        if introduction {
+            state.introduction()
+        } else if inline {
+            state.inline()
+        } else {
+            state
+        }
     }
 
     fn set_props(&mut self, props: EmptyStateProps) -> bool {
@@ -84,6 +93,7 @@ impl Described for EmptyState {
             action,
             hint,
             inline,
+            introduction,
             error,
             act,
             hint_act,
@@ -91,7 +101,13 @@ impl Described for EmptyState {
         self.title = title;
         self.message = message;
         self.icon = icon;
-        self.inline = inline;
+        self.placement = if introduction {
+            super::Placement::Introduction
+        } else if inline {
+            super::Placement::Inline
+        } else {
+            super::Placement::Page
+        };
         self.error = error;
         self.action_id = action.as_ref().map(|_| self.id.clone().unwrap_or_default());
         self.action_label = action;

@@ -712,7 +712,7 @@ fn paint_empty_state(
     hover: Point,
     action_focused: bool,
     hint_focused: bool,
-    inline: bool,
+    placement: Placement,
     spinner: Option<&mut tilo_ui_controls::widget::Spinner>,
 ) -> PaintedStack {
     let mut painted = PaintedStack::default();
@@ -745,7 +745,13 @@ fn paint_empty_state(
     };
     let theme = ctx.theme;
     let transform = ctx.transform;
-    let placed = place(ctx.text, theme, rect, content, inline);
+    let placed = place(
+        ctx.text,
+        theme,
+        rect,
+        content,
+        placement == Placement::Inline,
+    );
     let Placed {
         style,
         metrics,
@@ -779,12 +785,21 @@ fn paint_empty_state(
         } else if let Some(illustration) = content.illustration {
             illustration(ctx, slot);
         } else if let Some(icon) = content.icon {
+            let intro = placement == Placement::Introduction && waiting.is_none();
             let ink = if content.error {
                 theme.tokens.colors.semantic.danger
+            } else if intro {
+                theme.tokens.colors.intent.accent_ink
             } else {
                 theme.text_tertiary
             };
-            icon.draw(ctx.scene, transform, slot, ink);
+            let glyph = if intro {
+                ctx.fill_round(slot, slot.width() / 3.0, ink.multiply_alpha(0.09));
+                slot.inset(-slot.width() / 5.0)
+            } else {
+                slot
+            };
+            icon.draw(ctx.scene, transform, glyph, ink);
         }
     }
 
@@ -1127,6 +1142,15 @@ enum Handler {
     View(tilo_ui_base::component::Intent),
 }
 
+/// An introduction shares the title and symbol scale of a whole page, but
+/// takes only its natural height so the next controls can sit below it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Placement {
+    Page,
+    Inline,
+    Introduction,
+}
+
 /// A centered empty-state placeholder: hero icon + title + message + action.
 pub struct EmptyState {
     icon: Option<Icon>,
@@ -1156,7 +1180,7 @@ pub struct EmptyState {
     layout_style: StackStyle,
     layout_theme: Theme,
     scroll_content: bool,
-    inline: bool,
+    placement: Placement,
     spinner: Option<tilo_ui_controls::widget::Spinner>,
     busy: bool,
     resolved: (String, Option<String>, Option<String>),
@@ -1225,7 +1249,7 @@ impl EmptyState {
             layout_style: StackStyle::layout(&Theme::default(), false),
             layout_theme: Theme::default(),
             scroll_content: false,
-            inline: false,
+            placement: Placement::Page,
             spinner: None,
             busy: false,
             resolved: (String::new(), None, None),
@@ -1313,7 +1337,7 @@ impl EmptyState {
     fn place_controls(&mut self) {
         let rect = self.rect;
         let theme = self.layout_theme.clone();
-        let inline = self.inline;
+        let inline = self.placement == Placement::Inline;
         let details = self.details.clone();
         let open = self.details_open;
         let content = self.content();
@@ -1383,7 +1407,7 @@ impl EmptyState {
             return;
         }
         let theme = ctx.theme;
-        let style = StackStyle::resolved(theme, self.inline);
+        let style = StackStyle::resolved(theme, self.placement == Placement::Inline);
         let toggle = self.details_rect;
         let face = details_face(toggle, self.details_open)
             .hovered(toggle.contains(self.last_cursor))
@@ -1480,7 +1504,15 @@ impl EmptyState {
     /// `Heading`, the stack hugs its content and claims no full-pane height.
     #[must_use]
     pub fn inline(mut self) -> Self {
-        self.inline = true;
+        self.placement = Placement::Inline;
+        self.layout_dirty = true;
+        self
+    }
+
+    /// Introduce a set of choices below a page title and a tinted symbol.
+    #[must_use]
+    pub fn introduction(mut self) -> Self {
+        self.placement = Placement::Introduction;
         self.layout_dirty = true;
         self
     }
@@ -1817,7 +1849,16 @@ impl EmptyState {
         content: &EmptyStateContent<'_>,
         hover: Point,
     ) -> (Option<Rect>, Vec<Rect>) {
-        let painted = paint_empty_state(ctx, rect, content, hover, false, false, false, None);
+        let painted = paint_empty_state(
+            ctx,
+            rect,
+            content,
+            hover,
+            false,
+            false,
+            Placement::Page,
+            None,
+        );
         (painted.action, painted.documents)
     }
 
@@ -1840,7 +1881,16 @@ impl EmptyState {
         hover: Point,
         focused: bool,
     ) -> (Option<Rect>, Vec<Rect>) {
-        let painted = paint_empty_state(ctx, rect, content, hover, focused, false, false, None);
+        let painted = paint_empty_state(
+            ctx,
+            rect,
+            content,
+            hover,
+            focused,
+            false,
+            Placement::Page,
+            None,
+        );
         (painted.action, painted.documents)
     }
 
@@ -1903,22 +1953,24 @@ impl Widget for EmptyState {
         theme: &Theme,
         node_map: &mut HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
-        self.layout_style = StackStyle::layout(theme, self.inline);
+        self.layout_style = StackStyle::layout(theme, self.placement == Placement::Inline);
         self.layout_theme = theme.clone();
         self.drawn = None;
+        let page = self.placement == Placement::Page;
+        let flex = if page { 1.0 } else { 0.0 };
         let style = Style {
-            flex_grow: if self.inline { 0.0 } else { 1.0 },
-            flex_shrink: if self.inline { 0.0 } else { 1.0 },
+            flex_grow: flex,
+            flex_shrink: flex,
             size: taffy::Size {
                 width: percent(1.0_f32),
                 height: taffy::Dimension::auto(),
             },
             min_size: taffy::Size {
                 width: percent(0.0_f32),
-                height: if self.inline {
-                    taffy::Dimension::auto()
-                } else {
+                height: if page {
                     percent(1.0_f32)
+                } else {
+                    taffy::Dimension::auto()
                 },
             },
             ..Default::default()
@@ -1956,7 +2008,7 @@ impl Widget for EmptyState {
         );
         let essential_height = essential_height + details;
         let natural = Fit::choose(f64::INFINITY, self.content().parts(), metrics).total + details;
-        let intrinsic_height = if self.inline {
+        let intrinsic_height = if self.placement != Placement::Page {
             natural
         } else if self.scroll_content {
             essential_height
@@ -2012,7 +2064,7 @@ impl Widget for EmptyState {
         let rect = self.rect;
         let hover = self.last_cursor;
         let focused = self.action_focused;
-        let inline = self.inline;
+        let inline = self.placement == Placement::Inline;
         let details_h = StackStyle::resolved(theme, inline).details_height(
             text_renderer,
             rect.width(),
@@ -2035,7 +2087,7 @@ impl Widget for EmptyState {
             hover,
             focused,
             hint_focused,
-            inline,
+            self.placement,
             spinner.as_mut(),
         );
         self.spinner = spinner;

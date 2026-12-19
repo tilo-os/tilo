@@ -1493,6 +1493,11 @@
           "type": "bool"
         },
         {
+          "name": "introduction",
+          "doc": "A page title and symbol above a set of choices. Takes only the height it needs.",
+          "type": "bool"
+        },
+        {
           "name": "error",
           "doc": "Something failed: the glyph takes the danger colour and the message reads as an error.",
           "type": "bool"

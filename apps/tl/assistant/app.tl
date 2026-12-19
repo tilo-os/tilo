@@ -4066,202 +4066,222 @@ view setup(a: Assistant, p: models.ModelProviders, onboarding: Bool = true) {
     state sign_in_page: Text = ""
     state key: Text = ""
     state note: Text = ""
-    let missing_key = p.providers.find(x -> onboarding and needs_key(x))
-    stack(
-        gap: .group,
-        padding: .group,
-        align: if sign_in != "" or missing_key != .none { .center } else { .stretch },
-        fill: 1.0,
-    ) {
-        if onboarding {
-            spacer()
-            if let provider = missing_key {
-                ui.EmptyState(
-                    "Connect {provider.name}",
-                    icon: .key,
-                    message: if note != "" { note } else { "Paste your API key to continue." },
-                    error: note != "",
-                    inline: true,
-                )
-            } else if sign_in != "" {
-                ui.EmptyState(
-                    "Finish signing in",
-                    icon: .key,
-                    message: note,
-                    error: note != "",
-                    inline: true,
-                )
+    let missing_key = p.providers.find(x -> onboarding and sign_in == "" and needs_key(x))
+    // Move between steps once. Typing a key or checking a pending sign-in
+    // must leave focus and the current controls in place.
+    let setup_step = if sign_in != "" {
+        "sign-in"
+    } else if missing_key != .none { "key" } else { "choose" }
+    ui.Swapped(shown: setup_step, motion: .brisk) {
+        stack(gap: .group, padding: .group, align: if sign_in != "" { .center } else { .stretch }) {
+            if onboarding {
+                spacer()
+                if let provider = missing_key {
+                    ui.EmptyState(
+                        "Connect {provider.name}",
+                        icon: .key,
+                        message: if note != "" { note } else { "Paste your API key to continue." },
+                        error: note != "",
+                        introduction: true,
+                    )
+                } else if sign_in != "" {
+                    ui.EmptyState(
+                        "Finish signing in",
+                        icon: .key,
+                        message: note,
+                        error: note != "",
+                        introduction: true,
+                    )
+                } else {
+                    ui.EmptyState(
+                        "Connect your assistant",
+                        icon: .sparkles,
+                        message: if note != "" { note } else { "Use an account or an API key." },
+                        error: note != "",
+                        introduction: true,
+                    )
+                }
+            } else if note != "" {
+                ui.Text(note, role: .caption)
+            }
+            if sign_in != "" {
+                stack(gap: .group, align: .center, max: 26rem) {
+                    if sign_in_code != "" {
+                        ui.Card {
+                            stack(gap: .related, align: .center, padding: .group) {
+                                ui.Text(
+                                    "Enter this code on the sign-in page:",
+                                    role: .caption,
+                                    secondary: true,
+                                )
+                                ui.Text(sign_in_code, role: .code)
+                                ui.Button("Copy code", icon: .copy, size: .small) {
+                                    on press: copy_sign_in_code(sign_in_code)
+                                }
+                            }
+                        }
+                    }
+                    if sign_in_page != "" {
+                        ui.Link(sign_in_page, label: "Open sign-in page", role: .subheading)
+                    }
+                    ui.Text("Waiting for sign-in to complete…", role: .caption, secondary: true)
+                    row(gap: .related, align: .center, distribute: .center, wrap: true) {
+                        ui.Button("I've signed in", icon: .check, size: .small) {
+                            on press: {
+                                let state = models.wait_sign_in(signIn: sign_in)
+                                match state {
+                                    .done(provider) => set(sign_in, "").then(set(note, "")),
+                                    .waiting => set(note, "The sign-in isn't finished yet."),
+                                    .failed(reason) => set(sign_in, "")
+                                        .then(
+                                            set(note, "The sign-in didn't finish: {reason}"),
+                                        ),
+                                }
+                            }
+                        }
+                        ui.Button("Cancel", role: .plain, size: .small) {
+                            on press: models
+                                .cancel_sign_in(signIn: sign_in)
+                                .then(set(sign_in, ""))
+                                .then(set(sign_in_code, ""))
+                                .then(set(sign_in_page, ""))
+                                .then(set(note, ""))
+                        }
+                    }
+                }
+            } else if let provider = missing_key {
+                let save = models
+                    .set_key(provider: provider.id, key: key)
+                    .then(set(key, ""))
+                    .then(set(note, ""))
+                row(distribute: .center) {
+                    stack(gap: .related, align: .stretch, max: 22rem, fill) {
+                        ui.TextInput(
+                            bind: key,
+                            placeholder: "Your {provider.name} API key",
+                            secret: true,
+                        ) {
+                            on submit: if key.trim() != "" {
+                                save
+                            } else {
+                                set(note, "Paste your {provider.name} API key first")
+                            }
+                        }
+                        ui.Button(
+                            "Use this key",
+                            role: .primary,
+                            enabled: key.trim() != "",
+                            description: "Enter an API key first",
+                            fill,
+                        ) {
+                            on press: save
+                        }
+                        ui.Button("Choose another way", role: .plain, fill) {
+                            on press: models
+                                .remove_provider(
+                                    provider: provider.id,
+                                )
+                                .then(set(key, ""))
+                                .then(set(note, ""))
+                        }
+                    }
+                }
             } else {
-                ui.EmptyState(
-                    "Connect your assistant",
-                    icon: .sparkles,
-                    message: if note != "" { note } else { "Use an account or an API key." },
-                    error: note != "",
-                    inline: true,
-                )
-            }
-        } else if note != "" {
-            ui.Text(note, role: .caption)
-        }
-        if sign_in != "" {
-            stack(gap: .group, align: .center, max: 26rem) {
-                if sign_in_code != "" {
-                    ui.Card {
-                        stack(gap: .related, align: .center, padding: .group) {
-                            ui.Text(
-                                "Enter this code on the sign-in page:",
-                                role: .caption,
-                                secondary: true,
-                            )
-                            ui.Text(sign_in_code, role: .code)
-                            ui.Button("Copy code", icon: .copy, size: .small) {
-                                on press: copy_sign_in_code(sign_in_code)
-                            }
-                        }
-                    }
-                }
-                if sign_in_page != "" {
-                    ui.Link(sign_in_page, label: "Open sign-in page", role: .subheading)
-                }
-                ui.Text("Waiting for sign-in to complete…", role: .caption, secondary: true)
-                row(gap: .related, align: .center) {
-                    ui.Button("I've signed in", icon: .check, size: .small) {
-                        on press: {
-                            let state = models.wait_sign_in(signIn: sign_in)
-                            match state {
-                                .done(provider) => set(sign_in, "").then(set(note, "")),
-                                .waiting => set(note, "The sign-in isn't finished yet."),
-                                .failed(reason) => set(sign_in, "")
-                                    .then(
-                                        set(note, "The sign-in didn't finish: {reason}"),
-                                    ),
-                            }
-                        }
-                    }
-                    ui.Button("Cancel", role: .plain, size: .small) {
-                        on press: models
-                            .cancel_sign_in(signIn: sign_in)
-                            .then(set(sign_in, ""))
-                            .then(set(sign_in_code, ""))
-                            .then(set(sign_in_page, ""))
-                            .then(set(note, ""))
-                    }
-                }
-            }
-        } else if let provider = missing_key {
-            let save = models
-                .set_key(provider: provider.id, key: key)
-                .then(set(key, ""))
-                .then(set(note, ""))
-            stack(gap: .related, align: .center, max: 22rem) {
-                ui.TextInput(bind: key, placeholder: "Your {provider.name} API key", secret: true) {
-                    on submit: if key.trim() != "" {
-                        save
-                    } else {
-                        set(note, "Paste your {provider.name} API key first")
-                    }
-                }
-                ui.Button(
-                    "Use this key",
-                    role: .primary,
-                    enabled: key.trim() != "",
-                    description: "Enter an API key first",
-                    fill,
-                ) {
-                    on press: save
-                }
-                ui.Button("Choose another way", role: .plain, size: .small) {
-                    on press: models
-                        .remove_provider(provider: provider.id)
-                        .then(set(key, ""))
-                        .then(set(note, ""))
-                }
-            }
-        } else {
-            row(distribute: .center) {
-                stack(gap: .related, align: .stretch, max: 26rem, fill) {
-                    ui.Card {
-                        stack(gap: .tight) {
-                            ui.ListRow(
-                                "ChatGPT",
-                                icon: .openai,
-                                value: "Sign in",
-                                disclosure: true,
-                                wrap_title: true,
-                            ) {
-                                on activate: {
-                                    let step = models.begin_sign_in(using: .subscription)
-                                    set(sign_in, step.sign_in)
-                                        .then(
-                                            set(sign_in_code, step.code),
-                                        )
-                                        .then(
-                                            set(sign_in_page, step.page),
-                                        )
-                                        .then(set(note, ""))
+                row(distribute: .center) {
+                    stack(gap: .related, align: .stretch, max: 26rem, fill) {
+                        ui.Card {
+                            stack(gap: .tight) {
+                                ui.ListRow(
+                                    "ChatGPT",
+                                    icon: .openai,
+                                    value: "Sign in",
+                                    disclosure: true,
+                                    wrap_title: true,
+                                ) {
+                                    on activate: {
+                                        let step = models.begin_sign_in(using: .subscription)
+                                        set(sign_in, step.sign_in)
+                                            .then(
+                                                set(sign_in_code, step.code),
+                                            )
+                                            .then(
+                                                set(sign_in_page, step.page),
+                                            )
+                                            .then(
+                                                set(note, ""),
+                                            )
+                                    }
                                 }
-                            }
-                            ui.ListRow(
-                                "GitHub Copilot",
-                                icon: .github_copilot,
-                                value: "Sign in",
-                                disclosure: true,
-                                wrap_title: true,
-                            ) {
-                                on activate: {
-                                    let step = models.begin_sign_in(service: "github-copilot")
-                                    set(sign_in, step.sign_in)
-                                        .then(
-                                            set(sign_in_code, step.code),
-                                        )
-                                        .then(
-                                            set(sign_in_page, step.page),
-                                        )
-                                        .then(set(note, ""))
+                                ui.ListRow(
+                                    "GitHub Copilot",
+                                    icon: .github_copilot,
+                                    value: "Sign in",
+                                    disclosure: true,
+                                    wrap_title: true,
+                                ) {
+                                    on activate: {
+                                        let step = models.begin_sign_in(service: "github-copilot")
+                                        set(sign_in, step.sign_in)
+                                            .then(
+                                                set(sign_in_code, step.code),
+                                            )
+                                            .then(
+                                                set(sign_in_page, step.page),
+                                            )
+                                            .then(
+                                                set(note, ""),
+                                            )
+                                    }
                                 }
-                            }
-                            ui.ListRow(
-                                "Claude",
-                                icon: .claude,
-                                value: "API key",
-                                disclosure: true,
-                                wrap_title: true,
-                            ) {
-                                on activate: models
-                                    .add_preset(
-                                        preset: "anthropic",
-                                    )
-                                    .then(set(note, ""))
-                            }
-                            ui.ListRow(
-                                "Gemini",
-                                icon: .gemini,
-                                value: "API key",
-                                disclosure: true,
-                                wrap_title: true,
-                            ) {
-                                on activate: models.add_preset(preset: "gemini").then(set(note, ""))
-                            }
-                        }
-                    }
-                    if not p.presets.is_empty() {
-                        ui.MenuButton("Other provider or API key", icon: .key) {
-                            for preset in p.presets {
-                                ui.MenuItem(preset.name) {
-                                    on choose: models
+                                ui.ListRow(
+                                    "Claude",
+                                    icon: .claude,
+                                    value: "API key",
+                                    disclosure: true,
+                                    wrap_title: true,
+                                ) {
+                                    on activate: models
                                         .add_preset(
-                                            preset: preset.preset,
+                                            preset: "anthropic",
                                         )
                                         .then(set(note, ""))
+                                }
+                                ui.ListRow(
+                                    "Gemini",
+                                    icon: .gemini,
+                                    value: "API key",
+                                    disclosure: true,
+                                    wrap_title: true,
+                                ) {
+                                    on activate: models
+                                        .add_preset(
+                                            preset: "gemini",
+                                        )
+                                        .then(set(note, ""))
+                                }
+                            }
+                        }
+                        if not p.presets.is_empty() {
+                            ui.MenuButton("Other provider or API key", icon: .key) {
+                                for preset in p.presets {
+                                    ui.MenuItem(preset.name) {
+                                        on choose: models
+                                            .add_preset(
+                                                preset: preset.preset,
+                                            )
+                                            .then(
+                                                set(note, ""),
+                                            )
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-        }
-        if onboarding {
-            spacer()
+            if onboarding {
+                spacer()
+            }
         }
     }
 }

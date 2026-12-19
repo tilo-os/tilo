@@ -21,6 +21,12 @@ file = "apps/tl/assistant/0001-an-assistant-window.scenario.tl"
 title = "an assistant window"
 
 [[scenario]]
+name = "assistant/entering-a-provider-key"
+app = "assistant"
+file = "apps/tl/assistant/0002-entering-a-provider-key.scenario.tl"
+title = "entering a provider key"
+
+[[scenario]]
 name = "backups/nothing-set-up-yet"
 app = "backups"
 file = "apps/tl/backups/0001-nothing-set-up-yet.scenario.tl"

@@ -1052,8 +1052,12 @@ html, body {
 .w-scroll.fill > .w-col:only-child:has(> .w-spacer:first-child):has(> .w-spacer:last-child) {
   min-height: 100%;
 }
+.w-scroll.fill > .w-swapped:only-child:has(> .w-col > .w-empty.introduction) {
+  display: grid; grid-template-columns: minmax(0, 1fr); min-height: 100%;
+}
 /* A centered introduction followed by a column of choices. Keep the
    symbols aligned while longer labels wrap inside the available width. */
+.w-empty.introduction .w-empty-icon,
 .w-empty.inline:has(+ .w-col > .w-btn[data-fill]) .w-empty-icon,
 :is(.w-nav-content, .w-docked-content) > .w-empty:only-child:not(.inline) .w-empty-icon,
 :where(.w-scroll.fill > .w-col:has(> .w-spacer:first-child)) > .w-empty.inline .w-empty-icon {
@@ -1098,6 +1102,7 @@ html, body {
 /* The final choice can be a menu. Open into the space the choices
    occupy, even when the list ends at the bottom of a small pane. */
 .w-nav-content > .w-scroll.fill:has(
+  > .w-swapped > .w-col > .w-empty.introduction,
   > .w-col > .w-empty.inline + .w-col > .w-btn[data-fill],
   > .w-col > .w-empty.inline + .w-row > .w-col > .w-card
 ) {
@@ -3497,6 +3502,7 @@ button.w-change-mark {
 .w-empty.error:is(.inline, :only-child) :is(.w-empty-msg, .w-empty-icon) {
   color: var(--tilo-danger);
 }
+.w-empty.introduction + .w-row > .w-col:has(> input.w-input),
 .w-scroll.fill > .w-col:has(> .w-spacer:first-child) > .w-empty.inline + .w-col:has(> input.w-input) {
   & > input.w-input { box-sizing: border-box; min-height: 46px; padding-inline: 14px; font-size: 16px; }
   & > .w-btn[data-fill] { justify-content: center; }

@@ -1054,7 +1054,9 @@ impl WebRender for TimePicker {
 impl WebRender for EmptyState {
     fn render_web(props: EmptyStateProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let mut cls = String::from("w-empty");
-        if props.inline {
+        if props.introduction {
+            cls.push_str(" inline introduction");
+        } else if props.inline {
             cls.push_str(" inline");
         }
         if props.error {
