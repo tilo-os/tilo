@@ -108,6 +108,11 @@ email client's accounts + folders.
     never narrows past the width it needs to read so the content can stay
     wider. Hiding it is the person's choice, remembered per size class;
     showing it again docks it and the content reflows.
+  - **Document windows** keep the editor or transcript in front. Dock the
+    sidebar only when a full reading column (`MEASURE_REM`, 40 rem) fits
+    beside it. Before a document is selected, reserve that space for its
+    overview. In a narrower window the same toggle opens a drawer, leaving
+    the document at the full available width.
   - **One at a time (push)** below that: the list (sidebar or overview) or
     the page fills the window, with Back — the Settings list or a setting,
     Files' places or a folder. A new narrow window opens on the list;

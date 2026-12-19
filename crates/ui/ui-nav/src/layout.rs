@@ -372,7 +372,7 @@ pub(super) fn plan_columns(inputs: &Inputs, w: f64, h: f64) -> NavGeometry {
     let band = m.hysteresis;
     let content_min = inputs.content_min();
     let content_need = ow + content_min;
-    let beside_need = ow + inputs.content_beside_sidebar_min();
+    let beside_need = inputs.beside_sidebar_min(ow);
     let rail_sidebar = inputs.mode == NavMode::Docked;
 
     g.size = Vec2::new(w, h);

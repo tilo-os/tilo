@@ -547,6 +547,7 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
     } else { .none }
     let in_chat = place == "/chat" or thread != .none or archived_thread != .none
     ui.NavShell(
+        content_kind: .document,
         title: if place == "/work" {
             std.say("Assigned work")
         } else if place == "/sub-agents" {

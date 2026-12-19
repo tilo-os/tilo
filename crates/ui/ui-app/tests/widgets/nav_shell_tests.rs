@@ -151,6 +151,42 @@ fn document_shell() -> NavShell {
     notes_shell().content_kind(ContentKind::Document)
 }
 
+/// Two windows in a 1280 strip: a chat and a task list before a task is open.
+/// Navigation should not take a third of the conversation or half the list.
+#[test]
+fn split_documents_keep_their_work_in_front_and_restore_the_sidebar_when_widened() {
+    for (shell, page) in [
+        (document_shell(), "content"),
+        (
+            mail_shell()
+                .content_kind(ContentKind::Document)
+                .content_shown(false),
+            "overview",
+        ),
+    ] {
+        let mut h = harness(shell, 1060, 700, Theme::light());
+        settle(&mut h, 1060, 700);
+        let width = geometry(&h).sidebar_column.width();
+        assert!(width > 0.0);
+        settle(&mut h, 630, 700);
+        let narrow = geometry(&h);
+        assert_eq!(narrow.sidebar, SidebarPlacement::Drawer);
+        assert_eq!(narrow.test_open_drawer(), None);
+        let body = child_rect(&h, page).expect("the active page stayed in front");
+        assert_eq!(body.width(), 630.0);
+        let toggle = narrow.toggle.center();
+        h.click_at(toggle.x, toggle.y);
+        settle(&mut h, 630, 700);
+        assert_eq!(geometry(&h).test_open_drawer(), Some(Column::Sidebar));
+        assert_eq!(child_rect(&h, page), Some(body));
+        h.click_at(610.0, 300.0);
+        settle(&mut h, 630, 700);
+        assert_eq!(geometry(&h).test_open_drawer(), None);
+        settle(&mut h, 1060, 700);
+        assert_eq!(geometry(&h).sidebar_column.width(), width);
+    }
+}
+
 tilo_test_env::scenario! {
     fn the_shell_docks_folds_and_pushes_as_the_window_and_text_ask;
 

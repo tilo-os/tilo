@@ -470,11 +470,17 @@ impl Metrics {
     /// The narrowest content of `kind` stands at beside a sidebar: its own minimum, and never
     /// below the width class it is in there ([`ContentKind::beside_sidebar_class`]).
     pub fn beside_sidebar_min(&self, kind: ContentKind) -> f64 {
-        self.content_min(kind)
-            .max(f64::from(tilo_ui::widget::arrange::class_min_width(
-                kind.beside_sidebar_class(),
-                self.rem,
-            )))
+        let column =
+            tilo_ui::widget::arrange::class_min_width(kind.beside_sidebar_class(), self.rem);
+        // An editor or transcript is the primary surface. Dock navigation only
+        // when a full reading column still fits. Its standalone minimum stays
+        // small so the same document works in a phone or narrow strip.
+        let beside = if kind == ContentKind::Document {
+            column.max(tilo_ui::widget::arrange::MEASURE_REM * self.rem)
+        } else {
+            column
+        };
+        self.content_min(kind).max(f64::from(beside))
     }
 
     pub fn resolve(theme: &Theme) -> Self {
@@ -760,13 +766,17 @@ impl Inputs {
         self.metrics.content_min(self.kind)
     }
 
-    /// The narrowest the content stands at beside a sidebar: a column of the window's own where
-    /// the content is a column of text, never a phone's screen ([`Metrics::beside_sidebar_min`]).
-    fn content_beside_sidebar_min(&self) -> f64 {
-        if !self.has_content {
-            return 0.0;
+    /// The space beside navigation, including the overview. Before a document
+    /// is selected, its overview (for example, Tasks today) is itself the page.
+    fn beside_sidebar_min(&self, overview: f64) -> f64 {
+        let column = self.metrics.beside_sidebar_min(self.kind);
+        if self.has_content {
+            overview + column
+        } else if self.has_overview && self.kind == ContentKind::Document {
+            overview.max(column)
+        } else {
+            overview
         }
-        self.metrics.beside_sidebar_min(self.kind)
     }
 
     /// The width class the content beside a sidebar is in at the least
