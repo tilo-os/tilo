@@ -3,7 +3,10 @@
 use collab_types::store::Value as Scalar;
 use serde_json::{Value, json};
 
-use super::{Host, TASKS, as_agent, draft, refresh, revision, submission, submit, triggered};
+use super::{
+    Host, TASKS, answer, as_agent, draft, refresh, revision, snapshot, submission, submit,
+    triggered,
+};
 
 const QUESTION: &str = "How many readings did the sensor record?";
 
@@ -37,7 +40,7 @@ fn correction(generation: &str, run: &str) -> Value {
     let mut args = revision();
     args["question_generation"] = json!(generation);
     args["question_run"] = json!(run);
-    args["snapshot"] = json!("The sensor recorded eleven readings.");
+    args["snapshot"] = json!(snapshot("The sensor recorded eleven readings."));
     args
 }
 
@@ -65,7 +68,10 @@ async fn only_the_original_assistant_can_read_the_current_selection_for_review()
     ask(&host, &at, &generation, "samples", 200);
     let waiting = host.assignment_status(&id).await;
     let original = claim(&waiting);
-    assert_eq!(selection(&host, &at, original.clone()), "Initial forecast");
+    assert_eq!(
+        selection(&host, &at, original.clone()),
+        snapshot("Initial forecast")
+    );
     for field in ["anchor", "revision", "generation", "run"] {
         for value in ["", "different"] {
             let mut wrong = original.clone();
@@ -114,7 +120,7 @@ async fn the_exact_factual_question_yields_once_and_keeps_its_original_receipt()
     );
     assert_eq!(
         original.scalar("archived_snapshot").as_text(),
-        Some("Initial forecast")
+        Some(snapshot("Initial forecast").as_str())
     );
     let change = correction(&generation, "readings");
     assert_eq!(refresh(&host, &at), "needs_fact");
@@ -123,7 +129,7 @@ async fn the_exact_factual_question_yields_once_and_keeps_its_original_receipt()
         ("question_generation", "wrong"),
         ("question_generation", ""),
         ("question_run", ""),
-        ("snapshot", "Initial forecast"),
+        ("snapshot", snapshot("Initial forecast").as_str()),
     ] {
         let mut wrong = change.clone();
         wrong[field] = json!(value);
@@ -157,7 +163,7 @@ async fn the_exact_factual_question_yields_once_and_keeps_its_original_receipt()
     let mut third = change.clone();
     third["previous_revision"] = json!("r2");
     third["revision"] = json!("r3");
-    third["snapshot"] = json!("A later report");
+    third["snapshot"] = json!(snapshot("A later report"));
     assert_eq!(revise(&host, &at, &third), "waiting");
     assert_eq!(host.assignment_status(&id).await, status);
     let saved = host.receipt("readings").await;
@@ -197,7 +203,7 @@ async fn a_lost_refresh_reply_does_not_displace_the_next_question_or_a_persons_a
     let mut next = change;
     next["previous_revision"] = json!("r2");
     next["revision"] = json!("r3");
-    next["snapshot"] = json!("A different sensor report");
+    next["snapshot"] = json!(snapshot("A different sensor report"));
     assert_eq!(revise(&host, &at, &next), "waiting");
     assert!(
         host.try_act(
@@ -240,11 +246,11 @@ async fn a_source_cannot_make_a_decision_or_override_edits_and_limits() {
     let id = submit(&host, "decision");
     let at = triggered::published(TASKS, &id);
     let generation = host.generation(&id).await;
-    draft(
+    answer(
         &host,
         &id,
         "decision",
-        r#"{"question":"Do you approve the additional fee?"}"#,
+        json!({"question":"Do you approve the additional fee?"}),
     )
     .await;
     let waiting = host.assignment_status(&id).await;
@@ -272,7 +278,10 @@ async fn a_source_cannot_make_a_decision_or_override_edits_and_limits() {
                 assert_eq!(selection(&host, &at, claim(&before)), "", "{title}");
             }
         } else if name == "reviewed" {
-            assert_eq!(selection(&host, &at, claim(&before)), "Initial forecast");
+            assert_eq!(
+                selection(&host, &at, claim(&before)),
+                snapshot("Initial forecast")
+            );
             host.act(
                 &at,
                 "request_review",

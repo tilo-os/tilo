@@ -32,11 +32,23 @@ fn as_agent(host: &Host, name: &str, at: &str, verb: &str, args: Value) -> Resul
     .map(|reply| reply.value.unwrap_or_default())
 }
 
+// The Assistant sends Tasks a frozen JSON selection. Tasks returns that
+// exact string to the worker and archives it with the original attempt.
+fn snapshot(text: &str) -> String {
+    let source = "src:note-001";
+    json!({
+        "subject":"Forecast", "evidence":text, "date":"", "next":"Check the forecast",
+        "references":[source],
+        "sources":[{"id":source, "at":"", "text":format!("Weather station — {text}")}],
+    })
+    .to_string()
+}
+
 fn submission(host: &Host, key: &str) -> Value {
     json!({
         "submission": key, "who": host.caller().acting().member_id().unwrap(),
         "source": "assistant.context", "anchor": "estimate", "revision": "r1",
-        "snapshot": "Initial forecast", "goal": "Check the forecast", "seconds": 45,
+        "snapshot": snapshot("Initial forecast"), "goal": "Check the forecast", "seconds": 45,
     })
 }
 
@@ -55,7 +67,7 @@ fn submit(host: &Host, key: &str) -> String {
 fn revision() -> Value {
     json!({
         "anchor": "estimate", "previous_revision": "r1", "revision": "r2",
-        "snapshot": "Revised forecast", "goal": "Check the new forecast",
+        "snapshot": snapshot("Revised forecast"), "goal": "Check the new forecast",
     })
 }
 
@@ -79,6 +91,10 @@ fn retire(host: &Host, at: &str, key: &str, revision: &str) -> Value {
 }
 
 async fn draft(host: &Host, id: &str, run: &str, finding: &str) -> String {
+    answer(host, id, run, json!({"draft": finding})).await
+}
+
+async fn answer(host: &Host, id: &str, run: &str, reply: Value) -> String {
     let mut input = String::new();
     let generation = host.generation(id).await;
     let session = host
@@ -89,10 +105,45 @@ async fn draft(host: &Host, id: &str, run: &str, finding: &str) -> String {
         .unwrap();
     assert!(session.independent());
     let outcome = session
-        .finish(Outcome::Answered(finding.into()), 3, Duration::from_secs(2))
+        .finish(
+            Outcome::Answered(reply.to_string()),
+            3,
+            Duration::from_secs(2),
+        )
         .await;
     assert!(matches!(outcome, Outcome::Answered(_)), "{outcome:?}");
     input
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unreadable_selection_stops_the_claim_without_a_finding() {
+    let host = Host::new().await;
+    let mut args = submission(&host, "unreadable");
+    args["snapshot"] = json!("Initial forecast");
+    let task = as_agent(
+        &host,
+        "scout",
+        &format!("tl:{TASKS}"),
+        "submit_assignment",
+        args,
+    )
+    .unwrap();
+    let id = made_by(&task, TASKS).unwrap();
+    let generation = host.generation(id).await;
+    let mut input = String::new();
+    let result = host
+        .worker(id, "scout")
+        .await
+        .take(Some(&generation), Some("unreadable"), &mut input)
+        .await;
+    assert!(
+        matches!(result, Err(ref reason) if reason == "Tasks returned unreadable draft sources")
+    );
+    assert!(input.is_empty());
+    let status = host.assignment_status(id).await;
+    assert_eq!(status["state"], "stopped");
+    assert!(status["finding"].is_null());
+    host.end().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -115,7 +166,7 @@ async fn a_revision_keeps_the_budget_and_archives_the_original_selection() {
     let archived = host.receipt("initial").await;
     for (field, expected) in [
         ("archived_revision", "r1"),
-        ("archived_snapshot", "Initial forecast"),
+        ("archived_snapshot", snapshot("Initial forecast").as_str()),
         ("archived_goal", "Check the forecast"),
     ] {
         assert_eq!(archived.scalar(field).as_text(), Some(expected), "{field}");
@@ -154,7 +205,7 @@ async fn a_revision_keeps_the_budget_and_archives_the_original_selection() {
     );
     assert_eq!(refresh(&host, &at), "current");
     for (field, wrong) in [
-        ("snapshot", "Different"),
+        ("snapshot", snapshot("Different").as_str()),
         ("goal", "Replace it"),
         ("revision", "r3"),
     ] {
@@ -242,7 +293,7 @@ async fn repeated_changes_carry_only_the_latest_draft_without_inventing_instruct
     let mut third = revision();
     third["previous_revision"] = json!("r2");
     third["revision"] = json!("r3");
-    third["snapshot"] = json!("Final estimate");
+    third["snapshot"] = json!(snapshot("Final estimate"));
     assert_eq!(
         as_agent(&host, "scout", &at, "refresh_assignment", third).unwrap(),
         "updated"
@@ -294,7 +345,11 @@ async fn busy_is_only_for_an_untouched_assignment_that_can_still_deliver() {
     assert_eq!(refresh(&host, &at), "waiting");
     assert_eq!(retire(&host, &at, "running", "r1"), "kept");
     let late = running
-        .finish(Outcome::Answered("Late result".into()), 1, Duration::ZERO)
+        .finish(
+            Outcome::Answered(json!({"draft":"Late result"}).to_string()),
+            1,
+            Duration::ZERO,
+        )
         .await;
     assert!(matches!(late, Outcome::Failed(_)), "{late:?}");
     assert_eq!(host.assignment_status(&id).await, stopped);
@@ -380,7 +435,7 @@ async fn a_new_observation_cannot_take_over_or_reopen_work() {
     assert_eq!(retire(&host, &at, "question", "r1"), "busy");
     let outcome = session
         .finish(
-            Outcome::Answered("QUESTION\nWhich period?".into()),
+            Outcome::Answered(json!({"question":"Which period?"}).to_string()),
             1,
             Duration::ZERO,
         )
