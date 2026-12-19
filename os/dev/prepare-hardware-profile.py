@@ -125,6 +125,36 @@ def module_state(kernel: Path, name: str) -> str:
     return "absent"
 
 
+def firmware_payload(profile: str, firmware_names: dict[str, str], firmware_dir: Path) -> dict[Path, bytes]:
+    """Validate the same staged bytes before a local build and inside its image."""
+    manifest_path = checked_path(firmware_dir, Path("manifest.json"), required=True) if firmware_names else None
+    manifest = {"schema_version": 1, "profile": profile, "files": {}}
+    if manifest_path and manifest_path.stat().st_size > 16384:
+        raise ValueError("firmware manifest is too large")
+    if manifest_path:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict) or set(manifest) != {"schema_version", "profile", "files"}:
+        raise ValueError("firmware manifest has missing or unknown fields")
+    if type(manifest["schema_version"]) is not int or manifest["schema_version"] != 1:
+        raise ValueError("unsupported firmware manifest schema")
+    if manifest["profile"] != profile:
+        raise ValueError("firmware manifest belongs to another hardware profile")
+    hashes = manifest["files"]
+    if not isinstance(hashes, dict) or set(hashes) != set(firmware_names):
+        raise ValueError("firmware manifest must name exactly the hardware definition's firmware files")
+
+    outputs: dict[Path, bytes] = {}
+    for name, destination in firmware_names.items():
+        digest = hashes[name]
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ValueError(f"firmware manifest has no valid SHA-256 for {name}")
+        payload = checked_path(firmware_dir, Path(name), required=True).read_bytes()
+        if not payload or hashlib.sha256(payload).hexdigest() != digest:
+            raise ValueError(f"firmware does not match its pinned SHA-256: {name}")
+        outputs[FIRMWARE_PATH / destination] = installed_firmware(destination, payload)
+    return outputs
+
+
 def prepare_profile(profile: str, root: Path, kernel_version: str, firmware_dir: Path,
                     profiles_dir: Path = PROFILES_DIR, *, target_update_ref: str | None = None) -> None:
     if profile == "generic":
@@ -175,32 +205,7 @@ def prepare_profile(profile: str, root: Path, kernel_version: str, firmware_dir:
         if installed.stat().st_size == 0:
             raise ValueError(f"required system firmware is empty: {path}")
         installed_system_firmware.append(relative.relative_to(FIRMWARE_PATH).as_posix())
-    manifest_path = checked_path(firmware_dir, Path("manifest.json"), required=True) if firmware_names else None
-    manifest = {"schema_version": 1, "profile": profile, "files": {}}
-    if manifest_path and manifest_path.stat().st_size > 16384:
-        raise ValueError("firmware manifest is too large")
-    if manifest_path:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if not isinstance(manifest, dict) or set(manifest) != {"schema_version", "profile", "files"}:
-        raise ValueError("firmware manifest has missing or unknown fields")
-    if type(manifest["schema_version"]) is not int or manifest["schema_version"] != 1:
-        raise ValueError("unsupported firmware manifest schema")
-    if manifest["profile"] != profile:
-        raise ValueError("firmware manifest belongs to another hardware profile")
-    hashes = manifest["files"]
-    if not isinstance(hashes, dict) or set(hashes) != set(firmware_names):
-        raise ValueError("firmware manifest must name exactly the hardware definition's firmware files")
-
-    outputs: dict[Path, bytes] = {}
-    for name, destination in firmware_names.items():
-        digest = hashes[name]
-        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
-            raise ValueError(f"firmware manifest has no valid SHA-256 for {name}")
-        payload = checked_path(firmware_dir, Path(name), required=True).read_bytes()
-        if not payload or hashlib.sha256(payload).hexdigest() != digest:
-            raise ValueError(f"firmware does not match its pinned SHA-256: {name}")
-        outputs[FIRMWARE_PATH / destination] = installed_firmware(destination, payload)
-
+    outputs = firmware_payload(profile, firmware_names, firmware_dir)
     document = {
         "schema_version": 1,
         "id": profile,
@@ -261,12 +266,25 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", required=True)
     parser.add_argument("--profiles-dir", type=Path, default=PROFILES_DIR)
-    parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--kernel-version", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--root", type=Path)
+    mode.add_argument("--check-export", action="store_true", help="verify local firmware without building an image")
+    parser.add_argument("--kernel-version")
     parser.add_argument("--firmware-dir", type=Path, required=True)
     parser.add_argument("--target-update-ref")
     args = parser.parse_args()
     try:
+        if args.check_export:
+            definition = load_definition(args.profile, args.profiles_dir)
+            names = definition["firmware"]
+            if not names or not args.firmware_dir.is_dir():
+                raise ValueError(f"stage the driver export with os/dev/stage_board_firmware.py {args.profile} first")
+            if args.firmware_dir.is_symlink() or {p.name for p in args.firmware_dir.iterdir()} != {"manifest.json", *names}:
+                raise ValueError("driver export must contain exactly the declared firmware and manifest")
+            firmware_payload(args.profile, names, args.firmware_dir)
+            return
+        if not args.kernel_version:
+            parser.error("--root requires --kernel-version")
         prepare_profile(args.profile, args.root, args.kernel_version, args.firmware_dir, args.profiles_dir,
                         target_update_ref=args.target_update_ref)
     except (OSError, ValueError, TypeError) as error:

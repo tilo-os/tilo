@@ -115,6 +115,9 @@ for what in "${wanted[@]}"; do
   board=${what#board:}
   board_arch=$(python3 -I os/dev/hardware_profile.py --architecture "$board") || exit 2
   [[ $board_arch == "$arch" ]] || { echo "the $board image builds on $board_arch, not on $arch" >&2; exit 2; }
+  if [[ $board == x1e80100-* ]]; then
+    bash tools/ci/publish/board-firmware.sh "$board"
+  fi
 done
 mkdir -p "$target"
 target=$(realpath "$target")

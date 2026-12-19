@@ -40,6 +40,14 @@ QUIET_CRASH_RECORD = {"schema_version": 2, "system_firmware": [],
 
 class HardwareProfileTest(unittest.TestCase):
     def test_export_to_initramfs_for_local_snapdragon_profiles(self):
+        # The builder resolves staged files relative to its checkout.
+        publish = self.work / "tools/ci/publish"
+        publish.mkdir(parents=True)
+        for script in ("board-firmware.sh", "build-lib.sh"):
+            shutil.copyfile(SCRIPT.parents[2] / "tools/ci/publish" / script, publish / script)
+        firmware_root = self.work / "os/hardware/firmware"
+        firmware_root.mkdir(parents=True)
+        (self.work / "os/dev").symlink_to(SCRIPT.parent)
         export = self.work / "export" / "drivers"
         export.mkdir(parents=True)
         for name in NAMES:
@@ -48,7 +56,9 @@ class HardwareProfileTest(unittest.TestCase):
         for path in hardware_profile.PROFILES_DIR.glob("x1e80100-*.json"):
             with self.subTest(profile=path.stem):
                 profile = hardware_profile.load_definition(path.stem)
-                staged = stage_board_firmware.stage(path.stem, export.parent, self.work)
+                command = ["bash", publish / "board-firmware.sh", path.stem]
+                staged = stage_board_firmware.stage(path.stem, export.parent, firmware_root)
+                subprocess.run(command, check=True)
                 self.assertEqual({p.name for p in staged.iterdir()}, {"manifest.json", *profile["firmware"]})
                 (self.kernel / "dtb" / profile["devicetree"]).write_bytes(self.dtb.read_bytes())
                 for driver in profile["boot_modules"]:
@@ -63,6 +73,17 @@ class HardwareProfileTest(unittest.TestCase):
                 for name, dest in profile["firmware"].items():
                     self.assertEqual((self.root / prepare.FIRMWARE_PATH / dest).read_bytes(), name.encode())
                     self.assertIn(dest, dracut)
+
+                unrelated = staged / "unrelated.inf"
+                unrelated.write_bytes(b"other driver")
+                extra = subprocess.run(command, text=True, capture_output=True)
+                self.assertNotEqual(extra.returncode, 0)
+                self.assertIn("exactly the declared firmware", extra.stderr)
+                unrelated.unlink()
+                (staged / NAMES[0]).write_bytes(b"another revision")
+                changed = subprocess.run(command, text=True, capture_output=True)
+                self.assertNotEqual(changed.returncode, 0)
+                self.assertIn("SHA-256", changed.stderr)
 
     def test_driver_selection_fails_closed_and_keeps_existing_input(self):
         profile = "x1e80100-asus-vivobook-s15"

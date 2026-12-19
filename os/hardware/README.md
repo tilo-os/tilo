@@ -296,7 +296,19 @@ directory. Keep each DSP and its device tree together. The hashes detect later
 changes. They cannot tell whether the files came from the right laptop.
 Keep the inputs and resulting images local unless redistribution is permitted.
 
-For a local image, use [container-only development staging](../../docs/development-signing.md#container-only-development-staging)
+For a local development disk, use a clean checkout on the ARM64 Linux
+builder. Set the profile as above and choose a fresh build directory.
+
+```sh
+bash tools/ci/build-os.sh --target "../build-$TILO_HARDWARE_PROFILE" board "$TILO_HARDWARE_PROFILE"
+```
+
+The builder checks the staged files before compiling and again when preparing
+the image. The disk is under `publish/os-board/<profile>/disk/disk.qcow2`
+in the build directory. It contains local firmware. Keep it private and
+preserve the laptop's existing installation.
+
+For a container alone, use [container-only development staging](../../docs/development-signing.md#container-only-development-staging)
 with the same `TILO_HARDWARE_PROFILE` set in the rootful build environment.
 Use the isolated development origin and signing material described there.
 That step stops before disk imaging. There is no production update channel
