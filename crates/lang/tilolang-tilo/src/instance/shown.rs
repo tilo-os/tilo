@@ -78,7 +78,7 @@ impl Instance {
         if self.windowless
             && self.root.is_none()
             && let Some(host) = self.host()
-            && let Ok(root) = host.own_root_of_layer(&self.app, &self.root_view)
+            && let Ok(root) = host.root_address(&self.app, &self.root_view)
         {
             out.insert(resource_id(&self.app, &root.id_string()));
         }

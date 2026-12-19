@@ -2215,6 +2215,17 @@ impl Host {
         self.root_resource(app, &ty)
     }
 
+    /// Publishing the target of a windowless app needs only its address.
+    /// The first action that writes it makes the root in its transaction.
+    pub(crate) fn root_address(
+        &self,
+        app: &str,
+        chosen: &RootView,
+    ) -> Result<ResourceRef, HostError> {
+        let ty = self.root_type_of(app, chosen)?;
+        Ok(self.root_ref(app, &ty, self.device_root_of(app, &ty)?))
+    }
+
     /// The root `chosen` names in `app` alone ([`Self::root_of_layer`]), without making what this
     /// device keeps of the app: the root an instance of it holds and a caller names, wanted
     /// before an action reads any of the device's own.

@@ -203,6 +203,22 @@ fn a_window_opening_on_its_root_runs_what_opening_the_root_does() {
     );
 }
 
+#[test]
+fn listing_action_targets_without_a_window_leaves_the_root_for_the_first_write() {
+    let instance = windowless();
+    let host = instance.host().unwrap();
+    let (_, ty) = host.package(APP).unwrap().main().unwrap();
+    let address = format!("tl:{APP}:root-{ty}");
+    for _ in 0..3 {
+        assert!(instance.shown_resources().contains(&address));
+        assert!(!host.root_made(APP, &ty).unwrap());
+    }
+    let inbox = host.root_of(APP).unwrap();
+    assert!(host.root_made(APP, &ty).unwrap());
+    assert_eq!(inbox.id_string(), format!("root-{ty}"));
+    assert!(instance.shown_resources().contains(&address));
+}
+
 /// An instance with no window opens no view of its own: nobody opened its root yet, so neither
 /// its views nor what opening the root does run. A caller that reads it opens the root for that
 /// read, as the person's window would, and what opening the root does runs.
