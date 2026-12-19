@@ -255,6 +255,17 @@ async fn a_session_whose_server_went_silently_is_served_again_within_seconds_of_
         async move { refusal.then_some(()) }
     })
     .await;
+    // This other device joined only after the receipt. Read its copy, so the laptop's
+    // own pending edits cannot stand in for what the restarted server kept.
+    crate::support::hears(&caller, &route(), "after").await;
+    assert_eq!(
+        crate::support::said(&caller, &route()),
+        ["before".to_owned(), "after".to_owned()].into()
+    );
+    assert!(
+        unanswering.ended.get().is_some_and(|end| *end > back),
+        "the unanswered connection must outlive the server's return and then end"
+    );
     session.close();
     server.server.shutdown().await;
     unanswering.endpoint.close().await;
@@ -272,13 +283,14 @@ fn loopback_of(server: &tilo_runtime::device::keep::server::Server) -> SocketAdd
     SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port))
 }
 
-/// An endpoint with a server's identity that takes the session protocol's connections and answers
-/// nothing on them, keeping them open: a server that stopped serving but not listening.
+/// The old server takes a records connection and never answers it. It drains that
+/// connection while the replacement serves new dials under the same identity.
 struct Unanswering {
     endpoint: iroh::Endpoint,
     address: SocketAddr,
-    /// Told each connection it took.
+    /// Told when the unanswered connection is established.
     dialed: Arc<tokio::sync::Notify>,
+    ended: Arc<std::sync::OnceLock<Instant>>,
     accepting: tokio::task::JoinHandle<()>,
 }
 
@@ -301,14 +313,21 @@ impl Unanswering {
             .map(SocketAddr::port)
             .unwrap();
         let dialed = Arc::new(tokio::sync::Notify::new());
+        let ended = Arc::new(std::sync::OnceLock::new());
         let accepting = tokio::spawn({
+            let ended = Arc::clone(&ended);
             let (endpoint, dialed) = (endpoint.clone(), Arc::clone(&dialed));
             async move {
                 while let Some(incoming) = endpoint.accept().await {
                     if let Ok(connection) = incoming.await {
                         dialed.notify_one();
-                        // Held open, unanswered, until the device itself gives it up.
-                        tokio::spawn(async move { connection.closed().await });
+                        // The device must give up on the unanswered handshake itself.
+                        // Keeping this listener accepting after that let it take fresh
+                        // dials even after the hop led to the restarted server.
+                        connection.closed().await;
+                        ended.set(Instant::now()).unwrap();
+                        endpoint.close().await;
+                        break;
                     }
                 }
             }
@@ -317,6 +336,7 @@ impl Unanswering {
             endpoint,
             address: SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port)),
             dialed,
+            ended,
             accepting,
         }
     }
