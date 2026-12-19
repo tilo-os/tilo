@@ -10933,6 +10933,9 @@ impl crate::key_sessions::PageViews for AppViews {
         tilo_server_protocol::page::window::WindowLink,
         tilo_server_protocol::page::PageRefusal,
     > {
+        if !crate::device::package_runs::runs_in_process(app) {
+            return Err(tilo_server_protocol::page::PageRefusal::NoSuchApp);
+        }
         self.0
             .open_view((caller, Some(certificate)), app, workspace, None, None)
             .map(|(link, instance, carried)| {

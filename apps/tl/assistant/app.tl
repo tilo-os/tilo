@@ -2162,7 +2162,7 @@ view making(a: Assistant) {
 }
 
 /// The conversation with the assistant `who`: messages with avatars, timestamps, model switches,
-/// streaming reasoning, attachments, hover quick actions, de-slopped tool traces, inline thread
+/// streaming reasoning, attachments, hover quick actions, concise tool traces, inline thread
 /// renaming, and a shared prompt bar with file attach, model/effort pickers, and skills.
 view conversation(
     a: Assistant,

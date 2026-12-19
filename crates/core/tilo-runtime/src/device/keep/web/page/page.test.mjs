@@ -222,7 +222,7 @@ test('nothing is raised until the person lets the browser show them', () => {
   assert.deepEqual(raised().map(notification => notification.options.tag), ['7f']);
 });
 
-test('every page refusal and connection failure yields a specific explanation, actions, and details', () => {
+test('every page refusal and connection failure yields concise copy, at most two actions, and technical details', () => {
   const address = {workspace: '9cd7d390-16b9-425a-bcf5-d2077dbfa9b9', app: 'chat', show: null};
   const link = {origin: 'https://link-eu1.tilo.sh:4443'};
 
@@ -232,15 +232,17 @@ test('every page refusal and connection failure yields a specific explanation, a
     link,
   });
   assert.equal(unavail.heading, 'Couldn’t open Chat');
-  assert.match(unavail.body, /sandbox failed to start/);
+  assert.doesNotMatch(unavail.body, /sandbox failed to start/, 'internal server details stay inside Technical details');
+  assert.ok(unavail.actions.length <= 2);
   assert.ok(unavail.actions.some(a => a.action === 'retry'));
-  assert.ok(unavail.actions.some(a => a.href === `/w/${address.workspace}`));
+  assert.ok(unavail.actions.some(a => a.action === 'browser_peer' && a.href === `/#/w/${address.workspace}/so.tilo.chat`));
   assert.match(unavail.details, /reason: unavailable/);
   assert.match(unavail.details, /server: sandbox failed to start/);
 
   const notMember = describePageProblem('not_member', {address, link, triedDevices: 2});
-  assert.match(notMember.heading, /access/);
-  assert.ok(notMember.actions.some(a => a.href === '/'));
+  assert.match(notMember.heading, /access/i);
+  assert.equal(notMember.actions.length, 1);
+  assert.equal(notMember.actions[0].href, '/');
   assert.match(notMember.details, /devices tried: 2/);
 
   const conn = describePageProblem('connection_failed', {
@@ -249,15 +251,20 @@ test('every page refusal and connection failure yields a specific explanation, a
     error: new Error('WebTransport handshake timed out'),
     triedDevices: 1,
   });
-  assert.match(conn.body, /WebTransport handshake timed out/);
+  assert.doesNotMatch(conn.body, /WebTransport handshake timed out/, 'raw JS errors stay inside Technical details');
+  assert.match(conn.details, /WebTransport handshake timed out/);
+  assert.ok(conn.actions.length <= 2);
   assert.ok(conn.actions.some(a => a.action === 'retry'));
 
   const signedOut = describePageProblem('not_signed_in', {address, link});
+  assert.equal(signedOut.actions.length, 1);
   assert.ok(signedOut.actions.some(a => a.label === 'Sign in' && a.href === '/'));
 
   for (const refusal of ['stored_copy', 'elsewhere', 'no_such_app']) {
     const info = describePageProblem('server_refusal', {refusal, address, link});
     assert.ok(info.heading.length > 0 && info.body.length > 0 && info.actions.length > 0, refusal);
+    assert.ok(info.actions.length <= 2, `${refusal} must offer at most two actions`);
+    assert.ok(!info.actions.some(a => a.label === 'Open in browser'), `${refusal} must not say Open in browser`);
   }
 
   assert.equal(
@@ -270,20 +277,27 @@ test('every page refusal and connection failure yields a specific explanation, a
   );
 
   const stored = describePageProblem('server_refusal', {refusal: 'stored_copy', address, link});
-  assert.equal(stored.actions[0].label, 'Open in browser');
+  assert.equal(stored.actions[0].label, 'Open on this device');
   assert.equal(stored.actions[0].primary, true);
   assert.equal(stored.actions[0].action, 'browser_peer');
   assert.equal(stored.actions[0].href, `/#/w/${address.workspace}/so.tilo.chat`);
 
   const noWt = describePageProblem('no_webtransport', {address, link});
-  assert.equal(noWt.actions[0].label, 'Open in browser');
+  assert.equal(noWt.actions[0].label, 'Open on this device');
   assert.equal(noWt.actions[0].primary, true);
   assert.equal(noWt.actions[0].action, 'browser_peer');
   assert.equal(noWt.actions[0].href, `/#/w/${address.workspace}/so.tilo.chat`);
 
+  const noApp = describePageProblem('server_refusal', {refusal: 'no_such_app', address: {...address, app: 'desktop'}, link});
+  assert.equal(noApp.heading, 'This workspace isn’t on this server');
+  assert.equal(noApp.actions[0].label, 'Open on this device');
+  assert.equal(noApp.actions[0].href, `/#/w/${address.workspace}`);
+
   const storeErr = describePageProblem('device_store_failed', {address, link, error: new Error('the site answered 500')});
   assert.match(storeErr.heading, /sign-in key/);
-  assert.match(storeErr.body, /the site answered 500/);
+  assert.doesNotMatch(storeErr.body, /the site answered 500/);
+  assert.match(storeErr.details, /the site answered 500/);
+  assert.ok(storeErr.actions.length <= 2);
   assert.ok(storeErr.actions.some(a => a.action === 'retry'));
   assert.ok(storeErr.actions.some(a => a.action === 'browser_peer' && a.href === `/#/w/${address.workspace}/so.tilo.chat`));
 });

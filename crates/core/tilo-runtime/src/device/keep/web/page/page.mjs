@@ -601,15 +601,18 @@ export function browserPeerUrl(address, {base = '/'} = {}) {
   return `${root}${hash}`;
 }
 
-/** Classify a page refusal or connection failure into user-facing copy,
- * actionable recovery steps, and copyable technical details. */
+/** Classify a page refusal or connection failure into concise user-facing copy,
+ * at most two clear recovery actions, and copyable technical details. */
 export function describePageProblem(kind, {refusal = null, address = null, link = null, error = null, triedDevices = 0, base = '/'} = {}) {
-  const appName = address?.app ? address.app[0].toUpperCase() + address.app.slice(1) : 'This page';
+  const isNamedApp = Boolean(address?.app && address.app !== 'desktop');
+  const appTitle = isNamedApp ? address.app[0].toUpperCase() + address.app.slice(1) : 'This workspace';
+  const targetName = isNamedApp ? appTitle : 'this workspace';
   const workspaceUrl = address?.workspace ? `/w/${encodeURIComponent(address.workspace)}` : base;
-  const hasApp = Boolean(address?.app);
-  const homeAction = {label: 'Open Tilo', href: base};
-  const workspaceAction = hasApp ? {label: 'Open workspace', href: workspaceUrl} : null;
-  const browserPeerAction = address?.workspace ? {label: 'Open in browser', href: browserPeerUrl(address, {base}), action: 'browser_peer'} : null;
+  const workspacesAction = {label: 'Workspaces', href: base};
+  const backAction = isNamedApp ? {label: 'Back to workspace', href: workspaceUrl} : workspacesAction;
+  const localAction = address?.workspace
+    ? {label: 'Open on this device', href: browserPeerUrl(address, {base}), action: 'browser_peer'}
+    : null;
   const retryAction = {label: 'Try again', action: 'retry'};
 
   const reasonKey = kind === 'server_refusal'
@@ -639,92 +642,86 @@ export function describePageProblem(kind, {refusal = null, address = null, link 
   switch (reasonKey) {
     case 'not_member':
       return {
-        heading: 'You don’t have access to this workspace',
-        body: 'You’re signed in, but this account isn’t a member of this workspace. Open one of your workspaces, or ask a member for an invite.',
-        actions: [{...homeAction, primary: true}, retryAction],
+        heading: 'No access to this workspace',
+        body: 'This account isn’t a member of this workspace. Switch to one of your workspaces, or ask a member for an invite.',
+        actions: [{...workspacesAction, primary: true}],
         details,
       };
     case 'stored_copy':
       return {
-        heading: 'This workspace opens in your browser',
-        body: 'This server holds an encrypted backup copy of the workspace and doesn’t have the keys to render it. Open it directly in your browser instead.',
-        actions: browserPeerAction ? [{...browserPeerAction, primary: true}, homeAction] : [{...homeAction, primary: true}],
+        heading: 'Encrypted workspace',
+        body: 'This server holds an encrypted copy and doesn’t have the keys to open it. Open it on this device instead.',
+        actions: localAction ? [{...localAction, primary: true}, workspacesAction] : [{...workspacesAction, primary: true}],
         details,
       };
     case 'elsewhere':
       return {
-        heading: 'This workspace isn’t on this server',
-        body: 'The server doesn’t host this workspace. It may live on another host or have been removed.',
-        actions: [{...homeAction, primary: true}, retryAction],
+        heading: 'Workspace not found here',
+        body: 'This workspace isn’t hosted on this server. It may have moved or been removed.',
+        actions: [{...workspacesAction, primary: true}],
         details,
       };
     case 'no_such_app':
       return {
-        heading: `${appName} isn’t available in this workspace`,
-        body: 'This server doesn’t have that app available for this workspace.',
-        actions: [workspaceAction ? {...workspaceAction, primary: true} : {...homeAction, primary: true}, ...(workspaceAction ? [homeAction] : []), retryAction],
+        heading: `${appTitle} isn’t on this server`,
+        body: 'This server can’t run this page directly. Open it on this device instead.',
+        actions: localAction ? [{...localAction, primary: true}, backAction] : [{...backAction, primary: true}],
         details,
       };
     case 'unavailable':
       return {
-        heading: `Couldn’t open ${appName}`,
-        body: serverDetail
-          ? `The server couldn’t open this page: ${serverDetail}`
-          : 'The server couldn’t open this page right now.',
-        actions: [{...retryAction, primary: true}, ...(browserPeerAction ? [browserPeerAction] : []), ...(workspaceAction ? [workspaceAction] : []), homeAction],
+        heading: `Couldn’t open ${targetName}`,
+        body: 'The server couldn’t load this page right now.',
+        actions: localAction ? [{...retryAction, primary: true}, localAction] : [{...retryAction, primary: true}, backAction],
         details,
       };
     case 'reopened_loop':
       return {
-        heading: `${appName} took too long to respond`,
-        body: 'The app restarted while opening this page and couldn’t finish loading.',
-        actions: [{...retryAction, primary: true}, ...(browserPeerAction ? [browserPeerAction] : []), ...(workspaceAction ? [workspaceAction] : []), homeAction],
+        heading: `${appTitle} didn’t finish loading`,
+        body: 'The page restarted before it could open. Try again or open it on this device.',
+        actions: localAction ? [{...retryAction, primary: true}, localAction] : [{...retryAction, primary: true}, backAction],
         details,
       };
     case 'no_webtransport':
       return {
-        heading: 'This browser doesn’t support WebTransport',
-        body: 'Server-rendered Tilo pages connect over WebTransport. Open this workspace in browser-as-peer mode, or use a recent Chrome, Edge, or Firefox.',
-        actions: browserPeerAction ? [{...browserPeerAction, primary: true}, homeAction] : [{...homeAction, primary: true}],
+        heading: 'Live server pages aren’t supported in this browser',
+        body: 'Open this workspace on this device instead, or use a browser with WebTransport.',
+        actions: localAction ? [{...localAction, primary: true}, workspacesAction] : [{...workspacesAction, primary: true}],
         details,
       };
     case 'no_link':
       return {
-        heading: 'This server isn’t configured for web pages',
-        body: 'The server didn’t provide a live WebTransport link for this page.',
-        actions: [{...retryAction, primary: true}, ...(browserPeerAction ? [browserPeerAction] : []), homeAction],
+        heading: 'Live server pages aren’t enabled here',
+        body: 'This server isn’t configured for live pages yet. Open this workspace on this device instead.',
+        actions: localAction ? [{...localAction, primary: true}, workspacesAction] : [{...workspacesAction, primary: true}],
         details,
       };
     case 'not_signed_in':
       return {
-        heading: 'Sign in to open this page',
-        body: 'This browser isn’t signed in to Tilo yet.',
-        actions: [{label: 'Sign in', href: base, primary: true}, retryAction],
+        heading: 'Sign in to continue',
+        body: 'Sign in to Tilo to open this workspace.',
+        actions: [{label: 'Sign in', href: base, primary: true}],
         details,
       };
     case 'device_store_failed':
       return {
-        heading: 'Couldn’t read this browser’s sign-in key',
-        body: error?.message
-          ? `This browser couldn’t load its device key (${error.message}). Try again or open this workspace directly in your browser.`
-          : 'This browser couldn’t load its device key. Try again or open this workspace directly in your browser.',
-        actions: [{...retryAction, primary: true}, ...(browserPeerAction ? [browserPeerAction] : []), homeAction],
+        heading: 'Couldn’t read this device’s sign-in key',
+        body: 'This browser couldn’t access its saved sign-in key.',
+        actions: localAction ? [{...retryAction, primary: true}, localAction] : [{...retryAction, primary: true}],
         details,
       };
     case 'connection_failed':
       return {
-        heading: 'Couldn’t reach this workspace’s server',
-        body: error?.message
-          ? `The connection to the server failed (${error.message}).`
-          : 'The connection to the workspace server failed or timed out.',
-        actions: [{...retryAction, primary: true}, ...(browserPeerAction ? [browserPeerAction] : []), homeAction],
+        heading: 'Couldn’t reach this server',
+        body: 'The connection timed out or dropped before the page could open.',
+        actions: localAction ? [{...retryAction, primary: true}, localAction] : [{...retryAction, primary: true}],
         details,
       };
     default:
       return {
-        heading: `Couldn’t open ${appName}`,
-        body: serverDetail ?? 'This page isn’t available right now.',
-        actions: [{...retryAction, primary: true}, ...(browserPeerAction ? [browserPeerAction] : []), ...(workspaceAction ? [workspaceAction] : []), homeAction],
+        heading: `Couldn’t open ${targetName}`,
+        body: 'This page isn’t available right now.',
+        actions: localAction ? [{...retryAction, primary: true}, localAction] : [{...retryAction, primary: true}, backAction],
         details,
       };
   }
@@ -1539,8 +1536,8 @@ function start() {
     }
     draft?.failed();
     const info = typeof problem === 'string'
-      ? describePageProblem('unknown', {refusal: {unavailable: problem}, address: config.address, link: config.link})
-      : (problem ?? describePageProblem('unknown', {address: config.address, link: config.link}));
+      ? describePageProblem('unknown', {refusal: {unavailable: problem}, address: config.address, link: config.link, base: entryBase()})
+      : (problem ?? describePageProblem('unknown', {address: config.address, link: config.link, base: entryBase()}));
     const card = document.createElement('section');
     card.className = 'tilo-state';
     card.setAttribute('role', 'alert');
@@ -1703,11 +1700,11 @@ function start() {
     const pair = pairButton('Pair a new device', () => {
       pair.disabled = true;
       pairDevice().catch(error => {
-        sayOnPage(error?.message ?? 'That did not work. Try again.', 'failed');
+        sayOnPage('Couldn’t start device pairing. Try again.', 'failed');
         console.warn('pairing:', error);
       }).finally(() => { pair.disabled = false; });
     });
-    const inBrowser = pairButton('Run in this browser', () => {
+    const inBrowser = pairButton('Switch to local mode', () => {
       try { localStorage.setItem(PEER_PREFERENCE_KEY, 'browser'); } catch { /* ignore */ }
       rememberBrowserPeerWorkspace(config.address.workspace);
       location.assign(browserPeerUrl(config.address, {base: entryBase()}));
@@ -1778,8 +1775,9 @@ function start() {
         detail.textContent = `${request.label || 'The device'} is one of your devices now.`;
         setTimeout(done, 1500);
       }, error => {
+        console.warn('pairing approval:', error);
         problem.hidden = false;
-        problem.textContent = error?.message ?? 'That did not work. Try again.';
+        problem.textContent = 'Couldn’t approve this device. Try again.';
         approve.disabled = false;
         decline.disabled = false;
       });
@@ -1808,7 +1806,10 @@ function start() {
     const {createIdentityActions, PAIR} = await siteModule('identity-actions.mjs');
     await createIdentityActions({identity: person, pairing, showPairLink, askPairing,
       copy: text => navigator.clipboard?.writeText(text),
-      onError: error => sayOnPage(error?.message ?? 'That did not work. Try again.', 'failed')})
+      onError: error => {
+        console.warn('pairing:', error);
+        sayOnPage('Couldn’t start device pairing. Try again.', 'failed');
+      }})
       .perform(PAIR.id);
   };
   // The card a new workspace is named in, under the rows.
@@ -1837,8 +1838,9 @@ function start() {
       }
       create.disabled = true;
       newWorkspace(name).catch(error => {
+        console.warn('new workspace:', error);
         problem.hidden = false;
-        problem.textContent = error?.message ?? 'That did not work. Try again.';
+        problem.textContent = 'Couldn’t create this workspace. Try again.';
         create.disabled = false;
       });
     });
@@ -1978,7 +1980,7 @@ function start() {
     // reopening is not shown here.
     if (asked?.value?.open) {
       if (asked.tries >= 2) {
-        say('refused', describePageProblem('reopened_loop', {address: config.address, link: config.link}));
+        say('refused', describePageProblem('reopened_loop', {address: config.address, link: config.link, base: entryBase()}));
         return;
       }
       ask(asked.value, asked.tries + 1);
@@ -2277,18 +2279,14 @@ function start() {
   // browser's window changes size.
   let sized = null;
   let sizing = null;
-  let pane = null;
   const resized = () => {
-    // The desktop shares the page with the launcher. Its pane has zero
-    // size until it draws, so defer its first resize until then.
-    const width = pane ? pane.clientWidth : page.clientWidth || innerWidth;
-    const height = pane ? pane.clientHeight : page.clientHeight || innerHeight;
+    const width = page.clientWidth || innerWidth;
+    const height = page.clientHeight || innerHeight;
     const said = `${width}x${height}`;
     if (said === sized || !width || !height) return;
     sized = said;
     ask({act: {id: 0, target: null, action: {resize: {width, height}}}});
   };
-  // Opening the first window changes the split without resizing the browser.
   const paneSize = new ResizeObserver(resized);
   addEventListener('resize', () => {
     clearTimeout(sizing);
@@ -2319,18 +2317,12 @@ function start() {
     style.textContent = css;
     delete page.dataset.state;
     page.innerHTML = body;
-    if (config.address.app === '' && workspaceName) {
-      const heading = page.querySelector(':scope > .tilo-home-canvas .tilo-home-title');
-      if (heading) heading.textContent = workspaceName;
-    }
     editable(page);
     focusAsked();
     typingBack(held);
     sized = null;
     paneSize.disconnect();
-    pane = page.querySelector(':scope > .tilo-home-canvas > main');
-    if (pane) paneSize.observe(pane);
-    else if (results) paneSize.observe(page);
+    if (results) paneSize.observe(page);
     resized();
     paintCallTiles();
     // Shown again under a field being typed in: its text is sent from here,
@@ -2398,7 +2390,7 @@ function start() {
       for (const act of again) ask({act});
     } else if (answer.patched) patch(answer.patched);
     else if (answer.refused) {
-      if (answer.refused === 'stored_copy' && tryBrowserPeerFallback('stored_copy')) return;
+      if ((answer.refused === 'stored_copy' || answer.refused === 'no_such_app') && tryBrowserPeerFallback(answer.refused)) return;
       // Why, for whoever looks into it: the reason is the server's word.
       page.dataset.refused = JSON.stringify(answer.refused);
       say('refused', describePageProblem('server_refusal', {

@@ -640,6 +640,14 @@ test('formatFriendlyError distinguishes unavailable actions from permission deni
     formatFriendlyError('delete', 'permission denied: viewer may not invoke delete'),
     /don’t have permission/i,
   );
+  assert.doesNotMatch(
+    formatFriendlyError('open', 'TypeError: Cannot read properties of undefined (reading "handle")'),
+    /TypeError|Cannot read properties/i,
+  );
+  assert.doesNotMatch(
+    formatFriendlyError('open', 'so.tilo.shell is no tilolang app installed here'),
+    /tilolang app installed here/i,
+  );
   assert.equal(resolveSettingsPane('models'), 'agent_models');
   assert.equal(resolveSettingsPane('accounts'), 'accounts');
   assert.equal(resolveSettingsPane('workspace'), 'workspace');

@@ -248,7 +248,7 @@ export function formatFriendlyError(action, raw) {
   if (/not found|no record|no document/i.test(text)) {
     return 'That item could not be found — it may have been removed.';
   }
-  if (/panicked at|unreachable|runtimeerror|wasm|thread '.*' panicked/i.test(text)) {
+  if (/panicked at|unreachable|runtimeerror|compileerror|linkerror|wasm|thread '.*' panicked|typeerror|syntaxerror|referenceerror|rangeerror|unexpected token|serde|is no tilolang app|\b(?:http|status)\s+[45]\d\d\b/i.test(text)) {
     return 'Something went wrong while running this action. Please try again.';
   }
   return text.length > 180 ? `${text.slice(0, 177)}…` : text;
@@ -4988,17 +4988,31 @@ export function mountTilolangApp({
     const h = doc.createElement('h2');
     h.className = 'w-empty-title';
     h.style.cssText = 'margin:0;font-size:18px;font-weight:650;';
-    h.textContent = title || 'Could not open app';
+    h.textContent = title || 'Couldn’t open this page';
+    const friendly = formatFriendlyError('', detail);
     const p = doc.createElement('p');
     p.className = 'w-empty-msg w-empty-err';
     p.style.cssText = 'margin:0;font-size:13.5px;opacity:0.8;line-height:1.5;';
-    p.textContent = formatFriendlyError('', detail);
+    p.textContent = friendly;
     const btn = doc.createElement('button');
     btn.type = 'button';
     btn.className = 'w-btn primary';
-    btn.textContent = 'Retry';
+    btn.textContent = 'Try again';
     btn.addEventListener('click', () => { void open(); });
     wrap.append(h, p, btn);
+    const rawDetail = String(detail ?? '').trim();
+    if (rawDetail && rawDetail !== friendly) {
+      const details = doc.createElement('details');
+      details.style.cssText = 'width:100%;margin-top:8px;text-align:left;font-size:12px;opacity:0.75;';
+      const summary = doc.createElement('summary');
+      summary.textContent = 'Technical details';
+      summary.style.cssText = 'cursor:pointer;user-select:none;';
+      const pre = doc.createElement('pre');
+      pre.style.cssText = 'margin:8px 0 0;padding:10px;border-radius:8px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;';
+      pre.textContent = rawDetail;
+      details.append(summary, pre);
+      wrap.append(details);
+    }
     host.appendChild(wrap);
   }
 
@@ -5107,7 +5121,8 @@ export function mountTilolangApp({
       a.click();
       a.remove();
     } catch (err) {
-      onToast(`Download failed: ${err?.message ?? err}`);
+      console.warn('tilolang-web download failed:', err);
+      onToast(formatFriendlyError('download', err?.message ?? err));
     }
   }
 
