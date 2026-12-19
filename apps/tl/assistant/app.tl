@@ -1899,7 +1899,8 @@ view sub_agent_pane(
                     held,
                     .none,
                     said,
-                    unread_boundary(said, unseen, pending_scope == scope, invoker.principal()),
+                    unseen,
+                    pending_scope == scope,
                     turn,
                     who,
                     scope,
@@ -2294,7 +2295,8 @@ view conversation(
                     held,
                     thread,
                     said,
-                    unread_boundary(said, unseen, pending_scope == scope, invoker.principal()),
+                    unseen,
+                    pending_scope == scope,
                     if archived_view { .none } else { turn },
                     who,
                     scope,
@@ -2560,6 +2562,7 @@ view transcript(
     thread: Option<chat.Thread>,
     said: List<chat.Message>,
     unseen: Option<chat.Message>,
+    sent_here: Bool,
     composer_turn: Option<host.Invoked>,
     who: Actor,
     scope: Text,
@@ -2571,14 +2574,32 @@ view transcript(
     edit_scope: State<Text>,
     revised: State<RichText>,
 ) {
+    // Keep a live reply with its prompt across later turns only if this
+    // window actually displayed it. An offscreen reply keeps its place in
+    // the backlog. This is local presentation, never a shared read receipt.
+    state presented: Option<chat.Message> = .none
+    let boundary = unread_boundary(said, unseen, sent_here, invoker.principal())
+    // Before a lazy row loads, in_view can report its scoped row key.
+    // Match the complete resource address on a path boundary in that case.
+    let live = if sent_here and boundary == .none { unseen?.id() ?? "" } else { "" }
+    let marker: Option<chat.Message> = if sent_here and presented == unseen {
+        .none
+    } else { boundary }
     ui.VirtualList(
         follow_end: true,
         page_column: true,
         at_measure: true,
         dialogue: true,
         viewer: .some(invoker.principal()),
-        unseen_from: unseen,
+        unseen_from: marker,
     ) {
+        on in_view(shown: List<Text>): set(
+            presented,
+            if live != ""
+                and (shown.last() == .some(live) or shown.last()?.ends_with("/{live}") == true) {
+                unseen
+            } else { presented },
+        )
         for m in said {
             let made = created(m)
             // Only agent turns need neighbors. Share their position across

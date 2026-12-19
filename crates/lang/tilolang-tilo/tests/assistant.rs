@@ -1143,6 +1143,89 @@ fn a_thread_accepts_a_queued_file_alone_but_never_an_empty_message() {
     assert!(matches!(ada.read(&target(&thread), "messages"), Value::List(rows) if rows.len() == 1));
 }
 
+#[test]
+fn a_live_reply_stays_with_its_prompt_only_in_the_window_that_showed_it() {
+    fn send(view: &mut ViewInstance, words: &str) {
+        let input = key_of(view, "ui.RichInput");
+        view.edit(&input, &Value::Rich(RichValue::from_text(words)))
+            .unwrap();
+        view.poll_patches().unwrap();
+        view.fire(&input, "submit").unwrap();
+        view.poll_patches().unwrap();
+    }
+
+    fn boundary(view: &ViewInstance) -> Option<String> {
+        let list = view.tree().first_of_kind("ui.VirtualList").unwrap();
+        list.props
+            .get("unseen_from")
+            .map(|value| target(value).id_string())
+    }
+
+    for (visible, lazy) in [(false, true), (true, true), (true, false)] {
+        let answering = Arc::new(AtomicBool::new(false));
+        let ada = workspace(answering.clone());
+        models(&ada, true);
+        agents(&ada, true);
+        let mut open = window(&ada);
+        select(&mut open, "Ask a question");
+        send(&mut open, "When does the meeting start?");
+        ada.commit();
+        let direct = conversation(&ada);
+        let Value::List(messages) = ada.read(&direct, "messages") else {
+            panic!("missing prompt")
+        };
+        let prompt = messages.last().unwrap();
+        answering.store(true, Ordering::Relaxed);
+        let answer = ada.call_as(
+            &assistant(),
+            CHAT_APP,
+            "send",
+            vec![
+                Value::resource(&direct),
+                Value::Rich(RichValue::from_text("At noon.")),
+                Value::some(prompt.clone()),
+                Value::List(Vec::new()),
+                Value::text("meeting"),
+            ],
+        );
+        answering.store(false, Ordering::Relaxed);
+        ada.commit();
+        open.poll_patches().unwrap();
+        assert_shows(&mut open, "At noon.");
+        let reply = target(&answer).id_string();
+        let earlier = target(prompt).id_string();
+        let transcript = key_of(&open, "ui.VirtualList");
+        let last = if lazy {
+            open.row_key(&transcript, usize::from(visible)).unwrap()
+        } else {
+            reply.clone()
+        };
+        open.fire_with(
+            &transcript,
+            "in_view",
+            Some(&Value::List(vec![Value::text(&earlier), Value::text(last)])),
+        )
+        .unwrap();
+        open.poll_patches().unwrap();
+        send(&mut open, "Who is coming?");
+        assert_eq!(boundary(&open), (!visible).then_some(reply.clone()));
+
+        let root = ada.host.root_of(ASSISTANT_APP).expect("Assistant root");
+        let mut other = ada
+            .host
+            .runtime()
+            .open_window(
+                ada.host.viewer(),
+                "other",
+                &window_view(&ada),
+                vec![Value::resource(&root)],
+            )
+            .expect("another window on the same resource");
+        assert_shows(&mut other, "At noon.");
+        assert_eq!(boundary(&other), Some(reply));
+    }
+}
+
 /// A reply may stream text without ever calling a tool. Its Stop button
 /// must remain usable while writing the next question.
 #[test]
