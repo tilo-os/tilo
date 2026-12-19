@@ -88,6 +88,8 @@ class FileSelection(unittest.TestCase):
         self.assertEqual(report["selected_files"], [PATH, "Survey/Reef.png"])
         self.assertEqual(report["readable_records"], 1)
         self.assertEqual([row["file"] for row in report["unsupported"]], ["Survey/Reef.png"])
+        self.assertEqual(report["unsupported"][0]["bytes"], 73)
+        self.assertIn("access", report["unsupported"][0]["reason"])
         self.assertTrue(report["retain_entire_collection"])
         self.assertNotIn("Site,Depth", self.output.read_text())
         self.assertNotIn("Drafts", self.output.read_text())
@@ -289,6 +291,367 @@ class FileSelection(unittest.TestCase):
                     transfer.restore_files(self.source, [{"path": "A", "text": "ok"}])
                 self.assertEqual([c.args[0][5] for c in run.call_args_list],
                                  ["files#list", "files#read-text", "files#list"])
+
+
+class NativeCollections(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.addCleanup(os.umask, os.umask(0o077))
+        self.file = Path(scratch.name) / "review.json"
+        self.source = str(uuid4())
+        self.dest = str(uuid4())
+        self.owner = answer({"workspaces": [dict(id=self.source, role="owner", kept_here=True)]})
+
+    @staticmethod
+    def task(n, **changes):
+        fields = dict(number=n, title=f"Confirm tide table for berth {n}", done=False, notes="",
+                      status={"variant": "backlog"}, priority={"variant": "none"}, due=None, at=None,
+                      remind=None, assignee=None, contact=None, assigned_by=None, assigned_at=None,
+                      assignment_generation=None, resume_after_run=None, labels={"count": 0}, project=None,
+                      estimate=None, parent=None, attachments={"count": 0, "items": []}, origin=None,
+                      url=None, work=None, handoff=None, attempts={"count": 0}, waiting_for="",
+                      waiting_until=None, waiting_on="", related={"count": 0})
+        return dict(item=f"tl:so.tilo.tasks:t{n}", fields=fields | changes)
+
+    @staticmethod
+    def note(n, **changes):
+        fields = dict(title=f"Passage {n}", body="Wait for slack water", parent=None, pinned=False,
+                      images={"count": 0}, archived=False, tags={"count": 0}, reactions={"count": 0},
+                      reacted="", source="", origin="", by="", service="", page="", created="",
+                      updated="", chosen="", chosen_count=0)
+        return dict(item=f"tl:so.tilo.notes:n{n}", fields=fields | changes)
+
+    @staticmethod
+    def listing(kind, *notes, **page):
+        app = "so.tilo." + kind
+        root = "Notebook" if kind == "notes" else "Tasks"
+        rows = [dict(id=f"tl:{app}:root", path=app + "/root", reads=True, kind=f"tl.{app}.{root}")]
+        rows.extend(dict(id=f"tl:{app}:n{n}", path=f"{app}/n{n}", reads=True, kind=f"tl.{app}.Note")
+                    for n in notes)
+        return subprocess.CompletedProcess([], 0, json.dumps(dict(rows=rows, **page)).encode())
+
+    @staticmethod
+    def page(kind, items, **extra):
+        page = dict(items=items, count=len(items), **extra)
+        empty = dict(count=0, items=[])
+        fields = (dict(notes=page, notice="", tags=empty) if kind == "notes" else
+                  dict(items=page, numbers=26, projects=empty, origins=empty))
+        return dict(item=f"tl:so.tilo.{kind}:root", fields=fields)
+
+    @staticmethod
+    def read(record):
+        return subprocess.CompletedProcess([], 0, json.dumps({"fields": record}).encode())
+
+    def source_command(self, operation, kind):
+        return patch.object(sys, "argv", ["transfer.py", operation, kind, self.source,
+                                          str(self.file), "--native-source"])
+
+    def test_single_page_must_match_the_listed_root_and_app(self):
+        item = self.task(1)
+        for record in (self.page("tasks", [item]) | {"item": "tl:so.tilo.tasks:other"},
+                       self.page("tasks", [item | {"item": "tl:so.tilo.notes:n1"}]),
+                       self.page("tasks", [item]) | {"truncated": True}):
+            replies = [self.listing("tasks"), self.read(record)]
+            with self.subTest(root=record["item"]), patch.object(subprocess, "run", side_effect=replies):
+                with self.assertRaises(ValueError):
+                    transfer.snapshot(self.source, "tasks", True)
+
+    def test_overlapping_listing_and_missing_listing_cursor_stop_before_read(self):
+        for replies in ([self.listing("tasks", next_cursor="two"), self.listing("tasks")],
+                        [self.listing("tasks", left=1)]):
+            with patch.object(subprocess, "run", side_effect=replies) as run:
+                with self.assertRaises(ValueError):
+                    transfer.app_listing(self.source, "so.tilo.tasks")
+                self.assertEqual(run.call_count, len(replies))
+
+    def test_full_page_without_next_needs_a_confirmed_end(self):
+        for size in (25, 50):
+            for tail in ([self.task(size + 1)], []):
+                replies = [self.listing("tasks")]
+                for end in range(25, size + 1, 25):
+                    batch = [self.task(i) for i in range(end - 24, end + 1)]
+                    more = {"next": batch[-1]["item"]} if end < size else {}
+                    page = self.page("tasks", batch, **more)
+                    replies.append(self.read(page) if end == 25 else answer(page))
+                replies.append(answer(self.page("tasks", tail)))
+                with self.subTest(size=size, hidden=bool(tail)), patch.object(
+                        subprocess, "run", side_effect=replies) as run:
+                    if tail:
+                        with self.assertRaisesRegex(ValueError, "Missing collection continuation"):
+                            transfer.snapshot(self.source, "tasks", True)
+                    else:
+                        self.assertEqual(len(transfer.snapshot(self.source, "tasks", True)), size)
+                    self.assertEqual(run.call_args.args[0][-3:], [
+                        "field=items", f'after="tl:so.tilo.tasks:t{size}"', "limit=1"])
+
+    @staticmethod
+    def receipt(path, result, **changes):
+        step = dict(path=path, status="ok", result=result)
+        return subprocess.CompletedProcess([], 0, json.dumps(
+            dict(status="ok", steps=[step]) | changes).encode())
+
+    def test_unpinned_parent_replaced_before_first_readback_stops_child(self):
+        rows = [dict(title="Passage 1", body="Wait for slack water"),
+                dict(title="Passage 2", body="Dawn", parent=0)]
+        other = self.note(2, title="Passage 1")
+        replies = [self.listing("notes"), self.read(self.page("notes", [])),
+                   self.receipt("so.tilo.notes#new_note", dict(id="n1")),
+                   self.listing("notes", 2), self.read(self.page("notes", [other])),
+                   answer("# Passage 1\n\nWait for slack water")]
+        with patch.object(subprocess, "run", side_effect=replies) as run:
+            with self.assertRaisesRegex(ValueError, "Destination records changed"):
+                transfer.restore(self.dest, "notes", rows)
+            self.assertEqual(sum(c.kwargs.get("input") is not None for c in run.call_args_list), 1)
+
+    def test_child_uses_confirmed_parent_and_pin_survives_retry(self):
+        rows = [dict(title="Passage 1", body="Wait for slack water"),
+                dict(title="Passage 2", body="Dawn", parent=0, pinned=True)]
+        parent = self.note(1)
+        child = self.note(2, body="Dawn", parent=dict(id="n1"))
+        pinned = self.note(2, body="Dawn", parent=dict(id="n1"), pinned=True)
+
+        def read(*items):
+            return [self.listing("notes", *range(1, len(items) + 1)),
+                    self.read(self.page("notes", items)),
+                    *(answer("# " + item["fields"]["title"] + "\n\n" + item["fields"]["body"])
+                      for item in items)]
+
+        create = "so.tilo.notes#new_note"
+        replies = [*read(), self.receipt(create, dict(id="n1")), *read(parent),
+                   self.receipt(create, dict(id="n2")), *read(parent, child), *read(parent, child),
+                   self.receipt("so.tilo.notes/n2#pin", None), *read(parent, pinned), *read(parent, pinned)]
+        with patch.object(subprocess, "run", side_effect=replies) as run:
+            transfer.restore(self.dest, "notes", rows, writers_paused=True)
+            transfer.restore(self.dest, "notes", rows)
+            writes = [json.loads(c.kwargs["input"])[0] for c in run.call_args_list if c.kwargs.get("input")]
+            self.assertEqual([w["path"] for w in writes], [create, create, "so.tilo.notes/n2#pin"])
+            self.assertEqual(writes[1]["args"]["parent"], parent["item"])
+            self.assertEqual(run.call_count, len(replies))
+
+    def test_plain_task_batch_binds_all_receipts_even_with_duplicate_titles(self):
+        for size in (1, 25, 26, 50, 51):
+            rows = [dict(title="Review tide table", done=False) for _ in range(size)]
+            made = [dict(id=f"t{i}") for i in range(size)]
+            for replace in (False, True):
+                items = [self.task(i, title="Review tide table") for i in range(size)]
+                if replace:
+                    items[-1]["item"] = "tl:so.tilo.tasks:other"
+                replies = [self.listing("tasks"), self.read(self.page("tasks", [])),
+                           self.receipt("so.tilo.tasks#new_tasks", made), self.listing("tasks")]
+                for start in range(0, size + 1, 25):
+                    batch = items[start:start + 25]
+                    more = {"next": batch[-1]["item"]} if start + 25 < size else {}
+                    page = self.page("tasks", batch, **more)
+                    replies.append(answer(page) if start else self.read(page))
+                with self.subTest(size=size, replace=replace), patch.object(
+                        subprocess, "run", side_effect=replies) as run:
+                    if replace:
+                        with self.assertRaisesRegex(ValueError, "Destination records changed"):
+                            transfer.restore(self.dest, "tasks", rows)
+                    else:
+                        transfer.restore(self.dest, "tasks", rows)
+                    self.assertEqual(run.call_count, len(replies))
+
+    def test_reordered_duplicate_titles_stop_before_next_batch(self):
+        rows = [dict(title="Check rigging", done=False), dict(title="Check rigging", done=False),
+                dict(title="Depart", done=True)]
+        items = [self.task(i, title="Check rigging") for i in (2, 1)]
+        replies = [self.listing("tasks"), self.read(self.page("tasks", [])),
+                   self.receipt("so.tilo.tasks#new_tasks", [dict(id="t1"), dict(id="t2")]),
+                   self.listing("tasks"), self.read(self.page("tasks", items))]
+        with patch.object(subprocess, "run", side_effect=replies) as run:
+            with self.assertRaisesRegex(ValueError, "Destination records changed"):
+                transfer.restore(self.dest, "tasks", rows)
+            self.assertEqual(sum(c.kwargs.get("input") is not None for c in run.call_args_list), 1)
+
+    def test_uncertain_creation_blocks_further_calls(self):
+        path = "so.tilo.tasks#new_tasks"
+        rows = [dict(title="Cast off", done=False), dict(title="Return", done=False)]
+        pair = [dict(id="t1"), dict(id="t2")]
+        step = dict(path=path, status="ok", result=pair)
+        for receipt in (self.receipt(path, pair, steps=[]), self.receipt(path, pair, steps=[step, step]),
+                        self.receipt(path, pair, steps=[step | dict(status="waiting")]),
+                        self.receipt("so.tilo.notes#new_note", pair), self.receipt(path, None),
+                        self.receipt(path, pair[:1]), self.receipt(path, [pair[0], pair[0]]),
+                        self.receipt(path, [pair[0], dict(id="")])):
+            replies = [self.listing("tasks"), self.read(self.page("tasks", [])), receipt]
+            with patch.object(subprocess, "run", side_effect=replies) as run:
+                with self.assertRaisesRegex(ValueError, "creation unconfirmed"):
+                    transfer.restore(self.dest, "tasks", rows)
+                self.assertEqual(run.call_count, 3)
+
+    def test_priority_write_keeps_created_identity_through_final_readback(self):
+        row = dict(title="Return", done=False, priority="high")
+        plain = self.task(1, title="Return")
+        def read(items):
+            return [self.listing("tasks"), self.read(self.page("tasks", items))]
+        for last in (1, 2):
+            final = self.task(last, title="Return", priority={"variant": "high"})
+            replies = [*read([]), self.receipt("so.tilo.tasks#new_tasks", [dict(id="t1")]),
+                       *read([plain]), *read([plain]),
+                       self.receipt("so.tilo.tasks/t1#set_priority_high", None), *read([final])]
+            with patch.object(subprocess, "run", side_effect=replies) as run:
+                if last == 1:
+                    transfer.restore(self.dest, "tasks", [row], writers_paused=True)
+                else:
+                    with self.assertRaisesRegex(ValueError, "Destination records changed"):
+                        transfer.restore(self.dest, "tasks", [row], writers_paused=True)
+                self.assertEqual(run.call_count, len(replies))
+
+    def test_replaced_first_page_stops_priority_before_writing(self):
+        first = self.task(1)
+        second = self.task(2)
+        def read(items):
+            return [self.listing("tasks"), self.read(self.page("tasks", items))]
+        made = self.receipt("so.tilo.tasks#new_tasks", [dict(id="t2")])
+        rows = [dict(title=x["fields"]["title"], done=False) for x in (first, second)]
+        rows[-1]["priority"] = "high"
+        replaced = first | {"item": "tl:so.tilo.tasks:t3"}
+        for immediate in (True, False):
+            replies = [*read([first]), made]
+            if not immediate:
+                replies.extend(read([first, second]))
+            replies.extend(read([replaced, second]))
+            with self.subTest(immediate=immediate), patch.object(subprocess, "run", side_effect=replies) as run:
+                with self.assertRaisesRegex(ValueError, "Destination records changed"):
+                    transfer.restore(self.dest, "tasks", rows, writers_paused=True)
+                self.assertEqual(sum(c.kwargs.get("input") is not None for c in run.call_args_list), 1)
+
+    def test_page_count_is_not_collection_count_on_either_side(self):
+        first = self.page("tasks", [self.task(i) for i in range(1, 26)], next="tl:so.tilo.tasks:t25")
+        last = self.page("tasks", [self.task(26, title="Sail to Læsø", priority={"variant": "high"})])
+        replies = [self.listing("tasks"), self.read(first), answer(last)]
+        with self.source_command("export", "tasks"), patch.object(
+                subprocess, "run", side_effect=[self.owner, *replies, *replies]) as run:
+            transfer.main()
+        self.assertEqual([c.args[0][5:] for c in run.call_args_list if "so.tilo.tasks/root#read" in c.args[0]],
+                         [["so.tilo.tasks/root#read", "field=items", 'after="tl:so.tilo.tasks:t25"']] * 2)
+        rows = json.loads(self.file.read_bytes())["rows"]
+        self.assertEqual(len(rows), 26)
+        self.assertEqual(rows[-1], dict(title="Sail to Læsø", done=False, priority="high"))
+        for count in (25, 26):
+            with self.subTest(count=count), patch.object(subprocess, "run", side_effect=replies) as run:
+                if count == 25:
+                    with self.assertRaisesRegex(ValueError, "Destination has extra"):
+                        transfer.restore(self.dest, "tasks", rows[:25])
+                else:
+                    transfer.restore(self.dest, "tasks", rows)
+                self.assertEqual(run.call_count, 3)
+
+    def test_unconfirmed_incomplete_or_repeated_pages_never_publish(self):
+        one = self.task(1)
+        first = self.page("tasks", [one], next=one["item"])
+        valid = self.page("tasks", [self.task(2)])
+        cancelled = subprocess.CompletedProcess([], 0, json.dumps(
+            dict(status="cancelled", result=valid)).encode())
+        for response in (cancelled, answer(self.page("tasks", [one])), answer(self.page("tasks", [])),
+                         answer(valid | dict(item="other")),
+                         answer(self.page("tasks", [self.task(2)], truncated=True)),
+                         answer(self.page("tasks", [self.task(2)], next=one["item"]))):
+            replies = [self.owner, self.listing("tasks"), self.read(first), response]
+            with self.subTest(response=response), self.source_command("export", "tasks"), patch.object(
+                    subprocess, "run", side_effect=replies):
+                with self.assertRaises(ValueError):
+                    transfer.main()
+                self.assertFalse(self.file.exists())
+
+    def test_identical_task_text_cannot_mask_a_replacement_between_reads(self):
+        one = self.task(1)
+        replies = [self.owner]
+        for item in (one, one | {"item": "tl:so.tilo.tasks:t2"}):
+            replies.extend([self.listing("tasks"), self.read(self.page("tasks", [item]))])
+        with self.source_command("export", "tasks"), patch.object(subprocess, "run", side_effect=replies):
+            with self.assertRaisesRegex(ValueError, "Source changed"):
+                transfer.main()
+        self.assertFalse(self.file.exists())
+
+    def test_inspection_reports_later_attachments_and_embeds_without_copying_them(self):
+        attached = dict(count=1, items=[{"file": {"name": "Crew.pdf", "content": "private-content"}}])
+        first = self.page("tasks", [self.task(1, estimate=3)], next="tl:so.tilo.tasks:t1")
+        last = self.page("tasks", [self.task(2, attachments=attached)])
+        picture = self.page("notes", [self.note(1, body="", images={"count": 2})])
+        for kind, replies, counts in (
+                ("tasks", [self.listing("tasks"), self.read(first), answer(last)], [{}, {"attachments": 1}]),
+                ("notes", [self.listing("notes", 1), self.read(picture)], [{"images": 2}])):
+            with self.subTest(kind=kind), self.source_command("inspect", kind), patch.object(
+                    subprocess, "run", side_effect=[self.owner, *replies]):
+                with self.assertRaisesRegex(ValueError, "Review the collection manifest"):
+                    transfer.main()
+            report = json.loads(self.file.read_bytes())
+            self.assertTrue(report["retain_entire_collection"])
+            self.assertEqual([r["record"] for r in report["unsupported"]], list(range(1, len(counts) + 1)))
+            for problem, evidence in zip(report["unsupported"], counts):
+                self.assertEqual({k: v for k, v in problem.items() if k not in ("record", "reason")}, evidence)
+            self.assertNotIn("Crew.pdf", self.file.read_text())
+            self.assertNotIn("private-content", self.file.read_text())
+            self.file.unlink()
+
+    def test_note_hierarchy_and_long_body_across_both_kinds_of_pages(self):
+        body = "Læsø " * 200 + "⛵"
+        preview = dict(text=body[:1000], truncated=True, chars=len(body))
+        first = self.page("notes", [self.note(1)], next="tl:so.tilo.notes:n1")
+        second = self.page("notes", [self.note(2, body=preview, pinned=True, parent={"id": "n1"})])
+        end = {"rows": [dict(id="tl:so.tilo.notes:n2", path="so.tilo.notes/n2",
+                             reads=True, kind="tl.so.tilo.notes.Note")]}
+        replies = [self.listing("notes", 1, next_cursor="page-two", left=1),
+                   subprocess.CompletedProcess([], 0, json.dumps(end).encode()),
+                   self.read(first), answer(second), answer("# Passage 1\n\nWait for slack water"),
+                   self.read(self.note(2, body=body)), answer("# Passage 2\n\n" + body)]
+        with self.source_command("export", "notes"), patch.object(
+                subprocess, "run", side_effect=[self.owner, *replies, *replies]) as run:
+            transfer.main()
+        calls = [c.args[0][4:] for c in run.call_args_list]
+        self.assertIn(["ls", "so.tilo.notes", "--cursor", "page-two"], calls)
+        self.assertIn(["do", "so.tilo.notes/root#read", "field=notes", 'after="tl:so.tilo.notes:n1"'], calls)
+        self.assertIn(["read", "so.tilo.notes/n2"], calls)
+        self.assertEqual(json.loads(self.file.read_bytes())["rows"][1],
+                         dict(title="Passage 2", body=body, pinned=True, parent=0))
+
+    def test_partial_note_and_unread_app_leave_an_explicit_report(self):
+        preview = dict(text="Harbour", truncated=True, chars=12)
+        first = self.read(self.page("notes", [self.note(1, body=preview)]))
+        repeat = self.listing("notes", next_cursor="repeat")
+        for replies in ([self.listing("notes", 1), first, self.read(self.note(1, body=preview))],
+                        [self.listing("notes", 1), first, self.read(self.note(2, body="Harbour wind"))],
+                        [self.listing("notes", unread=[{"service": "unavailable"}])],
+                        [repeat, repeat]):
+            with self.source_command("inspect", "notes"), patch.object(
+                    subprocess, "run", side_effect=[self.owner, *replies]):
+                with self.assertRaisesRegex(ValueError, "Review the collection manifest"):
+                    transfer.main()
+            self.assertTrue(json.loads(self.file.read_bytes())["retain_entire_collection"])
+            self.assertNotIn("Harbour", self.file.read_text())
+            self.file.unlink()
+
+    def test_trimming_would_hide_a_destination_edit_before_a_later_write(self):
+        rows = [dict(title="Passage 1", body="Wait for slack water"), dict(title="Return", body="Dawn")]
+        padded = self.note(1, body="Wait for slack water  ")
+        replies = [self.listing("notes", 1), self.read(self.page("notes", [padded]))]
+        with patch.object(subprocess, "run", side_effect=replies) as run:
+            with self.assertRaisesRegex(ValueError, "Destination notes record 1.*whitespace"):
+                transfer.restore(self.dest, "notes", rows)
+            self.assertEqual(run.call_count, 2)
+
+    def test_retry_identifies_a_missing_detail_and_never_applies_it_to_an_existing_record(self):
+        for kind, field, target, original, completed in (
+                ("tasks", "priority",
+                 dict(title="Confirm tide table for berth 1", done=False, priority="urgent"),
+                 self.task(1), self.task(1, priority={"variant": "urgent"})),
+                ("notes", "pinned", dict(title="Passage 1", body="Wait for slack water", pinned=True),
+                 self.note(1), self.note(1, pinned=True))):
+            for current in (original, completed):
+                replies = [self.listing(kind, 1), self.read(self.page(kind, [current]))]
+                if kind == "notes":
+                    replies.append(answer("# Passage 1\n\nWait for slack water"))
+                with self.subTest(kind=kind, ready=current is completed), patch.object(
+                        subprocess, "run", side_effect=replies) as run:
+                    if current is original:
+                        with self.assertRaisesRegex(ValueError, f"Destination {kind} record 1.*{field}"):
+                            transfer.restore(self.dest, kind, [target], writers_paused=True)
+                    else:
+                        transfer.restore(self.dest, kind, [target])
+                    self.assertTrue(all(c.kwargs.get("input") is None for c in run.call_args_list))
 
 
 class ArchiveOutput(unittest.TestCase):

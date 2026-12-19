@@ -96,7 +96,20 @@ Repeat with `tasks` or `files` and separate filenames as needed. Use the ordinar
 commands below in the separate destination. Omit `--native-source` for the historical
 Issues and Pages interfaces. There is no automatic fallback between formats.
 
-The native reader uses the app listing, record fields and each note's Markdown action.
+The native reader follows the app listing and each collection to its last page on both
+sides of the copy. When a full page of 25 records has no continuation, the reader
+asks for one record after the last ID. An empty answer confirms the end, including
+at 25 or 50 records. An extra record or a failed check stops the copy. Pause writers
+and sync throughout the transfer. These checks do not lock the collection.
+
+If a previous archive has exactly 25 records, check it against the
+source. Older tools could stop at the first page and still report success. Keep that
+archive and the original workspace. Inspect again, export to a new name and check the
+last records before relying on the copy. Use a fresh destination for a new archive.
+
+The reader uses record fields and each note's Markdown action. When a collection shows
+only a preview of a note, the reader checks the full note against that preview. If
+the full text is still cut or the remaining pages are unavailable, keep the source.
 It accepts backlog and done tasks with priority and uniquely titled notes in tree order
 with their pins. Keep archived notes, rich embeds, other task details, projects, tags and unfamiliar fields
 on the source. Review empty, multiline, padded or title-prefixed note bodies manually
@@ -145,8 +158,18 @@ and the metadata action are separate. The CLI offers no conditional write or ato
 transaction. An edit after the last read could be overwritten. If exclusive access is
 unavailable, keep the collection on the source.
 
+Each creation must return one ID per new record in order. The importer checks those
+IDs against the destination before attaching a child, setting metadata or reporting
+success. If the reply is missing or ambiguous, or the IDs differ, stop and inspect
+the destination. A creation may already have succeeded. Keep the records intact.
+A later run can compare an existing prefix with the archive but cannot recover a
+lost creation receipt. If you cannot establish which records are yours, use a fresh
+destination.
+
 Only a record just created by this invocation can receive a metadata action. If interrupted
-between actions, retry stops on the mismatch. Inspect the new record against the archive.
+between actions, retry stops on the mismatch. When only the last record's pin or priority
+is missing, the message gives its position in the archive, counting from one. A deliberate
+edit can look the same. Inspect the new record against the archive.
 If you can establish it is your unfinished copy, set its pin or priority in Notes or Tasks
 and retry. Otherwise keep the original and use a fresh destination.
 
@@ -187,8 +210,15 @@ and verifies the resulting records. It assumes the two tasks have different comp
 
 Run `python3 transfer.py inspect files "$SOURCE" files-review.json` with a new filename.
 Repeat for notes and tasks. A nonzero exit means keep that collection on the source and
-review the report. Files lists paths that could not be read completely as text. Notes and
-Tasks stop at the first unsupported record. The report covers only the requested view.
+review the report. Files lists paths that could not be read completely as text and their
+byte sizes when known. A failed text read can mean binary data, a format limitation or
+missing access. Keep those files separately on the original system.
+
+Native Notes and Tasks list the positions of unsupported records, counting from one,
+with attachment or picture counts when the app exposes them. The report omits attachment
+contents and addresses. No partial archive is created. A failed collection read, a
+collection-wide constraint or a historical-format check can stop inspection early.
+The report covers only the requested view.
 It cannot inventory hidden relationships or detect secrets in free text. Review content
 before transfer. Keep reports private alongside the archives.
 

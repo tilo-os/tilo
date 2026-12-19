@@ -170,7 +170,10 @@ def export_files(workspace, folder="", unsupported=None, *, only=None, versions=
                 if unsupported is None:
                     guidance = "Run inspect files with the same selection."
                     raise ValueError(f"{reason.rstrip('.')}. {guidance}") from error
-                unsupported.append({"file": path, "reason": reason})
+                problem = {"file": path, "reason": reason}
+                if type(entry.get("size")) is int and entry["size"] >= 0:
+                    problem["bytes"] = entry["size"]
+                unsupported.append(problem)
                 continue
             rows.append({"path": path, "text": text})
     return rows
@@ -352,19 +355,40 @@ def native_record(kind, row):
     return result
 
 
-def records(workspace, app, collection, addresses=None, *, source=False):
-    listing = cli(workspace, "ls", app)
-    require(not listing.get("cursor"), "Incomplete app listing")
-    root = "Notebook" if collection == "notes" else "Tasks"
-    roots = [row for row in listing["rows"] if row["reads"] and row["kind"] == f"tl.{app}.{root}"]
-    if not roots:
-        require(any(row["id"] == "tl:" + app and not row["has_children"]
-                    for row in listing["rows"]), "Cannot establish an empty collection")
-        return []
-    require(len(roots) == 1, "Ambiguous collection")
-    page = cli(workspace, "read", roots[0]["path"])
-    require(not page.get("cursor"), "Incomplete read")
-    fields = page["fields"]["fields"]
+def app_listing(workspace, app):
+    rows = []
+    paths = set()
+    seen = set()
+    args = []
+    while True:
+        listing = cli(workspace, "ls", app, *args)
+        require(isinstance(listing, dict) and not listing.get("cursor") and not listing.get("unread")
+                and isinstance(listing["rows"], list), "Incomplete app listing")
+        require(not listing.get("truncated"), "Incomplete app listing")
+        for row in listing["rows"]:
+            path = row["path"]
+            require(isinstance(path, str) and path and path not in paths, "Overlapping app listing")
+            paths.add(path)
+            rows.append(row)
+        cursor = listing.get("next_cursor")
+        if cursor is None:
+            require(not listing.get("left"), "Incomplete app listing")
+            return rows
+        require(isinstance(cursor, str) and cursor and cursor not in seen, "Invalid listing cursor")
+        seen.add(cursor)
+        args = ["--cursor", cursor]
+
+
+def collection_items(workspace, root, collection, source):
+    prefix = "tl:so.tilo." + ("notes" if collection == "notes" else "tasks") + ":"
+    require(isinstance(root["id"], str) and root["id"].startswith(prefix), "Unexpected collection root")
+    page = cli(workspace, "read", root["path"])
+    require(isinstance(page, dict) and not page.get("cursor"), "Incomplete read")
+    record = page["fields"]
+    require(isinstance(record, dict) and record.get("item") == root["id"]
+            and not page.get("truncated") and not page.get("next_cursor"), "Unexpected collection root")
+    fields = record["fields"]
+    require(isinstance(fields, dict), "Incomplete collection fields")
     if source:
         if collection == "notes":
             require(set(fields) == {"notes", "tags", "notice"} and not fields["notice"]
@@ -372,38 +396,135 @@ def records(workspace, app, collection, addresses=None, *, source=False):
         else:
             require(set(fields) == {"items", "projects", "origins", "numbers"}
                     and fields["origins"]["count"] == 0, "Review task origins or metadata")
-    group = fields[collection]
-    items = group.get("items", [])
-    require(len(items) == group["count"], "Truncated collection")
     for key in ("projects", "sections"):
         if key in fields:
             require(fields[key]["count"] == 0, f"Keep {key} and their tasks together on source")
+
+    # A native collection has its own continuation. Its count describes
+    # only this page, even when the enclosing resource has no cursor.
+    metadata = {k: v for k, v in fields.items() if k != collection}
+    seen = set()
+    items = []
+    confirming_end = False
+    while True:
+        require(not record.get("truncated") and not record.get("cursor")
+                and not record.get("next_cursor"), "Incomplete collection read")
+        group = record["fields"][collection]
+        require(isinstance(group, dict) and not group.get("cursor")
+                and not group.get("next_cursor"), "Unexpected collection page")
+        part = group.get("items")
+        require(isinstance(part, list) and type(group["count"]) is int and len(part) == group["count"]
+                and not group.get("truncated"), "Incomplete collection page")
+        if confirming_end:
+            require(not part and group.get("next") is None, "Missing collection continuation")
+            return items
+        require(part or not items, "Empty collection continuation")
+        for item in part:
+            address = item["item"]
+            require(isinstance(address, str) and address.startswith(prefix) and len(address) > len(prefix)
+                    and address != root["id"] and address not in seen, "Invalid or duplicate native record")
+            seen.add(address)
+        items.extend(part)
+        after = group.get("next")
+        if after is None:
+            # At the native page boundary a lost continuation looks exactly like
+            # a complete page. Ask after its last item and require an empty page.
+            if len(part) < 25:
+                return items
+            confirming_end = True
+            after = part[-1]["item"]
+        require(part and after == part[-1]["item"], "Invalid collection continuation")
+        args = ["field=" + collection, "after=" + json.dumps(after)]
+        if confirming_end:
+            args.append("limit=1")
+        reply = cli(workspace, "do", root["path"] + "#read", *args)
+        require(isinstance(reply, dict) and reply.get("status") == "ok"
+                and not reply.get("truncated") and not reply.get("cursor") and not reply.get("next_cursor")
+                and isinstance(reply.get("result"), dict), "Could not read the rest of the collection")
+        record = reply["result"]
+        require(record.get("item") == root["id"] and isinstance(record.get("fields"), dict)
+                and {k: v for k, v in record["fields"].items() if k != collection} == metadata,
+                "Collection changed during the read")
+
+
+def note_markdown(workspace, path, address, row, source):
+    title, plain = row["title"], row["body"]
+    require(isinstance(title, str), "Incomplete note title")
+    if isinstance(plain, dict) and plain.get("truncated") is True:
+        # A collection row may have only a preview. Validate the complete
+        # item against the preview before trusting the Markdown action.
+        full = cli(workspace, "read", path)
+        require(isinstance(full, dict) and not full.get("cursor") and isinstance(full.get("fields"), dict)
+                and full["fields"].get("item") == address, "Cannot confirm the full note")
+        body = full["fields"]["fields"]["body"]
+        require(isinstance(body, str) and type(plain["chars"]) is int and len(body) == plain["chars"]
+                and isinstance(plain["text"], str) and plain["text"] and body.startswith(plain["text"]),
+                "Note changed or its full text was cut. Review it before copying.")
+        plain = body
+    require(isinstance(plain, str), "Incomplete note text")
+    # Export trims whitespace. A padded destination could otherwise compare
+    # equal to the archive after a local edit.
+    require(plain.strip() == plain, "Review leading or trailing whitespace in the note")
+    if source:
+        require(plain and not plain.startswith(title) and "\n" not in plain and "\r" not in plain,
+                "Review empty, multiline or title-prefixed note bodies")
+    reply = cli(workspace, "do", path + "#export_markdown")
+    heading = "# " + title + "\n\n"
+    require(isinstance(reply, dict) and reply.get("status") == "ok" and isinstance(reply.get("result"), str)
+            and reply["result"].startswith(heading), "Incomplete note export or different title")
+    return reply["result"][len(heading):]
+
+
+def records(workspace, app, collection, addresses=None, *, source=False, unsupported=None, maximum=None):
+    listing = app_listing(workspace, app)
+    root = "Notebook" if collection == "notes" else "Tasks"
+    roots = [row for row in listing if row["reads"] and row["kind"] == f"tl.{app}.{root}"]
+    if not roots:
+        require(any(row["id"] == "tl:" + app and not row["has_children"]
+                    for row in listing), "Cannot establish an empty collection")
+        return []
+    require(len(roots) == 1, "Ambiguous collection")
+    items = collection_items(workspace, roots[0], collection, source)
+    require(maximum is None or len(items) <= maximum,
+            "Destination has extra records. Review it before retrying.")
+    kind = "notes" if collection == "notes" else "tasks"
+    paths = {}
+    if collection == "notes":
+        for entry in listing:
+            paths.setdefault(entry.get("id"), []).append(entry["path"])
     rows = []
     positions = {}
-    for item in items:
+    for index, item in enumerate(items):
         address = item["item"]
-        require(address not in positions, "Duplicate native record")
         if addresses is not None:
             addresses.append(address)
-        row = item["fields"]
-        if collection == "notes":
-            if source:
-                # The native exporter trims the body and elides a matching first heading.
-                plain = row["body"]
-                require(plain and plain.strip() == plain and not plain.startswith(row["title"])
-                        and "\n" not in plain and "\r" not in plain,
-                        "Review empty, multiline, padded or title-prefixed note bodies")
-            parent = row.pop("parent")
-            if parent is not None:
-                row["parent"] = positions["tl:" + app + ":" + parent["id"]]
-            paths = [r["path"] for r in listing["rows"] if r["id"] == item["item"]]
-            require(len(paths) == 1, "Cannot locate native note")
-            markdown = cli(workspace, "do", paths[0] + "#export_markdown")["result"]
-            heading = "# " + row["title"] + "\n\n"
-            require(markdown.startswith(heading), "Note title differs")
-            row["body"] = markdown[len(heading):]
-        positions[address] = len(rows)
-        rows.append(row)
+        fields = item["fields"]
+        require(isinstance(fields, dict), "Incomplete record")
+        try:
+            # Reject attachments and embeds before requesting an export.
+            row = native_record(kind, fields) if source else dict(fields)
+            if collection == "notes":
+                parent = row.pop("parent")
+                if parent is not None:
+                    row["parent"] = positions["tl:" + app + ":" + parent["id"]]
+                require(len(paths.get(address, [])) == 1, "Cannot locate native note")
+                row["body"] = note_markdown(workspace, paths[address][0], address, row, source)
+            rows.append(row)
+        except subprocess.CalledProcessError as error:
+            raise ValueError(f"Could not read {kind} record {index + 1}. Review the record and access.") from error
+        except (ValueError, KeyError, TypeError) as error:
+            reason = str(error) if type(error) is ValueError else "Incomplete record or unknown parent"
+            if unsupported is None:
+                where = "Source" if source else "Destination"
+                raise ValueError(f"{where} {kind} record {index + 1}. {reason}") from error
+            problem = {"record": index + 1, "reason": reason}
+            for field in ("attachments", "images"):
+                group = fields.get(field)
+                if isinstance(group, dict) and type(group.get("count")) is int and group["count"] > 0:
+                    problem[field] = group["count"]
+            unsupported.append(problem)
+        positions[address] = index
+    require(not unsupported, "Review the listed records. Keep the entire collection on the source.")
     return rows
 
 
@@ -448,6 +569,26 @@ def simple(kind, rows):
     return result
 
 
+def created_ids(workspace, path, args, *, notes, count):
+    guidance = ("Destination creation unconfirmed. Keep the existing records. "
+                "Check the destination before retrying or use a fresh destination.")
+    try:
+        reply = cli(workspace, "do", "-", calls=[{"path": path, "args": args}])
+        require(isinstance(reply, dict) and reply.get("status") == "ok"
+                and isinstance(reply.get("steps"), list) and len(reply["steps"]) == 1, guidance)
+        step = reply["steps"][0]
+        require(isinstance(step, dict) and step.get("status") == "ok" and step.get("path") == path,
+                guidance)
+        made = [step["result"]] if notes else step["result"]
+        require(isinstance(made, list) and len(made) == count, guidance)
+        ids = [record["id"] for record in made]
+        require(all(isinstance(key, str) and key.strip() == key and key for key in ids)
+                and len(set(ids)) == count, guidance)
+        return ids
+    except (subprocess.CalledProcessError, KeyError, TypeError, ValueError, OSError) as error:
+        raise ValueError(guidance) from error
+
+
 def restore(workspace, kind, rows, *, writers_paused=False):
     app = "so.tilo." + kind
     notes = kind == "notes"
@@ -455,19 +596,31 @@ def restore(workspace, kind, rows, *, writers_paused=False):
 
     addresses = []
 
-    def progress(pending=None):
+    def progress(pending=None, *, retry=False):
+        previous = addresses.copy()
         addresses.clear()
-        current = records(workspace, app, collection, addresses)
+        current = records(workspace, app, collection, addresses, maximum=len(rows))
+        require(addresses[:len(previous)] == previous, "Destination records changed during the copy. "
+                "Keep and inspect the destination before retrying.")
         actual = simple(kind, [native_record(kind, row) for row in current])
         expected = rows[:len(actual)]
         if pending is not None:
             require(len(actual) == offset + 1, "Destination changed during creation")
             expected[-1] = pending
+        elif retry and actual and actual[:-1] == expected[:-1]:
+            # A retry has no creation receipt. A default value could also be
+            # an intentional edit. Explain the mismatch without writing it.
+            field = "pinned" if notes else "priority"
+            initial = dict(expected[-1])
+            if initial.pop(field, None) is not None and actual[-1] == initial:
+                raise ValueError(f"Destination {kind} record {len(actual)} matches except for {field}. "
+                                 "Creation may have stopped before that step, or someone edited it. "
+                                 "Compare it with the archive before retrying. No metadata was changed.")
         require(actual == expected, f"Destination {kind} differ. Check content, pins and priorities "
                 "against the archive. Retry only after reviewing the mismatch.")
         return len(current)
 
-    offset = progress()
+    offset = progress(retry=True)
     if any("pinned" in row or "priority" in row for row in rows[offset:]):
         require(writers_paused, "Pins and priorities require two separate actions. Isolate the "
                 "destination, pause all other writers and confirm with --writers-paused.")
@@ -484,25 +637,20 @@ def restore(workspace, kind, rows, *, writers_paused=False):
                 end += 1
             args = {"titles": [row["title"] for row in rows[offset:end]], "done": args["done"]}
         path = app + ("#new_note" if notes else "#new_tasks")
-        reply = cli(workspace, "do", "-", calls=[{"path": path, "args": args}])
-        require(reply["status"] == "ok" and progress(initial if detail else None) == end,
-                "Readback differs. Inspect destination.")
+        # Bind every new position before the first readback. Equal content
+        # alone cannot identify the record a later child or pin must target.
+        ids = created_ids(workspace, path, args, notes=notes, count=end - offset)
+        addresses.extend(f"tl:{app}:{key}" for key in ids)
+        require(progress(initial if detail else None) == end, "Readback differs. Inspect destination.")
         if detail:
             # Only this creation reply authorizes a second write. A default on retry
             # could be a deliberate edit, indistinguishable from an interrupted copy.
-            made = reply["steps"][0]["result"]
-            if not notes:
-                made, = made
-            address = addresses[offset]
-            require(address == f"tl:{app}:" + made["id"], "Created record differs")
             action = "pin" if notes else "set_priority_" + detail
-            call = {"path": f"{app}/{made['id']}#{action}",
+            call = {"path": f"{app}/{ids[0]}#{action}",
                     "args": {"pinned": True} if notes else {}}
-            created = addresses.copy()
             progress(initial)
-            require(addresses == created, "Destination records changed before metadata update")
             reply = cli(workspace, "do", "-", calls=[call])
-            require(reply["status"] == "ok" and progress() == end and addresses == created,
+            require(reply["status"] == "ok" and progress() == end,
                     "Metadata readback differs. Inspect destination.")
         offset = end
     print(f"Verified {offset} {kind}")
@@ -514,15 +662,18 @@ def unique_object(pairs):
     return result
 
 
-def snapshot(workspace, kind, native=False, *, only=None, versions=None):
+def snapshot(workspace, kind, native=False, *, only=None, versions=None, unsupported=None):
     if kind == "files":
         rows = export_files(workspace, only=only, versions=versions, native=native)
         file_plan(rows)
         return rows
     if native:
+        addresses = []
         rows = records(workspace, "so.tilo." + kind, "notes" if kind == "notes" else "items",
-                       source=True)
-        return simple(kind, [native_record(kind, row) for row in rows])
+                       addresses, source=True, unsupported=unsupported)
+        if versions is not None:
+            require(versions.setdefault(kind, addresses) == addresses, "Source changed during export")
+        return simple(kind, rows)
     return simple(kind, historical(workspace, kind))
 
 
@@ -617,7 +768,10 @@ def main():
                 if report["unsupported"]:
                     report["retain_entire_collection"] = True
             else:
-                rows = snapshot(args.workspace, kind, args.native_source)
+                if args.native_source:
+                    report["unsupported"] = []
+                rows = snapshot(args.workspace, kind, args.native_source,
+                                unsupported=report.get("unsupported"))
             report["readable_records"] = len(rows)
         except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError) as error:
             report["retain_entire_collection"] = True
