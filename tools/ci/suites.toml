@@ -2147,9 +2147,9 @@ reason = "checks both Pi firmware sets with the pinned ARM64 EFI loader and offl
 check = "os-raspberry-pi-boot"
 
 [[unrequired]]
-suite = "os/tests/snapdragon_boot.sh"
-reason = "checks the ThinkPad panel against a QCOW2 disk using the ARM64 EFI application and GPT and FAT tools in the OS VM image"
-check = "os-snapdragon-boot"
+suite = "os/tests/board_usb_boot.sh"
+reason = "checks ThinkPad and Apple USB disks using the ARM64 EFI application and GPT and FAT tools in the OS VM image"
+check = "os-board-usb-boot"
 
 [[unrequired]]
 suite = "os/dev/test-installer-cycle.sh"

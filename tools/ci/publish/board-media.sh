@@ -2,7 +2,7 @@
 # A whole development system for a spare SD card or external SSD. Never emit a live
 # installer catalogue entry or a release receipt for these bytes.
 set -euo pipefail
-medium=${1:?usage: board-media.sh sd|usb BOARD BOARD_OUTPUT OUT [KERNEL_LAYER]}
+medium=${1:?usage: board-media.sh sd|usb BOARD BOARD_OUTPUT OUT [KERNEL_INPUT]}
 board=${2:?}
 input=${3:?}
 out=${4:?}
@@ -17,7 +17,7 @@ sources=()
 config=
 case "$medium" in
   usb)
-    python3 -I os/dev/verify-snapdragon-usb.py "$board" "$work/esp" "$work/$raw" "${5:?missing kernel layer}"
+    python3 -I os/dev/verify-board-usb.py "$board" "$work/esp" "$work/$raw" "${5:?missing kernel input}"
     ;;
   sd)
     python3 -I os/dev/sd-boot.py "$board" "$work/esp" --verify-disk "$work/$raw"

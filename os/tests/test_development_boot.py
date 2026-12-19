@@ -15,8 +15,8 @@ import development_boot as boot
 SEAL = 'a' * 128
 
 
-def synthetic_uki(architecture='x86_64', cmdline=None, *, extra_sections=()):
-    payloads = [(b'.linux', b'synthetic kernel, not executable'),
+def synthetic_uki(architecture='x86_64', cmdline=None, *, extra_sections=(), kernel=b'synthetic kernel, not executable'):
+    payloads = [(b'.linux', kernel),
                 (b'.initrd', b'synthetic initramfs, not bootable'),
                 (b'.cmdline', cmdline or f'quiet tilo.generation=7 composefs={SEAL}'.encode() + b'\0')]
     payloads.extend(extra_sections)

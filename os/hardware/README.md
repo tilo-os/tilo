@@ -62,6 +62,37 @@ The output
 `target/kernel-apple-16k/image.oci.tar` contains an RPM repository.
 Do not flash it to a disk.
 
+### Mac mini external development disks
+
+Use `os-apple-usb-j274` for the M1 Mac mini or `os-apple-usb-j473` for
+the base M2 Mac mini. The M2 Pro is a different model. These are unsigned,
+unencrypted test systems with a shared development account. They require an
+existing paired boot environment on the Mac. They cannot prepare a Mac from
+macOS or replace its recovery system.
+
+```sh
+model=j274
+t test "os-apple-usb-$model"
+printf "Run ID from t test? "
+read -r run_id
+t outputs --run "$run_id" "os-apple-usb-$model" --to ../apple-disks
+(cd "../apple-disks/target/os/aarch64/apple-usb/$model" && sha256sum -c SHA256SUMS)
+```
+
+The `.img.zst` expands to a 64 GiB disk. Writing it erases the destination.
+Use only a spare external SSD larger than 64 GiB and disposable data.
+
+Both builds reuse the ARM64 packages and desktop programs. The kernel,
+system, trust and developer packages build together with the 16 KiB kernel
+while the desktop compiles. Each model then gets its own hardware profile
+and sealed filesystem. Before compression the exporter reads the installed
+EFI entry, checks its deployment against the unified kernel image (UKI),
+compares the embedded kernel with the tested kernel and rejects a static
+device tree. Run `t test os-board-usb-boot` to exercise those checks on
+small disk fixtures without compiling the OS.
+
+### Local assembly
+
 To assemble a local development image for the M1 Mac mini on an ARM64 build
 host, use a fresh target directory and the extracted kernel repository.
 

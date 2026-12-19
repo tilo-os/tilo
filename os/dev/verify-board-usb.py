@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the boot files actually written to a Snapdragon development disk."""
+"""Check the boot files actually written to an ARM64 USB development disk."""
 
 import argparse
 import hashlib
@@ -38,11 +38,12 @@ def kernel_tree(layer, name):
     return tree
 
 
-def verify(board, stage, disk, layer):
+def verify(board, stage, disk, kernel):
     profile = hardware_profile.load_definition(board)
     tree = profile["devicetree"]
-    if not tree or not tree.startswith("qcom/x1e"):
-        raise ValueError(f"{board} is not a Snapdragon X laptop")
+    apple = board.startswith("apple-j") and profile.get("arm64_page_size_kib") == 16
+    if not apple and not (tree and tree.startswith("qcom/x1e")):
+        raise ValueError(f"{board} has no USB disk verification policy")
     image, _, _ = arm64_esp.read_esp(disk, stage)
     uki, digest = bootc_esp.extract_boot(image, stage)
     if not uki.is_file() or uki.is_symlink() or uki.stat().st_size > development_boot.UKI_LIMIT:
@@ -55,7 +56,16 @@ def verify(board, stage, disk, layer):
     version = sections.get(".uname", b"").rstrip(b"\0").decode("ascii")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", version):
         raise ValueError("missing or invalid kernel version in UKI")
-    expected = kernel_tree(layer, f"usr/lib/modules/{version}/dtb/{tree}")
+    if apple:
+        # m1n1 supplies a per-machine tree. A static tree would discard the
+        # firmware fixups even if it happened to name the same model.
+        if ".dtb" in sections or ".dtbauto" in sections:
+            raise ValueError("Apple USB boot requires the firmware device tree")
+        if not version.endswith(".apple16k") or sections[".linux"] != (kernel / "secureboot/vmlinuz").read_bytes():
+            raise ValueError("installed kernel differs from the Apple 16 KiB build")
+        print(f"{board}: ARM64 loader, kernel {version}, firmware device tree")
+        return
+    expected = kernel_tree(kernel, f"usr/lib/modules/{version}/dtb/{tree}")
     if sections.get(".dtb") != expected:
         raise ValueError(f"installed UKI does not contain the kernel's {tree} for {board}")
     print(f"{board}: ARM64 loader, kernel {version}, {tree} sha256:{hashlib.sha256(expected).hexdigest()}")
@@ -66,9 +76,9 @@ if __name__ == "__main__":
     parser.add_argument("board")
     parser.add_argument("stage", type=Path)
     parser.add_argument("disk", type=Path)
-    parser.add_argument("layer", type=Path)
+    parser.add_argument("kernel", type=Path, help="Snapdragon kernel layer or Apple kernel build directory")
     args = parser.parse_args()
     try:
-        verify(args.board, args.stage, args.disk, args.layer)
+        verify(args.board, args.stage, args.disk, args.kernel)
     except (OSError, ValueError, tarfile.TarError, subprocess.SubprocessError) as error:
-        sys.exit(f"Snapdragon boot files: {error}")
+        sys.exit(f"USB boot files: {error}")

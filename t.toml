@@ -8184,10 +8184,10 @@ requires = ["arch=x86_64"]
 timeout_secs = 180
 default = false
 
-# Check a swapped panel on the exported disk without compiling a desktop.
+# Check panel selection and firmware device tree handling without compiling a desktop.
 [[check]]
-name = "os-snapdragon-boot"
-run = "bash os/tests/snapdragon_boot.sh /target/installer-efi/linux.efi"
+name = "os-board-usb-boot"
+run = "bash os/tests/board_usb_boot.sh /target/installer-efi/linux.efi"
 needs = ["installer-efi-aarch64"]
 image = { check = "image-os-vm-x86_64", path = "/target/publish/os-vm/x86_64/image.oci.tar" }
 requires = ["arch=x86_64"]
@@ -8293,6 +8293,82 @@ timeout_secs = 10800
 default = false
 [check.matrix]
 board = ["lenovo-83ed", "lenovo-21n1-lcd", "lenovo-21n1-oled", "dell-xps13-9345", "orangepi-3b-v1-1", "orangepi-3b-v2-1", "orangepi-5", "orangepi-5-plus", "rock-5b", "raspberry-pi-4b", "raspberry-pi-400", "raspberry-pi-cm4-io", "raspberry-pi-5", "raspberry-pi-5-d0"]
+
+# Unsigned development disks only. Keep these out of the publication matrix.
+[[check]]
+name = "os-apple-layers-aarch64"
+run = "bash os/image/apple-development.sh"
+needs = ["kernel-apple-16k-build", "os-base-aarch64", "os-layer-packages-aarch64", "os-assets-system-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-builder-aarch64"]
+egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
+image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
+requires = ["arch=aarch64", "disk-100g"]
+isolation = "vm"
+outputs = ["/target/os/aarch64/layers/kernel/**", "/target/os/aarch64/layers/system/**", "/target/os/aarch64/layers/trust/**", "/target/os/aarch64/apple-packages/**"]
+timeout_secs = 10800
+default = false
+
+[[check]]
+name = "os-apple-layer-image-aarch64"
+run = "bash os/image/build-layer.sh layer image aarch64 /target/os/aarch64/layers/image"
+env = { TILO_KERNEL_REF = "localhost/tilo-kernel:local" }
+needs = ["os-apple-layers-aarch64", "os-base-aarch64", "os-layer-packages-aarch64", "os-assets-image-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-compile-boot-aarch64", "os-tools-aarch64", "os-compiled-image-aarch64", "os-payload-aarch64"]
+egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
+image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
+requires = ["arch=aarch64", "disk-100g"]
+isolation = "vm"
+outputs = ["/target/os/aarch64/layers/image/**"]
+timeout_secs = 7200
+default = false
+
+# The desktop programs compose over the sealed layers outside the VM.
+[[check]]
+name = "os-apple-image-aarch64"
+run = "bash os/image/build-layer.sh compose aarch64 /target/os/aarch64/apple-image"
+needs = ["os-base-aarch64", "os-layer-packages-aarch64", "os-apple-layers-aarch64", "os-apple-layer-image-aarch64", "os-compile-aarch64", "os-assets-image-aarch64"]
+requires = ["arch=aarch64"]
+outputs = ["/target/os/aarch64/apple-image/**"]
+default = false
+
+[[check]]
+name = "os-apple-base-aarch64"
+run = "bash tools/ci/publish/os-image.sh dev aarch64 /target/os/aarch64/apple-image /target/os/aarch64/apple-base /target/os/aarch64/compiled-dev"
+needs = ["policy/dev-image-contract", "os-apple-layers-aarch64", "os-apple-image-aarch64", "os-compile-dev-aarch64", "env-runtime-dev-aarch64", "model-catalog-dev-aarch64", "signing-tools"]
+env = { TILO_DEV_PACKAGES = "/target/os/aarch64/apple-packages" }
+egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
+image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
+requires = ["arch=aarch64", "disk-100g"]
+isolation = "vm"
+outputs = ["/target/os/aarch64/apple-base/**"]
+git = true
+timeout_secs = 3600
+default = false
+
+[[check]]
+name = "os-apple-{model}"
+run = "bash tools/ci/publish/os-image.sh board apple-{model} /target/os/aarch64/apple-base /target/os/aarch64/apple-disks/{model}"
+needs = ["kernel-apple-16k-boot", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-apple-base-aarch64", "os-assets-boards", "signing-tools"]
+egress = { to = ["0.0.0.0/0", "::/0"] }
+image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
+requires = ["arch=aarch64", "disk-100g"]
+isolation = "vm"
+outputs = ["/target/os/aarch64/apple-disks/{model}/disk/**", "/target/os/aarch64/apple-disks/{model}/board", "/target/os/aarch64/apple-disks/{model}/digest", "/target/os/aarch64/apple-disks/{model}/revision"]
+git = true
+timeout_secs = 10800
+default = false
+[check.matrix]
+model = ["j274", "j473"]
+
+[[check]]
+name = "os-apple-usb-{model}"
+run = "bash tools/ci/publish/board-media.sh usb apple-{model} /target/os/aarch64/apple-disks/{model} /target/os/aarch64/apple-usb/{model} /target/kernel-apple-16k"
+needs = ["os-apple-{model}", "kernel-apple-16k-build"]
+image = { check = "image-os-vm-x86_64", path = "/target/publish/os-vm/x86_64/image.oci.tar" }
+requires = ["arch=x86_64", "disk-100g"]
+outputs = ["/target/os/aarch64/apple-usb/{model}/**"]
+timeout_secs = 1800
+default = false
+[check.matrix]
+model = ["j274", "j473"]
 
 [[check]]
 name = "os-board-size-{board}"
