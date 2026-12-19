@@ -18,7 +18,7 @@ use super::{
     HistoryAsk, Instance, Mode, Shown, bound_values, convert_with, facts, patch_in_place,
     referenced_resource, rows_message, show_content_rows, sort, virtual_list_paths, window_tree,
 };
-use crate::host::Host;
+use crate::host::{Host, RootView};
 use crate::runtime::Store as _;
 use crate::runtime::{NameHost, ResourceRef, ViewEvent};
 
@@ -56,7 +56,7 @@ impl Instance {
     /// shows by name, such as a phone's shell (`view phone()`), which takes nothing. What the
     /// window showed before is replaced, as opening another layer replaces it.
     pub fn open_screen(&mut self, view: &str) {
-        self.root_view = crate::host::RootView {
+        self.root_view = RootView {
             root: None,
             view: Some(view.to_owned()),
         };
@@ -86,6 +86,26 @@ impl Instance {
             && self.open_failed.is_none()
             && let Some(host) = self.host()
         {
+            // A scenario can return a whole display (the desktop) from a package whose
+            // launcher opens an ordinary window (Shell Settings). Open that screen as
+            // the root before running any window opening or installing a Back target.
+            // Respect a host that asked for a particular layer.
+            if let Some(target) = &self.staged_shown {
+                let layer = if self.root_view == RootView::default() {
+                    RootView {
+                        root: Some(target.ty.clone()),
+                        view: None,
+                    }
+                } else {
+                    self.root_view.clone()
+                };
+                if host.opens_a_screen(&self.app, &layer)
+                    && host.root_address(&self.app, &layer).as_ref().ok() == Some(target)
+                {
+                    self.root_view = layer;
+                    self.staged_shown = None;
+                }
+            }
             self.windowless = false;
             self.open_root(&host);
             // What a scenario staged before the root opened returned: it is shown in the window

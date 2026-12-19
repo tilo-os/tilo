@@ -37,3 +37,21 @@ scenario "at a place" {
     let h = root Holder
     h.panels.insert(Panel(place: "Documents", chosen: ["Budget 2026.ods"]))
 }
+
+type Desktop {
+    label: Text = ""
+}
+
+root desktop: Desktop
+
+default view display for Desktop
+
+view display(d: Desktop) screen "Desktop" {
+    ui.Text(d.label)
+}
+
+scenario "a desktop" -> Desktop {
+    let d = root Desktop
+    d.label = "On the desktop"
+    d
+}

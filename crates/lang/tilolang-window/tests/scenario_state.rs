@@ -62,3 +62,27 @@ fn a_scenario_that_writes_the_windows_own_state_opens_the_window_on_it() {
         said(&window)
     );
 }
+
+#[test]
+fn a_returned_display_opens_without_a_launcher_window_behind_it() {
+    let packages = packages();
+    let staged = || {
+        let mut opening = Opening::new((1280, 800), tilo_ui_base::Theme::light());
+        opening.scenario = Some("a desktop");
+        opening
+    };
+    let mut window = Window::open(APP, &packages, staged()).expect("desktop opens");
+    settle(&mut window);
+    assert!(window.is_screen());
+    assert_eq!(window.instance.shown_targets().len(), 1);
+    assert!(shows(&window, "On the desktop"));
+    assert!(!shows(&window, "Place: Home"));
+    let web = tilolang_window::ProtocolWindow::open(APP, &packages, staged()).expect("web desktop");
+    assert!(web.screen);
+    assert_eq!(web.instance.shown_targets().len(), 1);
+
+    let mut launcher = staged();
+    launcher.root.root = Some("holder".to_owned());
+    let explicit = Window::open(APP, &packages, launcher).expect("explicit window");
+    assert!(!explicit.is_screen());
+}
