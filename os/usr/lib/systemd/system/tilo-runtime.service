@@ -66,6 +66,12 @@ ReadWritePaths=/var/lib/tilo/apps
 ReadWritePaths=/var/lib/tilo/device-control/content
 ProtectHome=yes
 PrivateTmp=yes
+# Flatpak's system helper cannot see this unit's private /var/tmp.
+# Stage signed downloads where the helper can read them without granting
+# the daemon permission to mount filesystems or modify the repository.
+CacheDirectory=tilo-flatpak
+CacheDirectoryMode=0700
+Environment=FLATPAK_SYSTEM_CACHE_DIR=/var/cache/tilo-flatpak
 PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes

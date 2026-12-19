@@ -1,0 +1,21 @@
+// The device daemon follows the apps admitted to a workspace. Its Flatpak
+// subprocesses run in the daemon's system unit, outside a login session.
+// Leave changing remotes, installing local bundles and downgrades to the
+// system's normal policy.
+polkit.addRule(function (action, subject) {
+    if (subject.user !== "tilo" || subject.system_unit !== "tilo-runtime.service" ||
+        !subject.no_new_privileges) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    switch (action.id) {
+    case "org.freedesktop.Flatpak.app-install":
+    case "org.freedesktop.Flatpak.runtime-install":
+    case "org.freedesktop.Flatpak.app-update":
+    case "org.freedesktop.Flatpak.runtime-update":
+    case "org.freedesktop.Flatpak.app-uninstall":
+    case "org.freedesktop.Flatpak.runtime-uninstall":
+        return polkit.Result.YES;
+    default:
+        return polkit.Result.NOT_HANDLED;
+    }
+});
