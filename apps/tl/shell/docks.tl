@@ -681,11 +681,15 @@ view dock_tile(
         )
     } else { false }
     let is_running = item.running or not windows.is_empty()
-    let attention = item.attention or windows.any(w -> w.attention)
+    let attention = item.badge_style != .off and (item.attention or windows.any(w -> w.attention))
+    let count = if item.badge_style == .number { item.badge } else { 0 }
+    let unread = item.badge_style == .dot and item.badge > 0
     let focused = if s.editing != "" {
         s.editing == (extra?.id() ?? "dock") and s.editing_shortcut == item.key
     } else { front != "" and current != .none }
-    let name = if item.badge == 0 { title } else { "{title}, {item.badge} new" }
+    let name = if unread {
+        "{title}, new activity"
+    } else if count == 0 { title } else { "{title}, {item.badge} new" }
     let edge = extra?.edge ?? s.dock_edge
     let access = edge == .left or edge == .right
     let look = extra?.look ?? s.dock_look
@@ -761,8 +765,8 @@ view dock_tile(
                 size: if size == .small {
                     .small
                 } else if size == .large { .large } else { .regular },
-                count: item.badge,
-                dot: attention,
+                count: count,
+                dot: attention or unread,
                 alert: attention,
             ) {
                 on press: if s.editing != "" {

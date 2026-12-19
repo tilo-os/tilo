@@ -249,6 +249,15 @@ fn part_name(kind: BarPartKind) -> Text {
     } else if kind == .agent { std.say("Agents") } else { std.say("Gap") }
 }
 
+enum DockBadge {
+    /// Count
+    number
+    /// Dot
+    dot
+    /// Off
+    off
+}
+
 /// One thing on the dock: a pinned app or resource, the launcher, or an app running now.
 type DockItem {
     /// What the item stands for: an app id, or a resource's reference as text.
@@ -264,6 +273,7 @@ type DockItem {
     running: Bool = false
     /// How many things it has new, as its badge shows.
     badge: Int = 0
+    badge_style: DockBadge = .number
     /// Whether it wants the person: a pulsing badge, and an attention mark.
     attention: Bool = false
 }
@@ -741,6 +751,7 @@ action place_item(s: Shell, item: DockItem, position: Int, after_launcher: Bool 
             pinned: true,
             running: item.running,
             badge: item.badge,
+            badge_style: item.badge_style,
             attention: item.attention,
         )
         s.dock_items.insert(made)

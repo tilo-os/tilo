@@ -428,6 +428,10 @@ action transfer_shortcut(s: Shell, source: Text, destination: Text, key: Text) (
     }
 }
 
+action set_shortcut_badge(item: DockItem, style: DockBadge) (label: "Shortcut badge") {
+    item.badge_style = style
+}
+
 // Resolve the current row every time. A reorder or a removal on another
 // device must never make the inspector act on the old slot's new occupant.
 view shortcut_tools(s: Shell, item: DockItem, extra: Option<ExtraDock>, keys: List<Text>) {
@@ -473,6 +477,15 @@ view shortcut_tools(s: Shell, item: DockItem, extra: Option<ExtraDock>, keys: Li
                     on press: if let d = extra {
                         arrange_shortcut(d, item, at + 1)
                     } else { place_item(s, item, at + 1) }
+                }
+            }
+        }
+        if item.key != "launcher" {
+            ui.ToggleGroup(caption: "Badge", fill: true) {
+                for style in cases(DockBadge) {
+                    ui.Segment(style.label(), chosen: style == item.badge_style) {
+                        on press: set_shortcut_badge(item, style)
+                    }
                 }
             }
         }
@@ -717,7 +730,8 @@ view edit_panel(
         let height = if compact {
             if width < 244.0 { 256.0 } else { 232.0 }
         } else { 160.0 }
-        room.min(height * (space.rem / 14.0).max(1.0))
+        let badge = if picked?.key != .some("launcher") { 72.0 } else { 0.0 }
+        room.min((height + badge) * (space.rem / 14.0).max(1.0))
     } else if let d = selected {
         let row = if compact { 72.0 } else { 58.0 }
         let tools = if compact { 288.0 } else { 268.0 }

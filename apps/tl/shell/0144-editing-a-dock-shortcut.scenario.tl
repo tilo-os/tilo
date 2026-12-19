@@ -7,7 +7,7 @@ scenario "editing a dock shortcut" {
     stage(styles.installed, shell_styles("so.tilo.shell:desktop"))
     let s = shell
     s.dock_items.insert(DockItem(key: "notes", title: "Notes", icon: "notebook"))
-    s.dock_items.insert(DockItem(key: "mail", title: "Mail", icon: "mail"))
+    s.dock_items.insert(DockItem(key: "mail", title: "Mail", icon: "mail", badge: 12))
     add_dock(s, .left)
     if let d = s.docks.first() {
         add_shortcut(d, "files", "Files", "folder")

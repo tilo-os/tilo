@@ -1781,6 +1781,30 @@ fn changing_one_docks_size_leaves_the_other_at_its_chosen_size() {
 }
 
 #[test]
+fn shortcut_badge_follows_the_item_and_keeps_the_unread_count() {
+    let mut shell = StagedWindow::staged(
+        "editing a dock shortcut",
+        (1280, 800),
+        tilo_ui_base::Theme::light(),
+    );
+    settle(&mut shell);
+    assert!(shell.shows("Mail, 12 new"), "{:?}", shell.said());
+    shell.press("Dot");
+    settle(&mut shell);
+    assert!(shell.shows("Mail, new activity"), "{:?}", shell.said());
+    assert!(!shell.shows("Mail, 12 new"));
+    shell.press("Move later");
+    settle(&mut shell);
+    assert!(shell.shows("3 / 3") && shell.shows("Mail, new activity"));
+    shell.press("Off");
+    settle(&mut shell);
+    assert!(!shell.shows("Mail, new activity") && !shell.shows("Mail, 12 new"));
+    shell.press("Count");
+    settle(&mut shell);
+    assert!(shell.shows("Mail, 12 new"), "{:?}", shell.said());
+}
+
+#[test]
 fn preview_returns_to_the_moved_shortcut_on_its_own_dock() {
     let mut shell = StagedWindow::staged(
         "editing a dock shortcut",

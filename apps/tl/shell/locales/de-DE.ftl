@@ -156,6 +156,8 @@ d-5vpgvzqb = Laufend
 d-mgcmvxjx = Abzeichen
     .doc = Wie viele Dinge neu sind, wie sein Abzeichen zeigt.
 
+d-7isnugah = Abzeichenstil
+
 d-e7ft4mly = Aufmerksamkeit
     .doc = Ob er die Person will: ein pulsierendes Abzeichen und ein Aufmerksamkeitszeichen.
 
@@ -164,6 +166,8 @@ d-bnfk7mx5-filter-pinned = Angeheftet
 d-bnfk7mx5-filter-running = Laufend
 
 d-bnfk7mx5-filter-badge = Abzeichen
+
+d-bnfk7mx5-filter-badge_style = Abzeichenstil
 
 d-bnfk7mx5-filter-attention = Aufmerksamkeit
 
@@ -730,6 +734,7 @@ d-lwre5gd7 = Dock-Lauf
     .w-remove-from-the-dock = Vom Dock entfernen
     .w-remove-shortcut = Verknüpfung entfernen
     .w-new-window = Neues Fenster
+    .w-new-activity = { $title }, neue Aktivität
     .w-new = { $title }, { $badge } neu
     .w-switch-to = Zu { $value } wechseln
     .w-style-settings = Stileinstellungen
@@ -742,6 +747,7 @@ d-fr6w4hgp = Kacheln laufender Apps
     .w-remove-from-the-dock = Vom Dock entfernen
     .w-remove-shortcut = Verknüpfung entfernen
     .w-new-window = Neues Fenster
+    .w-new-activity = { $title }, neue Aktivität
     .w-new = { $title }, { $badge } neu
     .w-switch-to = Zu { $value } wechseln
 
@@ -3232,6 +3238,7 @@ d-xj4p5xav-match_ref = Trefferverweis
 d-olkebmnk = Zusätzliche Leiste
     .w-resize-dock = Dockgröße ändern
     .w-add-shortcut = Verknüpfung hinzufügen
+    .w-new-activity = { $title }, neue Aktivität
     .w-new = { $title }, { $badge } neu
     .w-switch-to = Zu { $value } wechseln
     .w-new-window = Neues Fenster
@@ -3281,8 +3288,21 @@ d-dfi4dghk-destination = Ziel
 
 d-dfi4dghk-key = Schlüssel
 
+d-3lyrl3l7 = Dock-Abzeichen
+
+d-vggqpyem = Anzahl
+
+d-dtohhj3j = Punkt
+
+d-emhcbgmf = Aus
+
+d-zq6zjmwt = Abzeichen der Verknüpfung
+
+d-zq6zjmwt-style = Stil
+
 d-7l4yteqc = Verknüpfung bearbeiten
     .w-position = Position
+    .w-badge = Abzeichen
     .w-move-to-dock = Dock wechseln
     .w-back-to-dock = Zurück zum Dock
     .w-move-earlier = Nach vorne
