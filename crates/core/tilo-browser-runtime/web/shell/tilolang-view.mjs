@@ -5153,6 +5153,30 @@ export function mountTilolangApp({
 
   /** Forward every typed action pressed inside the `.tl` view to the live workspace. */
   let forwardChain = Promise.resolve();
+  let modelSignIn = null;
+
+  // Wait outside the press queue so Cancel stays responsive. Only the
+  // current attempt may change the view, including after a workspace switch.
+  async function followSignIn(attempt) {
+    const current = () => !disposed && modelSignIn === attempt && client.workspace === attempt.workspace;
+    try {
+      while (current()) {
+        const out = await client.invoke('tilo.models', 'wait-sign-in', {signIn:attempt.id});
+        if (!current()) return;
+        const state = unwrapActionOutput(out);
+        if (state?.state === 'waiting') continue;
+        if (state?.state !== 'done') {
+          onToast('Sign-in didn’t finish. Cancel to choose another account.');
+        }
+        await hydrateFromWorkspace();
+        return;
+      }
+    } catch {
+      if (current()) onToast('Couldn’t check sign-in. Cancel and try again.');
+    } finally {
+      if (modelSignIn === attempt) modelSignIn = null;
+    }
+  }
 
   function forwardPressed(pressedList) {
     if (!Array.isArray(pressedList) || pressedList.length === 0 || !client) {
@@ -5432,6 +5456,11 @@ export function mountTilolangApp({
         continue;
       }
 
+      if (targetApp === 'tilo.models' && normAction === 'cancel-sign-in' &&
+          modelSignIn?.id === (p.argument?.signIn ?? p.argument?.sign_in)) {
+        modelSignIn = null;
+      }
+
       // OAuth / device-code sign-in flow (`Sign in with ChatGPT`, `Sign in with GitHub Copilot`, accounts)
       if (normAction === 'begin-sign-in' && (targetApp === 'tilo.models' || targetApp === 'tilo.accounts')) {
         try {
@@ -5442,39 +5471,26 @@ export function mountTilolangApp({
             p.resource ? {resource: p.resource} : {},
           );
           invokedWorkspace = true;
-          if (disposed) return;
-          const data = unwrapActionOutput(out);
-          await answerPendingCall(p.call_id, {ok: true, output: data});
-          const page = data?.page ?? data?.open ?? data?.url ?? '';
-          if (page && typeof globalThis.open === 'function') {
-            globalThis.open(page, '_blank', 'noopener');
+          if (disposed) {
+            p._signInTab?.close();
+            return;
           }
-          // Automatically poll `wait-sign-in` in the background so the person never has to click
-          // "I've signed in" manually once they complete OpenAI / Copilot sign-in in the other tab.
-          const signInId = data?.signIn ?? data?.sign_in ?? '';
-          if (targetApp === 'tilo.models' && signInId) {
-            void (async () => {
-              for (let attempt = 0; attempt < 45 && !disposed; attempt++) {
-                try {
-                  const waitOut = await client.invoke('tilo.models', 'wait-sign-in', {signIn: signInId});
-                  if (disposed) return;
-                  const state = unwrapActionOutput(waitOut);
-                  if (state?.state === 'done') {
-                    await hydrateFromWorkspace();
-                    return;
-                  }
-                  if (state?.state === 'failed') {
-                    if (state.reason) onToast(state.reason);
-                    await hydrateFromWorkspace();
-                    return;
-                  }
-                } catch {
-                  return;
-                }
-              }
-            })();
+          const data = unwrapActionOutput(out);
+          await answerPendingCall(p.call_id, {ok:true, output:data});
+          const page = data?.page ?? data?.open ?? data?.url;
+          if (page && p._signInTab && !p._signInTab.closed) {
+            const url = new URL(page);
+            if (url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === '127.0.0.1')) {
+              p._signInTab.location.replace(url.href);
+            } else p._signInTab.close();
+          } else if (!page) p._signInTab?.close();
+          const id = data?.signIn ?? data?.sign_in;
+          if (targetApp === 'tilo.models' && id) {
+            modelSignIn = {id, workspace:client.workspace};
+            void followSignIn(modelSignIn);
           }
         } catch (err) {
+          p._signInTab?.close();
           if (disposed) return;
           console.error(`tilolang-web sign-in ${targetApp} failed:`, err);
           const friendly = formatFriendlyError(p.action, err?.message ?? err);
@@ -6649,7 +6665,15 @@ export function mountTilolangApp({
     if (!engine || handle == null || disposed) return null;
     try {
       const beforeRecord = activeRecordControl()?.dataset?.record ?? '';
-      const res = JSON.parse(engine.mod.web_act(handle, JSON.stringify(cmd)));
+      const active = gesture && cmd.kind === 'fire' && doc.defaultView.navigator.userActivation?.isActive !== false;
+      const res = JSON.parse(active && engine.mod.web_gesture
+        ? engine.mod.web_gesture(handle, JSON.stringify(cmd))
+        : engine.mod.web_act(handle, JSON.stringify(cmd)));
+      if (active && res.ok && typeof res.copy === 'string') {
+        void copyText(res.copy).then(result => {
+          if (!disposed) onToast(result.ok ? 'Copied to clipboard' : result.error);
+        });
+      }
       if (res.ok) {
         const pressed = Array.isArray(res.pressed) ? res.pressed : [];
         // The menu row disappears before the shell records where to return.
@@ -6661,6 +6685,18 @@ export function mountTilolangApp({
         }
         if (gesture && pressed.length === 1) {
           const [call] = pressed;
+          // Reserve the tab during activation, before the server creates
+          // the authorization URL. A blocked popup leaves the ordinary link.
+          if (active && normalizeActionName(call.action) === 'begin-sign-in' &&
+              ['tilo.models','tilo.accounts'].includes(parseTargetApp(call, resolvedAppId))) {
+            const tab = doc.defaultView.open('about:blank', '_blank');
+            if (tab) {
+              tab.opener = null;
+              tab.document.title = 'Sign in';
+              tab.document.body.textContent = 'Opening sign-in…';
+              call._signInTab = tab;
+            }
+          }
           // A cross-app copy goes to this browser, inside the click.
           // Let the normal call queue resume the app with its result.
           if (call.call_id && call.app === 'so.tilo.chat' && call.action === 'copy_text') {
@@ -6800,6 +6836,10 @@ export function mountTilolangApp({
       ).join('\n\n')
     ).join('\n\n');
     if (!text) return {ok:false, error:'No message text to copy.'};
+    return copyText(text);
+  }
+
+  async function copyText(text) {
     try {
       await doc.defaultView.navigator.clipboard.writeText(text);
       return {ok:true, output:null};
@@ -8058,7 +8098,11 @@ export function mountTilolangApp({
         replyModels = followReplyModels(client, engine.mod, handle, applyWebBody);
         replyModels?.setVisible(host.style.display !== 'none');
       }
-      applyWebBody(opened.body || '');
+      // A rail is only wide enough for the web style. Never paint the
+      // desktop window strip while waiting for workspace readings.
+      if (!webRail || !setReading('tilo.styles', {current:'so.tilo.shell:web', offered:[]})) {
+        applyWebBody(opened.body || '');
+      }
       if (windowBar && isBrowser()) {
         const field = addressField();
         if (windowBar.focusAddress && windowBar.selected() && doc.activeElement === openingFocus) {

@@ -1749,7 +1749,6 @@ export function mountWebShell({
         workspaces: [{key: wsKey, name: wsName}],
         refused: '',
       });
-      setReading('tilo.styles', {current: 'so.tilo.shell:web', offered: []});
       syncPeopleReading();
       syncLiveReading();
       void refreshMayInvite();

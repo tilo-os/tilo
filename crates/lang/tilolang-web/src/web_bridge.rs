@@ -233,6 +233,28 @@ fn inline_approval(
 /// Rows fetched per virtual list window request.
 const VIRTUAL_WINDOW: u32 = 200;
 
+/// A single browser gesture may offer plain text. A timer, a reply or
+/// a redraw outside that gesture cannot put anything on the clipboard.
+#[derive(Clone, Default)]
+struct GestureClipboard(Rc<Cell<Option<String>>>);
+
+impl tilolang_runtime::clipboard::ClipboardHost for GestureClipboard {
+    fn copy(&self, mime: &str, bytes: &[u8]) -> bool {
+        if mime != "text/plain" {
+            return false;
+        }
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return false;
+        };
+        self.0.set(Some(text.to_owned()));
+        true
+    }
+
+    fn paste(&self, _: &[&str]) -> Option<(String, Vec<u8>)> {
+        None
+    }
+}
+
 /// One open tilolang app rendered through the unified `crates/ui/*` [`WebWindow`].
 pub struct WebUiPage {
     /// Only a signed workspace page forwards a resource composer's submission.
@@ -813,16 +835,18 @@ impl WebUiPage {
     }
 
     pub fn take_pressed(&mut self) -> Vec<Json> {
-        self.pressed_for_event(false)
+        self.pressed_for_event(false, false)
     }
 
-    pub(crate) fn pressed_for_event(&mut self, dropping: bool) -> Vec<Json> {
+    pub(crate) fn pressed_for_event(&mut self, dropping: bool, copied: bool) -> Vec<Json> {
         let foreign: Vec<Json> = self.foreign_calls.borrow_mut().drain(..).collect();
         let local = self.protocol.instance.take_pressed();
         // When an action is suspended on foreign calls (`call_id`), those foreign calls are the
         // side effects to dispatch; returning the suspended local wrapper alongside them would
         // double-execute it on the host.
-        if !foreign.is_empty() {
+        // A clipboard action has already run here. In particular its argument
+        // may be a one-time code and must never be replayed as a remote call.
+        if copied || !foreign.is_empty() {
             return foreign;
         }
         let host = self.protocol.instance.host();
@@ -910,6 +934,21 @@ impl WebUiPage {
             }
             _ => None,
         }
+    }
+
+    pub(crate) fn act_with_clipboard(
+        &mut self,
+        cmd: &Json,
+        dragged: Option<&str>,
+    ) -> Result<(String, Option<String>), String> {
+        let copy = GestureClipboard::default();
+        let result = if let Some(host) = self.protocol.instance.host() {
+            host.runtime()
+                .with_clipboard(copy.clone(), || self.act_with_drag(cmd, dragged))
+        } else {
+            self.act_with_drag(cmd, dragged)
+        };
+        Ok((result?, copy.0.take()))
     }
 
     pub fn act(&mut self, cmd: &Json) -> Result<String, String> {
@@ -1482,6 +1521,38 @@ mod tests {
             .next()
             .unwrap()
             .to_owned()
+    }
+
+    #[test]
+    fn copying_in_a_gesture_does_not_send_the_text_to_the_workspace() {
+        let files = serde_json::json!({"apps/tl/share/app.tl": r#"app so.tilo.share "Share" ()
+type Root {}
+root r: Root
+default view window for Root
+action copy_code(code: Text) uses clipboard {
+    clipboard.copy(code)
+}
+view window(r: Root) {
+    ui.Button("Copy code") {
+        on press: copy_code("Example 42")
+    }
+}"#});
+        let opened: Json = serde_json::from_str(&crate::web_open_app(
+            &files.to_string(),
+            "apps/tl/share",
+            "{}",
+        ))
+        .unwrap();
+        assert_eq!(opened["ok"], true, "{opened}");
+        let handle = u32::try_from(opened["handle"].as_u64().unwrap()).unwrap();
+        let key = music_key(&opened, "data-k=");
+        let cmd = serde_json::json!({"kind":"fire","event":"press","key":key}).to_string();
+        let copied: Json = serde_json::from_str(&crate::web_gesture(handle, &cmd)).unwrap();
+        assert_eq!(copied["copy"], "Example 42", "{copied}");
+        assert_eq!(copied["pressed"], serde_json::json!([]));
+        let replay: Json = serde_json::from_str(&crate::web_act(handle, &cmd)).unwrap();
+        assert!(replay.get("copy").is_none());
+        crate::web_close_app(handle);
     }
 
     #[test]

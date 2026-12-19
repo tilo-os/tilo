@@ -800,6 +800,17 @@ pub fn web_open_app(files_json: &str, root: &str, options_json: &str) -> String 
 /// `{ok, body, pressed}`.
 #[wasm_bindgen]
 pub fn web_act(handle: u32, cmd_json: &str) -> String {
+    dispatch(handle, cmd_json, false)
+}
+
+/// Dispatch a user activation synchronously so its clipboard offer can be
+/// fulfilled before the browser ends the activation.
+#[wasm_bindgen]
+pub fn web_gesture(handle: u32, cmd_json: &str) -> String {
+    dispatch(handle, cmd_json, true)
+}
+
+fn dispatch(handle: u32, cmd_json: &str, gesture: bool) -> String {
     let cmd: Json = match serde_json::from_str(cmd_json) {
         Ok(v) => v,
         Err(error) => return refused(format!("bad command JSON: {error}")),
@@ -834,12 +845,16 @@ pub fn web_act(handle: u32, cmd_json: &str) -> String {
                 && cmd.get("event").and_then(Json::as_str) == Some("choose")
         });
         let previous = paragraph.and_then(|origin| page.note_format(origin));
-        let body = page.act_with_drag(&cmd, dragged.as_deref())?;
+        let (body, copy) = if gesture && cmd["kind"] == "fire" {
+            page.act_with_clipboard(&cmd, dragged.as_deref())?
+        } else {
+            (page.act_with_drag(&cmd, dragged.as_deref())?, None)
+        };
         let event = cmd
             .get("ev")
             .or_else(|| cmd.get("event"))
             .and_then(Json::as_str);
-        let pressed = page.pressed_for_event(event == Some("drop"));
+        let pressed = page.pressed_for_event(event == Some("drop"), copy.is_some());
         // Only a new command emitted by the bound editor can style a selection.
         if pressed.is_empty()
             && let Some(origin) = paragraph
@@ -856,7 +871,11 @@ pub fn web_act(handle: u32, cmd_json: &str) -> String {
             )?;
             return Ok(json!({"body":page.render(),"pressed":pressed,"formatted":true}));
         }
-        Ok(json!({ "body": body, "pressed": pressed }))
+        let mut response = json!({ "body": body, "pressed": pressed });
+        if let Some(text) = copy {
+            response["copy"] = Json::String(text);
+        }
+        Ok(response)
     })
 }
 

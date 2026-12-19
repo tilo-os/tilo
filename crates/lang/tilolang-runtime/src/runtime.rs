@@ -1707,6 +1707,19 @@ impl Runtime {
     pub fn set_clipboard(&self, host: impl crate::clipboard::ClipboardHost + 'static) {
         *self.core.clipboard.borrow_mut() = Some(Box::new(host));
     }
+    /// Offer a clipboard only for the duration of a user gesture, restoring the
+    /// previous device service when the action finishes or is refused.
+    pub fn with_clipboard<T>(
+        &self,
+        host: impl crate::clipboard::ClipboardHost + 'static,
+        action: impl FnOnce() -> T,
+    ) -> T {
+        let previous = self.core.clipboard.replace(Some(Box::new(host)));
+        let result = action();
+        self.core.clipboard.replace(previous);
+        result
+    }
+
     /// The families text is set in on this device ([`crate::fonts`]): what a reading face's
     /// picker offers.
     pub fn set_fonts(&self, host: impl crate::fonts::FontHost + 'static) {

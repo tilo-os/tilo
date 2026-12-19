@@ -648,29 +648,17 @@ export async function startEntryPage({mode, signInRequested = false}) {
     return (userPublicKey, signedIn) => deps.pairDevice({origin: listed.host.origin,
       workspace: listed.workspace ?? null, userPublicKey, signedIn, listed});
   }
-  /**
-   * The workspace a passkey sign-in at the site's own entry opens: a workspace
-   * of the person's, not the site's home workspace the entry admitted this
-   * browser to behind the refusal. Resolves to whether the page is held for
-   * it. A link they signed in from is the workspace they asked for, and stays
-   * it.
-   */
-  function passkeyHome(page) {
-    if (embed || !bareEntry() || !signedInByPasskey()) return false;
-    void (async () => {
-      const own = page.peer ? await askOwnWorkspace(page.peer) : null;
-      if (own) {
-        remembering(() => chooseWorkspace({origin: own.origin, workspace: own.id}));
-        rememberPageWorkspace({workspace: own.id, name: own.name});
-        const nextUrl = page.peerMode === 'server'
-          ? serverPageUrl({entry: page.entry, route: {mode: 'desktop', target: {scope: {kind: 'workspace', host: own.origin, workspace: own.id}}}})
-          : null;
-        await openWorkspacePage({...page, workspace: own.id, url: nextUrl ?? page.url});
-        return;
-      }
-      if (page.url) await openWorkspacePage(page);
-    })();
-    return true;
+  // A new visitor and a returning passkey holder both land in their own
+  // workspace. Only a deliberate connection in progress resumes setup.
+  async function openPersonalWorkspace(page) {
+    const own = page.peer ? await askOwnWorkspace(page.peer) : null;
+    if (!own) return openWorkspacePage(page);
+    remembering(() => chooseWorkspace({origin: own.origin, workspace: own.id}));
+    rememberPageWorkspace({workspace: own.id, name: own.name});
+    const nextUrl = page.peerMode === 'server'
+      ? serverPageUrl({entry: page.entry, route: {mode: 'desktop', target: {scope: {kind: 'workspace', host: own.origin, workspace: own.id}}}})
+      : null;
+    await openWorkspacePage({...page, workspace: own.id, url: nextUrl ?? page.url});
   }
   /**
    * Hold the page the entry would have handed over (`entry.mjs`,
@@ -682,7 +670,14 @@ export async function startEntryPage({mode, signInRequested = false}) {
    * the entry was held.
    */
   function holdFirstScreen(page) {
-    if (!firstScreen || embed) return false;
+    if (embed) return false;
+    if (firstScreen?.held || (bareEntry() && signedInByPasskey())) {
+      firstScreen?.close();
+      setupDone();
+      void openPersonalWorkspace(page);
+      return true;
+    }
+    if (!firstScreen) return false;
     const peer = page.peer;
     firstScreen.reveal();
     const identity = currentIdentity();
@@ -697,21 +692,8 @@ export async function startEntryPage({mode, signInRequested = false}) {
     firstScreen.whenDone(async ({signedIn}) => {
       // A sign-in loads the page as the person (`signInAs`): nothing of this
       // tab's is opened.
-      if (signedIn) return setupDone();
-      const own = peer ? await askOwnWorkspace(peer) : null;
       setupDone();
-      if (own) {
-        // Chosen before the setup is over, so a bare entry opens this
-        // workspace from now on rather than the site's home.
-        remembering(() => chooseWorkspace({origin: own.origin, workspace: own.id}));
-        rememberPageWorkspace({workspace: own.id, name: own.name});
-        const nextUrl = page.peerMode === 'server'
-          ? serverPageUrl({entry: page.entry, route: {mode: 'desktop', target: {scope: {kind: 'workspace', host: own.origin, workspace: own.id}}}})
-          : null;
-        await openWorkspacePage({...page, workspace: own.id, url: nextUrl ?? page.url});
-        return;
-      }
-      await openWorkspacePage(page);
+      if (!signedIn) await openPersonalWorkspace(page);
     });
     return true;
   }
@@ -860,7 +842,7 @@ export async function startEntryPage({mode, signInRequested = false}) {
         });
         return true;
       }
-      return passkeyHome(page) || holdFirstScreen(page);
+      return holdFirstScreen(page);
     },
     // An embed always shows the workspace the embedding site names.
     chosenWorkspace: () => (embed ? null : remembering(() => chosenWorkspace())),

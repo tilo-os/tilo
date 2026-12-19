@@ -868,8 +868,8 @@ test('a newcomer by invitation joins first, and is set up later: on the site its
   // A browser that joined nothing (they put the invitation off, say) is
   // offered the setup on the site itself, as before.
   const unjoined = {[SETUP]: JSON.stringify({step: 'later', at: Date.now()})};
-  assert.equal(shows('https://tilo.example/', {stored: unjoined, step: true}), '',
-    'no workspace joined: the site itself offers the setup');
+  assert.equal(shows('https://tilo.example/', {stored: unjoined, step: true}), null,
+    'no workspace joined: open a personal workspace');
   assert.equal(setupLater({getItem: () => JSON.stringify({step: 'later'})}), true);
   assert.equal(setupLater({getItem: () => JSON.stringify({step: 'done'})}), false);
   // Someone already here who opens an invitation keeps what they had.
@@ -892,8 +892,8 @@ test('the kept setup alone decides the step a bare entry opens on, whatever the 
   assert.equal(fresh[SETUP], undefined);
   const lounge = {'tilo-host-memberships': '{"x":{}}', 'tilo-entered-workspaces': '[{}]'};
   const code = {code: 'K7Q-MX2P', expiresAt: Date.now() + 300_000, follow: 'f'.repeat(64)};
-  assert.equal(shows('https://tilo.example/', {stored: {...lounge, ...kept({step: 'start'})}, step: true}), '',
-    'mid-setup after the home workspace let it in: still the first screen, not the home workspace');
+  assert.equal(shows('https://tilo.example/', {stored: {...lounge, ...kept({step: 'start'})}, step: true}), null,
+    'an idle setup does not block the workspace');
   assert.equal(shows('https://tilo.example/', {stored: {...lounge, ...kept({step: 'waiting', code})}, step: true}), 'waiting');
   assert.equal(shows('https://tilo.example/', {stored: kept({step: 'waiting', code: {...code, expiresAt: Date.now() - 1}}), step: true}), 'expired',
     'a code that ran out while the tab was closed has run out');

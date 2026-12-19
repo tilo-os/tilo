@@ -363,6 +363,23 @@ fn is_own_assistant_thread(me: Actor, thread: chat.Thread) -> Bool {
 /// none, and the full Assistant workspace (main chat, sub-agents, skills, and supervision) once
 /// it has.
 view window(a: Assistant) {
+    // Keep the draft in this window while the provider and agent become ready.
+    state main_draft: RichText = RichText("")
+    state place: Text = "/chat"
+    state selected_skill: Option<chat.Skill> = .none
+    state renaming_thread: Option<chat.Thread> = .none
+    on show work "Assigned work": set(place, "/work")
+    on show main_chat "Main chat": set(place, "/chat")
+    on show sub_agents "Sub-agents": set(place, "/sub-agents")
+    on show start_sub_agent "Start a sub-agent": set(place, "/start-sub-agent")
+    on show skills "Skills": set(place, "/skills")
+    on show supervision "Supervision": set(place, "/supervision")
+    on show models_and_keys "Models & keys": set(place, "/models")
+    on show(s: chat.Skill): set(selected_skill, s).then(set(place, "/skills"))
+    on show(t: chat.Thread): chat
+        .prepare_thread_draft(chat.conversations, t)
+        .then(set(renaming_thread, .none))
+        .then(set(place, "/thread/{t.id()}"))
     let p = models.models
     if let why = unreadable(p) {
         ui.EmptyState(
@@ -377,9 +394,7 @@ view window(a: Assistant) {
     } else if not has_model(p) {
         ui.NavShell(content_kind: .page, title: std.say("Assistant")) {
             content: {
-                ui.Scroll(fill_height: true, centre: true, reveals_focus: true) {
-                    setup(a, p)
-                }
+                making(a, main_draft, p)
             }
         }
     } else if let why = unreadable(workspace.agents) {
@@ -393,7 +408,7 @@ view window(a: Assistant) {
         match main_assistant(workspace.agents) {
             .none => ui.NavShell(content_kind: .page, title: std.say("Assistant")) {
                 content: {
-                    making(a)
+                    making(a, main_draft, p)
                 }
             },
             .some(ag) => match chat.agent_member(ag) {
@@ -417,7 +432,15 @@ view window(a: Assistant) {
                         }
                     }
                 },
-                .some(who) => workspace_view(a, ag, who),
+                .some(who) => workspace_view(
+                    a,
+                    ag,
+                    who,
+                    main_draft,
+                    place,
+                    selected_skill,
+                    renaming_thread,
+                ),
             },
         }
     }
@@ -504,27 +527,19 @@ view assigned_work(a: Assistant, ag: workspace.Agent, who: Actor) {
 
 /// The ready Assistant workspace: sidebar for the main conversation, sub-agents, skills and
 /// supervision, with the active pane beside it.
-view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
-    state place: Text = "/chat"
-    state selected_skill: Option<chat.Skill> = .none
-    state main_draft: RichText = RichText("")
-    state renaming_thread: Option<chat.Thread> = .none
+view workspace_view(
+    a: Assistant,
+    ag: workspace.Agent,
+    who: Actor,
+    main_draft: State<RichText>,
+    place: State<Text>,
+    selected_skill: State<Option<chat.Skill>>,
+    renaming_thread: State<Option<chat.Thread>>,
+) {
     state rename_draft: Text = ""
     state show_archived: Bool = false
     state inspector_open: Bool = false
     state quick_task: Text = ""
-    on show work "Assigned work": set(place, "/work")
-    on show main_chat "Main chat": set(place, "/chat")
-    on show sub_agents "Sub-agents": set(place, "/sub-agents")
-    on show start_sub_agent "Start a sub-agent": set(place, "/start-sub-agent")
-    on show skills "Skills": set(place, "/skills")
-    on show supervision "Supervision": set(place, "/supervision")
-    on show models_and_keys "Models & keys": set(place, "/models")
-    on show(s: chat.Skill): set(selected_skill, s).then(set(place, "/skills"))
-    on show(t: chat.Thread): chat
-        .prepare_thread_draft(chat.conversations, t)
-        .then(set(renaming_thread, .none))
-        .then(set(place, "/thread/{t.id()}"))
     let subs = all_subs_of(workspace.agents, ag)
     let live_jobs = work_order(subs.filter(s -> is_sub_active(s)))
     let skill_count = chat.conversations.skills.count()
@@ -2127,37 +2142,66 @@ view supervision_pane(
     }
 }
 
-/// While the workspace has a model and no assistant, as when the model was set up in Settings:
-/// the person makes it here, and a try the workspace refused says why with the way to try again.
-view making(a: Assistant) {
+/// The first question stays editable while the person connects a model.
+/// Starting a chat creates the workspace agent, never sends a draft.
+view making(a: Assistant, draft: State<RichText>, p: models.ModelProviders) {
     state trouble: Text = ""
-    if trouble == "" {
-        ui.EmptyState(
-            "Your assistant is almost ready",
-            icon: .sparkles,
-            message: "Your workspace has a model to answer with.",
-            action: "Set up the assistant",
-            hint: "Models & API keys",
-        ) {
-            on act: {
-                let result = make_assistant(a)
-                set(trouble, result)
+    state choosing: Bool = false
+    let ready = has_model(p)
+    ui.Scroll(fill_height: true, centre: true, reveals_focus: true) {
+        stack(gap: .group, padding: .group, align: .center, fill) {
+            spacer()
+            stack(gap: .group, align: .stretch, max: 40rem, fill) {
+                ui.Text("What would you like to do?", role: .title)
+                if ready {
+                    rich_input(bind: draft, placeholder: "Ask anything") {
+                        on submit: {
+                            let result = make_assistant(a)
+                            set(trouble, result)
+                        }
+                    }
+                } else {
+                    rich_input(bind: draft, placeholder: "Ask anything") {
+                        on submit: set(choosing, true)
+                    }
+                }
+                if ready {
+                    row(gap: .related, align: .center, wrap: true) {
+                        ui.Button("Models & keys", icon: .settings, role: .plain) {
+                            on press: open_model_settings(a)
+                        }
+                        spacer
+                        ui.Button("Start chat", icon: .sparkles, role: .primary) {
+                            on press: {
+                                let result = make_assistant(a)
+                                set(trouble, result)
+                            }
+                        } as set_up
+                    }
+                    if trouble != "" {
+                        ui.Text(
+                            "You couldn’t start a chat. Check your workspace permissions.",
+                            role: .caption,
+                        )
+                    }
+                } else if choosing or p.providers.any(x -> needs_key(x)) {
+                    setup(a, p)
+                } else {
+                    row(gap: .related, align: .center, wrap: true) {
+                        ui.Text(
+                            "Connect an account or API key to send messages.",
+                            role: .caption,
+                            secondary: true,
+                            fill: 1.0,
+                        )
+                        ui.Button("Choose a model", icon: .sparkles, role: .primary) {
+                            on press: set(choosing, true)
+                        }
+                    }
+                }
             }
-            on hint_act: open_model_settings(a)
-        } as set_up
-    } else {
-        ui.EmptyState(
-            "Your assistant isn't set up",
-            icon: .sparkles,
-            message: trouble,
-            error: true,
-            action: "Try again",
-        ) {
-            on act: {
-                let result = make_assistant(a)
-                set(trouble, result)
-            }
-        } as try_again
+            spacer()
+        }
     }
 }
 
@@ -4073,73 +4117,26 @@ view setup(a: Assistant, p: models.ModelProviders, onboarding: Bool = true) {
         "sign-in"
     } else if missing_key != .none { "key" } else { "choose" }
     ui.Swapped(shown: setup_step, motion: .brisk) {
-        stack(gap: .group, padding: .group, align: if sign_in != "" { .center } else { .stretch }) {
-            if onboarding {
-                spacer()
-                if let provider = missing_key {
-                    ui.EmptyState(
-                        "Connect {provider.name}",
-                        icon: .key,
-                        message: if note != "" { note } else { "Paste your API key to continue." },
-                        error: note != "",
-                        introduction: true,
-                    )
-                } else if sign_in != "" {
-                    ui.EmptyState(
-                        "Finish signing in",
-                        icon: .key,
-                        message: note,
-                        error: note != "",
-                        introduction: true,
-                    )
-                } else {
-                    ui.EmptyState(
-                        "Connect your assistant",
-                        icon: .sparkles,
-                        message: if note != "" { note } else { "Use an account or an API key." },
-                        error: note != "",
-                        introduction: true,
-                    )
-                }
-            } else if note != "" {
+        stack(gap: .related, align: if sign_in != "" { .center } else { .stretch }) {
+            if note != "" {
                 ui.Text(note, role: .caption)
             }
             if sign_in != "" {
-                stack(gap: .group, align: .center, max: 26rem) {
+                stack(gap: .related, align: .center, max: 26rem) {
                     if sign_in_code != "" {
-                        ui.Card {
-                            stack(gap: .related, align: .center, padding: .group) {
-                                ui.Text(
-                                    "Enter this code on the sign-in page:",
-                                    role: .caption,
-                                    secondary: true,
-                                )
-                                ui.Text(sign_in_code, role: .code)
-                                ui.Button("Copy code", icon: .copy, size: .small) {
-                                    on press: copy_sign_in_code(sign_in_code)
-                                }
+                        ui.Text("Enter this code on the sign-in page:", secondary: true)
+                        row(gap: .group, align: .center, wrap: true) {
+                            ui.Text(sign_in_code, role: .heading)
+                            ui.Button("Copy code", icon: .copy) {
+                                on press: copy_sign_in_code(sign_in_code)
                             }
                         }
                     }
-                    if sign_in_page != "" {
-                        ui.Link(sign_in_page, label: "Open sign-in page", role: .subheading)
-                    }
-                    ui.Text("Waiting for sign-in to complete…", role: .caption, secondary: true)
-                    row(gap: .related, align: .center, distribute: .center, wrap: true) {
-                        ui.Button("I've signed in", icon: .check, size: .small) {
-                            on press: {
-                                let state = models.wait_sign_in(signIn: sign_in)
-                                match state {
-                                    .done(provider) => set(sign_in, "").then(set(note, "")),
-                                    .waiting => set(note, "The sign-in isn't finished yet."),
-                                    .failed(reason) => set(sign_in, "")
-                                        .then(
-                                            set(note, "The sign-in didn't finish: {reason}"),
-                                        ),
-                                }
-                            }
+                    row(gap: .related, align: .center, wrap: true) {
+                        if sign_in_page != "" {
+                            ui.Link(sign_in_page, label: "Open sign-in page")
                         }
-                        ui.Button("Cancel", role: .plain, size: .small) {
+                        ui.Button("Cancel", role: .plain) {
                             on press: models
                                 .cancel_sign_in(signIn: sign_in)
                                 .then(set(sign_in, ""))
@@ -4192,9 +4189,8 @@ view setup(a: Assistant, p: models.ModelProviders, onboarding: Bool = true) {
                         ui.Card {
                             stack(gap: .tight) {
                                 ui.ListRow(
-                                    "ChatGPT",
+                                    "Continue with ChatGPT",
                                     icon: .openai,
-                                    value: "Sign in",
                                     disclosure: true,
                                     wrap_title: true,
                                 ) {
@@ -4278,9 +4274,6 @@ view setup(a: Assistant, p: models.ModelProviders, onboarding: Bool = true) {
                         }
                     }
                 }
-            }
-            if onboarding {
-                spacer()
             }
         }
     }

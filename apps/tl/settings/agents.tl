@@ -55,7 +55,7 @@ view agent_models_pane() {
     ui.Section("Sign in to your AI account") {
         let signed_in = p.providers.filter(x -> x.signs_in)
         ui.Text(
-            "Sign in to a plan you already pay for, and its models answer as one of this workspace's providers. Nothing is typed and no key is kept here: the sign-in is sealed in the workspace's vault.",
+            "Connect a plan to this workspace. Tilo keeps the sign-in in the workspace vault.",
             role: .caption,
             secondary: true,
         )
@@ -70,16 +70,12 @@ view agent_models_pane() {
                 }
             }
             ui.Text(
-                if sign_in_note != "" {
-                    sign_in_note
-                } else {
-                    "Waiting for you to finish signing in. Check it once you have."
-                },
+                if sign_in_note != "" { sign_in_note } else { "Return here after signing in." },
                 role: .caption,
                 secondary: true,
             )
             row(gap: .related, align: .center, wrap: true) {
-                ui.Button("Check the sign-in", icon: .refresh, size: .small) {
+                ui.Button("Refresh status", icon: .refresh, size: .small) {
                     on press: {
                         let state = models.wait_sign_in(signIn: sign_in)
                         match state {
@@ -94,7 +90,7 @@ view agent_models_pane() {
                             ),
                             .failed(reason) => set(
                                 sign_in_note,
-                                "The sign-in did not finish: {reason}",
+                                "Sign-in didn’t finish. Cancel and try again.",
                             ),
                         }
                     }
@@ -110,7 +106,7 @@ view agent_models_pane() {
         if sign_in == "" {
             if not signed_in.any(x -> x.configured) {
                 row(gap: .related, align: .center, wrap: true) {
-                    ui.Button("Sign in with ChatGPT", icon: .openai) {
+                    ui.Button("Continue with ChatGPT", icon: .openai) {
                         on press: {
                             let step = models.begin_sign_in(using: .subscription)
                             set(providers_before, models.models.providers.len())
@@ -854,7 +850,7 @@ fn sign_in_words(state: models.SignInState) -> Text {
     match state {
         .waiting => "Still waiting for you to finish signing in.",
         .done(provider) => "Signed in: {provider.name} is ready to answer.",
-        .failed(reason) => "The sign-in did not finish: {reason}",
+        .failed(reason) => "Sign-in didn’t finish. Cancel and try again.",
     }
 }
 
