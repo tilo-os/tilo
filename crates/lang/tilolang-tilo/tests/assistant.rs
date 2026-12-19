@@ -1320,16 +1320,34 @@ fn a_live_reply_stays_with_its_prompt_only_in_the_window_that_showed_it() {
             "send",
             vec![
                 Value::resource(&direct),
-                Value::Rich(RichValue::from_text("At noon.")),
+                Value::Rich(RichValue::from_text("At")),
                 Value::some(prompt.clone()),
                 Value::List(Vec::new()),
                 Value::text("meeting"),
+            ],
+        );
+        ada.commit();
+        ada.call_as(
+            &assistant(),
+            CHAT_APP,
+            "edit",
+            vec![
+                answer.clone(),
+                Value::Rich(RichValue::from_text("At noon.")),
+                Value::text("meeting"),
+                Value::text(""),
             ],
         );
         answering.store(false, Ordering::Relaxed);
         ada.commit();
         open.poll_patches().unwrap();
         assert_shows(&mut open, "At noon.");
+        assert!(
+            rows(&mut open)
+                .iter()
+                .all(|row| row.first_of_kind("ui.ChangeMark").is_none()),
+            "the first presentation of a live reply already shows the author"
+        );
         let reply = target(&answer).id_string();
         let earlier = target(prompt).id_string();
         let transcript = key_of(&open, "ui.VirtualList");

@@ -597,7 +597,10 @@ view workspace_view(
         actions: {
             if in_chat {
                 ui.Button("New chat", icon: .plus, icon_only: true, role: .plain, key: "Ctrl+N") {
-                    on press: chat.new_direct_thread(chat.conversations, who)
+                    on press: {
+                        let created = chat.new_direct_thread(chat.conversations, who)
+                        set(renaming_thread, .none).then(set(place, "/thread/{created.id()}"))
+                    }
                 }
                 if let t = thread {
                     ui.MenuButton("Chat actions", icon: .message_circle, icon_only: true) {
@@ -770,7 +773,10 @@ view workspace_view(
                     } else { place },
                 ) {
                     ui.NavItem("/new-chat", std.say("New chat"), icon: .plus) {
-                        on select: chat.new_direct_thread(chat.conversations, who)
+                        on select: {
+                            let created = chat.new_direct_thread(chat.conversations, who)
+                            set(renaming_thread, .none).then(set(place, "/thread/{created.id()}"))
+                        }
                     }
                     ui.NavItem(
                         "/work",
@@ -790,7 +796,16 @@ view workspace_view(
                             on select: set(renaming_thread, .none).then(set(place, "/chat"))
                             menu: {
                                 ui.MenuItem(std.say("New chat"), icon: .plus) {
-                                    on choose: chat.new_direct_thread(chat.conversations, who)
+                                    on choose: {
+                                        let created = chat.new_direct_thread(
+                                            chat.conversations,
+                                            who,
+                                        )
+                                        set(renaming_thread, .none)
+                                            .then(
+                                                set(place, "/thread/{created.id()}"),
+                                            )
+                                    }
                                 }
                                 if let d = direct {
                                     if not d.messages.is_empty() {
@@ -2652,8 +2667,9 @@ view transcript(
                 if same_prev { "" } else { previous_assistant_model(said, m, i) }
             } else { "" }
             let mine = made?.owner == invoker
-            let from_agent = m.turn != ""
-                or if let created_by = made { created_by.who.kind() == .agent } else { false }
+            let from_agent = if let created_by = made {
+                created_by.who.kind() == .agent
+            } else { m.turn != "" }
             let record = if m.turn != "" and not same_next { invoked(m.turn) } else { .none }
             let ended_turn: Option<host.Invoked> = if let t = record {
                 if t.state == "ended" or t.state == "failed" or t.state == "cancelled" {

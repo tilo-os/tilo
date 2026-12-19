@@ -266,10 +266,14 @@ impl ActionRef {
     /// What the reference does, as a control that runs it acts: a `then` runs its first action,
     /// and its second only completes it (clearing the state the first set). So a button that
     /// answers a message and clears its entry acts on the message, whatever else it runs.
+    /// Binding the answer to select the created resource also acts on the first
+    /// action. The workspace must receive that action before its result can be shown.
     #[must_use]
     pub fn acting(&self) -> &Self {
         match (self.action.as_str(), self.args.first()) {
-            (THEN_ACTION, Some(Value::Action(first))) => first.acting(),
+            (THEN_ACTION | crate::host_ui::ANSWER_ACTION, Some(Value::Action(first))) => {
+                first.acting()
+            }
             _ => self,
         }
     }

@@ -3239,6 +3239,12 @@ view window(all: Inbox) {
     state current: Text = "No selection"
     on show(c: chat.TextChannel): set(current, c.name)
     stack {
+        ui.Button("Create") {
+            on press: {
+                let made = chat.new_channel(chat.conversations, name: "design")
+                set(current, made.name)
+            }
+        }
         ui.Text("Inbox: {current}")
         for c in chat.conversations.channels { ui.Text(c.name) }
     }
@@ -3257,6 +3263,26 @@ view window(all: Inbox) {
             r#"{"viewerId":"ada","viewerName":"Ada"}"#,
         ));
         let handle = u32::try_from(opened["handle"].as_u64().unwrap()).unwrap();
+        let key = opened["body"]
+            .as_str()
+            .unwrap()
+            .split_once(">Create</span>")
+            .unwrap()
+            .0
+            .rsplit_once("data-k=\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        let created = parse(crate::web_act(
+            handle,
+            &serde_json::json!({"kind":"fire", "key":key, "ev":"press"}).to_string(),
+        ));
+        let calls = created["pressed"].as_array().unwrap();
+        assert_eq!(calls.len(), 1, "{created}");
+        assert_eq!(calls[0]["action"], "new_channel");
+        assert_eq!(calls[0]["argument"]["name"], "design");
         let hydrated = parse(crate::web_hydrate(
             handle,
             &serde_json::json!({

@@ -159,6 +159,16 @@ impl Core {
         if walk.says_new {
             return Ok(());
         }
+        // A transcript already names its author. Their initial message can arrive
+        // in several writes (a streamed reply). Only call it an edit once the
+        // reader has seen an earlier version, or if someone else changed it.
+        if node.kind == LIST_ITEM
+            && let Some(Value::Actor(author)) = node.props.get("author")
+            && unseen.who.as_ref() == Some(author)
+            && self.seen_mark_of_tree(viewer, &r.target).is_none()
+        {
+            return Ok(());
+        }
         let mut mark = UiNode::empty(CHANGE_MARK, &format!("{}~change", node.key));
         mark.props
             .insert("of".to_owned(), Value::resource(&r.target));

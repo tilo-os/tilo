@@ -135,7 +135,7 @@ impl Callees {
                 .map(|meta| meta.app.clone()),
         };
         match app {
-            Some(app) if !self.published.contains(&app) => resource_id(&app, &id),
+            Some(app) if !self.published.contains(&app) => address_of(&app, r),
             _ => id,
         }
     }
@@ -578,7 +578,7 @@ fn result_of(
     invocation: &Invocation,
     output: &Json,
 ) -> Result<Value, String> {
-    let Invocation::Action { action, .. } = invocation else {
+    let Invocation::Action { action, target, .. } = invocation else {
         return Ok(Value::Unit);
     };
     let Some(result) = meta
@@ -599,8 +599,21 @@ fn result_of(
             // A resource is answered by the id its app names it by (`issues/i1`), as its own
             // published id may be (`tl:so.tilo.tasks:issues/i1`).
             .find_map(|id| {
-                let id = id.strip_prefix(&prefix).unwrap_or(id);
-                ResourceRef::parse_id(id, declared.id.clone())
+                // Imported records are read under their published address. Keep the
+                // result in the same namespace as the target so it matches the row
+                // in the caller's collection. Local tasks use document-relative IDs.
+                if id.starts_with(&prefix)
+                    && target
+                        .as_ref()
+                        .is_some_and(tilolang_runtime::foreign::is_foreign)
+                {
+                    ResourceRef::parse_id(id, format!("{}#{}", meta.app, declared.name))
+                } else {
+                    ResourceRef::parse_id(
+                        id.strip_prefix(&prefix).unwrap_or(id),
+                        declared.id.clone(),
+                    )
+                }
             });
         if let Some(at) = published {
             return Ok(Value::resource(&at));
@@ -990,6 +1003,72 @@ mod tests {
             "the ended status is the case the code names: {:?}",
             record.fields
         );
+    }
+
+    #[test]
+    fn a_created_record_keeps_the_callers_address_space() {
+        let chat = tilolang::compile_package(
+            r#"
+            app so.tilo.chat "Chat"
+            type Thread { name: Text }
+            type Direct { threads: Collection<Thread> }
+            action start(d: Direct) -> Thread { d.threads.insert(Thread(name: "New")) }
+            "#,
+            &tilolang::IdsLock::default(),
+            &[],
+        )
+        .expect("chat compiles");
+        let meta = chat.meta;
+        let action = meta
+            .actions
+            .iter()
+            .find(|a| a.name == "start")
+            .unwrap()
+            .id
+            .clone();
+        let direct = meta.type_named("Direct").unwrap().id.clone();
+        let thread = meta.type_named("Thread").unwrap().id.clone();
+        let callees = Callees {
+            apps: HashMap::from([(meta.app.clone(), meta)]),
+            ..Callees::default()
+        };
+        let published = "tl:so.tilo.chat:root-conv/thread-1";
+        for (source, ty, expected, result_type) in [
+            (
+                "root-conv/d-1",
+                direct.as_str(),
+                "root-conv/thread-1",
+                thread.as_str(),
+            ),
+            (
+                "tl:so.tilo.chat:root-conv/d-1",
+                "so.tilo.chat#Direct",
+                published,
+                "so.tilo.chat#Thread",
+            ),
+        ] {
+            let target = ResourceRef::parse_id(source, ty).unwrap();
+            let call = Invocation::Action {
+                app: "so.tilo.chat".into(),
+                action: action.clone(),
+                name: "start".into(),
+                args: vec![("d".into(), Value::resource(&target))],
+                class: EffectClass::Undoable,
+                contract: tilolang_runtime::authority::Contract::default(),
+                author: None,
+                target: Some(target),
+                from: None,
+                asks: false,
+                shows: Vec::new(),
+            };
+            let output = Answered::Done(json!({"resources": [published]}));
+            let Invoked::Done(Value::Ref(made)) = callees.answered(&call, output) else {
+                panic!("the action must return a thread");
+            };
+            assert_eq!(made.target.id_string(), expected);
+            assert_eq!(made.target.ty, result_type);
+            assert_eq!(callees.published_id(&made.target), published);
+        }
     }
 
     /// A foreign action whose first parameter is a union of declared types (such as Chat's
