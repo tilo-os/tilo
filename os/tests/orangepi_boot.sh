@@ -45,7 +45,7 @@ stage_loader() {
 
 # Same SoC, different wiring. Reject a mismatched image before installation
 # and a mismatched loader at export.
-boards=(orangepi-5-plus orangepi-5 rock-5b orangepi-3b-v1-1 orangepi-3b-v2-1)
+boards=(orangepi-5-plus orangepi-5 orangepi-5-max orangepi-5-ultra rock-5b orangepi-3b-v1-1 orangepi-3b-v2-1)
 board=${boards[0]}
 esp="$raw@@16777216"
 python3 -I os/tests/board_boot_fixture.py "$work" "$esp" "${boards[@]}"
@@ -67,6 +67,14 @@ grep -Fq 'wrong loader' "$work/log"
 for board in "${boards[@]}"; do
   printf '%s\n' "$board" > "$work/board"
   mcopy -o -i "$esp" "$work/$board.efi" "::$uki"
+  if [[ $board == orangepi-5-ultra ]]; then
+    stage_loader orangepi-5-max
+    if export_disk "$work/bad" 2>"$work/log"; then
+      echo "accepted a Max loader on Orange Pi 5 Ultra" >&2
+      exit 1
+    fi
+    grep -Fq 'wrong loader' "$work/log"
+  fi
   stage_loader "$board"
   out=$work/export-$board
   export_disk "$out"

@@ -1,0 +1,55 @@
+{
+  "schema_version": 2,
+  "id": "orangepi-5-max",
+  "architecture": "aarch64",
+  "devicetree": "rockchip/rk3588-orangepi-5-max.dtb",
+  "system_firmware": [],
+  "firmware_exclude": [
+    "nvidia-gpu-firmware",
+    "amd-gpu-firmware",
+    "intel-gpu-firmware",
+    "intel-audio-firmware",
+    "intel-npu-firmware",
+    "amd-ucode-firmware",
+    "mt7xxx-firmware",
+    "nxpwireless-firmware",
+    "tiwilink-firmware"
+  ],
+  "always_on": false,
+  "crash_record": {
+    "storage": "none",
+    "watchdog": "none",
+    "lockup": "none"
+  },
+  "kernel_args": [
+    "earlycon",
+    "console=ttyS2,1500000n8"
+  ],
+  "boot_modules": [
+    "sdhci-of-dwcmshc",
+    "dw_mmc-rockchip",
+    "mmc_block",
+    "mmc_core",
+    "pinctrl-rockchip",
+    "gpio-rockchip",
+    "spi-rockchip",
+    "rk8xx-core",
+    "rk8xx-spi",
+    "rk808-regulator",
+    "clk-rk808",
+    "fan53555",
+    "phy-rockchip-inno-usb2",
+    "phy-rockchip-naneng-combphy",
+    "dwc3",
+    "xhci-plat-hcd",
+    "ehci-platform",
+    "ohci-platform",
+    "rockchipdrm",
+    "dw-hdmi-qp",
+    "phy-rockchip-samsung-hdptx",
+    "display-connector",
+    "phy-rockchip-snps-pcie3",
+    "r8169"
+  ],
+  "firmware": {}
+}

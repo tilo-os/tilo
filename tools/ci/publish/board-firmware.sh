@@ -22,7 +22,7 @@ case ${1:?usage: board-firmware.sh BOARD} in
     # model before creating the empty firmware build context.
     python3 -I "$repo_root/os/dev/hardware_profile.py" --architecture "$1" >/dev/null
     mkdir -p "$repo_root/os/hardware/firmware/$1" ;;
-  lenovo-21n1-lcd|lenovo-21n1-oled|dell-xps13-9345|orangepi-3b-v1-1|orangepi-5|orangepi-5-plus|rock-5b|raspberry-pi-4b|raspberry-pi-400|raspberry-pi-cm4-io|raspberry-pi-5|raspberry-pi-5-d0)
+  lenovo-21n1-lcd|lenovo-21n1-oled|dell-xps13-9345|orangepi-3b-v1-1|orangepi-5|orangepi-5-plus|orangepi-5-max|orangepi-5-ultra|rock-5b|raspberry-pi-4b|raspberry-pi-400|raspberry-pi-cm4-io|raspberry-pi-5|raspberry-pi-5-d0)
     # No local OEM files.
     mkdir -p "$repo_root/os/hardware/firmware/$1" ;;
   *) die "no firmware source for the board $1" ;;

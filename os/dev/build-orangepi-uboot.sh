@@ -27,6 +27,23 @@ case "$config" in
   *) echo "no Rockchip loader for $board" >&2; exit 1 ;;
 esac
 
+# The RK3588 boards each boot a single model. Check the default configuration
+# in the actual FIT, including on cache hits, before installing it on a disk.
+check_fit() {
+  local fit=$1 selected compatible expected_board
+  case "$board" in
+    orangepi-5*) expected_board=xunlong,$board ;;
+    rock-5b) expected_board=radxa,$board ;;
+    *) return 0 ;; # Both 3B revisions share a loader.
+  esac
+  selected=$(fdtget -t s "$fit" /configurations default)
+  compatible=$(fdtget -t s "$fit" "/configurations/$selected" compatible)
+  if [[ ${compatible%% *} != "$expected_board" ]]; then
+    printf 'Expected %s in %s, found %s\n' "$expected_board" "$fit" "$compatible" >&2
+    return 1
+  fi
+}
+
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 stamp="$out/pins.sha256"
@@ -34,6 +51,7 @@ expected="$(printf 'config %s\nu-boot %s\ntfa %s\nddr %s\nlicense %s\n' \
   "$config" "$uboot_sha256" "$tfa_sha256" "$ddr_sha256" "$license_sha256")"
 if [ -s "$out/LICENSE.rkbin" ] && [ -s "$out/idbloader.img" ] && [ -s "$out/u-boot.itb" ] && [ -f "$stamp" ] \
     && [ "$(cat "$stamp")" = "$expected" ]; then
+  check_fit "$out/u-boot.itb"
   printf 'Rockchip U-Boot already matches the pinned sources in %s\n' "$out"
   exit 0
 fi
@@ -53,7 +71,7 @@ else
   cc=aarch64-linux-gnu-gcc
 fi
 missing=""
-for tool in "$cc" make dtc bison flex swig python3 bc; do
+for tool in "$cc" make dtc fdtget bison flex swig python3 bc; do
   command -v "$tool" >/dev/null || missing="$missing $tool"
 done
 python3 -c 'import elftools' >/dev/null 2>&1 || missing="$missing python3-pyelftools"
@@ -96,5 +114,6 @@ make -C "$work/u-boot-2026.07" CROSS_COMPILE="$uboot_cross" "${config}_defconfig
 make -C "$work/u-boot-2026.07" CROSS_COMPILE="$uboot_cross" -j"$(nproc)"
 install -m 0644 "$work/u-boot-2026.07/idbloader.img" "$out/idbloader.img"
 install -m 0644 "$work/u-boot-2026.07/u-boot.itb" "$out/u-boot.itb"
+check_fit "$out/u-boot.itb"
 printf '%s\n' "$expected" > "$stamp"
 printf 'Rockchip U-Boot written to %s\n' "$out"

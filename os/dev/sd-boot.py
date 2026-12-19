@@ -22,6 +22,8 @@ ROCKCHIP_BOARDS = {
     "orangepi-3b-v2-1": "orangepi-3b-rk3566",
     "orangepi-5": "orangepi-5-rk3588s",
     "orangepi-5-plus": "orangepi-5-plus-rk3588",
+    "orangepi-5-max": "orangepi-5-max-rk3588",
+    "orangepi-5-ultra": "orangepi-5-ultra-rk3588",
     "rock-5b": "rock5b-rk3588",
 }
 BOARD_FILES = {

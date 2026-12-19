@@ -711,7 +711,7 @@ recovery with the original card. On v2.1 also verify Wi-Fi. Before using this di
 work, qualify cold boot and an authenticated update and rollback on the
 board, checking that the hardware profile, identity and data survive.
 
-## Orange Pi 5, Orange Pi 5 Plus and Radxa ROCK 5B
+## Orange Pi 5 family and Radxa ROCK 5B
 
 Read the model printed on the board before downloading a disk. If the
 suffix differs, stop. For example, the ROCK 5B+ needs different boot
@@ -722,7 +722,17 @@ qualification or signed update channel.
 | --- | --- | --- | --- |
 | Orange Pi 5 | `orangepi-5` | RK3588S | `rk3588s-orangepi-5.dtb` |
 | Orange Pi 5 Plus | `orangepi-5-plus` | RK3588 | `rk3588-orangepi-5-plus.dtb` |
+| Orange Pi 5 Max | `orangepi-5-max` | RK3588 | `rk3588-orangepi-5-max.dtb` |
+| Orange Pi 5 Ultra | `orangepi-5-ultra` | RK3588 | `rk3588-orangepi-5-ultra.dtb` |
 | Radxa ROCK 5B | `rock-5b` | RK3588 | `rk3588-rock-5b.dtb` |
+
+The [5 Max](https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/rockchip/rk3588-orangepi-5-max.dts)
+and [5 Ultra](https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/rockchip/rk3588-orangepi-5-ultra.dts)
+share an RK3588 but route displays differently. Use an HDMI **output** for
+the first boot. The Max tree enables two HDMI outputs. The Ultra tree
+enables HDMI1 only. Test both Max outputs separately. Use wired Ethernet
+during setup on either model. Wireless and Bluetooth are unverified.
+There is no Orange Pi 5B image in this set.
 
 1. Follow the [development SD image instructions](#development-sd-images)
    with the matching profile. Keep your working card for recovery.
@@ -741,9 +751,10 @@ and U-Boot on ARM64 and reads the boot configurations from the resulting
 image without waiting for the desktop build. Use `t test os-orangepi-boot`
 to check disk layout and rejection of mismatched images and loaders.
 
-Each model uses a separate U-Boot configuration. The build checks the
-image profile before installing the loader. SD export verifies the
-configuration and reads back both stages from the finished disk.
+Each model uses a separate U-Boot configuration. Before installing the
+loader, Tilo checks both the image profile and the board identifier in
+U-Boot’s default FIT configuration. SD export verifies the configuration
+and reads back both stages from the finished disk.
 
 ## Lenovo wireless verification
 
@@ -1054,7 +1065,7 @@ line makes a stuck CPU panic.
 
 Choose the exact profile from the Raspberry Pi table above, the
 [Orange Pi 3B table](#orange-pi-3b) or the
-[Orange Pi 5 and ROCK 5B table](#orange-pi-5-orange-pi-5-plus-and-radxa-rock-5b).
+[Orange Pi 5 and ROCK 5B table](#orange-pi-5-family-and-radxa-rock-5b).
 Use a spare card of at least
 32 GB for the 16 GiB disk. **Writing the image erases the card.** This is a
 development system that runs from the card. It has no signed update channel.
