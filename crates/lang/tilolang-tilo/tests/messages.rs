@@ -248,6 +248,10 @@ impl Window {
 
     /// The window as a person reading `locale` sees it.
     fn reading(device: Device, locale: &str) -> Self {
+        Self::fixture(device, locale, true)
+    }
+
+    fn fixture(device: Device, locale: &str, populated: bool) -> Self {
         tilo_ui_base::i18n::I18nManager::install("en-US", locale, &[("en-US", "")])
             .expect("the words");
         let host = Host::new(person(ADA), || None).expect("a host");
@@ -285,13 +289,17 @@ impl Window {
         host.runtime().set_blobs(kept.clone());
         host.add_workspace_member(&person(ADA))
             .expect("Ada is a member");
-        host.add_workspace_member(&person(GRACE))
-            .expect("Grace is a member");
-        set_reading(
-            &host,
-            "accounts",
-            &json!({"accounts": [account(SIGNAL, "signal", "Ada's Signal"), account(WHATSAPP, "whatsapp", "Ada's WhatsApp")], "connected": []}),
-        );
+        if populated {
+            host.add_workspace_member(&person(GRACE))
+                .expect("Grace is a member");
+            set_reading(
+                &host,
+                "accounts",
+                &json!({"accounts": [account(SIGNAL, "signal", "Ada's Signal"), account(WHATSAPP, "whatsapp", "Ada's WhatsApp")], "connected": []}),
+            );
+        } else {
+            set_reading(&host, "accounts", &json!({"accounts": [], "connected": []}));
+        }
         let root = host.root_of(APP).expect("the app's root");
         let asked = Sent::default();
         host.runtime().set_foreign_invoker(asked.clone());
@@ -302,14 +310,18 @@ impl Window {
             asked,
             kept,
         };
-        window.directory(vec![
-            contact(
-                "bo",
-                "Bo Diaz",
-                vec![endpoint("bo-signal", "signal", BO_SIGNAL, "rev-1")],
-            ),
-            contact("cy", "Cy Park", vec![]),
-        ]);
+        if populated {
+            window.directory(vec![
+                contact(
+                    "bo",
+                    "Bo Diaz",
+                    vec![endpoint("bo-signal", "signal", BO_SIGNAL, "rev-1")],
+                ),
+                contact("cy", "Cy Park", vec![]),
+            ]);
+        } else {
+            window.directory(vec![]);
+        }
         window
     }
 
@@ -571,6 +583,83 @@ fn shown_said(window: &ViewInstance) -> Vec<String> {
             _ => None,
         })
         .collect()
+}
+
+/// The root's navigation actions edit the author's existing Session even on a device
+/// without a messaging service. Keep one live view so reopening cannot mask a lost edit.
+#[test]
+fn accounts_opens_and_closes_on_the_existing_session_without_an_account() {
+    use tilolang_runtime::store::Store as _;
+
+    let window = Window::fixture(Device::default(), "en-US", false);
+    let mut view = window.window();
+    let runtime = window.host.runtime();
+    let session = || {
+        let Value::List(items) = runtime.read(&window.root, "sessions").expect("sessions") else {
+            panic!("Messages has a collection of sessions");
+        };
+        let [Value::Ref(held)] = items.as_slice() else {
+            panic!("one session after opening Messages");
+        };
+        held.target.clone()
+    };
+    let original = session();
+    let pane = || {
+        let held = session();
+        assert_eq!(held.id_string(), original.id_string());
+        runtime.read(&held, "pane").expect("the session's pane")
+    };
+    let meta = window.host.package(APP).expect("Messages").meta;
+    let recorded = |name: &str| {
+        let action = crate::fixtures::action_id(&meta, name);
+        window
+            .host
+            .store()
+            .versions(&original)
+            .expect("session history")
+            .iter()
+            .filter(|version| version.action == action)
+            .count()
+    };
+
+    assert_eq!(pane(), Value::text(""));
+    assert_shows(&view, "No conversations yet");
+    assert_shows(&view, "Open Contacts");
+    assert_hides(&view, "Close setup");
+    for _ in 0..2 {
+        let before = recorded("open_account_setup");
+        press(&view, "NavItem", "Accounts");
+        view.poll_patches().expect("setup appears");
+        assert_eq!(pane(), Value::text("setup"));
+        assert!(recorded("open_account_setup") > before);
+        assert_shows(&view, "Link an account");
+        assert_shows(
+            &view,
+            "Messaging isn't running here, so no account can be linked.",
+        );
+        assert_shows(&view, "Close setup");
+        assert_hides(&view, "Your accounts");
+        assert_hides(&view, "Link a WhatsApp account");
+        assert_hides(&view, "Link a Signal account");
+        assert_hides(&view, "No conversations yet");
+
+        let before = recorded("cancel_link");
+        press(&view, "Button", "Close setup");
+        view.poll_patches().expect("people appear");
+        assert_eq!(pane(), Value::text(""));
+        assert!(recorded("cancel_link") > before);
+        assert_hides(&view, "Link an account");
+        assert_hides(&view, "Close setup");
+        assert_shows(&view, "No conversations yet");
+        assert_shows(&view, "Open Contacts");
+    }
+    assert!(window.device.ops().is_empty());
+    let calls = window.device.calls.borrow();
+    assert!(!calls.is_empty());
+    for (op, input) in calls.iter() {
+        assert_eq!(op, "state");
+        assert_eq!(input, &json!({"accounts": [], "routes": []}));
+    }
 }
 
 #[test]
