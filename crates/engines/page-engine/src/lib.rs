@@ -1544,6 +1544,10 @@ mod tests {
             .collect()
     }
 
+    fn first_import() -> String {
+        format!("web-1:{}", "01".repeat(32))
+    }
+
     /// The sites the person brought their sign-ins of open signed in in the window's profile:
     /// each sign-in the profile does not hold is handed to the engine, one at a time, written
     /// down beside the profile once the engine took it, and never asked for again; one the engine
@@ -1562,8 +1566,8 @@ mod tests {
             ran_out.cookies[0].expires_unix_seconds = Some(1);
             FakeVault {
                 sign_ins: vec![
-                    ("web-1:aa".to_owned(), web_sign_in("web-1", "example.org")),
-                    ("web-2:bb".to_owned(), ran_out),
+                    (first_import(), web_sign_in("web-1", "example.org")),
+                    (format!("web-2:{}", "01".repeat(32)), ran_out),
                 ],
                 ..FakeVault::default()
             }
@@ -1589,7 +1593,7 @@ mod tests {
         );
         assert_eq!(
             std::fs::read_to_string(&held_at).unwrap(),
-            "web-1:aa\n",
+            format!("{}\n", first_import()),
             "only what the profile took is written down"
         );
         let said: Vec<serde_json::Value> = session
@@ -1606,7 +1610,10 @@ mod tests {
         let (test, mut session, vault) = with_vault(brought());
         session.open_sign_ins(held_at.clone());
         session.poll();
-        assert_eq!(*vault.asked.borrow(), ["sign-ins but web-1:aa"]);
+        assert_eq!(
+            *vault.asked.borrow(),
+            [format!("sign-ins but {}", first_import())]
+        );
         assert_eq!(handed(&test), ["web-2"]);
         // An answer to a number this session never asked under is the page's own.
         test.push_event(WebViewEvent::ServiceSessionResult(
@@ -1625,6 +1632,109 @@ mod tests {
             Some(WebViewEvent::ServiceSessionResult(reply)) if reply.request_id == 99
         ));
         drop(std::fs::remove_file(&held_at));
+    }
+
+    /// Closing the last window or signing out at the site does not select a
+    /// previously imported sign-in again. An unreadable receipt is not a fresh profile.
+    #[test]
+    fn reopening_a_signed_out_profile_does_not_repeat_an_import() {
+        let root = tilo_webview::chromium::allocate_private_root().unwrap();
+        let record = root.join("held");
+        let reopen = || {
+            let (engine, mut page, vault) = with_vault(FakeVault {
+                sign_ins: vec![(first_import(), web_sign_in("web-1", "example.org"))],
+                ..FakeVault::default()
+            });
+            page.open_sign_ins(record.clone());
+            page.poll();
+            page.poll();
+            let warnings = page.notes();
+            let asks = vault.asked.borrow().len();
+            assert_eq!(warnings.len(), usize::from(asks == 0));
+            if asks == 0 {
+                assert_eq!(note_of(&warnings)["success"], false);
+            }
+            assert!(!page.busy());
+            (sign_ins_handed(&engine).len(), asks)
+        };
+        assert_eq!(reopen(), (1, 1));
+        assert_eq!(
+            std::fs::read_to_string(&record).unwrap(),
+            format!("{}\n", first_import())
+        );
+        // The next engine has no cookies. Only the receipt survives.
+        assert_eq!(reopen(), (0, 1));
+        for damaged in [
+            b"".as_slice(),
+            b"web-1:a",
+            b"web-1:00\n",
+            b"unsupported\n",
+            &[0xff],
+        ] {
+            std::fs::write(&record, damaged).unwrap();
+            assert_eq!(
+                reopen(),
+                (0, 0),
+                "an incomplete record cannot authorize a replay"
+            );
+        }
+        std::fs::remove_file(&record).unwrap();
+        #[cfg(unix)]
+        {
+            let other = root.join("other");
+            std::fs::write(&other, format!("{}\n", first_import())).unwrap();
+            std::os::unix::fs::symlink(&other, &record).unwrap();
+            assert_eq!(reopen(), (0, 0));
+            std::fs::remove_file(&record).unwrap();
+            std::fs::hard_link(&other, &record).unwrap();
+            assert_eq!(reopen(), (0, 0));
+            std::fs::remove_file(&record).unwrap();
+        }
+        std::fs::create_dir(&record).unwrap();
+        assert_eq!(reopen(), (0, 0));
+        tilo_webview::chromium::release_private_root(&root);
+    }
+
+    /// A late vault answer cannot put a signed-out site back in a shared profile.
+    #[test]
+    fn only_one_window_imports_the_same_selection() {
+        let root = tilo_webview::chromium::allocate_private_root().unwrap();
+        let record = root.join("held");
+        let open = |byte: u8| {
+            let mut selected = web_sign_in("web-1", "example.org");
+            selected.source_snapshot_digest = [byte; 32];
+            let (engine, mut page, _) = with_vault(FakeVault {
+                sign_ins: vec![(
+                    format!("web-1:{}", format!("{byte:02x}").repeat(32)),
+                    selected,
+                )],
+                ..FakeVault::default()
+            });
+            page.open_sign_ins(record.clone());
+            (engine, page)
+        };
+        let (one, mut first) = open(1);
+        let (two, mut during) = open(1);
+        let (three, mut late) = open(1);
+        first.poll();
+        assert_eq!(sign_ins_handed(&one).len(), 1);
+        during.poll();
+        assert!(sign_ins_handed(&two).is_empty());
+        assert!(!during.busy());
+        first.poll();
+        assert!(!first.busy());
+        late.poll();
+        assert!(sign_ins_handed(&three).is_empty());
+        assert!(!late.busy());
+        let (new, mut selected_again) = open(2);
+        selected_again.poll();
+        selected_again.poll();
+        assert_eq!(sign_ins_handed(&new).len(), 1);
+        assert_eq!(
+            std::fs::read_to_string(&record).unwrap(),
+            format!("{}\nweb-1:{}\n", first_import(), "02".repeat(32))
+        );
+        tilo_webview::chromium::release_private_root(&root);
     }
 
     /// A page with no vault, a private one above all, opens no sign-in.

@@ -19,9 +19,11 @@ mod protocol;
 pub mod runtime;
 mod service_session_probe;
 mod shared;
+mod sign_in_record;
 mod text_field;
 pub use service_session_probe::service_session_capability;
 pub use shared::serve_shared_until_idle;
+pub use sign_in_record::SignInRecord;
 
 use std::collections::{HashMap, VecDeque};
 use std::io::BufReader;

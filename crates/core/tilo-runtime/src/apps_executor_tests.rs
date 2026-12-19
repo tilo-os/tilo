@@ -37,6 +37,70 @@ fn desktop(id: &str) -> HostEntry {
     }
 }
 
+/// A window is not a grant to use the owner's sign-ins. Losing this launch,
+/// its registered process or its workspace invalidates the check immediately.
+#[test]
+fn only_the_current_persons_browser_launch_can_reach_the_login_service() {
+    use tilo_app_id::apps::BROWSER;
+
+    let (_temp, root) = canonical_temp();
+    let mut store = Store::new(&root);
+    store.install(
+        BROWSER,
+        &manifest(BROWSER, "gui", ""),
+        &[("probe", b"binary")],
+    );
+    let apps = Arc::new(installed(&store, &root, Vec::new()).ordering_of_the_seat());
+    let grants: Arc<dyn LaunchGrantsSource> = Arc::new(Granted::new(Vec::new()));
+    apps.keep_launch_grants(&grants);
+    apps.sign_launches_with(super::super::attested::test_signer());
+    let launcher = DeviceLauncher(Arc::clone(&apps));
+    let mut ask = LaunchAsk::package(BROWSER, WORKSPACE);
+    ask.window = Some(7);
+    let mut child = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn_locked()
+        .unwrap();
+    let pid = child.id();
+    let start = |request| {
+        let ticket = launcher.launch(request).unwrap().ticket;
+        assert!(!apps.has_browser_window(ticket, WORKSPACE, pid));
+        launcher.started(ticket, pid, None, pinned(&child)).unwrap();
+        ticket
+    };
+    let owns = |ticket| apps.has_browser_window(ticket, WORKSPACE, pid);
+    let visitor = owns(start(LaunchAsk {
+        visitor: true,
+        ..ask.clone()
+    }));
+    let zero = owns(start(LaunchAsk {
+        window: Some(0),
+        ..ask.clone()
+    }));
+    let delegated = owns(start(LaunchAsk {
+        member: Some("operator".into()),
+        ..ask.clone()
+    }));
+    let first = start(ask.clone());
+    let permitted = owns(first);
+    let next = start(ask);
+    let superseded = owns(first);
+    let current = owns(next);
+    let elsewhere = apps.has_browser_window(next, "different", pid);
+    drop(grants);
+    let revoked = owns(next);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(!visitor, "a visitor opened the person's login service");
+    assert!(!zero, "no window was assigned");
+    assert!(!delegated);
+    assert!(permitted && current);
+    assert!(!superseded);
+    assert!(!elsewhere);
+    assert!(!revoked);
+    assert!(!owns(next));
+}
+
 /// Use a separate process for the signed Browser fixture: its package
 /// surface is registered for the lifetime of the test daemon.
 #[test]

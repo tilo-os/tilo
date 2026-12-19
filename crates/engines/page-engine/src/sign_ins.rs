@@ -9,9 +9,9 @@
 //! stays signed out.
 
 use std::collections::VecDeque;
-use std::io::Write as _;
 use std::path::PathBuf;
 
+use tilo_webview::chromium::SignInRecord;
 use tilo_webview::sessions::SessionCookies;
 use tilo_webview::{ServiceSessionReply, ServiceSessionRequest, WebViewCommand};
 
@@ -23,6 +23,9 @@ use crate::logins::VaultAnswer;
 pub(crate) struct SignIns {
     /// The file beside the profile that names each sign-in it holds.
     held_at: PathBuf,
+    /// Two windows can ask before either gets a reply. Only one imports into
+    /// the shared profile, and only until its outstanding imports finish.
+    writing: Option<SignInRecord>,
     /// The sign-in the engine was handed and has yet to answer: the number it was asked under,
     /// and the name the profile holds it by once it took it. The engine takes one at a time.
     opening: Option<(u32, String)>,
@@ -32,17 +35,8 @@ pub(crate) struct SignIns {
     next: u32,
 }
 
-impl SignIns {
-    /// The sign-ins the profile holds, as `held_at` names them.
-    fn held(&self) -> Vec<String> {
-        std::fs::read_to_string(&self.held_at)
-            .unwrap_or_default()
-            .lines()
-            .filter(|line| !line.is_empty())
-            .map(str::to_owned)
-            .collect()
-    }
-}
+const UNAVAILABLE: &str =
+    "Browser could not check which website sign-ins this profile has already used.";
 
 /// What the app is told when the sign-ins did not come in: its note, which it may show.
 fn note(why: &str) -> String {
@@ -62,11 +56,15 @@ impl PageSession {
         }
         let sign_ins = SignIns {
             held_at,
+            writing: None,
             opening: None,
             waiting: VecDeque::new(),
             next: 0,
         };
-        let held = sign_ins.held();
+        let Ok(held) = SignInRecord::held(&sign_ins.held_at) else {
+            self.notes.push(note(UNAVAILABLE));
+            return;
+        };
         self.sign_ins = Some(sign_ins);
         let sender = self.vault_answers.0.clone();
         self.vault_pending = self.vault_pending.saturating_add(1);
@@ -88,7 +86,18 @@ impl PageSession {
             return;
         };
         match result {
-            Ok(handed) => {
+            Ok(handed) if handed.is_empty() => {}
+            Ok(mut handed) => {
+                let (record, held) = match SignInRecord::claim(&sign_ins.held_at) {
+                    Ok(Some(claim)) => claim,
+                    Ok(None) => return,
+                    Err(_) => {
+                        self.notes.push(note(UNAVAILABLE));
+                        return;
+                    }
+                };
+                handed.retain(|(name, _)| !held.contains(name));
+                sign_ins.writing = Some(record);
                 sign_ins.waiting.extend(handed);
                 self.hand_next_sign_in();
             }
@@ -105,6 +114,7 @@ impl PageSession {
             return;
         }
         let Some((held, session)) = sign_ins.waiting.pop_front() else {
+            sign_ins.writing = None;
             return;
         };
         sign_ins.next = sign_ins.next.wrapping_add(1).max(1);
@@ -131,16 +141,15 @@ impl PageSession {
             return false;
         };
         if reply.imported {
-            let written = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&sign_ins.held_at)
-                .and_then(|mut file| writeln!(file, "{held}"));
-            if let Err(error) = written {
-                self.notes.push(note(&format!(
-                    "The website sign-in came in, but this window could not write down that it \
-                     did: {error}"
-                )));
+            if sign_ins
+                .writing
+                .as_mut()
+                .is_none_or(|record| record.remember(&held).is_err())
+            {
+                sign_ins.waiting.clear();
+                self.notes.push(note(
+                    "Browser could not record the imported website sign-in.",
+                ));
             }
         } else {
             self.notes.push(note(

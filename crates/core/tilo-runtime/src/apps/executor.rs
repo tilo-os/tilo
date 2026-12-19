@@ -127,16 +127,28 @@ struct Ticketed {
     workspace: String,
     window: Option<u64>,
     windowless: bool,
-    #[cfg_attr(
-        not(target_os = "linux"),
-        expect(dead_code, reason = "only the Linux seat retains local Browser pages")
-    )]
     visitor: bool,
     member: Option<String>,
     kind: Kind,
     process: Process,
     /// What the shell that started it said became of it.
     seen: Seen,
+}
+
+impl Ticketed {
+    /// A launch of the person's own Browser window, as decided by the daemon.
+    /// A private page may still be opened in it. This alone never selects a profile.
+    fn browser_window(&self) -> Option<u64> {
+        self.window.filter(|&id| {
+            id != 0
+                && self.kind == Kind::Package
+                && self.app == tilo_app_id::apps::BROWSER
+                && !self.workspace.is_empty()
+                && !self.windowless
+                && !self.visitor
+                && self.member.is_none()
+        })
+    }
 }
 
 /// What the shell that started a launch reported of it ([`LaunchEvent`]).
@@ -373,15 +385,30 @@ impl super::Apps {
     /// connection? A native part, a task, a descendant or a replacement process
     /// gets no page access from sharing the Browser package's name.
     pub(crate) fn has_browser_window(&self, ticket: u64, workspace: &str, pid: u32) -> bool {
-        self.tickets.decided.lock_recover().get(&ticket).is_some_and(|launch| {
-            launch.app == tilo_app_id::apps::BROWSER
+        if ticket == 0 || pid == 0 || !self.launches_into(workspace) {
+            return false;
+        }
+        let admitted = self.tickets.decided.lock_recover().get(&ticket).is_some_and(|launch| {
+            launch.browser_window().is_some()
                 && launch.workspace == workspace
-                && launch.kind == Kind::Package
-                && launch.window.is_some()
-                && !launch.windowless
-                && launch.member.is_none()
                 && matches!(launch.process, Process::Seat { pid: started, .. } if started == pid)
-        })
+        });
+        // The end watcher may still hold an earlier ticket for the same process.
+        // Only the current launch record can vouch for the connection.
+        admitted
+            && self
+                .launched
+                .0
+                .lock_recover()
+                .get(&pid)
+                .is_some_and(|record| {
+                    record.ticket == ticket
+                        && record.app == tilo_app_id::apps::BROWSER
+                        && record.workspace == workspace
+                        && !record.no_window
+                        && !record.connection
+                        && record.process.is(pid)
+                })
     }
 
     /// Decide `ask`, the person's launch: refused before any process exists unless the app is
@@ -910,12 +937,9 @@ impl tilo_app_host::shell::ShellLauncher for DeviceLauncher {
             let Process::Seat { pid, pinned } = &launch.process else {
                 return Err(WRONG_KIND);
             };
-            if launch.visitor || launch.app != BROWSER {
-                return Err(WRONG_KIND);
-            }
             let held = (
                 launch.workspace.clone(),
-                launch.window.filter(|id| *id != 0).ok_or(WRONG_KIND)?,
+                launch.browser_window().ok_or(WRONG_KIND)?,
                 *pid,
                 Arc::clone(pinned),
             );
