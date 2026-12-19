@@ -85,28 +85,9 @@ fn select_profile(
         };
     }
 
-    // A board-only report may have no processor name. The product can
-    // rule out generic media without identifying a panel or authorizing a write.
-    let dell = vendor.eq_ignore_ascii_case("Dell") || vendor.eq_ignore_ascii_case("Dell Inc.");
-    // People often paste the full product name into the model field.
-    // Strip only the matching brand, keeping the model comparison exact.
-    let brand = if dell { "Dell" } else { vendor };
-    let product = match model.split_once(' ') {
-        Some((prefix, name)) if prefix.eq_ignore_ascii_case(brand) => name.trim_start(),
-        _ => model,
-    };
-    if (dell
-        && ["XPS 13 9345", "Latitude 7455", "Inspiron 14 Plus 7441"]
-            .iter()
-            .any(|name| product.eq_ignore_ascii_case(name)))
-        || (vendor.eq_ignore_ascii_case("HP")
-            && ["OmniBook X 14-fe0", "OmniBook X 14-fe0xxx"]
-                .iter()
-                .any(|name| product.eq_ignore_ascii_case(name)))
-        || (lenovo
-            && ["21N1", "83ED", "Yoga Slim 7x"]
-                .iter()
-                .any(|name| product.eq_ignore_ascii_case(name)))
+    // The product alone can rule out generic media. Only an exact
+    // firmware identity above can select a board image.
+    if needs_snapdragon_image(architecture, vendor, model)
         || [model, variant, board, sku].iter().any(|s| {
             hardware_report::names_snapdragon_x(s)
                 || (architecture == "aarch64" && s.to_ascii_lowercase().contains("snapdragon"))
@@ -115,6 +96,44 @@ fn select_profile(
         return Err("installer-preview-target-snapdragon");
     }
     Ok("generic")
+}
+
+fn needs_snapdragon_image(architecture: &str, vendor: &str, model: &str) -> bool {
+    let vendor = vendor.to_ascii_lowercase();
+    let brand = match vendor.as_str() {
+        "dell inc." => "dell",
+        "microsoft corporation" => "microsoft",
+        other => other,
+    };
+    // People often paste the full product name into the model field.
+    let product = match model.split_once(' ') {
+        Some((prefix, name)) if prefix.eq_ignore_ascii_case(brand) => name.trim_start(),
+        _ => model,
+    };
+    let names: &[&str] = match brand {
+        "dell" => &["XPS 13 9345", "Latitude 7455", "Inspiron 14 Plus 7441"],
+        "hp" => &[
+            "OmniBook X 14-fe0",
+            "OmniBook X 14-fe0xxx",
+            "EliteBook Ultra G1q",
+            "EliteBook Ultra G1q 14 inch Notebook PC",
+        ],
+        "medion" => &["SPRCHRGD 14 S1"],
+        "lenovo" => &["21N1", "83ED", "Yoga Slim 7x"],
+        // Intel models share these Surface names. Board and processor
+        // identifiers are checked separately, even on an x86 writer.
+        "microsoft" if architecture == "aarch64" => &[
+            "Surface Laptop 7",
+            "Surface Laptop, 7th Edition",
+            "Surface Laptop 7 13.8-inch",
+            "Surface Laptop 7 15-inch",
+            "Surface Pro 11",
+            "Surface Pro, 11th Edition",
+            "Surface Pro 11 OLED",
+        ],
+        _ => &[],
+    };
+    names.iter().any(|name| product.eq_ignore_ascii_case(name))
 }
 
 pub(super) struct Target {

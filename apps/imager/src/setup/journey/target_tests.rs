@@ -586,7 +586,8 @@ tilo_test_env::scenario! {
             ("Microsoft", "Surface Laptop", "Snapdragon® X Elite", "installer-preview-target-snapdragon"),
             ("ASUS", "Vivobook S 15 S5507QA_S5507QA", "", "installer-preview-target-snapdragon"),
             ("ASUS", "Zenbook A14 UX3407RA", "", "installer-preview-target-snapdragon"),
-            ("HP", "OmniBook X 14-fe0", "", "installer-preview-target-snapdragon"),
+            ("HP", "HP EliteBook Ultra G1q", "", "installer-preview-target-snapdragon"),
+            ("Medion", "SPRCHRGD 14 S1", "", "installer-preview-target-snapdragon"),
             ("ASUS", "Vivobook", "Snapdragon X", "installer-preview-target-snapdragon"),
             ("HP", "OmniBook", "X1E-78-100", "installer-preview-target-snapdragon"),
             ("Microsoft", "Surface Pro", "X1P64100", "installer-preview-target-snapdragon"),
@@ -608,6 +609,10 @@ tilo_test_env::scenario! {
         assert_eq!(setup.target.blocking_reason(), Some("installer-preview-target-apple-silicon"));
         setup.target.set_fields("HP", "OmniBook", "", "", "X1E-78-100");
         assert_eq!(setup.target.blocking_reason(), Some("installer-preview-target-snapdragon"));
+        setup.target.set_fields("Microsoft", "Surface Laptop 7", "Intel", "", "");
+        assert!(setup.target.ready());
+        setup.target.set_fields("HP", "EliteBook Ultra G1i", "Intel", "", "");
+        assert!(setup.target.ready());
         setup.target.set_fields("ASUS", "Vivobook S 15", "Intel", "", "");
         assert!(setup.target.ready());
         setup.target.set_fields("Dell", "Dell XPS 13 9340", "Intel", "", "");
@@ -647,6 +652,10 @@ tilo_test_env::scenario! {
             ("Raspberry Pi", "5 Model B", "D0", "installer-preview-target-sd-board"),
             ("Orange Pi", "3B", "v2.1", "installer-preview-target-sd-board"),
             ("Radxa", "ROCK 5B", "", "installer-preview-target-sd-board"),
+            ("HP", "EliteBook Ultra G1q 14 inch Notebook PC", "", "installer-preview-target-snapdragon"),
+            ("Medion", "SPRCHRGD 14 S1", "", "installer-preview-target-snapdragon"),
+            ("Microsoft Corporation", "Surface Laptop, 7th Edition", "", "installer-preview-target-snapdragon"),
+            ("Microsoft", "Surface Pro 11", "", "installer-preview-target-snapdragon"),
             ("Dell Inc.", "XPS 13 9345", "OLED", "installer-preview-target-snapdragon"),
             ("Dell Inc.", "Latitude 7455", "Snapdragon(R) X Elite", "installer-preview-target-snapdragon"),
         ] {
