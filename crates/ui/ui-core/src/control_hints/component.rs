@@ -567,7 +567,13 @@ impl Widget for ControlHints {
         };
         self.layer.draw(scene, transform, text, theme, now, &look);
         self.painted = [self.layer.painted_rect(), self.painted[0]];
-        self.said = self.layer.access_node();
+        // A deadline can show or withdraw a hint without input or layout.
+        // Publish that change on this frame, before the host keeps its controls.
+        let said = self.layer.access_node();
+        if self.said != said {
+            self.said = said;
+            tilo_ui_base::widget::note_resource_presentation_changed();
+        }
         self.report();
         let reads = self.wants_ink();
         if reads && !self.reading_ink {

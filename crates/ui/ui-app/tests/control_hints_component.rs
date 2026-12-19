@@ -249,6 +249,19 @@ fn the_move_hint_shows_over_two_windows_and_is_learned_by_moving_one() {
     shell.frame(1_000);
     assert_eq!(shell.current(), Some("move-window"));
     assert!(shell.is_showing());
+    let announcement = shell
+        .hints()
+        .accessibility()
+        .and_then(|node| node.name)
+        .expect("the visible move hint has an announcement");
+    let announced = |shell: &mut Shell| {
+        shell
+            .host
+            .semantic_tree()
+            .iter()
+            .any(|node| node.name.as_ref() == Some(&announcement))
+    };
+    assert!(announced(&mut shell));
     let card = shell.card_rect().expect("the pill is drawn");
     let content = |window: Rect| Rect::new(window.x0, window.y0 + 80.0, window.x1, window.y1);
     assert!(
@@ -259,6 +272,7 @@ fn the_move_hint_shows_over_two_windows_and_is_learned_by_moving_one() {
     // The person carries a window by its bar: the hint is learned, and the shell told so.
     performed::note(Performed::MovedWindow);
     shell.frame(2_000);
+    assert!(!announced(&mut shell));
     assert_eq!(shell.told(), [told("learn", "move-window")]);
     // The record the shell keeps comes back as props: nothing more to tell, and the hint never
     // shows again.
