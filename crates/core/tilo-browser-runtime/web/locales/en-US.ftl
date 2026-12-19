@@ -230,6 +230,7 @@ window-resume = Open { $site }/
 window-address-wait = Address not opened. Press Enter again when the tabs are available.
 
 assistant-model-device = Models on
+setting-unconfirmed = Couldn’t confirm the saved setting.
 assistant-device-failed = Couldn’t switch computers in this tab.
 assistant-send = Send
 assistant-start-chat = Start chat

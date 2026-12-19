@@ -28,6 +28,7 @@ import {
   sendParagraph,
   parseTargetApp,
   resolveSettingsPane,
+  settingSwitches,
   refreshTimeWidgets,
 } from './tilolang-view.mjs';
 
@@ -1446,4 +1447,183 @@ test('pending passages retain their original text and cannot consume calls or fo
   }
   const call = {...start, call_id:'2'};
   assert.deepEqual(mergePendingEdits([call], [end]), [call, end]);
+});
+
+function switchFixture(record = 'settings/appearance', field = 'high_contrast') {
+  const input = {
+    dataset:{record:'root-test', k:'preference'}, checked:false,
+    setAttribute(name, value) { this[name] = value; },
+    removeAttribute(name) { delete this[name]; },
+  };
+  const notices = [];
+  const page = {epoch:1, workspace:'studio', person:'anya', attached:true};
+  const switches = settingSwitches({contains: el => page.attached && el === input},
+    edit => edit.epoch === page.epoch && edit.workspace === page.workspace && edit.person === page.person, text => notices.push(text));
+  const click = () => {
+    // The native checkbox activation (Space or pointer) precedes the click handler.
+    input.checked = !input.checked;
+    const call = {app:'so.tilo.settings.sections', resource:record,
+      action:'set-' + field.replaceAll('_', '-'), argument:{value:input.checked}};
+    const sent = [];
+    switches.activate(input, page, cmd => {
+      sent.push(cmd);
+      return {ok:true, pressed:[call]};
+    }, () => assert.fail('a write is still pending'));
+    assert.deepEqual(sent, [{kind:'toggle', level:'root', key:'preference', checked:input.checked}]);
+    return switches.write(call);
+  };
+  async function hydrate(value) {
+    const engine = {mod:{web_set_reading(_handle, key, json) {
+      if (key === record) input.checked = JSON.parse(json)?.[field] ?? false;
+      return '{"ok":true}';
+    }}};
+    const client = {async read(_app, key) {
+      if (key === record && value instanceof Error) throw value;
+      return key === record && value != null ? {records:[{value:{[field]:value}}]} : null;
+    }};
+    await hydratePlatformReadings({engine, client, handle:1, settingReading:record => switches.reading(record, {...page})});
+    switches.paint();
+  }
+  return {input, notices, switches, click, hydrate, page};
+}
+
+test('bound switch keeps the pending choice, rolls back refusal and distinguishes unavailable from off', async () => {
+  const {input, notices, switches, click, hydrate} = switchFixture();
+  const first = click();
+  await hydrate(false);
+  assert.equal(input.checked, true);
+  assert.equal(input['aria-busy'], 'true');
+  switches.finish(first, true);
+  assert.equal(input.checked, false);
+  assert.equal(input['aria-busy'], undefined);
+  await hydrate(false);
+  assert.equal(input.indeterminate, false);
+  switches.finish(click(), false);
+  await hydrate(true);
+  assert.equal(input.checked, true);
+  assert.equal(switches.preview({mode:'dark'}).high_contrast, true);
+  switches.finish(click(), true);
+  assert.equal(input.checked, true);
+  await hydrate(null);
+  assert.equal(input.checked, true);
+  assert.equal(input.indeterminate, true);
+  assert.equal(notices.length, 1);
+  await hydrate(true);
+  assert.equal(input.indeterminate, false);
+  assert.equal(input.checked, true);
+});
+
+test('bound switch ignores older answers, stale reads and a different mount or workspace', async () => {
+  const {input, switches, click, hydrate, page} = switchFixture('settings/accessibility', 'sticky_keys');
+  const first = click();
+  switches.finish(first, false);
+  const stale = switches.reading('settings/accessibility');
+  const second = click();
+  stale({sticky_keys:true});
+  switches.finish(first, true);
+  assert.equal(input.checked, false);
+  assert.equal(input['aria-busy'], 'true');
+  switches.finish(second, false);
+  await hydrate(false);
+  assert.equal(input.checked, false);
+  assert.equal(input['aria-busy'], undefined);
+  for (const change of [{epoch:2}, {workspace:'other'}, {attached:false}]) {
+    const edit = click();
+    switches.finish(edit, false);
+    const late = switches.reading('settings/accessibility');
+    Object.assign(page, change);
+    input.checked = false;
+    late({sticky_keys:true});
+    assert.equal(input.checked, false);
+  }
+});
+
+test('bound switch ignores reordered reads, releases confirmed state and recovers after a thrown read', async () => {
+  const {input, switches, click, hydrate, notices, page} = switchFixture();
+  switches.finish(click(), false);
+  const old = switches.reading('settings/appearance', {...page});
+  await hydrate(true);
+  old({high_contrast:false}, () => assert.fail('obsolete reading published'));
+  assert.equal(input.checked, true);
+  input.checked = false;
+  switches.paint();
+  assert.equal(input.checked, false);
+  switches.finish(click(), false);
+  await hydrate(new Error('offline'));
+  assert.equal(input.indeterminate, true);
+  assert.equal(notices.length, 1);
+  await hydrate(false);
+  assert.equal(input.indeterminate, false);
+  assert.equal(input.checked, false);
+  const late = switches.reading('settings/appearance', {...page});
+  switches.dispose();
+  late({high_contrast:true}, () => assert.fail('published after disposal'));
+});
+
+test('bound switches on one record settle independently in the existing command queue', async () => {
+  const switches = settingSwitches({contains:() => true}, () => true, () => assert.fail());
+  const inputs = ['high-contrast', 'reduce-motion'].map(key => ({
+    dataset:{k:key, record:'root-test'}, checked:false,
+    setAttribute(name, value) { this[name] = value; },
+    removeAttribute(name) { delete this[name]; },
+  }));
+  let queue = Promise.resolve();
+  const sent = [];
+  function click(input, refused) {
+    input.checked = !input.checked;
+    switches.activate(input, {}, cmd => {
+      const call = {resource:'settings/appearance', app:'so.tilo.settings.sections',
+        action:'set-' + cmd.key, argument:{value:cmd.checked}};
+      queue = queue.then(() => {
+        sent.push([cmd.key, cmd.checked]);
+        switches.finish(switches.write(call), refused);
+      });
+      return {ok:true, pressed:[call]};
+    }, () => assert.fail());
+  }
+  click(inputs[0], true);
+  click(inputs[1], false);
+  click(inputs[0], false);
+  await queue;
+  assert.deepEqual(sent, [['high-contrast',true], ['reduce-motion',true], ['high-contrast',false]]);
+  switches.reading('settings/appearance', {})({high_contrast:false, reduce_motion:true});
+  assert.deepEqual(inputs.map(i => [i.checked, i.indeterminate]), [[false,false],[true,false]]);
+});
+
+test('bound switch keeps missing reads distinct after confirmation and cannot follow another person', async () => {
+  const {input, switches, click, hydrate, page} = switchFixture();
+  switches.finish(click(), false);
+  await hydrate(true);
+  await hydrate(null);
+  assert.equal(input.checked, true);
+  assert.equal(input.indeterminate, true);
+  await hydrate(false);
+  assert.equal(input.checked, false);
+  assert.equal(input.indeterminate, false);
+  const old = switches.reading('settings/appearance', {...page});
+  page.person = 'boris';
+  old({high_contrast:true}, () => assert.fail('cross-person reading'));
+  assert.equal(switches.preview({mode:'dark'}).high_contrast, false);
+  switches.paint();
+  assert.equal(input.checked, false);
+});
+
+test('bound switch ignores previews, detached settlements, and commands for other resources', () => {
+  const {switches, input, click, page} = switchFixture();
+  input.closest = () => ({inert:true});
+  switches.activate(input, page, () => assert.fail('preview dispatched'), () => assert.fail());
+  input.closest = () => null;
+  const other = {app:'so.tilo.settings.sections', resource:'settings/other',
+    action:'set-high-contrast', argument:{value:false}};
+  switches.activate(input, page, () => ({ok:true, pressed:[other]}), () => assert.fail());
+  assert.equal(switches.write(other), undefined);
+  const pending = click();
+  page.attached = false;
+  switches.finish(pending, true);
+  assert.equal(input.checked, true);
+  switches.dispose();
+  page.attached = true;
+  switches.finish(pending, true);
+  assert.equal(input.checked, true);
+  switches.activate(input, page, () => assert.fail('disposed switch dispatched'), () => assert.fail());
 });

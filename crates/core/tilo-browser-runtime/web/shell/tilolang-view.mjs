@@ -4795,6 +4795,117 @@ function chooseEmoji(host, trigger, catalogue, pick) {
   return dialog;
 }
 
+// A browser checkbox has already flipped when its click arrives (also for Space).
+// Only a reading started after the write settled can confirm the saved value.
+export function settingSwitches(surface, current, notify) {
+  const edits = new Map();
+  const writes = new WeakMap();
+  const reads = new Map();
+  let appearance;
+  let closed = false;
+  function live(edit) {
+    const {input, key, root} = edit;
+    return !closed && current(edit) && surface.contains(input) && input.dataset.k === key &&
+      input.dataset.record === root;
+  }
+  function owns(edit) {
+    return live(edit) && edits.get(edit.input) === edit;
+  }
+  function paint() {
+    for (const [input, edit] of edits) {
+      if (!live(edit)) {
+        input.removeAttribute('aria-busy');
+        input.indeterminate = false;
+        edits.delete(input);
+        continue;
+      }
+      // A confirmed switch belongs to the renderer again. Its association
+      // only lets a later unavailable read show uncertainty instead of off.
+      if (edit.state === 'confirmed') continue;
+      input.checked = edit.state === 'pending' || edit.state === 'checking' ? edit.choice : edit.before;
+      input.indeterminate = edit.state === 'unknown' || edit.state === 'checking';
+      if (edit.state === 'pending') input.setAttribute('aria-busy', 'true');
+      else input.removeAttribute('aria-busy');
+    }
+  }
+  function activate(input, scope, send, refresh) {
+    if (closed || input.disabled || input.closest?.('[inert],[aria-hidden=true]') || !current(scope)) return;
+    const {k:key, record:root} = input.dataset;
+    const choice = input.checked;
+    const old = edits.get(input);
+    const before = old && live(old) && old.state !== 'confirmed' ? old.before : !choice;
+    // The compiler binds these controls to the page root. Only the emitted
+    // setter identifies the field. The serial queue already owns the call.
+    const result = send({kind:'toggle', level:input.dataset.lvl || 'root', key, checked:choice});
+    if (!result?.ok) {
+      if (current(scope) && surface.contains(input)) input.checked = before;
+      paint();
+      refresh();
+      return;
+    }
+    const calls = result.pressed;
+    if (!key || calls?.length !== 1 || typeof choice !== 'boolean') return;
+    const call = calls[0];
+    const record = call?.resource;
+    const setter = /^set-([a-z]+(?:-[a-z]+)*)$/.exec(call?.action);
+    if (!['settings/appearance', 'settings/accessibility'].includes(record) ||
+        call.app !== 'so.tilo.settings.sections' || !setter || call.argument?.value !== choice) return;
+    const field = setter[1].replaceAll('-', '_');
+    const edit = {...scope, input, key, root, record, field, before, choice, state:'pending'};
+    writes.set(call, edit);
+    edits.set(input, edit);
+    paint();
+  }
+  function finish(edit, refused) {
+    if (!edit || !owns(edit) || edit.state !== 'pending') return;
+    edit.state = refused ? 'refused' : 'checking';
+    paint();
+  }
+  function reading(record, scope) {
+    if (closed || (record !== 'settings/appearance' && record !== 'settings/accessibility')) return;
+    const waiting = [...edits.values()].filter(e => e.record === record && e.state !== 'pending' && owns(e));
+    const receive = (value, publish) => {
+      if (reads.get(record) !== receive) return;
+      reads.delete(record);
+      if (scope && !current(scope)) return;
+      if (record === 'settings/appearance' && scope && value) {
+        const flags = Object.entries(value).filter(([, flag]) => typeof flag === 'boolean');
+        appearance = {scope, flags:Object.fromEntries(flags)};
+      }
+      for (const edit of waiting) {
+        if (!owns(edit)) continue;
+        const saved = value?.[edit.field];
+        if (typeof saved === 'boolean') {
+          edit.input.checked = saved;
+          edit.input.indeterminate = false;
+          edit.before = saved;
+          edit.state = 'confirmed';
+        } else if (edit.state !== 'unknown') {
+          edit.state = 'unknown';
+          notify(edit);
+        }
+      }
+      publish?.();
+      paint();
+    };
+    reads.set(record, receive);
+    return receive;
+  }
+  // Local theme previews supply only a mode or accent. Keep actual switch
+  // readings out of their defaults, without overriding later engine renders.
+  function preview(change) {
+    const flags = appearance && current(appearance.scope) ? appearance.flags : {};
+    return buildAppearanceReading({...flags, ...change});
+  }
+  function dispose() {
+    closed = true;
+    reads.clear();
+    edits.clear();
+    appearance = null;
+  }
+  return {activate, finish, reading, paint, live, owns, preview, dispose, write: call => writes.get(call)};
+}
+
 /**
  * Mount a real `.tl` app (e.g. `apps/tl/assistant`, `apps/tl/files`, `apps/tl/notes`,
  * `apps/tl/word-processor`, `apps/tl/chat`, or any of the 60+ apps in `apps/tl/*`)
@@ -5368,6 +5479,13 @@ export function mountTilolangApp({
 
   const styleEl = doc.createElement('style');
   const surface = doc.createElement('div');
+  const switches = settingSwitches(surface, edit =>
+    edit.epoch === navEpoch && edit.handle === handle && sameSession(edit), async edit => {
+      const messages = await localeMessagesSoon(1500, globalThis, locale || undefined).catch(() => null);
+      if (switches.owns(edit) && edit.state === 'unknown') {
+        onToast(localized(messages, 'setting-unconfirmed', 'Couldn’t confirm the saved setting.'));
+      }
+    });
   const noteSwapInput = () => lastSwapInput.set(surface, doc.defaultView.performance.now());
   surface.addEventListener('pointerdown', noteSwapInput, true);
   surface.addEventListener('keydown', noteSwapInput, true);
@@ -5703,6 +5821,8 @@ export function mountTilolangApp({
       if (!p?.action) continue;
       if (p._creator && !currentOwner(p._creator)) continue;
       const edit = editOf(p);
+      const setting = switches.write(p);
+      if (setting && !switches.live(setting)) continue;
       const targetApp = parseTargetApp(p, resolvedAppId || appId);
       const normAction = normalizeActionName(p.action);
 
@@ -5818,7 +5938,7 @@ export function mountTilolangApp({
           ? (rawMode === 'system' ? 'automatic' : rawMode)
           : 'automatic';
         onSessionAction?.({action: 'set-theme-mode', argument: {mode}});
-        setReading('settings/appearance', buildAppearanceReading({mode}));
+        setReading('settings/appearance', switches.preview({mode}));
         if (typeof client.hasAction === 'function' && await client.hasAction('so.tilo.settings.sections', 'set-mode')) {
           try { await client.invoke('so.tilo.settings.sections', 'set-mode', {mode}); } catch {}
         }
@@ -5828,7 +5948,7 @@ export function mountTilolangApp({
       if (targetApp === 'so.tilo.settings.sections' && normAction === 'set-accent') {
         const accent = p.argument?.accent ?? p.argument?.value ?? null;
         applyAccentToken(doc, accent);
-        setReading('settings/appearance', buildAppearanceReading({accent: accent || null}));
+        setReading('settings/appearance', switches.preview({accent: accent || null}));
         if (typeof client.hasAction === 'function' && await client.hasAction('so.tilo.settings.sections', 'set-accent')) {
           try { await client.invoke('so.tilo.settings.sections', 'set-accent', {accent}); } catch {}
         }
@@ -6091,6 +6211,8 @@ export function mountTilolangApp({
           : target
             ? await client.invoke(target, {...invokeArg, draft: null})
             : await client.invoke(targetApp, p.action, invokeArg, invokeResource ? {resource: invokeResource} : {});
+        if (setting && !switches.live(setting)) continue;
+        switches.finish(setting, false);
         if (invocation && !disposed) activity?.changed([{app:p.provider, record:p.resource}]);
         invokedWorkspace = true;
         if (disposed) return;
@@ -6183,8 +6305,12 @@ export function mountTilolangApp({
           }
         }
       } catch (err) {
+        if (setting && !switches.live(setting)) continue;
         invokedWorkspace = true;
         if (p._creator && !currentOwner(p._creator)) continue;
+        if (setting) switches.finish(setting, isAuthoritativeAccessRefusal(err) ||
+          ['not-offered', 'unknown-action', 'not-supported'].includes(err?.code) ||
+          /not offered|not available|no such action|not supported|action .* unavailable/i.test(err?.message ?? ''));
         if (provisionalAddr && p.opens) {
           failedProvisionals.add(provisionalAddr);
         }
@@ -6198,6 +6324,7 @@ export function mountTilolangApp({
         console.error(`tilolang-web invoke ${targetApp} ${p.action} failed:`, err);
         const friendly = formatFriendlyError(p.action, err?.message ?? err);
         await answerPendingCall(p.call_id, {ok: false, error: friendly});
+        if (setting && !switches.owns(setting)) continue;
         if (p._question && sameSession(p._question)) {
           sendFailure?.close?.();
           sendFailure = onToast({title: 'Message not sent', body: friendly});
@@ -6315,6 +6442,10 @@ export function mountTilolangApp({
             onToast,
             isDisposed: obsolete,
             inviteState: lastInviteState,
+            settingReading: resolvedAppId === 'so.tilo.settings' && client.peer
+              ? record => switches.reading(record, {epoch:navEpoch, handle, peer:client.peer,
+                person:client.peer.userPublicKey, workspace:client.workspace})
+              : undefined,
           });
         }
         if (obsolete()) return;
@@ -7362,6 +7493,7 @@ export function mountTilolangApp({
       }
     }
     if (html.includes('w-autocomplete')) syncCompletions(surface);
+    switches.paint();
     if (html.includes('data-tree-toggle')) {
       for (const toggle of surface.querySelectorAll('[data-tree-toggle]')) navBranch(toggle);
     }
@@ -7928,6 +8060,13 @@ export function mountTilolangApp({
       const checked = isInput
         ? Boolean(toggleEl.checked)
         : toggleEl.getAttribute('aria-checked') !== 'true';
+      if (resolvedAppId === 'so.tilo.settings' && isInput && client?.peer &&
+          toggleEl.matches('input[type=checkbox][role=switch]')) {
+        switches.activate(toggleEl, {
+          epoch:navEpoch, handle, peer:client.peer, person:client.peer.userPublicKey, workspace:client.workspace,
+        }, sendWebCmd, scheduleHydrate);
+        return;
+      }
       sendWebCmd({
         kind: 'toggle',
         level: toggleEl.dataset.lvl || 'root',
@@ -9262,6 +9401,7 @@ export function mountTilolangApp({
       disposed = true;
       closeModelPopup(modelPopup?.id);
       if (guardingEdits) updateLeaveWarning();
+      switches.dispose();
       maskSecret();
       sendFailure?.close?.();
       clearAddressNotice();
@@ -9404,6 +9544,7 @@ export async function hydratePlatformReadings({
   onToast = () => {},
   isDisposed = () => false,
   inviteState = null,
+  settingReading = () => null,
 }) {
   const pushReading = (resource, value) => {
     if (isDisposed()) return;
@@ -9543,8 +9684,23 @@ export async function hydratePlatformReadings({
 
   // `settings/*` sections
   try {
-    const appearanceDaemon = extractReadingRecord(await client.read('so.tilo.settings.sections', 'settings/appearance'));
-    pushReading('settings/appearance', buildAppearanceReading(appearanceDaemon || {}));
+    async function readSection(record, fallback) {
+      const receive = settingReading(record);
+      let value;
+      try {
+        value = extractReadingRecord(await client.read('so.tilo.settings.sections', record,
+          receive ? {noDedupe:true} : undefined));
+      } catch (error) {
+        if (!receive) throw error;
+        receive(null);
+        return;
+      }
+      const publish = () => pushReading(record, record === 'settings/appearance'
+        ? buildAppearanceReading(value || {}) : value ?? fallback);
+      if (receive) receive(value, publish);
+      else publish();
+    }
+    await readSection('settings/appearance');
     for (const [sec, fallback] of [
       ['settings/accessibility', {}],
       ['settings/notifications', {}],
@@ -9561,8 +9717,7 @@ export async function hydratePlatformReadings({
       ['settings/identity', {}],
       ['settings/agent-models', {}],
     ]) {
-      const liveVal = extractReadingRecord(await client.read('so.tilo.settings.sections', sec));
-      pushReading(sec, liveVal ?? fallback);
+      await readSection(sec, fallback);
     }
   } catch {}
 

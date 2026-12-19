@@ -223,6 +223,7 @@ window-resume = { $site }/ öffnen
 window-address-wait = Adresse nicht geöffnet. Drücke die Eingabetaste erneut, sobald die Tabs verfügbar sind.
 
 assistant-model-device = Modelle auf
+setting-unconfirmed = Die gespeicherte Einstellung konnte nicht bestätigt werden.
 assistant-device-failed = Der Computer konnte in diesem Tab nicht gewechselt werden.
 assistant-send = Senden
 assistant-start-chat = Chat starten
