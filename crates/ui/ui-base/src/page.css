@@ -260,9 +260,10 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
 /* One header and horizontal scroller per authored code sample. */
 .tilo-view article .w-code-block {
   flex:none;min-width:0;max-width:100%;margin-block:6px;border-radius:var(--tilo-radius,10px);
-  background:var(--tilo-sidebar,var(--tilo-raised));border:1px solid var(--tilo-border);overflow:hidden;
+  background:var(--tilo-sidebar,var(--tilo-raised));border:1px solid var(--tilo-border);overflow:clip;
 }
 .tilo-view .w-code-head {
+  position:sticky;inset-block-start:0;z-index:1;background:inherit;
   display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 6px 3px 14px;
   border-bottom:1px solid var(--tilo-border);
 }

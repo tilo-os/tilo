@@ -3,6 +3,7 @@
 
 use std::fmt::Write as _;
 
+use tilo_doc::table_source;
 use tilo_ui_base::component::{WebRender, WebRenderCtx};
 use tilo_ui_base::page_css::escape;
 
@@ -333,7 +334,14 @@ fn render_rich_doc(doc: &tilo_ui_graph::rich::RichText, out: &mut String) {
                     && is_pipe_table_line(raw_lines[0])
                     && is_table_separator_line(raw_lines[1])
                 {
-                    render_markdown_table_lines(&raw_lines, out);
+                    let end = 2 + raw_lines[2..]
+                        .iter()
+                        .take_while(|line| line.contains('|'))
+                        .count();
+                    render_markdown_table_lines(&raw_lines[..end], out);
+                    for line in &raw_lines[end..] {
+                        let _ = write!(out, "<p>{}</p>", escape(line));
+                    }
                     idx += 1;
                     continue;
                 }
@@ -361,57 +369,62 @@ fn render_rich_doc(doc: &tilo_ui_graph::rich::RichText, out: &mut String) {
 
 fn is_pipe_table_line(line: &str) -> bool {
     let t = line.trim();
-    t.contains('|') && t.trim_matches('|').contains('|')
+    !t.contains('\n') && t.trim_matches('|').contains('|')
 }
 
 fn is_table_separator_line(line: &str) -> bool {
-    let t = line.trim();
-    if !t.contains('|') || !t.contains('-') {
-        return false;
-    }
-    t.trim_matches('|').split('|').all(|cell| {
-        let c = cell.trim();
-        !c.is_empty() && c.chars().all(|ch| matches!(ch, '-' | ':'))
-    })
+    !line.contains('\n')
+        && line.contains('-')
+        && line.contains('|')
+        && table_source::rows(line)
+            .first()
+            .is_some_and(|cells| is_rule(cells))
 }
 
-fn split_table_cells(line: &str) -> Vec<&str> {
-    let t = line.trim();
-    let trimmed = t.strip_prefix('|').unwrap_or(t);
-    let trimmed = trimmed.strip_suffix('|').unwrap_or(trimmed);
-    trimmed.split('|').map(str::trim).collect()
+fn is_rule(cells: &[&str]) -> bool {
+    // Assistant replies also use short Markdown rules such as "| - | :-: |".
+    table_source::is_separator(cells)
+        || (!cells.is_empty()
+            && cells.iter().all(|cell| {
+                let rule = cell.trim_matches(':');
+                !rule.is_empty() && rule.bytes().all(|b| b == b'-')
+            }))
 }
 
 fn render_markdown_table_lines(lines: &[&str], out: &mut String) {
-    let non_empty: Vec<&str> = lines
+    let rows: Vec<_> = lines
         .iter()
-        .copied()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
+        .map(|line| line.trim())
+        .filter(|line| !line.is_empty())
+        .map(|line| table_source::rows(line).pop().unwrap_or_else(|| vec![line]))
         .collect();
-    if non_empty.is_empty() {
+    if rows.is_empty() {
         return;
     }
-    let has_header_sep = non_empty.len() >= 2 && is_table_separator_line(non_empty[1]);
-    out.push_str("<div class=\"w-table-wrap\"><table class=\"w-table\">");
-    let body_start = if has_header_sep {
+    let rule = rows.get(1).filter(|cells| is_rule(cells));
+    let cell = |out: &mut String, tag: &str, column: usize, value: &str| {
+        let align = match rule.and_then(|cells| cells.get(column)) {
+            Some(r) if r.starts_with(':') && r.ends_with(':') => r#" data-align="center""#,
+            Some(r) if r.ends_with(':') => r#" data-align="right""#,
+            Some(r) if r.starts_with(':') => r#" data-align="left""#,
+            _ => "",
+        };
+        let text = escape(&table_source::decode_cell(value));
+        let _ = write!(out, "<{tag}{align}>{text}</{tag}>");
+    };
+    out.push_str(r#"<div class="w-table-wrap"><table class="w-table">"#);
+    if rule.is_some() {
         out.push_str("<thead><tr>");
-        for cell in split_table_cells(non_empty[0]) {
-            let _ = write!(out, "<th>{}</th>", escape(cell));
+        for (column, value) in rows[0].iter().enumerate() {
+            cell(out, "th", column, value);
         }
         out.push_str("</tr></thead>");
-        2
-    } else {
-        0
-    };
+    }
     out.push_str("<tbody>");
-    for row in &non_empty[body_start..] {
-        if is_table_separator_line(row) {
-            continue;
-        }
+    for row in &rows[if rule.is_some() { 2 } else { 0 }..] {
         out.push_str("<tr>");
-        for cell in split_table_cells(row) {
-            let _ = write!(out, "<td>{}</td>", escape(cell));
+        for (column, value) in row.iter().enumerate() {
+            cell(out, "td", column, value);
         }
         out.push_str("</tr>");
     }
@@ -648,6 +661,25 @@ mod tests {
         }
         assert_eq!(style(Some(-1.0)), r#" style="--tilo-document-zoom:0.4""#);
         assert_eq!(style(Some(f64::MAX)), r#" style="--tilo-document-zoom:3""#);
+    }
+
+    #[test]
+    fn a_reply_keeps_escaped_cells_in_their_columns_and_prose_outside_the_table() {
+        let reply = RichText {
+            blocks: vec![Block {
+                kind: "paragraph".into(),
+                text: "| Run | Mode | Time |\n| --- | :---: | ---: |\n| A \\| B | Cold<br>start | &lt;50 ms |\n\nTry <again>.".into(),
+                ..Block::default()
+            }],
+            ..RichText::default()
+        };
+        let mut html = String::new();
+        super::render_rich_doc(&reply, &mut html);
+        assert!(html.contains("<td>A | B</td>"));
+        assert!(html.contains("<td data-align=\"center\">Cold\nstart</td>"));
+        assert!(html.contains(r#"<th data-align="right">Time</th>"#));
+        assert!(html.contains(r#"<td data-align="right">&lt;50 ms</td>"#));
+        assert!(html.ends_with("</table></div><p></p><p>Try &lt;again&gt;.</p>"));
     }
 
     #[test]

@@ -7690,6 +7690,42 @@ test('a reply opens for typing and a live patch leaves focus in the subject', as
   assert.deepEqual(result,[true,true,true]);
 });
 
+test('a long reply keeps Copy with its sample and scrolls only genuinely wide tables', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:320,height:568,deviceScaleFactor:1,mobile:false});
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    const table = value => '<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Run</th>' +
+      '<th>Before</th><th>After</th><th>Diff</th></tr></thead><tbody><tr><td>'+value+'</td>' +
+      '<td>380 ms</td><td>205 ms</td><td data-align="right">−46%</td></tr></tbody></table></div>';
+    app.setReading('thread','<div class="w-docked-content" style="width:286px;height:320px;flex:none">' +
+      '<article class="w-reading" style="flex:none">' + table('Cold') + table('abc'.repeat(60)) +
+      '<div class="w-code-block"><div class="w-code-head"><span class="w-code-lang">JS</span>' +
+      '<button class="w-btn w-code-copy">Copy</button></div><pre class="w-reading-code"><code>' +
+      ('const name = "abcdefghijklmnopqrstuvwxyz0123456789";\\n').repeat(50) +
+      '</code></pre></div><p style="height:360px">After the example</p></article></div>');
+    const pane = app.surface.querySelector('.w-docked-content');
+    const [small,large] = pane.querySelectorAll('.w-table-wrap');
+    const head = pane.querySelector('.w-code-head'), code = pane.querySelector('pre');
+    const top = el=>el.getBoundingClientRect().top;
+    pane.scrollTop = top(code)-top(pane)+160;
+    code.scrollLeft = large.scrollLeft = 45;
+    const button = head.querySelector('button').getBoundingClientRect();
+    const pinned = Math.abs(top(head)-top(pane))<1 &&
+      document.elementFromPoint(button.x+10,button.y+10)===head.querySelector('button');
+    pane.scrollTop = pane.scrollHeight;
+    return [small.scrollWidth<=small.clientWidth, large.scrollLeft>0, pane.scrollWidth<=pane.clientWidth,
+      getComputedStyle(small.querySelector('td:last-child')).textAlign, code.scrollLeft>0, pinned,
+      head.getBoundingClientRect().bottom<=top(pane)];
+  })()`);
+  assert.deepEqual(result,[true,true,true,'right',true,true,true]);
+});
+
 test('a streaming reply copies its visible code once and only confirms successful writes', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});

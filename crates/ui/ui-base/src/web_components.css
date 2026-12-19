@@ -5547,23 +5547,27 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 /* A single Markdown paragraph break already gets the column gap.
    Keep additional blank lines and the space of an empty document. */
 .w-reading > p:not(:empty) + p:empty:has(+ p:not(:empty)) { display: none; }
-.w-reading h1, .w-reading h2, .w-reading h3, .w-reading h4 {
+.w-reading :is(h1,h2,h3,h4,h5,h6) {
   margin: 8px 0 2px;
   font-weight: 650;
   letter-spacing: -0.015em;
   line-height: 1.3;
+  font-size: 1em;
+  text-wrap: balance;
+  &:first-child { margin-block-start: 0; }
 }
-.w-reading h1 { font-size: 20px; }
-.w-reading h2 { font-size: 17px; }
-.w-reading h3 { font-size: 15px; }
-.w-reading ul, .w-reading ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.w-reading h1 { font-size: 1.4em; }
+.w-reading h2 { font-size: 1.22em; }
+.w-reading h3 { font-size: 1.09em; }
+.w-reading ul, .w-reading ol { margin: 0; padding-inline-start: 20px; display: flex; flex-direction: column; gap: 4px; }
 .w-reading blockquote {
   margin: 4px 0;
   padding: 6px 12px;
-  border-left: 3px solid var(--tilo-border);
+  border-inline-start: 3px solid var(--tilo-border);
   color: var(--tilo-text-dim);
   background: color-mix(in srgb, var(--tilo-raised) 60%, transparent);
-  border-radius: 0 6px 6px 0;
+  border-start-end-radius: 6px;
+  border-end-end-radius: 6px;
 }
 .w-reading code {
   font-family: var(--tilo-font-mono);
@@ -5581,9 +5585,15 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   border-radius: var(--tilo-radius, 10px);
   background: var(--tilo-sidebar, var(--tilo-raised));
   border: 1px solid var(--tilo-border);
-  overflow: hidden;
+  /* Clip the corners without making a second vertical scroll container.
+     The header follows the transcript until the last line passes it. */
+  overflow: clip;
 }
 .w-code-head {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: inherit;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -5627,9 +5637,14 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
    cells at word boundaries, even in messages that wrap long links. */
 .w-reading .w-table-wrap { min-width: 0; overflow-wrap: normal; }
 .w-reading .w-table { font-size: 14px; font-variant-numeric: tabular-nums; }
-.w-reading .w-table :is(th,td) { text-align: start; vertical-align: top; }
+.w-reading .w-table :is(th,td) { text-align: start; vertical-align: top; padding-inline: clamp(6px, 2.2%, 12px); }
 .w-reading .w-table th { white-space: nowrap; font-size: 13px; }
-.w-reading .w-table td { min-width: 9ch; }
+/* Short values should leave room for the row label. A long identifier
+   keeps its natural width and scrolls with the table alone. */
+.w-reading .w-table td { min-width: 7ch; white-space: pre-wrap; }
+.w-reading .w-table [data-align="left"] { text-align: left; }
+.w-reading .w-table [data-align="right"] { text-align: right; }
+.w-reading .w-table [data-align="center"] { text-align: center; }
 .w-mention {
   display: inline-flex;
   align-items: center;
