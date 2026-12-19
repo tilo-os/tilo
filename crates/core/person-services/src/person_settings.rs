@@ -1014,6 +1014,7 @@ pub(super) fn providers_of(
             .map(|preset| model_providers::ProviderPreset {
                 preset: preset.slug().to_owned(),
                 name: preset.label().to_owned(),
+                icon: provider_icon(preset),
                 description: preset.description().to_owned(),
                 protocol: match preset.protocol() {
                     agent_provider_config::ProviderProtocol::OpenAiCompatible => {
@@ -1029,11 +1030,23 @@ pub(super) fn providers_of(
     }
 }
 
+fn provider_icon(preset: agent_provider_config::presets::Preset) -> Option<String> {
+    let icon = match preset.slug() {
+        "openai" | "chatgpt" => "openai",
+        "anthropic" => "claude",
+        "gemini" => "gemini",
+        "github-copilot" => "github-copilot",
+        _ => return None,
+    };
+    Some(icon.to_owned())
+}
+
 /// One provider as the pane reads it.
 pub(super) fn view_of(profile: &agent_provider_config::ProviderProfile) -> ProviderView {
     ProviderView {
         id: profile.id.clone(),
         name: profile.label.clone(),
+        icon: agent_provider_config::presets::Preset::matching(profile).and_then(provider_icon),
         protocol: match profile.protocol {
             agent_provider_config::ProviderProtocol::OpenAiCompatible => {
                 model_providers::Protocol::OpenAiCompatible
@@ -1809,6 +1822,27 @@ mod tests {
                 })
             })
             .collect()
+    }
+
+    #[test]
+    fn provider_marks_follow_the_connection_not_its_label() {
+        use agent_provider_config::presets::Preset;
+
+        for (preset, icon) in [
+            (Preset::ANTHROPIC, "claude"),
+            (Preset::OPENAI, "openai"),
+            (Preset::CHATGPT, "openai"),
+            (Preset::GEMINI, "gemini"),
+            (Preset::COPILOT, "github-copilot"),
+        ] {
+            let mut profile = preset.profile();
+            profile.label = "Team".into();
+            profile.endpoint.push('/');
+            assert_eq!(view_of(&profile).icon.as_deref(), Some(icon));
+            profile.label = preset.label().into();
+            profile.endpoint = "https://example.com".into();
+            assert_eq!(view_of(&profile).icon, None);
+        }
     }
 
     /// A provider key is an entry of the workspace's vault, bound to its endpoint's origin,

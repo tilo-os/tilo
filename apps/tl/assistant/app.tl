@@ -3434,8 +3434,13 @@ view model_controls(ag: workspace.Agent, place: State<Text>) {
                         let chat_models = if provider.models.any(m -> m.tool_calling) {
                             provider.models.filter(m -> m.tool_calling)
                         } else { provider.models }
+                        row(gap: .related, align: .center) {
+                            if provider.icon != .none {
+                                ui.Icon(provider.icon, size: .small)
+                            }
+                            ui.Text(provider.name, role: .label, lines: 1, truncate, fill)
+                        }
                         if not chat_models.is_empty() {
-                            ui.Text(provider.name, role: .label)
                             for m in chat_models {
                                 ui.ListRow(
                                     m.label,
@@ -3472,7 +3477,6 @@ view model_controls(ag: workspace.Agent, place: State<Text>) {
                                 }
                             }
                         } else {
-                            ui.Text(provider.name, role: .label)
                             ui.ListRow(
                                 std.say("Load models"),
                                 secondary: std.say("Fetch live catalog from {provider.name}"),
@@ -3848,7 +3852,9 @@ view model_management(a: Assistant, p: models.ModelProviders) {
                         ui.ListRow(
                             provider.name,
                             secondary: prov_secondary,
-                            icon: if provider.signs_in { .fingerprint } else { .cloud },
+                            icon: if provider.icon != .none {
+                                provider.icon
+                            } else if provider.signs_in { .fingerprint } else { .cloud },
                         ) {
                             trailing: {
                                 row(gap: .tight, align: .center) {
@@ -4047,16 +4053,21 @@ view setup(a: Assistant, p: models.ModelProviders, sign_in: State<Text>, onboard
                 row(distribute: .center) {
                     stack(gap: .related, align: .stretch, max: 26rem, fill) {
                         row(gap: .related, align: .center) {
-                            if preset_id == "anthropic" {
+                            if let provider = existing {
+                                ui.Icon(
+                                    if provider.icon != .none { provider.icon } else { .key },
+                                    secondary: provider.icon == .none,
+                                )
+                            } else if preset_id == "anthropic" {
                                 ui.Icon(.claude)
                             } else if preset_id == "gemini" {
                                 ui.Icon(.gemini)
-                            } else if preset_id == "openai" {
-                                ui.Icon(.openai)
+                            } else if let preset = p.presets.find(x -> x.preset == preset_id) {
+                                ui.Icon(if preset.icon != .none { preset.icon } else { .key })
                             } else {
                                 ui.Icon(.key, secondary: true)
                             }
-                            ui.Text(name, role: .heading)
+                            ui.Text(name, role: .heading, lines: 2, truncate, fill)
                         }
                         if let provider = existing {
                             if provider.endpoint != "" {
@@ -4107,7 +4118,7 @@ view setup(a: Assistant, p: models.ModelProviders, sign_in: State<Text>, onboard
                         for provider in unfinished {
                             ui.ListRow(
                                 provider.name,
-                                icon: .key,
+                                icon: if provider.icon != .none { provider.icon } else { .key },
                                 secondary: provider.endpoint,
                                 value: "API key",
                                 disclosure: true,
@@ -4205,7 +4216,7 @@ view setup(a: Assistant, p: models.ModelProviders, sign_in: State<Text>, onboard
                         if not others.is_empty() {
                             ui.MenuButton("Other provider or API key", icon: .key) {
                                 for preset in others {
-                                    ui.MenuItem(preset.name) {
+                                    ui.MenuItem(preset.name, icon: preset.icon) {
                                         on choose: if onboarding {
                                             clear_key
                                                 .then(

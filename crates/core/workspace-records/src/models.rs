@@ -519,6 +519,9 @@ pub struct ProviderView {
     /// The provider's id, as every other action names it.
     pub id: String,
     pub name: String,
+    /// Catalogue icon for the provider's protocol and endpoint, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     pub protocol: Protocol,
     pub endpoint: String,
     /// Whether the person's vault keeps an API key for it, or the grant of
@@ -672,6 +675,9 @@ pub struct ProviderPreset {
     pub preset: String,
     /// What people call it.
     pub name: String,
+    /// Catalogue icon for the provider's protocol and endpoint, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     /// What it is, in one line.
     pub description: String,
     pub protocol: Protocol,
@@ -1086,6 +1092,7 @@ mod tests {
         let view = ProviderView {
             id: "openai".into(),
             name: "OpenAI".into(),
+            icon: Some("openai".into()),
             protocol: Protocol::OpenAiCompatible,
             endpoint: "https://api.openai.com/v1".into(),
             configured: true,

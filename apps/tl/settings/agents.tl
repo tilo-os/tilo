@@ -282,7 +282,9 @@ view agent_models_pane() {
                 provider.name,
                 secondary: provider_words(provider),
                 selected: p.default_provider == .some(provider.id),
-                icon: if provider.signs_in { .fingerprint } else { .cloud },
+                icon: if provider.icon != .none {
+                    provider.icon
+                } else if provider.signs_in { .fingerprint } else { .cloud },
             ) {
                 trailing: {
                     ui.MenuButton(
@@ -820,7 +822,7 @@ view agent_models_pane() {
         )
         ui.MenuButton("Add a provider", icon: .plus) {
             for preset in p.presets {
-                ui.MenuItem(preset.name) {
+                ui.MenuItem(preset.name, icon: preset.icon) {
                     on choose: models.add_preset(preset: preset.preset)
                 }
             }

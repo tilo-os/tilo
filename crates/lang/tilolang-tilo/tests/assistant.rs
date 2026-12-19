@@ -172,14 +172,20 @@ fn going_back_preserves_a_connection_and_clears_the_secret_before_switching() {
         "models",
         "tilo.models#ModelProviders",
         &json!({
-            "providers": [{"id": "kept", "name": "Workspace model", "protocol": "open-ai-compatible",
-            "endpoint": "https://example.com", "configured": false, "enabled": true, "models": []}],
+            "providers": [{"id": "kept", "name": "Workspace model", "protocol": "anthropic", "icon": "claude",
+            "endpoint": "https://api.anthropic.com", "configured": false, "enabled": true, "models": []}],
             "defaultProvider": null, "assignments": [], "presets": [], "local": null
         }),
     );
     let mut open = window(&ada);
     let sent = provider_host(&ada);
-    assert_shows(&mut open, "https://example.com");
+    assert_shows(&mut open, "https://api.anthropic.com");
+    assert!(
+        open.tree()
+            .of_kind("ui.Icon")
+            .into_iter()
+            .any(|node| { node.props.get("icon") == Some(&Value::text("claude")) })
+    );
     let input = key_of(&open, "ui.TextInput");
     open.edit(&input, &Value::text("discarded")).unwrap();
     open.poll_patches().unwrap();
@@ -187,6 +193,10 @@ fn going_back_preserves_a_connection_and_clears_the_secret_before_switching() {
     open.fire(&back, "press").unwrap();
     open.poll_patches().unwrap();
     assert_shows(&mut open, "Workspace model");
+    assert!(open.tree().of_kind("ui.ListRow").into_iter().any(|node| {
+        node.props.get("title") == Some(&Value::text("Workspace model"))
+            && node.props.get("icon") == Some(&Value::text("claude"))
+    }));
     choose_provider(&mut open, "Gemini");
     submit_provider(&mut open, &sent, true);
 }
