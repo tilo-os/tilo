@@ -173,10 +173,13 @@ impl crate::app::App {
         let Some(focused) = self.tree().focused else {
             return;
         };
-        if self
-            .perform_node_action(focused, &tilo_ui_base::a11y::Action::Activate)
-            .unwrap_or(false)
-        {
+        // Activation takes the accessibility route, which can report the action
+        // outside the widget's input handler. Carry only this key's own serial.
+        let serial = tilo_presentation::key_stamp(event).map(|(serial, _)| serial);
+        if tilo_actions::remote::press_points::handling(serial, || {
+            self.perform_node_action(focused, &tilo_ui_base::a11y::Action::Activate)
+                .unwrap_or(false)
+        }) {
             *handled = true;
             self.key_fallback_acted();
         }
