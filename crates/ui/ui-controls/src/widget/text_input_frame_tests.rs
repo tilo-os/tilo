@@ -860,3 +860,52 @@ fn a_read_only_field_draws_no_type_here_edge() {
         );
     }
 }
+
+#[test]
+fn quick_entry_hover_reverses_from_the_visible_edge_and_clears_the_last_frame() {
+    use tilo_process_services::time::{now, testing::with_monotonic_time};
+    use tilo_ui_base::offscreen::OffscreenRenderer;
+    let theme = Theme::light().with_reduce_motion(false);
+    let mut field = TextInput::local()
+        .with_placeholder("Add a subtask")
+        .with_entry(true);
+    field.placeholder_icon = Some(Icon::Plus);
+    field.apply_layout_external(Rect::new(12., 12., 188., 52.));
+    let mut renderer = OffscreenRenderer::new(200, 64);
+    let mut text = TextRenderer::new();
+    let mut paint = |field: &mut TextInput, theme: &Theme| {
+        let mut scene = Scene::new();
+        field.draw(&mut tilo_ui_base::draw::DrawCtx::new(
+            &mut scene,
+            Affine::IDENTITY,
+            &mut text,
+            theme,
+            tilo_ui_base::presence::PresenceCtx::empty().draw_env(),
+        ));
+        field.mark_drawn();
+        let pixels = renderer.render(&scene, theme.tokens.colors.surfaces.content);
+        OffscreenRenderer::sample(&pixels, 200, 100, 12)
+    };
+    let start = now();
+    let duration = theme.motion().fast();
+    let rest = paint(&mut field, &theme);
+    with_monotonic_time(start, || {
+        dispatch(&mut field, &cursor_moved(24., 23.));
+        assert_eq!(paint(&mut field, &theme), rest);
+        assert!(field.needs_animation_frame());
+    });
+    with_monotonic_time(start + duration / 3, || {
+        let halfway = paint(&mut field, &theme);
+        assert_ne!(rest, halfway);
+        dispatch(&mut field, &cursor_moved(240., 23.));
+        assert_eq!(paint(&mut field, &theme), halfway);
+    });
+    with_monotonic_time(start + duration * 8, || {
+        assert!(field.needs_redraw());
+        assert_eq!(paint(&mut field, &theme), rest);
+        assert!(!field.needs_animation_frame());
+        dispatch(&mut field, &cursor_moved(24., 23.));
+        assert_ne!(paint(&mut field, &theme.with_reduce_motion(true)), rest);
+        assert!(!field.needs_animation_frame());
+    });
+}

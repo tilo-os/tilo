@@ -492,6 +492,8 @@ pub struct TextInput {
     enter_submits: bool,
     submit_requested: bool,
     entry: bool,
+    entry_hover: Option<Box<tilo_ui_base::motion::Mark>>,
+    entry_fading: bool,
     leaving_commits: bool,
     /// Trailing show/hide control of a single-line secret field; it owns
     /// the reveal state. The plaintext still never reaches the a11y tree or
@@ -857,6 +859,8 @@ impl TextInput {
             enter_submits: false,
             submit_requested: false,
             entry: false,
+            entry_hover: None,
+            entry_fading: false,
             leaving_commits: false,
             reveal: RevealToggle::new(),
             reveal_node: None,
@@ -5524,7 +5528,13 @@ impl Widget for TextInput {
             tilo_ui_base::secret_paint::note_secret_painted();
         }
         let shape = RoundedRect::from_rect(self.rect, f64::from(theme.tokens.radii.control));
+        self.entry_fading = false;
         if !self.plain && !self.grouped_chrome {
+            self.follow_entry_hover(theme, now);
+            self.entry_fading = self
+                .entry_hover
+                .as_ref()
+                .is_some_and(|mark| mark.is_moving(now));
             self.draw_field_chrome(scene, transform, theme, &shape);
         }
         self.draw_accessory(scene, transform, theme);
@@ -6430,6 +6440,12 @@ impl Widget for TextInput {
         let reasons: Vec<&str> = [
             ("refused", self.refused),
             ("shake", self.shake.is_moving(now)),
+            (
+                "entry_hover",
+                self.entry_hover
+                    .as_ref()
+                    .is_some_and(|mark| mark.is_moving(now)),
+            ),
             ("completion", self.completion.is_animating()),
             ("wheel_glide", self.wheel_glide.is_active()),
         ]
@@ -6443,6 +6459,10 @@ impl Widget for TextInput {
     fn needs_animation_frame(&self) -> bool {
         self.refused
             || self.shake.is_moving(tilo_ui_base::motion::frame_now())
+            || self
+                .entry_hover
+                .as_ref()
+                .is_some_and(|mark| mark.is_moving(tilo_ui_base::motion::frame_now()))
             || self.completion.is_animating()
             || self.wheel_glide.is_active()
             || self
@@ -6689,7 +6709,10 @@ impl tilo_ui_base::widget::controls::ActionControls for TextInput {
 
 impl TextInput {
     pub fn paint_changed(&self) -> bool {
-        self.repaint || self.layout_dirty || tilo_ui_base::widget::redraw_or_children(false, self)
+        self.repaint
+            || self.layout_dirty
+            || self.entry_fading
+            || tilo_ui_base::widget::redraw_or_children(false, self)
     }
 
     /// Whether anyone else is shown in this field now (a peer's caret, their

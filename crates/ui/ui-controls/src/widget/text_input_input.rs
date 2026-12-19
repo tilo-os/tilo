@@ -8,6 +8,45 @@
 use super::*;
 
 impl TextInput {
+    fn quiet_entry(&self, theme: &Theme) -> bool {
+        (self.entry || !self.begin_event.is_none())
+            && self.placeholder_icon.is_some()
+            && self.shows_placeholder()
+            && !self.multiline
+            && !self.invalid
+            && !self.read_only
+            && !theme.colors_are_forced()
+            && !theme.tokens.colors.palette.high_contrast
+    }
+
+    // Only a hovered quick entry needs a transition. The insertion point
+    // and keyboard focus ring must be ready on the very first frame.
+    pub(super) fn follow_entry_hover(&mut self, theme: &Theme, now: Instant) {
+        if !self.is_hovered && self.entry_hover.is_none() {
+            return;
+        }
+        if self.is_focused
+            || self.effectively_disabled()
+            || theme.reduce_motion
+            || !self.quiet_entry(theme)
+        {
+            self.entry_hover = None;
+            return;
+        }
+        let mark = self.entry_hover.get_or_insert_with(Box::default);
+        if mark.is_on() != self.is_hovered {
+            mark.set(
+                self.is_hovered,
+                theme.motion(),
+                tilo_ui_base::tokens::MotionSource::Pointer,
+                now,
+            );
+        }
+        if !self.is_hovered && !mark.is_moving(now) {
+            self.entry_hover = None;
+        }
+    }
+
     pub fn draw_field_chrome(
         &self,
         scene: &mut Scene,
@@ -21,21 +60,27 @@ impl TextInput {
             focused: self.is_focused,
             disabled: self.effectively_disabled(),
         });
-        // A list's empty add action sits directly on the list. Once engaged,
-        // it wears the regular field edge without changing its hit area.
-        if (self.entry || !self.begin_event.is_none())
-            && self.placeholder_icon.is_some()
-            && self.shows_placeholder()
-            && !self.multiline
-            && !self.invalid
-            && !self.read_only
-            && !shown.disabled
-            && !shown.focused
-            && !shown.hovered
-            && !theme.colors_are_forced()
-            && !theme.tokens.colors.palette.high_contrast
-        {
+        // Fade only the field surface. The placeholder stays legible and
+        // stationary throughout, including when the pointer turns back.
+        let alpha = if !shown.disabled && !shown.focused && self.quiet_entry(theme) {
+            self.entry_hover.as_ref().map_or_else(
+                || if shown.hovered { 1.0 } else { 0.0 },
+                |mark| mark.level(tilo_ui_base::motion::frame_now()),
+            )
+        } else {
+            1.0
+        };
+        if alpha <= 0.0 {
             return;
+        }
+        if alpha < 1.0 {
+            scene.push_layer(
+                vello::peniko::Fill::NonZero,
+                BlendMode::default(),
+                alpha,
+                transform,
+                shape,
+            );
         }
         paint_field_chrome(
             scene,
@@ -43,13 +88,16 @@ impl TextInput {
             theme,
             shape,
             FieldState {
-                hovered: shown.hovered,
+                hovered: shown.hovered || alpha < 1.0,
                 focused: shown.focused,
                 invalid: self.invalid,
                 disabled: shown.disabled,
                 read_only: self.read_only,
             },
         );
+        if alpha < 1.0 {
+            scene.pop_layer();
+        }
     }
 
     pub fn handle_cursor_moved(
