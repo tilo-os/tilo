@@ -1129,3 +1129,31 @@ mod export_reads {
         }
     }
 }
+
+/// Keep the peer's receipt cases tied to the actual storage paths and edit rights.
+/// Only the fields and verb exercised by those cases are part of this contract.
+#[test]
+fn artwork_matches_the_peer_receipt_contract() {
+    use tilo_resource::surface::{Surface, surface_of};
+
+    let actual = surface_of::<Artwork>();
+    let expected: Surface = serde_json::from_str(include_str!(
+        "../../../core/tilo-peer-state/src/artwork_receipt.json"
+    ))
+    .unwrap();
+    assert_eq!(actual.kind, expected.kind);
+    assert_eq!(actual.version, expected.version);
+    assert!(actual.fields.iter().all(|field| !field.unit));
+    for field in expected.fields {
+        let published = actual.fields.iter().find(|f| f.path == field.path).unwrap();
+        assert_eq!(published.ty, field.ty, "{}", field.path);
+        assert_eq!(published.stored, field.stored, "{}", field.path);
+        assert_eq!(published.readonly, field.readonly, "{}", field.path);
+    }
+    let [edit] = expected.verbs.as_slice() else {
+        panic!("the receipt contract exercises one direct edit");
+    };
+    let published = actual.verbs.iter().find(|v| v.id == edit.id).unwrap();
+    assert_eq!(published.kind, edit.kind);
+    assert_eq!(published.writes, edit.writes);
+}

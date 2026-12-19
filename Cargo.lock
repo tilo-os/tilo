@@ -19400,7 +19400,6 @@ dependencies = [
  "tilo-automerge",
  "tilo-automerge-fork",
  "tilo-automerge-isolate",
- "tilo-canvas-engine",
  "tilo-capabilities",
  "tilo-clock",
  "tilo-collab-admission",

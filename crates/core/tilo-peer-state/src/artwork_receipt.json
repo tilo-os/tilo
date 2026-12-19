@@ -1,0 +1,12 @@
+{
+  "kind": "canvas.artwork",
+  "label": "Artwork",
+  "version": 1,
+  "fields": [
+    { "path": "title", "type": "text" },
+    { "path": "layers", "stored": "keyed", "type": { "collection": { "named": "Layer" } } },
+    { "path": "layers.*.order", "type": "text", "readonly": true },
+    { "path": "layers.*.mask_of", "type": "text", "readonly": true }
+  ],
+  "verbs": [{ "id": "type", "kind": "undoable", "writes": ["record"] }]
+}

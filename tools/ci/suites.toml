@@ -1280,6 +1280,11 @@ readers = [
 ]
 
 [[cargo]]
+package = "tilo-canvas-engine"
+inputs = ["crates/core/tilo-peer-state/src/artwork_receipt.json"]
+readers = ["crates/engines/canvas-engine/src/resource.rs"]
+
+[[cargo]]
 package = "onboarding-walk"
 # The names test reads setup's app, whose controls it walks.
 inputs = ["apps/tl/onboarding/app.tl"]

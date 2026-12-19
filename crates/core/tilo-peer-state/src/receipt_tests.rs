@@ -2233,9 +2233,8 @@ fn an_earlier_versions_write_of_a_now_read_only_unit_is_set_aside() {
     );
 }
 
-/// The artwork as the app publishes it: the surface a peer decides a typed edit against,
-/// generated from the real model. Some of its fields inside the record unit are read-only, so
-/// its direct-edit verb still names the record unit.
+/// The receipt-relevant part of the artwork surface. The Canvas engine checks this
+/// contract against its generated model so the peer need not link a drawing engine.
 struct ArtworkKind;
 
 impl SurfaceSource for ArtworkKind {
@@ -2245,7 +2244,7 @@ impl SurfaceSource for ArtworkKind {
         _: Option<&str>,
         _: Option<&[u8; 32]>,
     ) -> Option<Arc<dyn ReceiptSurface>> {
-        let surface = tilo_resource::surface::surface_of::<tilo_canvas_engine::model::Artwork>();
+        let surface = serde_json::from_str(include_str!("artwork_receipt.json")).unwrap();
         Some(Arc::new(collab_types::surface::KindSurface::new(Arc::new(
             surface,
         ))))
@@ -2469,7 +2468,7 @@ fn a_whole_record_edit_that_drops_the_unit_index_from_a_peer_is_refused() {
 }
 
 /// A device stamps a rename of an artwork's title as the direct-edit verb: the receiving peer
-/// admits it under the real surface the canvas publishes, whose record unit offers edits though
+/// admits it under the Canvas receipt contract, whose record unit offers edits though
 /// some fields inside it only their verbs change, and the record holds the new title.
 #[test]
 fn a_typed_rename_of_an_artwork_from_a_peer_is_admitted() {
@@ -2603,6 +2602,15 @@ fn a_whole_record_edit_of_a_read_only_field_nested_in_the_record_unit_is_refused
     });
     let refused = receive(&mut peer, &guest, write).unwrap_err();
     assert!(refused.contains("field edit at (document)"), "{refused}");
+
+    let retry = whole_write(&peer, (&key, &guest), 2, rename_artwork);
+    receive(&mut peer, &guest, retry).expect("a rename after the refused mask edit");
+    rename_held(&peer);
+    let doc = AutoCommit::load(&peer.document(APP, RECORD).unwrap()).unwrap();
+    assert!(
+        doc.get(ROOT, "layers").unwrap().is_none(),
+        "mask stayed out"
+    );
 }
 
 /// A restore writes what the version it restores held, which the change names nowhere: no peer

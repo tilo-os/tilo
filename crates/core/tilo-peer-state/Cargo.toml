@@ -115,8 +115,6 @@ tracing-subscriber.workspace = true
 tilo-workspace-service = { path = "../tilo-workspace-service", features = ["apps", "device-keys", "test-support"] }
 # The surface a kind publishes, generated from its model: what a peer decides a change against.
 tilo-resource = { path = "../tilo-resource" }
-# A real kind whose read-only fields sit inside the record unit: what a typed edit still writes.
-tilo-canvas-engine = { path = "../../engines/canvas-engine" }
 tilo-files = { path = "../../platform/tilo-files", features = ["test-support"] }
 iroh-base = { workspace = true, features = ["key"] }
 tilo-test-env = { path = "../../../tools/test-env" }
