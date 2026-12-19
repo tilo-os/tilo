@@ -13,13 +13,20 @@ fn tile_hue(identity: &str) -> crate::tokens::colors::PresenceHue {
     use crate::tokens::colors::PresenceHue;
     match identity {
         "layout-grid" | "bookmark" | "book-open" | "film" | "play" | "user-plus" | "command"
-        | "keyboard" => PresenceHue::Violet,
-        "folder" | "folder-open" | "cloud-sun" | "cloud" | "globe" | "printer" => PresenceHue::Sky,
-        "users" | "monitor" | "picture-in-picture-2" | "rss" | "pen-tool" => PresenceHue::Orange,
-        "map-pin" | "bot" | "fingerprint" | "lock" | "screen-share" => PresenceHue::Teal,
-        "notebook" => PresenceHue::Amber,
-        "file-text" | "mail" | "inbox" | "file-code" | "code" | "store" | "shopping-bag"
-        | "history" | "hard-drive" | "gauge" | "timer" => PresenceHue::Blue,
+        | "keyboard" | "scan-line" | "list-video" | "sparkles" => PresenceHue::Violet,
+        "folder" | "folder-open" | "cloud-sun" | "cloud" | "globe" | "printer" | "send" => {
+            PresenceHue::Sky
+        }
+        "users" | "monitor" | "picture-in-picture-2" | "rss" | "pen-tool" | "archive" => {
+            PresenceHue::Orange
+        }
+        "map-pin" | "bot" | "fingerprint" | "lock" | "screen-share" | "chart-pie" | "list"
+        | "square-pen" => PresenceHue::Teal,
+        "notebook" | "sticky-note" => PresenceHue::Amber,
+        "message-circle" | "file-search" | "file-text" | "mail" | "inbox" | "file-code"
+        | "code" | "store" | "shopping-bag" | "history" | "hard-drive" | "gauge" | "timer" => {
+            PresenceHue::Blue
+        }
         "message-square" | "messages-square" | "table" => PresenceHue::Green,
         _ => PresenceHue::of_identity(identity),
     }
@@ -39,7 +46,19 @@ fn tile_stops(
     static DARK: OnceLock<[PresencePalette; 3]> = OnceLock::new();
     // Paper illustrations keep their colour at night. A small amber tile
     // needs a warm shadow: mapping yellow to low lightness turns it brown.
-    if identity == "notebook" {
+    if identity == "sparkles" {
+        return if dark {
+            [(105, 168, 247), (83, 83, 214), (86, 47, 163)]
+        } else {
+            [(119, 194, 255), (87, 106, 238), (104, 59, 204)]
+        }
+        .map(|(r, g, b)| Color::from_rgb8(r, g, b));
+    }
+    if identity == "circle-play" {
+        return [CORAL, [222, 39, 63, 255], [170, 20, 43, 255]]
+            .map(|[r, g, b, a]| Color::from_rgba8(r, g, b, a));
+    }
+    if matches!(identity, "notebook" | "sticky-note") {
         return if dark {
             [(255, 201, 61), (244, 153, 27), (202, 96, 19)]
         } else {
@@ -582,6 +601,115 @@ const INVITE: &[Layer] = &[
     ),
     (GOLD, "M18 6H21V10H25V13H21V17H18V13H14V10H18Z"),
 ];
+// The main star is offset to leave the two smaller glints clear at compact sizes.
+const ASSISTANT: &[Layer] = &[
+    (SHADE, "M10 5Q12 13 20 14Q12 16 10 24Q8 16 0 14Q8 13 10 5Z"),
+    (
+        PAPER,
+        "M9 4Q10 1 11 4C12 9 14 11 19 12Q22 13 19 14C14 15 12 17 11 22Q10 25 9 22C8 17 6 15 1 14Q-2 13 1 12C6 11 8 9 9 4Z",
+    ),
+    (FOLD, "M10 13L19 14C14 15 12 17 11 22Q10 25 9 22Z"),
+    (PAPER, "M19 0Q20 4 24 5Q20 6 19 10Q18 6 14 5Q18 4 19 0Z"),
+    (
+        GOLD,
+        "M20 17Q21 20 24 21Q21 22 20 24Q19 22 16 21Q19 20 20 17Z",
+    ),
+];
+const MESSAGES: &[Layer] = &[
+    (SHADE, "M12 3C-1 3 -2 15 5 19L3 24L10 22C26 24 29 3 12 3Z"),
+    (PAPER, "M12 2C-1 2 -2 14 5 18L3 23L10 21C26 23 29 2 12 2Z"),
+    (
+        SKY,
+        "M5 12A1.5 1.5 0 1 0 8 12A1.5 1.5 0 1 0 5 12ZM10.5 12A1.5 1.5 0 1 0 13.5 12A1.5 1.5 0 1 0 10.5 12ZM16 12A1.5 1.5 0 1 0 19 12A1.5 1.5 0 1 0 16 12Z",
+    ),
+];
+const CAPTURES: &[Layer] = &[
+    (
+        PAPER,
+        "M0 9V4Q0 1 3 1H9V4H3V9ZM15 1H21Q24 1 24 4V9H21V4H15ZM0 15H3V20H9V23H3Q0 23 0 20ZM21 15H24V20Q24 23 21 23H15V20H21Z",
+    ),
+    (SHADE, "M6 13A6 6 0 1 0 18 13A6 6 0 1 0 6 13Z"),
+    (PAPER, "M6 12A6 6 0 1 0 18 12A6 6 0 1 0 6 12Z"),
+    (CORAL, "M8 12A4 4 0 1 0 16 12A4 4 0 1 0 8 12Z"),
+];
+const REQUEST: &[Layer] = &[
+    (SHADE, "M0 12L24 2L15 24L10 17L7 20V15Z"),
+    (FOLD, "M7 13L24 1L8 20Z"),
+    (PAPER, "M0 10L24 1L7 14ZM10 16L24 1L16 23Z"),
+    (INK, "M8 20L10 16L12 18Z"),
+];
+const USAGE: &[Layer] = &[
+    (SHADE, "M11 3A10.5 10.5 0 1 0 21.5 13.5H11Z"),
+    (PAPER, "M11 2A10.5 10.5 0 1 0 21.5 12.5H11Z"),
+    (GOLD, "M13 0V10.5H23.5A10.5 10.5 0 0 0 13 0Z"),
+    (MINT, "M11 12.5L18.4 19.9Q21.5 17 21.5 12.5Z"),
+];
+const SCRATCH: &[Layer] = &[
+    (SHADE, "M2 4H22V16L15 23H2Z"),
+    (PAPER, "M2 4Q2 2 4 2H20Q22 2 22 4V15L15 22H4Q2 22 2 20Z"),
+    (FOLD, "M6 22L16 15L15 22Z"),
+    (GOLD, "M15 22V17Q15 15 17 15H22Z"),
+    (INK, "M5 7H18V9H5ZM5 12H13V14H5Z"),
+];
+const SNIPPETS: &[Layer] = &[
+    (FOLD, "M1 6Q1 3 4 3H20V18Q20 21 17 21H4Q1 21 1 18Z"),
+    (PAPER, "M1 5Q1 2 4 2H20V15Q20 18 17 18H4Q1 18 1 15Z"),
+    (
+        INK,
+        "M8 5L10 7L6 10L10 13L8 15L3 10ZM14 5L19 10L14 15L12 13L16 10L12 7Z",
+    ),
+    (GOLD, "M14 18L21 11L24 14L17 21L13 22Z"),
+];
+const LOGS: &[Layer] = &[
+    (
+        NAVY,
+        "M0 5Q0 2 3 2H21Q24 2 24 5V19Q24 22 21 22H3Q0 22 0 19Z",
+    ),
+    (MINT, "M3 6H6V9H3ZM3 11H6V14H3Z"),
+    (GOLD, "M3 16H6V19H3Z"),
+    (FOLD, "M8 6H21V8H8ZM8 11H16V13H8ZM8 16H19V18H8Z"),
+];
+const INSPECT: &[Layer] = &[
+    (
+        NAVY,
+        "M1 4Q1 1 4 1H17Q20 1 20 4V18Q20 21 17 21H4Q1 21 1 18Z",
+    ),
+    (
+        MINT,
+        "M4 5H7V8H4ZM9 5H12V8H9ZM14 5H17V8H14ZM4 10H7V13H4ZM4 15H7V18H4Z",
+    ),
+    (PAPER, "M16 17L19 14L24 20L21 23Z"),
+    (PAPER, "M8 14A6.5 6.5 0 1 0 21 14A6.5 6.5 0 1 0 8 14Z"),
+    (SKY, "M10.5 14A4 4 0 1 0 18.5 14A4 4 0 1 0 10.5 14Z"),
+];
+const STREAM: &[Layer] = &[
+    (SHADE, "M1 13A11 11 0 1 0 23 13A11 11 0 1 0 1 13Z"),
+    (PAPER, "M1 12A11 11 0 1 0 23 12A11 11 0 1 0 1 12Z"),
+    (CORAL, "M9 5.5L19 12L9 18.5Z"),
+];
+const VIDEOS: &[Layer] = &[
+    (
+        NAVY,
+        "M0 5Q0 2 3 2H21Q24 2 24 5V19Q24 22 21 22H3Q0 22 0 19Z",
+    ),
+    (FOLD, "M3 6H21V8H3ZM3 11H11V13H3ZM3 16H9V18H3Z"),
+    (GOLD, "M14 10L22 15L14 20Z"),
+];
+const PLAYBACK: &[Layer] = &[
+    (SHADE, "M5 4Q5 1 8 3L22 13L8 23Q5 25 5 22Z"),
+    (PAPER, "M5 3Q5 0 8 2L22 12L8 22Q5 24 5 21Z"),
+    (FOLD, "M5 21L22 12L8 22Q5 24 5 21Z"),
+];
+const BACKUPS: &[Layer] = &[
+    (SHADE, "M2 6H22V20Q22 23 19 23H5Q2 23 2 20Z"),
+    (FOLD, "M2 6H22V19Q22 22 19 22H5Q2 22 2 19Z"),
+    (SHADE, "M2 7H22V11H2Z"),
+    (PAPER, "M0 5Q0 2 3 2H21Q24 2 24 5V7Q24 9 22 9H2Q0 9 0 7Z"),
+    (
+        INK,
+        "M8 15Q8 13.5 9.5 13.5H14.5Q16 13.5 16 15Q16 16.5 14.5 16.5H9.5Q8 16.5 8 15Z",
+    ),
+];
 const ACTIVITY: &[Layer] = &[
     (PAPER, "M4 5A10 10 0 1 1 2 15L5 14A7 7 0 1 0 6 8L10 11H1V2Z"),
     (GOLD, "M11 7H13V12L17 14L16 16L11 13Z"),
@@ -642,7 +770,18 @@ fn layers(icon: &str) -> &'static [Layer] {
         "table" => SHEET,
         "monitor" | "picture-in-picture-2" => SLIDES,
         "bookmark" | "book-open" => READER,
-        "film" | "play" => VIDEO,
+        "film" => VIDEO,
+        "play" => PLAYBACK,
+        "list-video" => VIDEOS,
+        "circle-play" => STREAM,
+        "file-search" => INSPECT,
+        "list" => LOGS,
+        "square-pen" => SNIPPETS,
+        "sticky-note" => SCRATCH,
+        "chart-pie" => USAGE,
+        "send" => REQUEST,
+        "scan-line" => CAPTURES,
+        "message-circle" => MESSAGES,
         "file-code" | "code" => CODE,
         "globe" => BROWSER,
         "store" | "shopping-bag" => STORE,
@@ -650,6 +789,8 @@ fn layers(icon: &str) -> &'static [Layer] {
         "bot" => AGENT,
         "user-plus" => INVITE,
         "history" => ACTIVITY,
+        "sparkles" => ASSISTANT,
+        "archive" => BACKUPS,
         "pen-tool" => PEN,
         "fingerprint" | "lock" => VAULT,
         "printer" => PRINT,
@@ -752,7 +893,25 @@ mod tests {
     #[test]
     fn native_and_web_have_the_same_marks_and_leave_other_apps_their_glyph() {
         let mut scene = Scene::new();
+        let mut marks = std::collections::HashMap::new();
         for package in [
+            "snippets",
+            "video-editor",
+            "tube",
+            "playback",
+            "disk-usage",
+            "disks",
+            "api-tester",
+            "captures",
+            "messages",
+            "scratchpad",
+            "logs",
+            "hex-editor",
+            "assistant",
+            "backups",
+            "activity",
+            "ebook",
+            "canvas",
             "notes",
             "word-processor",
             "file-explorer",
@@ -781,6 +940,11 @@ mod tests {
         ] {
             let icon = crate::icons::app_glyph(package, None);
             assert!(illustrated(icon.name()), "{package} lost its artwork");
+            let mut svg = String::new();
+            write_svg(&mut svg, icon);
+            if let Some(other) = marks.insert(svg, package) {
+                panic!("{package} and {other} have identical dock artwork");
+            }
         }
         assert!(!illustrated("plus"));
         for icon in Icon::ALL {
