@@ -172,6 +172,28 @@
           }
         },
         {
+          "files_shown": {
+            "app": "so.tilo.video",
+            "see": ["walk.mp4", "Bookmark this moment"],
+            "absent": ["Drop a video to play", "Can't play this video yet"]
+          }
+        },
+        {
+          "read": {
+            "handler_root": "tl:so.tilo.video:root-pu5odurn",
+            "record": {
+              "app": "so.tilo.video",
+              "with_action": "open_video"
+            },
+            "is": {
+              "fields.clips.count": 1,
+              "fields.clips.items.0.fields.title": "walk.mp4"
+            },
+            "within": 0,
+            "private": true
+          }
+        },
+        {
           "close_app": "so.tilo.video"
         }
       ],
@@ -363,6 +385,12 @@
           ]
         },
         {
+          "files_shown": {
+            "app": "so.tilo.music",
+            "see": ["walk", "Pause"]
+          }
+        },
+        {
           "read": {
             "handler_root": "tl:so.tilo.music:root-aymfw7yu",
             "record": {
@@ -371,6 +399,7 @@
             },
             "is": {
               "fields.tracks.count": 1,
+              "fields.tracks.items.0.fields.title": "walk",
               "fields.history.count": 1,
               "fields.history.items.0.fields.title": "walk"
             },
@@ -509,6 +538,30 @@
           }
         },
         {
+          "read": {
+            "handler_root": "tl:so.tilo.hex-editor:root-v5bn27jt",
+            "record": {
+              "app": "so.tilo.hex-editor",
+              "with_action": "open_file"
+            },
+            "is": {
+              "fields.documents.count": 1,
+              "fields.documents.items.0.fields.name": "walk.bin",
+              "fields.documents.items.0.fields.length": 7,
+              "fields.documents.items.0.fields.opened": 1,
+              "fields.documents.items.0.fields.edited": 0
+            },
+            "within": 0,
+            "private": true
+          }
+        },
+        {
+          "files_shown": {
+            "app": "so.tilo.hex-editor",
+            "see": ["walk.bin, 7 bytes, cursor at 00000000, overwrite mode, little endian"]
+          }
+        },
+        {
           "chord": [
             "Control",
             "f"
@@ -517,6 +570,12 @@
         {
           "wait_for": {
             "shown": "de ad be ef"
+          }
+        },
+        {
+          "files_shown": {
+            "app": "so.tilo.hex-editor",
+            "see": ["de ad be ef"]
           }
         },
         {
@@ -529,9 +588,24 @@
           "must": {
             "see": [
               "1 of 1",
-              "Next match"
+              {"menuitem": "Next match"}
             ],
             "within": 30
+          }
+        },
+        {
+          "count": {
+            "see": "Next match",
+            "is": 1,
+            "within": 0
+          }
+        },
+        {
+          "files_shown": {
+            "app": "so.tilo.hex-editor",
+            "see": ["1 of 1"],
+            "once": ["Next match"],
+            "absent": ["Nothing was found"]
           }
         },
         {

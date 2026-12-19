@@ -1517,8 +1517,12 @@ class FilesDispatch(unittest.TestCase):
 
     def test_file_handlers_read_the_live_document_in_either_catalogue_order(self):
         for step, root_id, answer, action in [
-                ("music", "aymfw7yu", {"tracks": {"count": 1}, "history": {
-                    "count": 1, "items": [{"fields": {"title": "walk"}}]}}, "read"),
+                ("video", "pu5odurn", {"clips": {"count": 1, "items": [
+                    {"fields": {"title": "walk.mp4"}}]}}, "read"),
+                ("hex", "v5bn27jt", {"documents": {"count": 1, "items": [
+                    {"fields": {"name": "walk.bin", "length": 7, "opened": 1, "edited": 0}}]}}, "read"),
+                ("music", "aymfw7yu", {key: {"count": 1, "items": [{"fields": {"title": "walk"}}]}
+                                        for key in ("tracks", "history")}, "read"),
                 ("photo", "j45kskqf", {"photos": {"count": 1, "items": [
                     {"fields": {"name": "walk.png", "picture_state": "here"}}]}}, "read"),
                 ("code", "a34gxw47", {"files": {"count": 1, "items": [
@@ -1538,6 +1542,91 @@ class FilesDispatch(unittest.TestCase):
                         "address": {"resource": root, "action": action}})
                     self.assertEqual(call["argument"], {"Json": {"sheet": "walk", "range": "A1:B2"}}
                                      if step == "sheets" else "None")
+
+    def test_files_rejects_empty_or_wrong_media_and_reopened_or_changed_bytes(self):
+        def collection(*rows):
+            return {"count": len(rows), "items": [{"fields": row} for row in rows]}
+
+        def rejects(step, root, **fields):
+            with self.subTest(step=step, fields=fields):
+                read, _ = self.handler_read(step, root, fields)
+                with self.assertRaises(walk.Failed):
+                    self.driver.op_read(read)
+                self.assertEqual(len(self.calls), 1)
+
+        rejects("video", "pu5odurn", clips=collection())
+        rejects("video", "pu5odurn", clips=collection({"title": "old.mp4"}))
+        rejects("music", "aymfw7yu", history=collection({"title": "walk"}),
+                tracks=collection({"title": "old"}))
+        document = {"name": "walk.bin", "length": 7, "opened": 1, "edited": 0}
+        rejects("hex", "v5bn27jt", documents=collection(document, document))
+        for change in ({"opened": 2}, {"name": "old.bin"}, {"length": 8}, {"edited": 1}):
+            rejects("hex", "v5bn27jt", documents=collection({**document, **change}))
+
+    def test_viewer_outcomes_belong_to_the_opened_client_only(self):
+        def target(name, shown=True):
+            rect = [40, 112, 32, 32]
+            return {"name": name, "role": "Label", "actions": [], "pressable": False,
+                    "rect": rect, "shown": rect if shown else None}
+
+        def control(req):
+            if req["op"] != "list_targets":
+                return self.handler_control(req)
+            self.assertEqual(req["client"], {"window": 11, "tab": 15, "app_id": app,
+                                             "workspace": WORKSPACE, "geometry": [0, 52, 1280, 662]})
+            return {"stamp": "ab" * 32, "targets": visible}
+
+        for step, root in (("hex", "v5bn27jt"), ("music", "aymfw7yu"), ("video", "pu5odurn")):
+            self.handler_read(step, root, {})
+            app = self.driver.opening_file
+            self.driver.session.control = control
+            checks = [op for op in self.ops[step] if "files_shown" in op]
+            self.assertEqual(len(checks), 3 if step == "hex" else 1)
+            for op in checks:
+                spec = op["files_shown"]
+                names = spec["see"] + spec.get("once", [])
+                visible = [target(name) for name in names]
+                self.driver.op(op)
+                for name in names:
+                    with self.subTest(step=step, missing=name), self.assertRaises(walk.Failed):
+                        visible = [target(n, n != name) for n in names]
+                        self.driver.op(op)
+                visible = [dict(target(n), shown=[1500, 100, 30, 30]) for n in names]
+                with self.assertRaises(walk.Failed):
+                    self.driver.op(op)
+                for extra in spec.get("absent", []) + spec.get("once", []):
+                    visible = [target(n) for n in names] + [target(extra, False)]
+                    self.driver.op(op)
+                    visible.append(target(extra))
+                    with self.subTest(step=step, extra=extra), self.assertRaises(walk.Failed):
+                        self.driver.op(op)
+            visible = [target(n) for n in names]
+            original = self.held[-1]
+            for change in ({"app_id": "so.tilo.other"}, {"window": 12}, {"tab": 16},
+                           {"active": False}):
+                self.held[-1] = dict(original, **change)
+                with self.subTest(change=change), self.assertRaises(walk.Failed):
+                    self.driver.op(op)
+            self.assertFalse(self.calls)
+
+    def test_hex_search_needs_one_visible_next_match_even_with_a_closed_menu(self):
+        result, = [op["must"] for op in self.ops["hex"] if "must" in op]
+        check, = [op["count"] for op in self.ops["hex"]
+                  if op.get("count", {}).get("see") == "Next match"]
+        hidden = {"name": "Next match", "shown": None}
+        button = {"name": "Next match", "rect": [40, 112, 32, 32]}
+        found = {"name": "1 of 1", "rect": [80, 120, 26, 16]}
+        for controls in ([hidden, button], [button, hidden]):
+            self.session.targets.return_value = [found, *controls]
+            self.driver.op_must(dict(result, within=0))
+            self.driver.op_count(check)
+        for controls in ([hidden], [button, button]):
+            self.session.targets.return_value = [found, *controls]
+            with self.assertRaises(walk.Failed):
+                self.driver.op_count(dict(check, within=0))
+        self.session.targets.return_value = [button]
+        with self.assertRaises(walk.Failed):
+            self.driver.op_must(dict(result, within=0))
 
     def test_unbound_file_handler_reads_never_dispatch(self):
         for change in ("alias_only", "missing_read", "wrong_marker_peer", "wrong_read_peer",

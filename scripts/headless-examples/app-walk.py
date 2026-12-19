@@ -3774,6 +3774,23 @@ class Walk:
             raise Failed("the Files workspace changed during the call")
         return output
 
+    def op_files_shown(self, value):
+        """Check one frame of the opened client. The desktop listing also includes Files
+        and shell controls, so it alone cannot establish what this viewer shows."""
+        app = value["app"]
+        if self.opening_file != app or not self.file_handler or not self.files_instance:
+            raise Failed("no matching Files viewer")
+        window = self.file_destination(app)
+        workspace = self.files_instance[2]
+        if not window or self.file_handler != (app, window["window"], window["tab"], workspace):
+            raise Failed("the Files viewer changed")
+        controls, _ = client_targets(self.session, dict(window, workspace_id=workspace))
+        names = [t["name"] for t in self.targets_inside(window["surface"]["geometry"], controls)]
+        if (any(name not in names for name in value["see"])
+                or any(name in names for name in value.get("absent", []))
+                or any(names.count(name) != 1 for name in value.get("once", []))):
+            raise Failed("the opened Files viewer did not show the expected controls")
+
     def op_files_here(self, folder):
         """Read the single session the author sees and the folder its list stands in."""
         output = self.files_call("read", {"field": "sessions"})
