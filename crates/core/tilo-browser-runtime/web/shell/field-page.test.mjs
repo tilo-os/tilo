@@ -4199,6 +4199,28 @@ test('turning up magnification on a packed dock keeps lifting the pointed app', 
   }
 });
 
+test('jumping to the outside of a moving dock icon keeps the click on that app', async t => {
+  const tab = await dockFixture(t);
+  for (const vertical of [false, true]) {
+    for (const i of [2,3,2,1]) {
+      const point = await tab.evaluate(`(() => {
+        const row = document.querySelectorAll('.w-drag-run')[+${vertical}];
+        const r = row.querySelectorAll('button')[${i}].getBoundingClientRect();
+        const x = r.x+r.width/2, y = r.y+r.height/2;
+        const edge = ${i}-2;
+        return ${vertical} ? {x,y:y+edge*(r.height/2-3)} : {x:x+edge*(r.width/2-3),y};
+      })()`);
+      await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+      await settledDock(tab, vertical);
+      for (const type of ['mousePressed','mouseReleased']) {
+        await tab.send('Input.dispatchMouseEvent', {type, ...point, button:'left',
+          buttons:type === 'mousePressed' ? 1 : 0, clickCount:1});
+      }
+      assert.deepEqual(await tab.evaluate('window.dockClicks?.splice(0)'), ['app' + i]);
+    }
+  }
+});
+
 test('a jump to the painted centre of a dock shortcut keeps that app under the pointer', async t => {
   const tab = await dockFixture(t);
   for (const compact of [true, false]) {

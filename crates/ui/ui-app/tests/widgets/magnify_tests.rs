@@ -215,20 +215,20 @@ fn keyboard_focus_moves_the_wave_until_the_pointer_moves_again() {
 
 #[test]
 fn jumping_to_a_displaced_shortcut_keeps_it_under_the_pointer() {
+    use tilo_process_services::time::testing::with_monotonic_time;
     use tilo_ui_app::widget::arrange::{Align, Distribute, Row as Shelf};
-    use tilo_ui_app::widget::{ButtonProps, ButtonRole, ControlSize};
+    use tilo_ui_app::widget::{ButtonRole, ControlSize};
 
     for zoom in [0.65, 1.5] {
+        let clicked = Rc::new(Cell::new(None));
         let mut row = Shelf::row().gap(Rhythm::Tight).align(Align::End);
         for index in 0..6 {
             let key = format!("app-{index}");
-            let tile = <Button as Described>::from_props(
-                &format!("t{index}"),
-                ButtonProps {
-                    role: Some(ButtonRole::Tile),
-                    ..tile_props(ControlSize::Large)
-                },
-            );
+            let hit = Rc::clone(&clicked);
+            let tile = Button::icon_only(&format!("t{index}"), Icon::X, &key)
+                .role(ButtonRole::Tile)
+                .control_size(ControlSize::Large)
+                .on_click(move || hit.set(Some(index)));
             row = row.push(Box::new(Magnify::from_props(
                 &key,
                 MagnifyProps {
@@ -274,6 +274,34 @@ fn jumping_to_a_displaced_shortcut_keeps_it_under_the_pointer() {
                 hit.height() >= rest * (1.0 + zoom) - 2.0,
                 "{name} stopped at {hit:?} at {zoom}"
             );
+        }
+
+        // The outside of the displaced face can be beyond the centre
+        // of another resting shortcut. Keep the actual hit throughout
+        // the approach and through the click in both directions.
+        for (index, direction) in [(4, 1.0), (2, -1.0)] {
+            let middle = driver.targets()["t3"].center();
+            driver.hover_at(middle.x, middle.y);
+            assert!(settle(&mut driver, &mut Vec::new()));
+            let name = format!("t{index}");
+            let face = driver.targets()[&name];
+            let point = face.center() + Vec2::new(direction * (face.width() / 2.0 - 3.0), 0.0);
+            let start = Instant::now();
+            with_monotonic_time(start, || driver.hover_at(point.x, point.y));
+            for ms in [0, 16, 32, 48, 80, 128, 200, 400] {
+                with_monotonic_time(start + Duration::from_millis(ms), || {
+                    driver.poll_frame().unwrap();
+                    let tile = driver.targets()[&name];
+                    assert!(
+                        tile.contains(point),
+                        "{name} lost {point:?} at {ms}ms at zoom {zoom}: {face:?} to {tile:?}"
+                    );
+                });
+            }
+            with_monotonic_time(start + Duration::from_millis(420), || {
+                driver.click_at(point.x, point.y);
+            });
+            assert_eq!(clicked.take(), Some(index));
         }
     }
 }

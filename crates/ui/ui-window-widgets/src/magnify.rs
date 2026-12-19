@@ -148,12 +148,27 @@ fn jump_offset(widget: &dyn Widget, at: Point, distance: f64, horizontal: bool) 
                 tile.rest.center().y - tile.rect.center().y,
             )
         };
+        if distance < width * 0.5 {
+            return None;
+        }
+        // On the outer half of a displaced face the pointer may already
+        // be beyond the resting slot. Following it there would push this
+        // shortcut back past the pointer. Aim at the slot centre and keep
+        // some lift on the incoming side for the overhang. Sample only
+        // the pre-jump geometry, just as for a hit on the painted centre.
+        if delta * shift < 0.0 {
+            let overhang = ((delta - shift).abs() - width * 0.5).max(0.0);
+            // At high zoom even the centre can overhang. Blend back to
+            // a centred peak there, including subpixel landing positions.
+            // A centred shelf puts half its added width on each side.
+            let bias = (2.0 * overhang.min(delta.abs())).min(width);
+            return Some(shift - delta + shift.signum() * bias);
+        }
         // A jump to the resting centre must give the same wave from
         // either direction. Only compensate when the painted centre
         // is closer, tapering to zero halfway between the two.
         let reach = 0.5 * width.min(shift.abs());
-        return (distance >= width * 0.5 && reach > 0.0)
-            .then(|| shift * falloff(delta.abs() / reach));
+        return (reach > 0.0).then(|| shift * falloff(delta.abs() / reach));
     }
     let mut found = None;
     widget.for_each_child(&mut |child| {

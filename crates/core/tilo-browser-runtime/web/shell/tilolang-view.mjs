@@ -4398,6 +4398,9 @@ function dockMotion(surface, followDock) {
       // Sample once per frame irrespective of the number of tiles.
       const tracking = duration ? Math.exp(-dt * 9 / duration) : 0;
       axis = aim;
+      // Keep the light and caption at the real pointer. Only the wave
+      // uses the correction captured on entry to a displaced face.
+      const peak = axis + (pointer?.bias ?? 0);
       // Solve one critically damped spring for the whole shelf. A reversal
       // starts at the painted height without coasting away from the pointer.
       // Integrate elapsed time exactly so faster displays see the same arc.
@@ -4425,7 +4428,7 @@ function dockMotion(surface, followDock) {
           requested += item.extent * item.weight;
           continue;
         }
-        const wanted = liftAt(item, axis, geometry.support);
+        const wanted = liftAt(item, peak, geometry.support);
         // Keep the highlight in place while an outgoing face settles.
         // A jump to a distant tile must not swing its light across the icon.
         item.trackLight = wanted > 0;
@@ -4465,7 +4468,7 @@ function dockMotion(surface, followDock) {
       }
       // At either end grow inward so the first and last targets stay
       // reachable in a scrolling lane. Keep the middle of the run centred.
-      const edge = item => Math.max(0, 1 - Math.abs(axis - item.center) / Math.max(1, item.extent));
+      const edge = item => Math.max(0, 1 - Math.abs(peak - item.center) / Math.max(1, item.extent));
       const desired = leaving ? (geometry.balance ?? .5)
         : (1 - edge(items[0]) + edge(items.at(-1))) / 2;
       const drift = ((geometry.balance ?? desired) - desired) * tracking;
@@ -4548,6 +4551,28 @@ function dockMotion(surface, followDock) {
         if (pointer) schedule();
       } else if (node.contains(run)) invalidate();
     }
+    // Match the native dock's jump correction. Read the last painted
+    // shift once, never chase the transforms produced by the correction.
+    function jumpBias(event) {
+      if (!pointer || pointer.layer || !geometry?.wave || geometry.scrolled || geometry.stale) return 0;
+      const at = geometry.vertical ? event.clientY : event.clientX;
+      const distance = Math.abs(at - (geometry.vertical ? pointer.y : pointer.x));
+      const previous = pointer.bias ?? 0;
+      const remaining = Math.sign(previous) * Math.max(0, Math.abs(previous) - distance);
+      if (distance <= 6) return remaining;
+      const button = event.target.closest?.(shortcut);
+      const item = button && geometry.items.find(tile => tile.button === button);
+      if (!item?.grow || distance < item.extent / 2) return remaining;
+      const shift = item.lastShift;
+      const delta = at - item.center - shift;
+      // A raised slot also receives events in its transparent gutter.
+      // Only catch the visible face, so crossing the gap remains fluid.
+      const face = (item.extent - item.inset) * (1 + item.lift);
+      if (delta * shift <= 0 || Math.abs(delta) > face / 2) return remaining;
+      const overhang = Math.max(0, Math.abs(at - item.center) - item.extent / 2);
+      const bias = Math.min(item.extent, 2 * Math.min(overhang, Math.abs(delta)));
+      return item.center - at - Math.sign(shift) * bias;
+    }
     function track(event, fresh) {
       if (event.target.closest?.('.w-drawing[data-drag-start]')) {
         // Keep the grip under the hand until it leaves or returns to a tile.
@@ -4568,7 +4593,7 @@ function dockMotion(surface, followDock) {
       }
       pointer = event.type === 'focusin'
         ? {layer:event.target.closest('.w-layer')}
-        : {x:event.clientX, y:event.clientY, handoff:pointer?.handoff};
+        : {x:event.clientX, y:event.clientY, handoff:pointer?.handoff, bias:jumpBias(event)};
       leaving = false;
       if (fresh) refreshLane();
       else if (!fixed) schedule();
