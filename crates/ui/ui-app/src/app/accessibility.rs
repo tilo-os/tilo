@@ -521,7 +521,11 @@ impl App {
             entry,
         );
         if let Some(next) = change {
-            self.set_focused_node(next);
+            // Before layout, an empty scroll clip can hide the intended entry.
+            // Leave the trap unseated until the solved pass can choose a field
+            // or fall back to its first control. Never displace a retained choice.
+            let wait_for_layout = trap_active && self.layout.unsolved && entry.is_none();
+            self.set_focused_node(if wait_for_layout { None } else { next });
         } else if let Some(next) = held_a_stop.then(|| self.stop_after_leaving()).flatten() {
             self.set_focused_node(Some(next));
         }
