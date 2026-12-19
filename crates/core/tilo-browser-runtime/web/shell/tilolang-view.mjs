@@ -5302,25 +5302,37 @@ export function mountTilolangApp({
   }
 
   const nativeSizing = doc.defaultView?.CSS?.supports('field-sizing', 'content');
-  const composerField = '.w-row > textarea.w-rich-input[data-submit]:has(+ .w-btn.icon-only)';
-  // When a comment wraps at the bottom of a page the caret can be visible
-  // while Send falls below it. Follow only the focused composer, only on
+  const composerField = '.w-row > textarea.w-rich-input[data-submit]:has(+ .w-btn.icon-only), ' +
+    '.w-card-body > textarea.w-rich-input[data-submit]';
+  // A wrapped comment or opening question can leave the caret visible
+  // but push the actions below the fold. Follow only the focused composer on
   // resize, and never scroll an enclosing desktop or a docked chat.
-  let commentBounds;
+  let releaseComposer;
   surface.addEventListener('focusin', event => {
     const field = event.target;
     if (!field.matches?.(composerField) || field.closest('.w-docked-foot')) return;
     const pane = field.closest('.w-scroll');
     if (!pane) return;
     const row = field.parentElement;
-    commentBounds?.disconnect();
-    let width;
-    commentBounds = new doc.defaultView.ResizeObserver(() => {
+    releaseComposer?.();
+    let width, height;
+    // The browser keeps the selection on resize but can leave its last
+    // line below the keyboard. Respect someone scrolling up to reread.
+    let atEnd;
+    const rememberEnd = () => {
+      atEnd = field.scrollHeight - field.clientHeight - field.scrollTop <= 12;
+    };
+    field.addEventListener('scroll', rememberEnd, {passive:true});
+    const bounds = new doc.defaultView.ResizeObserver(() => {
       if (doc.activeElement !== field || !row.contains(field)) return;
-      if (!nativeSizing && width !== field.clientWidth) {
-        width = field.clientWidth;
-        autogrowTextarea(field);
+      if (!nativeSizing && width !== field.clientWidth) autogrowTextarea(field);
+      if (atEnd && (width !== field.clientWidth || height > field.clientHeight) &&
+          field.selectionStart === field.value.length) {
+        field.scrollTop = field.scrollHeight;
       }
+      width = field.clientWidth;
+      height = field.clientHeight;
+      rememberEnd();
       const box = row.getBoundingClientRect(), view = pane.getBoundingClientRect();
       const scale = view.height / pane.offsetHeight;
       if (!scale || box.height > view.height || box.bottom <= view.top || box.top >= view.bottom) return;
@@ -5328,12 +5340,16 @@ export function mountTilolangApp({
       const delta = Math.min(0, box.top - view.top - margin) + Math.max(0, box.bottom - view.bottom + margin);
       if (Math.abs(delta) >= scale) pane.scrollBy({top:delta / scale, behavior:'instant'});
     });
-    commentBounds.observe(row);
-    commentBounds.observe(pane);
+    bounds.observe(row);
+    bounds.observe(pane);
+    releaseComposer = () => {
+      bounds.disconnect();
+      field.removeEventListener('scroll', rememberEnd);
+    };
   });
   surface.addEventListener('focusout', () => {
-    commentBounds?.disconnect();
-    commentBounds = null;
+    releaseComposer?.();
+    releaseComposer = null;
   });
 
   function autogrowTextarea(ta) {
@@ -9039,7 +9055,7 @@ export function mountTilolangApp({
       doc.removeEventListener('click', onDocClick);
       railMenu?.events.abort();
       doc.removeEventListener('keydown', onDocKeydown);
-      commentBounds?.disconnect();
+      releaseComposer?.();
       resizeObserver?.disconnect();
       unsubChanges?.();
       unsubDurable?.();

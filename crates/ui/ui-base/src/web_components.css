@@ -1187,25 +1187,74 @@ html, body {
   reading-flow: flex-visual;
 }
 /* The first question and the continuing conversation use the same draft surface. */
-.w-scroll.fill > .w-col:has(> .w-col > .w-empty.inline + .w-card > .w-card-body > textarea.w-rich-input[data-submit]) {
-  min-height: 100%;
-  justify-content: safe center;
-  & > .w-col { width: 100%; }
-}
-.w-empty.inline:has(+ .w-card > .w-card-body > textarea.w-rich-input[data-submit]) {
-  & .w-empty-icon {
-    width: 52px; height: 52px; border-radius: 32%;
-    & .tilo-glyph { width: 62%; height: 62%; }
+.w-nav-content > .w-scroll.fill:has(> .w-col > .w-col > .w-empty.inline + .w-card > .w-card-body > textarea.w-rich-input[data-submit]) {
+  container: opening-draft / size;
+  & > .w-col {
+    min-height: 100%;
+    justify-content: safe center;
+    & > .w-col { width: 100%; }
   }
-  & .w-empty-title { font-size: clamp(22px, 4vw, 30px); letter-spacing: -.03em; line-height: 1.2; }
+}
+.w-col > .w-empty.inline:where(:has(+ .w-card > .w-card-body > textarea.w-rich-input[data-submit])) {
+  padding: 0 0 10px;
+  gap: 16px;
+  & .w-empty-icon {
+    display: grid; place-items: center;
+    width: 52px; height: 52px; border-radius: 32%;
+    color: var(--tilo-accent-ink, var(--tilo-accent));
+    background: color-mix(in srgb, currentColor 9%, transparent);
+    & .tilo-glyph { width: 62%; height: 62%; opacity: 1; }
+  }
+  & .w-empty-title { font-size: clamp(22px, 4cqi, 30px); letter-spacing: -.03em; line-height: 1.2; }
+  @media (prefers-reduced-motion: no-preference) {
+    & .w-empty-icon > .tilo-glyph {
+      transition: rotate var(--tilo-move) var(--tilo-settle), scale var(--tilo-move) var(--tilo-settle);
+      @starting-style { rotate: -15deg; scale: .72; }
+    }
+    &:has(+ .w-card textarea:focus) .w-empty-icon > .tilo-glyph { rotate: 8deg; scale: 1.1; }
+  }
 }
 .w-card-body:has(> textarea.w-rich-input[data-submit]) {
   & > textarea.w-rich-input { padding: 8px; min-height: 68px; font-size: 16px; }
-  & > .w-row > .w-btn { border-radius: 999px; min-height: 38px; }
+  & > .w-row > .w-btn {
+    border-radius: 999px; min-height: 38px; padding-inline: 14px;
+    @media (pointer: coarse) { min-height: 44px; }
+  }
   & > .w-row > .w-btn.plain {
     background: var(--tilo-hover);
     &:hover { background: var(--tilo-selected); }
+    &:only-child { flex-direction: row-reverse; }
   }
+}
+/* A keyboard or split pane can leave less room than the browser viewport.
+   Give space back to the question before the model and send controls scroll. */
+@container opening-draft (width < 380px) {
+  .w-card-body > textarea.w-rich-input[data-submit] + .w-row:has(> .w-btn.primary) {
+    & > .w-spacer, & > .w-btn.plain > .tilo-glyph { display: none; }
+    & > .w-btn { padding-inline: 10px; }
+    & > .w-btn.primary { margin-inline-start: auto; }
+  }
+}
+@container opening-draft (height < 420px) {
+  .w-col > .w-empty.inline {
+    padding: 0;
+    & .w-empty-icon { display: none; }
+    & .w-empty-title { font-size: 19px; }
+  }
+  .w-card-body:has(> textarea.w-rich-input[data-submit]) {
+    /* Leave room for the surrounding card and padding even when a
+       translated action wraps onto a second line. */
+    max-height: calc(100cqh - 40px);
+    & > .w-row { flex-shrink: 0; }
+  }
+  .w-card-body > textarea.w-rich-input[data-submit] {
+    min-height: 46px;
+    max-height: min(180px, 42cqh);
+  }
+}
+@container opening-draft (height < 260px) {
+  .w-empty.inline:has(+ .w-card) { display: none; }
+  .w-card-body > textarea.w-rich-input[data-submit] { max-height: clamp(46px, 100cqh - 100px, 132px); }
 }
 /* In a roomy conversation, keep the first draft next to the question.
    Leave the editor mounted when the first message arrives or the keyboard
@@ -3935,13 +3984,28 @@ button.w-change-mark {
   flex-direction: column;
   gap: 14px;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .w-modal-backdrop:has(.w-swapped) {
+    transition: background-color var(--tilo-fade) ease;
+    @starting-style { background-color: transparent; }
+  }
+}
 /* A choice list has a single surface. Keep its controls in reach on short screens. */
 .w-modal:has(.w-swapped) {
   max-height: calc(100% - 8px);
   & .w-modal-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
   & .w-card:has(.w-list-row) { padding: 0; border: 0; background: transparent; }
   & .w-list-row.interactive { min-height: 50px; padding-inline: 8px; }
-  & .w-list-row .tilo-glyph:first-child { width: 21px; height: 21px; }
+  /* The leading artwork gets the full square. Keep the trailing arrow
+     at its usual size and avoid squeezing filled marks into a 16px slot. */
+  & .w-list-row > .w-row-icon {
+    &:not([class*="tone-"]) { color: var(--tilo-text); }
+    & > .tilo-glyph { width: 24px; height: 24px; flex-basis: 24px; }
+  }
+  & .w-modal-actions > .w-btn.secondary:only-child {
+    min-height: 38px; padding-inline: 16px; border-radius: 999px;
+    @media (pointer: coarse) { min-height: 44px; }
+  }
   & .w-modal-title { font-size: 20px; letter-spacing: -.02em; }
   & .w-modal-title[tabindex="-1"]:focus { outline: none; }
   & [data-model-device] { align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }

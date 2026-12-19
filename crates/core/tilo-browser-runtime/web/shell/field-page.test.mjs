@@ -342,6 +342,69 @@ test('styled paragraphs follow peer edits and send the text surrounding a real k
 });
 
 for (const fallback of [false, true]) {
+  test('a first question keeps its action and caret through keyboard and pane resizes' +
+      (fallback ? ' without field-sizing' : ''), async t => {
+    const {tab, css} = await assistantReadingFixture(t);
+    await tab.send('Emulation.setDeviceMetricsOverride', {width:800, height:740, deviceScaleFactor:1, mobile:false});
+    await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+    await tab.send('Emulation.setEmulatedMedia', {features:[
+      {name:'prefers-reduced-motion', value:fallback ? 'reduce' : 'no-preference'},
+    ]});
+    const result = await tab.evaluate(`(async () => {
+      const style = document.createElement('style');
+      style.textContent = ${JSON.stringify(css)};
+      document.head.append(style);
+      if (${fallback}) {
+        const supports = CSS.supports.bind(CSS);
+        CSS.supports = (...args) => args[0] !== 'field-sizing' && supports(...args);
+        style.textContent += 'textarea {field-sizing:fixed!important}';
+      }
+      const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+      await new Promise(onReady => window.app = mountTilolangApp({container:document.body,
+        appDir:'apps/tl/assistant', appId:'so.tilo.assistant', onReady}));
+      const tools = ${fallback}
+        ? '<button class="w-btn plain">Models &amp; keys</button><div class="w-spacer"></div><button class="w-btn primary">Start chat</button>'
+        : '<button class="w-btn plain">Choose a model</button>';
+      app.setReading('draft', '<div class="w-nav-content"><div class="w-scroll fill" style="width:560px;height:520px;overflow:auto;flex:none">' +
+        '<div class="w-col" style="padding:10px"><div class="w-col" style="gap:14px">' +
+        '<div class="w-empty inline"><div class="w-empty-icon"></div><div class="w-empty-title">What would you like to do?</div></div>' +
+        '<section class="w-card"><div class="w-card-body"><textarea rows="1" class="w-input w-rich-input" data-submit data-autogrow></textarea>' +
+        '<div class="w-row" style="flex-wrap:wrap">' + tools + '</div></div></section></div></div></div></div>');
+      const pane = app.surface.querySelector('.w-scroll'), field = pane.querySelector('textarea');
+      const button = pane.querySelector('button:last-child');
+      const settle = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const visible = () => {
+        const bounds = pane.getBoundingClientRect(), b = button.getBoundingClientRect();
+        return field.getBoundingClientRect().top >= bounds.top && b.bottom <= bounds.bottom &&
+          document.elementFromPoint(b.left + b.width/2, b.top + b.height/2) === button;
+      };
+      field.focus();
+      const question = 'Compare the recent changes in my notes and the release plan. '.repeat(6);
+      field.value = question;
+      field.setSelectionRange(question.length, question.length);
+      field.dispatchEvent(new Event('input', {bubbles:true}));
+      field.scrollTop = field.scrollHeight;
+      await settle();
+      pane.style.height = '220px';
+      pane.style.width = '310px';
+      await settle();
+      const compact = visible() && field.scrollTop > 0 &&
+        field.scrollHeight - field.clientHeight - field.scrollTop <= 1;
+      field.scrollTop = 0;
+      await settle();
+      pane.style.width = '280px';
+      await settle();
+      const reading = field.scrollTop === 0;
+      field.setSelectionRange(15, 23);
+      pane.style.height = '520px';
+      pane.style.width = '560px';
+      await settle();
+      return {compact, reading, restored:visible(), focused:document.activeElement === field,
+        preserved:field.value === question && field.selectionStart === 15 && field.selectionEnd === 23};
+    })()`);
+    assert.deepEqual(result, {compact:true, reading:true, restored:true, focused:true, preserved:true});
+  });
+
   test('an inline comment keeps Send in view when wrapping' + (fallback ? ' without field-sizing' : ''), async t => {
     const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
     const html = '<div class="w-scroll" style="height:230px;width:400px;overflow:auto;flex:none">' +
