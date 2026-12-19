@@ -16,7 +16,8 @@ view agent_models_pane() {
     state sign_in_code: Text = ""
     state sign_in_page: Text = ""
     state sign_in_note: Text = ""
-    state providers_before: Int = 0
+    state check_number: Int = 0
+    state google_setup: Bool = false
     state vertex_project: Text = ""
     state vertex_model: Text = ""
     state hub_query: Text = ""
@@ -33,22 +34,20 @@ view agent_models_pane() {
     state limits_note: Text = ""
     let m = settings.agent_models
     let p = models.models
-    ui.Section("Agents answer with") {
-        if m.in_use.provider != "" {
-            ui.ListRow(m.in_use.model_label, secondary: m.in_use.provider, icon: .sparkles)
-        } else {
-            ui.Text(
-                "No model is chosen yet; an agent answers with the workspace's own.",
-                role: .caption,
-                secondary: true,
-            )
-        }
-        row(gap: .related, align: .center, wrap: true) {
-            ui.Button("Undo the choice", size: .small) {
-                on press: settings.undo_model(settings.agent_models)
+    if m.in_use.provider != "" or p.providers.any(provider -> provider.configured) {
+        ui.Section("Agents answer with") {
+            if m.in_use.provider != "" {
+                ui.ListRow(m.in_use.model_label, secondary: m.in_use.provider, icon: .sparkles)
+            } else {
+                ui.Text("Using the workspace default.", role: .caption, secondary: true)
             }
-            ui.Button("Redo the choice", size: .small) {
-                on press: settings.redo_model(settings.agent_models)
+            row(gap: .related, align: .center, wrap: true) {
+                ui.Button("Undo the choice", size: .small) {
+                    on press: settings.undo_model(settings.agent_models)
+                }
+                ui.Button("Redo the choice", size: .small) {
+                    on press: settings.redo_model(settings.agent_models)
+                }
             }
         }
     }
@@ -59,7 +58,28 @@ view agent_models_pane() {
             role: .caption,
             secondary: true,
         )
-        if sign_in != "" and p.providers.len() <= providers_before {
+        if sign_in_note != "" {
+            ui.Text(sign_in_note, role: .caption)
+        }
+        if sign_in != "" {
+            ui.Timer(after: 0.1, restart: "{sign_in}:{check_number}") {
+                on tick: {
+                    let status = models.wait_sign_in(signIn: sign_in)
+                    match status {
+                        .waiting => set(check_number, check_number + 1),
+                        .done(provider) => set(sign_in, "")
+                            .then(set(sign_in_code, ""))
+                            .then(set(sign_in_page, ""))
+                            .then(set(sign_in_note, "")),
+                        .failed(reason) => set(sign_in, "")
+                            .then(set(sign_in_code, ""))
+                            .then(set(sign_in_page, ""))
+                            .then(
+                                set(sign_in_note, std.say("Sign-in didn’t finish. Try again.")),
+                            ),
+                    }
+                }
+            }
             if sign_in_page != "" {
                 ui.Link(sign_in_page, label: "Open the page to finish signing in")
             }
@@ -67,38 +87,18 @@ view agent_models_pane() {
                 row(gap: .related, align: .center, wrap: true) {
                     ui.Text("Enter the code there:", role: .caption)
                     ui.Text(sign_in_code, role: .code)
-                }
-            }
-            ui.Text(
-                if sign_in_note != "" { sign_in_note } else { "Return here after signing in." },
-                role: .caption,
-                secondary: true,
-            )
-            row(gap: .related, align: .center, wrap: true) {
-                ui.Button("Refresh status", icon: .refresh, size: .small) {
-                    on press: {
-                        let state = models.wait_sign_in(signIn: sign_in)
-                        match state {
-                            .done(provider) => set(
-                                    sign_in_note,
-                                    "Signed in: {provider.name} is ready to answer.",
-                                )
-                                .then(set(sign_in, "")),
-                            .waiting => set(
-                                sign_in_note,
-                                "Still waiting for you to finish signing in.",
-                            ),
-                            .failed(reason) => set(
-                                sign_in_note,
-                                "Sign-in didn’t finish. Cancel and try again.",
-                            ),
-                        }
+                    ui.Button("Copy code", icon: .copy) {
+                        on press: copy_device_ticket(sign_in_code)
                     }
                 }
+            }
+            row(gap: .related, align: .center, wrap: true) {
                 ui.Button("Cancel the sign-in", size: .small) {
                     on press: models
                         .cancel_sign_in(signIn: sign_in)
                         .then(set(sign_in, ""))
+                        .then(set(sign_in_code, ""))
+                        .then(set(sign_in_page, ""))
                         .then(set(sign_in_note, ""))
                 }
             }
@@ -109,8 +109,7 @@ view agent_models_pane() {
                     ui.Button("Continue with ChatGPT", icon: .openai) {
                         on press: {
                             let step = models.begin_sign_in(using: .subscription)
-                            set(providers_before, models.models.providers.len())
-                                .then(set(sign_in, step.sign_in))
+                            set(sign_in, step.sign_in)
                                 .then(set(sign_in_code, step.code))
                                 .then(set(sign_in_page, step.page))
                                 .then(set(sign_in_note, ""))
@@ -119,8 +118,7 @@ view agent_models_pane() {
                     ui.Button("Sign in with API usage instead", size: .small) {
                         on press: {
                             let step = models.begin_sign_in(using: .api-usage)
-                            set(providers_before, models.models.providers.len())
-                                .then(set(sign_in, step.sign_in))
+                            set(sign_in, step.sign_in)
                                 .then(set(sign_in_code, step.code))
                                 .then(set(sign_in_page, step.page))
                                 .then(set(sign_in_note, ""))
@@ -128,7 +126,7 @@ view agent_models_pane() {
                     }
                 }
                 ui.Text(
-                    "A ChatGPT plan answers on the subscription you pay for. API usage bills your OpenAI organization per token.",
+                    "Use your ChatGPT plan or pay per token through your OpenAI organization.",
                     role: .caption,
                     secondary: true,
                 )
@@ -138,18 +136,19 @@ view agent_models_pane() {
                     ui.MenuItem("GitHub Copilot", icon: .github_copilot) {
                         on choose: {
                             let step = models.begin_sign_in(service: "github-copilot")
-                            set(providers_before, models.models.providers.len())
-                                .then(set(sign_in, step.sign_in))
+                            set(sign_in, step.sign_in)
                                 .then(set(sign_in_code, step.code))
                                 .then(set(sign_in_page, step.page))
                                 .then(set(sign_in_note, ""))
                         }
                     }
+                    ui.MenuItem("Google Vertex AI or Gemini", icon: .gemini) {
+                        on choose: set(google_setup, true)
+                    }
                     ui.MenuItem("OpenRouter", icon: .key) {
                         on choose: {
                             let step = models.begin_sign_in(service: "openrouter")
-                            set(providers_before, models.models.providers.len())
-                                .then(set(sign_in, step.sign_in))
+                            set(sign_in, step.sign_in)
                                 .then(set(sign_in_code, step.code))
                                 .then(set(sign_in_page, step.page))
                                 .then(set(sign_in_note, ""))
@@ -161,8 +160,7 @@ view agent_models_pane() {
                     ) {
                         on choose: {
                             let step = models.begin_sign_in(service: "hugging-face")
-                            set(providers_before, models.models.providers.len())
-                                .then(set(sign_in, step.sign_in))
+                            set(sign_in, step.sign_in)
                                 .then(set(sign_in_code, step.code))
                                 .then(set(sign_in_page, step.page))
                                 .then(set(sign_in_note, ""))
@@ -170,51 +168,50 @@ view agent_models_pane() {
                     }
                 }
             }
-            ui.Text(
-                "Vertex AI and the Gemini API sign in with your Google account, billed to a Cloud project.",
-                role: .caption,
-                secondary: true,
-            )
-            row(gap: .related, align: .center, wrap: true) {
-                ui.TextInput(
-                    bind: vertex_project,
-                    placeholder: "Your Google Cloud project id",
-                    fill,
+            if google_setup {
+                ui.Text(
+                    "Vertex AI and the Gemini API sign in with your Google account, billed to a Cloud project.",
+                    role: .caption,
+                    secondary: true,
                 )
-                ui.TextInput(
-                    bind: vertex_model,
-                    placeholder: "The model, such as gemini-4-argon",
-                    fill,
-                )
-            }
-            row(gap: .related, align: .center, wrap: true) {
-                ui.Button("Sign in to Vertex AI", size: .small) {
-                    on press: {
-                        let step = models.begin_sign_in(
-                            service: "google-vertex",
-                            project: vertex_project,
-                            model: vertex_model,
-                        )
-                        set(providers_before, models.models.providers.len())
-                            .then(set(sign_in, step.sign_in))
-                            .then(set(sign_in_code, step.code))
-                            .then(set(sign_in_page, step.page))
-                            .then(set(sign_in_note, ""))
+                row(gap: .related, align: .center, wrap: true) {
+                    ui.TextInput(
+                        bind: vertex_project,
+                        placeholder: "Your Google Cloud project id",
+                        fill,
+                    )
+                    ui.TextInput(bind: vertex_model, placeholder: "Model ID", fill)
+                }
+                row(gap: .related, align: .center, wrap: true) {
+                    ui.Button("Sign in to Vertex AI", size: .small) {
+                        on press: {
+                            let step = models.begin_sign_in(
+                                service: "google-vertex",
+                                project: vertex_project,
+                                model: vertex_model,
+                            )
+                            set(sign_in, step.sign_in)
+                                .then(set(sign_in_code, step.code))
+                                .then(set(sign_in_page, step.page))
+                                .then(set(sign_in_note, ""))
+                        }
+                    }
+                    ui.Button("Sign in to Gemini", icon: .gemini, size: .small) {
+                        on press: {
+                            let step = models.begin_sign_in(
+                                service: "google-gemini",
+                                project: vertex_project,
+                                model: vertex_model,
+                            )
+                            set(sign_in, step.sign_in)
+                                .then(set(sign_in_code, step.code))
+                                .then(set(sign_in_page, step.page))
+                                .then(set(sign_in_note, ""))
+                        }
                     }
                 }
-                ui.Button("Sign in to Gemini", icon: .gemini, size: .small) {
-                    on press: {
-                        let step = models.begin_sign_in(
-                            service: "google-gemini",
-                            project: vertex_project,
-                            model: vertex_model,
-                        )
-                        set(providers_before, models.models.providers.len())
-                            .then(set(sign_in, step.sign_in))
-                            .then(set(sign_in_code, step.code))
-                            .then(set(sign_in_page, step.page))
-                            .then(set(sign_in_note, ""))
-                    }
+                ui.Button("Cancel", role: .plain) {
+                    on press: set(google_setup, false)
                 }
             }
         }

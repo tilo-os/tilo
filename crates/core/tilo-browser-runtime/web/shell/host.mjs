@@ -383,6 +383,8 @@ export function createNotificationBridge({
 }
 
 const SPLIT_STAGE_CSS = `
+/* A notification must never take a tap intended for an open rail menu. */
+.tilo-web-rail:has(.w-menu-wrap.open > .w-menu-popup) { z-index: 301 !important; }
 .tilo-web-rail .w-layer > :is(.w-row, .w-col):has(> .w-menu-wrap) {
   & > .w-btn.icon-only, & > .w-menu-wrap > .w-btn.icon-only { width: 44px; height: 44px; }
   &.w-row { gap: 0 !important; padding-inline: 2px !important; }

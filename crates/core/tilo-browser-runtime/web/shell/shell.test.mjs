@@ -648,6 +648,7 @@ test('formatFriendlyError distinguishes unavailable actions from permission deni
     formatFriendlyError('open', 'so.tilo.shell is no tilolang app installed here'),
     /tilolang app installed here/i,
   );
+  assert.doesNotMatch(formatFriendlyError('read', 'api.catalogue is not a function'), /api\.|function/i);
   assert.equal(resolveSettingsPane('models'), 'agent_models');
   assert.equal(resolveSettingsPane('accounts'), 'accounts');
   assert.equal(resolveSettingsPane('workspace'), 'workspace');

@@ -233,7 +233,7 @@ export function formatFriendlyError(action, raw) {
   if (/not permitted|may not invoke|permission denied|forbidden|unauthorized|access denied/i.test(text)) {
     return 'You don’t have permission to do that in this workspace.';
   }
-  if (/not offered|not available|not supported|action .* unavailable|no such action/i.test(text)) {
+  if (/not offered|not available|not supported|is not a function|action .* unavailable|no such action/i.test(text)) {
     return 'This action isn’t available in this session.';
   }
   if (/bad arguments|does not fit a parameter|missing required|invalid argument|expected/i.test(text)) {
@@ -917,6 +917,49 @@ function refreshHours(grid, nowMs) {
     if (!line.hidden) line.style.top = (Number(parts.hour) + parts.minute / 60) * hour + 'px';
   }
   return true;
+}
+
+// Keep each ui.Timer deadline across redraws. A hidden window holds its
+// clocks and fires one overdue tick when it returns, just like a native view.
+function viewTimers(surface, fire) {
+  const win = surface.ownerDocument.defaultView;
+  const clocks = new Map();
+  let wake;
+  let active = false;
+  function refresh(visible) {
+    active = visible;
+    win.clearTimeout(wake);
+    const now = win.performance.now();
+    const seen = new Set();
+    let next = Infinity;
+    for (const node of surface.querySelectorAll('[data-timer][data-k]')) {
+      const {k:key, lvl:level = 'root', restart, every, after} = node.dataset;
+      const id = level + '/' + key;
+      const seconds = Number(every) > 0 ? Number(every) : Number(after);
+      if (!(seconds > 0 && Number.isFinite(seconds))) continue;
+      seen.add(id);
+      let clock = clocks.get(id);
+      if (!clock || clock.restart !== restart || clock.every !== every || clock.after !== after) {
+        clock = {key, level, restart, every, after, due:now + seconds * 1000};
+        clocks.set(id, clock);
+      }
+      next = Math.min(next, clock.due);
+    }
+    for (const id of clocks.keys()) if (!seen.has(id)) clocks.delete(id);
+    if (!visible || next === Infinity) return;
+    wake = win.setTimeout(() => {
+      const at = win.performance.now();
+      for (const clock of clocks.values()) {
+        if (clock.due > at) continue;
+        clock.due = Number(clock.every) > 0 ? at + Number(clock.every) * 1000 : Infinity;
+        // A tick can replace the whole view, including the remaining timers.
+        fire({kind:'fire', event:'tick', key:clock.key, level:clock.level});
+        break;
+      }
+      if (active) refresh(true);
+    }, Math.min(2147483647, Math.max(1, next - now)));
+  }
+  return {refresh, dispose() { active = false; win.clearTimeout(wake); clocks.clear(); }};
 }
 
 // Refresh on mount and after every patch, then only at the next visible
@@ -5179,29 +5222,6 @@ export function mountTilolangApp({
   let forwardChain = Promise.resolve();
   let modelSignIn = null;
 
-  // Wait outside the press queue so Cancel stays responsive. Only the
-  // current attempt may change the view, including after a workspace switch.
-  async function followSignIn(attempt) {
-    const current = () => !disposed && modelSignIn === attempt && client.workspace === attempt.workspace;
-    try {
-      while (current()) {
-        const out = await client.invoke('tilo.models', 'wait-sign-in', {signIn:attempt.id});
-        if (!current()) return;
-        const state = unwrapActionOutput(out);
-        if (state?.state === 'waiting') continue;
-        if (state?.state !== 'done') {
-          onToast('Sign-in didn’t finish. Cancel to choose another account.');
-        }
-        await hydrateFromWorkspace();
-        return;
-      }
-    } catch {
-      if (current()) onToast('Couldn’t check sign-in. Cancel and try again.');
-    } finally {
-      if (modelSignIn === attempt) modelSignIn = null;
-    }
-  }
-
   function forwardPressed(pressedList) {
     if (!Array.isArray(pressedList) || pressedList.length === 0 || !client) {
       return forwardChain;
@@ -5480,6 +5500,29 @@ export function mountTilolangApp({
         continue;
       }
 
+      // A provider can take twenty seconds to answer. Keep Cancel and
+      // the draft responsive, then resume only this window's waiting view.
+      if (targetApp === 'tilo.models' && normAction === 'wait-sign-in') {
+        const attempt = {id:p.argument?.signIn ?? p.argument?.sign_in, workspace:client.workspace, handle};
+        modelSignIn = attempt;
+        const finish = result => enqueueForward(async () => {
+          if (disposed || handle !== attempt.handle || client.workspace !== attempt.workspace) return;
+          if (modelSignIn !== attempt) {
+            // Release the suspended handler without running its continuation.
+            await answerPendingCall(p.call_id, {ok:false});
+            return;
+          }
+          modelSignIn = null;
+          await answerPendingCall(p.call_id, {ok:true, output:result});
+          if (result?.state === 'done') await hydrateFromWorkspace();
+        });
+        void client.invoke(targetApp, p.action, p.argument ?? {}).then(
+          out => finish(unwrapActionOutput(out)),
+          () => finish({state:'failed', reason:'Sign-in unavailable'}),
+        );
+        continue;
+      }
+
       if (targetApp === 'tilo.models' && normAction === 'cancel-sign-in' &&
           modelSignIn?.id === (p.argument?.signIn ?? p.argument?.sign_in)) {
         modelSignIn = null;
@@ -5508,11 +5551,6 @@ export function mountTilolangApp({
               p._signInTab.location.replace(url.href);
             } else p._signInTab.close();
           } else if (!page) p._signInTab?.close();
-          const id = data?.signIn ?? data?.sign_in;
-          if (targetApp === 'tilo.models' && id) {
-            modelSignIn = {id, workspace:client.workspace};
-            void followSignIn(modelSignIn);
-          }
         } catch (err) {
           p._signInTab?.close();
           if (disposed) return;
@@ -7558,10 +7596,14 @@ export function mountTilolangApp({
     live.textContent = buf;
   });
 
+  const clocks = viewTimers(surface, sendWebCmd);
   function tickLiveWidgets() {
     clearTimeout(liveWidgetTimer);
     liveWidgetTimer = null;
-    if (disposed || doc.hidden) return;
+    if (disposed) return;
+    const visible = !doc.hidden && host.style.display !== 'none';
+    clocks.refresh(visible);
+    if (!visible) return;
     const wait = refreshTimeWidgets(surface, locale);
     if (wait !== null) liveWidgetTimer = setTimeout(tickLiveWidgets, wait);
   }
@@ -8273,6 +8315,7 @@ export function mountTilolangApp({
     setVisible(visible) {
       if (!visible) clearAddressNotice();
       host.style.display = visible ? 'flex' : 'none';
+      tickLiveWidgets();
       replyModels?.setVisible(visible);
       if (visible && engine && handle != null && !disposed) {
         const r = host.getBoundingClientRect();
@@ -8331,6 +8374,7 @@ export function mountTilolangApp({
       clearTimeout(resizeTimer);
       clearTimeout(hydrateDebounceTimer);
       clearTimeout(liveWidgetTimer);
+      clocks.dispose();
       doc.removeEventListener('visibilitychange', tickLiveWidgets);
       doc.removeEventListener('click', onDocClick);
       railMenu?.events.abort();

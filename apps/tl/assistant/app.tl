@@ -4106,6 +4106,7 @@ action copy_sign_in_code(code: Text) uses clipboard (icon: .copy, label: "Copy c
 /// through the same actions, and Settings has every other choice.
 view setup(a: Assistant, p: models.ModelProviders, onboarding: Bool = true) {
     state sign_in: Text = ""
+    state check_number: Int = 0
     state sign_in_code: Text = ""
     state sign_in_page: Text = ""
     state key: Text = ""
@@ -4123,6 +4124,24 @@ view setup(a: Assistant, p: models.ModelProviders, onboarding: Bool = true) {
             }
             if sign_in != "" {
                 stack(gap: .related, align: .center, max: 26rem) {
+                    ui.Timer(after: 0.1, restart: "{sign_in}:{check_number}") {
+                        on tick: {
+                            let status = models.wait_sign_in(signIn: sign_in)
+                            match status {
+                                .waiting => set(check_number, check_number + 1),
+                                .done(provider) => set(sign_in, "")
+                                    .then(set(sign_in_code, ""))
+                                    .then(set(sign_in_page, ""))
+                                    .then(set(note, "")),
+                                .failed(reason) => set(sign_in, "")
+                                    .then(set(sign_in_code, ""))
+                                    .then(set(sign_in_page, ""))
+                                    .then(
+                                        set(note, std.say("Sign-in didn’t finish. Try again.")),
+                                    ),
+                            }
+                        }
+                    }
                     if sign_in_code != "" {
                         ui.Text("Enter this code on the sign-in page:", secondary: true)
                         row(gap: .group, align: .center, wrap: true) {

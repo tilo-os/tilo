@@ -10259,3 +10259,48 @@ test('checking a secret keeps the selection and masks it again outside the field
     return states;
   })()`), ['text', 'text', 'password', 'password', 'replacement', 'password']);
 });
+
+test('a sign-in timer pauses when hidden and Cancel wins over a late answer', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, body:
+        '<span hidden data-timer data-k="check" data-after="0.01"></span>' +
+        '<button data-ev="press" data-k="cancel">Cancel</button>'});
+    }
+    export function web_act(_, raw) {
+      const {key, event} = JSON.parse(raw);
+      const action = event === 'tick' ? 'wait-sign-in' : 'cancel-sign-in';
+      return JSON.stringify({ok:true, pressed:[{app:'tilo.models', action,
+        argument:{signIn:'first'}, call_id:key}]});
+    }
+    export function web_answer_call(_, id, raw) {
+      if (id === 'check') window.answer = JSON.parse(raw);
+      return web_open_app();
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    window.calls = [];
+    const client = {workspace:'garden', peer:{userPublicKey:'editor'}, onChanges(){return ()=>{};},
+      async invoke(app, action) {
+        calls.push(action);
+        if (action === 'wait-sign-in') return new Promise(resolve => window.finish = resolve);
+        return {};
+      }};
+    await new Promise(onReady => window.pane = mountTilolangApp({client, container:document.body,
+      appDir:'apps/tl/notes', appId:'so.tilo.notes', onReady}));
+    pane.setVisible(false);
+    await new Promise(resolve => setTimeout(resolve, 50));
+  })()`);
+  assert.deepEqual(await tab.evaluate('calls'), []);
+  await tab.evaluate('pane.setVisible(true)');
+  await tab.waitFor('typeof window.finish === "function"');
+  await tab.evaluate('pane.surface.querySelector("button[data-k=cancel]").click()');
+  await tab.waitFor('calls.includes("cancel-sign-in")');
+  await tab.evaluate('finish({state:"done"})');
+  await tab.waitFor('!!window.answer');
+  assert.equal(await tab.evaluate('answer.ok'), false);
+  assert.deepEqual(await tab.evaluate('calls'), ['wait-sign-in', 'cancel-sign-in']);
+});

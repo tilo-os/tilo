@@ -393,7 +393,16 @@ impl WebRender for TimeField {
 }
 
 impl WebRender for Timer {
-    fn render_web(_props: TimerProps, _ctx: &mut WebRenderCtx<'_>, _out: &mut String) {
-        // Timer is a non-visual tick source.
+    fn render_web(props: TimerProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        // Keep the deadline in the window, across redraws of the same key.
+        let _ = write!(
+            out,
+            r#"<span hidden data-timer data-after="{}" data-every="{}" data-restart="{}""#,
+            props.after,
+            props.every,
+            escape(&props.restart)
+        );
+        ctx.write_key_attr(out);
+        out.push_str("></span>");
     }
 }

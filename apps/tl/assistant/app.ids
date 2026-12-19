@@ -84,6 +84,7 @@ rename_chat@Assistant~present = 64j4vrtv
 scenario "an assistant window" = gbmuhl5m
 scenario "entering a provider key" = fsb6lhpk
 setup = 6m2aq7fg
+setup.check_number = h3p2dhgf
 setup.key = axze3hrw
 setup.note = 4yxi44ep
 setup.sign_in = rz2yyqc5
