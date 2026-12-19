@@ -408,3 +408,230 @@ fn settled<T>(answer: tilo_actions::remote::Pending<T>) -> T {
         .flatten()
         .expect("the page answers")
 }
+
+#[test]
+fn a_person_watching_a_note_distinguishes_task_invocations() {
+    use serde_json::{Value, json};
+    use tilo_runtime::RuntimeServices as _;
+    host::run_with(&["notes", "tasks"], |host| async move {
+        let client = || {
+            tilo_mcp::McpServer::for_person(
+                host.daemon().action_provider().unwrap(),
+                host.workspace().to_owned(),
+                host.person(),
+            )
+            .with_programs_on_device()
+        };
+        let observer = client();
+        let writer = client();
+        let path = "so.tilo.notes/North dispatch";
+        let call = |name: &'static str, args: Value| writer.typed(name, args, None);
+        for (verb, args) in [
+            (
+                "so.tilo.notes#new_note",
+                json!({"title":"North dispatch","body":"First bay"}),
+            ),
+            (
+                "so.tilo.tasks#new_task",
+                json!({"title":"Receive crates","due":"2026-12-21","notes":"north bay"}),
+            ),
+            (
+                "so.tilo.tasks#new_task",
+                json!({"title":"Receive crates","due":"2026-12-21","notes":"four ramps"}),
+            ),
+        ] {
+            let r = call("tilo_do", json!({"path":verb,"args":args}))
+                .await
+                .unwrap_or_else(|e| panic!("{verb} {:?}", e.error["code"]));
+            assert_eq!(r["status"], "ok");
+        }
+        let list = |app: &'static str| {
+            writer.typed("tilo_ls", json!({"path":app,"kind":"resources"}), None)
+        };
+        let notes = list("so.tilo.notes").await.unwrap();
+        let tasks = list("so.tilo.tasks").await.unwrap();
+        let rows = |ls: &Value, name: &str| {
+            ls["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|r| {
+                    r["label"] == name || r["name"].as_str().is_some_and(|s| s.starts_with(name))
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let dispatch = rows(&notes, "North dispatch");
+        let jobs = rows(&tasks, "Receive crates");
+        assert_eq!(dispatch.len(), 1);
+        assert_eq!(jobs.len(), 2);
+        let key = |app: &str, row: &Value| {
+            format!(
+                "so.tilo.{app}/{}",
+                row["key"].as_str().expect("resource key")
+            )
+        };
+        let note = key("notes", &dispatch[0]);
+        let a = key("tasks", &jobs[0]);
+        let b = key("tasks", &jobs[1]);
+        assert_ne!(a, b);
+        assert!(
+            jobs[0]["id"].is_string()
+                && jobs[1]["id"].is_string()
+                && jobs[0]["id"] != jobs[1]["id"]
+        );
+        let read = |path: &str| observer.typed("tilo_read", json!({"path":path}), None);
+        let before = read(&note).await.unwrap();
+        assert!(before.to_string().contains("First bay"));
+        let ar = read(&a).await.unwrap();
+        let br = read(&b).await.unwrap();
+        let (south, north) = if ar.to_string().contains("four ramps") {
+            (&a, &b)
+        } else {
+            (&b, &a)
+        };
+        assert_ne!(
+            ar.to_string().contains("four ramps"),
+            br.to_string().contains("four ramps")
+        );
+        let watch = |path: &str, cursor: &Value, ms: u64| {
+            observer.typed(
+                "tilo_watch",
+                json!({"path":path,"cursor":cursor,"wait_ms":ms}),
+                None,
+            )
+        };
+        let action = |path: &str, args: Value| {
+            writer.typed("tilo_do", json!({"path":path,"args":args}), None)
+        };
+        let changes = |reply: &Value| {
+            assert!(reply["cursor"].is_string());
+            reply["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|e| e["kind"] == "change")
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        for (i, watched) in [path, &note].iter().enumerate() {
+            let start = watch(watched, &Value::Null, 100).await.unwrap();
+            let edited = if i == 0 {
+                action(&format!("{south}#label"), json!({"name":"freight"}))
+                    .await
+                    .unwrap()
+            } else {
+                action(&format!("{south}#check"), json!({"done":true}))
+                    .await
+                    .unwrap()
+            };
+            assert_eq!(edited["status"], "ok");
+            let delta = watch(watched, &start["cursor"], 1600).await.unwrap();
+            assert!(edited["invocation_id"].is_string());
+            assert!(
+                delta["events"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|e| e["kind"] == "invocation"
+                        && e["phase"] == "succeeded"
+                        && e["invocation_id"] == edited["invocation_id"])
+            );
+            assert!(
+                !delta["events"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|e| e["kind"] == "change")
+            );
+            assert_eq!(read(&note).await.unwrap(), before);
+        }
+        let fresh = read(south).await.unwrap();
+        assert!(fresh.to_string().contains("freight"));
+        assert!(!read(north).await.unwrap().to_string().contains("freight"));
+        let title = watch(path, &Value::Null, 0).await.unwrap();
+        let start = watch(&note, &Value::Null, 0).await.unwrap();
+        let edit = action(&format!("{note}#add_text"), json!({"text":"South gate"}))
+            .await
+            .unwrap();
+        assert_eq!(edit["status"], "ok");
+        assert!(edit["invocation_id"].is_string());
+        let delta = watch(&note, &start["cursor"], 1600).await.unwrap();
+        let titled = watch(path, &title["cursor"], 300).await.unwrap();
+        let replay = watch(&note, &start["cursor"], 0).await.unwrap();
+        let local = note
+            .strip_prefix("so.tilo.notes/tl:so.tilo.notes:")
+            .unwrap();
+        for (result, watched) in [
+            (&delta, note.as_str()),
+            (&titled, path),
+            (&replay, note.as_str()),
+        ] {
+            let events = changes(result);
+            assert_eq!(events.len(), 1);
+            let event = &events[0];
+            assert_eq!(event["path"], watched);
+            assert_eq!(event["app"], "so.tilo.notes");
+            assert_eq!(event["record"], local);
+            assert_eq!(event["resources"][0]["item"], local);
+            assert_eq!(event["invocation"], edit["invocation_id"]);
+            assert!(event["change"].is_string());
+            assert_eq!(event["change"], changes(&delta)[0]["change"]);
+        }
+        let after = read(&note).await.unwrap();
+        assert!(after.to_string().contains("South gate"));
+        assert!(!before.to_string().contains("South gate"));
+        assert!(changes(&watch(&note, &delta["cursor"], 0).await.unwrap()).is_empty());
+
+        // The second note has the same requested title. Subscribe by published key.
+        let other = action(
+            "so.tilo.notes#new_note",
+            json!({"title":"North dispatch","body":"Second bay"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(other["status"], "ok");
+        let all = rows(&list("so.tilo.notes").await.unwrap(), "North dispatch");
+        assert_eq!(all.len(), 2);
+        let sibling = all
+            .iter()
+            .map(|row| key("notes", row))
+            .find(|id| id != &note)
+            .unwrap();
+        assert!(
+            read(&sibling)
+                .await
+                .unwrap()
+                .to_string()
+                .contains("Second bay")
+        );
+        let first = watch(&note, &Value::Null, 0).await.unwrap();
+        let second = watch(&sibling, &Value::Null, 0).await.unwrap();
+        let amend = action(&format!("{sibling}#add_text"), json!({"text":"East gate"}))
+            .await
+            .unwrap();
+        assert_eq!(amend["status"], "ok");
+        assert!(changes(&watch(&note, &first["cursor"], 0).await.unwrap()).is_empty());
+        let mut page = watch(&sibling, &second["cursor"], 1600).await.unwrap();
+        let delivered = changes(&page);
+        assert_eq!(delivered.len(), 1);
+        assert_eq!(delivered[0]["invocation"], amend["invocation_id"]);
+        // A provider read can itself finish an invocation. Draining it must
+        // neither issue another read nor produce another resource change.
+        for look in 0..3 {
+            page = watch(&sibling, &page["cursor"], 100).await.unwrap();
+            assert!(changes(&page).is_empty());
+            if look > 0 {
+                assert!(page["events"].as_array().unwrap().is_empty());
+            }
+        }
+        assert_eq!(read(&note).await.unwrap(), after);
+        assert!(
+            read(&sibling)
+                .await
+                .unwrap()
+                .to_string()
+                .contains("East gate")
+        );
+    });
+}

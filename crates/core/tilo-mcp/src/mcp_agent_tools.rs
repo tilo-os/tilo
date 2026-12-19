@@ -102,7 +102,7 @@ fn tools() -> Vec<Value> {
         ),
         (
             "tilo_watch",
-            "Long-poll changes since `cursor` (default wait_ms 25000).",
+            "Long-poll since `cursor` (default wait_ms 25000). `path` scopes change events only. Caller invocations, presence and workspace state can also wake the watch.",
             json!({"cursor":s,"path":s,"wait_ms":i}),
             &[][..],
             Some(json!({"readOnlyHint":true})),

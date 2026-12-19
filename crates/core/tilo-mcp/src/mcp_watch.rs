@@ -6,9 +6,9 @@
 //!
 //! The sources are the ones the desktop and the browser read: the resource's
 //! own history verb for a change and who made it (the host's feed of every
-//! record's changes, [`tilo_actions::remote::ChangeFeed`], for a watch of no
-//! path), the host's observation of an invocation, and the host's roster for
-//! presence.
+//! record's changes, [`tilo_actions::remote::ChangeFeed`], for the workspace
+//! or a resolved resource without that verb), the host's observation of an
+//! invocation, and the host's roster for presence.
 use super::*;
 use tilo_actions::remote::WatchScope;
 
@@ -29,6 +29,22 @@ const DEFAULT_WATCH_MS: u64 = 25_000;
 const MAX_WATCH_MS: u64 = 60_000;
 /// How many of a resource's changes one look reads.
 const HISTORY_PAGE: u64 = 50;
+
+/// Prefer the resource's history. A record served without that verb can still have
+/// changes in the caller's workspace feed. Only a resolved node names an item there.
+enum WatchSource {
+    History(String, Vec<Value>),
+    Workspace,
+    Item(FeedItem),
+    Unavailable,
+}
+
+struct FeedItem {
+    app: String,
+    provider: String,
+    id: String,
+    path: String,
+}
 
 /// What a watch takes.
 #[derive(Deserialize)]
@@ -57,8 +73,7 @@ struct Cursor {
     /// The last change of the watched path answered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     change: Option<String>,
-    /// Where the host's feed of the workspace's changes was read up to, for
-    /// a watch of no path.
+    /// The workspace feed position, including changes outside a watched item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     feed: Option<String>,
     /// Where the workspace and this device's writes stood when last answered.
@@ -296,20 +311,18 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             .filter(|item| going(item))
             .filter_map(|item| item.id.clone())
             .collect();
-        let feed = match path_named(path) {
-            Some(_) => None,
-            None => self.feed_page(None).await?.map(|page| page.cursor),
+        let (change, feed) = match self.watch_source(path).await? {
+            WatchSource::History(_, page) => (last_change(Some(&page)), None),
+            WatchSource::Workspace | WatchSource::Item(_) => {
+                (None, self.feed_page(None).await?.map(|page| page.cursor))
+            }
+            WatchSource::Unavailable => (None, None),
         };
         Ok(Cursor {
             invocation,
             going,
             here: None,
-            change: last_change(
-                self.history_page(path)
-                    .await?
-                    .as_ref()
-                    .map(|(_, entries)| entries.as_slice()),
-            ),
+            change,
             feed,
             state: self.host.session_state(&self.caller()),
         })
@@ -412,12 +425,11 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         cursor: &mut Cursor,
         events: &mut Vec<Value>,
     ) -> Result<(), String> {
-        if path_named(path).is_none() {
-            return self.watch_feed(cursor, events).await;
-        }
-        let page = self.history_page(path).await?;
-        let Some((app, page)) = page else {
-            return Ok(());
+        let (app, page) = match self.watch_source(path).await? {
+            WatchSource::History(app, page) => (app, page),
+            WatchSource::Workspace => return self.watch_feed(cursor, events, None).await,
+            WatchSource::Item(item) => return self.watch_feed(cursor, events, Some(&item)).await,
+            WatchSource::Unavailable => return Ok(()),
         };
         let seen = cursor.change.take();
         let known = seen.as_deref();
@@ -449,12 +461,32 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
 
     /// The changes to every record of the workspace since the cursor, as the
     /// host's feed reports them, each named by the app it is a record of.
-    async fn watch_feed(&self, cursor: &mut Cursor, events: &mut Vec<Value>) -> Result<(), String> {
+    async fn watch_feed(
+        &self,
+        cursor: &mut Cursor,
+        events: &mut Vec<Value>,
+        item: Option<&FeedItem>,
+    ) -> Result<(), String> {
         let Some(page) = self.feed_page(cursor.feed.as_deref()).await? else {
             return Ok(());
         };
+        let mut checked = false;
         for change in page.changes {
-            let name = app_names(std::slice::from_ref(&change.app)).join("");
+            let name = if let Some(target) = item {
+                if !target.matches(&change) {
+                    continue;
+                }
+                // The feed already filters by the caller's workspace and the entry's
+                // readers. Also require a current ordinary read of this exact node before
+                // disclosing any matching changes. An idle watch issues no read actions.
+                if !checked {
+                    self.check_feed_item(target).await?;
+                    checked = true;
+                }
+                target.path.clone()
+            } else {
+                app_names(std::slice::from_ref(&change.app)).join("")
+            };
             let event = change_event(
                 &name,
                 Some(&change.app),
@@ -494,19 +526,32 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         }
     }
 
-    /// The watched path's history, oldest first, as its own `history` verb
-    /// answers it: `None` for a watch of no path, or of a resource with no
-    /// history to read.
-    async fn history_page(
-        &self,
-        path: Option<&str>,
-    ) -> Result<Option<(String, Vec<Value>)>, String> {
+    async fn check_feed_item(&self, item: &FeedItem) -> Result<(), String> {
+        let path = format!("{}/{}", item.app, item.id);
+        let (reply, _) = crate::step::WATCH_READ
+            .scope(
+                (),
+                Box::pin(self.agent_read_one_raw(&path, None, None, false)),
+            )
+            .await?;
+        if !reply.failed
+            && reply
+                .read_by
+                .is_some_and(|source| source.app == item.app && source.provider == item.provider)
+        {
+            return Ok(());
+        }
+        Err("the watched resource has no confirmed read from its provider".into())
+    }
+
+    /// Resolve again on each look, never taking a resource identity from a cursor.
+    async fn watch_source(&self, path: Option<&str>) -> Result<WatchSource, String> {
         let Some(path) = path_named(path) else {
-            return Ok(None);
+            return Ok(WatchSource::Workspace);
         };
         let parsed = Address::parse(path)?;
         let (Ok(resolved), _) = self.resolve(&parsed).await? else {
-            return Ok(None);
+            return Ok(WatchSource::Unavailable);
         };
         let Some(history) = resolved
             .actions
@@ -514,7 +559,25 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             .find(|action| action.address.action == "history")
             .cloned()
         else {
-            return Ok(None);
+            let Some(node) = resolved.node else {
+                return Ok(WatchSource::Unavailable);
+            };
+            // A filtered or incomplete directory is not evidence that the resource
+            // has no history verb. Never widen a delegated caller's view of a record.
+            if !resolved.unread.is_empty()
+                || parsed.action.is_some()
+                || self.caller.acting().person_id().is_none()
+                || self.caller.key().is_some()
+                || !node.id.starts_with(&format!("tl:{}:", resolved.app_id))
+            {
+                return Ok(WatchSource::Unavailable);
+            }
+            return Ok(WatchSource::Item(FeedItem {
+                app: resolved.app_id,
+                provider: resolved.provider,
+                id: node.id,
+                path: path.to_owned(),
+            }));
         };
         let mut arguments = serde_json::Map::new();
         arguments.insert("last".into(), json!(HISTORY_PAGE));
@@ -534,7 +597,10 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 )),
             )
             .await?;
-        Ok(history_entries(&value).map(|entries| (resolved.app_id, entries)))
+        Ok(match history_entries(&value) {
+            Some(entries) => WatchSource::History(resolved.app_id, entries),
+            None => WatchSource::Unavailable,
+        })
     }
 
     /// Who is in the workspace now, and a fingerprint of it: `None` for a
@@ -559,6 +625,27 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             hasher.update(entry.to_string().as_bytes());
         }
         Some((hasher.finalize().to_hex().to_string(), listed))
+    }
+}
+
+impl FeedItem {
+    /// The published id includes the app. A store entry names the item inside it.
+    /// The record alone cannot distinguish siblings. Never match by title or suffix.
+    fn matches(&self, change: &tilo_actions::remote::ResourceChanged) -> bool {
+        if change.app != self.app {
+            return false;
+        }
+        let Some(local) = self.id.strip_prefix(&format!("tl:{}:", self.app)) else {
+            return false;
+        };
+        if local.is_empty() || change.record != local {
+            return false;
+        }
+        let mut names = ["item", "resource"]
+            .into_iter()
+            .filter_map(|field| change.entry.get(field))
+            .peekable();
+        names.peek().is_some() && names.all(|name| name == local || name == &self.id)
     }
 }
 
@@ -760,5 +847,39 @@ pub(super) const fn phase(
         InvocationStatus::Failed => "failed",
         InvocationStatus::Cancelled => "cancelled",
         InvocationStatus::Undone => "undone",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_scoped_feed_requires_both_record_and_item_in_the_published_app() {
+        let target = FeedItem {
+            app: "so.tilo.notes".into(),
+            id: "tl:so.tilo.notes:book/north".into(),
+            provider: "notes".into(),
+            path: "so.tilo.notes/Dispatch".into(),
+        };
+        let matches = |app: &str, record: &str, entry: Value| {
+            target.matches(&tilo_actions::remote::ResourceChanged {
+                app: app.into(),
+                record: record.into(),
+                entry,
+            })
+        };
+        let item = json!({"item":"book/north"});
+        assert!(matches(&target.app, "book/north", item.clone()));
+        assert!(!matches("so.tilo.tasks", "book/north", item.clone()));
+        assert!(!matches(&target.app, "other/north", item));
+        for entry in [
+            json!({}),
+            json!({"item":"north"}),
+            json!({"item":"book/south"}),
+            json!({"item":"book/north","resource":"book/south"}),
+        ] {
+            assert!(!matches(&target.app, "book/north", entry));
+        }
     }
 }
