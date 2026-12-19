@@ -409,6 +409,13 @@ const SPLIT_STAGE_CSS = `
   & .w-ac-item:focus-visible { outline: 2px solid var(--tilo-focus); outline-offset: -2px; }
   & .w-ac-label { min-width: 0; overflow-wrap: anywhere; }
   & .w-ac-sub, & .w-ac-det { color: var(--tilo-text-dim); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  @media (max-height: 480px) {
+    /* Keep the actions in place. Wrapping the keyboard guide can consume
+       the entire list, leaving no result a person can press. */
+    & .w-panel-foot .w-spacer { flex: none; }
+    & .w-panel-foot .w-key-hints { flex: 1 1 0; flex-wrap: nowrap; overflow-x: auto; }
+    & .w-panel-foot .w-key-hints > [role="listitem"] { flex: none; }
+  }
   @media (max-height: 360px) {
     & .w-panel-head, & .w-panel-foot { padding: 4px 8px; }
     & .w-autocomplete { gap: 4px; }

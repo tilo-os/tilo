@@ -301,6 +301,12 @@ async function closeWorkspacePage(tab, size, press, open) {
       ${row}.scrollIntoView({block: 'center'});
       requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
     })`);
+    assert.ok(await tab.evaluate(`(() => {
+      const option = ${row};
+      const r = option.getBoundingClientRect();
+      return r.height >= 44 && [r.top + 0.5, r.top + r.height / 2, r.bottom - 0.5].every(y =>
+        option.contains(document.elementFromPoint(r.x + r.width / 2, y)));
+    })()`), 'the full Workspaces row is reachable at ' + width + '×' + height);
     await press(row, compact);
     await leave(compact, escape);
     const trigger = compact ? 'Alle Apps' : 'Suchen';
