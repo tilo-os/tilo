@@ -143,7 +143,8 @@ pub struct Armed {
     /// The agent of theirs that saved it with its own key, and that key: its runs act as that
     /// agent's shortcut for its person, held to the agent's grants as well as its own.
     pub agent: Option<(String, [u8; 32])>,
-    /// The device that saved it: the one its firings start on. On the device that made an
+    /// The first device to claim a firing: the saver, or the model computer the saver
+    /// named for an agent's replies. On the device that made an
     /// agent's key ([`tilo_workspace_service::work::AgentEngine::key_here`]) this is that device,
     /// which runs the agent, so the firings start there at once; every other device waits the
     /// grace, for when it is away.
@@ -193,8 +194,10 @@ pub fn armed(
             else {
                 continue;
             };
-            let Some(starter) = saving_device(&shortcut) else {
-                continue;
+            let starter = if proven.agent.is_none() {
+                tilo_peer_state::agent_shortcuts::model_device(&shortcut).unwrap_or(proven.key)
+            } else {
+                proven.key
             };
             armed.push(Armed {
                 workspace: id.clone(),
@@ -264,17 +267,6 @@ async fn keep_progress(
 /// A person's root, from its hex.
 fn person_key(person: &str) -> Option<[u8; 32]> {
     hex::decode(person).ok()?.try_into().ok()
-}
-
-/// The device whose proof says it saved `shortcut`.
-fn saving_device(shortcut: &Shortcut) -> Option<[u8; 32]> {
-    let proof = shortcut.saved_proof.as_ref()?;
-    let device: tilo_user_identity::DeviceCert = serde_json::from_value(proof.device_cert.clone())
-        .or_else(|_| {
-            serde_json::from_value(proof.device_cert.get("grant").cloned().unwrap_or_default())
-        })
-        .ok()?;
-    Some(device.device_public_key)
 }
 
 /// One trigger that fired: run `shortcut` in `workspace` as `invocation`, for `saver`.

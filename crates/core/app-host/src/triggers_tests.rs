@@ -966,6 +966,55 @@ async fn a_connector_event_fires_the_shortcut_watching_it_once() {
     host.shutdown().await;
 }
 
+#[cfg(feature = "agents")]
+#[tokio::test]
+async fn the_browser_signs_which_computer_gets_first_chance_to_answer() {
+    let (key, browser) = hosting_device();
+    let (_, computer) = hosting_device();
+    let id = tilo_desktop_model::WorkspaceId::new();
+    let workspace = id.to_string();
+    let saver = hex::encode(browser.user_public_key);
+    let read = |shortcut: &Shortcut| {
+        let mut described = tilo_desktop_model::Workspace::new(id, "Home");
+        described
+            .shortcuts
+            .push(tilo_automation::SavedShortcut::encode(shortcut));
+        armed(
+            &[described],
+            |_| Some(tilo_user_identity::RevocationList::default()),
+            |_, of| of == saver,
+            tilo_clock::unix_now_ns(),
+        )
+    };
+    for choice in [None, Some(computer.device_public_key)] {
+        let WorkspaceMembershipCommand::Settings(SettingsChange::Shortcuts(
+            tilo_automation::ShortcutChange::Save(mut shortcut),
+        )) = agent_shortcuts::save_triggers(&workspace, "Scout", "Scout", choice, &browser, &key)
+            .await
+            .unwrap()
+        else {
+            panic!("expected a saved answer shortcut");
+        };
+        let choices = read(&shortcut);
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].saver, saver);
+        assert_eq!(
+            choices[0].starter,
+            choice.unwrap_or(browser.device_public_key)
+        );
+
+        // A host cannot redirect a signed shortcut to another device.
+        let StepKind::Invoke { args, .. } = &mut shortcut.steps[0].kind else {
+            panic!("expected an answer action");
+        };
+        args.insert(
+            agent_shortcuts::MODEL_DEVICE.into(),
+            Binding::Literal(json!(hex::encode([9; 32]))),
+        );
+        assert!(read(&shortcut).is_empty());
+    }
+}
+
 /// Only the shortcuts the device's own person saved arm here: one another person's device saved
 /// in the same workspace fires nothing on this device.
 #[test]

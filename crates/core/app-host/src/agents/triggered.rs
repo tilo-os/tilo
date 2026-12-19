@@ -459,6 +459,11 @@ fn descriptor(agent: &str, name: &str) -> ActionDescriptor {
                 ParamType::Object,
                 "What the triggering change said and who made it, as a trigger hands it on",
             ),
+            ActionParam::optional(
+                tilo_workspace_service::agent_shortcuts::MODEL_DEVICE,
+                ParamType::Text,
+                "The computer that gets the first chance to answer a saved trigger, by device key",
+            ),
         ],
         view: None,
     }

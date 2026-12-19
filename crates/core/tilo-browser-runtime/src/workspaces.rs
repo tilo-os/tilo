@@ -34,6 +34,7 @@ struct WorkspacesArgs {
     role: String,
     expires_in_seconds: Option<u64>,
     agent: String,
+    model_device: Option<String>,
     inviter_name: Option<String>,
     wait_list_entry: Option<String>,
     user_public_key: Option<String>,
@@ -292,6 +293,10 @@ impl WasmPeer {
                     &id,
                     agent,
                     "Assistant",
+                    args.model_device
+                        .as_deref()
+                        .map(|key| self.own_computer(&id, device_key(key)?))
+                        .transpose()?,
                     cert,
                     identity.signer.as_ref(),
                 )

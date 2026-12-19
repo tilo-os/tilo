@@ -1372,7 +1372,11 @@ impl WasmPeer {
 
     /// Bind private actions to the computer this person paired. Recheck
     /// membership for each request, including requests after a reconnect.
-    fn own_computer(&self, workspace: &str, computer: [u8; 32]) -> Result<[u8; 32], JsError> {
+    pub(crate) fn own_computer(
+        &self,
+        workspace: &str,
+        computer: [u8; 32],
+    ) -> Result<[u8; 32], JsError> {
         let person = hex::encode(self.own_cert.user_public_key);
         if self
             .handle

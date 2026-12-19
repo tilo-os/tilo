@@ -37,12 +37,13 @@ pub async fn save_triggers(
     workspace: &str,
     agent: &str,
     name: &str,
+    model_device: Option<[u8; 32]>,
     device: &tilo_user_identity::DeviceCert,
     signer: &dyn collab_types::signer::DeviceSigner,
 ) -> Result<crate::workspace_membership::WorkspaceMembershipCommand, String> {
     use crate::workspace_membership::{SettingsChange, WorkspaceMembershipCommand};
     let person = hex::encode(device.user_public_key);
-    let mut shortcut = triggers(agent, &person, name);
+    let mut shortcut = triggers_on(agent, &person, name, model_device);
     crate::workspace::sign_saved_shortcut_async(workspace, &mut shortcut, device, signer).await?;
     Ok(WorkspaceMembershipCommand::Settings(
         SettingsChange::Shortcuts(tilo_automation::ShortcutChange::Save(Box::new(shortcut))),
@@ -57,6 +58,27 @@ pub const AGENT_KIND: &str = "agents.agent";
 pub const ANSWER: &str = "answer";
 /// The argument that names the change that started the turn (the turn’s cause).
 pub const CAUSE: &str = "cause";
+
+/// The computer to give the first chance to answer, when setup runs on another device.
+pub const MODEL_DEVICE: &str = "model_device";
+
+/// Read only a fixed choice covered by the saved shortcut's signature. The triggering
+/// message cannot select the device. This changes claim order, never eligibility.
+#[must_use]
+pub fn model_device(shortcut: &Shortcut) -> Option<[u8; 32]> {
+    if !answers_change(shortcut) {
+        return None;
+    }
+    let StepKind::Invoke { args, .. } = &shortcut.steps.first()?.kind else {
+        return None;
+    };
+    let Binding::Literal(value) = args.get(MODEL_DEVICE)? else {
+        return None;
+    };
+    let mut key = [0; 32];
+    hex::decode_to_slice(value.as_str()?, &mut key).ok()?;
+    Some(key)
+}
 
 /// tilolang Chat, whose messages an agent is mentioned and written to in.
 pub const CHAT: &str = "so.tilo.chat";
@@ -192,6 +214,7 @@ pub fn mentions(agent: &str, person: &str, name: &str) -> Shortcut {
     let who = (agent, person);
     answering(
         who,
+        None,
         mention_shortcut_id(agent),
         name.to_owned(),
         vec![mention(who), assignment(who)],
@@ -219,9 +242,14 @@ pub fn names(member: &tilo_member_types::MemberId) -> String {
 /// event's instruction from its person's host also starts it.
 #[must_use]
 pub fn triggers(agent: &str, person: &str, name: &str) -> Shortcut {
+    triggers_on(agent, person, name, None)
+}
+
+fn triggers_on(agent: &str, person: &str, name: &str, model_device: Option<[u8; 32]>) -> Shortcut {
     let who = (agent, person);
     answering(
         who,
+        model_device,
         shortcut_id(agent),
         name.to_owned(),
         vec![
@@ -287,6 +315,7 @@ pub fn moderates(agent: &str, person: &str, name: &str) -> Shortcut {
     let who = (agent, person);
     answering(
         who,
+        None,
         moderation_shortcut_id(agent),
         format!("{name} moderates"),
         vec![
@@ -300,11 +329,18 @@ pub fn moderates(agent: &str, person: &str, name: &str) -> Shortcut {
 /// trigger hands it, as the shortcut `id`, named `name`, whose triggers are `triggers`.
 fn answering(
     (agent, _): (&str, &str),
+    model_device: Option<[u8; 32]>,
     id: String,
     name: String,
     triggers: Vec<TriggerSpec>,
 ) -> Shortcut {
     let mut step_args = std::collections::BTreeMap::new();
+    if let Some(computer) = model_device {
+        step_args.insert(
+            MODEL_DEVICE.to_owned(),
+            Binding::Literal(json!(hex::encode(computer))),
+        );
+    }
     step_args.insert(
         EVENT_INPUT.to_owned(),
         Binding::Input(EVENT_INPUT.to_owned()),

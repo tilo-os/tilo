@@ -250,10 +250,11 @@ async function nativeSession(answer, running = () => true) {
   const runtime = certifiedBySite(fakeRuntime());
   runtime.hostInfo = async () => siteNamed();
   runtime.hostRefusal = error => error;
-  const sent = [], released = [], destinations = [];
+  const sent = [], released = [], destinations = [], membership = [];
   const start = runtime.WasmPeer.start;
   runtime.WasmPeer.start = (...args) => Object.assign(start(...args), {
     transport: 'connected', authenticated: true,
+    async workspaces(op, args) { membership.push([op, JSON.parse(args)]); return 'null'; },
     releaseAction(workspace, id) { released.push([workspace, id]); return running(id); },
     async actionMessage(workspace, person, message, computer) {
       destinations.push(computer);
@@ -268,7 +269,7 @@ async function nativeSession(answer, running = () => true) {
   const peer = await connect(options(runtime, memoryStore(), {voice: false, live: false}));
   const entry = deviceEntry({peer});
   assert.equal(entry.snapshotCancellation, true);
-  return {entry, peer, runtime, sent, released, destinations};
+  return {entry, peer, runtime, sent, released, destinations, membership};
 }
 
 test('only this person’s paired chat and models use their computer, including stop and status', async () => {
@@ -306,7 +307,9 @@ test('choosing a model computer leaves chat storage on the workspace host', asyn
       : update(Observe.invocation, {state: 'cancelled'}));
     const initial = await make();
     initial.peer.selectModelDevice(device);
-    const {peer, destinations} = await make();
+    const {peer, destinations, membership} = await make();
+    await peer.membership.finishAssistant('Scout');
+    assert.deepEqual(membership, [['finishAssistant', {workspace:WORKSPACE, agent:'Scout', modelDevice:device}]]);
     const invoke = provider => peer.actions.invoke({provider, address: {resource: 'one', action: 'list'}}, {});
     await invoke('so.tilo.chat').done;
     const models = invoke('tilo.models');
