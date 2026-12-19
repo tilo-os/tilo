@@ -14,6 +14,8 @@ import {
   createNotificationBridge,
   launcherApps,
   parseWorkspaceHash,
+  mountWebShell,
+  workspacePresentation,
 } from './host.mjs';
 import {
   EXTRA_EMBED_PACKAGES,
@@ -1764,4 +1766,154 @@ test('a later workspace read failure does not report a failed calculator action'
     assert.equal(notices.length, 2);
     assert.deepEqual(calls, [{to:target, args}]);
   } finally { client.dispose(); }
+});
+
+test('a named link, bare desktop and app entry keep their own workspace intent', async () => {
+  const {chosenRoute, initialRoute} = await import('../entry.mjs');
+  const origin = 'https://studio.example';
+  const home = {workspace: 'press', name: 'Print Studio', host: {origin}, app: 'so.tilo.notes'};
+  const chosen = {workspace: 'books', origin};
+  const press = {workspace: 'press', workspaceName: home.name, userPublicKey: 'artist'};
+  const books = {workspace: 'books', workspaceName: 'Book Club', userPublicKey: 'artist'};
+  const location = new URL(origin + '/#/w/press/so.tilo.notes');
+  const explicit = {mode: 'desktop', target: {scope: {kind: 'workspace', host: origin, workspace: 'press'}, app: home.app}};
+  const link = {parse(url) { assert.equal(url, location.href); return explicit; }};
+  const request = {location, home, chosen, mode: 'desktop', link};
+  assert.equal(chosenRoute(request), null);
+  const pinned = initialRoute(request);
+  assert.equal(pinned.target.app, home.app);
+  const root = {};
+  const shell = workspacePresentation(root);
+  const first = shell.choose(pinned.target.scope.workspace);
+  const client = createWorkspaceClient(press, {route: pinned});
+  assert.equal(first.present(client, false), false, 'rail alone is not a visible app');
+  assert.equal(root.workspace, undefined);
+  assert.equal(first.present(client, true), true);
+  assert.equal(root.workspace, 'Print Studio');
+
+  const bare = {...request, location: new URL(origin)};
+  const remembered = chosenRoute(bare);
+  assert.equal(remembered.target.scope.workspace, 'books');
+  assert.equal(chosenRoute({...bare, mode: 'app'}), null);
+  assert.deepEqual(initialRoute({...bare, mode: 'app'}).target, pinned.target);
+
+  const next = shell.choose(remembered.target.scope.workspace);
+  assert.equal(root.workspace, undefined);
+  assert.notEqual(root.arrival, 'done');
+  assert.equal(next.present(null, true), false);
+  assert.equal(next.present(client, true), false, 'still looking at the previous workspace');
+  const missing = createWorkspaceClient({}, {route: remembered});
+  assert.equal(missing.workspace, 'books', 'a route fallback is not a peer reading');
+  assert.equal(next.present(missing, true), false);
+  assert.equal(next.present(createWorkspaceClient({workspace: ''}), true), false);
+  assert.notEqual(root.arrival, 'done');
+  const late = Promise.resolve().then(() => next.present(createWorkspaceClient(books), true));
+  assert.equal(await late, true);
+  assert.equal(root.workspace, 'Book Club');
+  assert.equal(root.arrival, 'done');
+
+  // A new selection supersedes even a late response for the same earlier id.
+  const old = shell.choose('press');
+  const pending = Promise.resolve().then(() => old.present(client, true));
+  shell.choose('books');
+  const selected = shell.choose('press');
+  assert.equal(await pending, false);
+  old.unavailable();
+  assert.equal(root.arrival, 'open');
+  assert.equal(selected.present(client, true), true);
+  assert.equal(root.workspace, 'Print Studio');
+  shell.dispose();
+  assert.equal(selected.present(client, true), false);
+});
+
+test('an empty or different destination stops before the workspace UI mounts', t => {
+  const status = {};
+  const dataset = {};
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  t.after(() => {
+    if (saved) Object.defineProperty(globalThis, 'document', saved);
+    else delete globalThis.document;
+  });
+  globalThis.document = {
+    body: {}, documentElement: {dataset}, getElementById: id => id === 'status' ? status : null,
+    defaultView: {fetch: async () => ({ok:false})},
+  };
+  const route = {target: {scope: {kind: 'workspace', workspace: 'press'}}};
+  for (const workspace of [undefined, '', 'books']) {
+    Object.assign(dataset, {arrival: 'done', entry: 'open', workspace: 'Book Club'});
+    assert.equal(mountWebShell({route, peer: {workspace}}), null);
+    assert.deepEqual(dataset, {arrival: 'stopped', entry: 'failed'});
+    assert.match(status.textContent, /workspace/);
+  }
+});
+
+test('Browser labels can return without opening a frame or confirming a workspace', async () => {
+  const {mountWindowGroup, takeWindowGroup} = await import('./window-tabs.mjs');
+  const app = 'so.tilo.browser';
+  const peer = {
+    workspace: 'press', workspaceName: 'Print Studio', userPublicKey: 'artist', actions: {},
+    resourceScope: {workspace: 'press', origin: 'https://studio.example', hostDevice: 'studio'},
+    getSnapshot: () => ({phase: 'ready', deviceId: 'desk',
+      health: {transport: {authenticated: true, phase: 'connected'}}}),
+  };
+  const memory = new Map();
+  const win = {
+    crypto: globalThis.crypto, fetch: async () => ({ok: false}),
+    ResizeObserver: class { observe() {} disconnect() {} },
+    performance: {getEntriesByType: () => [{type: 'reload'}]},
+    sessionStorage: {
+      getItem: key => memory.get(key), removeItem: key => memory.delete(key),
+      setItem: (key, value) => memory.set(key, value),
+    },
+  };
+  const doc = {
+    defaultView: win,
+    createElement: () => ({
+      dataset: {}, classList: {add() {}, toggle() {}},
+      append() {}, remove() {}, addEventListener() {}, setAttribute() {},
+    }),
+  };
+  let bar, visits = 0;
+  async function render(saved) {
+    let ready;
+    const drawn = new Promise(resolve => { ready = resolve; });
+    let group;
+    group = mountWindowGroup({
+      container: {ownerDocument: doc, append() {}}, client: {peer}, app, saved,
+      mayOpen: async () => true, changed() { if (group?.readings().length) ready(); },
+      mount(_panel, controls) {
+        bar = controls;
+        return {addressReady: () => true, canRepeatAddress: () => false, submitAddress() { visits++; }, setVisible() {}, dispose() {}};
+      },
+    });
+    await drawn;
+    return group;
+  }
+  const first = await render(null);
+  const sites = ['paper', 'ink', 'wood', 'press', 'proof', 'book'];
+  for (const [index, site] of sites.entries()) {
+    if (index) {
+      const beside = first.readings().find(tab => tab.focused).key;
+      assert.equal(first.session({action: 'open-app', resource: 'desktop:chrome', argument: {app, beside}}), true);
+    }
+    const address = 'https://' + site + '.example';
+    bar.onAddress(address, address);
+  }
+  const labels = group => group.readings().map(({title, focused}) => [title, focused]);
+  const before = labels(first);
+  assert.equal(before.length, sites.length);
+  sites.forEach((site, index) => assert.ok(before[index][0].includes(site + '.example')));
+  assert.equal(before.at(-1)[1], true);
+  const saved = takeWindowGroup(win);
+  first.dispose();
+  const root = {};
+  const destination = workspacePresentation(root).choose('press');
+  const restored = await render(saved);
+  assert.deepEqual(labels(restored), before);
+  assert.equal(visits, 0, 'restoring captions must not navigate');
+  assert.equal(destination.present(null, true), false);
+  assert.notEqual(root.arrival, 'done');
+  assert.equal(destination.present(createWorkspaceClient(peer), true), true);
+  assert.equal(root.workspace, 'Print Studio');
+  restored.dispose();
 });

@@ -568,6 +568,44 @@ export function launcherApps(packages, locale) {
   return {installed, matching};
 }
 
+// A route expresses intent. The client can echo its workspace even before
+// a peer has one, so it cannot by itself confirm the displayed destination.
+export function workspacePresentation(root) {
+  let current;
+  return {
+    choose(workspace) {
+      delete root.workspace;
+      delete root.entry;
+      root.arrival = 'open';
+      const choice = {
+        workspace,
+        current: () => current === choice,
+        matches(peer) {
+          return this.current() && typeof workspace === 'string' && !!workspace.trim() &&
+            peer?.workspace === workspace;
+        },
+        present(client, ready) {
+          if (!ready || !this.matches(client?.peer) || client.workspace !== workspace) return false;
+          root.workspace = String(client.workspaceName ?? '').trim() || 'Workspace';
+          root.entry = 'open';
+          root.arrival = 'done';
+          return true;
+        },
+        unavailable() {
+          if (!this.current()) return;
+          delete root.workspace;
+          current = null;
+          root.entry = 'failed';
+          root.arrival = 'stopped';
+        },
+      };
+      current = choice;
+      return choice;
+    },
+    dispose() { current = null; },
+  };
+}
+
 /**
  * Mount the real `apps/tl/shell` (`so.tilo.shell:web`) and the active workspace app
  * into `document.body`, using only `tilo-ui`'s own `PAGE_CSS` and `theme_css`.
@@ -583,6 +621,63 @@ export function mountWebShell({
   const doc = globalThis.document;
   if (!doc?.body) return null;
 
+  const presentation = workspacePresentation(doc.documentElement.dataset);
+  let destination = presentation.choose(route?.target?.scope?.workspace ?? initialPeer?.workspace);
+  if (!destination.matches(initialPeer)) {
+    destination.unavailable();
+    doc.getElementById('arrival-retry')?.focus();
+    const status = doc.getElementById('status');
+    if (status) {
+      const message = 'Couldn’t open this workspace';
+      status.textContent = message;
+      void localeMessages(doc.defaultView, globalThis.navigator?.language).then(messages => {
+        if (doc.documentElement.dataset.arrival === 'stopped') {
+          status.textContent = localized(messages, 'entry-failure-refused-unnamed', message);
+        }
+      });
+    }
+    return null;
+  }
+  const initialChoice = destination;
+  let switching = false;
+  let recovery = null;
+  let disposed = false;
+
+  // The entry screen is removed on mount. Keep a keyboard-accessible way
+  // out even when a connector never settles or a view is still loading.
+  function showRecovery(choice, failed) {
+    recovery?.remove();
+    const dialog = doc.createElement('dialog');
+    recovery = dialog;
+    const message = doc.createElement('p');
+    message.setAttribute('role', 'status');
+    const retry = doc.createElement('button');
+    retry.type = 'button';
+    const render = messages => {
+      message.textContent = failed
+        ? localized(messages, 'entry-failure-refused-unnamed', 'Couldn’t open this workspace')
+        : localized(messages, 'arrival-slow-opening', 'Still opening the workspace.');
+      dialog.setAttribute('aria-label', message.textContent);
+      retry.textContent = localized(messages, 'arrival-retry', 'Try again');
+    };
+    render(new Map());
+    void localeMessages(doc.defaultView, locale).then(messages => {
+      if (recovery === dialog) render(messages);
+    });
+    retry.onclick = () => {
+      if (recovery !== dialog) return;
+      void performWorkspaceSwitch(choice.workspace, {retry: true, fromHash: choice === initialChoice});
+    };
+    // A held Enter that started navigation must not press the new Retry.
+    dialog.onkeydown = event => {
+      if (event.repeat && event.key === 'Enter') event.preventDefault();
+    };
+    dialog.oncancel = event => event.preventDefault();
+    dialog.append(message, retry);
+    doc.body.append(dialog);
+    dialog.showModal();
+    retry.focus();
+  }
   let activePeer = initialPeer;
   let client = createWorkspaceClient(activePeer, {route, entry});
   let themeMode = resolveThemeMode();
@@ -625,11 +720,14 @@ export function mountWebShell({
   // Loading the engine is asynchronous. Announce arrival only after the
   // shell and the visible app have both rendered for the first time.
   function presentWorkspace() {
-    if (!railReady || !readyApps.has(mountedApps.get(activeSlug))) return;
-    const root = doc.documentElement.dataset;
-    root.workspace = client.workspaceName || entry?.workspaceName || 'Workspace';
-    root.entry = 'open';
-    root.arrival = 'done';
+    if (!destination.present(client, !switching && railReady && readyApps.has(mountedApps.get(activeSlug)))) return;
+    clearTimeout(openingTimer);
+    if (recovery) {
+      recovery.remove();
+      recovery = null;
+      splitPrimary.tabIndex = -1;
+      splitPrimary.focus({preventScroll:true});
+    }
   }
 
   let pageViewer = null;
@@ -855,6 +953,7 @@ export function mountWebShell({
   }
 
   function openSplitPane(target) {
+    if (switching || !destination.current()) return false;
     pageViewer?.leave();
     const rawApp = typeof target === 'string'
       ? target
@@ -931,7 +1030,11 @@ export function mountWebShell({
         return false;
       });
     }
-    splitHandle = mountTilolangApp({
+    const source = destination;
+    // A true session result consumes the event locally. A retired view must
+    // never fall through to the general workspace command path.
+    const livePane = () => source.current() && splitHandle === pane;
+    const pane = mountTilolangApp({
       container: splitBody,
       client,
       appDir,
@@ -940,12 +1043,13 @@ export function mountWebShell({
       dark,
       locale,
       initialSection: splitTarget.section || splitTarget.page || '',
-      onToast: showToast,
-      onSessionAction: appSessionAction,
-      onSplitOpen: openSplitPane,
+      onToast: message => { if (livePane()) showToast(message); },
+      onSessionAction: pressed => !livePane() || appSessionAction(pressed),
+      onSplitOpen: target => livePane() && openSplitPane(target),
       onNoticesChanged: positionToastHost,
       voiceController,
     });
+    splitHandle = pane;
     return true;
   }
 
@@ -1127,6 +1231,7 @@ export function mountWebShell({
   }
 
   async function syncShellDevicesReading() {
+    const requested = destination;
     const wsKey = client.workspace || 'current';
     const wsName = client.workspaceName || 'Workspace';
     let workspaces = [{key: wsKey, name: wsName}];
@@ -1144,6 +1249,7 @@ export function mountWebShell({
         }
       }
     } catch {}
+    if (!requested.matches(client.peer)) return;
     shellHandle?.setReading('session:devices', {
       devices: [],
       access: [],
@@ -1464,6 +1570,7 @@ export function mountWebShell({
   }
 
   function openApp(appKeyOrSlug, {section = '', page = ''} = {}) {
+    if (switching || !destination.current()) return;
     pageViewer?.leave();
     const appDir = resolveAppDir(appKeyOrSlug);
     const slug = appDir.replace(/^apps\/tl\//, '');
@@ -1500,6 +1607,8 @@ export function mountWebShell({
       if (requestedSection) existing?.selectSection?.(requestedSection);
       presentWorkspace();
     } else {
+      const source = destination;
+      const activeView = () => source.current() && activeSlug === slug && mountedApps.get(slug) === h;
       const mount = (container, windowBar) => mountTilolangApp({
         container,
         windowBar,
@@ -1510,14 +1619,23 @@ export function mountWebShell({
         dark,
         locale,
         initialSection: requestedSection,
-        onToast: showToast,
-        onSessionAction: appSessionAction,
-        onSplitOpen: openSplitPane,
+        onToast: message => { if (source.current()) showToast(message); },
+        onSessionAction: pressed => !activeView() || appSessionAction(pressed),
+        onSplitOpen: target => activeView() && openSplitPane(target),
         onNoticesChanged: positionToastHost,
         voiceController,
-        onFirstView: slug === 'assistant' ? () => question.restore(h) : null,
+        onFirstView: slug === 'assistant' ? () => activeView() && question.restore(h) : null,
         onReady: async ({setReading}) => {
+          if (!source.current() || mountedApps.get(slug) !== h) return;
           if (slug === 'assistant') await question.restore(h, true);
+          if (!source.current() || mountedApps.get(slug) !== h) return;
+          if (h.surface && !h.surface.childElementCount && !h.surface.textContent.trim()) {
+            if (activeView()) {
+              source.unavailable();
+              showRecovery(source, true);
+            }
+            return;
+          }
           readyApps.add(h);
           if (slug === activeSlug) publishWindows();
           presentWorkspace();
@@ -1544,6 +1662,7 @@ export function mountWebShell({
               deviceList = unwrapped.devices;
             }
           } catch {}
+          if (!source.current() || mountedApps.get(slug) !== h) return;
           if (deviceList.length === 0) {
             const seen = new Set();
             for (const m of client.onlineMembers()) {
@@ -1597,7 +1716,7 @@ export function mountWebShell({
       const tabbed = appDir === 'apps/tl/browser';
       const h = tabbed ? mountWindowGroup({
         container:splitPrimary, client, app:'so.tilo.browser', locale, saved:savedGroup,
-        mount, dispatch:desktopAction,
+        mount, dispatch: (pressed, event) => !activeView() || desktopAction(pressed, event),
         async mayOpen() {
           const record = await client.read('tilo.workspace', 'workspace/members', {throwOnError:true});
           const matches = extractReadingRecord(record)?.people?.filter(row =>
@@ -1605,7 +1724,7 @@ export function mountWebShell({
           return matches?.length === 1 && matches[0].removed === false &&
             ['owner', 'moderator', 'editor'].includes(matches[0].role);
         },
-        changed() { if ((activeSlug === slug || overlayHere === 'launcher') && mountedApps.has(slug)) publishWindows(); },
+        changed() { if (source.current() && (activeSlug === slug || overlayHere === 'launcher') && mountedApps.has(slug)) publishWindows(); },
       }) : mount(splitPrimary);
       if (tabbed) savedGroup = null;
       mountedApps.set(slug, h);
@@ -1651,9 +1770,14 @@ export function mountWebShell({
   }
 
   /** Cleanly switch workspace via `#/w/<id>` without leaking stale peer/client/view state. */
-  async function performWorkspaceSwitch(targetWorkspaceId, {fromHash = false} = {}) {
+  async function performWorkspaceSwitch(targetWorkspaceId, {fromHash = false, retry = false} = {}) {
     const clean = String(targetWorkspaceId ?? '').trim();
-    if (!clean || clean === client.workspace) return false;
+    if (disposed || !clean || (!retry && destination.current() && clean === destination.workspace)) return false;
+    const requested = presentation.choose(clean);
+    destination = requested;
+    switching = true;
+    toastHost.replaceChildren();
+    showRecovery(requested, false);
     const switcher = typeof switchWorkspace === 'function'
       ? switchWorkspace
       : (typeof entry?.switchWorkspace === 'function' ? entry.switchWorkspace : null);
@@ -1666,7 +1790,10 @@ export function mountWebShell({
     closeSplitPane();
     for (const h of mountedApps.values()) h.dispose();
     mountedApps.clear();
-    shellHandle?.setReading('session:windows', {all: []});
+    shellHandle?.dispose();
+    shellHandle = null;
+    railReady = false;
+    setOverlay('none');
     commandDialog?.close();
     ++searchSeq;
     cachedMayInvite = false;
@@ -1682,21 +1809,27 @@ export function mountWebShell({
     if (switcher) {
       try {
         const nextPeer = await switcher(clean);
-        if (!nextPeer) return false;
+        if (!requested.current()) return false;
+        if (!requested.matches(nextPeer)) throw new Error('Workspace unavailable');
         const prevClient = client;
         activePeer = nextPeer;
         question = keepQuestion(doc.defaultView, activePeer, assistantView);
-        client = createWorkspaceClient(activePeer, {route, entry});
+        // Keep the caller’s route fields. Only the workspace scope changes.
+        const scope = {kind: 'workspace', workspace: clean, host: nextPeer.origin ?? route?.target?.scope?.host};
+        const nextRoute = {...route, mode: route?.mode ?? 'desktop', target: {...route?.target, scope}};
+        client = createWorkspaceClient(activePeer, {route: nextRoute, entry});
         prevClient.dispose?.();
         bindClientSubscriptions();
-        await refreshMayInvite();
-        await syncShellDevicesReading();
-        shellHandle?.refresh?.();
+        switching = false;
+        mountRail(requested);
         openApp(activeSlug);
         void pollTellingNotifications();
         return true;
-      } catch (err) {
-        showToast(`Could not switch workspace: ${err?.message ?? err}`);
+      } catch {
+        if (!requested.current()) return false;
+        switching = false;
+        requested.unavailable();
+        showRecovery(requested, true);
         return false;
       }
     }
@@ -1730,6 +1863,7 @@ export function mountWebShell({
   // Window actions are local to the desktop that displayed the receiver.
   // An app's request to put something beside it still opens the side pane.
   function desktopAction(pressed, event) {
+    const source = destination;
     const action = String(pressed?.action || '').replace(/_/g, '-');
     if (action === 'focus' && overlayHere === 'launcher') {
       const focused = focusLauncherTab(mountedApps, pressed, slug => {
@@ -1737,7 +1871,7 @@ export function mountWebShell({
         else openApp(slug);
       });
       if (!focused) void localeMessages(globalThis, locale).then(messages => {
-        showToast(localized(messages, 'window-unavailable', 'This window is unavailable.'));
+        if (source.current()) showToast(localized(messages, 'window-unavailable', 'This window is unavailable.'));
       });
       return true;
     }
@@ -1749,6 +1883,7 @@ export function mountWebShell({
 
   function handleSessionAction(pressed) {
     const action = String(pressed?.action || '').replace(/_/g, '-');
+    if ((switching || !destination.current()) && action !== 'switch-workspace') return true;
     const arg = pressed?.argument ?? {};
     if (action === 'show-recovery-words') {
       void openRecoveryWords();
@@ -1851,6 +1986,7 @@ export function mountWebShell({
       return true;
     }
     if (action === 'choose-search-row') {
+      const source = destination;
       const idx = Number(arg.row ?? -1);
       const hit = arg.key == null
         ? lastSearchRows[idx]
@@ -1867,7 +2003,7 @@ export function mountWebShell({
         setOverlay('none');
         if (valid) void openSplitPane({app: hit.app, record: hit.record});
         else void localeMessages(globalThis, locale).then(messages => {
-          showToast(localized(messages, 'search-result-unavailable', 'This result is unavailable.'));
+          if (source.current()) showToast(localized(messages, 'search-result-unavailable', 'This result is unavailable.'));
         });
       } else if (hit?.app) {
         openApp(hit.app);
@@ -1882,62 +2018,66 @@ export function mountWebShell({
   }
 
   // Mount the real `apps/tl/shell` in `so.tilo.shell:web` style
-  shellHandle = mountTilolangApp({
-    container: railSlot,
-    client,
-    appDir: 'apps/tl/shell',
-    appId: 'so.tilo.shell',
-    windowSource(key) {
-      const page = mountedApps.get(activeSlug);
-      // Browser groups own embedded documents, never a local picture source.
-      return key === 'web-active' && readyApps.has(page) && !page.readings ? page.surface : null;
-    },
-    appLabel: 'Tilo',
-    dark,
-    locale,
-    onToast: showToast,
-    onSessionAction: desktopAction,
-    onSplitOpen: openSplitPane,
-    onNoticesChanged: positionToastHost,
-    voiceController,
-    onReady: ({engine, setReading}) => {
-      for (const a of engine?.apps ?? []) {
-        appDirById.set(a.appId, a.dir);
-        appDirById.set(a.slug, a.dir);
-      }
-      publishApps(engine, setReading);
-      publishWindows();
-      setOverlay(overlayHere);
-      const wsKey = client.workspace || 'current';
-      const wsName = client.workspaceName || 'Workspace';
-      setReading('session:devices', {
-        devices: [],
-        access: [],
-        playing: null,
-        chosen: null,
-        sounds: [],
-        routes: [],
-        asks: [],
-        signed_in: true,
-        workspace: wsKey,
-        workspaces: [{key: wsKey, name: wsName}],
-        refused: '',
-      });
-      syncPeopleReading();
-      syncLiveReading();
-      void refreshMayInvite();
-      void syncShellDevicesReading();
-      void pollTellingNotifications();
-      railReady = true;
-      presentWorkspace();
-    },
-  });
+  function mountRail(source) {
+    shellHandle = mountTilolangApp({
+      container: railSlot,
+      client,
+      appDir: 'apps/tl/shell',
+      appId: 'so.tilo.shell',
+      windowSource(key) {
+        const page = mountedApps.get(activeSlug);
+        // Browser groups own embedded documents, never a local picture source.
+        return key === 'web-active' && readyApps.has(page) && !page.readings ? page.surface : null;
+      },
+      appLabel: 'Tilo',
+      dark,
+      locale,
+      onToast: message => { if (source.current()) showToast(message); },
+      onSessionAction: (pressed, event) => !source.current() || desktopAction(pressed, event),
+      onSplitOpen: target => source.current() && openSplitPane(target),
+      onNoticesChanged: positionToastHost,
+      voiceController,
+      onReady: ({engine, setReading}) => {
+        if (!source.current()) return;
+        for (const a of engine?.apps ?? []) {
+          appDirById.set(a.appId, a.dir);
+          appDirById.set(a.slug, a.dir);
+        }
+        publishApps(engine, setReading);
+        publishWindows();
+        setOverlay(overlayHere);
+        const wsKey = client.workspace || 'current';
+        const wsName = client.workspaceName || 'Workspace';
+        setReading('session:devices', {
+          devices: [],
+          access: [],
+          playing: null,
+          chosen: null,
+          sounds: [],
+          routes: [],
+          asks: [],
+          signed_in: true,
+          workspace: wsKey,
+          workspaces: [{key: wsKey, name: wsName}],
+          refused: '',
+        });
+        syncPeopleReading();
+        syncLiveReading();
+        void refreshMayInvite();
+        void syncShellDevicesReading();
+        void pollTellingNotifications();
+        railReady = true;
+        presentWorkspace();
+      },
+    });
+  }
+  mountRail(destination);
 
   bindClientSubscriptions();
 
   const onHashChange = () => {
     const nextWs = parseWorkspaceHash(globalThis.location?.hash || '');
-    if (nextWs && nextWs !== client.workspace) {
+    if (nextWs && nextWs !== destination.workspace) {
       void performWorkspaceSwitch(nextWs, {fromHash: true});
     }
   };
@@ -1964,7 +2104,7 @@ export function mountWebShell({
 
   // Global Ctrl+K / Cmd+K opens real `apps/tl/shell/launcher.tl`
   const onKeyDown = ev => {
-    if (commandDialog?.open || ev.isComposing || ev.keyCode === 229) return;
+    if (recovery || switching || commandDialog?.open || ev.isComposing || ev.keyCode === 229) return;
     if (overlayHere === 'apps' && !ev.altKey && !ev.metaKey && !ev.ctrlKey &&
         ev.target?.matches?.('.w-list-row.interactive')) {
       const apps = [...railSlot.querySelectorAll('.w-panel-body .w-list-row.interactive')];
@@ -1990,6 +2130,11 @@ export function mountWebShell({
     }
   };
   doc.addEventListener('keydown', onKeyDown, true);
+
+  // Mounting removes the entry screen, including its retry control.
+  const openingTimer = setTimeout(() => {
+    if (initialChoice.current() && !recovery) showRecovery(initialChoice, false);
+  }, 5000);
 
   // Open initial active app immediately
   openApp(activeSlug);
@@ -2026,8 +2171,11 @@ export function mountWebShell({
       if (!clean) return;
       locale = clean;
       workbench.setLocale(clean);
+      if (recovery) showRecovery(destination, !destination.current());
       pageViewer?.dispose();
-      pageViewer = sharedPages({container: appSlot, local: splitStage, client, locale, notify: showToast});
+      if (destination.current() && !switching) {
+        pageViewer = sharedPages({container: appSlot, local: splitStage, client, locale, notify: showToast});
+      }
       const engine = await loadTilolangEngine();
       if (typeof engine?.mod?.set_locale === 'function') {
         engine.mod.set_locale(clean);
@@ -2042,6 +2190,11 @@ export function mountWebShell({
       publishWindows();
     },
     dispose() {
+      disposed = true;
+      clearTimeout(openingTimer);
+      recovery?.remove();
+      recovery = null;
+      presentation.dispose();
       commandDialog?.close();
       stopViewport();
       if (resizeRaf) {

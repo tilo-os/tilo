@@ -13204,3 +13204,132 @@ test('global launcher focuses a live background tab by key and rejects stale or 
   await tab.waitFor('document.querySelector(".w-window-bar").hidden', {timeout:5000});
   assert.deepEqual(await tab.evaluate('[views.readings(true).length, choose()]'), [0, false]);
 });
+
+test('workspace selection keeps a retry through failure and retires late presentations', async t => {
+  const tab = await fixture(t, `
+    let next = 0;
+    export default function init() {}
+    export function web_open_app(_, path) {
+      return JSON.stringify({ok:true, handle:++next, body:'<button>Local page</button>'});
+    }
+    export function web_close_app() {}
+    export function web_act() {return '{"ok":true}';}
+  `, {'apps/tl/notes/app.tl':'app so.tilo.notes "Notes" ()'});
+  await checkWorkspaceSelection(tab);
+});
+
+async function checkWorkspaceSelection(tab) {
+  await tab.evaluate(`(async () => {
+    const {mountWebShell} = await import('/shell/host.mjs');
+    window.state = document.documentElement.dataset;
+    window.ask = [];
+    window.peerFor = workspace => ({workspace, workspaceName:workspace === 'press' ? 'Print Studio' : 'Book Club',
+      origin:location.origin, userPublicKey:'a'.repeat(64)});
+    window.route = {mode:'desktop', target:{app:'so.tilo.notes',
+      scope:{kind:'workspace', workspace:'press', host:location.origin}}};
+    window.shell = mountWebShell({route, peer:peerFor('press'), switchWorkspace(workspace) {
+      const offer = Promise.withResolvers();
+      ask.push({...offer, workspace});
+      return offer.promise;
+    }});
+    window.retry = () => document.querySelector('dialog[open] button');
+  })()`);
+  const ready = name => tab.waitFor('state.arrival === "done" && state.workspace === ' +
+    JSON.stringify(name) + ' && !retry()', {timeout:10000});
+  await ready('Print Studio');
+  assert.equal(await tab.evaluate('shell.client.route === route'), true);
+  await tab.evaluate('window.late = shell.switchWorkspace("books"); true');
+  assert.deepEqual(await tab.evaluate('[state.arrival, !!state.workspace, retry() === document.activeElement]'),
+    ['open', false, true]);
+  await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown', key:'Escape'});
+  assert.equal(await tab.evaluate('retry() === document.activeElement'), true);
+  await tab.evaluate('retry().click(); ask[1].resolve(null); true');
+  await tab.waitFor('state.arrival === "stopped" && retry() === document.activeElement');
+  await tab.evaluate('shell.setLocale("de-DE")');
+  await tab.waitFor('retry()?.textContent === "Noch einmal versuchen" && retry() === document.activeElement');
+  await tab.evaluate('retry().click(); ask[2].reject(Error("unavailable")); true');
+  await tab.waitFor('state.arrival === "stopped" && retry() === document.activeElement');
+  await tab.waitFor('document.querySelector("dialog[open]").innerText.includes("Dieser Arbeitsbereich ließ sich nicht öffnen")');
+  await tab.evaluate('retry().click(); ask[3].resolve(peerFor("press")); true');
+  await tab.waitFor('state.arrival === "stopped" && retry() === document.activeElement');
+  assert.equal(await tab.evaluate('!!state.workspace'), false);
+  await tab.evaluate('retry().click(); ask[4].resolve(peerFor("books")); true');
+  await ready('Book Club');
+  assert.deepEqual(await tab.evaluate(`[shell.client.workspace, shell.client.route.target.scope.workspace,
+    shell.client.route.target.app, shell.client.route.mode, document.activeElement.matches('.w-split-primary')]`),
+    ['books','books','so.tilo.notes','desktop',true]);
+  await tab.evaluate('window.backAgain = shell.switchWorkspace("press"); ask[5].resolve(peerFor("press")); true');
+  await ready('Print Studio');
+  assert.equal(await tab.evaluate('ask[0].resolve(peerFor("books")); late'), false);
+  assert.deepEqual(await tab.evaluate('[state.workspace, shell.client.workspace, ask.map(a=>a.workspace)]'),
+    ['Print Studio','press',['books','books','books','books','books','press']]);
+  await tab.evaluate('window.last = shell.switchWorkspace("books"); shell.dispose(); ask[6].resolve(peerFor("books")); true');
+  assert.deepEqual(await tab.evaluate('last.then(ok=>[ok, !!retry(), !!state.workspace])'), [false,false,false]);
+}
+
+test('a replaced app cannot navigate again from the rest of its session response', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    let next = 0;
+    export function web_open_app(_, path) {
+      const body = path === 'apps/tl/notes'
+        ? '<button data-ev="press" data-k="next">Next</button>'
+        : '<span>' + path + '</span>';
+      return JSON.stringify({ok:true, handle:++next, body});
+    }
+    export function web_act(_, raw) {
+      if (JSON.parse(raw).key !== 'next') return '{"ok":true}';
+      return JSON.stringify({ok:true, pressed:[
+        {app:'so.tilo.session',action:'open-app',argument:{app:'so.tilo.tasks'}},
+        {app:'so.tilo.session',action:'switch-workspace',argument:{workspace:'books'}},
+        {app:'so.tilo.session',action:'open-split',argument:{app:'so.tilo.notes'}},
+      ]});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountWebShell} = await import('/shell/host.mjs');
+    window.choices = [];
+    window.shell = mountWebShell({peer:{workspace:'press',workspaceName:'Print Studio'},
+      route:{target:{app:'so.tilo.notes'}}, switchWorkspace: ws => choices.push(ws)});
+  })()`);
+  await tab.waitFor('document.documentElement.dataset.arrival === "done" && !!document.querySelector("[data-k=next]")');
+  await tab.evaluate('document.querySelector("[data-k=next]").click()');
+  await tab.waitFor('document.querySelector(".w-split-primary").innerText.includes("apps/tl/tasks")');
+  assert.deepEqual(await tab.evaluate('[choices, shell.client.workspace, !!document.querySelector(".w-split-pane button[data-k=next]")]'),
+    [[], 'press', false]);
+  await tab.evaluate('shell.dispose()');
+});
+
+test('empty app startup can retry without a held Enter reopening the workspace', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    let next = 0;
+    export function web_open_app(_, path) {
+      const body = path === 'apps/tl/shell' ? '<nav></nav>' : window.loaded ? '<p>Recovered</p>' : '';
+      return JSON.stringify({ok:true, handle:++next, body});
+    }
+    export function web_close_app() {}
+    export function web_act() {return '{"ok":true}';}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountWebShell} = await import('/shell/host.mjs');
+    window.tries = 0;
+    const peer = {workspace:'press',workspaceName:'Print Studio'};
+    window.shell = mountWebShell({peer, route:{target:{app:'so.tilo.notes'}},
+      switchWorkspace: async () => { tries++; window.loaded = true; return peer; }});
+  })()`);
+  await tab.waitFor('document.activeElement.matches("dialog[open] button")', {timeout:5000});
+  assert.deepEqual(await tab.evaluate('[document.documentElement.dataset.arrival, !!document.documentElement.dataset.workspace]'),
+    ['stopped',false]);
+  const enter = {key:'Enter',code:'Enter',windowsVirtualKeyCode:13};
+  await tab.send('Input.dispatchKeyEvent', {...enter,type:'keyDown',text:'\r',autoRepeat:true});
+  await tab.send('Input.dispatchKeyEvent', {...enter,type:'keyUp'});
+  assert.equal(await tab.evaluate('tries'),0);
+  await tab.send('Input.dispatchKeyEvent', {...enter,type:'keyDown',text:'\r'});
+  await tab.send('Input.dispatchKeyEvent', {...enter,type:'keyUp'});
+  assert.equal(await tab.evaluate('tries'),1);
+  await tab.waitFor('document.documentElement.dataset.arrival === "done" && document.body.innerText.includes("Recovered")', {timeout:5000});
+  assert.deepEqual(await tab.evaluate('[tries, location.hash, document.documentElement.dataset.workspace]'),[1,'','Print Studio']);
+  await tab.evaluate('shell.dispose()');
+});
