@@ -7162,7 +7162,7 @@ test('a shorter Assistant pane keeps suggested actions above the focused compose
       '<div class="w-empty-msg">Choose a suggestion or start typing.</div></div>' +
       '<div class="w-col" style="width:100%;max-width:28rem;gap:6px">' +
       ['Plan my day', 'Draft a note', 'Catch me up', 'Summarize mail'].map(label =>
-        '<button class="w-btn secondary" data-fill>' + label + '</button>').join('') +
+        '<button class="w-btn plain" data-fill>' + label + '</button>').join('') +
       '</div></div></div><div class="w-docked-foot"><textarea></textarea></div></div>';
     const pane = document.querySelector('.w-docked');
     const input = pane.querySelector('textarea');
@@ -7196,7 +7196,7 @@ test('short touch panes keep wrapped Assistant starters clear of the draft in bo
       '<div class="w-docked-content"><div class="w-col"><div class="w-col" style="flex:1;gap:16px;padding:16px">' +
       '<div class="w-empty inline"><div class="w-empty-title">What can I do for you?</div></div>' +
       '<div class="w-col" style="gap:10px">' + prompts.map((label, i) =>
-        '<button class="w-btn ' + (i ? 'secondary' : 'plain') + '" data-fill>' +
+        '<button class="w-btn ' + (i ? 'plain' : 'secondary') + '" data-fill>' +
           '<svg class="tilo-glyph"></svg><span>' + label + '</span></button>'
       ).join('') + '</div></div></div></div>' +
       '<div class="w-docked-foot" style="height:134px"><textarea class="w-input w-rich-input"></textarea></div></div></main>';
@@ -7208,10 +7208,12 @@ test('short touch panes keep wrapped Assistant starters clear of the draft in bo
       main.style.width = width + 'px';
       main.style.height = height + 'px';
       const pane = main.querySelector('.w-docked-content');
-      const review = main.querySelector('button.plain');
+      const [review, prompt] = main.querySelectorAll('button');
       const ink = 'rgb(129, 168, 255)';
       return getComputedStyle(review.querySelector('svg')).color === ink &&
         getComputedStyle(review, '::after').color === ink &&
+        getComputedStyle(review, '::after').content !== 'none' &&
+        getComputedStyle(prompt, '::after').content === 'none' &&
         document.activeElement === field && pane.scrollHeight <= pane.clientHeight &&
         [...main.querySelectorAll('button')].every(button => {
           const r = button.getBoundingClientRect();

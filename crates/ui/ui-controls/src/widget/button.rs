@@ -1780,7 +1780,13 @@ impl FaceContent<'_> {
         let (label_w, label_h) = ctx.text.measure_style(&label, None, style);
         let hint_w = hint.map_or(0.0, |(_, w)| metrics.hint_gap + w);
         let cluster = lead + f64::from(label_w) + hint_w + trail;
-        let start_x = rect.center().x - cluster / 2.0;
+        // Plain actions with a leading glyph read as a list when stretched. Keep the
+        // glyph and label columns steady as the words (or the available width) change.
+        let start_x = if self.flush && self.icon.is_some() && !self.menu {
+            rect.x0 + pad
+        } else {
+            rect.center().x - cluster / 2.0
+        };
         if let Some(icon) = self.icon {
             let iy = rect.center().y - icon_px / 2.0;
             self.draw_icon(

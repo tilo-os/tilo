@@ -3258,7 +3258,7 @@ view welcome(
                         "{s.name} · {question}",
                         icon: .hand,
                         size: .large,
-                        role: .plain,
+                        role: .secondary,
                         fill,
                     ) {
                         on press: chat
@@ -3283,7 +3283,7 @@ view welcome(
                 .take(2 - decisions.count())
             for t in reviews {
                 let task = if reviews.count() > 1 { "#{t.number} · {t.title}" } else { t.title }
-                ui.Button("Review “{task}”", icon: .eye, size: .large, role: .plain, fill) {
+                ui.Button("Review “{task}”", icon: .eye, size: .large, role: .secondary, fill) {
                     on press: open(t, view: tasks.task_page)
                 }
             }
@@ -3310,7 +3310,7 @@ view suggestion(
     kind: SuggestionKind,
     sent: Action,
 ) {
-    ui.Button(prompt, icon: kind.icon(), size: .large, fill) {
+    ui.Button(prompt, icon: kind.icon(), size: .large, role: .plain, fill) {
         on press: if let t = thread {
             ask_in_thread(a, t, RichText(prompt)).then(sent)
         } else { ask(a, RichText(prompt)).then(sent) }

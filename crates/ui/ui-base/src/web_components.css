@@ -1185,12 +1185,12 @@ html, body {
   .w-docked-content .w-empty.inline + .w-col > .w-btn[data-fill] {
     /* Keep the draft as the one outlined field. The prompts below it
        share a leading edge, with a small mark for each kind of work. */
-    &.secondary:not(:hover, :active, :focus-visible) {
+    &.plain:not(:hover, :active, :focus-visible) {
       background: transparent;
       border-color: transparent;
       box-shadow: none;
     }
-    &.secondary > .tilo-glyph {
+    &.plain > .tilo-glyph {
       box-sizing: content-box;
       padding: 6px;
       border-radius: 10px;
@@ -1288,7 +1288,7 @@ html, body {
     }
     @media (hover: hover) {
       &:hover:enabled > .tilo-glyph { translate: 0 -2px; }
-      &.secondary:hover:enabled > .tilo-glyph {
+      &.plain:hover:enabled > .tilo-glyph {
         background: color-mix(in srgb, currentColor 14%, transparent);
       }
     }
@@ -3152,7 +3152,7 @@ button.w-change-mark {
   }
   /* Reviews navigate to existing work. Distinguish them from prompts
      that immediately send a message, including without hover or color. */
-  & .w-empty.inline + .w-col > .w-btn.plain[data-fill] {
+  & .w-empty.inline + .w-col > .w-btn.secondary[data-fill] {
     background: color-mix(in srgb, var(--tilo-accent) 7%, var(--tilo-ground));
     border-color: color-mix(in srgb, var(--tilo-accent) 20%, transparent);
     & > .tilo-glyph { color: var(--tilo-accent-ink, var(--tilo-accent)); }
