@@ -113,7 +113,7 @@ case $1 in
   build|build-apple)
     if [[ $1 == build-apple ]]; then
       [[ $arch == aarch64 ]] || die "the Apple kernel requires aarch64"
-      args+=(--build-arg TILO_KERNEL_VARIANT=apple-16k)
+      args+=(--build-arg TILO_KERNEL_VARIANT=apple-16k --volume /target/apple-input:/work/apple-input:ro)
     fi
     # With CACHE (kernel-compile-cache.sh's compiler-cache.tar), the compile reads and writes a copy of
     # it; without, it compiles every object.

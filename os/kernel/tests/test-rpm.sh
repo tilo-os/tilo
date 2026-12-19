@@ -39,6 +39,14 @@ if [[ -n ${TILO_TEST_PROFILE:-} ]]; then
     fi
     mkdir "$tmp/modprobe.d"
     depmod -b "$root" "$release"
+    if [[ $TILO_TEST_PROFILE == apple-usb ]]; then
+        # Resolve the events the bootloader's device tree will generate.
+        # A module that is present but lacks its OF alias cannot bind at boot.
+        for binding in spi-hid-transport dockchannel dockchannel-hid rtk-helper-asc4; do
+            modprobe -C "$tmp/modprobe.d" -d "$root" -S "$release" --show-depends \
+                "of:NinputT(null)Capple,$binding"
+        done
+    fi
     for profile in "${profiles[@]}"; do
         bash "$repo/tools/ci/publish/board-firmware.sh" "$profile"
         firmware="$repo/os/hardware/firmware/$profile"

@@ -598,6 +598,14 @@ def load_definition(name, directory=PROFILES_DIR):
         if definition["devicetree"] is not None or definition.get("arm64_page_size_kib") != 16:
             raise ValueError("Apple USB boot needs a firmware device tree and a 16 KiB kernel")
         definition["id"] = name
+        # Internal input has to work before mounting the root filesystem.
+        # The firmware tree selects the actual devices on these MacBooks.
+        if name in {"apple-j293", "apple-j313", "apple-j314s", "apple-j314c", "apple-j316s", "apple-j316c"}:
+            definition["boot_modules"].extend(["spi-apple", "spi-hid-apple-of", "hid-magicmouse"])
+        elif name in {"apple-j413", "apple-j415", "apple-j493", "apple-j414s", "apple-j414c",
+                      "apple-j416s", "apple-j416c"}:
+            definition["boot_modules"].extend(["apple-dockchannel", "apple-rtkit-helper",
+                                               "dockchannel-hid", "hid-magicmouse"])
         # These Macs share a kernel and the firmware supplies the tree. Seal
         # the selected profile into the UKI so an export can check it offline.
         definition.setdefault("kernel_args", []).append(f"tilo.hardware={name}")

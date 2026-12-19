@@ -5819,10 +5819,18 @@ arch = ["x86_64", "aarch64"]
 # A separate development payload. Never substitute it for the signed ARM64
 # snapshot or put it in the publication matrix.
 [[check]]
+name = "kernel-apple-input"
+egress = { to = ["github.com:443"], pinned = true }
+run = "bash os/kernel/apple-input/source.sh /target/apple-input"
+requires = ["arch=any"]
+outputs = ["/target/apple-input/*.patch"]
+default = false
+
+[[check]]
 name = "kernel-apple-16k-build"
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "bash tools/ci/publish/kernel.sh build-apple aarch64 /target/kernel-apple-16k /target/publish/kernel-cache/aarch64/compiler-cache.tar"
-needs = ["os-assets", "image-kernel-cache-aarch64", "kernel-signer-crate", "signing-tools"]
+needs = ["kernel-apple-input", "os-assets", "image-kernel-cache-aarch64", "kernel-signer-crate", "signing-tools"]
 image = "registry.tilo.so/tilo/buildah@sha256:07e637ad7a1df37f44afea8287935b350224ac193d63e5cc96debb50a366853c"
 requires = ["arch=aarch64", "disk-100g"]
 isolation = "vm"
