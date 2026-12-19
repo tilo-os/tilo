@@ -3,7 +3,7 @@ use taffy::{NodeId, Size, Style, TaffyTree};
 use tilo_process_services::time::{Duration, Instant};
 use tilo_ui_base::num::f32_of_f64;
 use vello::Scene;
-use vello::kurbo::{Affine, Rect};
+use vello::kurbo::{Affine, BezPath, Point, Rect, Stroke};
 use winit::event::WindowEvent;
 
 use tilo_ui_base::tokens::TextRole;
@@ -37,6 +37,7 @@ pub const HOVER_DWELL: Duration = Duration::from_millis(500);
 /// running off the window.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ChipMetrics {
+    role: TextRole,
     pad_x: f64,
     pad_y: f64,
     gap: f64,
@@ -45,9 +46,21 @@ struct ChipMetrics {
 }
 
 impl ChipMetrics {
+    fn dock(theme: &Theme) -> Self {
+        let spacing = theme.tokens.spacing;
+        Self {
+            role: TextRole::Label,
+            pad_x: f64::from(spacing.s3),
+            pad_y: f64::from(spacing.s3) / 2.0,
+            gap: f64::from(spacing.s3),
+            ..Self::of(theme)
+        }
+    }
+
     fn of(theme: &Theme) -> Self {
         let spacing = &theme.tokens.spacing;
         Self {
+            role: TextRole::Caption,
             pad_x: f64::from(spacing.s2),
             pad_y: f64::from(spacing.s1),
             gap: f64::from(spacing.rhythm.tight),
@@ -64,8 +77,8 @@ pub fn chip_reach_above(theme: &Theme) -> f64 {
 }
 
 pub fn chip_size(label: &str, text_renderer: &mut TextRenderer, theme: &Theme) -> (f64, f64) {
-    let max_w = ChipMetrics::of(theme).max_w;
-    chip_size_with_width(label, text_renderer, theme, max_w)
+    let m = ChipMetrics::of(theme);
+    chip_size_with_width(label, text_renderer, theme, m.max_w, m)
 }
 
 pub fn chip_size_in_viewport(
@@ -78,7 +91,7 @@ pub fn chip_size_in_viewport(
     let width = (viewport.width() - 2.0 * m.margin).clamp(0.0, m.max_w);
     fit_size(
         &m,
-        chip_size_with_width(label, text_renderer, theme, width),
+        chip_size_with_width(label, text_renderer, theme, width, m),
         viewport,
     )
 }
@@ -88,11 +101,10 @@ fn chip_size_with_width(
     text_renderer: &mut TextRenderer,
     theme: &Theme,
     width: f64,
+    m: ChipMetrics,
 ) -> (f64, f64) {
-    let m = ChipMetrics::of(theme);
     let content_width = f32_of_f64((width - 2.0 * m.pad_x).max(0.0));
-    let (tw, th) =
-        text_renderer.measure_style(label, Some(content_width), &theme.text(TextRole::Caption));
+    let (tw, th) = text_renderer.measure_style(label, Some(content_width), &theme.text(m.role));
     let w = (f64::from(tw) + 2.0 * m.pad_x).min(width);
     let h = f64::from(th) + 2.0 * m.pad_y;
     (w, h)
@@ -112,11 +124,11 @@ pub fn chip_rect_on(
     size: (f64, f64),
     viewport: Rect,
 ) -> Rect {
-    let mut metrics = ChipMetrics::of(theme);
-    if side.is_dock() {
-        // Leave room for a badge and the shadow of a rising neighbour.
-        metrics.gap = f64::from(theme.tokens.spacing.s3);
-    }
+    let metrics = if side.is_dock() {
+        ChipMetrics::dock(theme)
+    } else {
+        ChipMetrics::of(theme)
+    };
     let preferred = match side {
         TooltipSide::Below | TooltipSide::DockBelow => PopoverSide::Below,
         TooltipSide::Beside | TooltipSide::DockRight => PopoverSide::Right,
@@ -174,7 +186,75 @@ pub fn draw_chip(
     rect: Rect,
     label: &str,
 ) {
-    draw_chip_marked(scene, transform, text_renderer, theme, rect, (label, None));
+    draw_chip_marked(
+        scene,
+        transform,
+        text_renderer,
+        theme,
+        rect,
+        (label, None),
+        None,
+    );
+}
+
+// Follow the face even when the label is clamped at a screen corner.
+// Pick the actual edge after placement, including a flipped panel.
+fn dock_tip(scene: &mut Scene, transform: Affine, rect: Rect, anchor: Rect, theme: &Theme) {
+    let center = anchor.center();
+    let (vertical, sign, edge) = if rect.y1 <= anchor.y0 {
+        (true, 1.0, rect.y1)
+    } else if rect.y0 >= anchor.y1 {
+        (true, -1.0, rect.y0)
+    } else if rect.x1 <= anchor.x0 {
+        (false, 1.0, rect.x1)
+    } else if rect.x0 >= anchor.x1 {
+        (false, -1.0, rect.x0)
+    } else {
+        return;
+    };
+    let (start, end, at) = if vertical {
+        (rect.x0, rect.x1, center.x)
+    } else {
+        (rect.y0, rect.y1, center.y)
+    };
+    let half = f64::from(theme.tokens.spacing.s3) / 2.0;
+    let inset = f64::from(theme.tokens.radii.control) + half;
+    if end - start < 2.0 * inset || half <= 0.0 {
+        return;
+    }
+    let mid = at.clamp(start + inset, end - inset);
+    let point = |x: f64, y: f64| {
+        let along = mid + x * half;
+        let out = edge + y * half * sign;
+        if vertical {
+            Point::new(along, out)
+        } else {
+            Point::new(out, along)
+        }
+    };
+    let mut tip = BezPath::new();
+    tip.move_to(point(-1.0, 0.0));
+    tip.line_to(point(-0.25, 0.75));
+    tip.quad_to(point(0.0, 1.0), point(0.25, 0.75));
+    tip.line_to(point(1.0, 0.0));
+    let mut fill = tip.clone();
+    fill.line_to(point(1.0, -0.3));
+    fill.line_to(point(-1.0, -0.3));
+    fill.close_path();
+    scene.fill(
+        vello::peniko::Fill::NonZero,
+        transform,
+        tilo_ui_base::chrome::panel_ground(theme),
+        None,
+        &fill,
+    );
+    scene.stroke(
+        &Stroke::new(1.0),
+        transform,
+        tilo_ui_base::chrome::panel_border(theme),
+        None,
+        &tip,
+    );
 }
 
 fn mark_span(theme: &Theme) -> (f64, f64) {
@@ -182,13 +262,14 @@ fn mark_span(theme: &Theme) -> (f64, f64) {
     (f64::from(rhythm.related), f64::from(rhythm.tight))
 }
 
-pub(crate) fn draw_chip_marked(
+fn draw_chip_marked(
     scene: &mut Scene,
     transform: Affine,
     text_renderer: &mut TextRenderer,
     theme: &Theme,
     rect: Rect,
     (label, mark): (&str, Option<vello::peniko::Color>),
+    dock: Option<Rect>,
 ) {
     let radius = f64::from(theme.tokens.radii.control);
 
@@ -213,11 +294,16 @@ pub(crate) fn draw_chip_marked(
     tilo_ui_base::surface::panel(scene, transform, snapped, radius, theme);
     let on_panel = theme.on_ground(tilo_ui_base::chrome::panel_ground(theme));
 
-    let text_style = theme.text(TextRole::Caption);
+    let m = if let Some(anchor) = dock {
+        dock_tip(scene, transform, snapped, anchor, theme);
+        ChipMetrics::dock(theme)
+    } else {
+        ChipMetrics::of(theme)
+    };
+    let text_style = theme.text(m.role);
     // Centre on the measured line, not the font size: the chip's box is
     // sized from the font size, so the label otherwise sits low by half the
     // face's ascent/descent difference.
-    let m = ChipMetrics::of(theme);
     let (mark_px, mark_gap) = mark_span(theme);
     let lead = mark.map_or(0.0, |color| {
         let centre = vello::kurbo::Point::new(rect.x0 + m.pad_x + mark_px / 2.0, rect.center().y);
@@ -298,7 +384,15 @@ pub fn draw_hover_tooltip_on(
     viewport: Rect,
 ) {
     let rect = hover_chip_rect_on(text_renderer, theme, anchor, label, viewport);
-    draw_chip(scene, transform, text_renderer, theme, rect, label);
+    draw_chip_marked(
+        scene,
+        transform,
+        text_renderer,
+        theme,
+        rect,
+        (label, None),
+        anchor.1.is_dock().then_some(anchor.0),
+    );
 }
 
 /// Where [`draw_person_tooltip_on`] puts a chip naming a person: its label beside the person's
@@ -333,6 +427,7 @@ pub fn draw_person_tooltip_on(
         theme,
         rect,
         (label, Some(color)),
+        None,
     );
 }
 
@@ -363,7 +458,20 @@ pub fn hover_chip_rect_on(
     label: &str,
     viewport: Rect,
 ) -> Rect {
-    let size = chip_size_in_viewport(label, text_renderer, theme, viewport);
+    let size = if anchor.1.is_dock() {
+        let m = ChipMetrics::dock(theme);
+        // A rail leaves less than the whole viewport to wrap the title in.
+        // Measure before placement so clamping cannot cover the shortcut.
+        let spare = viewport.inset(-m.margin);
+        let width = if anchor.1.beside() {
+            (spare.x1 - anchor.0.x1).max(anchor.0.x0 - spare.x0) - m.gap
+        } else {
+            spare.width()
+        };
+        chip_size_with_width(label, text_renderer, theme, width.clamp(0.0, m.max_w), m)
+    } else {
+        chip_size_in_viewport(label, text_renderer, theme, viewport)
+    };
     chip_rect_on(theme, anchor.1, anchor.0, size, viewport)
 }
 
@@ -890,9 +998,21 @@ impl TooltipHost {
         let text = tilo_ui_base::i18n::I18nManager::lookup(label, None);
         let chip = hover_chip_rect_on(text_renderer, theme, (anchor, side), &text, viewport);
         let pose = self.pose(chip, theme.motion());
-        let bounds = chip_paint_bounds(chip, theme);
+        let mut bounds = chip_paint_bounds(chip, theme);
+        if side.is_dock() {
+            let reach = f64::from(theme.tokens.spacing.s2);
+            bounds = bounds.union(chip.inflate(reach, reach));
+        }
         pose.paint(scene, transform, bounds, |scene, transform| {
-            draw_chip(scene, transform, text_renderer, theme, chip, &text);
+            draw_chip_marked(
+                scene,
+                transform,
+                text_renderer,
+                theme,
+                chip,
+                (&text, None),
+                side.is_dock().then_some(anchor),
+            );
         });
         let shown = pose.is_visible();
         Some((text, chip, bounds, shown))
@@ -955,6 +1075,33 @@ mod host_tests {
 
     tilo_test_env::scenario! {
         fn a_tooltip_host_reveals_places_and_dismisses_its_chip;
+
+        phase long_dock_titles_wrap_clear_of_the_magnified_shortcut;
+        {
+            let _settled = tilo_ui_base::motion::testing::settled();
+            let mut text = TextRenderer::new();
+            let theme = Theme::dark();
+            let viewport = Rect::new(0., 0., 320., 600.);
+            let title = "Notes — Planning the next visit to the inlet and the islands";
+            for (side, anchor) in [
+                (TooltipSide::DockRight, Rect::new(4., 4., 92., 92.)),
+                (TooltipSide::DockLeft, Rect::new(228., 508., 316., 596.)),
+                (TooltipSide::DockAbove, Rect::new(4., 508., 92., 596.)),
+                (TooltipSide::DockBelow, Rect::new(228., 4., 316., 92.)),
+            ] {
+                let mut host = TooltipHost::new().with_dwell(Duration::ZERO);
+                host.on_pointer(Some((anchor, title.into())), tilo_process_services::time::now());
+                let (label, chip, bounds, _) = host.paint_shown(
+                    Some((anchor, title.into(), side)), &mut text, &theme,
+                    &mut Scene::new(), Affine::IDENTITY, viewport,
+                ).expect("pointer resting on the shortcut");
+                assert_eq!(label, title);
+                assert_eq!(chip.intersect(viewport), chip);
+                assert!(chip.height() > anchor.height() / 3.0, "title wraps: {chip:?}");
+                assert!(chip.intersect(anchor.inflate(6., 6.)).area() == 0., "{side:?}: {chip:?}");
+                assert_eq!(bounds.intersect(chip), chip);
+            }
+        }
 
         phase a_shown_tooltip_reads_its_region_again;
         {
