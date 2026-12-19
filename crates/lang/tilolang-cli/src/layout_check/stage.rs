@@ -872,27 +872,46 @@ pub(crate) mod tests {
         (packages, staged)
     }
 
-    /// A screen's box around the grid: the grid's own box and its cards', in the window's pixels.
-    fn grid_and_cards(window: &Driver) -> (ui::kurbo::Rect, Vec<ui::kurbo::Rect>) {
-        fn walk(
-            node: &ui::headless::InspectionNode,
-            grid: &mut Option<ui::kurbo::Rect>,
-            cards: &mut Vec<ui::kurbo::Rect>,
-        ) {
-            let rect = |[x, y, w, h]: [f64; 4]| ui::kurbo::Rect::new(x, y, x + w, y + h);
-            if node.widget == "MediaGrid" {
-                *grid = Some(rect(node.rect));
-            } else if node.widget == "MediaCard" {
-                cards.push(rect(node.rect));
+    /// The wallpaper grid and its final catalogue card, in the same window pixels.
+    /// A virtualized grid may not have mounted the last row yet.
+    fn wallpaper_bounds(window: &Driver) -> (ui::kurbo::Rect, Option<ui::kurbo::Rect>) {
+        let inspection = window.inspection();
+        let nodes = inspection.root.nodes();
+        let mut grids = nodes.into_iter().filter(|node| node.widget == "MediaGrid");
+        let grid = grids.next().expect("the wallpaper grid stands");
+        assert!(grids.next().is_none(), "one wallpaper grid");
+        let rect = |[x, y, w, h]: [f64; 4]| ui::kurbo::Rect::new(x, y, x + w, y + h);
+        let mut last = None;
+        let mut cards = Vec::new();
+        for node in grid.nodes() {
+            if node.widget != "MediaCard" {
+                continue;
             }
-            for child in &node.children {
-                walk(child, grid, cards);
+            let card = rect(node.rect);
+            cards.push(card);
+            if node
+                .semantics
+                .as_ref()
+                .is_some_and(|a| a.answers_to("Andromeda Galaxy 2025"))
+            {
+                assert!(last.replace(card).is_none(), "one final wallpaper");
             }
         }
-        let mut grid = None;
-        let mut cards = Vec::new();
-        walk(&window.inspection().root, &mut grid, &mut cards);
-        (grid.expect("the grid stands"), cards)
+        let bounds = rect(grid.rect);
+        if let Some(final_card) = last {
+            // The final card identifies the row. Another caption in it can be taller.
+            let pictures_end = cards
+                .iter()
+                .filter(|card| card.y0 < final_card.y1 && card.y1 > final_card.y0)
+                .map(|card| card.y1)
+                .fold(f64::NEG_INFINITY, f64::max);
+            assert!(cards.iter().all(|card| card.y1 <= pictures_end));
+            assert!(
+                (bounds.y1 - pictures_end).abs() < 1.5,
+                "the grid ends at its pictures: {bounds:?} and {pictures_end}"
+            );
+        }
+        (bounds, last)
     }
 
     /// The installed app follows only the roots its window reads. Before the
@@ -967,15 +986,31 @@ pub(crate) mod tests {
             staged
                 .lay_out((1920, 1080), theme, input, 1.0)
                 .expect("the Appearance page lays out");
-            let (grid, cards) = grid_and_cards(staged.harness());
-            let pictures_end = cards
-                .iter()
-                .map(|card| card.y1)
-                .fold(f64::NEG_INFINITY, f64::max);
+            // A page mounts only a band of the grid. A mounted card can be the
+            // bottom of that band without being in the last row of the catalogue.
+            let (before, last) = wallpaper_bounds(staged.harness());
+            if last.is_none() || before.y1 > 1080.0 {
+                let line = f64::from(tilo_ui_base::tokens::Metrics::BASE.wheel_line);
+                let foot = 1080.0 - line;
+                staged.harness_mut().hover_at(before.center().x, foot);
+                staged
+                    .harness_mut()
+                    .scroll(0.0, -((before.y1 - foot) / line).ceil());
+                staged.answer().expect("the Appearance page scrolls");
+                let (after, _) = wallpaper_bounds(staged.harness());
+                assert!(
+                    after.y0 < before.y0 && after.y1 <= 1080.0,
+                    "the page carries the grid's end into view at {what}: {before:?} to {after:?}"
+                );
+            }
+            let (grid, last) = wallpaper_bounds(staged.harness());
+            let last = last.expect("the page reaches the last wallpaper");
             assert!(
-                (grid.y1 - pictures_end).abs() < 1.5,
-                "the grid's box ends where its pictures do at {what}: {grid:?} and {pictures_end}"
+                last.height() > 0.0 && last.y0 >= 0.0 && last.y1 <= 1080.0,
+                "the last wallpaper fits in the window at {what}: {last:?}"
             );
+            staged.answer().expect("the Appearance page settles");
+            assert_eq!(wallpaper_bounds(staged.harness()), (grid, Some(last)));
         }
     }
 
