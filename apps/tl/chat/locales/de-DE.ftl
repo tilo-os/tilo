@@ -181,6 +181,7 @@ d-peb7lz2j = Senden
     .w-this-agent-is-not-in-this = Dieser Agent ist nicht in diesem Arbeitsbereich
 
 d-qaa5kdra = Eine Ansicht senden
+    .did = hat eine Ansicht geteilt
     .doc = Sendet eine Ansicht als Nachricht: ihren Titel als das, was die Nachricht sagt, ihre Definition, damit jeder, der sie liest, sie den eigenen Ansichten hinzufügen kann.
     .w-the-view-is-empty = Die Ansicht ist leer
 
@@ -1591,7 +1592,6 @@ d-py7b72gl = Gesendete Ansicht
     .w-save-changes = Änderungen speichern
     .w-copy-source = Quelltext kopieren
     .w-cancel = Abbrechen
-    .w-in-views = In Ansichten
     .w-save-to-views = In Ansichten speichern
     .w-saved-to-views = In Ansichten gespeichert
     .w-close-editor = Editor schließen

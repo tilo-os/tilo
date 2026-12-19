@@ -1497,7 +1497,7 @@ action send_view(
     definition: Text,
     reply_to: Option<Message> = .none,
     turn: Text = "",
-) -> Message (icon: .eye, label: "Send a view") {
+) -> Message (icon: .eye, label: "Send a view", did: "shared a view") {
     require definition != "" "The view is empty"
     let m = Message(body: RichText(title), reply_to: reply_to, turn: turn, sent_view: definition)
     match to {
@@ -1645,11 +1645,11 @@ action save_and_open_view(m: Message, existing: Text = "", beside: Bool = false)
     saved
 }
 
-fn view_result_id(res: Text, fallback: Text) -> Text {
+fn view_result_id(res: Text) -> Text {
     if res.starts_with("err:") {
-        fallback
+        ""
     } else if res.starts_with("open_err:") {
-        res.slice(9, res.len()).split("|").first() ?? fallback
+        res.slice(9, res.len()).split("|").first() ?? ""
     } else { res }
 }
 
@@ -4982,6 +4982,8 @@ view reasoning(m: Message) {
 view said(m: Message) {
     if let s = m.live_share {
         live_share(m, s)
+    } else if m.sent_view != "" and not m.body.is_empty() {
+        ui.Text(m.body.text, role: .subheading)
     } else if not m.body.is_empty() {
         // Agent replies and pasted markdown arrive as unstyled plain text in `m.body`.
         // Parse them as Markdown unless the body already carries rich runs, mentions, or media.
@@ -5014,14 +5016,15 @@ view sent_view_card(m: Message) {
     state editing_view: Bool = false
     state view_title: Text = ""
     state view_source: Text = ""
-    state saved_view_id: Text = ""
+    // A save or denial describes one revision. An agent can rewrite the
+    // view in place while its reader is still looking at this message.
+    state result: Text = ""
     state saved_source: Text = ""
-    state saved_note: Text = ""
-    state saved_error: Bool = false
+    let current = if saved_source == m.sent_view { result } else { "" }
+    let existing_saved = view_result_id(current)
+    let error = view_result_error(current)
     let mine = created(m)?.owner == invoker
-    let existing_saved = if saved_view_id != "" and saved_source == m.sent_view {
-        saved_view_id
-    } else { "" }
+    let compact = space.compact
     stack(gap: .tight) {
         if let made = created(m) {
             embed(m.sent_view, author: made.who, invocation: .none)
@@ -5038,12 +5041,18 @@ view sent_view_card(m: Message) {
                         max_lines: 16,
                         gutter: true,
                     )
-                    row(gap: .tight, align: .center) {
+                    row(gap: .tight, align: .center, wrap: true) {
                         ui.Button("Save changes", icon: .check, role: .primary, size: .small) {
                             on press: rewrite_view(m, title: view_title, definition: view_source)
                                 .then(set(editing_view, false))
                         }
-                        ui.Button("Copy source", icon: .copy, role: .plain, size: .small) {
+                        ui.Button(
+                            "Copy source",
+                            icon: .copy,
+                            icon_only: compact,
+                            role: .plain,
+                            size: .small,
+                        ) {
                             on press: copy_view_source(m)
                         }
                         ui.Button("Cancel", role: .plain, size: .small) {
@@ -5053,34 +5062,31 @@ view sent_view_card(m: Message) {
                 }
             }
         }
-        row(gap: .tight, align: .center, wrap: true) {
-            ui.Button(
-                if existing_saved != "" { "In Views" } else { "Save to Views" },
-                icon: .bookmark,
-                role: .plain,
-                size: .small,
-            ) {
-                on press: {
-                    let res = save_view(m, existing: existing_saved)
-                    let err = view_result_error(res)
-                    let id = view_result_id(res, existing_saved)
-                    set(saved_view_id, id)
-                        .then(
-                            set(saved_source, if id != "" { m.sent_view } else { saved_source }),
-                        )
-                        .then(set(saved_error, err != ""))
-                        .then(
-                            set(
-                                saved_note,
-                                if err != "" { err } else { std.say("Saved to Views") },
-                            ),
-                        )
+        row(gap: .related, align: .center, wrap: true) {
+            if existing_saved == "" {
+                ui.Button(
+                    "Save to Views",
+                    icon: .bookmark,
+                    role: .secondary,
+                    size: .small,
+                    icon_only: space.width * space.rem < 250.0,
+                ) {
+                    on press: {
+                        let res = save_view(m)
+                        set(result, res).then(set(saved_source, m.sent_view))
+                    }
+                }
+            } else {
+                row(gap: .tight, align: .center) {
+                    ui.Icon(.check, size: .small, secondary: true)
+                    ui.Text("Saved to Views", role: .caption, secondary: true)
                 }
             }
             if mine {
                 ui.Button(
                     if editing_view { "Close editor" } else { "Edit" },
-                    icon: .code,
+                    icon: if editing_view { .x } else { .code },
+                    icon_only: compact,
                     role: .plain,
                     size: .small,
                 ) {
@@ -5089,52 +5095,28 @@ view sent_view_card(m: Message) {
                         .then(set(editing_view, not editing_view))
                 }
             } else {
-                ui.Button("Edit", icon: .code, role: .plain, size: .small) {
+                ui.Button("Edit", icon: .code, icon_only: compact, role: .plain, size: .small) {
                     on press: {
                         let res = save_and_open_view(m, existing: existing_saved, beside: false)
-                        let err = view_result_error(res)
-                        let id = view_result_id(res, existing_saved)
-                        set(saved_view_id, id)
-                            .then(
-                                set(
-                                    saved_source,
-                                    if id != "" { m.sent_view } else { saved_source },
-                                ),
-                            )
-                            .then(set(saved_error, err != ""))
-                            .then(
-                                set(
-                                    saved_note,
-                                    if err != "" { err } else { std.say("Saved to Views") },
-                                ),
-                            )
+                        set(result, res).then(set(saved_source, m.sent_view))
                     }
                 }
             }
-            ui.Button("Open beside", icon: .external_link, role: .plain, size: .small) {
+            ui.Button(
+                "Open beside",
+                icon: .panel_right,
+                icon_only: compact,
+                role: .plain,
+                size: .small,
+            ) {
                 on press: {
                     let res = save_and_open_view(m, existing: existing_saved, beside: true)
-                    let err = view_result_error(res)
-                    let id = view_result_id(res, existing_saved)
-                    set(saved_view_id, id)
-                        .then(
-                            set(saved_source, if id != "" { m.sent_view } else { saved_source }),
-                        )
-                        .then(set(saved_error, err != ""))
-                        .then(
-                            set(
-                                saved_note,
-                                if err != "" { err } else { std.say("Saved to Views") },
-                            ),
-                        )
+                    set(result, res).then(set(saved_source, m.sent_view))
                 }
             }
-            if not saved_error and saved_note != "" {
-                ui.Text(saved_note, role: .caption, secondary: true)
-            }
         }
-        if saved_error and saved_note != "" {
-            ui.StatusLine(saved_note, status: .warning)
+        if error != "" {
+            ui.StatusLine(error, status: .warning)
         }
     }
 }

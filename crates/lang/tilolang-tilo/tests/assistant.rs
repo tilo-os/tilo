@@ -1796,7 +1796,8 @@ fn generated_view_is_saved_reopened_rewritten_and_undone() {
     open.fire(&save_key, "press").unwrap();
     open.poll_patches().unwrap();
     assert_eq!(save_calls.load(Ordering::Relaxed), 1);
-    assert_shows(&mut open, "Saved");
+    assert_shows(&mut open, "Saved to Views");
+    assert!(!shown(&mut open).iter().any(|text| text == "Save to Views"));
     assert!(
         opened.lock().unwrap().is_empty(),
         "Save to Views stays in place without navigating"
@@ -1897,6 +1898,8 @@ fn generated_view_is_saved_reopened_rewritten_and_undone() {
     ada.commit();
     open.poll_patches().unwrap();
     assert_shows(&mut open, "Count: 2");
+    assert_shows(&mut open, "Save to Views");
+    assert!(!shown(&mut open).iter().any(|text| text == "Saved to Views"));
 
     assert!(ada.host.store().undo_last(Some(&assistant())).unwrap());
     ada.commit();
