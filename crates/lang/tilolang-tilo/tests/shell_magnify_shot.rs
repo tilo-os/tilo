@@ -1147,7 +1147,9 @@ fn a_narrow_floating_dock_keeps_its_end_buttons_in_view_on_hover() {
     let resting = dock(&shell);
     assert_eq!(resting.len(), 6, "{resting:?}");
     for index in [2, 0, 5, 3] {
-        let at = resting[index].center();
+        // The previous hover can move a neighbour over this button's
+        // resting centre. Aim at the button where it is drawn.
+        let at = dock(&shell)[index].center();
         shell.harness.hover_at(at.x, at.y);
         settle(&mut shell);
         let grown = dock(&shell);
@@ -1162,7 +1164,7 @@ fn a_narrow_floating_dock_keeps_its_end_buttons_in_view_on_hover() {
         assert_eq!(grown.len(), resting.len(), "{grown:?}");
         assert!(
             grown[index].width() > resting[index].width() + 4.,
-            "{grown:?}"
+            "hovering {index} at {at:?} from {resting:?} gave {grown:?}"
         );
         assert!(grown[index].contains(at), "{at:?} left {grown:?}");
         assert!(
