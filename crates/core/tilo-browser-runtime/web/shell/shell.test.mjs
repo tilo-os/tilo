@@ -1627,3 +1627,55 @@ test('bound switch ignores previews, detached settlements, and commands for othe
   assert.equal(input.checked, true);
   switches.activate(input, page, () => assert.fail('disposed switch dispatched'), () => assert.fail());
 });
+
+test('bound slider ignores late completions and reads from before settlement or teardown', () => {
+  const attrs = new Map();
+  const input = {
+    dataset:{a:'edit', k:'scale', record:'root-page'}, type:'range', min:'0.8', max:'1.6',
+    defaultValue:'1', value:'1', get valueAsNumber() { return Number(this.value); },
+    closest:() => null, classList:{contains:() => false},
+    style:{getPropertyValue:() => '', setProperty() {}},
+    getAttribute:name => attrs.get(name), setAttribute:(name,value) => attrs.set(name,value),
+    removeAttribute:name => attrs.delete(name), toggleAttribute:(name,on) => on ? attrs.set(name,'') : attrs.delete(name),
+  };
+  const notices = [];
+  const controls = settingSwitches({contains:el => el === input}, () => true, e => notices.push(e));
+  const record = 'settings/appearance';
+  const render = value => {
+    input.value = input._tiloAppVal = String(value);
+    input.setAttribute('aria-valuetext', String(value));
+    controls.paint();
+  };
+  const move = value => {
+    const call = {call_id:String(value), app:'so.tilo.settings.sections', resource:record,
+      action:'set-text-scale', argument:{value}};
+    input.value = String(value);
+    const preview = controls.range(input, {}, [call]);
+    render(value);
+    preview();
+    return controls.write(call);
+  };
+  render(1);
+  const first = move(1.05);
+  const second = move(1.1);
+  const early = controls.reading(record);
+  controls.finish(second, false);
+  early({text_scale:1}, () => render(1));
+  assert.equal(input.value,'1.1');
+  assert.ok(attrs.has('aria-busy'));
+  const stale = controls.reading(record);
+  controls.reading(record)({text_scale:1.15}, () => render(1.15));
+  stale({text_scale:1}, () => assert.fail());
+  controls.finish(first, true);
+  assert.equal(input.value,'1.15');
+  assert.ok(!attrs.has('aria-busy'));
+  controls.reading(record)({text_scale:'missing'}, () => render(1));
+  assert.equal(input.value,'1.15');
+  assert.equal(notices.length,1);
+  const last = move(1.2);
+  const detached = controls.reading(record);
+  controls.dispose();
+  detached({text_scale:1.6}, () => assert.fail());
+  controls.finish(last, true);
+  assert.equal(input.value,'1.2');
+});

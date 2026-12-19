@@ -3421,3 +3421,85 @@ fn tasks_checks_a_subtask_in_place_and_updates_progress() {
     assert!(updated.contains("Collect the quotes from the beta testers"));
     tilolang_web::web_close_app(h);
 }
+
+#[test]
+fn settings_text_size_keeps_the_native_range_and_readout_in_step() {
+    let a: Json = serde_json::from_str(&tilolang_web::web_open_app(
+        &files_json(&app_files()),
+        "apps/tl/settings",
+        r#"{"width":1280,"height":800,"locale":"de-DE"}"#,
+    ))
+    .unwrap();
+    let h = handle(&a);
+    let read = |value: f64| -> Json {
+        let data = serde_json::json!({"text_scale": value, "ui_scale": 1.0});
+        serde_json::from_str(&tilolang_web::web_set_reading(
+            h,
+            "settings/appearance",
+            &data.to_string(),
+        ))
+        .unwrap()
+    };
+    let initial = read(1.0);
+    let nav = button_with_label(initial["body"].as_str().unwrap(), ">Erscheinungsbild<");
+    let key = nav
+        .split_once("data-k=\"")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    let act = |cmd: Json| -> Json {
+        serde_json::from_str(&tilolang_web::web_act(h, &cmd.to_string())).unwrap()
+    };
+    let pane = act(serde_json::json!({"kind":"fire","event":"select","level":"root","key":key}));
+    let slider = |page: &Json| {
+        page["body"]
+            .as_str()
+            .unwrap()
+            .split("<input type=\"range\"")
+            .skip(1)
+            .filter_map(|s| s.split_once("</div>"))
+            .find(|(s, _)| s.contains("aria-label=\"Textgröße\""))
+            .expect("Textgröße")
+            .0
+            .to_owned()
+    };
+    let tag = slider(&pane);
+    let key = tag
+        .split_once("data-k=\"")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    let mut ids = Vec::new();
+    for text in ["1.05", "1.1", "1.6", "0.8"] {
+        let reply = act(serde_json::json!({"kind":"edit","level":"root","key":key,"text":text}));
+        let control = slider(&reply);
+        assert!(control.contains(&format!("value=\"{text}\"")), "{control}");
+        assert!(control.contains(&format!("aria-valuetext=\"{text}\"")));
+        assert!(control.contains(&format!(">{text}</span>")));
+        let calls = reply["pressed"].as_array().unwrap();
+        assert_eq!(calls.len(), 1);
+        let call = &calls[0];
+        assert_eq!(call["app"], "so.tilo.settings.sections");
+        assert_eq!(call["resource"], "settings/appearance");
+        assert_eq!(call["action"], "set-text-scale");
+        assert_eq!(call["argument"]["value"], text.parse::<f64>().unwrap());
+        let id = call["call_id"].as_str().unwrap().to_owned();
+        assert!(!ids.contains(&id));
+        ids.push(id);
+    }
+    for id in ids {
+        let reply: Json = serde_json::from_str(&tilolang_web::web_answer_call(
+            h,
+            &id,
+            r#"{"ok":true,"output":null}"#,
+        ))
+        .unwrap();
+        assert_eq!(reply["ok"], true);
+    }
+    assert!(slider(&read(1.1)).contains("value=\"1.1\""));
+    assert!(tilolang_web::web_close_app(h));
+}

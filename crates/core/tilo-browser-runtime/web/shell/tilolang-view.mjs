@@ -12,7 +12,7 @@ import {localized, localeMessagesSoon, parseMessages} from '../arrival.mjs';
 import {windowPictures} from './window-pictures.mjs';
 import {browserSiteAddress, keepsBrowserPage, prepareBrowserPage} from './browser-page.mjs';
 import {isAuthoritativeAccessRefusal, normalizeActionName} from './client.mjs';
-import {syncSlider} from './slider.mjs';
+import {paintSlider, sliderSnapshot, syncSlider} from './slider.mjs';
 import {readingCopies} from './reading-copy.mjs';
 import {replyMotion, selectedReply} from './reply-motion.mjs';
 import {followReplyModels} from './reply-models.mjs';
@@ -607,7 +607,8 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
         : (existing.getAttribute('value') ?? '');
       existing._tiloAppVal = nextVal;
       const clearedByApp = nextVal === '' && prevAppVal !== '' && !preserveInputValue && !existing.dataset.inputEvent;
-      if (!textDrafts.has(existing) && ((!isFocusedInput && (!preserveInputValue || existing.value === '')) || clearedByApp)) {
+      const boundRange = existing.type === 'range' && existing.dataset.a === 'edit';
+      if (!textDrafts.has(existing) && (((!isFocusedInput || boundRange) && (!preserveInputValue || existing.value === '')) || clearedByApp)) {
         if (existing.value !== nextVal) {
           visibleSecrets.get(existing)?.();
           existing.value = nextVal;
@@ -4806,7 +4807,9 @@ export function settingSwitches(surface, current, notify) {
   function live(edit) {
     const {input, key, root} = edit;
     return !closed && current(edit) && surface.contains(input) && input.dataset.k === key &&
-      input.dataset.record === root;
+      input.dataset.record === root && (!edit.range || (input.type === 'range' &&
+        input.dataset.a === 'edit' && input.dataset.field === edit.binding && !input.disabled &&
+        !input.closest('[inert],[aria-hidden=true]')));
   }
   function owns(edit) {
     return live(edit) && edits.get(edit.input) === edit;
@@ -4815,8 +4818,18 @@ export function settingSwitches(surface, current, notify) {
     for (const [input, edit] of edits) {
       if (!live(edit)) {
         input.removeAttribute('aria-busy');
-        input.indeterminate = false;
+        if (edit.range) input.removeAttribute('data-unconfirmed');
+        else input.indeterminate = false;
         edits.delete(input);
+        continue;
+      }
+      if (edit.range) {
+        if (edit.state !== 'confirmed') {
+          paintSlider(input, edit.refused ? edit.before : edit.choice);
+        }
+        input.toggleAttribute('data-unconfirmed', edit.state === 'unknown');
+        if (edit.state === 'pending' || edit.state === 'checking') input.setAttribute('aria-busy', 'true');
+        else input.removeAttribute('aria-busy');
         continue;
       }
       // A confirmed switch belongs to the renderer again. Its association
@@ -4856,8 +4869,30 @@ export function settingSwitches(surface, current, notify) {
     edits.set(input, edit);
     paint();
   }
+  // A range input has already moved. Capture the old renderer value before
+  // painting the edit, and its formatted preview immediately afterwards.
+  function range(input, scope, calls) {
+    const old = edits.get(input);
+    const before = old && owns(old) && old.state !== 'confirmed' ? old.before : sliderSnapshot(input);
+    const call = calls.length === 1 && calls[0];
+    const setter = /^set-([a-z]+(?:-[a-z]+)*)$/.exec(call?.action);
+    if (!setter || !input.dataset.k || call.app !== 'so.tilo.settings.sections' ||
+        !['settings/appearance','settings/accessibility'].includes(call.resource) ||
+        call.argument?.value !== input.valueAsNumber || !call.call_id) return;
+    edits.delete(input);
+    const edit = {...scope, input, key:input.dataset.k, root:input.dataset.record, binding:input.dataset.field,
+      range:true, record:call.resource, field:setter[1].replaceAll('-', '_'), before, state:'pending'};
+    writes.set(call, edit);
+    return () => {
+      if (!live(edit)) return;
+      edit.choice = sliderSnapshot(input);
+      edits.set(input, edit);
+      paint();
+    };
+  }
   function finish(edit, refused) {
     if (!edit || !owns(edit) || edit.state !== 'pending') return;
+    if (edit.range) edit.refused = refused;
     edit.state = refused ? 'refused' : 'checking';
     paint();
   }
@@ -4869,13 +4904,21 @@ export function settingSwitches(surface, current, notify) {
       reads.delete(record);
       if (scope && !current(scope)) return;
       if (record === 'settings/appearance' && scope && value) {
-        const flags = Object.entries(value).filter(([, flag]) => typeof flag === 'boolean');
+        const flags = Object.entries(value).filter(([, flag]) => typeof flag === 'boolean' || Number.isFinite(flag));
         appearance = {scope, flags:Object.fromEntries(flags)};
       }
+      const rendered = [];
+      let repaint = false;
       for (const edit of waiting) {
         if (!owns(edit)) continue;
         const saved = value?.[edit.field];
-        if (typeof saved === 'boolean') {
+        if (edit.range && Number.isFinite(saved) && publish) {
+          // An overlay can differ from the last HTML even when the new
+          // authoritative body is byte-for-byte identical to it.
+          repaint ||= edit.state !== 'confirmed';
+          rendered.push([edit, saved]);
+          edit.state = 'confirmed';
+        } else if (!edit.range && typeof saved === 'boolean') {
           edit.input.checked = saved;
           edit.input.indeterminate = false;
           edit.before = saved;
@@ -4885,7 +4928,17 @@ export function settingSwitches(surface, current, notify) {
           notify(edit);
         }
       }
-      publish?.();
+      const published = publish?.(repaint);
+      for (const [edit, saved] of rendered) {
+        if (!owns(edit)) continue;
+        if (published !== false && edit.input.valueAsNumber === saved) {
+          edit.before = edit.choice = sliderSnapshot(edit.input);
+          edit.refused = false;
+        } else {
+          edit.state = 'unknown';
+          notify(edit);
+        }
+      }
       paint();
     };
     reads.set(record, receive);
@@ -4903,7 +4956,7 @@ export function settingSwitches(surface, current, notify) {
     edits.clear();
     appearance = null;
   }
-  return {activate, finish, reading, paint, live, owns, preview, dispose, write: call => writes.get(call)};
+  return {activate, range, finish, reading, paint, live, owns, preview, dispose, write: call => writes.get(call)};
 }
 
 /**
@@ -5480,7 +5533,8 @@ export function mountTilolangApp({
   const styleEl = doc.createElement('style');
   const surface = doc.createElement('div');
   const switches = settingSwitches(surface, edit =>
-    edit.epoch === navEpoch && edit.handle === handle && sameSession(edit), async edit => {
+    edit.epoch === navEpoch && edit.handle === handle && sameSession(edit) &&
+      (!edit.range || (currentOwner(edit) && !edit.actions?.retired?.aborted)), async edit => {
       const messages = await localeMessagesSoon(1500, globalThis, locale || undefined).catch(() => null);
       if (switches.owns(edit) && edit.state === 'unknown') {
         onToast(localized(messages, 'setting-unconfirmed', 'Couldn’t confirm the saved setting.'));
@@ -6212,6 +6266,7 @@ export function mountTilolangApp({
             ? await client.invoke(target, {...invokeArg, draft: null})
             : await client.invoke(targetApp, p.action, invokeArg, invokeResource ? {resource: invokeResource} : {});
         if (setting && !switches.live(setting)) continue;
+        // Dispatch completion alone never establishes the stored value.
         switches.finish(setting, false);
         if (invocation && !disposed) activity?.changed([{app:p.provider, record:p.resource}]);
         invokedWorkspace = true;
@@ -6308,7 +6363,11 @@ export function mountTilolangApp({
         if (setting && !switches.live(setting)) continue;
         invokedWorkspace = true;
         if (p._creator && !currentOwner(p._creator)) continue;
-        if (setting) switches.finish(setting, isAuthoritativeAccessRefusal(err) ||
+        if (setting?.range) {
+          // A timeout or lost reply can follow a successful write.
+          switches.finish(setting, ['denied', 'refused', 'forbidden', 'permission-denied',
+            'not-offered', 'unknown-action', 'not-supported'].includes(err?.code));
+        } else if (setting) switches.finish(setting, isAuthoritativeAccessRefusal(err) ||
           ['not-offered', 'unknown-action', 'not-supported'].includes(err?.code) ||
           /not offered|not available|no such action|not supported|action .* unavailable/i.test(err?.message ?? ''));
         if (provisionalAddr && p.opens) {
@@ -7403,7 +7462,7 @@ export function mountTilolangApp({
     }
   }
 
-  function applyWebBody(html, {preserveInputValue = false, submitted = null, gesture = null} = {}) {
+  function applyWebBody(html, {preserveInputValue = false, submitted = null, gesture = null, force = false} = {}) {
     if (typeof html !== 'string') return;
     if (dateEdit && !liveDate(dateEdit)) {
       const {el} = dateEdit;
@@ -7416,7 +7475,7 @@ export function mountTilolangApp({
     if (client?.peer && html.includes('data-field')) noteOwner ??= editorOwner();
     historyFeed?.refresh();
     activity?.refresh();
-    if (!submitted && html === lastRenderedHtml && surface.childNodes.length > 0) {
+    if (!force && !submitted && html === lastRenderedHtml && surface.childNodes.length > 0) {
       // A pane first painted while hidden can become visible with the same markup.
       if (!modal && html.includes('w-modal-backdrop')) beforeModalPaint(doc.activeElement, gesture)();
       positionOpenMenus();
@@ -7592,6 +7651,10 @@ export function mountTilolangApp({
           if (!disposed) onToast(result.ok ? 'Copied to clipboard' : result.error);
         });
       }
+      if (!res.ok && editor?.type === 'range') {
+        paintSlider(editor, sliderSnapshot(editor));
+        switches.paint();
+      }
       if (res.ok) {
         const pressed = Array.isArray(res.pressed) ? res.pressed : [];
         // The menu row disappears before the shell records where to return.
@@ -7692,7 +7755,12 @@ export function mountTilolangApp({
           if (noteDraft?.control === note.control) noteDraft = null;
           paragraphSelection = null;
         }
+        const preview = cmd.kind === 'edit' && editor?.type === 'range' && client?.peer &&
+          resolvedAppId === 'so.tilo.settings' && switches.range(editor, {
+            ...editorOwner(), epoch:navEpoch, handle,
+          }, pressed);
         if (typeof res.body === 'string') applyWebBody(res.body, {submitted, gesture});
+        if (preview) preview();
         if (selection && note) restoreParagraph(selection, note);
         const createsAndOpens = pressed.some(p => p && !p.call_id && p.opens);
         const afterRecord = activeRecordControl()?.dataset?.record ?? '';
@@ -8678,6 +8746,7 @@ export function mountTilolangApp({
     // carries the string "on", even when the person just unchecked it.
     if (el.tagName === 'INPUT' && el.type === 'checkbox' && !el.dataset.inputEvent) return;
     if (el.tagName === 'INPUT' && el.type === 'range') {
+      if (el.dataset.a === 'edit' && (el.disabled || el.closest('[inert],[aria-hidden=true]'))) return;
       syncSlider(el);
       const val = el.valueAsNumber;
       if (el.dataset.a === 'slide') {
@@ -9546,15 +9615,17 @@ export async function hydratePlatformReadings({
   inviteState = null,
   settingReading = () => null,
 }) {
-  const pushReading = (resource, value) => {
+  const pushReading = (resource, value, force = false) => {
     if (isDisposed()) return;
     const payload = value && typeof value === 'object' ? JSON.stringify(value) : 'null';
     const r = JSON.parse(engine.mod.web_set_reading(handle, resource, payload));
     if (!isDisposed() && r.ok && typeof r.body === 'string') {
-      applyWebBody(r.body);
+      applyWebBody(r.body, {force});
+      return true;
     } else if (!r.ok) {
       console.warn(`tilolang-web web_set_reading ${resource} failed:`, r.message);
     }
+    return false;
   };
   let models = null;
   try {
@@ -9695,8 +9766,8 @@ export async function hydratePlatformReadings({
         receive(null);
         return;
       }
-      const publish = () => pushReading(record, record === 'settings/appearance'
-        ? buildAppearanceReading(value || {}) : value ?? fallback);
+      const publish = force => pushReading(record, record === 'settings/appearance'
+        ? buildAppearanceReading(value || {}) : value ?? fallback, force);
       if (receive) receive(value, publish);
       else publish();
     }

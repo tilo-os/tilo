@@ -1302,17 +1302,17 @@ impl WebUiPage {
             }
             "edit" => {
                 let text = val.unwrap_or("").to_owned();
-                let (level, is_rich_widget) =
-                    self.window
-                        .find_node(key)
-                        .map_or((Level::Root, false), |(lvl, node)| {
-                            let rich = matches!(
-                                node.kind.as_str(),
-                                "RichInput" | "BlockEditor" | "ui.RichInput" | "ui.BlockEditor"
-                            ) || node.kind.ends_with(".RichInput")
-                                || node.kind.ends_with(".BlockEditor");
-                            (lvl, rich)
-                        });
+                let (level, is_rich_widget, slider) = self.window.find_node(key).map_or(
+                    (Level::Root, false, false),
+                    |(lvl, node)| {
+                        let rich = matches!(
+                            node.kind.as_str(),
+                            "RichInput" | "BlockEditor" | "ui.RichInput" | "ui.BlockEditor"
+                        ) || node.kind.ends_with(".RichInput")
+                            || node.kind.ends_with(".BlockEditor");
+                        (lvl, rich, node.kind == "ui.Slider")
+                    },
+                );
                 let prev_rich = match self.window.bound_value(level, key) {
                     Some(WireVal::Rich(r)) => Some(r.clone()),
                     _ => None,
@@ -1352,8 +1352,18 @@ impl WebUiPage {
                         });
                     }
                 } else {
-                    self.window
-                        .set_bound_local(level, key.to_owned(), WireVal::Text(text.clone()));
+                    // Edit carries text to the instance. The local renderer reads a
+                    // slider as a number even before the next Bound reply arrives.
+                    let preview = if slider {
+                        match parse_wire_str(&text) {
+                            value @ WireVal::Int(_) => value,
+                            WireVal::Float(value) if value.is_finite() => WireVal::Float(value),
+                            _ => return Err("Invalid slider value".to_owned()),
+                        }
+                    } else {
+                        WireVal::Text(text.clone())
+                    };
+                    self.window.set_bound_local(level, key.to_owned(), preview);
                     if let Some(target) = self.window.target_for(level).cloned() {
                         self.send_app(ToApp::Edit {
                             level,
@@ -2077,6 +2087,66 @@ view window(r: Root) {
             Some(WireVal::Bool(false))
         );
         assert_eq!(value("ui.Autocomplete", "cancel", Json::Null), None);
+    }
+
+    #[test]
+    fn bound_slider_edits_keep_the_number_and_spoken_value_together() {
+        let files = serde_json::json!({"apps/tl/scales/app.tl": r#"app so.tilo.scales "Scales" ()
+type Root {}
+root r: Root
+default view window for Root
+view window(r: Root) {
+    state scale: Float = 1.0
+    state gain: Float = 0.5
+    ui.Slider(bind: scale, label: "Scale", min: 0.8, max: 1.6, step: 0.05, shows_value: true)
+    ui.Slider(bind: gain, label: "Gain", min: 0.0, max: 1.0, step: 0.1, shows_value: true)
+}
+"#});
+        let opened: Json = serde_json::from_str(&crate::web_open_app(
+            &files.to_string(),
+            "apps/tl/scales",
+            r#"{"width":390,"height":800}"#,
+        ))
+        .unwrap();
+        assert_eq!(opened["ok"], true, "{opened}");
+        let handle = u32::try_from(opened["handle"].as_u64().unwrap()).unwrap();
+        let sliders = |body: &str| {
+            body.split("<input type=\"range\"")
+                .skip(1)
+                .map(|part| part.split_once("</div>").unwrap().0.to_owned())
+                .collect::<Vec<_>>()
+        };
+        let initial = sliders(opened["body"].as_str().unwrap());
+        assert_eq!(initial.len(), 2);
+        for (index, text, spoken) in [
+            (0, "1.05", "1.05"),
+            (0, "1.1", "1.1"),
+            (0, "1.6", "1.6"),
+            (0, "0.8", "0.8"),
+            (0, "1", "1"),
+            (1, "0.7", "70%"),
+        ] {
+            let key = initial[index].split_once("data-k=\"").unwrap().1;
+            let key = key.split_once('"').unwrap().0;
+            let edit = serde_json::json!({"kind":"edit","key":key,"text":text});
+            let reply: Json =
+                serde_json::from_str(&crate::web_act(handle, &edit.to_string())).unwrap();
+            assert_eq!(reply["ok"], true, "{reply}");
+            let controls = sliders(reply["body"].as_str().unwrap());
+            let control = &controls[index];
+            assert!(control.contains(&format!(r#"value="{text}""#)), "{control}");
+            assert!(control.contains(&format!(r#"aria-valuetext="{spoken}""#)));
+            assert!(control.contains(&format!(">{spoken}</span>")));
+        }
+        let key = initial[0].split_once("data-k=\"").unwrap().1;
+        let key = key.split_once('"').unwrap().0;
+        for text in ["NaN", "inf", "not a number"] {
+            let edit = serde_json::json!({"kind":"edit","key":key,"text":text});
+            let reply: Json =
+                serde_json::from_str(&crate::web_act(handle, &edit.to_string())).unwrap();
+            assert_eq!(reply["ok"], false, "{reply}");
+        }
+        crate::web_close_app(handle);
     }
 
     #[test]

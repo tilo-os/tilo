@@ -12261,3 +12261,102 @@ test('a refused title stays copyable without replay after more input or a record
   await tab.until("shown.at(-1)[1] === 'Map'");
   assert.deepEqual(await tab.evaluate('[calls.length,warnings.length,titleField().value]'), [1,1,'Map']);
 });
+
+test('bound Settings slider keeps keyboard and drag previews until a current reading', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    let sequence = 0;
+    function body(n) {
+      return '<div class="w-slider"><input type="range" class="w-slider-input" min="0.8" max="1.6" step="0.05" value="'+n+'" aria-valuetext="'+n+'" aria-label="Text size" data-k="scale" data-record="root-page" data-a="edit">' +
+        '<span class="w-text numeric">123</span><span class="w-text secondary numeric">'+n+'</span></div>';
+    }
+    export function web_open_app(){return JSON.stringify({ok:true,handle:1,body:body(1)});}
+    export function web_act(_,raw) {
+      const cmd = JSON.parse(raw);
+      if (cmd.kind !== 'edit') throw Error('unexpected command');
+      return JSON.stringify({ok:true,body:body(cmd.text),pressed:[{call_id:'web-call-'+(++sequence),
+        app:'so.tilo.settings.sections',provider:null,workspace:null,resource:'settings/appearance',
+        action:'set-text-scale',argument:{value:Number(cmd.text)}}]});
+    }
+    export function web_set_reading(_,key,raw){
+      if (key !== 'settings/appearance') return '{"ok":true}';
+      return JSON.stringify({ok:true,body:body(JSON.parse(raw).text_scale)});
+    }
+    export function web_answer_call(_,id,raw){
+      window.answers.push([id,JSON.parse(raw).ok]);
+      return JSON.stringify({ok:true,body:body(1)});
+    }
+    export function web_hydrate(){return '{"ok":true}'}
+    export function web_close_app(){}
+  `);
+  await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    window.writes=[]; window.answers=[]; window.saved=1; window.reads=0; window.offline=false;
+    const client=window.studio={workspace:'studio',peer:{workspace:'studio',userPublicKey:'anya'},
+      onChanges(){return ()=>{}},
+      async read(app,key,opts){
+        if(key!=='settings/appearance')return {records:[]};
+        if(!opts?.noDedupe)throw Error('stale read');
+        document.body.dataset.read=String(++reads);
+        if(offline)throw Error('offline');
+        return {records:[{value:{text_scale:saved}}]};
+      },
+      async invoke(app,action,arg,opts){
+        writes.push([app,action,arg.value,opts.resource]);
+        return new Promise((ok,no)=>{
+          window.finish=state=>{
+            if(state==='deny')return no(Object.assign(Error('denied'),{code:'denied'}));
+            saved=arg.value;
+            if(state==='lost')return no(Error('connection lost'));
+            ok({});
+          };
+          document.body.dataset.write=String(writes.length);
+        });
+      }};
+    await new Promise(onReady=>window.pane=mountTilolangApp({container:document.body,appDir:'apps/tl/settings',appId:'so.tilo.settings',client,onReady}));
+    window.box=pane.surface.querySelector('input');
+    window.shows=n=>box.valueAsNumber===n && box.getAttribute('aria-valuetext')===String(n) &&
+      pane.surface.querySelector('.secondary').textContent===String(n) &&
+      pane.surface.querySelector('.numeric').textContent==='123';
+    box.focus();
+  })()`);
+  const wait = expr => tab.waitFor(expr, {timeout:5000});
+  const press = async (key,code) => {
+    for (const type of ['keyDown','keyUp']) await tab.send('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode:code});
+  };
+  await wait('reads && shows(1)');
+  await press('ArrowRight',39);
+  await press('ArrowRight',39);
+  await wait('writes.length===1 && shows(1.1) && box.hasAttribute("aria-busy")');
+  await tab.evaluate('reads=0; pane.refresh(); true');
+  await wait('reads && shows(1.1)');
+  await tab.evaluate('finish("ok"); true');
+  await wait('writes.length===2 && shows(1.1)');
+  await tab.evaluate('finish("deny"); true');
+  await wait('shows(1.05) && !box.hasAttribute("aria-busy")');
+  await press('End',35);
+  await wait('writes.length===3 && shows(1.6)');
+  await tab.evaluate('offline=true; finish("lost"); true');
+  await wait('box.hasAttribute("data-unconfirmed") && shows(1.6)');
+  await tab.evaluate('offline=false; pane.refresh(); true');
+  await wait('shows(1.6) && !box.hasAttribute("data-unconfirmed")');
+  assert.equal(await tab.evaluate('document.activeElement===box'),true);
+  assert.deepEqual(await tab.evaluate('writes'),[1.05,1.1,1.6].map(n=>['so.tilo.settings.sections','set-text-scale',n,'settings/appearance']));
+  assert.deepEqual(await tab.evaluate('answers'),[['web-call-1',true],['web-call-2',false],['web-call-3',false]]);
+  const {x,y,width}=await tab.evaluate('(()=>{const b=box.getBoundingClientRect();return {x:b.x,y:b.y+b.height/2,width:b.width}})()');
+  for (const [type,offset] of [['mousePressed',width-6],['mouseMoved',width/2],['mouseReleased',width/2]]) {
+    await tab.send('Input.dispatchMouseEvent',{type,x:x+offset,y,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1});
+  }
+  await wait('writes.length===4 && shows(1.2)');
+  await tab.evaluate('offline=true; finish("ok"); true');
+  await wait('saved===1.2 && shows(1.2) && box.hasAttribute("data-unconfirmed")');
+  await tab.evaluate('offline=false; pane.refresh(); true');
+  await wait('shows(1.2) && !box.hasAttribute("data-unconfirmed") && !box.hasAttribute("aria-busy")');
+  await press('Home',36);
+  await wait('shows(0.8) && box.hasAttribute("aria-busy")');
+  // Blur explicitly drains the debounce queue after the owner has changed.
+  await tab.evaluate('studio.peer.userPublicKey="ben"; box.blur(); pane.refresh(); true');
+  await wait('shows(1.2) && !box.hasAttribute("aria-busy")');
+  await tab.evaluate('pane.dispose(); true');
+  assert.equal(await tab.evaluate('writes.length'),4);
+});
