@@ -891,3 +891,145 @@ fn a_task_writes_into_a_populated_notebook() {
         }
     });
 }
+
+/// Read the collection as the owner, including the dates the app actually saved.
+async fn workshop_tasks(host: &host::Host, root: &str, expected: &[(&str, &str, &str, &str)]) {
+    let read =
+        super::hosted_turns::read_record(host, host.workspace(), host.person(), TASKS, root).await;
+    assert_eq!(read["kind"], "tl.so.tilo.tasks.Tasks");
+    assert_eq!(read["item"], root);
+    let page = &read["fields"]["items"];
+    assert!(page.get("next").is_none());
+    let rows = page["items"].as_array().unwrap();
+    assert_eq!(rows.len(), expected.len());
+    for &(id, title, day, time) in expected {
+        let row = rows
+            .iter()
+            .find(|row| row["item"] == id)
+            .expect("same task");
+        assert_eq!(row["fields"]["title"], title);
+        assert_eq!(row["fields"]["due"], day);
+        assert_eq!(row["fields"]["at"], format!("{day}T{time}Z"));
+        assert_eq!(row["fields"]["done"], false);
+    }
+}
+
+/// The live dispatch knows the action and each call. After a restart only the record remains.
+async fn workshop_writes(host: &host::Host) -> Vec<Invocation> {
+    let steps = collected(host.dispatch().as_ref(), &host.caller()).await;
+    let writes: Vec<_> = steps
+        .into_iter()
+        .filter(|step| {
+            step.action.as_deref().is_some_and(|action| {
+                action.starts_with("tl:so.tilo.tasks:")
+                    && matches!(
+                        action.split_once('#'),
+                        Some((_, "new_task" | "schedule" | "retitle"))
+                    )
+            })
+        })
+        .collect();
+    for write in &writes {
+        assert_eq!(write.by.kind, "agent");
+        assert_eq!(write.status, workspace_invocations::InvocationStatus::Ended);
+        assert_eq!(write.calls.len(), 1);
+        assert!(write.failure.is_none());
+    }
+    writes
+}
+
+/// The organizer moves setup to the next day and adds a second shift through one MCP session.
+#[test]
+fn workshop_shift_survives_agent_disconnect() {
+    const MONDAY: &str = "2030-04-01";
+    const TUESDAY: &str = "2030-04-02";
+    const NOON_SHIFT: &str = "12:30:00";
+    const AFTERNOON: &str = "15:00:00";
+    const SETUP: &str = "Set up workshop tables";
+    const MOVED: &str = "Set up workshop tables and chairs";
+    const EXTRA: &str = "Cover workshop registration";
+    host::run_with(&["tasks"], |host| async move {
+        host::start_app(&host, TASKS).await.unwrap();
+        let agent = host.agent();
+        let create = format!("{TASKS}#new_task");
+        let made = done(
+            &agent,
+            &create,
+            json!({"title": SETUP, "due": MONDAY, "at": format!("{MONDAY}T{NOON_SHIFT}Z")}),
+            None,
+        )
+        .await;
+        let id = made["made"][0]["id"].as_str().unwrap();
+        let first = format!("tl:{TASKS}:{id}");
+        let initial = workshop_writes(&host).await;
+        let [start] = initial.as_slice() else {
+            panic!("one initial write")
+        };
+        let root = start
+            .action
+            .as_deref()
+            .unwrap()
+            .strip_suffix("#new_task")
+            .unwrap();
+        assert_eq!(start.made, std::slice::from_ref(&first));
+        workshop_tasks(&host, root, &[(&first, SETUP, MONDAY, NOON_SHIFT)]).await;
+        let listed = agent
+            .tool_structured("tilo_ls", &json!({"path": TASKS}))
+            .await;
+        let rows = listed["structuredContent"]["rows"].as_array().unwrap();
+        assert_eq!(rows.iter().filter(|row| row["name"] == SETUP).count(), 1);
+
+        done(
+            &agent,
+            &format!("{TASKS}/{id}#schedule"),
+            json!({"due": TUESDAY}),
+            None,
+        )
+        .await;
+        workshop_tasks(&host, root, &[(&first, SETUP, TUESDAY, NOON_SHIFT)]).await;
+        done(
+            &agent,
+            &format!("{TASKS}/{id}#retitle"),
+            json!({"title": MOVED}),
+            None,
+        )
+        .await;
+        let added = done(
+            &agent,
+            &create,
+            json!({"title": EXTRA, "due": TUESDAY, "at": format!("{TUESDAY}T{AFTERNOON}Z")}),
+            None,
+        )
+        .await;
+        let second = format!("tl:{TASKS}:{}", added["made"][0]["id"].as_str().unwrap());
+        assert_ne!(first, second);
+        drop(agent);
+
+        let writes = workshop_writes(&host).await;
+        assert_eq!(writes.len(), 4);
+        for (target, verb, made) in [
+            (root, "new_task", Some(&first)),
+            (&first, "schedule", None),
+            (&first, "retitle", None),
+            (root, "new_task", Some(&second)),
+        ] {
+            let action = format!("{target}#{verb}");
+            assert_eq!(
+                writes
+                    .iter()
+                    .filter(|step| {
+                        step.action.as_deref() == Some(action.as_str()) && step.made.iter().eq(made)
+                    })
+                    .count(),
+                1
+            );
+        }
+        let expected = [
+            (first.as_str(), MOVED, TUESDAY, NOON_SHIFT),
+            (second.as_str(), EXTRA, TUESDAY, AFTERNOON),
+        ];
+        workshop_tasks(&host, root, &expected).await;
+        host.restart().await;
+        workshop_tasks(&host, root, &expected).await;
+    });
+}

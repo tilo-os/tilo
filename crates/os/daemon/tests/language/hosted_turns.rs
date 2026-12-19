@@ -115,7 +115,13 @@ async fn read_item(host: &Host, workspace: &str, person: &str, item: String) -> 
     read_record(host, workspace, person, CHAT, &item).await
 }
 
-async fn read_record(host: &Host, workspace: &str, person: &str, app: &str, item: &str) -> Value {
+pub(super) async fn read_record(
+    host: &Host,
+    workspace: &str,
+    person: &str,
+    app: &str,
+    item: &str,
+) -> Value {
     use tilo_actions::MemberId;
     use tl::runtime::Actor;
     let packages = tl::records::built_in(app)
