@@ -34,26 +34,39 @@ USB controller and PHY. It stages the profile, resolves the drivers requested
 for the initramfs and verifies that the UKI builder selects no static device
 tree. Look for `TILO_KERNEL_PROFILE_OK` and the exact profile in the boot log.
 
-The [model list](../dev/hardware_profile.py) selects one shared
-[external USB boot configuration](profiles/apple-j274.json). The image keeps
-the selected model ID. Match the board **and** SoC in the firmware device
-tree’s root `compatible` property. For example, `apple,j473` and `apple,t8112`
-select `apple-j473`. A chip name alone cannot identify the model.
+On macOS, open **System Information → Hardware** and look for **Model
+Identifier**, or run `sysctl -n hw.model`. Find that identifier in the table
+and copy the board ID from the last column. You do not need the serial number.
+On Linux, match both entries in the firmware device tree’s root `compatible`
+property. For example, `apple,j473` and `apple,t8112` identify the base M2
+Mac mini. See [Asahi’s device list](https://asahilinux.org/docs/hw/devices/device-list/)
+for the identifier and SoC mapping.
 
-| Mac | Chip | SoC | Board ID for `apple-<id>` |
-| --- | --- | --- | --- |
-| Mac mini, MacBook Pro 13″, MacBook Air | M1 | t8103 | j274, j293, j313 respectively |
-| iMac 24″ | M1 | t8103 | j456, j457 |
-| MacBook Pro 14″, 16″ | M1 Pro | t6000 | j314s, j316s |
-| MacBook Pro 14″, 16″ | M1 Max | t6001 | j314c, j316c |
-| Mac Studio | M1 Max, Ultra | t6001, t6002 | j375c, j375d |
-| MacBook Air 13″, 15″ | M2 | t8112 | j413, j415 |
-| Mac mini, MacBook Pro 13″ | M2 | t8112 | j473, j493 |
-| MacBook Pro 14″, 16″ | M2 Pro | t6020 | j414s, j416s |
-| Mac mini | M2 Pro | t6020 | j474s |
-| MacBook Pro 14″, 16″ | M2 Max | t6021 | j414c, j416c |
-| Mac Studio | M2 Max, Ultra | t6021, t6022 | j475c, j475d |
-| Mac Pro | M2 Ultra | t6022 | j180d |
+| Mac | Chip | Model Identifier | SoC | Board ID |
+| --- | --- | --- | --- | --- |
+| MacBook Air 13″ | M1 | MacBookAir10,1 | t8103 | j313 |
+| MacBook Air 13″ | M2 | Mac14,2 | t8112 | j413 |
+| MacBook Air 15″ | M2 | Mac14,15 | t8112 | j415 |
+| MacBook Pro 13″ | M1 | MacBookPro17,1 | t8103 | j293 |
+| MacBook Pro 14″ | M1 Pro | MacBookPro18,3 | t6000 | j314s |
+| MacBook Pro 14″ | M1 Max | MacBookPro18,4 | t6001 | j314c |
+| MacBook Pro 16″ | M1 Pro | MacBookPro18,1 | t6000 | j316s |
+| MacBook Pro 16″ | M1 Max | MacBookPro18,2 | t6001 | j316c |
+| MacBook Pro 13″ | M2 | Mac14,7 | t8112 | j493 |
+| MacBook Pro 14″ | M2 Pro | Mac14,9 | t6020 | j414s |
+| MacBook Pro 14″ | M2 Max | Mac14,5 | t6021 | j414c |
+| MacBook Pro 16″ | M2 Pro | Mac14,10 | t6020 | j416s |
+| MacBook Pro 16″ | M2 Max | Mac14,6 | t6021 | j416c |
+| iMac 24″ | M1 | iMac21,1 | t8103 | j456 |
+| iMac 24″ | M1 | iMac21,2 | t8103 | j457 |
+| Mac mini | M1 | Macmini9,1 | t8103 | j274 |
+| Mac mini | M2 | Mac14,3 | t8112 | j473 |
+| Mac mini | M2 Pro | Mac14,12 | t6020 | j474s |
+| Mac Studio | M1 Max | Mac13,1 | t6001 | j375c |
+| Mac Studio | M1 Ultra | Mac13,2 | t6002 | j375d |
+| Mac Studio | M2 Max | Mac14,13 | t6021 | j475c |
+| Mac Studio | M2 Ultra | Mac14,14 | t6022 | j475d |
+| Mac Pro | M2 Ultra | Mac14,8 | t6022 | j180d |
 
 The 7.2.10 Apple kernel package has no M4 board trees. Its M3 trees lack
 the USB controller and PHY used here. Do not substitute an M1 or M2 profile.
@@ -62,34 +75,50 @@ The output
 `target/kernel-apple-16k/image.oci.tar` contains an RPM repository.
 Do not flash it to a disk.
 
-### Mac mini external development disks
+### Mac external development disks
 
-Use `os-apple-usb-j274` for the M1 Mac mini or `os-apple-usb-j473` for
-the base M2 Mac mini. The M2 Pro is a different model. These are unsigned,
-unencrypted test systems with a shared development account. They require an
+**Use these disks only for isolated hardware tests.** They are unsigned,
+unencrypted and have a shared development account. They require an
 existing paired boot environment on the Mac. They cannot prepare a Mac from
 macOS or replace its recovery system.
 
+Set `model` to the board ID above. This example uses an M1 Mac mini.
+
 ```sh
 model=j274
-t test "os-apple-usb-$model"
-printf "Run ID from t test? "
-read -r run_id
-t outputs --run "$run_id" "os-apple-usb-$model" --to ../apple-disks
-(cd "../apple-disks/target/os/aarch64/apple-usb/$model" && sha256sum -c SHA256SUMS)
+t outputs "os-apple-usb-$model" --to ../apple-disks
+cd "../apple-disks/target/os/aarch64/apple-usb/$model"
+sha256sum -c SHA256SUMS
+zstd -d "tilo-dev-apple-$model.img.zst"
+sha256sum -c "tilo-dev-apple-$model.img.sha256"
 ```
 
-The `.img.zst` expands to a 64 GiB disk. Writing it erases the destination.
+Stop if either checksum fails. The `.img.zst` expands to a 64 GiB disk.
+Writing it erases the destination.
 Use only a spare external SSD larger than 64 GiB and disposable data.
 
-Both builds reuse the ARM64 packages and desktop programs. The kernel,
+All models reuse the ARM64 packages and desktop programs. The kernel,
 system, trust and developer packages build together with the 16 KiB kernel
 while the desktop compiles. Each model then gets its own hardware profile
 and sealed filesystem. Before compression the exporter reads the installed
 EFI entry, checks its deployment against the unified kernel image (UKI),
+checks the sealed `tilo.hardware` argument against the requested model,
 compares the embedded kernel with the tested kernel and rejects a static
 device tree. Run `t test os-board-usb-boot` to exercise those checks on
 small disk fixtures without compiling the OS.
+
+### MacBook keyboard and trackpad
+
+Bring a USB keyboard and mouse. The [Apple-only driver source](../kernel/apple-input/source.sh)
+uses the SPI and DockChannel input drivers from [Asahi Linux](https://github.com/AsahiLinux/linux/tree/6ba0637d1ed9a2e3639dd3fc9eca6cd0483a6434/drivers/hid).
+The M1 MacBook profiles request the SPI transport at early boot. The M2
+MacBooks request DockChannel and its RTKit helper. The installed bootloader
+must supply a device tree describing the input hardware. A trackpad may
+also need firmware from the paired installation.
+
+On each laptop, check the internal keyboard at the first prompt, then test
+pointer movement, click, scrolling and input after suspend. Record whether
+external input was needed. A successful QEMU boot cannot answer those questions.
 
 ### Local assembly
 
