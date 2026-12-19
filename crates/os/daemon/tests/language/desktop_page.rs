@@ -944,8 +944,24 @@ fn the_front_page_carries_the_workspaces_desktop() {
                     .any(|window| window.contains("data-well=") && window.contains(&tasks_page))
             })
             .await;
-        let close = button_in_window(&shown, "Tasks", "Close")
-            .unwrap_or_else(|| panic!("the window's Close button: {shown}"));
+        // A single focused window can put its controls in the shell's shared top bar.
+        // Only press Close when it is unambiguous which window the bar controls.
+        let frames = windows(&shown);
+        assert_eq!(frames.len(), 1);
+        assert!(frames[0].contains("Tasks"));
+        let mut buttons = shown
+            .split("<button ")
+            .skip(1)
+            .filter_map(|tag| tag.split_once('>'))
+            .map(|(open, _)| open)
+            .filter(|open| open.contains("aria-label=\"Close\""));
+        let button = buttons.next().expect("the Tasks window's Close button");
+        assert!(buttons.next().is_none(), "only one Close button");
+        let close = button
+            .split_once("data-p=\"")
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .and_then(|(id, _)| id.parse().ok())
+            .expect("Close is an actionable page control");
         page.act(Some((close, PageAction::Activate))).await;
         computer.shows(&[]).await;
         page.close();
