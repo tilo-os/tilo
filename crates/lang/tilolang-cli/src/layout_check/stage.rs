@@ -1827,7 +1827,7 @@ pub(crate) mod tests {
     }
 
     /// The menu button that files the item it shows: the app names it for the row it stands on, so
-    /// its own label is one of the rows it lists, and one of those files (`Inbox`). A window's
+    /// its own label is one of the rows it lists, and one removes the project (`No project`). A window's
     /// "…" lists commands of its own and is named for none of them.
     fn composed_filing_menu(staged: &mut Staged) -> Option<(tilo_app_window::UiNode, Vec<String>)> {
         fn find(node: &tilo_app_window::UiNode) -> Option<tilo_app_window::UiNode> {
@@ -1837,7 +1837,7 @@ pub(crate) mod tests {
                     Some(Value::Text(label)) => rows.iter().any(|row| row == label),
                     _ => false,
                 };
-                if named_for_a_row && rows.iter().any(|row| row == "Inbox") {
+                if named_for_a_row && rows.iter().any(|row| row == "No project") {
                     return Some(node.clone());
                 }
             }
@@ -1872,9 +1872,8 @@ pub(crate) mod tests {
             .id
             .clone();
         staged.window.harness.relayout();
-        // A task outside the inbox: its page offers the menu that files it back into it, and the
-        // Inbox row it offers is one the app can run — a task already in the inbox offers the
-        // same menu with that row refused, saying it is there already.
+        // A task in a project offers an enabled No project row. A task without one
+        // already has that row checked and disabled.
         let tasks: Vec<_> = staged
             .resources()
             .into_iter()
@@ -1887,25 +1886,24 @@ pub(crate) mod tests {
             let Some((menu, rows)) = composed_filing_menu(&mut staged) else {
                 continue;
             };
-            if menu_row(&menu, "Inbox").is_none_or(|row| !refused(row)) {
+            if menu_row(&menu, "No project").is_some_and(|row| !refused(row)) {
                 filed = Some((menu, rows));
                 break;
             }
         }
-        let (menu, rows) = filed.expect("the scenario holds a task outside the inbox");
+        let (menu, rows) = filed.expect("the scenario holds a task in a project");
         let descriptors = publish_actions(&mut staged);
-        // The facts menu files the task into a project, its own included, so filing it back into
-        // the inbox is a row bound to that action.
+        // The menu offers the current project and a row to remove it.
         assert!(
-            rows.iter().any(|label| label == "Inbox"),
-            "filing the task is one of its menu's rows: {rows:?}"
+            rows.iter().any(|label| label == "No project"),
+            "removing the project is a menu row: {rows:?}"
         );
         staged.press(&menu.key, false).expect("the menu opens");
         staged.window.harness.relayout();
-        // The row a press reaches is the one the action is bound to: the open menu's Inbox.
+        // The No project row is bound to the Remove from project action.
         let (unfile, _control_id, control) = descriptors
             .iter()
-            .filter(|descriptor| descriptor.action_label == "Inbox")
+            .filter(|descriptor| descriptor.action_label == "Remove from project")
             .find_map(|descriptor| {
                 let routes = staged.harness_mut().action_ui_routes(&descriptor.address);
                 let [route] = routes.as_slice() else {
@@ -1918,7 +1916,7 @@ pub(crate) mod tests {
                 ))
             })
             .unwrap_or_else(|| {
-                panic!("the app binds one row to Inbox: {rows:?}");
+                panic!("the app binds one row to Remove from project: {rows:?}");
             });
         let mark = agent_acts_at(&mut staged, unfile, control, width, "tasks-menu-tilolang");
         assert!(
