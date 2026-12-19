@@ -252,14 +252,13 @@ tilo_test_env::scenario! {
     }
 
     phase a_task_no_window_shows_opens_from_search_through_its_document;
-    // A task's entry in the session's search index opens it in a window that shows none of its
-    // items: the window stands on Today, so the Inbox task is published by no window, and the entry
-    // names the `open` of the document that holds it, which every window showing the document publishes
-    // and which a person choosing it in the palette runs as it is. Told the task, it takes the window
-    // to the place that holds it — the Inbox, for one with no day — and opens the task there.
+    // An empty Today shows the three newest Inbox tasks. Once a task leaves that preview,
+    // search still opens it through its document, in the Inbox where it belongs.
     {
         let (app, bundle) = shipped(&shipped_dir().join("tasks"));
-        let (mut host, mut window, sent, inbox, _route) = running_app("ada", &app, bundle);
+        let directory = Rc::new(RefCell::new(Directory::default()));
+        let (mut host, mut window, sent, inbox, _route) =
+            running_with("ada", &app, bundle, Rc::clone(&directory));
         settle(&mut host, &mut window);
         add_to_inbox(&mut host, &mut window, "Book the ferry");
         let task = tasks_of(super::sole_hosted(&host))
@@ -269,25 +268,58 @@ tilo_test_env::scenario! {
         let Value::Ref(made) = &task else {
             panic!("a task is a resource: {task:?}")
         };
+        let path = made.target.id_string();
+        let published = tilolang_tilo::naming::resource_id(&app, &path);
         choose_place(&mut host, &mut window, "Today");
-        assert_eq!(
-            shown_place(&window).as_deref(),
-            Some("Today"),
-            "the window stands on Today"
+        assert_eq!(shown_place(&window).as_deref(), Some("Today"));
+        let row = node_with(window.root.as_ref().unwrap(), "title", "Book the ferry")
+            .expect("Today offers the recent Inbox task");
+        assert!(row.kind.ends_with("ListRow") && row.events.contains_key("activate"));
+        assert!(super::sole_hosted(&host).published().iter().any(|action| {
+            action.address.resource == published && action.address.action == "open"
+        }));
+        window.fire(row.key.clone(), "activate".into());
+        settle(&mut host, &mut window);
+        assert_eq!(shown_place(&window).as_deref(), Some("Inbox"));
+        let detail = node_with(window.root.as_ref().unwrap(), "title", "Book the ferry")
+            .expect("the row opened the task");
+        assert!(detail.kind.ends_with("NavShell"));
+
+        let newer = ["Reserve bikes", "Pack helmets", "Check the forecast"];
+        for title in newer {
+            add_to_inbox(&mut host, &mut window, title);
+        }
+        choose_place(&mut host, &mut window, "Today");
+        assert_eq!(shown_place(&window).as_deref(), Some("Today"));
+        let root = window.root.as_ref().unwrap();
+        for title in newer {
+            assert!(node_with(root, "title", title).is_some(), "{title} is in the preview");
+        }
+        assert!(node_with(root, "title", "Book the ferry").is_none());
+
+        // The complete directory can still describe a task the window no longer offers.
+        let actions = page(
+            &mut host,
+            &mut window,
+            &directory,
+            ActionDirectoryQuery {
+                parent_resource: published.clone(),
+                ..query()
+            },
         );
+        assert!(actions.rows.iter().any(|row| {
+            row.resource == published && row.action.as_deref() == Some("open")
+        }));
         let hosted = super::sole_hosted(&host);
-        let published = tilolang_tilo::instance::wire::resource(&made.target).id;
-        let path = published
-            .strip_prefix(&format!("tl:{app}:"))
-            .unwrap_or(&published);
         let entry = tilolang_tilo::search::index_entries_at(
             &hosted.instance().host().expect("the runtime"),
             &hosted.bundle().meta,
-            path,
+            &path,
         )
         .into_iter()
         .next()
         .unwrap_or_else(|| panic!("the task is found by its name: {published}"));
+        assert_eq!(entry.resource, published);
         let open = entry.action.expect("a hit opens what it names");
         let published_open = |resource: &str| {
             hosted
@@ -298,7 +330,7 @@ tilo_test_env::scenario! {
         };
         assert!(
             published_open(&entry.resource).is_none(),
-            "the window on Today publishes nothing of the Inbox task"
+            "Today does not offer Open for the Inbox task outside its preview"
         );
         let record = published_open(&open.resource).unwrap_or_else(|| {
             panic!(
@@ -341,7 +373,7 @@ tilo_test_env::scenario! {
         );
         assert_eq!(
             window.in_place.as_ref().map(|shown| shown.id.as_str()),
-            Some(path),
+            Some(path.as_str()),
             "the window shows the task as its page"
         );
     }
