@@ -3484,7 +3484,38 @@ button.w-change-mark {
   & > .w-day-sep { margin-block: 0; }
   & + .w-history-jump { padding-inline: 8px; }
   container: conversation / inline-size;
-  gap: 16px;
+  gap: 12px;
+  &[data-dialogue] {
+    & > .w-day-sep:not([data-unread]) {
+      justify-content: center;
+      &::before, &::after { content: none; }
+    }
+    & > .w-msg[data-agent] > .w-msg-head:has(> .w-msg-avatar):not(:has(> .w-msg-more)) {
+      min-height: 28px;
+    }
+    @container draft-pane (width < 500px) {
+      gap: 10px;
+      padding-block: 4px;
+    }
+    /* The newest answer advertises the shortcuts. Keep the same space
+       under older answers so revealing them never moves the reading position. */
+    @media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) and (forced-colors: none) {
+      & > .w-msg[data-agent]:not(:nth-last-child(1 of .w-msg[data-agent])) {
+        & > .w-row:has(> .w-btn[data-icon="copy"] + .w-btn[data-icon="reply"]):not(
+          :has(> :is(.toggled, [aria-pressed="true"], [aria-expanded="true"]))
+        ),
+        & > .w-msg-head > .w-msg-time {
+          .w-msg:not(:hover, :focus-within) > &, .w-msg:not(:hover, :focus-within) > .w-msg-head > & {
+            opacity: 0;
+            pointer-events: none;
+          }
+          @media (prefers-reduced-motion: no-preference) {
+            .w-msg:not(:focus-within) & { transition: opacity var(--tilo-fade, 120ms) ease; }
+          }
+        }
+      }
+    }
+  }
   & > .w-msg {
     padding: 0;
     gap: 5px;

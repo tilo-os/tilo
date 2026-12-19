@@ -9637,6 +9637,36 @@ test('a finished answer hands focus to its own draft and keeps touch actions rea
   await tab.evaluate('app.dispose()');
 });
 
+test('earlier Assistant actions appear in place on hover and keyboard focus', async t => {
+  const tab = await fixture(t, null, {}, {
+    args: ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'],
+  });
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const point = await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const reply = '<div class="w-list-item w-msg" data-agent="1"><article class="w-reading">An answer</article>' +
+      '<div class="w-row"><button class="w-btn icon-only" data-icon="copy">Copy</button>' +
+      '<button class="w-btn icon-only" data-icon="reply">Reply</button></div></div>';
+    document.body.innerHTML = '<div data-tl-app="so.tilo.assistant"><div class="w-vlist" data-page-column data-dialogue>' +
+      reply + '<div class="w-msg">Another question</div>' + reply + '</div></div>';
+    const [old, latest] = document.querySelectorAll('.w-row');
+    const top = latest.getBoundingClientRect().top;
+    window.tools = () => [getComputedStyle(old).opacity, getComputedStyle(latest).opacity,
+      latest.getBoundingClientRect().top === top];
+    const rect = document.querySelector('article').getBoundingClientRect();
+    return {x:rect.left+5,y:rect.top+5};
+  })()`);
+  assert.deepEqual(await tab.evaluate('tools()'), ['0','1',true]);
+  await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
+  await tab.evaluate("Promise.all(document.getAnimations().map(a => a.finished)).then(() => true)");
+  assert.deepEqual(await tab.evaluate('tools()'), ['1','1',true]);
+  await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:0,y:0});
+  await tab.evaluate("Promise.all(document.getAnimations().map(a => a.finished)).then(() => true)");
+  assert.deepEqual(await tab.evaluate('document.querySelector("button").focus(); tools()'), ['1','1',true]);
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  assert.deepEqual(await tab.evaluate('document.activeElement.blur(); tools().slice(0,2)'), ['1','1']);
+});
+
 test('Assistant keeps message actions clear of both authors when a mouse pane narrows', async t => {
   const tab = await fixture(t, null, {}, {
     args: ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'],
