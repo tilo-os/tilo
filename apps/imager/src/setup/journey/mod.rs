@@ -462,6 +462,10 @@ impl InstallerPreview {
         self.sign_in.busy()
     }
 
+    fn windows_setup(&self) -> bool {
+        self.live && self.full_os_host
+    }
+
     fn guided_host_available(&self) -> bool {
         !self.live || self.capabilities.prepared_installation
     }
@@ -648,18 +652,27 @@ impl InstallerPreview {
         if native::is_native(id) {
             return false;
         }
-        if self.full_os_host && self.live {
+        let page = self.journey.page;
+        if matches!(
+            id,
+            "set-target-identity-field"
+                | "set-target-architecture"
+                | "choose-target-hardware-report"
+                | "import-target-hardware-report"
+                | "clear-target-hardware-report"
+                | "recheck-target-hardware"
+        ) {
+            return page == Page::Target;
+        }
+        if self.windows_setup() {
             return match id {
-                "read-preview"
-                | "choose-preview"
-                | "choose-and-continue-preview"
-                | "continue-preview"
-                | "back-in-preview" => true,
-                "prepare-usb" => self.journey.destination == Some(Destination::Another),
+                "read-preview" | "continue-preview" | "back-in-preview" => true,
+                "choose-preview" | "choose-and-continue-preview" | "prepare-usb" => {
+                    page == Page::Destination
+                }
                 _ => false,
             };
         }
-        let page = self.journey.page;
         let destination = self.journey.destination;
         match id {
             "set-preview-password" | "set-preview-confirmation" => page == Page::Password,
@@ -676,12 +689,6 @@ impl InstallerPreview {
                 page == Page::Migrate && self.live
             }
             "set-preview-device-name" => page == Page::Devices || page == Page::Machine,
-            "set-target-identity-field"
-            | "set-target-architecture"
-            | "choose-target-hardware-report"
-            | "import-target-hardware-report"
-            | "clear-target-hardware-report"
-            | "recheck-target-hardware" => page == Page::Target,
             "check-storage" => page == Page::Storage && self.live,
             "toggle-storage-details" => page == Page::Storage && self.direct_route_enabled(),
             "set-storage-size" => page == Page::Storage,
@@ -780,7 +787,7 @@ impl InstallerPreview {
             self.dirty = true;
             return self.report_export.choose();
         }
-        if self.full_os_host && self.live {
+        if self.windows_setup() && self.journey.page == Page::Destination {
             return self.apply_full_os_host(effect);
         }
         let page = self.journey.page;
@@ -952,6 +959,10 @@ impl InstallerPreview {
                     }
                     self.target.recheck()?;
                     return Err("installer-preview-target-incomplete");
+                }
+                if page == Page::Target && self.windows_setup() {
+                    self.target.check_payload(machine::Delivery::Usb)?;
+                    return self.open_media_writer();
                 }
                 if let Some(error) = self.journey.validation() {
                     return Err(error);
@@ -1160,15 +1171,18 @@ impl InstallerPreview {
         } else {
             MediaDestination::Host
         };
-        self.port
-            .store()
-            .edit(
-                &Imager::paths()
-                    .profile
-                    .device_label
-                    .replace(self.journey.device_name.clone()),
-            )
-            .map_err(|_| "installer-preview-storage-unavailable")?;
+        // The Windows USB route has no device naming step.
+        if !self.windows_setup() {
+            self.port
+                .store()
+                .edit(
+                    &Imager::paths()
+                        .profile
+                        .device_label
+                        .replace(self.journey.device_name.clone()),
+                )
+                .map_err(|_| "installer-preview-storage-unavailable")?;
+        }
         media.set(Some(destination));
         self.error = None;
         self.dirty = true;
@@ -1339,8 +1353,16 @@ impl InstallerPreview {
     }
 
     fn choice(&self, key: &str, selected: bool) -> ListRow {
+        if key == "another" && self.windows_setup() {
+            return self.labelled_option(
+                key,
+                t("installer-preview-prepare-usb"),
+                t("installer-preview-usb-body"),
+                selected,
+            );
+        }
         let title = t(&format!("installer-preview-{key}-title"));
-        let description = if key == "computer" && self.live && self.full_os_host {
+        let description = if key == "computer" && self.windows_setup() {
             t(if self.direct_route_enabled() {
                 "installer-native-full-os-body"
             } else {
@@ -1808,7 +1830,7 @@ impl InstallerPreview {
             ));
             return statuses;
         }
-        if self.full_os_host && self.live {
+        if self.windows_setup() && self.journey.page == Page::Destination {
             statuses.push(EffectStatus::unavailable(
                 InstallerPreviewEffect::BACK_IN_PREVIEW,
                 "at_start",
@@ -1816,7 +1838,8 @@ impl InstallerPreview {
             ));
             return statuses;
         }
-        if !self.guided_host_available()
+        if !self.windows_setup()
+            && !self.guided_host_available()
             && (self.journey.page == Page::Target
                 || (self.journey.page == Page::Destination
                     && self.journey.destination != Some(Destination::Desktop)))

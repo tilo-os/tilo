@@ -137,10 +137,14 @@ impl InstallerPreview {
             {
                 return self.prepare_native_full_os();
             }
-            InstallerPreviewEffect::ContinuePreview | InstallerPreviewEffect::PrepareUsb
+            InstallerPreviewEffect::ContinuePreview
                 if self.journey.page == Page::Destination
                     && self.journey.destination == Some(Destination::Another) =>
             {
+                self.journey.next()?;
+            }
+            // Only an explicit file choice on the first page skips model selection.
+            InstallerPreviewEffect::PrepareUsb => {
                 self.media
                     .as_ref()
                     .ok_or("installer-preview-storage-unavailable")?
@@ -152,36 +156,6 @@ impl InstallerPreview {
         self.error = None;
         self.dirty = true;
         Ok(())
-    }
-
-    pub(super) fn full_os_host_view(&self) -> Box<dyn Widget> {
-        let mut content = layout::stack()
-            .push(Box::new(
-                Text::new(&t("installer-preview-destination-heading")).with_role(TextRole::Heading),
-            ))
-            .push(Box::new(self.choice(
-                "computer",
-                self.journey.destination == Some(Destination::Computer),
-            )))
-            .push(Box::new(self.labelled_option(
-                "another",
-                t("installer-preview-prepare-usb"),
-                t("installer-preview-usb-body"),
-                self.journey.destination == Some(Destination::Another),
-            )));
-        content = content.push(Box::new(self.report_export_control()));
-        if let Some(error) = self.error {
-            content = content.push(Box::new(Text::new(&t(error))));
-        }
-        content = content.push(Box::new(
-            self.button(
-                "installer.continue",
-                "installer-preview-continue",
-                InstallerPreviewEffect::ContinuePreview,
-            )
-            .with_enabled(self.journey.destination.is_some()),
-        ));
-        GuidedPage::new(content).cursor(self.cursor).build()
     }
 }
 

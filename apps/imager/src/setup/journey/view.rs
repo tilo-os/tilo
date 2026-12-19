@@ -41,7 +41,10 @@ impl InstallerPreview {
             && let Some(Ok(plan)) = &self.storage.plan
         {
             direct::partition_effect(plan)
-        } else if j.page == Page::Destination && !self.guided_host_available() {
+        } else if j.page == Page::Destination
+            && !self.guided_host_available()
+            && !self.windows_setup()
+        {
             t("installer-guided-host-unavailable")
         } else if j.page == Page::Migrate && self.sign_in.signed_in {
             t(if self.sign_in.arrival == Some(migrate::Arrival::New) {
@@ -101,7 +104,7 @@ impl InstallerPreview {
             .push(Box::new(header));
         match j.page {
             Page::Destination => {
-                if self.guided_host_available() {
+                if self.guided_host_available() || self.windows_setup() {
                     body =
                         body.push(Box::new(
                             self.choice("computer", j.destination == Some(Destination::Computer)),
@@ -110,7 +113,7 @@ impl InstallerPreview {
                             self.choice("another", j.destination == Some(Destination::Another)),
                         ));
                 }
-                if j.destination == Some(Destination::Another) {
+                if j.destination == Some(Destination::Another) && !self.windows_setup() {
                     body = body.push(Box::new(self.plan_os()));
                 }
                 if self.linux {
@@ -527,9 +530,6 @@ impl InstallerPreview {
         if let Some(native) = &self.native {
             return self.native_page(native);
         }
-        if self.full_os_host && self.live {
-            return self.full_os_host_view();
-        }
         let mut actions = Row::new();
         if (self.journey.page != Page::Destination || self.journey.cancels_edit())
             && self.journey.page != Page::Ready
@@ -725,10 +725,19 @@ impl InstallerPreview {
             None
         };
         let frame = frame.maybe_notice(notice);
-        if self.journey.page != Page::Destination || self.journey.cancels_edit() {
-            frame.actions(actions).build()
-        } else {
-            frame.build()
+        if self.journey.page == Page::Destination && !self.journey.cancels_edit() {
+            if !self.windows_setup() {
+                return frame.build();
+            }
+            actions = actions.push(Box::new(
+                self.button(
+                    "installer.choose-image",
+                    "installer-preview-own-image",
+                    InstallerPreviewEffect::PrepareUsb,
+                )
+                .role(ButtonRole::Plain),
+            ));
         }
+        frame.actions(actions).build()
     }
 }

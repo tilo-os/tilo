@@ -867,6 +867,7 @@ installer-preview-storage-unavailable = Direct installation is not available. Us
 
 installer-preview-storage-range-error = Choose a size within the available range.
 
+installer-preview-own-image = I already have an image file
 installer-preview-prepare-usb = Make a USB installer
 
 installer-preview-save = Save changes

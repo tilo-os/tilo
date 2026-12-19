@@ -679,7 +679,7 @@ fn the_drive_route_makes_a_usb_installer_and_hands_the_page_to_the_writer() {
     assert_writer_open(&mut app);
 }
 
-fn assert_writer_open(app: &mut TestHost) {
+pub(super) fn assert_writer_open(app: &mut TestHost) {
     assert!(offered(app, InstallerPreviewEffect::OPERATION).is_empty());
     let writer = offered(app, ImagerEffect::OPERATION);
     for id in ["choose-image", "rescan"] {
@@ -700,9 +700,9 @@ fn assert_writer_open(app: &mut TestHost) {
     );
 }
 
-// The Windows host path: the native Full Tilo setup, without the guided pages.
+// Windows can check a USB target without staging an installation plan.
 #[test]
-fn the_windows_route_offers_native_full_tilo_and_no_guided_pages() {
+fn the_windows_route_checks_the_usb_target_without_preparing_accounts() {
     let (_state, mut environment) = private_state();
     environment.set(crate::setup::internal_install_flow::RUNTIME_ALLOW_VAR, "0");
     let mut app = TestHost::launched(&["--setup"]);
@@ -715,14 +715,14 @@ fn the_windows_route_offers_native_full_tilo_and_no_guided_pages() {
     })
     .unwrap();
 
-    // Nothing is chosen yet: there is no way back, and a USB installer is
-    // written only for another computer.
+    // The raw writer is an explicit choice on the first page.
     assert_offered(
         &mut app,
         &[
             "choose-and-continue-preview",
             "choose-preview",
             "continue-preview",
+            "prepare-usb",
             "read-preview",
             "save-hardware-report",
         ],
@@ -737,7 +737,7 @@ fn the_windows_route_offers_native_full_tilo_and_no_guided_pages() {
             t("installer-preview-usb-body"),
             t("installer-report-save-title"),
             t("imager-setup-internal-not-enabled"),
-            t("installer-preview-continue"),
+            t("installer-preview-own-image"),
         ],
     );
     assert_refused(
@@ -833,12 +833,37 @@ fn the_windows_route_offers_native_full_tilo_and_no_guided_pages() {
         ],
     );
 
-    // Windows hands off directly to the raw writer. The person still
-    // chooses the source and drive there.
     app.effect(&InstallerPreviewEffect::ChooseAndContinuePreview {
         choice: "another".into(),
     })
     .unwrap();
+    assert_shows(
+        &mut app,
+        &[
+            t("installer-preview-target-heading"),
+            t("installer-preview-target-import"),
+        ],
+    );
+    assert_refused_with(&mut app, "prepare-usb", "wrong_page");
+    app.effect(&InstallerPreviewEffect::SetTargetArchitecture {
+        architecture: "aarch64".into(),
+    })
+    .unwrap();
+    for (field, value) in [
+        ("manufacturer", "Lenovo"),
+        ("model", "21N1"),
+        ("variant", "OLED"),
+    ] {
+        app.effect(&InstallerPreviewEffect::SetTargetIdentityField {
+            field: field.into(),
+            value: value.into(),
+        })
+        .unwrap();
+    }
+    assert_refused_with(&mut app, "continue-preview", "target_unavailable");
+    assert_shows(&mut app, &[t("installer-preview-target-payload-missing")]);
+    app.effect(&InstallerPreviewEffect::BackInPreview).unwrap();
+    app.effect(&InstallerPreviewEffect::PrepareUsb).unwrap();
     assert_writer_open(&mut app);
 }
 

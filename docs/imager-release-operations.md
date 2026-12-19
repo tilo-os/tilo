@@ -73,7 +73,14 @@ Booting Tilo on a particular model still requires separate verification.
 
 ### Check a Snapdragon destination
 
-Choose **On another computer** on an x86-64 host and import an ARM64 report.
+On Windows, choose **Make a USB installer**. On a Linux setup host,
+choose **On another computer**. Import an ARM64 report on an x86-64
+host or enter the model manually. Windows goes straight from the
+checked model to drive preparation, without asking for an identity.
+To write a file you already have, go back to the Windows start screen
+and choose **I already have an image file**. This path leaves model
+selection to you.
+
 Check the model against the [hardware profiles](../os/hardware/README.md#build-a-development-disk-for-a-spare-ssd).
 Only a matching installer in the bundled release catalog can be offered.
 An external development disk is a separate artifact.

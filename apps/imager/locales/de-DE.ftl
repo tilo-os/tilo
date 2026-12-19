@@ -632,6 +632,7 @@ installer-preview-storage-unreadable = Dieses Laufwerk kann von deinem aktuellen
 installer-preview-storage-release-blocked = Die direkte Installation ist in diesem Build nicht verfügbar. Du kannst stattdessen von USB installieren.
 installer-preview-storage-unavailable = Die direkte Installation ist nicht verfügbar. Verwende stattdessen ein USB-Installationsmedium.
 installer-preview-storage-range-error = Wähle eine Größe im verfügbaren Bereich.
+installer-preview-own-image = Ich habe bereits eine Abbilddatei
 installer-preview-prepare-usb = Ein USB-Installationsmedium erstellen
 installer-preview-save = Änderungen speichern
 installer-preview-cancel = Abbrechen

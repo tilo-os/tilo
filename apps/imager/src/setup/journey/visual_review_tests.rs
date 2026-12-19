@@ -186,6 +186,41 @@ fn current_migrate_password_and_review_raster_matrix() {
 }
 
 #[test]
+fn windows_checks_the_destination_before_opening_the_writer() {
+    for (name, theme, viewport) in [
+        ("dark", Theme::dark(), (320, 568)),
+        ("light", Theme::light(), (960, 720)),
+    ] {
+        let mut app = Walk::at(Page::Destination, viewport, theme);
+        app.edit(|preview| {
+            preview.live = true;
+            preview.linux = false;
+            preview.full_os_host = true;
+            preview.capabilities.prepared_installation = false;
+            preview.journey.destination = None;
+        });
+        app.settle();
+        evidence(app.harness(), &format!("windows-destination-{name}"));
+        app.click("installer.choice.another");
+        assert_eq!(app.read()["page"], "target");
+        evidence(app.harness(), &format!("windows-target-{name}"));
+        app.click("installer.target.use-model");
+        for (field, value) in [
+            ("manufacturer", "Example"),
+            ("model", "Laptop"),
+            ("variant", "Rev A"),
+        ] {
+            app.act([InstallerPreviewEffect::SetTargetIdentityField {
+                field: field.into(),
+                value: value.into(),
+            }]);
+        }
+        app.act([InstallerPreviewEffect::ContinuePreview]);
+        super::parity_tests::assert_writer_open(&mut app);
+    }
+}
+
+#[test]
 #[cfg(unix)]
 fn an_unavailable_target_can_be_replaced_or_entered_manually() {
     let mut report = super::target_tests::report(
