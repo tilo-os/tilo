@@ -40,6 +40,9 @@ ARG RPMS_REF
 # once everything the initramfs carries is in place. The base's
 # dracut drop-ins (/usr/lib/dracut/dracut.conf.d/*bootc*) already add the
 # crypt, systemd-cryptsetup, tpm2-tss and clevis modules.
+# A layered release can install the platform firmware before choosing a
+# particular model. A one-piece build already has its hardware profile.
+ARG TILO_KERNEL_PLATFORM
 ARG TILO_HARDWARE_PROFILE=generic
 # Buildah does not hash a `--mount=from=` stage into this RUN's cache key, so
 # a changed `FROM ${KERNEL_RPMS_REF} AS kernel-rpms` reused the previous swap
@@ -62,7 +65,7 @@ RUN --mount=type=bind,from=rpms,source=/repo,target=/frozen-repo \
         > /etc/tilo-swap.d/frozen.repo; \
     printf '[tilo-kernel]\nname=tilo-kernel\nbaseurl=file:///qkernel-repo\ngpgcheck=0\nenabled=1\n' \
         > /etc/tilo-swap.d/tilo-kernel.repo; \
-    case "$TILO_HARDWARE_PROFILE" in lenovo-83ed|lenovo-21n1-lcd|lenovo-21n1-oled|dell-xps13-9345|x1e80100-*) \
+    case "${TILO_KERNEL_PLATFORM:-$TILO_HARDWARE_PROFILE}" in snapdragon|lenovo-83ed|lenovo-21n1-lcd|lenovo-21n1-oled|dell-xps13-9345|x1e80100-*) \
         dnf install -y --setopt=reposdir=/etc/tilo-swap.d qcom-firmware;; \
     esac; \
     # --allowerasing lets the swap drop the base's `kernel` meta-package

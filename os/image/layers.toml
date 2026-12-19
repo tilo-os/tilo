@@ -21,10 +21,10 @@ helpers = [
 # architecture): the release image with the `board` layers, which read the hardware profile, built
 # again for the board (os/image/build-layer.sh, TILO_OS_BOARD).
 release_boards = [
-  { name = "lenovo-83ed" },
-  { name = "lenovo-21n1-lcd" },
-  { name = "lenovo-21n1-oled" },
-  { name = "dell-xps13-9345" },
+  { name = "lenovo-83ed", platform = "snapdragon" },
+  { name = "lenovo-21n1-lcd", platform = "snapdragon" },
+  { name = "lenovo-21n1-oled", platform = "snapdragon" },
+  { name = "dell-xps13-9345", platform = "snapdragon" },
 ]
 
 # Images the layers are built with, which ship nothing themselves.
@@ -79,9 +79,9 @@ extension = true
 # compiled tree installed as its component-files stage would (after a compiled tree). An
 # image action takes `given` too.
 # `release` layers differ in a release image (the registry owner's key, thin LTO), which
-# builds them, and every layer above one, again (os/image/build-layer.sh); `board` layers
-# differ in a board's (its firmware, device tree and update origin), and so does every layer
-# above one.
+# builds them, and every layer above one, again (os/image/build-layer.sh). The
+# `platform` layers install the same kernel and RPM firmware for related boards.
+# `board` layers select the firmware, device tree and update origin of one model.
 [[layer]]
 name = "packages"
 piece = "packages"
@@ -92,14 +92,14 @@ given = ["builder:builder-base"]
 name = "kernel"
 piece = "kernel"
 target = "kernel-installed"
-board = true
+platform = true
 
 [[layer]]
 name = "system"
 piece = "system"
 target = "system"
 given = ["builder:builder-base"]
-board = true
+platform = true
 
 [[layer]]
 name = "trust"

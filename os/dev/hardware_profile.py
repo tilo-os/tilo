@@ -653,19 +653,24 @@ def resolve_profile(root: Path, kver: str, architecture: str) -> Path | None:
 
 
 
-def release_architecture(name):
+def release_board(name):
     """Only a board with its own release build may have an update series."""
     with (PROFILES_DIR.parents[1] / "image/layers.toml").open("rb") as source:
         boards = tomllib.load(source)["release_boards"]
-    if not any(board["name"] == name for board in boards):
-        raise ValueError(f"{name} is not a release board")
-    return load_definition(name)["architecture"]
+    for board in boards:
+        if board["name"] == name:
+            return board
+    raise ValueError(f"{name} is not a release board")
 
 
 def main():
     try:
-        if len(sys.argv) == 3 and sys.argv[1] == "--release-architecture":
-            print(release_architecture(sys.argv[2]))
+        if len(sys.argv) == 3 and sys.argv[1] in ("--release-architecture", "--release-platform"):
+            board = release_board(sys.argv[2])
+            if sys.argv[1] == "--release-architecture":
+                print(load_definition(board["name"])["architecture"])
+            else:
+                print(board["platform"])
             return
         if len(sys.argv) == 3 and sys.argv[1] in ("--architecture", "--devicetree"):
             print(load_definition(sys.argv[2])[sys.argv[1][2:]] or "")

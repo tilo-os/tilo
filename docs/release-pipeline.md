@@ -283,8 +283,8 @@ programs last, after checking the daemon and session for development overrides.
 | The CPU architecture | The recipes and architecture-independent assets. Resolve native packages and compile for the new CPU. |
 
 A board can have a separate update series. For example, `lenovo-83ed` reuses
-ARM64 packages and programs and selects board-specific kernel, system, trust
-and image layers. A profile under [hardware profiles](../os/hardware/profiles/)
+ARM64 packages and programs, shares the Snapdragon kernel and system layers,
+then builds its own trust and image layers. A [hardware profile](../os/hardware/profiles/)
 describes a device. Check `release_boards` in the layer definitions for
 separate release builds. Device qualification still requires real hardware.
 
@@ -550,7 +550,8 @@ To find the current tag, read the `org.opencontainers.image.version` label of
 
 ## Snapdragon laptop releases and updates
 
-The four ARM64 release builds share packages and application binaries. Each
+The four ARM64 release builds share packages, application binaries, the
+kernel and the system layer with Fedora’s Qualcomm firmware. Each
 has its own device tree, update origin, signed release history and size check.
 The two ThinkPad panels are separate targets even though both report 21N1.
 
@@ -561,8 +562,9 @@ The two ThinkPad panels are separate targets even though both report 21N1.
 | ThinkPad T14s Gen 6 21N1 OLED | `lenovo-21n1-oled` | Signed RPM snapshot |
 | Yoga Slim 7x 83ED | `lenovo-83ed` | Signed RPM snapshot and pinned OEM archive |
 
-For example, run `t test os-layer-trust-release-lenovo-21n1-oled` to build
-through the panel-specific kernel, system and trust layers. Once the signed
+Run `t test os-layer-system-release-snapdragon` to build the shared layers
+once. For an individual model, `t test os-layer-trust-release-lenovo-21n1-oled`
+also checks the update origin of the OLED panel variant. Once the signed
 runtime is published, `t test os-release-rehearsal-lenovo-21n1-oled` also
 assembles the image, checks its size, installs to a disposable disk and
 rehearses publication locally. This cannot establish that the laptop boots,

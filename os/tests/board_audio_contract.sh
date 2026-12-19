@@ -26,6 +26,22 @@ dmi='LENOVO-Yoga Slim 7 14Q8X9-LNVNB161216'
 # The kernel loads the topology named after the device tree's sound card model.
 topology='qcom/x1e80100/X1E80100-LENOVO-Yoga-Slim7x-tplg.bin'
 
+# Exercise the recipe's firmware selection without a package manager or a
+# network. Both recipes have one case arm that installs qcom-firmware.
+firmware_packages() {
+  local recipe=$1 profile=$2 platform=$3
+  {
+    echo 'dnf() { echo "$*"; }'
+    awk '/case .*TILO_HARDWARE_PROFILE.* in / { arm = $0 }
+         /dnf install .* qcom-firmware;;/ {
+           sub(/^.*case /, "case ", arm)
+           sub(/;;.*/, ";; esac")
+           print arm; print
+           exit
+         }' "$recipe"
+  } | PATH=/nonexistent TILO_HARDWARE_PROFILE="$profile" TILO_KERNEL_PLATFORM="$platform" /bin/sh -eu
+}
+
 check_sources() {
   local repo containerfile board profile recipe reposdir
   repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -47,13 +63,19 @@ check_sources() {
   for recipe in "$containerfile" "$board"; do
     reposdir=/etc/tilo-swap.d
     [[ $recipe == "$board" ]] && reposdir=/repo
-    if grep -A1 -F 'case "$TILO_HARDWARE_PROFILE" in lenovo-83ed|' "$recipe" \
-      | grep -Fq "dnf install -y --setopt=reposdir=$reposdir qcom-firmware"; then
+    if [[ $(firmware_packages "$recipe" lenovo-83ed "") == "install -y --setopt=reposdir=$reposdir qcom-firmware" ]]; then
       ok "$(basename "$recipe") installs qcom-firmware for lenovo-83ed"
     else
       bad "$(basename "$recipe") does not install qcom-firmware for lenovo-83ed"
     fi
   done
+
+  if [[ $(firmware_packages "$containerfile" generic snapdragon) == "install -y --setopt=reposdir=/etc/tilo-swap.d qcom-firmware" &&
+        -z $(firmware_packages "$containerfile" generic "") ]]; then
+    ok 'only the Snapdragon platform adds qcom-firmware to the shared kernel'
+  else
+    bad 'the platform kernel does not select Qualcomm firmware correctly'
+  fi
 
   # The audio DSP firmware is the board's own, from its pinned artifact.
   for name in qcadsp8380.mbn adsp_dtbs.elf; do

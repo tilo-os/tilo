@@ -9336,47 +9336,42 @@ outputs = ["/target/os/aarch64/release-size/**"]
 default = false
 
 [[check]]
-# The Yoga imports its pinned OEM firmware. The other profiles use the signed RPM set.
-name = "os-layer-kernel-release-{board}"
+# All four Snapdragon releases install the same qcom-firmware package.
+# Model-specific origins, firmware and device trees enter above these layers.
+name = "os-layer-kernel-release-snapdragon"
 # The kernel layer verifies the kernel's signature as it pulls it: cosign asks Sigstore's trust
 # root and transparency log, as `pins` does.
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443", "tuf-repo-cdn.sigstore.dev:443", "rekor.sigstore.dev:443"], pinned = true }
-run = "bash os/image/build-layer.sh layer kernel aarch64 /target/os/aarch64/board-layers/{board}/kernel"
+run = "bash os/image/build-layer.sh layer kernel aarch64 /target/os/aarch64/platform-layers/snapdragon/kernel"
 needs = ["os-base-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
-env = { TILO_OS_FLAVOUR = "release", TILO_OS_BOARD = "{board}" }
+env = { TILO_OS_FLAVOUR = "release", TILO_OS_PLATFORM = "snapdragon" }
 requires = ["arch=arm64", "disk-100g"]
 isolation = "vm"
-outputs = ["/target/os/aarch64/board-layers/{board}/kernel/**"]
-git = true
+outputs = ["/target/os/aarch64/platform-layers/snapdragon/kernel/**"]
 timeout_secs = 7200
 default = false
-[check.matrix]
-board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 [[check]]
-name = "os-layer-system-release-{board}"
+name = "os-layer-system-release-snapdragon"
 # The system layer prepares the font catalog, whose faces tools/font-catalog.py fetches from
 # tilo's package store by the SHA-256 the catalog pins.
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
-run = "bash os/image/build-layer.sh layer system aarch64 /target/os/aarch64/board-layers/{board}/system"
-needs = ["os-base-aarch64", "os-assets-system-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-release-{board}", "os-builder-aarch64"]
+run = "bash os/image/build-layer.sh layer system aarch64 /target/os/aarch64/platform-layers/snapdragon/system"
+needs = ["os-base-aarch64", "os-assets-system-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-release-snapdragon", "os-builder-aarch64"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
-env = { TILO_OS_FLAVOUR = "release", TILO_OS_BOARD = "{board}" }
+env = { TILO_OS_FLAVOUR = "release", TILO_OS_PLATFORM = "snapdragon" }
 requires = ["arch=arm64", "disk-100g"]
 isolation = "vm"
-outputs = ["/target/os/aarch64/board-layers/{board}/system/**"]
-git = true
+outputs = ["/target/os/aarch64/platform-layers/snapdragon/system/**"]
 timeout_secs = 7200
 default = false
-[check.matrix]
-board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 [[check]]
 name = "os-layer-trust-release-{board}"
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/build-layer.sh layer trust aarch64 /target/os/aarch64/board-layers/{board}/trust"
-needs = ["os-base-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-release-{board}", "os-layer-system-release-{board}"]
+needs = ["os-base-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-release-{board.platform}", "os-layer-system-release-{board.platform}"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 env = { TILO_OS_FLAVOUR = "release", TILO_OS_BOARD = "{board}" }
 requires = ["arch=arm64", "disk-100g"]
@@ -9393,7 +9388,7 @@ name = "os-layer-image-release-{board}"
 # The rootfs seals the board generation. Cosign verifies its signed series.
 egress = { to = ["tuf-repo-cdn.sigstore.dev:443", "rekor.sigstore.dev:443", "registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/build-layer.sh layer image aarch64 /target/os/aarch64/board-layers/{board}/image"
-needs = ["os-base-aarch64", "os-assets-image-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-release-{board}", "os-layer-system-release-{board}", "os-layer-trust-release-{board}", "os-tools-aarch64", "os-compiled-image-release-aarch64", "os-payload-release-aarch64"]
+needs = ["os-base-aarch64", "os-assets-image-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-release-{board.platform}", "os-layer-system-release-{board.platform}", "os-layer-trust-release-{board}", "os-tools-aarch64", "os-compiled-image-release-aarch64", "os-payload-release-aarch64"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 env = { TILO_OS_FLAVOUR = "release", TILO_OS_BOARD = "{board}" }
 requires = ["arch=arm64", "disk-100g"]
@@ -9408,7 +9403,7 @@ board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 [[check]]
 name = "os-release-image-{board}"
 run = "bash os/image/build-layer.sh compose aarch64 /target/os/aarch64/release-image-{board}"
-needs = ["os-base-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-release-{board}", "os-layer-system-release-{board}", "os-layer-trust-release-{board}", "os-layer-image-release-{board}", "os-compile-release-aarch64", "os-assets-image-aarch64"]
+needs = ["os-base-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-release-{board.platform}", "os-layer-system-release-{board.platform}", "os-layer-trust-release-{board}", "os-layer-image-release-{board}", "os-compile-release-aarch64", "os-assets-image-aarch64"]
 env = { TILO_OS_FLAVOUR = "release", TILO_OS_BOARD = "{board}" }
 requires = ["arch=arm64"]
 outputs = ["/target/os/aarch64/release-image-{board}/**"]

@@ -114,7 +114,9 @@ image_dir() {
 }
 
 fragment_dir() {
-  if board_layer "$1"; then
+  if [[ -n $platform && $(layer_field "$1" platform) == true ]]; then
+    echo "$os/platform-layers/$platform/$1"
+  elif board_layer "$1"; then
     echo "$os/board-layers/$board/$1"
   elif [[ $flavour == release && $(layer_field "$1" release) == true ]]; then
     echo "$os/release-layers/$1"
@@ -456,6 +458,10 @@ cmd_layer() {
   guest_devices
   reads_rpms "$name" || rpms_read=0
   build_env
+  # Only trust and the final image read a particular board or commit.
+  if [[ -n $platform && $name == kernel ]]; then
+    layer_args+=(--build-arg "TILO_KERNEL_PLATFORM=$platform")
+  fi
   if board_layer "$name"; then board_env "$name"; fi
   phase load-given
   load_given "$name"
@@ -608,9 +614,11 @@ case $flavour in
   release) compiled=compiled-release ;;
   *) die "TILO_OS_FLAVOUR is dev or release, not $flavour" ;;
 esac
+platform=${TILO_OS_PLATFORM:-}
 board=${TILO_OS_BOARD:-}
 if [[ -n $board ]]; then
   [[ $flavour == release ]] || die "a board's image is built only for its release: TILO_OS_FLAVOUR=release"
+  platform=$(python3 -I os/dev/hardware_profile.py --release-platform "$board")
   board_arch=$(python3 -I os/dev/hardware_profile.py --release-architecture "$board")
   case $1 in
     base|compose|rebuild) requested_arch=$2 ;;
@@ -618,7 +626,11 @@ if [[ -n $board ]]; then
     *) die "unknown board build action: $1" ;;
   esac
   [[ $board_arch == "$requested_arch" ]] || die "$board requires a native $board_arch image"
+elif [[ -n $platform ]]; then
+  [[ $flavour == release && $1 == layer && $3 == aarch64 && $(layer_field "$2" platform) == true ]] \
+    || die "a platform alone can only build shared ARM64 release layers"
 fi
+[[ -z $platform || $platform == snapdragon ]] || die "unknown OS platform: $platform"
 case ${1:-} in
   rebuild) arch=${2:?} out=${3:?} os=${TILO_OS_ROOT:?}/$arch; cmd_rebuild ;;
   base) arch=${2:?} out=${3:?} os=${TILO_OS_ROOT:-/target/os}/$arch; cmd_base ;;
