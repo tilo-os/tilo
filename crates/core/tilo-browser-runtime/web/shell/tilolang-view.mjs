@@ -5485,6 +5485,26 @@ export function mountTilolangApp({
   const checkingSend = new WeakSet();
   async function activate(control, cmd, {submitted = null} = {}) {
     if (startingAssistant && firstComposer()?.field === control) return;
+    // Enter submits the paired draft. A hidden, stale or ambiguous target
+    // must not turn its primary into an empty creation.
+    if (cmd.event === 'press' && cmd.value === undefined && control.matches('button[data-entry-key]')) {
+      if (!surface.contains(control) || control.matches(':disabled,[aria-disabled=true]') ||
+          surface.querySelector('.w-modal-backdrop')) return;
+      const key = control.dataset.entryKey;
+      const targets = [...surface.querySelectorAll('[data-entry-key]:not(button)')]
+        .filter(node => node.dataset.entryKey === key);
+      if (targets.length !== 1) return;
+      const [node] = targets;
+      const fields = node.matches('input') ? [node] : node.querySelectorAll('input');
+      const [field] = fields;
+      if (fields.length === 1 && field.matches('input[type=text][data-submit="1"][data-a="edit"]:enabled:not([readonly])') &&
+          field.dataset.k && key.slice(key.indexOf(':') + 1) === field.dataset.k &&
+          field.dataset.record === control.dataset.record &&
+          !field.closest('[hidden],[inert],[aria-disabled=true],[aria-hidden=true]') && field.getClientRects().length) {
+        field.focus();
+      }
+      return;
+    }
     if (cmd.event === 'submit' && control.matches('input.entry[type=text][data-record]')) {
       const entry = {control, record: control.dataset.record, text: control.value};
       sendWebCmd(cmd, {entry, submitted});

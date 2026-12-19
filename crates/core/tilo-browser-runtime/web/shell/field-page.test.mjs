@@ -983,6 +983,69 @@ test('two autocompletes keep their own live options and leave focus with the rea
   await tab.evaluate('app.dispose()');
 });
 
+test('the board primary focuses its draft without firing an empty creation', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      window.presses = [];
+      const body = '<button data-ev="press" data-k="add" data-entry-key="root:draft">Neue Aufgabe</button>'
+        + '<input type="text" data-k="draft" data-a="edit" data-submit="1" data-entry-key="detail:draft">'
+        + '<div data-entry-key="root:draft"><input type="text" data-a="edit" data-submit="1" data-k="draft" value="Call Jo"></div>'
+        + '<button data-ev="press" data-k="other">Other</button>'
+        + '<button data-ev="press" data-k="typed" data-entry-key="root:draft" data-val="001">Typed</button>';
+      return JSON.stringify({ok:true, handle:1, body});
+    }
+    export function web_act(_, raw) {
+      const cmd = JSON.parse(raw);
+      if (cmd.event === 'press') window.presses.push([cmd.key, cmd.value ?? null]);
+      return '{"ok":true}';
+    }
+    export function web_close_app() {}
+  `);
+  assert.deepEqual(await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    const ready = Promise.withResolvers();
+    const pane = mountTilolangApp({container:document.body, appDir:'apps/tl/tasks',
+      appId:'so.tilo.tasks', onReady:ready.resolve});
+    await ready.promise;
+    const [add, other, typed] = pane.surface.querySelectorAll('button[data-ev="press"]');
+    const draft = pane.surface.querySelector('div[data-entry-key] input');
+    let focused = 0;
+    draft.addEventListener('focus', () => focused++);
+    add.click();
+    add.click();
+    const active = draft.matches(':focus');
+    draft.blur();
+    for (const prop of ['readOnly', 'disabled', 'hidden', 'inert']) {
+      draft[prop] = true;
+      add.click();
+      draft[prop] = false;
+    }
+    add.disabled = true;
+    add.click();
+    add.disabled = false;
+    const duplicate = draft.parentElement.cloneNode(true);
+    pane.surface.append(duplicate);
+    add.click();
+    duplicate.remove();
+    const ask = document.createElement('div');
+    ask.className = 'w-modal-backdrop';
+    pane.surface.append(ask);
+    add.click();
+    ask.remove();
+    draft.dataset.record = 'different';
+    add.click();
+    delete draft.dataset.record;
+    draft.dataset.k = 'replacement';
+    add.click();
+    draft.parentElement.remove();
+    add.click();
+    other.click();
+    typed.click();
+    return [active, focused, draft.value, window.presses];
+  })()`), [true, 1, 'Call Jo', [['other', null], ['typed', '001']]]);
+});
+
 test('submitting through a list entry again keeps its receiver and recovers a refused title', async t => {
   const tab = await fixture(t, `
     export default function init() {}

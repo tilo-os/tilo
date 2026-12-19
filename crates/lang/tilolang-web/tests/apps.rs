@@ -1470,6 +1470,83 @@ mod task_detail_input {
     }
 
     #[test]
+    fn upcoming_board_quick_entry_in_both_layouts() {
+        let files = files_json(&app_files());
+        for width in [390, 1440] {
+            let home = open(
+                &files,
+                "apps/tl/tasks",
+                &json!({"width":width, "height":900}).to_string(),
+            );
+            let h = handle(&home);
+            let views = home["body"].as_str().expect("Tasks");
+            let board = fire(h, button_with_label(views, ">Board<"));
+            let board = board["body"].as_str().expect("Board");
+            let upcoming = fire(h, button_with_label(board, ">Upcoming<"));
+            let body = upcoming["body"].as_str().expect("Upcoming");
+            assert!(
+                upcoming["pressed"]
+                    .as_array()
+                    .expect("navigation")
+                    .is_empty()
+            );
+            let primary = button_with_label(body, "New task");
+            assert!(primary.contains("primary") && primary.contains(r#"data-ev="press""#));
+            let target = attr(primary, "data-entry-key");
+            let backlog = body
+                .split_once("w-board-col-head")
+                .expect("first column")
+                .1
+                .split_once("</section>")
+                .expect("first column end")
+                .0;
+            assert!(backlog.contains(">Backlog<"));
+            let field = backlog
+                .split("<input ")
+                .skip(1)
+                .find(|tag| tag.contains("data-entry-cancel"))
+                .expect("quick entry");
+            let key = attr(field, "data-k");
+            assert_eq!(target, format!("root:{key}"));
+            assert_eq!(
+                body.matches(&format!(r#"data-entry-key="{target}""#))
+                    .count(),
+                2
+            );
+            assert!(body.matches("data-entry-cancel").count() > 1);
+            assert_eq!(attr(field, "data-a"), "edit");
+            assert_eq!(attr(field, "data-submit"), "1");
+            assert_eq!(attr(field, "type"), "text");
+            let draft = edit(h, field, "Tentative rehearsal");
+            assert!(draft["pressed"].as_array().expect("draft").is_empty());
+            let cancelled = command(h, &json!({"kind":"fire","event":"cancel","key":key}));
+            assert_eq!(cancelled["ok"], true);
+            assert!(cancelled["pressed"].as_array().expect("cancel").is_empty());
+            assert!(
+                !cancelled["body"]
+                    .as_str()
+                    .expect("cancelled")
+                    .contains("Tentative rehearsal")
+            );
+            let title = "Collect boxes";
+            edit(h, field, title);
+            let sent = command(
+                h,
+                &json!({"kind":"fire","event":"submit","key":key,"value":title}),
+            );
+            assert_eq!(sent["ok"], true);
+            let calls = sent["pressed"].as_array().expect("actions");
+            assert_eq!(calls.len(), 1);
+            let call = calls.first().expect("new task");
+            assert_eq!(call["action"], "new_task");
+            assert_eq!(call["argument"]["title"], title);
+            assert_eq!(call["argument"]["status"], "backlog");
+            assert!(call["argument"]["due"].is_null());
+            assert!(tilolang_web::web_close_app(h));
+        }
+    }
+
+    #[test]
     fn a_completed_due_date_edits_only_the_open_task() {
         let (h, body) = detail();
         let task = attr(control(&body, "Enter task title"), "data-record");

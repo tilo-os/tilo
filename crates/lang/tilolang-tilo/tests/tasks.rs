@@ -3393,6 +3393,48 @@ fn the_threads_view_lists_what_was_said_about_a_task_last_first() {
 }
 
 #[test]
+fn upcoming_board_new_task_leads_to_the_backlog_entry_before_creation() {
+    let (ada, _) = workspace();
+    let mut board = at_view(&ada, 1);
+    go_to(&mut board, "Upcoming");
+    let draft = entry(&board);
+    let tree = board.tree();
+    let first = tree.of_kind("ui.BoardList")[0];
+    assert_eq!(list_title(first).as_deref(), Some("Backlog"));
+    let field = first.of_kind("ui.TextInput")[0];
+    assert_eq!(field.key, draft);
+    let shortcut = field.props.get("key").expect("entry shortcut");
+    assert!(matches!(shortcut, Value::Text(key) if !key.is_empty()));
+    assert!(tree.of_kind("ui.Button").into_iter().any(|button| {
+        button.props.get("label") == Some(&Value::text("New task"))
+            && button.props.get("key") == Some(shortcut)
+    }));
+    board.edit(&draft, &Value::text("Scratch")).unwrap();
+    board.poll_patches().unwrap();
+    board.fire(&draft, "cancel").unwrap();
+    board.poll_patches().unwrap();
+    assert_eq!(board.bound_value(&entry(&board)), Some(Value::text("")));
+    enter(&mut board, "");
+    enter(&mut board, "   ");
+    assert!(items(&ada).is_empty());
+    enter(&mut board, "Call Jo fri 10am");
+    enter(&mut board, "Collect boxes");
+    ada.commit();
+    board.poll_patches().unwrap();
+    assert_eq!(items(&ada).len(), 2);
+    let call = task(&ada, "Call Jo");
+    let boxes = task(&ada, "Collect boxes");
+    assert_eq!(
+        read(&ada, &call, "due"),
+        Value::some(Value::text("2026-10-30"))
+    );
+    assert_eq!(read(&ada, &boxes, "due"), Value::none());
+    assert_eq!(lists(&board)[0].2, [target(&call)]);
+    go_to(&mut board, "Inbox");
+    assert_eq!(lists(&board)[0].2, [target(&boxes)]);
+}
+
+#[test]
 fn the_board_and_the_threads_follow_the_place_the_sidebar_chooses() {
     let (ada, root) = workspace();
     let project = call(&ada, "new_project", vec![root.clone()]);

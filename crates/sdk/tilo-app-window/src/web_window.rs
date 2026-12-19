@@ -681,6 +681,67 @@ impl WebWindow {
             .part("children", children)
     }
 
+    /// A primary can lead to the draft for its own published action. Only the
+    /// control key crosses into HTML. Enter still runs the entire submit event.
+    fn quick_entry_key<'a>(&'a self, level: Level, name: &str, node: &'a Node) -> Option<&'a str> {
+        if name != "Button" && name != "TextInput" {
+            return None;
+        }
+        let shortcut = node
+            .props
+            .get("key")
+            .and_then(wire_text)
+            .filter(|s| !s.trim().is_empty())?;
+        let entry = |field: &Node| {
+            field.props.get("entry").and_then(wire_bool) == Some(true)
+                && field.props.get("key").and_then(wire_text) == Some(shortcut)
+        };
+        if name == "TextInput" {
+            return (entry(node)
+                && !node.key.is_empty()
+                && node
+                    .binding
+                    .as_ref()
+                    .is_some_and(|binding| binding.field.is_none())
+                && node
+                    .events
+                    .get("submit")
+                    .is_some_and(|event| event.invokes.is_some()))
+            .then_some(node.key.as_str());
+        }
+        if node.props.get("role").and_then(wire_text) != Some("primary") {
+            return None;
+        }
+        let press = node.events.get("press")?.invokes.as_ref()?;
+        if press.whole || press.resource.is_empty() || press.action.is_empty() {
+            return None;
+        }
+        let page = match level {
+            Level::Root => self.root.as_ref()?,
+            Level::Detail => self.detail.as_ref()?,
+        };
+        let mut fields = page.of_kind("ui.TextInput").into_iter().filter(|field| {
+            entry(field)
+                && field
+                    .events
+                    .get("submit")
+                    .and_then(|event| event.invokes.as_ref())
+                    .is_some_and(|call| {
+                        call.resource == press.resource
+                            && call.action == press.action
+                            && call.key == press.key
+                    })
+        });
+        let field = fields.next()?;
+        // Never pick a recipient by traversal order or fire an empty creation
+        // when a paired entry is ambiguous or cannot take input.
+        Some(if fields.next().is_none() {
+            field.key.as_str()
+        } else {
+            ""
+        })
+    }
+
     /// Render a single [`Node`]: dispatches every `ui.<Name>` component to its co-located
     /// `impl WebRender for W` in `crates/ui/*`, and handles layout primitives & part-only items.
     #[allow(
@@ -729,6 +790,17 @@ impl WebWindow {
                     self.nav_selected_stack.borrow_mut().pop();
                 }
                 if rendered {
+                    if let Some(key) = self.quick_entry_key(level, name, node) {
+                        let page = match level {
+                            Level::Root => "root",
+                            Level::Detail => "detail",
+                        };
+                        inject_root_attr(
+                            out,
+                            start,
+                            &format!(r#"data-entry-key="{page}:{}""#, escape(key)),
+                        );
+                    }
                     if node.events.contains_key("drop") {
                         inject_root_attr(out, start, "data-drop-files=\"1\"");
                     }
@@ -3798,6 +3870,102 @@ mod tests {
         assert!(window.tree_selection("other", "second").is_none());
         window.rows.remove(&keys);
         assert!(window.tree_selection("outline", "second").is_none());
+    }
+
+    fn quick_entry_controls() -> (Node, Node) {
+        use tilo_render_protocol::patch::{Binding, Event, Invocation};
+        let event = |whole| Event {
+            invokes: Some(Invocation {
+                resource: "work".into(),
+                action: "add".into(),
+                key: None,
+                press: None,
+                whole,
+            }),
+            ..Event::default()
+        };
+        let mut button = Node::empty("ui.Button", "add");
+        button.props.insert("role".into(), WireVal::text("primary"));
+        button
+            .props
+            .insert("label".into(), WireVal::text("Neue Aufgabe"));
+        button.events.insert("press".into(), event(false));
+        let mut field = Node::empty("ui.TextInput", "draft");
+        field.props.insert("entry".into(), WireVal::Bool(true));
+        field.events.insert("submit".into(), event(true));
+        field.binding = Some(Binding {
+            field: None,
+            kind: None,
+            name: "text".into(),
+        });
+        for node in [&mut button, &mut field] {
+            node.props.insert("key".into(), WireVal::text("Ctrl+n"));
+        }
+        (button, field)
+    }
+
+    fn entry_page(children: Vec<Node>) -> Node {
+        Node {
+            children,
+            ..Node::empty("fragment", "board")
+        }
+    }
+
+    #[test]
+    fn the_primary_and_its_entry_share_a_page_scoped_shortcut() {
+        crate::i18n::ensure();
+        let mut window = WebWindow::new((800, 600), Theme::light());
+        let (button, field) = quick_entry_controls();
+        let page = entry_page(vec![button, field]);
+        window.root = Some(page.clone());
+        let html = window.render();
+        assert_eq!(html.matches(r#"data-entry-key="root:draft""#).count(), 2);
+        window.detail = Some(page);
+        let html = window.render();
+        assert_eq!(html.matches(r#"data-entry-key="detail:draft""#).count(), 2);
+        assert!(!html.contains("root:draft"));
+    }
+
+    #[test]
+    fn a_shortcut_alone_never_pairs_a_primary_with_a_field() {
+        crate::i18n::ensure();
+        let mut window = WebWindow::new((800, 600), Theme::light());
+        for (resource, action, key) in [
+            ("other", "add", None),
+            ("work", "remove", None),
+            ("work", "add", Some("other")),
+        ] {
+            let (button, mut field) = quick_entry_controls();
+            for call in field
+                .events
+                .values_mut()
+                .filter_map(|event| event.invokes.as_mut())
+            {
+                call.resource = resource.into();
+                call.action = action.into();
+                call.key = key.map(str::to_owned);
+            }
+            window.root = Some(entry_page(vec![button, field]));
+            assert_eq!(window.render().matches("data-entry-key").count(), 1);
+        }
+        let (button, mut field) = quick_entry_controls();
+        window.root = Some(entry_page(vec![button.clone()]));
+        assert!(!window.render().contains("data-entry-key"));
+        let second = Node {
+            key: "second".into(),
+            ..field.clone()
+        };
+        window.root = Some(entry_page(vec![button.clone(), field.clone(), second]));
+        assert!(window.render().contains(r#"data-entry-key="root:""#));
+        let mut stored = field.clone();
+        if let Some(binding) = &mut stored.binding {
+            binding.field = Some(("work".into(), "title".into()));
+        }
+        window.root = Some(entry_page(vec![button.clone(), stored]));
+        assert_eq!(window.render().matches("data-entry-key").count(), 1);
+        field.binding = None;
+        window.root = Some(entry_page(vec![button, field]));
+        assert_eq!(window.render().matches("data-entry-key").count(), 1);
     }
 
     #[test]
