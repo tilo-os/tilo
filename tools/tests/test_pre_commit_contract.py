@@ -167,7 +167,10 @@ class PreCommitTilolangCompilerTests(unittest.TestCase):
         self.cargo.parent.mkdir(exist_ok=True)
         self.marked = self.root / "marked"
         # The binary an earlier build left: if the hook runs it, it leaves a mark.
-        self.stale = self.root / "target/debug/tilolang"
+        self.window = self.root / "target/debug/tilolang"
+        self.window.parent.mkdir(parents=True)
+        self.script(self.window, "exit 71\n")
+        self.stale = self.root / "target/tilolang-hook/debug/tilolang"
         self.stale.parent.mkdir(parents=True)
         self.script(self.stale, f"touch '{self.marked}'\n")
         self.commit("test: establish the tree")
@@ -261,6 +264,29 @@ chmod +x "$dir/tilolang"
         self.assertIn("native compiler failed", result.stderr)
         self.assertFalse((self.root / "fetched").exists())
         self.assertFalse(self.marked.exists())
+
+    def test_native_checks_leave_the_window_compiler_alone(self):
+        self.stage_package()
+        original = self.window.read_bytes()
+        self.cargo_saying(r"""set -eu
+test "$CARGO_PROFILE_DEV_DEBUG" = 0
+test "$1" = build
+case " $* " in *" --locked "*) ;; *) exit 1;; esac
+case " $* " in *" --no-default-features "*) ;; *) exit 1;; esac
+while [ "$1" != --target-dir ]; do shift; done
+test "$2" = "$PWD/target/tilolang-hook"
+test ! -e "$2/debug/tilolang"
+printf '#!/bin/sh\ntouch "%s/used-headless"\n' "$PWD" > "$2/debug/tilolang"
+chmod +x "$2/debug/tilolang"
+""")
+        # A build without artifact messages must find its own output, even on reuse.
+        for _ in range(2):
+            result = self.run_hook()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.window.read_bytes(), original)
+            self.assertTrue((self.root / "used-headless").exists())
+            (self.root / "used-headless").unlink()
+            self.cargo_saying("exit 72\n")
 
     def test_compiler_reuse_follows_the_staged_inputs_and_rejects_worktree_drift(self):
         self.stage_package()

@@ -631,6 +631,10 @@ try:
     print(json.load(sys.stdin)["target_directory"])
 except ValueError:
     pass' 2>/dev/null | tail -n 1) || tl_target=""
+      # Keep the app-surfaces compiler and its stamp separate from the developer's
+      # window-enabled tilolang. Even if metadata failed, never build over that CLI.
+      tl_build_target="${tl_target:-$root/target}/tilolang-hook"
+      if [ -n "$tl_target" ]; then tl_target=$tl_build_target; fi
       # The compiler embeds platform interfaces from outside the Rust tree.
       tl_inputs=(crates Cargo.toml Cargo.lock .cargo apps/tl/session/surface.json apps/tl/migrate-engine/surface.json)
       tl_stamp=""
@@ -658,7 +662,8 @@ except ValueError:
         fi
         tl_built=1
         tl_fmt=$(
-          (cd "$root" && cargo build --locked -p tilolang-cli --bin tilolang --message-format=json) \
+          (cd "$root" && CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -p tilolang-cli \
+            --no-default-features --bin tilolang --target-dir "$tl_build_target" --message-format=json) \
             2>"$tl_log" \
           | python3 -c 'import json, sys
 for line in sys.stdin:
