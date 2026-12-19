@@ -255,3 +255,55 @@ fn a_squeezed_toolbar_keeps_a_fingers_more_button() {
         );
     }
 }
+
+#[test]
+fn toolbar_hover_crosses_commands_without_moving_them_or_drawing_after_settling() {
+    for reduced in [false, true] {
+        let bar = Toolbar::new(Orientation::Horizontal)
+            .push_icon(Icon::Pencil, "Edit", || {})
+            .push_button("Share", || {});
+        let mut host = Driver::new_with_theme(
+            tilo_ui_app::State::new(),
+            Box::new(bar),
+            (460, 100),
+            Theme::light().with_reduce_motion(reduced),
+        );
+        let bounds = |host: &Driver| {
+            let toolbar = host
+                .root_widget()
+                .as_any()
+                .unwrap()
+                .downcast_ref::<Toolbar>()
+                .unwrap();
+            [toolbar.item_rect(0).unwrap(), toolbar.item_rect(1).unwrap()]
+        };
+        let start = bounds(&host);
+        for point in [start[0].center(), start[1].center(), Point::new(450., 90.)] {
+            host.hover_at(point.x, point.y);
+            host.relayout();
+            assert_eq!(host.root_widget().needs_animation_frame(), !reduced);
+            assert!(host.wait_until(Duration::from_secs(3), |host| host.next_frame().is_none()));
+            assert_eq!(bounds(&host), start);
+            assert!(!host.frame_owed());
+        }
+    }
+}
+
+#[test]
+fn toolbar_end_reaches_more_and_home_returns_to_the_first_command() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let invoked = Rc::new(Cell::new(false));
+    let first = Rc::clone(&invoked);
+    let bar = Toolbar::new(Orientation::Horizontal)
+        .push_icon(Icon::Pencil, "Edit", move || first.set(true))
+        .push_button("Share this document with the workspace", || {});
+    let mut host = Driver::new(tilo_ui_app::State::new(), Box::new(bar), (160, 100));
+    host.key("Tab");
+    host.key("End");
+    host.key("Enter");
+    assert!(host.widget_mut::<Toolbar>().unwrap().is_overflow_open());
+    host.key("Escape");
+    host.key("Home");
+    host.key("Enter");
+    assert!(invoked.get());
+}

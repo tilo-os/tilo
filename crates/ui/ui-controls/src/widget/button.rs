@@ -2231,6 +2231,7 @@ pub struct ButtonFace<'a> {
     confirms: bool,
     on: bool,
     interact: Interaction,
+    hover_level: f32,
     control_size: ControlSize,
     shortcut: Option<tilo_ui_base::platform::Shortcut>,
     detail: Option<&'a str>,
@@ -2248,6 +2249,7 @@ impl<'a> ButtonFace<'a> {
             confirms: false,
             on: false,
             interact: Interaction::default(),
+            hover_level: 1.0,
             control_size: ControlSize::Regular,
             shortcut: None,
             detail: None,
@@ -2308,6 +2310,15 @@ impl<'a> ButtonFace<'a> {
     #[must_use]
     pub fn hovered(mut self, v: bool) -> Self {
         self.interact.hovered = v;
+        self.hover_level = 1.0;
+        self
+    }
+    /// Ease a plain button's hover plate without fading the glyph, focus
+    /// ring, selection or press. The host supplies the shared motion sample.
+    #[must_use]
+    pub fn plain_hover(mut self, level: f32) -> Self {
+        self.interact.hovered = level > 0.0;
+        self.hover_level = level.clamp(0.0, 1.0);
         self
     }
     #[must_use]
@@ -2491,12 +2502,18 @@ impl Button {
     ) {
         let label = localized_label(face.label);
         let metrics = FaceMetrics::of_role(face.control_size, face.role, theme);
-        face.painter(&metrics, &label).paint(&mut PaintCtx::new(
-            scene,
-            transform,
-            text_renderer,
-            theme,
-        ));
+        let mut painter = face.painter(&metrics, &label);
+        if face.role == ButtonRole::Plain
+            && face.interact.hovered
+            && face.hover_level < 1.0
+            && !face.on
+            && !face.interact.pressed
+            && !face.interact.disabled
+        {
+            let (fill, edge, ink) = painter.colors(theme);
+            painter.palette = Some((fill.multiply_alpha(face.hover_level), edge, ink));
+        }
+        painter.paint(&mut PaintCtx::new(scene, transform, text_renderer, theme));
     }
 
     fn face_paint<'b>(

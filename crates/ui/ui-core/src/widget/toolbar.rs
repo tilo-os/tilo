@@ -25,9 +25,10 @@ pub use component::{
     ToolbarButtonProps, ToolbarItemProps, ToolbarPart, ToolbarProps, ToolbarSeparatorProps,
     ToolbarSpacerProps,
 };
+use tilo_ui_base::motion::{Mark, frame_now};
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::theme::Theme;
-use tilo_ui_base::tokens::TextRole;
+use tilo_ui_base::tokens::{MotionSource, TextRole};
 use tilo_ui_base::{a11y::AccessNode, a11y::AccessState, a11y::Action, a11y::Role};
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle};
 use tilo_ui_base::{widget::TaffyTreeExt, widget::Widget};
@@ -160,6 +161,12 @@ enum Target {
     Overflow,
 }
 
+struct CommandHover {
+    target: Target,
+    mark: Mark,
+    level: f32,
+}
+
 #[allow(
     clippy::struct_excessive_bools,
     reason = "independent focus, capture and invalidation flags"
@@ -180,6 +187,8 @@ pub struct Toolbar {
     gap: f32,
     overflow_rect: Rect,
     pointer: Targets<Target>,
+    hovers: Vec<CommandHover>,
+    hover_pending: bool,
     focused: bool,
     focus: Option<Target>,
     menu: ContextMenu,
@@ -214,6 +223,8 @@ impl Toolbar {
             gap: tilo_ui_base::tokens::Spacing::default().s3,
             overflow_rect: Rect::ZERO,
             pointer: Targets::default(),
+            hovers: Vec::new(),
+            hover_pending: false,
             focused: false,
             focus: None,
             menu: ContextMenu::new(),
@@ -1257,6 +1268,49 @@ impl Toolbar {
         self.pointer.rehover(&targets);
     }
 
+    // Only touched faces need motion. Sample once per paint so damage
+    // tracking sees exactly the levels that reached the screen.
+    fn update_hovers(&mut self, theme: &Theme) {
+        let aim = self
+            .pointer
+            .hovered()
+            .filter(|target| self.interaction.supports_hover() && self.target_enabled(*target));
+        let motion = theme.motion();
+        let snap = motion.reduced()
+            || theme.colors_are_forced()
+            || theme.tokens.colors.palette.high_contrast;
+        let now = frame_now();
+        if let Some(target) = aim
+            && !self.hovers.iter().any(|hover| hover.target == target)
+        {
+            self.hovers.push(CommandHover {
+                target,
+                mark: Mark::default(),
+                level: 0.0,
+            });
+        }
+        self.hover_pending = false;
+        self.hovers.retain_mut(|hover| {
+            let on = Some(hover.target) == aim;
+            if snap || Some(hover.target) == self.pointer.pressed() {
+                hover.mark.snap(on);
+            } else if hover.mark.is_on() != on {
+                hover.mark.set(on, motion, MotionSource::Pointer, now);
+            }
+            hover.level = hover.mark.level(now);
+            let moving = hover.mark.is_moving(now);
+            self.hover_pending |= moving;
+            on || moving
+        });
+    }
+
+    fn hover_level(&self, target: Target) -> f32 {
+        self.hovers
+            .iter()
+            .find(|hover| hover.target == target)
+            .map_or(0.0, |hover| hover.level)
+    }
+
     /// The targets the pointer can hover and press, and where: none while a menu is open.
     fn hit_targets(&self) -> Vec<(Target, Rect)> {
         if self.menu.is_open() || self.item_menu.is_some() {
@@ -1337,6 +1391,16 @@ impl Toolbar {
                 if let Some(target) = self.focus {
                     self.activate(target, true);
                 }
+                *handled = true;
+            }
+            Key::Named(NamedKey::Home | NamedKey::End) => {
+                let targets = self.targets();
+                self.focus = if *key == Key::Named(NamedKey::Home) {
+                    targets.first()
+                } else {
+                    targets.last()
+                }
+                .copied();
                 *handled = true;
             }
             Key::Named(NamedKey::ArrowRight) if self.orientation == Orientation::Horizontal => {
@@ -1828,6 +1892,7 @@ impl Widget for Toolbar {
             self.menu.reanchor(self.overflow_rect, viewport);
         }
         self.menu.layout_within(text, theme);
+        self.update_hovers(theme);
         scene.push_layer(
             vello::peniko::Fill::NonZero,
             vello::peniko::BlendMode::default(),
@@ -1851,7 +1916,7 @@ impl Widget for Toolbar {
                     let face = command_face(rect, command)
                         .toggled(command.active.unwrap_or(false) || open)
                         .disabled(!command.is_enabled())
-                        .hovered(command.is_enabled() && self.pointer.hovered() == Some(target))
+                        .plain_hover(self.hover_level(target))
                         .pressed(command.is_enabled() && self.pointer.pressed() == Some(target))
                         .focused(
                             self.focused && self.focus == Some(target) && !self.menu.is_open(),
@@ -2188,7 +2253,8 @@ impl Widget for Toolbar {
             || tilo_ui_base::widget::defaults::needs_redraw(&|visit| self.for_each_child(visit))
     }
     fn needs_animation_frame(&self) -> bool {
-        self.menu.needs_animation_frame()
+        self.hover_pending
+            || self.menu.needs_animation_frame()
             || (self.item_menu.as_ref()).is_some_and(|(_, menu)| menu.needs_animation_frame())
             || tilo_ui_base::widget::defaults::needs_animation_frame(&|visit| {
                 self.for_each_child(visit)
@@ -2500,7 +2566,7 @@ impl Toolbar {
         .role(tilo_ui_controls::widget::ButtonRole::Plain)
         .toggled(active)
         .disabled(!enabled)
-        .hovered(enabled && self.pointer.hovered() == Some(target))
+        .plain_hover(self.hover_level(target))
         .pressed(enabled && self.pointer.pressed() == Some(target))
         .focused(self.focused && self.focus == Some(target) && !self.menu.is_open());
         tilo_ui_controls::widget::Button::paint(ctx.scene, ctx.transform, ctx.text, theme, &face);

@@ -29,6 +29,7 @@ impl Toolbar {
         let face = |target: Target, hasher: &mut rustc_hash::FxHasher| {
             (
                 self.pointer.hovered() == Some(target),
+                self.hover_level(target).to_bits(),
                 self.pointer.pressed() == Some(target),
                 self.focused && self.focus == Some(target) && !self.menu.is_open(),
             )
