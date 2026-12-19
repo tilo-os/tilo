@@ -559,6 +559,14 @@ impl Snapshot {
         let IndexedEntry { key, entry, .. } = indexed;
         let (opener, resource, open, arguments) = opening(entry, &key.app);
         let opener = (opener != key.app).then_some(opener);
+        // A document opens at its indexed item. Resource listings address that item,
+        // while the window still needs the document and the full anchor (including a block).
+        let shows = entry
+            .resource
+            .split('#')
+            .next()
+            .filter(|id| id.starts_with("tl:") && *id != resource && entry.opens_its_resource())
+            .map(str::to_owned);
         let label = match (entry.kind, needle) {
             (Some(IndexKind::Message), Some(needle)) => tilo_search::excerpt(&entry.title, needle),
             _ => entry.title.clone(),
@@ -590,7 +598,7 @@ impl Snapshot {
             label,
             open: Some(open),
             arguments,
-            shows: None,
+            shows,
             app: Some(key.app.clone()),
             record: Some(key.record.clone()),
             when: entry.when,

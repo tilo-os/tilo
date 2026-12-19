@@ -9,6 +9,20 @@ use tilo_workspace_records::search::{
     Within, found, request,
 };
 
+/// A record can also publish the documents of a dependency. A scoped hit must
+/// belong to the requested app as well as being published by it.
+fn in_apps(hit: &Found, apps: &[String]) -> bool {
+    let Some(app) = hit.app.as_ref().filter(|app| apps.contains(app)) else {
+        return false;
+    };
+    hit.shows
+        .as_deref()
+        .unwrap_or(&hit.resource)
+        .strip_prefix("tl:")
+        .and_then(|id| id.split_once(':'))
+        .is_none_or(|(owner, _)| owner == app)
+}
+
 /// One hit as a typed answer carries it: the path it reads at, what it is, what it is called,
 /// the action it offers there with the arguments it takes and, where it says so, when it was
 /// written. A hit named by the resource it shows ([`Found::shows`]) offers no action there: its
@@ -225,12 +239,6 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             return Err("query needs a word to look for".into());
         }
         let limit = args.limit.unwrap_or(FIND_HITS).clamp(1, 100);
-        let found = self.searched(&words, &within).await?;
-        if found.is_empty() {
-            let mut reply = Reply::ok(nothing_matches(&args.query));
-            reply.structured = structured.then(|| json!({"query": args.query.trim(), "hits": []}));
-            return Ok(reply);
-        }
         let wanted = match args
             .app
             .as_deref()
@@ -240,6 +248,12 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             Some(app) => Some(self.app_ids(app).await?),
             None => None,
         };
+        let found = self.searched(&words, &within).await?;
+        if found.is_empty() {
+            let mut reply = Reply::ok(nothing_matches(&args.query));
+            reply.structured = structured.then(|| json!({"query": args.query.trim(), "hits": []}));
+            return Ok(reply);
+        }
         // Each resource once, by its path: the search ranks a resource and
         // the actions on it apart, and an agent acts on the resource. Each
         // directory is read once for all of the results it names. A hit is
@@ -259,10 +273,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         let mut lines: Vec<String> = Vec::new();
         let mut hits: Vec<Value> = Vec::new();
         for hit in &found {
-            if wanted
-                .as_ref()
-                .is_some_and(|wanted| !hit.app.as_ref().is_some_and(|app| wanted.contains(app)))
-            {
+            if wanted.as_ref().is_some_and(|wanted| !in_apps(hit, wanted)) {
                 continue;
             }
             if let Some((line, row)) = file_line(hit) {

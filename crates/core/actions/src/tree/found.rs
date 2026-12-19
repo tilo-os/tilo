@@ -108,6 +108,10 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         if let Some(key) = bound_key(&found.resource) {
             return key == node.key;
         }
+        // A published tilolang id is stable. A same-title neighbour is never a substitute.
+        if found.resource.starts_with("tl:") {
+            return node.id == found.resource || node.key == found.resource;
+        }
         node.id == found.resource
             || (node.label.trim().eq_ignore_ascii_case(found.label.trim())
                 && (node.resource_type == found.kind || !found.kind.contains('.')))
@@ -127,6 +131,15 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         let top = self.level(provider, "", levels).await.ok()?;
         let mut here = self.found_row(provider, found, &top, levels).await?;
         let kind = here.resource_type.clone();
+        // An item found by its id can be the sole row in a partial directory.
+        // Its ordinal there says nothing about which sibling owns its title.
+        // Keep the exact published key as one segment, as a keyed read does.
+        if found.resource.starts_with("tl:")
+            && found.resource.contains('/')
+            && here.id == found.resource
+        {
+            return Some((super::path_name(&here.id), kind));
+        }
         let mut names: Vec<String> = Vec::new();
         for _ in 0..DEEP_READS {
             // A row the app publishes at its own top level is named there,

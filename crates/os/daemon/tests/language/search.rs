@@ -712,3 +712,175 @@ fn keyed_note_paths_round_trip_across_parents() {
         }
     });
 }
+
+fn made_path(v: &serde_json::Value) -> String {
+    format!(
+        "{}/{}",
+        v["app"].as_str().unwrap(),
+        v["id"].as_str().unwrap().rsplit('/').next().unwrap()
+    )
+}
+
+/// A document's open action is common to its items. Each search result must
+/// read the item that matched, even when it also made a note of the same name.
+#[test]
+fn scoped_find_keeps_each_task_address() {
+    host::run_deciding(&[], |host| async move {
+        let agent = host.agent();
+        let project = made_ref(&agent, "so.tilo.tasks#new_project", json!({})).await;
+        let mut tasks = Vec::new();
+        let bays = ["North bay two gates", "South bay four ramps"];
+        for notes in bays {
+            tasks.push(
+                made_ref(
+                    &agent,
+                    "so.tilo.tasks#new_task",
+                    json!({"p":project,"title":"Receive crates","due":"2026-12-21","notes":notes}),
+                )
+                .await,
+            );
+        }
+        assert_ne!(tasks[0]["id"], tasks[1]["id"]);
+        let mut names = Vec::new();
+        let mut cursor = serde_json::Value::Null;
+        for _ in 0..10 {
+            let page = agent
+                .tool_structured(
+                    "tilo_ls",
+                    &json!({"path":"so.tilo.tasks","kind":"resources","limit":1,"cursor":cursor}),
+                )
+                .await;
+            let content = &page["structuredContent"];
+            let rows = content["rows"].as_array().unwrap();
+            assert!(rows.len() <= 1);
+            for row in rows.iter().filter(|row| row["label"] == "Receive crates") {
+                names.push(row["name"].clone());
+            }
+            cursor = content["next_cursor"].clone();
+            if cursor.is_null() {
+                break;
+            }
+        }
+        assert!(cursor.is_null());
+        assert_eq!(names, [json!("Receive crates"), json!("Receive crates 2")]);
+        let search = palette(&host);
+        let caller = host.caller();
+        for linked in [false, true] {
+            if linked {
+                made_ref(
+                    &agent,
+                    &format!("{}#write_note", made_path(&tasks[0])),
+                    json!({}),
+                )
+                .await;
+            }
+            let ranked =
+                tilo_test_env::within("both tasks and any linked note reach search", async {
+                    loop {
+                        let rows = looked(&search, &caller, "Receive crates").await;
+                        let ids: Vec<_> = rows
+                            .iter()
+                            .filter_map(|row| row.arguments.get("anchor")?.as_str())
+                            .filter_map(|id| id.strip_prefix("tl:so.tilo.tasks:"))
+                            .map(str::to_owned)
+                            .collect();
+                        if ids.len() == 2
+                            && (!linked
+                                || rows
+                                    .iter()
+                                    .any(|r| r.resource.starts_with("tl:so.tilo.notes:")))
+                        {
+                            break ids;
+                        }
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                })
+                .await;
+            let r = agent
+                .tool_structured(
+                    "tilo_find",
+                    &json!({"query":"Receive crates","app":"so.tilo.tasks","read":2}),
+                )
+                .await;
+            let hits = r["structuredContent"]["hits"].as_array().unwrap();
+            assert_eq!(hits.len(), 2, "{hits:?}");
+            let previews = r["structuredContent"]["previews"].as_array().unwrap();
+            assert_eq!(previews.len(), 2);
+            for ((hit, id), preview) in hits.iter().zip(&ranked).zip(previews) {
+                let index = tasks.iter().position(|t| t["id"] == *id).unwrap();
+                assert_eq!(hit["label"], "Receive crates");
+                assert_eq!(hit["path"], preview["path"]);
+                assert!(hit["path"].as_str().unwrap().starts_with("tasks/"));
+                assert!(hit["action"].is_null());
+                assert!(hit.get("args").is_none());
+                assert!(preview["text"].as_str().unwrap().contains(bays[index]));
+                let read = agent
+                    .tool_structured("tilo_read", &json!({"path":hit["path"]}))
+                    .await;
+                let record = &read["structuredContent"]["fields"];
+                assert_eq!(record["id"], *id, "{hit}");
+                assert_eq!(record["fields"]["title"], "Receive crates");
+                assert_eq!(record["fields"]["due"], "2026-12-21");
+                assert!(record["fields"]["notes"].to_string().contains(bays[index]));
+            }
+            let first = agent
+                .tool_structured(
+                    "tilo_find",
+                    &json!({"query":"  RECEIVE   crates ","app":" Tasks ","limit":1}),
+                )
+                .await;
+            assert_eq!(first["structuredContent"]["hits"], json!([hits[0]]));
+            let south = agent
+                .tool_structured("tilo_find", &json!({"query":"four ramps","app":"tasks"}))
+                .await;
+            let south_hits = south["structuredContent"]["hits"].as_array().unwrap();
+            assert_eq!(south_hits.len(), 1);
+            let south_read = agent
+                .tool_structured("tilo_read", &json!({"path":south_hits[0]["path"]}))
+                .await;
+            assert_eq!(
+                south_read["structuredContent"]["fields"]["id"],
+                tasks[1]["id"]
+            );
+        }
+        let empty = agent
+            .tool_structured("tilo_find", &json!({"query":"four ramps","app":NOTES}))
+            .await;
+        assert_eq!(empty["structuredContent"]["hits"], json!([]));
+        let missing = agent
+            .tool_structured(
+                "tilo_find",
+                &json!({"query":"absentword","app":"so.tilo.no-such-app"}),
+            )
+            .await;
+        assert_eq!(missing["isError"], true);
+        let path = format!("{}#retitle", made_path(&tasks[1]));
+        let renamed = agent
+            .tool_structured(
+                "tilo_do",
+                &json!({"path":path,"args":{"title":"Inspect pallets"}}),
+            )
+            .await;
+        assert_eq!(renamed["structuredContent"]["status"], "ok");
+        tilo_test_env::within("the corrected title is indexed", async {
+            while looked(&search, &caller, "Inspect pallets").await.is_empty() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await;
+        for (query, expected) in [
+            ("Receive crates", &tasks[0]),
+            ("Inspect pallets", &tasks[1]),
+        ] {
+            let r = agent
+                .tool_structured("tilo_find", &json!({"query":query,"app":"tasks"}))
+                .await;
+            let hits = r["structuredContent"]["hits"].as_array().unwrap();
+            assert_eq!(hits.len(), 1);
+            let read = agent
+                .tool_structured("tilo_read", &json!({"path":hits[0]["path"]}))
+                .await;
+            assert_eq!(read["structuredContent"]["fields"]["id"], expected["id"]);
+        }
+    });
+}
