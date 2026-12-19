@@ -458,11 +458,16 @@ pub fn theme_css(theme: &Theme) -> String {
 /// `text-rendering:geometricPrecision` keeps the faces' advances unhinted, as the app sets them.
 /// Under it Chromium floors the face's ascent: a 13 px label (ascent 12.61) stands its baseline
 /// 1 px above the app's, while 12, 14, 16 and 20 px land on the app's row.
-pub const PAGE_CSS: &str = concat!(include_str!("slider.css"), include_str!("page.css"));
+pub const PAGE_CSS: &str = concat!(
+    include_str!("slider.css"),
+    include_str!("page.css"),
+    include_str!("switch.css")
+);
 
 /// Stylesheet for the unified semantic web component renderers (`impl WebRender for W` across
 /// `crates/ui/*`), driven exclusively by `--tilo-*` custom properties from [`theme_css`].
 pub const WEB_COMPONENTS_CSS: &str = concat!(
     include_str!("slider.css"),
-    include_str!("web_components.css")
+    include_str!("web_components.css"),
+    include_str!("switch.css")
 );

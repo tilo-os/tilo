@@ -4484,6 +4484,7 @@ test('drawing grip captures beyond its bounds and discards a cancelled resize', 
   await tab.evaluate('window.pane.dispose()');
 });
 
+const switchCss = readFileSync(new URL('../../../../ui/ui-base/src/switch.css', import.meta.url), 'utf8');
 const sliderCss = readFileSync(new URL('../../../../ui/ui-base/src/slider.css', import.meta.url), 'utf8');
 
 test('a focused range keeps its live fill when a delayed view arrives', async t => {
@@ -5518,13 +5519,67 @@ async function hostedConversationFixture(t, options = {}) {
   const tab = await fixture(t, null, {}, options);
   const script = ['./reply-motion.mjs', './reading-copy.mjs', './pane-divider.mjs', './visible-viewport.mjs', './slider.mjs', '../../../tilo-runtime/src/device/keep/web/page/page.mjs']
     .map(path => readFileSync(new URL(path, import.meta.url), 'utf8')).join('\n');
-  const css = sliderCss + readFileSync(new URL('../../../../ui/ui-base/src/page.css', import.meta.url), 'utf8');
+  const css = sliderCss + readFileSync(new URL('../../../../ui/ui-base/src/page.css', import.meta.url), 'utf8') + switchCss;
   await tab.evaluate(`(() => {
     window.hostedURL = URL.createObjectURL(new Blob([${JSON.stringify(script)}], {type:'text/javascript'}));
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
   })()`);
   return tab;
 }
+
+test('switches keep their focus and travel inside the track in both reading directions', async t => {
+  const tab = await hostedConversationFixture(t);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  for (const dir of ['ltr','rtl']) {
+    for (const reduced of [false,true]) {
+      await tab.send('Emulation.setEmulatedMedia', {features:[
+        {name:'prefers-reduced-motion', value:reduced ? 'reduce' : 'no-preference'},
+      ]});
+      const result = await tab.evaluate(`(async () => {
+        const {replacePageElement} = await import(window.hostedURL);
+        document.body.dir = '${dir}';
+        document.body.innerHTML = '<div class="tilo-view"><label class="w-toggle">' +
+          '<input type="checkbox" role="switch"><span class="w-toggle-track"></span>Dock</label></div>';
+        const app = document.querySelector('.w-toggle');
+        const make = (checked, target) => {
+          const label = document.createElement('label');
+          label.setAttribute('role','switch');
+          label.setAttribute('aria-checked',String(checked));
+          label.tabIndex = 0;
+          Object.assign(label.dataset,{p:'10',a:'toggle',t:target});
+          label.innerHTML = '<input type="checkbox" role="switch" aria-hidden="true" tabindex="-1">Dock';
+          return label;
+        };
+        const hosted = make(false,'dock');
+        app.after(hosted);
+        const track = app.querySelector('span');
+        const at = element => {
+          const thumb = getComputedStyle(element,'::after');
+          const inset = parseFloat(thumb.insetInlineStart);
+          const travel = new DOMMatrix(thumb.transform).m41;
+          const x = inset + (document.body.dir === 'rtl' ? -travel : travel);
+          return [x, parseFloat(getComputedStyle(element,'::before').width) - x - parseFloat(thumb.width)];
+        };
+        const before = [at(track),at(hosted)];
+        app.click();
+        hosted.focus();
+        replacePageElement(hosted,make(true,'dock'));
+        const moving = [track,hosted].map(e => e.getAnimations({subtree:true})
+          .filter(a => a.transitionProperty === 'transform'));
+        await Promise.all(moving.flat().map(a => a.finished));
+        const kept = document.activeElement === hosted && hosted.ariaChecked === 'true';
+        const after = [at(track),at(hosted)];
+        const touch = app.offsetHeight >= 44 && hosted.offsetHeight >= 44;
+        replacePageElement(hosted,make(false,'bar'));
+        return {before,after,kept,touch,changed:!hosted.isConnected,motion:moving.map(list => list.length > 0)};
+      })()`);
+      const {before,after,...behavior} = result;
+      assert.deepEqual(behavior, {kept:true,touch:true,changed:true,motion:[!reduced,!reduced]});
+      for (const [start,end] of before) assert.ok(start >= 0 && start < end);
+      assert.deepEqual(after, before.map(([start,end]) => [end,start]));
+    }
+  }
+});
 
 test('hosted range feedback tracks native keyboard steps before any workspace reply', async t => {
   const tab = await hostedConversationFixture(t);

@@ -1632,37 +1632,7 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   :is(.w-checkbox input,.w-row-check):checked::before { transform: translateY(-1px) rotate(45deg); }
 }
 
-.w-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-}
 .w-box:has(> .w-toggle + .w-toggle) { display: flex; flex-direction: column; gap: 12px; }
-.w-toggle input { position: absolute; opacity: 0; width: 0; height: 0; }
-.w-toggle-track {
-  position: relative;
-  width: 36px;
-  height: 20px;
-  border-radius: 999px;
-  background: var(--tilo-value-track, var(--tilo-border));
-  transition: background 140ms ease;
-  flex-shrink: 0;
-}
-.w-toggle-track::after {
-  content: "";
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--tilo-on-accent, #ffffff);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-  transition: transform 140ms ease;
-}
-.w-toggle input:checked + .w-toggle-track { background: var(--tilo-on-state, var(--tilo-accent)); }
-.w-toggle input:checked + .w-toggle-track::after { transform: translateX(16px); }
 
 .w-slider { display: flex; align-items: center; gap: 10px; width: 100%; }
 /* A stacked field already has a visible label. Keep the input's accessible name. */
@@ -1672,10 +1642,6 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-slider.level { min-width: 0; }
 .w-slider.level .w-slider-label { flex: 0 0 38%; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .w-slider.level > .numeric { min-width: 5ch; }
-.w-toggle input:focus-visible + .w-toggle-track {
-  outline: 2px solid var(--tilo-accent); outline-offset: 3px;
-}
-.w-toggle:has(input:disabled) { opacity: .55; cursor: default; }
 @media (forced-colors: none) {
   .w-slider.level .w-slider-input { --rail-height: 18px; --handle: 26px; }
   .w-slider.level .w-slider-input:enabled:hover { --rail-height: 20px; --handle: 28px; }

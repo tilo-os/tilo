@@ -943,10 +943,24 @@ export function conversationResults(page, address) {
   };
 }
 
-// Markdown can turn plain text into several styled runs mid-stream.
-// Map the ends independently so a selection can cross a patch boundary.
-// Never carry a highlight onto different words or into another resource.
+const sameAttributes = (to, from) => {
+  for (const {name} of [...to.attributes]) if (!from.hasAttribute(name) && name !== 'contenteditable') to.removeAttribute(name);
+  for (const {name, value} of from.attributes) if (to.getAttribute(name) !== value) to.setAttribute(name, value);
+};
+
 export function replacePageElement(old, fresh) {
+  // Keep the focus stop and its moving thumb through a switch update.
+  // The node number and action target identify the same control.
+  if (old.matches('label[role=switch],button[role=switch]') && fresh.getAttribute('role') === 'switch' &&
+      old.tagName === fresh.tagName && old.dataset.p && old.dataset.p === fresh.dataset.p &&
+      old.dataset.t === fresh.dataset.t && old.dataset.a === fresh.dataset.a) {
+    sameAttributes(old, fresh);
+    old.replaceChildren(...fresh.childNodes);
+    return;
+  }
+  // Markdown can turn plain text into several styled runs mid-stream.
+  // Map the ends independently so a selection can cross a patch boundary.
+  // Never carry a highlight onto different words or into another resource.
   const selection = selectedReply(old);
   if (!selection || !old.closest('[data-follow-end]')) {
     old.replaceWith(fresh);
@@ -2009,11 +2023,6 @@ function start() {
   const editable = root => {
     resourceLinks(root, config.address.workspace);
     for (const block of root.querySelectorAll('[data-a=edit]')) block.contentEditable = 'plaintext-only';
-  };
-
-  const sameAttributes = (to, from) => {
-    for (const {name} of [...to.attributes]) if (!from.hasAttribute(name) && name !== 'contenteditable') to.removeAttribute(name);
-    for (const {name, value} of from.attributes) if (to.getAttribute(name) !== value) to.setAttribute(name, value);
   };
 
   // Replace `old` with `fresh`, keeping the field being typed in where it is:
