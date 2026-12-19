@@ -446,6 +446,17 @@ function updateBadge(button, before, after) {
   };
 }
 
+// A bottom sheet can cover the message it acts on. Quote only the opening
+// line of its reading, never nested results, tool activity or controls.
+function identifyMessage(tools) {
+  const reading = tools.parentElement?.querySelector(':scope > .w-reading');
+  const first = reading?.firstElementChild;
+  const source = first?.matches('.w-code-block') ? first.querySelector('code') : first ?? reading;
+  const line = source?.textContent.trim().split('\n', 1)[0] ?? '';
+  if (!line) delete tools.dataset.excerpt;
+  else tools.dataset.excerpt = line.length > 160 ? line.slice(0, 159).replace(/[\uD800-\uDBFF]$/, '') + '…' : line;
+}
+
 function morphNode(existing, next, activeEl, preserveInputValue) {
   if (existing.nodeType === 3 || existing.nodeType === 8) {
     if (existing.nodeValue !== next.nodeValue) existing.nodeValue = next.nodeValue;
@@ -584,6 +595,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     updateOverview(existing, next, activeEl, preserveInputValue);
     return;
   }
+  if (existing.hasAttribute('popover') && existing.matches('.w-msg > .w-hover-toolbar')) identifyMessage(existing);
   const selected = existing.classList.contains('w-seg-group') && existing.querySelector(':scope > .w-seg.active');
   morphChildren(existing, next, activeEl, preserveInputValue);
   if (selected) moveSelection(existing, selected);
@@ -6539,6 +6551,7 @@ export function mountTilolangApp({
     const tools = ev.target;
     if (ev.newState !== 'closed' || !tools.matches('.w-msg > .w-hover-toolbar[popover]')) return;
     // Restore normal hover behavior if the primary input device changes.
+    delete tools.dataset.excerpt;
     tools.removeAttribute('popover');
     if (tools.querySelector(':scope > .w-menu-wrap.open')) sendWebCmd({kind: 'menu_close'});
   }, true);
@@ -6613,6 +6626,7 @@ export function mountTilolangApp({
     if (more) {
       const tools = more.closest('.w-msg')?.querySelector(':scope > .w-hover-toolbar');
       if (tools) {
+        identifyMessage(tools);
         tools.popover = 'auto';
         more.popoverTargetElement = tools;
       }

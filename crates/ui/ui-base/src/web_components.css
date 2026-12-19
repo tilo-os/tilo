@@ -2942,6 +2942,20 @@ button.w-change-mark {
     box-shadow: var(--tilo-floating-lift, 0 12px 32px rgba(0,0,0,.28));
     opacity: 1; pointer-events: auto;
     &::backdrop { background: rgb(0 0 0 / 24%); }
+    &[data-excerpt]:not(:has(> .w-menu-wrap.open))::before {
+      content: attr(data-excerpt);
+      flex: none;
+      margin: 8px 12px;
+      padding-inline-start: 10px;
+      border-inline-start: 2px solid var(--tilo-accent);
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--tilo-text-dim);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      unicode-bidi: plaintext;
+    }
     & > .w-menu-wrap { flex: none; flex-direction: column; }
     & > .w-menu-wrap > :is(.w-menu-popup, .w-popover-body) {
       position: static; min-width: 0; max-width: none; max-height: none;
@@ -2952,12 +2966,31 @@ button.w-change-mark {
     & > .w-btn.icon-only, & > .w-menu-wrap > .w-btn.icon-only {
       width: 100%; height: auto; min-height: 44px; flex: none; padding: 8px 12px;
       justify-content: flex-start; gap: 12px; font-size: 15px; text-align: start;
-      &:not(:active, :focus-visible, [aria-pressed="true"]) { color: var(--tilo-text); }
+      &:not(.destructive, :active, :focus-visible, [aria-pressed="true"]) { color: var(--tilo-text); }
+      &.destructive:enabled {
+        color: var(--tilo-danger);
+        &:not(:hover, :active) { background: transparent; }
+      }
+      &:not(.destructive) + .destructive {
+        margin-block-start: 6px;
+        position: relative;
+        &::before {
+          content: "";
+          position: absolute;
+          inset: -5px 12px auto;
+          height: 1px;
+          background: var(--tilo-border);
+        }
+      }
       &::after { content: attr(aria-label); white-space: normal; overflow-wrap: anywhere; }
     }
     @media (prefers-reduced-motion: no-preference) {
       transition: translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out), opacity var(--tilo-fade, 110ms) ease;
       @starting-style { translate: 0 12px; opacity: 0; }
+      &::backdrop {
+        transition: background-color var(--tilo-fade, 110ms) ease;
+        @starting-style { background-color: transparent; }
+      }
     }
   }
 }

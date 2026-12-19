@@ -5043,6 +5043,7 @@ test('touch actions open for one message and keep their target across a streamin
       <button class="w-btn icon-only" data-ev="press" data-k="reply-${id}" aria-label="Reply"></button>
       <div class="w-menu-wrap"><button class="w-btn icon-only" data-a="menu_toggle"
         data-k="about-${id}" aria-label="About Ada"></button></div>
+      <button class="w-btn destructive icon-only" data-ev="press" data-k="delete-${id}" aria-label="Delete"></button>
     </div></div>`).join('');
   const tab = await fixture(t, `
     export default function init() {}
@@ -5076,12 +5077,17 @@ test('touch actions open for one message and keep their target across a streamin
     const compact = !tools.offsetHeight && rect.height >= 44 && rect.width >= 44 &&
       document.querySelector('.grouped .w-reading').getBoundingClientRect().right <= rect.left &&
       document.elementFromPoint(rect.x + 22, rect.y + 22) === trigger;
+    document.body.style.setProperty('--tilo-danger', 'rgb(185, 24, 16)');
     trigger.click();
+    const opening = getComputedStyle(tools, '::before').content;
     app.setReading('thread', ${JSON.stringify(body.replace('Message two','Message two continued'))});
+    const excerpt = opening.includes('Message two') &&
+      getComputedStyle(tools, '::before').content.includes('Message two continued');
     const button = tools.querySelector('button');
     const r = button.getBoundingClientRect();
     const visible = tools.matches(':popover-open') && r.height >= 44 && r.left >= 0 && r.right <= innerWidth &&
       r.bottom <= innerHeight && getComputedStyle(button,'::after').content.includes('Reply');
+    const danger = getComputedStyle(tools.querySelector('.destructive')).color === 'rgb(185, 24, 16)';
     button.click();
     const closed = !tools.matches(':popover-open');
     trigger.click();
@@ -5091,9 +5097,9 @@ test('touch actions open for one message and keep their target across a streamin
     const card = tools.querySelector('.w-popover-body')?.getBoundingClientRect();
     const nested = tools.matches(':popover-open') && card?.height > 0 && card.bottom <= innerHeight;
     app.dispose();
-    return {compact, visible, closed, labeled, nested, action:window.action};
+    return {compact, visible, excerpt, danger, closed, labeled, nested, action:window.action};
   })()`);
-  assert.deepEqual(result, {compact:true, visible:true, closed:true, labeled:true, nested:true, action:'reply-two'});
+  assert.deepEqual(result, {compact:true, visible:true, excerpt:true, danger:true, closed:true, labeled:true, nested:true, action:'reply-two'});
 });
 
 test('fallback touch message actions stay below the reply and fit a narrow conversation', async t => {
