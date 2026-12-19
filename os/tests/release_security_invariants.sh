@@ -101,23 +101,58 @@ else
   bad 'release provenance generator did not produce a bound predicate'
 fi
 
-children='[{"architecture":"x86_64","digest":"sha256:'"$hex"'"},{"architecture":"aarch64","digest":"sha256:'"$(printf 'b%.0s' {1..64})"'"}]'
-kernel_refs='[{"architecture":"x86_64","ref":"registry.tilo.so/tilo/tilo-kernel@sha256:'"$hex"'"},{"architecture":"aarch64","ref":"registry.tilo.so/tilo/tilo-kernel@sha256:'"$(printf 'b%.0s' {1..64})"'"}]'
-if RELEASE_DIGEST="sha256:$hex" TILO_GENERATION=42 SOURCE_DATE_EPOCH=1 \
-   BASE_REF="base@sha256:$hex" RPMS_REF="rpms@sha256:$hex" \
-   TILO_KERNEL_REFS_JSON="$kernel_refs" TILO_RELEASE_CHILDREN_JSON="$children" \
-   SOURCE_REVISION="$hex" \
-   "$provenance" "$tmp/index-provenance.json" \
-   && jq -e --argjson children "$children" \
-     '.buildDefinition.externalParameters.children == $children' \
-     "$tmp/index-provenance.json" >/dev/null \
-   && jq -e --argjson kernels "$kernel_refs" \
-     '.buildDefinition.externalParameters.kernelInputs == $kernels' \
-     "$tmp/index-provenance.json" >/dev/null; then
-  ok 'index provenance binds exact architecture child and kernel digests'
-else
-  bad 'index provenance omits or rewrites native child or kernel inputs'
-fi
+# Run the actual join with two small, distinct OCI archives. The index runs
+# without a native target or registry access, exactly as it does in CI.
+mkdir -p "$checkout/tools/ci/publish"
+cp "$repo"/tools/ci/publish/{os-release.sh,oci-index.py,lib.sh,build-lib.sh} "$checkout/tools/ci/publish/"
+cp "$repo"/os/{base,kernel}-snapshot.env "$checkout/os/"
+(
+  . "$checkout/os/base-snapshot.env"
+  . "$checkout/os/kernel-snapshot.env"
+  for arch in x86_64 aarch64; do
+    case $arch in
+      x86_64) platform=amd64 kernel=$KERNEL_RPMS_X86_64_REF epoch=7 ;;
+      aarch64) platform=arm64 kernel=$KERNEL_RPMS_AARCH64_REF epoch=11 ;;
+    esac
+    dir=$tmp/$arch
+    mkdir -p "$dir/blobs/sha256"
+    config=$(printf '{"architecture":"%s","os":"linux"}' "$platform")
+    id=$(printf '%s' "$config" | sha256sum | cut -d' ' -f1)
+    printf '%s' "$config" > "$dir/blobs/sha256/$id"
+    manifest=$(printf '{"config":{"digest":"sha256:%s"},"layers":[]}' "$id")
+    digest=$(printf '%s' "$manifest" | sha256sum | cut -d' ' -f1)
+    printf '%s' "$manifest" > "$dir/blobs/sha256/$digest"
+    printf '{"manifests":[{"digest":"sha256:%s","size":%s,"mediaType":"application/vnd.oci.image.manifest.v1+json"}]}' \
+      "$digest" "${#manifest}" > "$dir/index.json"
+    tar -C "$dir" -cf "$dir/image.oci.tar" index.json blobs
+    echo 42 > "$dir/generation"
+    RELEASE_DIGEST="sha256:$digest" TILO_GENERATION=42 SOURCE_DATE_EPOCH="$epoch" \
+      BASE_REF="$BASE_REF" RPMS_REF="registry.tilo.so/tilo/rpms@sha256:$id" \
+      KERNEL_RPMS_REF="$kernel" SOURCE_REVISION='{commit}' "$provenance" "$dir/provenance.json"
+  done
+  join="$checkout/tools/ci/publish/os-release.sh"
+  bash "$join" index "$tmp"
+  jq -e --slurpfile arm "$tmp/aarch64/provenance.json" --slurpfile x86 "$tmp/x86_64/provenance.json" '
+    .buildDefinition as $index
+    | $index.internalParameters.sourceDateEpoch == 11
+      and ([$index.externalParameters | .children, .kernelInputs, .rpmInputs]
+           | all(.[]; (map(.architecture) | sort) == ["aarch64", "x86_64"]))
+      and all($index.externalParameters.children[];
+        .architecture as $arch
+        | (if $arch == "aarch64" then $arm else $x86 end)[0].buildDefinition as $native
+        | .digest == $native.internalParameters.expectedReleaseDigest
+          and all(($index.externalParameters.rpmInputs + $index.externalParameters.kernelInputs)[]
+                  | select(.architecture == $arch); .ref as $ref
+                  | any($native.resolvedDependencies[]; .uri == $ref)
+                    and any($index.resolvedDependencies[]; .uri == $ref)))
+  ' "$tmp/index/provenance.json" >/dev/null
+  cp "$tmp/aarch64/provenance.json" "$tmp/x86_64/provenance.json"
+  if bash "$join" index "$tmp" >/dev/null 2>&1; then
+    echo 'index accepted a substituted child predicate' >&2
+    exit 1
+  fi
+)
+ok 'the release index binds each architecture to its own child, kernel and RPM snapshot'
 
 if RELEASE_DIGEST="sha256:$hex" TILO_GENERATION=42 SOURCE_DATE_EPOCH=1 \
    BASE_REF='base:latest' RPMS_REF="rpms@sha256:$hex" \

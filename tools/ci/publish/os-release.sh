@@ -209,18 +209,16 @@ cmd_sign_boot() {
   bash os/dev/sign-target-prediction.sh sign "$out/boot" "$repo_root/tools/signing/boot-signer.sh"
 }
 
-# The provenance predicate of the image in DIR (os/dev/release-provenance.sh), the commit left as
-# {commit} for oci-attest.sh, with the pins the release was built from; $@ adds to its environment.
+# Use the signed snapshot the native layers consumed, and the installed
+# image's clock. Looking up the current registry tag can describe a later build.
 provenance() {
-  local dir=$1
-  shift
+  local dir=$1 epoch=$2 rpms
+  shift 2
   . os/base-snapshot.env
-  . os/kernel-snapshot.env
-  local rpms
-  rpms=$(bash os/dev/resolve-rpm-snapshot.sh --arch "$arch") || die 'a release installs from a published RPM snapshot'
+  rpms=$(cat "/target/publish/rpm-snapshot/$arch/rpms-ref") || die 'a release needs a verified RPM snapshot'
+  [[ $rpms =~ ^registry\.tilo\.so/tilo/rpms@sha256:[0-9a-f]{64}$ ]] || die "invalid snapshot $rpms"
   env RELEASE_DIGEST="$(cat "$dir/digest")" TILO_GENERATION="$(cat "$dir/generation")" \
-    SOURCE_DATE_EPOCH="$(bash os/dev/image-epoch.sh "$BASE_REF" "$rpms")" BASE_REF="$BASE_REF" \
-    RPMS_REF="$rpms" SOURCE_REVISION='{commit}' "$@" \
+    SOURCE_DATE_EPOCH="$epoch" BASE_REF="$BASE_REF" RPMS_REF="$rpms" SOURCE_REVISION='{commit}' "$@" \
     bash os/dev/release-provenance.sh "$dir/provenance.json"
 }
 
@@ -262,7 +260,7 @@ cmd_apply() {
     | .documentNamespace = ("https://tilo.sh/spdx/os/" + ($digest | sub(":"; "-")))
     | .creationInfo.created = $created' "$scratch/sbom.json" > "$out/sbom.spdx.json"
   board_provenance
-  provenance "$out" TILO_SBOM_SHA256="$(sha256sum < "$out/sbom.spdx.json" | cut -d' ' -f1)" \
+  provenance "$out" "$epoch" TILO_SBOM_SHA256="$(sha256sum < "$out/sbom.spdx.json" | cut -d' ' -f1)" \
     TILO_RELEASE_ARCHITECTURE="$arch" KERNEL_RPMS_REF="$(kernel_ref "$arch")" "${board_args[@]}"
   printf 'release image %s: %s, generation %s\n' "${board:-$arch}" "$digest" "$(cat "$out/generation")"
 }
@@ -292,17 +290,37 @@ kernel_ref() {
 }
 
 cmd_index() {
-  local dir=$1 a children=()
-  use_cosign
-  [[ $(cat "$dir/x86_64/generation") == "$(cat "$dir/aarch64/generation")" ]] \
-    || die "the images carry generations $(cat "$dir/x86_64/generation") and $(cat "$dir/aarch64/generation")"
+  local dir=$1 a digest index child kernel inputs epoch=0 child_epoch generation children=()
+  . os/base-snapshot.env
+  generation=$(cat "$dir/x86_64/generation")
+  [[ $generation == "$(cat "$dir/aarch64/generation")" ]] || die "the two images carry different generations"
   python3 tools/ci/publish/oci-index.py "$dir/index" "$dir/x86_64/image.oci.tar" "$dir/aarch64/image.oci.tar"
-  cp "$dir/x86_64/generation" "$dir/index/generation"
+  digest=$(cat "$dir/index/digest")
+  index=$(tar -xOf "$dir/index/image.oci.tar" --occurrence=1 "blobs/sha256/${digest#sha256:}")
   for a in x86_64 aarch64; do
-    children+=("{\"architecture\":\"$a\",\"digest\":\"$(cat "$dir/$a/digest")\"}")
+    # Bind each child to its actual platform in the index, then carry the
+    # inputs from that child's predicate into the multi-architecture release.
+    child=$(jq -er --arg arch "$(oci_arch "$a")" '.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest' <<<"$index")
+    kernel=$(kernel_ref "$a")
+    inputs=$(jq -ce --arg arch "$a" --arg child "$child" --arg kernel "$kernel" --arg base "$BASE_REF" --arg generation "$generation" '
+      .buildDefinition
+      | select(.internalParameters.expectedReleaseDigest == $child
+               and .externalParameters.generation == ($generation | tonumber))
+      | [.resolvedDependencies[].uri] as $uris
+      | select(($uris | index($kernel)) != null and ($uris | index($base)) != null)
+      | [$uris[] | select(startswith("registry.tilo.so/tilo/rpms@"))] as $rpms
+      | select($rpms | length == 1)
+      | {architecture:$arch, digest:$child, kernel:$kernel, rpms:$rpms[0], epoch:.internalParameters.sourceDateEpoch}
+    ' "$dir/$a/provenance.json") || die "$a provenance does not match its indexed image"
+    child_epoch=$(jq -er .epoch <<<"$inputs")
+    [[ $child_epoch =~ ^[1-9][0-9]*$ ]] || die "invalid $a build clock"
+    if (( child_epoch > epoch )); then epoch=$child_epoch; fi
+    children+=("$inputs")
   done
-  provenance "$dir/index" TILO_RELEASE_CHILDREN_JSON="[${children[0]},${children[1]}]" \
-    TILO_KERNEL_REFS_JSON="[{\"architecture\":\"x86_64\",\"ref\":\"$(kernel_ref x86_64)\"},{\"architecture\":\"aarch64\",\"ref\":\"$(kernel_ref aarch64)\"}]"
+  printf '%s\n' "$generation" > "$dir/index/generation"
+  RELEASE_DIGEST=$digest TILO_GENERATION=$generation SOURCE_DATE_EPOCH=$epoch BASE_REF=$BASE_REF SOURCE_REVISION='{commit}' \
+    TILO_RELEASE_CHILDREN_JSON="[${children[0]},${children[1]}]" \
+    bash os/dev/release-provenance.sh "$dir/index/provenance.json"
 }
 
 # Sign the image in DIR, attest its provenance and a freshness statement valid for a day.

@@ -7971,7 +7971,7 @@ name = "os-release-{arch}"
 # dnf installs from Fedora's mirrors, which are no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-release.sh apply {arch} /target/publish/os-release/{arch}/sealed /target/publish/os-release/{arch}/boot-signed /target/publish/os-release/{arch}"
-needs = ["os-release-seal-{arch}", "sign-os-boot-{arch}", "os-assets", "signing-tools"]
+needs = ["rpm-snapshot-{arch}", "os-release-seal-{arch}", "sign-os-boot-{arch}", "os-assets", "signing-tools"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 requires = ["arch={arch}", "disk-100g"]
 isolation = "vm"
@@ -8022,7 +8022,7 @@ name = "os-release-rehearsal-{arch}"
 # dnf installs from Fedora's mirrors, which are no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-release.sh rehearse {arch} /target/publish/os-release/{arch}/sealed /target/publish/os-release/{arch}/rehearsal"
-needs = ["os-release-seal-{arch}", "os-assets", "signing-tools"]
+needs = ["rpm-snapshot-{arch}", "os-release-seal-{arch}", "os-assets", "signing-tools"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 requires = ["arch={arch}", "disk-100g"]
 isolation = "vm"
@@ -8035,10 +8035,9 @@ arch = ["x86_64", "aarch64"]
 
 [[check]]
 name = "os-release"
-# dnf installs from Fedora's mirrors, which are no fixed host list.
-egress = { to = ["0.0.0.0/0", "::/0"] }
+# Join the two native archives and their provenance offline.
 run = "bash tools/ci/publish/os-release.sh index /target/publish/os-release"
-needs = ["os-release-x86_64", "os-release-aarch64", "signing-tools"]
+needs = ["os-release-x86_64", "os-release-aarch64"]
 image = { check = "os-assembler-x86_64", path = "/target/os/x86_64/assembler/oci" }
 requires = ["arch=x86_64"]
 isolation = "vm"
@@ -8123,7 +8122,7 @@ name = "os-release-{board}"
 # dnf installs from Fedora's mirrors, which are no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-release.sh apply {board} /target/publish/os-release/{board}/sealed /target/publish/os-release/{board}/boot-signed /target/publish/os-release/{board}"
-needs = ["os-release-seal-{board}", "sign-os-boot-{board}", "os-assets", "signing-tools"]
+needs = ["rpm-snapshot-aarch64", "os-release-seal-{board}", "sign-os-boot-{board}", "os-assets", "signing-tools"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 requires = ["arch=arm64", "disk-100g"]
 isolation = "vm"
@@ -8159,7 +8158,7 @@ name = "os-release-rehearsal-{board}"
 # dnf installs from Fedora's mirrors, which are no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-release.sh rehearse {board} /target/publish/os-release/{board}/sealed /target/publish/os-release/{board}/rehearsal"
-needs = ["os-release-seal-{board}", "os-assets", "signing-tools"]
+needs = ["rpm-snapshot-aarch64", "os-release-seal-{board}", "os-assets", "signing-tools"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 requires = ["arch=arm64", "disk-100g"]
 isolation = "vm"

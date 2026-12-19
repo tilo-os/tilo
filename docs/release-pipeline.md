@@ -341,7 +341,11 @@ tools/ci/publish/os-release.sh at a time:
 - `reproduce` builds the release image again in one step, every action
   from a compile without caches, and must get the same
   digest; a difference fails it with a report of where the images differ.
-- `sign` signs both images and their index (`index`) with the release
+- `index` joins the two native archives offline. For each platform it checks
+  the child manifest digest, generation, base and kernel against that build’s
+  provenance. The index records each architecture’s kernel and frozen RPM
+  snapshot separately. Its build clock is the later of the two image clocks.
+- `sign` signs both images and their index with the release
   key in KMS, and attests their provenance and a freshness statement valid for a day,
   each with a transparency-log entry. `publish` publishes each image as
   `gen<N>-<arch>`, the index as `gen<N>`, on a final version tag as `<version>`, and last

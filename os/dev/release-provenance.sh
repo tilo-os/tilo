@@ -10,7 +10,6 @@ out="${1:-provenance.json}"
 : "${TILO_GENERATION:?TILO_GENERATION is required}"
 : "${SOURCE_DATE_EPOCH:?SOURCE_DATE_EPOCH is required}"
 : "${BASE_REF:?BASE_REF is required}"
-: "${RPMS_REF:?RPMS_REF is required}"
 : "${SOURCE_REVISION:?SOURCE_REVISION is required}"
 invocation="$(git -C "$(dirname "$0")" log -1 --format=%ct HEAD)"
 [[ "$invocation" =~ ^[0-9]+$ ]] || { printf 'release provenance: no commit time\n' >&2; exit 1; }
@@ -28,24 +27,28 @@ require_digest_ref() {
   }
 }
 require_digest_ref BASE_REF "$BASE_REF"
-require_digest_ref RPMS_REF "$RPMS_REF"
-kernel_refs="${TILO_KERNEL_REFS_JSON:-}"
-if [ -n "$kernel_refs" ]; then
-  printf '%s' "$kernel_refs" | jq -e '
-    type == "array" and length == 2
-    and (map(.architecture) | sort) == ["aarch64", "x86_64"]
-    and (map(.ref) | unique | length) == 2
-    and all(.[].ref;
-      type == "string"
-      and test("^registry\\.tilo\\.so/tilo/tilo-kernel@sha256:[0-9a-f]{64}$"))
-  ' >/dev/null || {
-    printf 'release provenance: invalid TILO_KERNEL_REFS_JSON\n' >&2
+# Keep the architecture, image, kernel and snapshot together until writing
+# the predicate. A single native image has only its own two package inputs.
+inputs="${TILO_RELEASE_CHILDREN_JSON:-}"
+if [[ -n $inputs ]]; then
+  jq -e '
+    def pin($prefix): startswith($prefix) and (ltrimstr($prefix) | test("^sha256:[0-9a-f]{64}$"));
+    type == "array" and (map(.architecture) | sort) == ["aarch64", "x86_64"]
+    and (map(.digest) | unique | length) == 2
+    and (map(.kernel) | unique | length) == 2
+    and (map(.rpms) | unique | length) == 2
+    and all(.[];
+      (.digest | test("^sha256:[0-9a-f]{64}$"))
+      and (.kernel | pin("registry.tilo.so/tilo/tilo-kernel@"))
+      and (.rpms | pin("registry.tilo.so/tilo/rpms@")))
+  ' <<<"$inputs" >/dev/null || {
+    printf 'release provenance: the index needs both native child, kernel and RPM digests\n' >&2
     exit 1
   }
 else
-  : "${KERNEL_RPMS_REF:?KERNEL_RPMS_REF is required}"
-  require_digest_ref KERNEL_RPMS_REF "$KERNEL_RPMS_REF"
-  kernel_refs="$(jq -cn --arg ref "$KERNEL_RPMS_REF" '[{ref:$ref}]')"
+  require_digest_ref RPMS_REF "${RPMS_REF:?RPMS_REF is required}"
+  require_digest_ref KERNEL_RPMS_REF "${KERNEL_RPMS_REF:?KERNEL_RPMS_REF is required}"
+  inputs=$(jq -cn --arg kernel "$KERNEL_RPMS_REF" --arg rpms "$RPMS_REF" '[{kernel:$kernel,rpms:$rpms}]')
 fi
 release_hash="${RELEASE_DIGEST#sha256:}"
 [ "$release_hash" != "$RELEASE_DIGEST" ] && [ "${#release_hash}" -eq 64 ] \
@@ -68,7 +71,6 @@ if [ -n "$sbom_hash" ]; then
   [[ "$sbom_hash" =~ ^[0-9a-f]{64}$ ]] \
     || { printf 'release provenance: invalid TILO_SBOM_SHA256\n' >&2; exit 1; }
 fi
-release_children="${TILO_RELEASE_CHILDREN_JSON:-[]}"
 hardware_profile="${TILO_HARDWARE_PROFILE:-generic}"
 release_architecture="${TILO_RELEASE_ARCHITECTURE:-}"
 firmware_candidate="${TILO_FIRMWARE_CANDIDATE:-}"
@@ -108,18 +110,6 @@ case "$windows_input_class" in
       || { printf 'development Windows provider needs paired registry digests\n' >&2; exit 1; } ;;
   *) printf 'unsupported Windows provider input class in provenance\n' >&2; exit 1 ;;
 esac
-printf '%s' "$release_children" | jq -e '
-  type == "array"
-  and (length == 0 or (map(.architecture) | sort) == ["aarch64", "x86_64"])
-  and (length == 0 or (map(.digest) | unique | length) == 2)
-  and all(.[];
-    (.architecture == "x86_64" or .architecture == "aarch64")
-    and (.digest | type == "string" and test("^sha256:[0-9a-f]{64}$")))
-' >/dev/null || {
-  printf 'release provenance: invalid TILO_RELEASE_CHILDREN_JSON\n' >&2
-  exit 1
-}
-
 hardware_definition=""
 if [ "$hardware_profile" != generic ]; then
   hardware_definition="$(sha256sum "$(dirname "$0")/../hardware/profiles/$hardware_profile.json" | cut -d' ' -f1)"
@@ -130,8 +120,7 @@ jq -n \
   --arg invocation "$invocation" \
   --arg digest "$RELEASE_DIGEST" \
   --arg base "$BASE_REF" \
-  --arg rpms "$RPMS_REF" \
-  --argjson kernels "$kernel_refs" \
+  --argjson inputs "$inputs" \
   --arg app_collection "$app_collection" \
   --arg desktop_payload "$desktop_payload" \
   --arg sbom_hash "$sbom_hash" \
@@ -143,7 +132,6 @@ jq -n \
   --arg windows_input_class "$windows_input_class" \
   --arg fex_payload_ref "$fex_payload_ref" \
   --arg windows_guest_ref "$windows_guest_ref" \
-  --argjson release_children "$release_children" \
   --arg generation "$TILO_GENERATION" \
   --arg epoch "$SOURCE_DATE_EPOCH" \
   '{
@@ -156,12 +144,12 @@ jq -n \
           end
         + if $hardware_definition == "" then {}
           else {hardwareDefinitionSha256: $hardware_definition} end
-        + if ($release_children | length) == 0 then {}
-          else {children: $release_children}
-          end
-        + if ($kernels | length) == 1 then {}
-          else {kernelInputs: $kernels}
-          end
+        + if ($inputs | length) == 1 then {}
+          else {
+            children: ($inputs | map({architecture, digest})),
+            kernelInputs: ($inputs | map({architecture, ref: .kernel})),
+            rpmInputs: ($inputs | map({architecture, ref: .rpms}))
+          } end
         + if $windows_input_class == "development-only" then
             {windowsProvider: {inputClass: "development-only",
               runtimeAcceptanceVerified: false, fexRef: $fex_payload_ref,
@@ -172,8 +160,8 @@ jq -n \
         expectedReleaseDigest: $digest
       },
       resolvedDependencies: (
-        ([{uri: $source}, {uri: $base}, {uri: $rpms}]
-        + ($kernels | map({uri: .ref})))
+        ([{uri: $source}, {uri: $base}]
+        + ($inputs | map({uri: .rpms}, {uri: .kernel})))
         + if $app_collection == "" then []
           else [{uri: ("tilo-app-collection:sha256:" + $app_collection)}]
           end
