@@ -1645,6 +1645,7 @@ inputs = [
   "os/Containerfile", "os/usr/lib/systemd/system/fs.service", "dist/session/tilo-files-workspace.service",
   "os/usr/lib/tmpfiles.d/tilo.conf",
   "os/usr/share/tilo/fs-capabilities.json", "crates/engines/doc-fixtures/artifacts.json",
+  "os/tests/collaborative-files-image-contract.sh",
   "os/tests/seeded-state/var/lib/tilo/fs/capabilities.json/*",
   "tools/test-assets.py", "tools/test-assets-build.rs",
   # A mount binds its calls of the workspace's accounts and of the person's workspaces to the
@@ -1654,6 +1655,7 @@ inputs = [
 ]
 readers = [
   "crates/core/fs/src/main.rs",
+  "crates/core/fs/src/mount.rs",
   "crates/core/fs/src/cloud/account_source.rs",
   "crates/core/fs/src/fs/tests.rs",
   "crates/core/fs/tests/cloud_mount.rs",
@@ -2534,8 +2536,8 @@ package = "tilo-cli"
 # Every program moved off PATH must be installed in /usr/libexec/tilo with its
 # old command name linked to tilo; the alias table is checked against the
 # image's component manifest.
-inputs = ["os/components.toml"]
-readers = ["crates/core/tilo-cli/src/aliases.rs"]
+inputs = ["os/components.toml", "os/tests/store_volume.sh"]
+readers = ["crates/core/tilo-cli/src/aliases.rs", "crates/core/tilo-cli/src/device.rs"]
 
 # The Python SDK's suite runs as `uv run --frozen --offline pytest` in the ci-sdk image by the
 # sdk-python check, which carries uv and the SDK's locked dependencies.
