@@ -62,7 +62,9 @@ template view shell_around(
         ui.Backdrop()
         // Make room for the lifted icon and its badge at rest, so hovering
         // never moves the window. A separate footer already provides that gap.
+        // On a phone the fitted dock already has an inset on each side.
         let lifting = dock_takes_room
+            and not space.compact
             and s.dock_edge == .bottom
             and s.dock_fit == .floating
             and s.dock_zoom
