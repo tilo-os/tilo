@@ -16,6 +16,7 @@ use vello::kurbo::Rect;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 fn playing() -> TransportState {
     TransportState {
+        controls_only: false,
         title: "Song".into(),
         subtitle: "Artist".into(),
         error: false,
@@ -376,6 +377,36 @@ fn pointer(h: &mut Driver, at: Point, state: Option<ElementState>) {
             button: MouseButton::Left,
         });
     }
+}
+
+#[test]
+fn featured_track_keeps_controls_and_restores_metadata_when_browsing() {
+    let (mut h, feed) = banded(
+        TransportState {
+            controls_only: true,
+            more: false,
+            ..playing()
+        },
+        390,
+    );
+    h.set_interaction_environment(tilo_ui_base::interaction::InteractionEnvironment::TOUCH);
+    for width in [390, 1280, 320] {
+        h.relayout_at((width, 700)).expect("resize player");
+        assert!(control(&h, "transport.art").is_none());
+        assert!(control(&h, "transport.song").is_none());
+        let seek = control(&h, "transport.position").expect("timeline");
+        let queue = control(&h, "transport.queue").expect("queue");
+        if width < 400 {
+            assert!(seek.height() >= 48.0 && seek.y1 <= queue.y0);
+            assert!(control(&h, "transport.lyrics").is_some());
+        }
+        h.tap_at(queue.center().x, queue.center().y);
+        assert_eq!(feed.take_events(), vec![TransportEvent::Queue]);
+    }
+    feed.show(playing());
+    h.relayout_at((1280, 700)).expect("return to library");
+    press(&mut h, "transport.art");
+    assert_eq!(feed.take_events(), vec![TransportEvent::OpenPlaying]);
 }
 
 /// The art opens what plays when the app says what that is, and is only

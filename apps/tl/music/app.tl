@@ -311,11 +311,16 @@ fn place_title(place: Text) -> Text {
 }
 
 view library(lib: Library) {
-    // Reserve space for the song, actions and transport as the cover grows.
-    // On phones the transport stacks the volume and queue below the timeline.
-    let room = if space.compact { 48.0 } else { 44.0 }
-    let cover_side = ((space.height - room) * 12.0 + 208.0).min(space.width * 11.0).min(304.0)
     state place: Text = "home"
+    // Keep the song visible while browsing. When it has Home to itself,
+    // the cover and title above the player take over that job.
+    let featured = place == "home"
+        and lib.suggestions.is_empty()
+        and lib.tracks.len() == 1
+        and if let p = lib.playing {
+            p.track != "" and lib.tracks.any(t -> t.id == p.track)
+        } else { false }
+    let cover_side = (space.height * 13.0 - 378.0).clamp(128.0, 408.0).min(space.width * 11.0)
     let downloads = lib.tracks.filter(t -> t.offline != "")
     let liked = lib.tracks.filter(.liked)
     let queued_count = if let p = lib.playing { p.queue.len() } else { 0 }
@@ -373,7 +378,7 @@ view library(lib: Library) {
             }
         }
         band: {
-            band(lib, place)
+            band(lib, place, featured)
         }
         actions: {
             ui.SearchButton()
@@ -427,7 +432,7 @@ view library(lib: Library) {
                     } else if place == "taste" {
                         taste_page(lib)
                     } else {
-                        home_page(lib, place, cover_side)
+                        home_page(lib, featured, cover_side)
                     }
                 }
             }
@@ -439,11 +444,12 @@ view library(lib: Library) {
 /// the song is kept offline and the catalogue's stream otherwise; the band plays it on the
 /// window's engine, so its place and length are the sound's own. Under it, a stream its source
 /// stopped serving partway through says where it stopped, and one press continues it there.
-view band(lib: Library, place: Text) {
+view band(lib: Library, place: Text, featured: Bool) {
     let stopped = clock(lib.player_at.max(0.0).to_int())
     stack(fill, gap: .tight) {
         if let p = lib.playing {
             ui.MediaTransport(
+                controls_only: featured,
                 title: if p.title == "" { "Nothing playing" } else { p.title },
                 subtitle: if lib.player_trouble != "" { lib.player_trouble } else { p.artist },
                 error: lib.player_trouble != "",
@@ -512,7 +518,7 @@ view track(tr: Track) {
             button(keep_offline(tr)) as keep_song
             button(like(tr)) as like_song
         }
-        band(lib, "")
+        band(lib, "", false)
         stack(gap: .related) {
             text(tr.title, role: .title)
             text(tr.artist, role: .subheading)
@@ -871,57 +877,20 @@ view record_cover(cover: Text, title: Text, playing: Bool, side: Float) {
 }
 
 /// Home keeps playback and the person's library available without a catalogue.
-view home_page(lib: Library, place: State<Text>, cover_side: Float) {
+view home_page(lib: Library, featured: Bool, cover_side: Float) {
     let current = if let p = lib.playing { p.track } else { "" }
     let saved = lib.tracks.filter(t -> t.found_for == "" and t.id != current).take(6)
     let recs = recommendations(lib)
-    stack(gap: .section) {
-        if current != "" {
+    let short = featured and cover_side < 200.0
+    stack(gap: if short { .related } else { .section }) {
+        if featured {
             if let p = lib.playing {
-                // A first song can be the whole library. Give it the stage
-                // until there are shelves to browse under it.
-                let alone = saved.is_empty() and recs.is_empty() and lib.suggestions.is_empty()
-                let tall = alone and space.compact and cover_side >= 176.0
-                let side = if tall {
-                    cover_side
-                } else if alone and space.compact {
-                    cover_side.clamp(80.0, 120.0)
-                } else if alone and space.width > 34.0 {
-                    cover_side.clamp(208.0, 304.0)
-                } else if space.compact { 80.0 } else { 112.0 }
-                row(
-                    gap: if space.compact and not tall { .sibling } else { .group },
-                    align: .center,
-                    wrap: true,
-                    distribute: if tall { .center } else { .start },
-                ) {
-                    record_cover(p.cover, p.title, p.state == .playing, side: side)
-                    stack(
-                        fill,
-                        min: if tall { 16rem } else { 9rem },
-                        gap: .related,
-                        align: if tall { .center } else { .start },
-                    ) {
-                        stack(gap: .tight, align: if tall { .center } else { .start }) {
-                            text(p.title, role: .title)
-                            if let song = lib.tracks.find(t -> t.id == p.track) {
-                                text(row_line(song), role: .body, secondary: true)
-                            } else if p.artist != "" {
-                                text(p.artist, role: .body, secondary: true)
-                            }
-                        }
-                        row(gap: .tight, wrap: true, align: .center) {
-                            ui.Button(place_title("now_playing"), icon: .disc_3, role: .plain) {
-                                on press: set(place, "now_playing")
-                            }
-                            ui.Button(
-                                place_title("queue"),
-                                icon: .list,
-                                icon_only: true,
-                                role: .plain,
-                            ) {
-                                on press: set(place, "queue")
-                            }
+                stack(fill, gap: if short { .related } else { .group }, align: .center) {
+                    record_cover(p.cover, p.title, p.state == .playing, side: cover_side)
+                    stack(gap: .tight, align: .center) {
+                        text(p.title, role: .title)
+                        if let song = lib.tracks.find(t -> t.id == p.track) {
+                            text(row_line(song), role: .body, secondary: true)
                         }
                     }
                 }
@@ -960,7 +929,7 @@ view home_page(lib: Library, place: State<Text>, cover_side: Float) {
                 gap: .tight,
                 wrap: true,
                 align: .center,
-                distribute: if space.compact { .center } else { .start },
+                distribute: if featured or space.compact { .center } else { .start },
             ) {
                 ui.Button("Open audio file", icon: .file_plus, role: .plain) {
                     on press: file.choose(open_audio_file(lib), accept: audio_kinds())

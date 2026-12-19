@@ -60,6 +60,8 @@ pub struct MediaTransportProps {
     /// frame) rather than lying on a surface, so its inset reads as the plate's and its words
     /// keep their contrast whatever is behind it.
     pub panel: bool,
+    /// The enclosing view already presents the track and artwork.
+    pub controls_only: bool,
     /// Where it is, in seconds.
     pub position: Option<f64>,
     /// How long it is, in seconds.
@@ -149,6 +151,7 @@ impl MediaTransportProps {
     pub fn state(&self) -> TransportState {
         let ms = |seconds: Option<f64>| seconds.unwrap_or(0.0) * 1000.0;
         TransportState {
+            controls_only: self.controls_only && !self.error && !self.idle,
             title: self.title.clone(),
             subtitle: self.subtitle.clone().unwrap_or_default(),
             error: self.error,
@@ -487,6 +490,13 @@ impl tilo_ui_base::widget::Widget for DeclaredTransport {
         path: &tilo_ui_base::widget::ModelPath,
     ) -> bool {
         self.band.update(state, path)
+    }
+
+    fn set_interaction_environment(
+        &mut self,
+        environment: tilo_ui_base::interaction::InteractionEnvironment,
+    ) {
+        self.band.set_interaction_environment(environment);
     }
 
     fn build_layout(

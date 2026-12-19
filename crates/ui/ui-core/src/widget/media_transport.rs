@@ -92,6 +92,7 @@ tilo_ui_base::choice!(TransportRepeat, "TransportRepeat", {
 /// What plays, as the app's player has it: everything the transport shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TransportState {
+    pub controls_only: bool,
     pub title: String,
     /// Who it is by, or why it can't play.
     pub subtitle: String,
@@ -314,7 +315,11 @@ impl Band {
         let skip = m.skip.max(m.target);
         let modes = inner >= play + 2.0 * (skip + m.related + control + m.tight);
         // Preserve a full cover and a readable title even on a touch screen.
-        let mut room = inner - m.top(form) - m.related - m.small * 0.75;
+        let mut room = if state.controls_only {
+            inner
+        } else {
+            inner - m.top(form) - m.related - m.small * 0.75
+        };
         let mut reserve = |index: usize, offered: bool| {
             if !handed[index] || !offered || room < control + m.tight {
                 return false;
@@ -322,6 +327,9 @@ impl Band {
             room -= control + m.tight;
             true
         };
+        if state.controls_only {
+            reserve(MORE, state.more);
+        }
         reserve(VOLUME_MENU, state.volume_known);
         let queue = reserve(QUEUE, state.queue.is_some());
         let like = reserve(LIKE, state.liked.is_some());
@@ -835,14 +843,6 @@ impl Widget for SongLines {
 
     fn name(&self) -> &'static str {
         "TransportSong"
-    }
-
-    /// The song's line is in every band, so the band learns here how it is reached.
-    fn set_interaction_environment(
-        &mut self,
-        environment: tilo_ui_base::interaction::InteractionEnvironment,
-    ) {
-        self.shared.note_reach(environment);
     }
 
     fn test_id(&self) -> Option<&str> {
@@ -1444,6 +1444,9 @@ fn handed(actions: &TransportActions) -> [bool; CHILDREN] {
 }
 
 fn present(index: usize, state: &TransportState, band: Band, handed: &[bool; CHILDREN]) -> bool {
+    if state.controls_only && matches!(index, ART | SONG) {
+        return false;
+    }
     let form = band.form;
     // The rail is a reading, not only a control: a track whose length is known shows where it is
     // even where the lock screen hands nothing that could move it.
@@ -1955,6 +1958,9 @@ fn place_song(
     art: f64,
     mid: f64,
 ) {
+    if !on[SONG] && !on[ART] {
+        return;
+    }
     let (mut x0, x1) = span;
     if on[ART] {
         // The art takes what room the span has and never runs over the controls beside the song:
@@ -2020,24 +2026,39 @@ fn layout(
         }
     };
     if form == Form::Compact {
-        // A narrow band stacks: the cover with the words that say what plays on top, and the
-        // controls centred under them, so neither takes the other's room.
         let controls_h = m.control_side().max(m.play);
-        let mut run = Run {
-            rects: &mut rects,
-            on,
-            x: x1,
-            mid,
+        let controls_y = if state.controls_only {
+            // With no track row, centre the tools below the timeline.
+            let tools = [MORE, VOLUME_MENU, QUEUE, LYRICS, LIKE];
+            let count = tools.iter().filter(|&&i| on[i]).count() as f64;
+            let span = count * (m.control_side() + m.tight) - m.tight;
+            let mut run = Run {
+                rects: &mut rects,
+                on,
+                x: f64::midpoint(x0, x1) + span / 2.0,
+                mid: height - side - top / 2.0,
+            };
+            for index in tools {
+                run.push_back(index, m.control_side(), m.control_side(), m.tight);
+            }
+            y0
+        } else {
+            let mut run = Run {
+                rects: &mut rects,
+                on,
+                x: x1,
+                mid,
+            };
+            run.push_back(MORE, m.control_side(), m.control_side(), m.sibling);
+            run.push_back(VOLUME_MENU, m.control_side(), m.control_side(), m.sibling);
+            for index in [QUEUE, LYRICS, LIKE] {
+                run.push_back(index, m.control_side(), m.control_side(), m.tight);
+            }
+            let text_end = run.x;
+            nudge_ink(&mut rects, &on, &[MORE, VOLUME_MENU, QUEUE, LYRICS, LIKE]);
+            place_song(&mut rects, on, m, (x0, text_end), top, mid);
+            y0 + top + m.related
         };
-        run.push_back(MORE, m.control_side(), m.control_side(), m.sibling);
-        run.push_back(VOLUME_MENU, m.control_side(), m.control_side(), m.sibling);
-        for index in [QUEUE, LYRICS, LIKE] {
-            run.push_back(index, m.control_side(), m.control_side(), m.tight);
-        }
-        let text_end = run.x;
-        nudge_ink(&mut rects, &on, &[MORE, VOLUME_MENU, QUEUE, LYRICS, LIKE]);
-        place_song(&mut rects, on, m, (x0, text_end), top, mid);
-        let controls_y = y0 + top + m.related;
         let controls_mid = controls_y + controls_h / 2.0;
         // Anchor play independently of whether a neighbour is available.
         let center = f64::midpoint(x0, x1);
@@ -2303,6 +2324,14 @@ impl tilo_ui_base::widget::identity::concrete::Decorator for MediaTransport {
 
     fn inner_mut(&mut self) -> &mut Manual {
         &mut self.content
+    }
+
+    fn set_interaction_environment(
+        &mut self,
+        environment: tilo_ui_base::interaction::InteractionEnvironment,
+    ) {
+        self.shared.note_reach(environment);
+        Widget::set_interaction_environment(&mut self.content, environment);
     }
 
     fn build_layout(

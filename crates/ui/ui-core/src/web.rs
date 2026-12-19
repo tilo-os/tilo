@@ -1785,6 +1785,13 @@ impl WebRender for DeclaredTransport {
         };
         out.push_str(r#"<div class="w-media-transport" role="group""#);
         ctx.write_key_attr(out);
+        if state.controls_only {
+            let _ = write!(
+                out,
+                r#" data-controls-only aria-label="{}""#,
+                escape(&props.title)
+            );
+        }
         if props.panel {
             out.push_str(" data-panel");
         }
@@ -1809,24 +1816,26 @@ impl WebRender for DeclaredTransport {
             }
         }
         out.push_str(r#"><div class="w-track">"#);
-        media_art(
-            ctx,
-            out,
-            props.art.as_ref().map(|p| p.src.as_str()),
-            None,
-            props.art_name.as_deref().unwrap_or(&props.title),
-            tilo_ui_base::widget::MediaAspect::Square,
-        );
-        let _ = write!(
-            out,
-            r#"<div class="w-transport-info"><span class="w-row-title">{}</span>"#,
-            escape(&props.title)
-        );
-        if let Some(s) = props.subtitle.as_deref() {
-            let tone = if props.error { " tone-danger" } else { "" };
-            let _ = write!(out, r#"<span class="w-row-sub{tone}">{}</span>"#, escape(s));
+        if !state.controls_only {
+            media_art(
+                ctx,
+                out,
+                props.art.as_ref().map(|p| p.src.as_str()),
+                None,
+                props.art_name.as_deref().unwrap_or(&props.title),
+                tilo_ui_base::widget::MediaAspect::Square,
+            );
+            let _ = write!(
+                out,
+                r#"<div class="w-transport-info"><span class="w-row-title">{}</span>"#,
+                escape(&props.title)
+            );
+            if let Some(s) = props.subtitle.as_deref() {
+                let tone = if props.error { " tone-danger" } else { "" };
+                let _ = write!(out, r#"<span class="w-row-sub{tone}">{}</span>"#, escape(s));
+            }
+            out.push_str("</div>");
         }
-        out.push_str("</div>");
         if let Some(liked) = props.liked {
             button(
                 out,

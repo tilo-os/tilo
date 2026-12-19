@@ -486,6 +486,8 @@ d-yyin4m4b = Bibliothek
     .w-nothing-liked-yet = Nothing liked yet
     .w-nothing-kept-for-offline = Nothing kept for offline
     .w-recommendations = Empfehlungen
+
+d-wnohn7ep = Startseite
     .w-find-music = Musik finden
     .w-search-the-catalogue-or-open-an = Durchsuche den Katalog oder öffne eine Audiodatei von diesem Gerät.
     .w-open-audio-file = Audiodatei öffnen

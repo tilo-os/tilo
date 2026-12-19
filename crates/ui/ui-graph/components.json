@@ -2414,6 +2414,11 @@
           "type": "bool"
         },
         {
+          "name": "controls_only",
+          "doc": "The enclosing view already presents the track and artwork.",
+          "type": "bool"
+        },
+        {
           "name": "position",
           "doc": "Where it is, in seconds.",
           "type": {
