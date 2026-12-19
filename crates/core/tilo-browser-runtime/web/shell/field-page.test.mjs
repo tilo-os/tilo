@@ -4065,6 +4065,30 @@ test('file grid keys follow resized rows without opening files or taking toolbar
   assert.deepEqual(await tab.evaluate('window.actions'), ['file0']);
 });
 
+test('dock samples and standalone status glyphs follow live icon metrics without resizing controls', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const result = await tab.evaluate(`(async () => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const glyph = '<svg class="tilo-glyph" stroke="currentColor" viewBox="0 0 24 24"><path d="M2 2L22 22"/></svg>';
+    const icon = (size, tone) => '<span class="w-icon ' + tone + '" data-icon-size="' + size + '">' + glyph + '</span>';
+    const row = document.body.appendChild(document.createElement('div'));
+    row.className = 'w-row';
+    row.innerHTML = icon('small','secondary') + icon('regular','') + icon('large','tone-warning') +
+      icon('regular','app-tile') + '<button class="w-btn icon-only">' + glyph + '</button>';
+    const widths = () => Array.from(row.children, e => e.getBoundingClientRect().width);
+    const initial = widths();
+    const button = initial.pop();
+    row.style.cssText = '--tilo-icon-sm:17px;--tilo-icon-md:22px;--tilo-icon-lg:28px;' +
+      '--tilo-icon-sm-stroke:1.4px;--tilo-text-dim:#676767;--tilo-warning:#a35400';
+    const changed = widths();
+    await Promise.all(row.getAnimations({subtree:true}).map(a => a.finished));
+    const ink = [...row.querySelectorAll('svg')].map(svg => getComputedStyle(svg));
+    return [initial, changed.pop() === button, changed, ink[0].strokeWidth, ink[0].color, ink[2].color];
+  })()`);
+  assert.deepEqual(result, [[14,20,24,20],true,[17,22,28,22],'1.4px','rgb(103, 103, 103)','rgb(163, 84, 0)']);
+});
+
 test('a touch file grid keeps two columns, folder navigation and selection separate', async t => {
   const tab = await fixture(t);
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');

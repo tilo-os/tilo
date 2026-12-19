@@ -378,8 +378,22 @@ pub fn theme_css(theme: &Theme) -> String {
         ),
         rgba(ground.multiply_alpha(glass_tint)),
     );
+    let mut icons = String::new();
+    for (name, edge) in [
+        ("sm", tokens.metrics.icon_sm),
+        ("md", tokens.metrics.icon_md),
+        ("lg", tokens.metrics.icon_lg),
+        ("preview", 2.0 * tokens.metrics.icon_lg),
+    ] {
+        let stroke =
+            f64::from(tokens.icon_stroke_px) * crate::icons::optical_stroke_factor(f64::from(edge));
+        let _ = write!(
+            icons,
+            "--tilo-icon-{name}:{edge}px;--tilo-icon-{name}-stroke:{stroke:.3}px;"
+        );
+    }
     let floating = format!(
-        "--tilo-floating-ground:{};--tilo-floating-radius:{}px;--tilo-menu-rule:{};--tilo-icon-stroke:{}px;--tilo-floating-lift:{lift};--tilo-material:{};--tilo-material-blur:{}px;",
+        "{icons}--tilo-floating-ground:{};--tilo-floating-radius:{}px;--tilo-menu-rule:{};--tilo-icon-stroke:{}px;--tilo-floating-lift:{lift};--tilo-material:{};--tilo-material-blur:{}px;",
         rgba(ground),
         f64::from(tokens.radii.panel),
         rgba(crate::surface::edge_on(ground)),

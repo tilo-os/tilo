@@ -1177,11 +1177,21 @@ impl WebRender for Avatar {
 
 impl WebRender for IconWidget {
     fn render_web(props: IconProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
-        let tone = props.tone.map(tone_cls).unwrap_or("");
-        let sec = if props.secondary { " secondary" } else { "" };
-        let acc = if props.accent { " tone-accent" } else { "" };
+        let tone = match props.tone {
+            Some(tone) => tone_cls(tone),
+            None if props.accent => "tone-accent",
+            None if props.secondary => "secondary",
+            None => "",
+        };
         let icon = props.glyph();
-        let preview = props.size == Some(crate::widget::IconSize::Preview);
+        let size = props.size.unwrap_or_default();
+        let preview = size == crate::widget::IconSize::Preview;
+        let scale = match size {
+            crate::widget::IconSize::Small => "small",
+            crate::widget::IconSize::Regular => "regular",
+            crate::widget::IconSize::Large => "large",
+            crate::widget::IconSize::Preview => "preview",
+        };
         let tile = if props.tile {
             " app-tile"
         } else if preview {
@@ -1189,16 +1199,18 @@ impl WebRender for IconWidget {
         } else {
             ""
         };
-        let _ = write!(out, "<span class=\"w-icon {tone}{sec}{acc}{tile}\"");
-        if props.tile {
-            let size = match props.size.unwrap_or_default() {
-                crate::widget::IconSize::Small => 14,
-                crate::widget::IconSize::Regular => 20,
-                crate::widget::IconSize::Large => 24,
-                crate::widget::IconSize::Preview => 48,
-            };
-            let _ = write!(out, " style=\"--tile-size:{size}px;");
-            tilo_ui_base::icons::tile::write_stops(out, icon.name());
+        let _ = write!(
+            out,
+            r#"<span class="w-icon {tone}{tile}" data-icon-size="{scale}""#
+        );
+        if props.tile || matches!(props.tone, Some(Tone::Presence(_))) {
+            out.push_str(" style=\"");
+            if props.tile {
+                tilo_ui_base::icons::tile::write_stops(out, icon.name());
+            }
+            if let Some(Tone::Presence(hue)) = props.tone {
+                let _ = write!(out, "color:var(--tilo-presence-{});", hue.slot());
+            }
             out.push('"');
         }
         ctx.write_key_attr(out);
