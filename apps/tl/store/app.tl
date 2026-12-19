@@ -1081,6 +1081,11 @@ action flathub_page(s: Store, page: Int, importing: Bool) -> Int uses web {
     }
 }
 
+// AppStream descriptions and release notes may contain paragraphs, lists and entities.
+fn appstream_text(source: json.Value) -> Text {
+    RichText.from_html(text_of(source, "description")).text.trim()
+}
+
 /// One app of Flathub's catalogue, as the app keeps it: nothing for a hit of no app, or one a
 /// Tilo app of the same name stands in for.
 fn flathub_item(s: Store, hit: json.Value) -> Option<Item> {
@@ -1098,16 +1103,16 @@ fn flathub_item(s: Store, hit: json.Value) -> Option<Item> {
     let known = s.apps.find(a -> a.identity == identity)
     let installed = if let a = known { a.installed } else { "" }
     let fetched = if let a = known { a.fetched } else { "" }
+    let summary = text_of(hit, "summary")
+    let description = appstream_text(hit)
     let arches = strings_of(list_at(hit, "arches"))
     let built = arches.is_empty() or arches.contains(device.host_info.arch)
     return .some(
         Item(
             identity: identity,
             name: name,
-            summary: if text_of(hit, "summary") != "" {
-                text_of(hit, "summary")
-            } else { text_of(hit, "description") },
-            description: text_of(hit, "description"),
+            summary: if summary != "" { summary } else { description },
+            description: description,
             developer: text_of(hit, "developer_name"),
             license: text_of(hit, "project_license"),
             categories: flathub_categories(hit),
@@ -1149,7 +1154,7 @@ action read_flathub_details(a: App) uses web {
         if title != "" {
             a.name = title
         }
-        a.description = text_of(root, "description")
+        a.description = appstream_text(root)
         let developer = text_of(root, "developer_name")
         a.developer = if developer != "" {
             developer
@@ -1372,8 +1377,7 @@ fn releases_of(root: json.Value) -> List<Text> {
     for release in list_at(root, "releases") {
         let version = text_of(release, "version")
         if version != "" and out.len() < 6 {
-            out = out
-                + [json.encode(Release(version: version, notes: text_of(release, "description")))]
+            out = out + [json.encode(Release(version: version, notes: appstream_text(release)))]
         }
     }
     out

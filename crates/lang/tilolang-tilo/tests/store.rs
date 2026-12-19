@@ -77,14 +77,14 @@ action open_app(app_name: Text) {
 
     /// What Flathub says of one app: its `AppStream` document.
     const APPSTREAM: &str = r#"{
-      "description": "Build GTK interfaces quickly.",
+      "description": "<p>Build <em>GTK</em> interfaces quickly.</p>",
       "developer_name": "The GNOME Project",
       "project_license": "GPL-2.0-or-later",
       "urls": {"homepage": "https://glade.gnome.org"},
       "screenshots": [{"imgDesktopUrl": "https://artwork.invalid/glade-1.png"},
                       {"url": "https://artwork.invalid/glade-2.png"},
                       {"url": "http://insecure.invalid/no.png"}],
-      "releases": [{"version": "3.40.0", "description": "Faster loading"},
+      "releases": [{"version": "3.40.0", "description": "<p>Faster loading &amp; saving</p>"},
                    {"version": "3.38.2", "description": "Fixes"}]
     }"#;
 
@@ -835,7 +835,7 @@ action open_app(app_name: Text) {
             let releases = m.list(&glade, "releases");
             assert_eq!(releases.len(), 2);
             assert_eq!(m.text(&releases[0], "version"), "3.40.0");
-            assert_eq!(m.text(&releases[0], "notes"), "Faster loading");
+            assert_eq!(m.text(&releases[0], "notes"), "Faster loading & saving");
         }
 
         phase a_change_is_the_exact_signed_offer_and_runs_as_a_job;
