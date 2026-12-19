@@ -5949,7 +5949,15 @@ impl ResourceStore {
                 });
             let stamp = made_for.as_ref().unwrap_or(stamp);
             if dirty.removed {
-                if let Some(kind) = &dirty.remove {
+                // A previous transaction can already have queued a Put in
+                // this batch. The device cannot see it yet, but it will by
+                // the time this removal lands. A creation and removal inside
+                // this one transaction still leave no commands.
+                let prior = match state.before.get(id) {
+                    Some(Before::Was(Some(held))) => Some(&held.kind),
+                    _ => None,
+                };
+                if let Some(kind) = dirty.remove.as_ref().or(prior) {
                     removes.push(Command::Remove {
                         kind: kind.clone(),
                         id: id.clone(),

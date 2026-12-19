@@ -198,6 +198,22 @@ fn a_moved_item_lands_where_it_was_put_and_a_removed_one_leaves() {
 }
 
 #[test]
+fn a_removal_after_a_pending_insert_survives_the_next_read() {
+    let store = ResourceStore::in_memory();
+    let t = Todo::over(store.clone(), compile());
+    let batch = store.checkpoint();
+    t.add("keep");
+    let discarded = t.add("discard");
+    t.call(
+        "remove",
+        vec![Value::resource(&t.list), Value::resource(&discarded)],
+    );
+    store.keep(batch).unwrap();
+    store.moved();
+    assert_eq!(titles(t.view().tree()), ["keep"]);
+}
+
+#[test]
 fn a_bound_name_and_checkbox_write_through_the_view() {
     let t = Todo::new();
     let milk = t.add("milk");
