@@ -673,10 +673,11 @@ export function mountWebShell({
       if (event.repeat && event.key === 'Enter') event.preventDefault();
     };
     dialog.oncancel = event => event.preventDefault();
+    message.tabIndex = -1;
+    message.autofocus = true;
     dialog.append(message, retry);
     doc.body.append(dialog);
     dialog.showModal();
-    retry.focus();
   }
   let activePeer = initialPeer;
   let client = createWorkspaceClient(activePeer, {route, entry});

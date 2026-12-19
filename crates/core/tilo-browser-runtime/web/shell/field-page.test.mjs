@@ -13239,19 +13239,28 @@ async function checkWorkspaceSelection(tab) {
   await ready('Print Studio');
   assert.equal(await tab.evaluate('shell.client.route === route'), true);
   await tab.evaluate('window.late = shell.switchWorkspace("books"); true');
+  for (let n = 0; n < 2; n++) {
+    await tab.send('Input.dispatchKeyEvent', {type:'keyDown', key:'Enter', text:'\r', windowsVirtualKeyCode:13});
+    await tab.send('Input.dispatchKeyEvent', {type:'keyUp', key:'Enter', windowsVirtualKeyCode:13});
+  }
+  assert.equal(await tab.evaluate('ask.length'), 1);
   assert.deepEqual(await tab.evaluate('[state.arrival, !!state.workspace, retry() === document.activeElement]'),
-    ['open', false, true]);
+    ['open', false, false]);
   await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown', key:'Escape'});
+  assert.equal(await tab.evaluate('document.activeElement.matches("dialog [role=status]")'), true);
+  await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'Tab',windowsVirtualKeyCode:9});
   assert.equal(await tab.evaluate('retry() === document.activeElement'), true);
-  await tab.evaluate('retry().click(); ask[1].resolve(null); true');
-  await tab.waitFor('state.arrival === "stopped" && retry() === document.activeElement');
+  await tab.send('Input.dispatchKeyEvent', {type:'keyDown', key:'Enter', text:'\r', windowsVirtualKeyCode:13});
+  await tab.send('Input.dispatchKeyEvent', {type:'keyUp', key:'Enter', windowsVirtualKeyCode:13});
+  await tab.evaluate('ask[1].resolve(null); true');
+  await tab.waitFor('state.arrival === "stopped" && document.activeElement.matches("dialog [role=status]")');
   await tab.evaluate('shell.setLocale("de-DE")');
-  await tab.waitFor('retry()?.textContent === "Noch einmal versuchen" && retry() === document.activeElement');
+  await tab.waitFor('retry()?.textContent === "Noch einmal versuchen" && document.activeElement.matches("dialog [role=status]")');
   await tab.evaluate('retry().click(); ask[2].reject(Error("unavailable")); true');
-  await tab.waitFor('state.arrival === "stopped" && retry() === document.activeElement');
+  await tab.waitFor('state.arrival === "stopped" && document.activeElement.matches("dialog [role=status]")');
   await tab.waitFor('document.querySelector("dialog[open]").innerText.includes("Dieser Arbeitsbereich ließ sich nicht öffnen")');
   await tab.evaluate('retry().click(); ask[3].resolve(peerFor("press")); true');
-  await tab.waitFor('state.arrival === "stopped" && retry() === document.activeElement');
+  await tab.waitFor('state.arrival === "stopped" && document.activeElement.matches("dialog [role=status]")');
   assert.equal(await tab.evaluate('!!state.workspace'), false);
   await tab.evaluate('retry().click(); ask[4].resolve(peerFor("books")); true');
   await ready('Book Club');
@@ -13319,7 +13328,9 @@ test('empty app startup can retry without a held Enter reopening the workspace',
     window.shell = mountWebShell({peer, route:{target:{app:'so.tilo.notes'}},
       switchWorkspace: async () => { tries++; window.loaded = true; return peer; }});
   })()`);
-  await tab.waitFor('document.activeElement.matches("dialog[open] button")', {timeout:5000});
+  await tab.waitFor('document.activeElement.matches("dialog[open] [role=status]")', {timeout:5000});
+  await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'Tab',windowsVirtualKeyCode:9});
+  assert.equal(await tab.evaluate('document.activeElement.matches("dialog[open] button")'), true);
   assert.deepEqual(await tab.evaluate('[document.documentElement.dataset.arrival, !!document.documentElement.dataset.workspace]'),
     ['stopped',false]);
   const enter = {key:'Enter',code:'Enter',windowsVirtualKeyCode:13};
