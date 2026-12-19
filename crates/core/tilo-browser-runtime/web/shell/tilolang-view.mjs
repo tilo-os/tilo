@@ -2220,6 +2220,11 @@ function edgeGestures(surface, send) {
       if (edge === 'top') top = Math.max(top, box.bottom);
       else bottom = Math.min(bottom, box.top);
     }
+    // Leave a visible gap around the panel without sacrificing the last
+    // usable row of controls on very short displays.
+    const gap = Math.min(8, Math.max(0, (bottom - top - 172) / 2));
+    if (top > bounds.top) top += gap;
+    if (bottom < bounds.bottom) bottom -= gap;
     const room = Math.min(bounds.height, Math.max(172, bottom - top));
     const half = Math.min(room, inspector.offsetHeight) / 2;
     const centre = bounds.top + bounds.height / 2;

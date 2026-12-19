@@ -5865,20 +5865,41 @@ dialog.w-emoji-pane {
   & > .w-row { flex: none !important; }
   & .w-panel-head > .w-row { width: 100%; }
   & .w-panel-body > .w-col { gap: 8px; }
-  & .w-panel-body > .w-col:has(> .w-view-tabs) {
+  /* The page has an authored height for native layout. On the web it
+     must shrink with the panel, leaving only the page itself scrollable. */
+  & .w-panel-body > .w-col:has(> .w-col > .w-swapped[data-fill]) {
+    min-height: 0;
     & > .w-view-tabs { flex: none; }
-    & > .w-col:has(> .w-swapped) { flex: 1 1 auto; }
+    & > .w-col:has(> .w-swapped) {
+      min-height: 0;
+      flex-shrink: 1 !important;
+    }
+    /* Reserve the same space across dock tabs. The measured clearance
+       between live docks caps this on landscape phones. */
+    & > .w-view-tabs + .w-col:has(> .w-swapped) {
+      height: 350px !important;
+      @media (pointer: coarse) { height: 414px !important; }
+    }
     & > .w-col > .w-swapped[data-fill] {
       display: flex; flex-direction: column; min-height: 0;
-      & > .w-scroll { flex: 1 1 auto; }
+      & > .w-scroll { flex: 1 1 auto; scrollbar-width: thin; }
     }
   }
   & .w-seg-group { flex-wrap: wrap; }
   & .w-seg { padding-inline: 4px; min-width: min-content; overflow-wrap: break-word; }
   & .w-toggle-group.fill > .w-seg { flex: 1 1 auto; }
   & .w-panel {
-    max-height: min(560px, 66dvh, var(--editor-room, 100dvh));
+    max-height: min(560px, var(--editor-room, 66dvh));
     position: relative; top: var(--editor-offset, 0px);
+  }
+  & .w-panel-body { container: inspector / inline-size; }
+  @container inspector (width < 270px) {
+    & .w-toggle-group.fill:has(> .w-seg:nth-child(4)) > .w-seg:has(> .tilo-glyph) {
+      flex-direction: column; gap: 3px; padding-inline: 2px;
+    }
+  }
+  @media (pointer: coarse) {
+    & .w-seg, & .w-panel-body .w-btn { min-height: 44px; }
   }
   & .w-view-tabs .w-seg { flex: 1; }
 }

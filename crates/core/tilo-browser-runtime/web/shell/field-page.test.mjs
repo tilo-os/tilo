@@ -2053,6 +2053,55 @@ test('a short editor leaves room for the live dock as its size changes', async t
   assert.deepEqual(positions, [true,true,true]);
 });
 
+test('desktop editor keeps tabs and dock reachable while scrolling a long page', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const html = `<div class="w-layer" style="height:100%;width:100%">
+    <div class="w-col" data-at="leading"><div class="w-col">
+      <div data-guide-for='["dock"]' data-k="left"></div>
+    </div></div>
+    <div id="dock" style="position:absolute;inset:auto 0 0;height:96px">
+      <div class="w-chrome-body" data-edge="bottom">Dock</div>
+    </div>
+    <div class="w-col" data-at="center"><div class="w-col">
+      <div class="w-panel" data-sized style="--panel-width:264px">
+        <div class="w-panel-head">Dock</div>
+        <div class="w-panel-body"><div class="w-col">
+          <div class="w-view-tabs"><button class="w-seg">Style</button></div>
+          <div class="w-col" style="height:450px;flex-shrink:0">
+            <div class="w-swapped" data-fill><div class="w-scroll">
+              <div style="height:600px"></div><button id="last">Always</button>
+            </div></div>
+          </div>
+        </div></div>
+      </div>
+    </div></div>
+  </div>`;
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, body:${JSON.stringify(html)}, css:${JSON.stringify(css)}});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:680,height:480,deviceScaleFactor:1,mobile:false});
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/shell',appId:'so.tilo.shell',client:{onChanges(){return ()=>{};}},onReady}));
+  })()`);
+  await tab.waitFor("document.querySelector('.w-panel')?.style.getPropertyValue('--editor-room')");
+  assert.deepEqual(await tab.evaluate(`(() => {
+    const rect = s => document.querySelector(s).getBoundingClientRect();
+    const tab = rect('.w-seg');
+    document.querySelector('#last').scrollIntoView({block:'nearest',behavior:'instant'});
+    const last = rect('#last');
+    return [tab.height >= 44, rect('.w-seg').top === tab.top,
+      last.top > tab.bottom && last.bottom <= rect('.w-panel').bottom,
+      rect('.w-panel').bottom < rect('#dock').top];
+  })()`), [true,true,true,true]);
+});
+
 test('desktop handles only offer matching edges and commit once on release', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tile = name => '<div class="w-magnify tiled"><button class="w-btn icon-only" data-k="' + name +
