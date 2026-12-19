@@ -27,6 +27,8 @@ SOURCE = re.compile(r"git\+ssh://code\.tilo\.so/tilo/tilo@([0-9a-f]{40})\Z")
 PUBLIC_REPOSITORY = "registry.tilo.so/tilo/tilo"
 # Board images carry private firmware and stay on the forge's private registry.
 BOARD_REPOSITORY = "code.tilo.so/tilo/tilo"
+SNAPSHOT_BOARDS = ("lenovo-21n1-lcd", "lenovo-21n1-oled", "dell-xps13-9345")
+BOARDS = ("lenovo-83ed", *SNAPSHOT_BOARDS)
 
 
 def repository(board):
@@ -51,7 +53,7 @@ def raw_document(path):
     return raw, doc
 
 
-def signed_ci_child(image, index_path, child_path, *, architecture="aarch64"):
+def signed_ci_child(image, index_path, child_path, *, architecture="aarch64", board_profile="lenovo-83ed"):
     require(architecture in ("aarch64", "x86_64"), "unsupported installer architecture")
     require(type(image) is str
             and "@" in image
@@ -91,9 +93,10 @@ def signed_ci_child(image, index_path, child_path, *, architecture="aarch64"):
                             if row["architecture"] == architecture)
     else:
         require(media in (IMAGE, DOCKER_IMAGE),
-                "CI image is neither a release index nor Lenovo ARM64 manifest")
-        require(architecture == "aarch64", "Lenovo target requires ARM64")
-        kind = "lenovo-83ed"
+                "CI image is neither a release index nor a board ARM64 manifest")
+        require(architecture == "aarch64", "board target requires ARM64")
+        require(board_profile in BOARDS, "unknown signed board target")
+        kind = board_profile
         children = []
         child_digest = pinned
     child_raw, child = raw_document(child_path)
@@ -104,7 +107,7 @@ def signed_ci_child(image, index_path, child_path, *, architecture="aarch64"):
             and SHA.fullmatch(child["config"]["digest"])
             and type(child.get("layers")) is list and child["layers"],
             f"CI {architecture} child manifest does not match signed index descriptor")
-    require(image.split("@", 1)[0] == repository(kind == "lenovo-83ed"),
+    require(image.split("@", 1)[0] == repository(kind in BOARDS),
             "CI image is not in its official repository")
     return pinned, child_digest, children, kind
 
@@ -130,9 +133,10 @@ def checked_guest_proof(path, child_digest, ci_image=None, ci_provenance=None):
         installed_composefs = booted_composefs
     else:
         require(type(ci_provenance) is dict
-                and ci_provenance.get("image_kind") in ("lenovo-83ed", "generic-child"),
+                and ci_provenance.get("image_kind") in (*BOARDS, "generic-child"),
                 "VM selected target has no independently verified CI provenance")
-        board = ci_provenance["image_kind"] == "lenovo-83ed"
+        board = ci_provenance["image_kind"] in BOARDS
+        profile = ci_provenance["image_kind"] if board else "generic"
         require(guest.get("schema") == "tilo.vm-install-image-proof.v2"
                 and doc.get("first_boot_verified") is (not board)
                 and type(doc.get("installer_medium_sha256")) is str
@@ -149,18 +153,15 @@ def checked_guest_proof(path, child_digest, ci_image=None, ci_provenance=None):
                 and selected.get("target_digest") == child_digest
                 and selected.get("repository") == repository(board)
                 and selected.get("architecture") == "aarch64"
-                and selected.get("hardware_profile") == ("lenovo-83ed" if board else "generic"),
+                and selected.get("hardware_profile") == profile,
                 "VM selected target differs from signed CI image")
         revision = ci_provenance.get("source_revision")
         require(type(revision) is str and re.fullmatch(r"[0-9a-f]{40}", revision),
                 "independently verified CI source revision is invalid")
-        if board:
-            origin = "code.tilo.so/tilo/tilo:lenovo-83ed-" + revision
-        else:
-            generation = ci_provenance.get("generation")
-            require(type(generation) is int and generation > 0,
-                    "generic CI generation is invalid")
-            origin = "registry.tilo.so/tilo/tilo:gen" + str(generation)
+        generation = ci_provenance.get("generation")
+        require(type(generation) is int and generation > 0, "CI generation is invalid")
+        origin = (f"{BOARD_REPOSITORY}:{profile}-{revision}" if board
+                  else f"{PUBLIC_REPOSITORY}:gen{generation}")
         signed = selected.get("provenance")
         require(type(signed) is dict
                 and selected.get("update_origin") == origin
@@ -172,8 +173,8 @@ def checked_guest_proof(path, child_digest, ci_image=None, ci_provenance=None):
                 == ci_provenance.get("firmware_manifest_sha256")
                 and signed.get("firmware_candidate")
                 == ci_provenance.get("firmware_candidate")
-                and (signed.get("generation") in (None, 1) if board else
-                     signed.get("generation") == ci_provenance.get("generation"))
+                and type(signed.get("generation")) is int
+                and signed["generation"] == generation
                 and signed.get("invocation_id") == ci_provenance.get("invocation_id"),
                 "VM selected target provenance differs from independently verified CI")
     composefs = guest.get("composefs_digest")
@@ -282,10 +283,10 @@ def signed_medium_identity(identity_path, ci_guest_proof_path, key,
             and type(identity["os_source_revision"]) is str
             and re.fullmatch(r"[0-9a-f]{40}", identity["os_source_revision"]))),
         "CI installer medium identity has unexpected fields")
-    require(identity["target_profile"] in ("generic", "lenovo-83ed")
+    require(identity["target_profile"] in ("generic", *BOARDS)
             and type(identity["target_image"]) is str
             and identity["target_image"].split("@", 1)[0]
-            == repository(identity["target_profile"] == "lenovo-83ed")
+            == repository(identity["target_profile"] in BOARDS)
             and re.fullmatch(r"[^@]+@sha256:[0-9a-f]{64}", identity["target_image"])
             and type(identity["live_base_image"]) is str
             and re.fullmatch(r"registry\.tilo\.so/tilo/tilo@sha256:[0-9a-f]{64}",
@@ -404,23 +405,32 @@ def checked_slsa_attestation(output, pinned, children, kind):
                             "firmwareManifestSha256"))):
                 continue
             firmware_candidate = None
-        elif kind == "lenovo-83ed":
-            firmware = [item["uri"] for item in dependencies
-                        if type(item) is dict and type(item.get("uri")) is str
-                        and re.fullmatch(r"code\.tilo\.so/tilo/tilo-lenovo-83ed-firmware@sha256:[0-9a-f]{64}",
-                                         item["uri"])]
-            candidate = firmware[0] if len(firmware) == 1 else None
-            if (type(external.get("generation")) is not int or external["generation"] < 1
-                    or external.get("hardwareProfile") != "lenovo-83ed"
+        elif kind in BOARDS:
+            if (type(external.get("generation")) is not int
+                    or not 0 < external["generation"] < 2**64
+                    or external.get("hardwareProfile") != kind
                     or external.get("architecture") != "aarch64"
-                    or type(external.get("firmwareManifestSha256")) is not str
-                    or HEX.fullmatch(external["firmwareManifestSha256"]) is None
-                    or "children" in external
-                    or type(candidate) is not str
-                    or re.fullmatch(r"code\.tilo\.so/tilo/tilo-lenovo-83ed-firmware@sha256:[0-9a-f]{64}",
-                                    candidate) is None):
+                    or type(external.get("hardwareDefinitionSha256")) is not str
+                    or not HEX.fullmatch(external["hardwareDefinitionSha256"])
+                    or "children" in external):
                 continue
-            firmware_candidate = candidate
+            uris = [item["uri"] for item in dependencies
+                    if type(item) is dict and type(item.get("uri")) is str]
+            firmware_prefix = "code.tilo.so/tilo/tilo-lenovo-83ed-firmware@"
+            firmware = [uri for uri in uris if uri.startswith(firmware_prefix)]
+            manifest = external.get("firmwareManifestSha256")
+            if kind in SNAPSHOT_BOARDS:
+                snapshots = [uri.removeprefix("registry.tilo.so/tilo/rpms@")
+                             for uri in uris if uri.startswith("registry.tilo.so/tilo/rpms@")]
+                if (firmware or manifest != "" or len(snapshots) != 1
+                        or not SHA.fullmatch(snapshots[0])):
+                    continue
+                firmware_candidate = None
+            else:
+                if (len(firmware) != 1 or not SHA.fullmatch(firmware[0].removeprefix(firmware_prefix))
+                        or type(manifest) is not str or not HEX.fullmatch(manifest)):
+                    continue
+                firmware_candidate = firmware[0]
         else:
             raise ValueError("unsupported CI image provenance kind")
         sources = [match.group(1) for dependency in dependencies
@@ -447,7 +457,7 @@ def checked_slsa_attestation(output, pinned, children, kind):
                         "generation": external["generation"],
                         "image_kind": kind,
                         "firmware_candidate": firmware_candidate,
-                        "firmware_manifest_sha256": external.get("firmwareManifestSha256"),
+                        "firmware_manifest_sha256": external.get("firmwareManifestSha256") or None,
                         "statement_sha256": hashlib.sha256(statement_raw).hexdigest()})
     require(len(matches) == 1,
             "CI SLSA attestation does not uniquely bind the signed index, children, builder, source, and generation")

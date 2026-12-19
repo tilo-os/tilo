@@ -154,7 +154,7 @@ class ProvenanceTests(unittest.TestCase):
                 ci = {"source_revision": revision, "firmware_manifest_sha256": "c" * 64,
                       "firmware_candidate": "code.tilo.so/tilo/tilo-lenovo-83ed-firmware@sha256:" + "e" * 64,
                       "invocation_id": "234", "key_sha256": "d" * 64,
-                      "image_kind": "lenovo-83ed", "generation": 1}
+                      "image_kind": "lenovo-83ed", "generation": 2}
                 ids = {"efi": "00000000-0000-4000-8000-000000000001",
                        "boot": "00000000-0000-4000-8000-000000000002",
                        "root": "00000000-0000-4000-8000-000000000003"}
@@ -173,7 +173,7 @@ class ProvenanceTests(unittest.TestCase):
                              "update_origin": origin,
                              "provenance": {"source_revision": revision,
                                  "firmware_manifest_sha256": "c" * 64,
-                                 "firmware_candidate": ci["firmware_candidate"],
+                                 "firmware_candidate": ci["firmware_candidate"], "generation": 2,
                                  "invocation_id": "234"},
                              "verifier_key_sha256": "d" * 64}}
                 artifact = {"schema": proof.PROOF_SCHEMA_V2,
@@ -189,6 +189,7 @@ class ProvenanceTests(unittest.TestCase):
                 path.write_text(json.dumps(artifact))
                 self.assertEqual(proof.checked_guest_proof(path, target, image, ci), artifact)
                 for name, change in (
+                    ("stale generation", lambda: guest["selected_target"]["provenance"].update(generation=1)),
                     ("origin", lambda: guest.update(installed_update_origin="local")),
                     ("source", lambda: guest["selected_target"]["provenance"].update(source_revision="f" * 40)),
                     ("firmware candidate", lambda: guest["selected_target"]["provenance"].update(firmware_candidate="local")),
@@ -413,6 +414,7 @@ class ProvenanceTests(unittest.TestCase):
                              "buildType": proof.BUILD_TYPE,
                              "externalParameters": {"generation": 1,
                                  "hardwareProfile": "lenovo-83ed", "architecture": "aarch64",
+                                 "hardwareDefinitionSha256": "a" * 64,
                                  "firmwareManifestSha256": "f" * 64},
                              "internalParameters": {"expectedReleaseDigest": digest},
                              "resolvedDependencies": [
@@ -433,6 +435,19 @@ class ProvenanceTests(unittest.TestCase):
             self.assertEqual(accepted["generation"], 2)
             self.assertEqual(accepted["source_revision"], "d" * 40)
             self.assertEqual(accepted["firmware_candidate"], candidate)
+            for profile in ("lenovo-21n1-lcd", "lenovo-21n1-oled", "dell-xps13-9345"):
+                with self.subTest(profile=profile):
+                    board = copy.deepcopy(successor)
+                    definition = board["predicate"]["buildDefinition"]
+                    definition["externalParameters"].update(hardwareProfile=profile, firmwareManifestSha256="")
+                    with self.assertRaises(ValueError):
+                        proof.checked_slsa_attestation(wrapped(board), digest, [], profile)
+                    definition["resolvedDependencies"][-1]["uri"] = "registry.tilo.so/tilo/rpms@sha256:" + "a" * 64
+                    verified = proof.checked_slsa_attestation(wrapped(board), digest, [], profile)
+                    self.assertIsNone(verified["firmware_manifest_sha256"])
+                    other = "lenovo-21n1-oled" if profile == "lenovo-21n1-lcd" else "lenovo-21n1-lcd"
+                    with self.assertRaises(ValueError):
+                        proof.checked_slsa_attestation(wrapped(board), digest, [], other)
             current = copy.deepcopy(statement)
             metadata = current["predicate"]["runDetails"]["metadata"]
             metadata["invocationID"] = metadata.pop("invocationId")

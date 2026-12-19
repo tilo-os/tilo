@@ -5,27 +5,22 @@ set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 
-profile="${1:?usage: prepare-ci-installer-target.sh generic|lenovo-83ed CHILD@sha256:DIGEST OUTPUT_DIR [GENERIC_INDEX_REF] [aarch64|x86_64]}"
+profile="${1:?usage: prepare-ci-installer-target.sh PROFILE CHILD@sha256:DIGEST OUTPUT_DIR [GENERIC_INDEX_REF] [aarch64|x86_64]}"
 image="${2:?missing signed OS child}"
 output="${3:?missing output directory}"
 index_image="${4:-}"
 arch="${5:-aarch64}"
-case "$profile:$arch" in
-  generic:aarch64|generic:x86_64|lenovo-83ed:aarch64) ;;
-  *) die "unsupported installer target profile or architecture" ;;
-esac
-case "$profile" in
-  generic) [[ "$index_image" =~ ^registry\.tilo\.so/tilo/tilo@sha256:[0-9a-f]{64}$ ]] \
-    || die "generic target requires a signed generic release index" ;;
-  lenovo-83ed) [ -z "$index_image" ] || die "Lenovo target is a single signed child" ;;
-  *) die "unsupported installer target profile" ;;
-esac
-# A board child carries private firmware and stays on the forge's private
-# registry; the generic child is public.
-case "$profile" in
-  generic) repository='registry\.tilo\.so/tilo/tilo' ;;
-  lenovo-83ed) repository='code\.tilo\.so/tilo/tilo' ;;
-esac
+if [ "$profile" = generic ]; then
+  [[ $arch == aarch64 || $arch == x86_64 ]] || die "unsupported installer target architecture"
+  [[ "$index_image" =~ ^registry\.tilo\.so/tilo/tilo@sha256:[0-9a-f]{64}$ ]] \
+    || die "generic target requires a signed generic release index"
+  repository='registry\.tilo\.so/tilo/tilo'
+else
+  [[ $arch == aarch64 && $(python3 "$TILO_OS_DIR/dev/hardware_profile.py" --release-platform "$profile") == snapdragon ]] \
+    || die "unsupported installer target profile or architecture"
+  [ -z "$index_image" ] || die "board target is a single signed child"
+  repository='code\.tilo\.so/tilo/tilo'
+fi
 [[ "$image" =~ ^${repository}@sha256:[0-9a-f]{64}$ ]] \
   || die "installer target must be the immutable CI child manifest"
 [ ! -e "$output" ] && [ ! -L "$output" ] \
@@ -78,10 +73,10 @@ spec = importlib.util.spec_from_file_location(
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 key = repo / "keys/cosign.pub"
-if profile == "lenovo-83ed":
-    _, child, children, kind = module.signed_ci_child(image, manifest, manifest)
-    module.require(child == image.split("@", 1)[1] and kind == "lenovo-83ed" and not children,
-                   "Lenovo target differs from signed child")
+if profile != "generic":
+    _, child, children, kind = module.signed_ci_child(image, manifest, manifest, board_profile=profile)
+    module.require(child == image.split("@", 1)[1] and kind == profile and not children,
+                   "board target differs from signed child")
     evidence = module.verify_ci_image(image, key, children, kind)
 else:
     _, child, children, kind = module.signed_ci_child(
@@ -103,7 +98,6 @@ if [ -n "${TILO_EXPECTED_OS_SOURCE_REVISION:-}" ]; then
     || die "signed $profile target source differs from pinned OS source"
 fi
 [[ "$generation" =~ ^[1-9][0-9]*$ ]] || die "SLSA generation is invalid"
-[ "$profile" != lenovo-83ed ] || [ "$generation" = 1 ] || die "Lenovo board must be generation 1"
 echo "verified CI $profile target $image from source $source_revision generation $generation"
 
 mkdir -p "$output/oci"
@@ -114,7 +108,7 @@ from pathlib import Path
 import sys
 
 profile, image, revision, generation, arch, target = sys.argv[1:]
-origin = ("code.tilo.so/tilo/tilo:lenovo-83ed-" + revision if profile == "lenovo-83ed"
+origin = (f"code.tilo.so/tilo/tilo:{profile}-{revision}" if profile != "generic"
           else "registry.tilo.so/tilo/tilo:gen" + generation)
 Path(target).write_text(json.dumps({
     "schema": "tilo.installer-offline-target.v1",

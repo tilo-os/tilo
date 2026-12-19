@@ -598,43 +598,42 @@ fn validate_signed_target_proof(proof: &VmInstallProof) -> Result<(), String> {
 
 #[cfg(any(windows, test))]
 fn signed_target_profile_matches(selected: &VmSelectedTarget) -> bool {
-    let source = &selected.provenance.source_revision;
-    match selected.hardware_profile.as_str() {
+    let proof = &selected.provenance;
+    let Some(generation) = proof.generation.filter(|generation| *generation > 0) else {
+        return false;
+    };
+    let profile = selected.hardware_profile.as_str();
+    let no_external_firmware =
+        proof.firmware_candidate.is_none() && proof.firmware_manifest_sha256.is_none();
+    if profile == "generic" {
+        return no_external_firmware
+            && selected.repository == "registry.tilo.so/tilo/tilo"
+            && selected.update_origin == format!("{}:gen{generation}", selected.repository);
+    }
+    if selected.repository != "code.tilo.so/tilo/tilo"
+        || selected.update_origin
+            != format!(
+                "{}:{profile}-{}",
+                selected.repository, proof.source_revision
+            )
+    {
+        return false;
+    }
+    match profile {
         "lenovo-83ed" => {
-            selected
-                .provenance
+            proof
                 .firmware_manifest_sha256
                 .as_deref()
                 .is_some_and(|value| lowercase_hex(value, 64))
-                && selected
-                    .provenance
+                && proof
                     .firmware_candidate
                     .as_deref()
-                    .is_some_and(|value| {
-                        value
-                            .strip_prefix("code.tilo.so/tilo/tilo-lenovo-83ed-firmware@sha256:")
-                            .is_some_and(|hex| lowercase_hex(hex, 64))
+                    .and_then(|value| {
+                        value.strip_prefix("code.tilo.so/tilo/tilo-lenovo-83ed-firmware@sha256:")
                     })
-                && selected
-                    .provenance
-                    .generation
-                    .is_none_or(|generation| generation > 0)
-                && selected.update_origin == format!("{}:lenovo-83ed-{source}", selected.repository)
+                    .is_some_and(|hex| lowercase_hex(hex, 64))
         }
-        "generic" => {
-            selected.provenance.firmware_candidate.is_none()
-                && selected.provenance.firmware_manifest_sha256.is_none()
-                && selected
-                    .provenance
-                    .generation
-                    .is_some_and(|generation| generation > 0)
-                && selected.update_origin
-                    == format!(
-                        "{}:gen{}",
-                        selected.repository,
-                        selected.provenance.generation.unwrap_or_default()
-                    )
-        }
+        "lenovo-21n1-lcd" | "lenovo-21n1-oled" | "dell-xps13-9345" => no_external_firmware,
         _ => false,
     }
 }
@@ -1949,7 +1948,7 @@ mod tests {
                     "repository": "code.tilo.so/tilo/tilo",
                     "target_digest": target, "architecture": "aarch64",
                     "hardware_profile": "lenovo-83ed", "update_origin": origin,
-                    "provenance": {"source_revision": revision,
+                    "provenance": {"source_revision": revision, "generation": 1,
                         "firmware_manifest_sha256": "d".repeat(64),
                         "firmware_candidate": format!("code.tilo.so/tilo/tilo-lenovo-83ed-firmware@sha256:{}", "e".repeat(64)),
                         "invocation_id": "123"},
@@ -1983,6 +1982,9 @@ mod tests {
                     .is_err()
             );
             payload["selected_target"]["provenance"]["generation"] = Value::Null;
+            assert!(super::parse_install_proof(format!("TILO_VM_INSTALL_PROOF_V2={payload}\n").as_bytes()).is_err());
+            payload["selected_target"]["provenance"]["generation"] = json!(2);
+            check_snapshot_board_proof(payload.clone(), &revision);
             payload["selected_target"]["repository"] = json!("registry.tilo.so/tilo/tilo");
             assert!(
                 super::parse_install_proof(format!("TILO_VM_INSTALL_PROOF_V2={payload}\n").as_bytes())
@@ -2001,6 +2003,23 @@ mod tests {
             );
             check_development_target_proof(payload, &source);
         }
+    }
+
+    fn check_snapshot_board_proof(mut payload: Value, revision: &str) {
+        let parse = |value: &Value| {
+            super::parse_install_proof(format!("TILO_VM_INSTALL_PROOF_V2={value}\n").as_bytes())
+        };
+        payload["selected_target"]["hardware_profile"] = json!("lenovo-21n1-oled");
+        let origin = format!("code.tilo.so/tilo/tilo:lenovo-21n1-oled-{revision}");
+        payload["selected_target"]["update_origin"] = json!(origin);
+        payload["installed_update_origin"] =
+            json!(format!("ostree-unverified-image:docker://{origin}"));
+        assert!(parse(&payload).is_err());
+        payload["selected_target"]["provenance"]["firmware_candidate"] = Value::Null;
+        payload["selected_target"]["provenance"]["firmware_manifest_sha256"] = Value::Null;
+        assert!(parse(&payload).is_ok());
+        payload["selected_target"]["hardware_profile"] = json!("lenovo-21n1-lcd");
+        assert!(parse(&payload).is_err());
     }
 
     fn check_development_target_proof(mut payload: Value, source: &Value) {
