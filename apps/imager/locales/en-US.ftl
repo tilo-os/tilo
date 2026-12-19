@@ -770,15 +770,12 @@ installer-plan-answer-other = Answered when it installs.
 
 installer-plan-unavailable = This computer cannot plan a machine. Sign in on one of your devices with tilo login, then try again.
 
-installer-plan-waiting-heading = Computers waiting to install
+installer-plan-waiting-heading = Planned installations
 
-installer-plan-waiting-intro = These plans have a single-use code that has not been used yet. Each opens what it still asks when its computer starts.
-
-installer-plan-waiting-summary = { $os }, code expires in { $hours } hours.
-
+installer-plan-waiting-intro = To start a new installation, use the drive or one-time code from the computer where you made the plan.
 installer-plan-waiting-unnamed = A computer without a name
 
-installer-plan-waiting-everything-answered = Every choice is made; it installs without asking.
+installer-plan-waiting-everything-answered = No open questions.
 
 installer-plan-make = Make the plan
 

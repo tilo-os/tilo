@@ -244,32 +244,8 @@ tilo_test_env::scenario! {
     }
 }
 
-/// A computer waiting is shown with the commands that install it from its plan's token, kept in
-/// this account's identity directory; with no such directory, the list says so rather than show
-/// commands naming a token file relative to wherever they are run.
-#[test]
-fn waiting_computers_name_no_token_this_account_cannot_keep() {
-    let call = waiting_cupboard();
-    let mut env = tilo_test_env::ScopedEnv::new();
-    env.set("HOME", "").remove("XDG_CONFIG_HOME");
-
-    let listed = machine::listed(&call, install_plan::INSTALLER_URL).unwrap();
-
-    assert!(
-        listed.is_err(),
-        "{:?}",
-        listed.map(|waiting| waiting[0].commands.medium.clone())
-    );
-}
-
-/// The session answering that the cupboard waits, as it does once it was planned.
-fn waiting_cupboard() -> ui::InvocationCall {
-    let plan = server().install("cupboard").plan(&id(), token()).unwrap();
-    let waiting = install_profile_model::plan::WaitingPlan {
-        plan,
-        drives: Vec::new(),
-        asks: Vec::new(),
-    };
+/// The session's list comes from the workspace, even on another device.
+fn waiting_call(waiting: install_profile_model::plan::WaitingPlan) -> ui::InvocationCall {
     ui::InvocationCall::ready(ui::tilo_actions::InvocationUpdate::Succeeded {
         invocation: tilo_actions::InvocationId::new(),
         output: tilo_actions::ActionOutput {
@@ -279,21 +255,86 @@ fn waiting_cupboard() -> ui::InvocationCall {
     })
 }
 
-/// A computer planned with `tilo machine add` is shown with the token that command kept, in the
-/// directory this account keeps it in, so the command shown installs it as it reads.
 #[test]
-fn a_waiting_computer_names_the_token_its_plan_kept() {
+fn workspace_installation_questions_survive_without_the_creators_identity_directory() {
+    use install_profile_model::plan::{Drive, Question, WaitingPlan};
+    let mut env = tilo_test_env::ScopedEnv::new();
+    env.set("HOME", "").remove("XDG_CONFIG_HOME");
+    let plan = machine::Choices::default()
+        .install("study")
+        .plan(&id(), token())
+        .unwrap();
+    assert!(plan.complete());
+
+    let drive = Drive {
+        model: "External SSD".into(),
+        identity: "one".into(),
+        bytes: 1 << 40,
+        ..Drive::default()
+    };
+    let mut report = WaitingPlan {
+        plan,
+        drives: vec![drive.clone()],
+        asks: vec![],
+    };
+    let read = |report| {
+        machine::listed(&waiting_call(report))
+            .unwrap()
+            .unwrap()
+            .remove(0)
+    };
+    let ready = read(report.clone());
+    assert!(ready.questions.is_empty());
+    assert!(ready.disk_answer.unwrap().contains("External SSD"));
+
+    // A machine may reject a drive even when its rule picks exactly one.
+    report.asks.push(Question {
+        choice: "disk".into(),
+        reason: "Could not unlock the drive".into(),
+    });
+    let waiting = read(report.clone());
+    assert!(waiting.disk_answer.is_none());
+    assert_eq!(waiting.questions.len(), 1);
+    assert!(
+        waiting.questions[0]
+            .text
+            .contains("Could not unlock the drive")
+    );
+
+    // A tie also needs an answer before the machine's question arrives.
+    report.asks.clear();
+    report.drives.push(Drive {
+        identity: "two".into(),
+        ..drive
+    });
+    let tied = read(report);
+    assert!(tied.disk_answer.is_none());
+    assert_eq!(tied.questions[0].choice, "disk");
+}
+
+/// Only the computer creating a plan names the file it will keep. Check
+/// that the CLI and the guided installer agree on that file.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_prepared_plan_names_the_token_the_cli_keeps() {
     let config = tempfile::tempdir().unwrap();
     let mut env = tilo_test_env::ScopedEnv::new();
+    let prepare = || {
+        machine::prepare(
+            &server(),
+            "cupboard",
+            "aarch64",
+            install_plan::INSTALLER_URL,
+        )
+    };
+    env.set("HOME", "").remove("XDG_CONFIG_HOME");
+    assert!(prepare().is_err());
     env.set("XDG_CONFIG_HOME", config.path());
+    let created = prepare().unwrap();
     let identity = tilo_identity::store::identity_dir_from_env().unwrap();
-    let kept = install_plan::store_token(&identity, &id(), "ticket", None).unwrap();
-
-    let listed = machine::listed(&waiting_cupboard(), install_plan::INSTALLER_URL)
-        .unwrap()
-        .unwrap();
-
-    let medium = &listed[0].commands.medium;
+    let kept = install_plan::store_token(&identity, &created.plan.plan, "ticket", None).unwrap();
+    assert_eq!(created.token_file, kept);
+    let medium = &created.commands.medium;
     assert!(
         medium.ends_with(&format!("the token in {}", kept.display())),
         "{medium}"

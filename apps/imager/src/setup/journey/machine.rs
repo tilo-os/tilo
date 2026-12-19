@@ -8,7 +8,8 @@
 
 use std::path::{Path, PathBuf};
 
-use install_profile_model::plan::{self, DiskRule, Network, Plan};
+use crate::setup::strings::{t, t_args};
+use install_profile_model::plan::{self, DiskRule, Network, Plan, WaitingPlan};
 use tilo_action_services::machines;
 use tilo_ui_base::format::{Units, sized};
 use ui::InvocationCall;
@@ -310,8 +311,7 @@ pub(super) struct Question {
     pub text: String,
 }
 
-/// A computer this person planned, as their devices keep it: the plan, what
-/// it asks, and what carries it.
+/// A shared plan can be read on a device that never held its enrollment code.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Waiting {
     pub name: String,
@@ -322,7 +322,52 @@ pub(super) struct Waiting {
     pub disk_answer: Option<String>,
     pub questions: Vec<Question>,
     pub expires_in_hours: u64,
-    pub commands: plan::Commands,
+}
+
+impl From<WaitingPlan> for Waiting {
+    fn from(WaitingPlan { plan, drives, asks }: WaitingPlan) -> Self {
+        let mut questions = questions(&plan);
+        let mut disk_answer = None;
+        // A machine can reopen a choice the plan already made. Its report
+        // takes precedence over both the original rule and our prediction.
+        for choice in plan::OPEN_CHOICES {
+            if let Some(ask) = asks.iter().find(|ask| ask.choice == choice) {
+                questions.retain(|question| question.choice != choice);
+                questions.push(Question {
+                    choice,
+                    text: ask.reason.clone(),
+                });
+            } else if choice == "disk" && !plan.disk.kind.is_empty() && !drives.is_empty() {
+                match plan::choose(&plan.disk, &drives) {
+                    plan::Choice::Drive(drive) => {
+                        let size = sized(drive.bytes, Units::Decimal);
+                        disk_answer = Some(t_args(
+                            "installer-plan-answer-disk-drive",
+                            &[
+                                ("model", drive.model.as_str().into()),
+                                ("size", size.as_str().into()),
+                            ],
+                        ));
+                    }
+                    plan::Choice::Open { reason, .. } => questions.push(Question {
+                        choice,
+                        text: t_args(
+                            "installer-plan-answer-disk-open",
+                            &[("reason", reason.as_str().into())],
+                        ),
+                    }),
+                }
+            }
+        }
+        Self {
+            name: plan.name,
+            destination: destination_label(&plan.destination),
+            plan: plan.plan,
+            disk_answer,
+            questions,
+            expires_in_hours: hours_left(plan.token.expires_at_ns).unwrap_or(0),
+        }
+    }
 }
 
 impl Waiting {
@@ -370,6 +415,7 @@ pub(super) fn prepare(
 
 /// Where this account keeps its plans' tokens: in its identity directory, where `tilo machine
 /// add` keeps them too.
+#[cfg(target_os = "linux")]
 fn tokens_dir() -> Result<PathBuf, String> {
     tilo_identity::store::identity_dir_from_env()
         .map(|dir| install_plan::plans_dir(&dir))
@@ -421,45 +467,12 @@ pub(super) fn planned(call: &InvocationCall) -> Option<Result<(), String>> {
 
 /// The computers a followed waiting read answered, once it did, each with what
 /// it still asks answered against the hardware it reported.
-pub(super) fn listed(
-    call: &InvocationCall,
-    installer_url: &str,
-) -> Option<Result<Vec<Waiting>, String>> {
-    let value = match answered(call)? {
-        Ok(value) => value,
-        Err(error) => return Some(Err(error)),
-    };
-    let planned: Vec<install_profile_model::plan::WaitingPlan> = match serde_json::from_value(value)
-    {
-        Ok(planned) => planned,
-        Err(error) => return Some(Err(format!("the session's plans do not read: {error}"))),
-    };
-    let token_dir = match tokens_dir() {
-        Ok(dir) => dir,
-        Err(error) => return Some(Err(error)),
-    };
-    Some(Ok(planned
-        .into_iter()
-        .map(|planned| {
-            let plan = planned.plan;
-            let token_file = token_dir.join(format!("{}.token", plan.plan));
-            let commands = plan::commands(
-                &plan,
-                installer_url.trim_end_matches('/'),
-                &token_file.display().to_string(),
-                std::env::consts::ARCH,
-            );
-            Waiting {
-                name: plan.name.clone(),
-                destination: destination_label(&plan.destination),
-                plan: plan.plan.clone(),
-                disk_answer: disk_answer(&plan, &planned.drives),
-                questions: questions(&plan, &planned.drives),
-                expires_in_hours: hours_left(plan.token.expires_at_ns).unwrap_or(0),
-                commands,
-            }
-        })
-        .collect()))
+pub(super) fn listed(call: &InvocationCall) -> Option<Result<Vec<Waiting>, String>> {
+    Some(answered(call)?.and_then(|value| {
+        serde_json::from_value::<Vec<WaitingPlan>>(value)
+            .map(|plans| plans.into_iter().map(Waiting::from).collect())
+            .map_err(|error| format!("the session's plans do not read: {error}"))
+    }))
 }
 
 /// What a followed call answered, once it stopped changing: its value, or why
@@ -485,65 +498,23 @@ pub(super) fn answered(call: &InvocationCall) -> Option<Result<serde_json::Value
     }
 }
 
-/// What `plan` still asks, each with the hardware fact that answers it:
-/// `drives` are the ones the computer reported, empty until it has.
-pub(super) fn questions(plan: &Plan, drives: &[plan::Drive]) -> Vec<Question> {
-    let mut questions = Vec::new();
-    for choice in plan.open_choices() {
-        let text = match choice {
-            "name" => crate::setup::strings::t("installer-plan-answer-name"),
-            "network" => crate::setup::strings::t("installer-plan-answer-network"),
-            "disk" if drives.is_empty() => crate::setup::strings::t("installer-plan-answer-disk"),
-            "disk" => match plan::choose(&plan.disk, drives) {
-                plan::Choice::Drive(drive) => {
-                    let size = sized(drive.bytes, Units::Decimal);
-                    crate::setup::strings::t_args(
-                        "installer-plan-answer-disk-drive",
-                        &[
-                            ("model", drive.model.as_str().into()),
-                            ("size", (&size).into()),
-                        ],
-                    )
-                }
-                plan::Choice::Open { reason, .. } => crate::setup::strings::t_args(
-                    "installer-plan-answer-disk-open",
-                    &[("reason", reason.as_str().into())],
-                ),
-            },
-
-            "unlock" => crate::setup::strings::t("installer-plan-answer-unlock"),
-            "updates" => crate::setup::strings::t("installer-plan-answer-updates"),
-            "hosting" => crate::setup::strings::t("installer-plan-answer-hosting"),
-            _ => crate::setup::strings::t("installer-plan-answer-other"),
-        };
-        questions.push(Question { choice, text });
-    }
-    questions
-}
-
-/// What `plan` will take on a computer that reported `hardware`: the drive its
-/// disk rule picks, or why the question stays open. `None` when the plan made
-/// its disk choice and no report answers it.
-pub(super) fn disk_answer(plan: &Plan, drives: &[plan::Drive]) -> Option<String> {
-    if plan.disk.kind.is_empty() || drives.is_empty() {
-        return None;
-    }
-    Some(match plan::choose(&plan.disk, drives) {
-        plan::Choice::Drive(drive) => {
-            let size = sized(drive.bytes, Units::Decimal);
-            crate::setup::strings::t_args(
-                "installer-plan-answer-disk-drive",
-                &[
-                    ("model", drive.model.as_str().into()),
-                    ("size", (&size).into()),
-                ],
-            )
-        }
-        plan::Choice::Open { reason, .. } => crate::setup::strings::t_args(
-            "installer-plan-answer-disk-open",
-            &[("reason", reason.as_str().into())],
-        ),
-    })
+/// Choices left open before the target has reported its hardware.
+pub(super) fn questions(plan: &Plan) -> Vec<Question> {
+    plan.open_choices()
+        .into_iter()
+        .map(|choice| Question {
+            choice,
+            text: t(match choice {
+                "name" => "installer-plan-answer-name",
+                "network" => "installer-plan-answer-network",
+                "disk" => "installer-plan-answer-disk",
+                "unlock" => "installer-plan-answer-unlock",
+                "updates" => "installer-plan-answer-updates",
+                "hosting" => "installer-plan-answer-hosting",
+                _ => "installer-plan-answer-other",
+            }),
+        })
+        .collect()
 }
 
 fn destination_label(destination: &str) -> String {
@@ -617,23 +588,20 @@ pub(super) fn examples() -> Vec<Waiting> {
             boots: false,
         },
     ];
-    [cupboard, spare]
-        .into_iter()
-        .map(|plan| Waiting {
-            name: plan.name.clone(),
-            destination: destination_label(&plan.destination),
-            plan: plan.plan.clone(),
-            disk_answer: disk_answer(&plan, &drives),
-            questions: questions(&plan, &drives),
-            expires_in_hours: 18,
-            commands: commands_for(
-                &plan,
-                &example_token_file("0123456789abcdef0123456789abcdef")
-                    .display()
-                    .to_string(),
-            ),
-        })
-        .collect()
+    vec![
+        WaitingPlan {
+            plan: cupboard,
+            drives,
+            asks: Vec::new(),
+        }
+        .into(),
+        WaitingPlan {
+            plan: spare,
+            drives: Vec::new(),
+            asks: Vec::new(),
+        }
+        .into(),
+    ]
 }
 
 fn example_plan(id: &str) -> Plan {
@@ -740,6 +708,7 @@ impl super::InstallerPreview {
                 "name": waiting.name,
                 "destination": waiting.destination,
                 "expires_in_hours": waiting.expires_in_hours,
+                "disk_answer": waiting.disk_answer,
                 "questions": waiting.questions.iter()
                     .map(|question| serde_json::json!({
                         "choice": question.choice,
@@ -772,7 +741,7 @@ impl super::InstallerPreview {
             }
         }
         if let Some(call) = self.machine.listing.take() {
-            match listed(&call, install_plan::INSTALLER_URL) {
+            match listed(&call) {
                 Some(Ok(waiting)) => {
                     self.machine.waiting = waiting;
                     changed = true;

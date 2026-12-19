@@ -569,15 +569,12 @@ installer-plan-answer-other = Wird bei der Installation beantwortet.
 
 installer-plan-unavailable = Dieser Computer kann keinen Rechner planen. Melde dich mit tilo login auf einem deiner Geräte an und versuche es erneut.
 
-installer-plan-waiting-heading = Computer, die auf die Installation warten
+installer-plan-waiting-heading = Geplante Installationen
 
-installer-plan-waiting-intro = Diese Pläne haben einen einmalig gültigen Code, der noch nicht verwendet wurde. Jeder öffnet bei der Installation, was er noch fragt.
-
-installer-plan-waiting-summary = { $os }, Code läuft in { $hours } Stunden ab.
-
+installer-plan-waiting-intro = Starte eine neue Installation mit dem Laufwerk oder Einmalcode von dem Computer, auf dem du den Plan erstellt hast.
 installer-plan-waiting-unnamed = Ein Computer ohne Namen
 
-installer-plan-waiting-everything-answered = Jede Wahl ist getroffen; er installiert ohne Nachfragen.
+installer-plan-waiting-everything-answered = Keine offenen Fragen.
 
 installer-plan-make = Den Plan erstellen
 

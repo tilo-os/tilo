@@ -121,11 +121,11 @@ impl InstallerPreview {
                         self.choice("desktop", j.destination == Some(Destination::Desktop)),
                     ));
                 }
-                if self.live && !self.demo {
-                    body = body.push(Box::new(self.report_export_control()));
-                }
                 if !self.machine.waiting.is_empty() {
                     body = body.push(Box::new(self.waiting_machines()));
+                }
+                if self.live && !self.demo {
+                    body = body.push(Box::new(self.report_export_control()));
                 }
             }
             Page::Migrate => {
@@ -404,7 +404,7 @@ impl InstallerPreview {
                         .push(Box::new(
                             Text::new(command).with_id("installer.plan.command"),
                         ));
-                    let questions = machine::questions(&created.plan, &[]);
+                    let questions = machine::questions(&created.plan);
                     if !questions.is_empty() {
                         plan = plan.push(Box::new(
                             Text::new(&t("installer-plan-open-heading"))
@@ -486,25 +486,20 @@ impl InstallerPreview {
     fn waiting_machines(&self) -> ui::widget::Column {
         let mut section = layout::related().push(Box::new(
             Text::new(&t("installer-plan-waiting-heading"))
-                .with_role(TextRole::Subheading)
+                .with_role(TextRole::Title)
                 .with_heading_level(2)
                 .with_id("installer.waiting.heading"),
         ));
-        section = section.push(Box::new(Text::new(&t("installer-plan-waiting-intro"))));
         for (index, waiting) in self.machine.waiting.iter().enumerate() {
             let mut machine = layout::related().push(Box::new(
                 Text::new(&waiting.title())
-                    .with_role(TextRole::Title)
+                    .with_role(TextRole::Subheading)
+                    .with_heading_level(3)
                     .with_id(format!("installer.waiting.{index}")),
             ));
-            let hours = waiting.expires_in_hours.to_string();
-            machine = machine.push(Box::new(Text::new(&t_args(
-                "installer-plan-waiting-summary",
-                &[
-                    ("os", waiting.destination.as_str().into()),
-                    ("hours", hours.as_str().into()),
-                ],
-            ))));
+            machine = machine.push(Box::new(
+                Text::new(&waiting.destination).with_role(TextRole::Caption),
+            ));
             for question in &waiting.questions {
                 machine = machine.push(Box::new(
                     Text::new(&question.text)
@@ -523,7 +518,9 @@ impl InstallerPreview {
             }
             section = section.push(Box::new(machine));
         }
-        section
+        section.push(Box::new(
+            Text::new(&t("installer-plan-waiting-intro")).with_role(TextRole::Caption),
+        ))
     }
 
     pub(super) fn composition(&self, theme: &Theme) -> Box<dyn Widget> {

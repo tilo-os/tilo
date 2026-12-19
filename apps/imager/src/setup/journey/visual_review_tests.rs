@@ -186,6 +186,42 @@ fn current_migrate_password_and_review_raster_matrix() {
 }
 
 #[test]
+fn a_waiting_plan_shows_the_question_the_other_computer_sent() {
+    for (name, theme, size) in [
+        ("dark", Theme::dark(), (320, 568)),
+        ("light", Theme::light(), (960, 720)),
+    ] {
+        let mut app = Walk::at(Page::Destination, size, theme);
+        app.edit(|preview| {
+            preview.journey.destination = None;
+            let plan = machine::example().plan;
+            preview.machine.waiting = vec![
+                install_profile_model::plan::WaitingPlan {
+                    plan,
+                    drives: vec![],
+                    asks: vec![install_profile_model::plan::Question {
+                        choice: "disk".into(),
+                        reason: "Two drives match. Choose the one to install on.".into(),
+                    }],
+                }
+                .into(),
+            ];
+        });
+        app.settle();
+        let state = app.read();
+        let waiting = &state["machine"]["waiting"][0];
+        assert!(waiting["disk_answer"].is_null());
+        assert!(
+            waiting["questions"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Two drives")
+        );
+        evidence(app.harness(), &format!("waiting-{name}"));
+    }
+}
+
+#[test]
 fn windows_checks_the_destination_before_opening_the_writer() {
     for (name, theme, viewport) in [
         ("dark", Theme::dark(), (320, 568)),
