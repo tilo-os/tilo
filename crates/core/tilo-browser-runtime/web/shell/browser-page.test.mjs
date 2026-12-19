@@ -7,7 +7,7 @@ import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {launch, serve} from '../../../../../tools/web/chrome.mjs';
 
-async function fixture(t) {
+async function fixture(t, page) {
   const root = mkdtempSync(join(tmpdir(), 'tilo-page-'));
   writeFileSync(join(root, 'index.html'), '<!doctype html><main data-tl-dir="apps/tl/browser"></main>');
   const server = await serve(root, {also: [fileURLToPath(new URL('../', import.meta.url))]});
@@ -17,7 +17,7 @@ async function fixture(t) {
     requests.push(request.url);
     if (request.url === '/two.html') response.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
     response.writeHead(200, {'Content-Type': 'text/html', 'Cache-Control': 'no-store'});
-    response.end('<h1>Peas and beans</h1>');
+    response.end(page ? page(request.url) : '<h1>Peas and beans</h1>');
   });
   await new Promise(resolve => site.listen(0, '127.0.0.1', resolve));
   let browser;
@@ -105,6 +105,78 @@ test('only an explicit Browser submission can start or retry a frame and offer i
   })()`, {timeout: 10000});
   assert.equal(result, 'passed');
   assert.deepEqual(requests, ['/one.html', '/one.html', '/two.html', '/one.html', '/one.html', '/two.html']);
+});
+
+test('returning from Browser Library preserves the linked document and its unsubmitted form', async t => {
+  const {tab, requests, site} = await fixture(t, path =>
+    '<!doctype html><style>body{margin:0}a,input,button{display:block;width:100%;height:40px;box-sizing:border-box}</style>' +
+    (path === '/garden' ? '<a href="/seed">Choose a seed</a>' :
+      '<form><input aria-label="Seed"><button type="button" onclick="report()">Check</button></form>') +
+    '<script>function report(){parent.postMessage([location.pathname,document.querySelector("input")?.value],"*")}report()</script>');
+  await tab.evaluate(`(async () => {
+    const {prepareBrowserPage} = await import('/shell/browser-page.mjs');
+    const {morphChildren} = await import('/shell/tilolang-view.mjs');
+    const {WINDOW_TABS_CSS} = await import('/shell/window-tabs.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = WINDOW_TABS_CSS;
+    const root = document.querySelector('main');
+    root.className = 'w-window-panel';
+    const url = ${JSON.stringify(site + '/garden')};
+    window.frame = () => root.querySelector('iframe');
+    window.reports = [];
+    addEventListener('message', e => {
+      if (e.source === frame()?.contentWindow) reports.push(e.data);
+    });
+    window.render = (section, owned = true, submitted = null) => {
+      const tpl = document.createElement('template');
+      tpl.innerHTML = '<div class="w-root"><div class="w-nav-shell" data-k="window" data-record="garden">' +
+        '<div class="w-nav-columns"><div class="w-nav-main"><div class="w-nav-head">' +
+        '<input class="w-input" data-submit="1" data-k="address" data-record="garden" value="' + url + '"></div>' +
+        '<div class="w-nav-content" data-kind="canvas" style="height:200px">' +
+        (section ? '<div class="w-nav-shell" data-record="garden/' + section + '"><button data-a="back">Back</button></div>' :
+          '<div class="w-col" data-k="body"><div class="w-webview" data-record="garden" data-k="page">' +
+          '<iframe class="w-webview-frame" sandbox="allow-scripts" src="' + url + '"></iframe></div></div>') +
+        '</div></div></div></div></div>';
+      prepareBrowserPage(root, tpl.content, submitted, source => owned && source === url);
+      morphChildren(root, tpl.content);
+    };
+    render(null, true, url);
+    window.original = frame();
+  })()`);
+  const click = async y => {
+    await tab.send('Page.captureScreenshot', {format:'png'});
+    const point = await tab.evaluate(`(() => {
+      const r = original.getBoundingClientRect();
+      return {x:r.x + 24, y:r.y + ${y}};
+    })()`);
+    for (const type of ['mousePressed','mouseReleased']) {
+      await tab.send('Input.dispatchMouseEvent', {type, ...point, button:'left', clickCount:1,
+        buttons:type === 'mousePressed' ? 1 : 0});
+    }
+  };
+  await t.waitFor(async () => assert.equal(await tab.evaluate('reports.at(-1)?.[0]'), '/garden'));
+  await click(15);
+  await t.waitFor(async () => assert.equal(await tab.evaluate('reports.at(-1)?.[0]'), '/seed'));
+  await click(20);
+  await tab.send('Input.insertText', {text:'Snap pea'});
+  const check = async () => {
+    const before = await tab.evaluate('reports.length');
+    await click(60);
+    await t.waitFor(async () => assert.deepEqual(await tab.evaluate('reports.slice(' + before + ')'), [['/seed','Snap pea']]));
+    assert.deepEqual(requests, ['/garden','/seed']);
+  };
+  await check();
+  for (const section of ['history','bookmarks']) {
+    await tab.evaluate(`render('${section}'); render('${section}')`);
+    assert.ok(await tab.evaluate(`original === frame() && !!original.closest('[inert]') &&
+      getComputedStyle(original).visibility === 'hidden' && !!document.querySelector('[data-a=back]')`));
+    await tab.evaluate('render()');
+    assert.ok(await tab.evaluate(`original === frame() && !original.closest('[inert]') &&
+      getComputedStyle(original).visibility === 'visible'`));
+    await check();
+  }
+  await tab.evaluate('render("history"); render(null, false); render()');
+  assert.ok(await tab.evaluate('!original.isConnected && !frame()'));
+  assert.deepEqual(requests, ['/garden','/seed']);
 });
 
 async function press(tab, key) {
