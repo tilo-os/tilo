@@ -3201,6 +3201,32 @@ test('both dock resize handles stay outside the magnified icons and can still be
   }
 });
 
+test('turning up magnification on a packed dock keeps lifting the pointed app', async t => {
+  const tab = await dockFixture(t);
+  for (const vertical of [false, true]) {
+    const point = await tab.evaluate(`(() => {
+      const row = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      row.setAttribute('data-reorder', '');
+      const r = row.querySelectorAll('button')[2].getBoundingClientRect();
+      return {x:r.x + r.width / 2, y:r.y + r.height / 2};
+    })()`);
+    let peak = 0;
+    for (const amount of [.4, .65, 1, 1.5]) {
+      await tab.evaluate(`document.querySelectorAll('.w-magnify').forEach(tile =>
+        tile.style.setProperty('--grow', ${amount}))`);
+      await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+      const sizes = await settledDock(tab, vertical);
+      assert.ok(sizes[2] > peak + 1, `at ${amount} from ${peak}: ${sizes}`);
+      if (amount === .65) {
+        assert.ok(sizes[1] > sizes[0] + 2 && sizes[3] > sizes[4] + 2, 'both neighbours rise');
+      }
+      peak = sizes[2];
+      await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:1, y:1});
+      await settledDock(tab, vertical);
+    }
+  }
+});
+
 test('a jump to the painted centre of a dock shortcut keeps that app under the pointer', async t => {
   const tab = await dockFixture(t);
   for (const compact of [true, false]) {

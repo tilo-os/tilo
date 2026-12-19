@@ -3846,12 +3846,14 @@ function dockMotion(surface, followDock) {
       if (!tiles.length) return null;
       const vertical = tiles[0].classList.contains('vertical');
       const span = vertical ? 'offsetHeight' : 'offsetWidth';
+      let peakZoom = 0;
       const items = Array.from(tiles, tile => {
         const layer = tile.parentElement;
         const rect = settlingSlots.get(layer) ?? layer.getBoundingClientRect();
         const extent = vertical ? rect.height : rect.width;
         const center = (vertical ? rect.top : rect.left) + extent / 2;
         const grow = Number(tile.style.getPropertyValue('--grow'));
+        peakZoom = Math.max(peakZoom, grow);
         const button = tile.querySelector(':scope > button');
         // The size slider zooms each tile, while offsetWidth/Height report
         // its unzoomed size. Keep two pixels of breathing room per button.
@@ -3904,7 +3906,13 @@ function dockMotion(surface, followDock) {
       // button for the return trip. Let neighbouring icons rise in a
       // narrower wave rather than taking all the lift from its peak.
       const packed = stretch && (split > 0 || run.querySelector('.w-drag-run[data-reorder]'));
-      const support = packed ? 1.5 : 2.25;
+      // With a fixed radius, once the shelf runs out of travel the gain
+      // below cancels every further increase of the magnification slider.
+      // Keep the full shoulders at low zoom, then progressively concentrate
+      // the available lift on the target. At 150% leave a little over one
+      // tile on each side so crossing a gap still lifts both neighbours.
+      const focus = packed ? Math.max(0, Math.min(1, (peakZoom - .25) / 1.25)) : 0;
+      const support = 2.25 * (1 - .5 * focus);
       const travel = packed ? .4 * items.reduce((min, item) =>
         Math.min(min, item.extent - item.inset), Infinity) : Infinity;
       const available = Math.min(start + end, travel);
