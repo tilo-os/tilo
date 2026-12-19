@@ -134,6 +134,24 @@ class HardwareProfileTest(unittest.TestCase):
         for name in ("apple-dart", "dwc3-apple", "usb-storage", "uas"):
             self.assertIn(name, drivers)
 
+    def test_shared_usb_drivers_keep_the_mac_identity_through_uki_preparation(self):
+        (self.kernel / "config").write_text("CONFIG_ARM64=y\nCONFIG_ARM64_16K_PAGES=y\n")
+        for name in hardware_profile.load_definition("apple-j473")["boot_modules"]:
+            (self.kernel / "kernel" / f"{name}.ko.zst").write_bytes(b"module")
+        for profile in ("apple-j313", "apple-j473", "apple-j475d"):
+            with self.subTest(profile=profile):
+                prepare.prepare_profile(profile, self.root, self.kver, self.firmware,
+                                        target_update_ref=TARGET_REF)
+                self.assertEqual(hardware_profile.read_profile(self.root)["id"], profile)
+                self.assertIsNone(hardware_profile.resolve_profile(self.root, self.kver, "aarch64"))
+
+        before = self.snapshot()
+        for profile in ("apple-j613", "apple-j773g", "apple-j999"):
+            with self.subTest(profile=profile), self.assertRaisesRegex(ValueError, "unsupported hardware profile"):
+                prepare.prepare_profile(profile, self.root, self.kver, self.firmware,
+                                        target_update_ref=TARGET_REF)
+        self.assertEqual(before, self.snapshot())
+
     def test_lenovo_wifi_default_explicitly_disables_unsafe_wowlan(self):
         prepare.prepare_profile("lenovo-83ed", self.root, self.kver, self.firmware,
                                 target_update_ref=TARGET_REF)

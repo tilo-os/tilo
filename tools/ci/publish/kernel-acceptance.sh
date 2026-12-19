@@ -25,6 +25,9 @@ esac
 [[ -n $out ]] || die 'usage: kernel-acceptance.sh ARCH OUT'
 [[ $(uname -m) == "$arch" ]] || die "the $arch kernel is accepted natively, not on $(uname -m)"
 
+if [[ ${TILO_TEST_PROFILE:-} == apple-usb ]]; then
+  dnf install -y --setopt=install_weak_deps=False dtc >/dev/null
+fi
 dnf install -y --setopt=install_weak_deps=False gcc glibc-devel binutils cpio gzip kmod \
   python3 rpm zstd dosfstools mtools podman $qemu "$firmware" >/dev/null
 podman=(podman --cgroup-manager=cgroupfs --events-backend=file)

@@ -565,16 +565,39 @@ def read_definition(path):
     return validate_definition(json.loads(path.read_text(encoding="utf-8")))
 
 
+# These models share the J274 external USB boot requirements. The kernel
+# acceptance run checks the model and SoC against each packaged reference
+# tree. The bootloader supplies the actual tree with per-machine properties.
+APPLE_USB_MODELS = {
+    "t8103": ("j274", "j293", "j313", "j456", "j457"),
+    "t6000": ("j314s", "j316s"),
+    "t6001": ("j314c", "j316c", "j375c"),
+    "t6002": ("j375d",),
+    "t8112": ("j413", "j415", "j473", "j493"),
+    "t6020": ("j414s", "j416s", "j474s"),
+    "t6021": ("j414c", "j416c", "j475c"),
+    "t6022": ("j180d", "j475d"),
+}
+
+
 def load_definition(name, directory=PROFILES_DIR):
     profile_id(name)
-    path = directory / f"{name}.json"
+    # Materialize a full definition with the requested ID before it enters
+    # the image. Neither the installed profile nor its updates use aliases.
+    shared = any(name == f"apple-{board}" for boards in APPLE_USB_MODELS.values() for board in boards)
+    source = "apple-j274" if shared else name
+    path = directory / f"{source}.json"
     if not path.exists():
         raise ValueError(f"unsupported hardware profile: {name}")
     if directory.is_symlink():
         raise ValueError("hardware definition directory must not be a symlink")
     definition = read_definition(path)
-    if definition["id"] != name:
+    if definition["id"] != source:
         raise ValueError("hardware definition id does not match its filename")
+    if shared:
+        if definition["devicetree"] is not None or definition.get("arm64_page_size_kib") != 16:
+            raise ValueError("Apple USB boot needs a firmware device tree and a 16 KiB kernel")
+        definition["id"] = name
     return definition
 
 

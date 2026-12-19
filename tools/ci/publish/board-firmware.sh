@@ -17,8 +17,13 @@ case ${1:?usage: board-firmware.sh BOARD} in
       --profile lenovo-83ed --architecture aarch64 --repo "$repo_root" >/dev/null ;;
   orangepi-3b-v2-1)
     TILO_ASSET_OFFLINE=1 bash "$repo_root/os/dev/fetch-orangepi-wifi-firmware.sh" ;;
-  apple-j274|lenovo-21n1-lcd|lenovo-21n1-oled|dell-xps13-9345|orangepi-3b-v1-1|raspberry-pi-4b|raspberry-pi-400|raspberry-pi-cm4-io|raspberry-pi-5|raspberry-pi-5-d0)
-    # No local OEM files. J274 uses the machine-specific tree from the bootloader.
+  apple-j*)
+    # The bootloader supplies the device tree. Require an exact registered
+    # model before creating the empty firmware build context.
+    python3 -I "$repo_root/os/dev/hardware_profile.py" --architecture "$1" >/dev/null
+    mkdir -p "$repo_root/os/hardware/firmware/$1" ;;
+  lenovo-21n1-lcd|lenovo-21n1-oled|dell-xps13-9345|orangepi-3b-v1-1|raspberry-pi-4b|raspberry-pi-400|raspberry-pi-cm4-io|raspberry-pi-5|raspberry-pi-5-d0)
+    # No local OEM files.
     mkdir -p "$repo_root/os/hardware/firmware/$1" ;;
   *) die "no firmware source for the board $1" ;;
 esac

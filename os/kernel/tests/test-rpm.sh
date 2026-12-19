@@ -30,30 +30,36 @@ if [[ -n ${TILO_TEST_PROFILE:-} ]]; then
     root=$tmp/stage
     mv "$root/lib" "$root/usr/lib"
     ln -s usr/lib "$root/lib"
-    # Exercise the board build's firmware selection even for profiles with
-    # no OEM files. Podman still needs a directory for the build context.
     repo=$(cd "$script_dir/../../.." && pwd)
-    bash "$repo/tools/ci/publish/board-firmware.sh" "$TILO_TEST_PROFILE"
-    firmware="$repo/os/hardware/firmware/$TILO_TEST_PROFILE"
-    test -d "$firmware"
-    mkdir "$tmp/modprobe.d"
-    python3 "$script_dir/../../dev/prepare-hardware-profile.py" \
-        --profile "$TILO_TEST_PROFILE" --root "$root" --kernel-version "$release" \
-        --firmware-dir "$firmware" --target-update-ref registry.tilo.so/tilo/tilo:profile-test
-    dtb=$(python3 "$repo/os/dev/uki-hardware-profile.py" "$root" "$release" "$(uname -m)")
-    if [[ $TILO_TEST_PROFILE == apple-j274 && -n $dtb ]]; then
-        echo "J274 must preserve the bootloader's device tree" >&2
-        exit 1
+    profiles=("$TILO_TEST_PROFILE")
+    if [[ $TILO_TEST_PROFILE == apple-usb ]]; then
+        python3 -B "$script_dir/apple-usb.py" "$root/lib/modules/$release/dtb/apple" > "$tmp/models"
+        mapfile -t profiles < "$tmp/models"
+        test "${#profiles[@]}" -gt 0
     fi
+    mkdir "$tmp/modprobe.d"
     depmod -b "$root" "$release"
-    add_drivers=
-    # Read the dracut input produced by the image builder.
-    # shellcheck source=/dev/null
-    source "$root/etc/dracut.conf.d/41-tilo-hardware.conf"
-    read -ra drivers <<< "$add_drivers"
-    for driver in "${drivers[@]}"; do
-        modprobe -C "$tmp/modprobe.d" -d "$root" -S "$release" --show-depends "$driver"
+    for profile in "${profiles[@]}"; do
+        bash "$repo/tools/ci/publish/board-firmware.sh" "$profile"
+        firmware="$repo/os/hardware/firmware/$profile"
+        test -d "$firmware"
+        python3 "$script_dir/../../dev/prepare-hardware-profile.py" \
+            --profile "$profile" --root "$root" --kernel-version "$release" \
+            --firmware-dir "$firmware" --target-update-ref registry.tilo.so/tilo/tilo:profile-test
+        dtb=$(python3 "$repo/os/dev/uki-hardware-profile.py" "$root" "$release" "$(uname -m)")
+        if [[ $profile == apple-j* && -n $dtb ]]; then
+            echo "$profile must preserve the bootloader's device tree" >&2
+            exit 1
+        fi
+        add_drivers=
+        # Read the dracut input produced by the image builder.
+        # shellcheck source=/dev/null
+        source "$root/etc/dracut.conf.d/41-tilo-hardware.conf"
+        read -ra drivers <<< "$add_drivers"
+        for driver in "${drivers[@]}"; do
+            modprobe -C "$tmp/modprobe.d" -d "$root" -S "$release" --show-depends "$driver"
+        done
+        echo "TILO_KERNEL_PROFILE_OK profile=$profile modular=${#drivers[@]}"
     done
-    echo "TILO_KERNEL_PROFILE_OK profile=$TILO_TEST_PROFILE modular=${#drivers[@]}"
 fi
 sha256sum "$rpm_file" > "$out/rpm.sha256"

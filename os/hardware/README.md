@@ -28,12 +28,35 @@ This starts with the same pinned kernel source and ARM64 configuration.
 The [Apple fragment](../kernel/config-fragments/apple-16k.config) selects
 16 KiB pages and adds `.apple16k` to the kernel release so modules stay
 separate. The test boots the packaged kernel in QEMU, checks the page size
-from userspace and exercises module signature enforcement. It also stages
-the M1 Mac mini profile against that RPM and resolves the drivers requested
-for the initramfs. It uses the board build’s firmware step and checks that
-the UKI builder selects no static device tree. Look for
-`TILO_KERNEL_PROFILE_OK profile=apple-j274` in the boot log. This checks
-packaging. Only a Mac can test the hardware.
+from userspace and exercises module signature enforcement. For each model below, the test checks the
+packaged reference tree’s board and SoC identifiers and looks for an enabled
+USB controller and PHY. It stages the profile, resolves the drivers requested
+for the initramfs and verifies that the UKI builder selects no static device
+tree. Look for `TILO_KERNEL_PROFILE_OK` and the exact profile in the boot log.
+
+The [model list](../dev/hardware_profile.py) selects one shared
+[external USB boot configuration](profiles/apple-j274.json). The image keeps
+the selected model ID. Match the board **and** SoC in the firmware device
+tree’s root `compatible` property. For example, `apple,j473` and `apple,t8112`
+select `apple-j473`. A chip name alone cannot identify the model.
+
+| Mac | Chip | SoC | Board ID for `apple-<id>` |
+| --- | --- | --- | --- |
+| Mac mini, MacBook Pro 13″, MacBook Air | M1 | t8103 | j274, j293, j313 respectively |
+| iMac 24″ | M1 | t8103 | j456, j457 |
+| MacBook Pro 14″, 16″ | M1 Pro | t6000 | j314s, j316s |
+| MacBook Pro 14″, 16″ | M1 Max | t6001 | j314c, j316c |
+| Mac Studio | M1 Max, Ultra | t6001, t6002 | j375c, j375d |
+| MacBook Air 13″, 15″ | M2 | t8112 | j413, j415 |
+| Mac mini, MacBook Pro 13″ | M2 | t8112 | j473, j493 |
+| MacBook Pro 14″, 16″ | M2 Pro | t6020 | j414s, j416s |
+| Mac mini | M2 Pro | t6020 | j474s |
+| MacBook Pro 14″, 16″ | M2 Max | t6021 | j414c, j416c |
+| Mac Studio | M2 Max, Ultra | t6021, t6022 | j475c, j475d |
+| Mac Pro | M2 Ultra | t6022 | j180d |
+
+The 7.2.10 Apple kernel package has no M4 board trees. Its M3 trees lack
+the USB controller and PHY used here. Do not substitute an M1 or M2 profile.
 
 The output
 `target/kernel-apple-16k/image.oci.tar` contains an RPM repository.
@@ -48,9 +71,9 @@ bash tools/ci/build-os.sh --target ../j274-build \
 ```
 
 This uses local development trust. The repository has no release signature.
-The [J274 profile](profiles/apple-j274.json) requires 16 KiB pages at image
-preparation and when resolving the kernel for a subsequent boot image. It
-includes drivers for external USB storage and uses the firmware device tree.
+All these profiles require 16 KiB pages at image preparation and when
+resolving a subsequent kernel. Plan for external storage and a USB keyboard.
+Internal storage and built-in laptop input have not been verified.
 
 QEMU cannot validate a Mac's boot chain, display, input, storage or recovery.
 On hardware, [m1n1 and U-Boot](https://asahilinux.org/docs/alt/boot-process-guide/)
