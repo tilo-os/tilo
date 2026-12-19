@@ -16,6 +16,7 @@ it and the tilo-ui module that calls it, tests included.
 
 from __future__ import annotations
 
+import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -46,17 +47,23 @@ class Violation:
 
 def audit(root: Path = ROOT) -> list[Violation]:
     violations: list[Violation] = []
+    needle = CONSTRUCTOR.encode()
     for top in SCANNED:
-        base = root / top
-        if not base.is_dir():
-            continue
-        for path in sorted(base.rglob("*.rs")):
-            relative = path.relative_to(root)
-            if relative in ALLOWED or "target" in relative.parts:
+        matches = []
+        for directory, children, files in os.walk(root / top):
+            if "target" in children:
+                children.remove("target")
+            for name in files:
+                if not name.endswith(".rs"):
+                    continue
+                path = Path(directory, name)
+                data = path.read_bytes()
+                if needle in data:
+                    matches.append((path.relative_to(root), data))
+        for relative, data in sorted(matches):
+            if relative in ALLOWED:
                 continue
-            text = path.read_text(encoding="utf-8", errors="replace")
-            if CONSTRUCTOR not in text:
-                continue
+            text = data.decode("utf-8", errors="replace")
             for number, line in enumerate(text.splitlines(), start=1):
                 if CONSTRUCTOR in line:
                     violations.append(Violation(relative.as_posix(), number))

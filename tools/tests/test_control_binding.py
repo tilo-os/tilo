@@ -58,6 +58,18 @@ class ControlBindingContractTests(unittest.TestCase):
             [],
         )
 
+    def test_generated_outputs_are_skipped_and_source_locations_stay_in_order(self):
+        self.assertEqual(
+            self.violations(
+                {
+                    "apps/a/target/debug/build/generated.rs": APP_BINDING_ITSELF,
+                    "apps/a/src/z.rs": APP_BINDING_ITSELF,
+                    "apps/a/src/target.rs": APP_BINDING_ITSELF * 2,
+                }
+            ),
+            [("apps/a/src/target.rs", 5), ("apps/a/src/target.rs", 11), ("apps/a/src/z.rs", 5)],
+        )
+
     def test_the_tree_holds_the_contract(self):
         self.assertEqual(contract.audit(), [])
 
