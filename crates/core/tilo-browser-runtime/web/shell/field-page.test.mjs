@@ -5134,6 +5134,69 @@ async function hostedConversationFixture(t, options = {}) {
   return tab;
 }
 
+test('hosted composer sends once on Enter and leaves line breaks and composition alone', async t => {
+  const tab = await hostedConversationFixture(t);
+  await tab.evaluate(`(async () => {
+    const {fieldSubmissions} = await import(window.hostedURL);
+    const page = document.body.appendChild(document.createElement('div'));
+    page.innerHTML = '<textarea data-submit="tilo.submit"></textarea>';
+    window.editor = page.firstChild;
+    window.sends = [];
+    fieldSubmissions(page, (field, action, _, target) => sends.push([field.value, action, target]),
+      () => window.composing);
+    editor.focus();
+  })()`);
+  const enter = async (modifiers = 0, autoRepeat = false) => {
+    await tab.send('Input.dispatchKeyEvent', {type:'keyDown', key:'Enter', code:'Enter',
+      windowsVirtualKeyCode:13, text:'\r', modifiers, autoRepeat});
+    await tab.send('Input.dispatchKeyEvent', {type:'keyUp', key:'Enter', code:'Enter'});
+  };
+  await tab.send('Input.insertText', {text:'First'});
+  await enter(8);
+  await tab.send('Input.insertText', {text:'Second'});
+  await enter();
+  await enter(0, true);
+  assert.equal(await tab.evaluate('editor.value'), 'First\nSecond');
+  assert.deepEqual(await tab.evaluate('sends'), [['First\nSecond','activate','tilo.submit']]);
+  assert.equal(await tab.evaluate(`(() => {
+    const allowed = init => editor.dispatchEvent(new KeyboardEvent('keydown',
+      {bubbles:true, cancelable:true, key:'Enter', ...init}));
+    if (![ {isComposing:true}, {ctrlKey:true}, {metaKey:true}, {altKey:true} ].every(allowed)) return false;
+    window.composing = true;
+    if (!allowed()) return false;
+    window.composing = false;
+    editor.readOnly = true;
+    if (!allowed()) return false;
+    editor.readOnly = false;
+    delete editor.dataset.submit;
+    return allowed() && sends.length === 1;
+  })()`), true);
+});
+
+test('hosted long drafts keep Send and the conversation visible', async t => {
+  const tab = await hostedConversationFixture(t);
+  for (const [width, height] of [[320,568], [1280,800]]) {
+    await tab.send('Emulation.setDeviceMetricsOverride', {width,height,deviceScaleFactor:1,mobile:false});
+    const view = await tab.evaluate(`(() => {
+      document.body.innerHTML = '<div class="tilo-view" style="--tilo-focus:blue;--tilo-fade:0s;--tilo-settle:ease">' +
+        '<section data-w="Docked"><main></main><footer><div style="display:flex;padding:8px">' +
+        '<textarea class="tilo-field" rows="1" data-w="RichInput" data-submit="tilo.submit"></textarea>' +
+        '<button>Send</button></div></footer></section></div>';
+      const field = document.querySelector('textarea');
+      const initial = field.offsetHeight;
+      field.focus();
+      field.value = 'The next step in the plan. '.repeat(140);
+      field.scrollTop = field.scrollHeight;
+      const send = document.querySelector('button').getBoundingClientRect();
+      return {grew:field.offsetHeight > initial, scroll:field.scrollTop > 0,
+        focus:getComputedStyle(field.parentElement).boxShadow !== 'none',
+        visible:send.right <= innerWidth && send.bottom <= innerHeight,
+        reading:document.querySelector('main').offsetHeight > innerHeight / 2};
+    })()`);
+    assert.deepEqual(view, {grew:true,scroll:true,focus:true,visible:true,reading:true});
+  }
+});
+
 test('hosted lines settle across replacements and yield to a same-frame scroll', async t => {
   const tab = await hostedConversationFixture(t);
   await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});

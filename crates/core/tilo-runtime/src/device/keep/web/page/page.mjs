@@ -1079,6 +1079,20 @@ export function openingDraft(page, address, typed) {
   };
 }
 
+// A field can name a default action without a form or a visible submit button.
+// Leave line breaks, completion keystrokes and native forms to the browser.
+export function fieldSubmissions(page, act, composing) {
+  page.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.defaultPrevented || event.isComposing || composing()
+      || event.keyCode === 229 || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+    const field = event.target;
+    if (!field.matches?.('textarea[data-submit],input[data-submit]') || field.readOnly
+      || field.matches(':disabled,[aria-disabled=true]') || !field.dataset.submit) return;
+    event.preventDefault();
+    if (!event.repeat) act(field, 'activate', null, field.dataset.submit);
+  });
+}
+
 function start() {
   const config = JSON.parse(document.getElementById('tilo-page-config').textContent);
   const page = document.getElementById('tilo-page');
@@ -1735,11 +1749,11 @@ function start() {
   // The app the page's acts are signed for, by its id, as the page whole last named it: none on a
   // page whose acts carry no call (the search, the front page before its desktop drew).
   let signsFor = '';
-  const act = (element, action, field = null) => {
+  const act = (element, action, field = null, target = element.dataset.t ?? null) => {
     const id = numberOf(element);
     if (!Number.isFinite(id)) return;
     if (action === 'activate') pressed = askedOf(element);
-    const asked = {id, target: element.dataset.t ?? null, action};
+    const asked = {id, target, action};
     const by = signer;
     const app = signsFor;
     if (!app || !by) { ask({act: asked}, 0, field); return; }
@@ -2259,6 +2273,7 @@ function start() {
   page.addEventListener('pointerup', pointerLetGo);
   page.addEventListener('pointercancel', () => { gesture = null; });
 
+  fieldSubmissions(page, act, () => composing);
   // A form's Enter runs what its own button runs; the browser never sends it.
   // A slider steps with its arrow keys, and an element that acts without being a button
   // presses with Enter or Space, as a native control does.

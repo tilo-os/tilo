@@ -589,6 +589,7 @@ fn a_hosted_composer_receives_the_opening_draft_as_an_edit() {
         field.contains("textarea") && field.contains("data-w=\"RichInput\""),
         "{html}"
     );
+    assert!(!field.contains("data-submit"));
     let path = page.path(id).expect("composer").to_owned();
     frame
         .perform_semantic_named(
@@ -599,4 +600,39 @@ fn a_hosted_composer_receives_the_opening_draft_as_an_edit() {
         .unwrap();
     let html = page.render(&shown(&mut frame));
     assert!(html.contains("Check the plan\nand the dates"), "{html}");
+}
+
+#[test]
+fn a_hosted_composer_runs_its_own_submit_only_when_enabled() {
+    use tilo_ui_base::a11y::Action;
+    use tilo_ui_base::accesskit_bridge::SUBMIT_TARGET;
+    use tilo_ui_base::component::{Described, Event, Intent};
+
+    for enabled in [true, false] {
+        let queue = tilo_ui_base::Intents::default();
+        let input = tilo_rich_edit::RichInput::from_props(
+            "draft",
+            tilo_rich_edit::RichInputProps {
+                enabled,
+                placeholder: Some("Ask".into()),
+                submit: Event::View(Intent::new(&queue, "draft", "submit")),
+                ..Default::default()
+            },
+        );
+        let mut frame = framed(Box::new(input), (560, 96));
+        let mut page = Page::new();
+        let html = page.render(&shown(&mut frame));
+        let id = number_of(&html, "data-w=\"RichInput\"");
+        let field = opening_tag(&html, id).unwrap();
+        if enabled {
+            assert!(field.contains("data-submit=\"tilo.submit\""), "{html}");
+        }
+        let path = page.path(id).unwrap();
+        let result = frame.perform_semantic_named(path, Some(SUBMIT_TARGET), &Action::Activate);
+        assert_eq!(
+            queue.take().len(),
+            usize::from(enabled),
+            "{result:?} {html}"
+        );
+    }
 }

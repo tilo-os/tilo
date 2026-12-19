@@ -435,7 +435,9 @@ impl RichInput {
         } else {
             Some(Box::new(move |_: &str| submit.fire(None)))
         };
-        self.line.inner_mut().set_on_submit(callback);
+        let field = self.line.inner_mut();
+        field.set_submit_name(callback.as_ref().map(|_| "send-to-send".to_owned()));
+        field.set_on_submit(callback);
     }
 }
 
@@ -544,6 +546,25 @@ impl Decorator for RichInput {
         self.line.sync(state, path);
         // A pending paste can finish during sync, with no further input.
         self.settle();
+    }
+
+    fn perform_semantic_action(
+        &mut self,
+        target: &str,
+        action: &tilo_ui_base::a11y::Action,
+        state: &mut tilo_ui_base::widget::Edits<'_>,
+        path: &tilo_ui_base::widget::ModelPath,
+    ) -> bool {
+        if target != tilo_ui_base::accesskit_bridge::SUBMIT_TARGET {
+            return self
+                .line
+                .perform_semantic_action(target, action, state, path);
+        }
+        self.follow();
+        self.settle();
+        self.line
+            .inner_mut()
+            .perform_semantic_action(target, action, state, path)
     }
 
     fn perform_action(

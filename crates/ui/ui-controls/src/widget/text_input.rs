@@ -6305,8 +6305,14 @@ impl Widget for TextInput {
         }
         // The field's accessibility default action runs the same submit Enter does.
         if target == SUBMIT_TARGET {
+            if !matches!(action, tilo_ui_base::a11y::Action::Activate)
+                || self.effectively_disabled()
+                || !self.can_submit()
+            {
+                return false;
+            }
             self.fire_submit();
-            return self.can_submit();
+            return true;
         }
         if self.semantic_target().as_deref() == Some(target)
             || (!self.id.is_empty() && self.id == target)

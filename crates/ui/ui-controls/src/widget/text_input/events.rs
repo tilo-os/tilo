@@ -22,6 +22,11 @@ impl TextInput {
         self.on_submit = callback;
     }
 
+    /// Name the default action exposed to accessibility clients when Enter submits.
+    pub fn set_submit_name(&mut self, name: Option<String>) {
+        self.submit_name = name;
+    }
+
     /// Run `callback`, with the text, when Shift+Enter is pressed in a field where Enter submits:
     /// a search asks for the match before the one it stands on.
     #[must_use]

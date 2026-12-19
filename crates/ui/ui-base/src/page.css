@@ -330,7 +330,27 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
 .tilo-ps-text{position:absolute;box-sizing:border-box;white-space:pre;overflow:visible;line-height:1;pointer-events:auto;}
 .tilo-ps-img{display:block;object-fit:fill;}
 .tilo-ps-svg{display:block;overflow:visible;}
-.tilo-field[data-w="RichInput"]:focus{box-shadow:none;}
+/* A docked message and its actions share one edge, as in ComposerRow.
+   Let the draft grow locally between frames, then scroll within its own bounds. */
+.tilo-view [data-w="Docked"] > :not(:first-child) textarea.tilo-field[data-w="RichInput"][data-submit] {
+  height:auto!important;min-height:36px!important;max-height:clamp(44px,25dvh,12lh)!important;
+  line-height:1.45;overflow-y:auto!important;overflow-wrap:anywhere;overscroll-behavior:contain;
+  caret-color:var(--tilo-accent);
+}
+.tilo-view [data-w="Docked"] > :not(:first-child) :has(> textarea[data-w="RichInput"][data-submit] + button) {
+  background:var(--tilo-raised);border-radius:calc(var(--tilo-control-radius,8px) + 8px);
+  box-shadow:inset 0 0 0 1px var(--tilo-field-edge);
+  transition:box-shadow var(--tilo-fade) var(--tilo-settle);
+}
+.tilo-view [data-w="Docked"] > :not(:first-child) :has(> textarea[data-w="RichInput"][data-submit]:focus + button) {
+  box-shadow:inset 0 0 0 1.5px var(--tilo-focus),0 0 0 3px color-mix(in srgb,var(--tilo-focus) 12%,transparent);
+}
+.tilo-view [data-w="Docked"] > :not(:first-child) textarea.tilo-field[data-w="RichInput"][data-submit]:has(+ button) {
+  background:transparent;box-shadow:none;padding-inline:8px;min-width:0;
+}
+@media (pointer:coarse){
+  .tilo-view textarea.tilo-field[data-w="RichInput"][data-submit]{font-size:max(16px,1em);}
+}
 .tilo-view img.tilo-paint{display:block;width:100%;height:100%;object-fit:contain;pointer-events:none;user-select:none;}
 .tilo-view [data-w="Slider"]{overflow:visible!important;cursor:pointer;touch-action:none;}
 .tilo-view [data-w="Slider"]>img.tilo-paint{width:calc(100% + 24px);max-width:none;margin-inline:-12px;}
