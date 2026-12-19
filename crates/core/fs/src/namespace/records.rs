@@ -608,6 +608,18 @@ impl Namespace {
         &mut self,
         records: Vec<(TreeChunk, Vec<u8>)>,
     ) -> Result<HashSet<String>, automerge::AutomergeError> {
+        self.merge_records(records).inspect_err(|_| {
+            // A failed batch keeps the edits already accepted, but returns no set of touched
+            // nodes. Recover their locations and names as on reopen before returning the error.
+            self.doc.locate_all();
+            self.rebuild_document_index();
+        })
+    }
+
+    fn merge_records(
+        &mut self,
+        records: Vec<(TreeChunk, Vec<u8>)>,
+    ) -> Result<HashSet<String>, automerge::AutomergeError> {
         let mut touched = HashSet::new();
         for (chunk, bytes) in records {
             if bytes.is_empty() {

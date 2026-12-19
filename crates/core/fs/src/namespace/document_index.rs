@@ -265,6 +265,21 @@ impl Namespace {
         self.document_index.get(&document_id).cloned()
     }
 
+    /// The kind kept in the catalogue, or the node's own kind when its record has no unique row.
+    pub(super) fn indexed_kind(&self, child: &str) -> NodeKind {
+        match self
+            .tree
+            .resource_of
+            .get(child)
+            .and_then(|record| self.document_index.get(record))
+            .filter(|row| row.node_id == child)
+        {
+            Some(row) if row.is_dir => NodeKind::Dir,
+            Some(_) => NodeKind::File,
+            None => self.kind_of(child),
+        }
+    }
+
     /// The names of the folders in the folder `ino` that a listing of it shows, from the
     /// structural index and the catalogue: no child's node is read, so counting a folder's
     /// subfolders does not cost every file beside them. A child of a folder that reaches the
@@ -275,14 +290,6 @@ impl Namespace {
         if id != ROOT_ID && (self.kind_of(id) != NodeKind::Dir || !self.reaches_root(id)) {
             return None;
         }
-        let is_dir = |child: &str| {
-            self.tree
-                .resource_of
-                .get(child)
-                .and_then(|document_id| self.document_index.get(document_id))
-                .filter(|row| row.node_id == child)
-                .map_or_else(|| self.kind_of(child) == NodeKind::Dir, |row| row.is_dir)
-        };
         Some(
             self.tree
                 .children
@@ -291,7 +298,11 @@ impl Namespace {
                 .flatten()
                 // One per node, as a listing names each: two folders a conflict left under
                 // one name are two.
-                .flat_map(|(name, ids)| ids.iter().filter(|child| is_dir(child)).map(move |_| name))
+                .flat_map(|(name, ids)| {
+                    ids.iter()
+                        .filter(|child| self.indexed_kind(child) == NodeKind::Dir)
+                        .map(move |_| name)
+                })
                 .cloned()
                 .collect(),
         )

@@ -1925,6 +1925,21 @@ impl Namespace {
         Some(self.node_attr(ino, &child, &meta))
     }
 
+    /// Live children in raw name order, including every node sharing a name. The structural
+    /// index keeps that order on edits and rebuilds it on load. An empty indexed name can
+    /// stand for a missing name in an older record, which a listing skips.
+    fn listed_children(&self, parent: &str) -> impl Iterator<Item = (&NodeId, &FileNameV1)> {
+        self.tree
+            .children
+            .get(parent)
+            .into_iter()
+            .flatten()
+            .flat_map(|(name, ids)| ids.iter().map(move |id| (id, name)))
+            .filter(|(id, name)| {
+                self.reaches_root(id) && (!name.as_bytes().is_empty() || self.name_of(id).is_some())
+            })
+    }
+
     pub fn readdir(&mut self, ino: u64) -> Option<Vec<(u64, FileType, FileNameV1)>> {
         let id = self.ino_to_id.get(&ino)?.to_string();
         if id != ROOT_ID {
@@ -1945,19 +1960,12 @@ impl Namespace {
             (parent_ino, FileType::Directory, "..".into()),
         ];
 
-        let mut kids: Vec<(String, FileNameV1, NodeKind)> = self
-            .children(&id)
-            .into_iter()
-            .filter(|c| self.reaches_root(c))
-            .filter_map(|c| {
-                // A listed entry's name and kind come from one read of its node: a folder of a
-                // thousand entries asks the document for each once, not twice.
-                let node = self.node(&c)?;
-                let name = read_name(&self.doc, &node, "name")?;
-                Some((c, name, node_kind(&self.doc, &node)))
-            })
+        // Collect before assigning inodes, which borrows the namespace for writing.
+        let kids: Vec<_> = self
+            .listed_children(&id)
+            .map(|(child, name)| (NodeId::clone(child), name.clone(), self.indexed_kind(child)))
             .collect();
-        kids.sort_by(|a, b| a.1.cmp(&b.1));
+        out.reserve(kids.len());
         for (cid, name, kind) in kids {
             let cino = self.ino_for_id(&cid);
             out.push((cino, kind.to_file_type(), name));
