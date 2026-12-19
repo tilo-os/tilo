@@ -1561,6 +1561,31 @@ textarea.w-input.title[data-single-line] {
 }
 .w-nav-content:has(> .w-scroll > .w-page[data-layout-page]:only-child) { padding: 0; }
 .w-nav-content > .w-scroll:has(> .w-page[data-layout-page]:only-child) { container: document-page / inline-size; }
+/* A document can be short inside a tall desktop. Measure the allocated
+   scroll pane, leaving content-sized and embedded pages free to grow. */
+.w-nav-content[data-kind="document"] > .w-scroll.fill:has(> .w-page[data-layout-page]:only-child) {
+  container-type: size;
+}
+/* Let the gaps expand continuously as the person resizes the window.
+   The groups around a section rule already supply its minimum gutters. */
+@container document-page (height > 0px) {
+  .w-nav-content[data-kind="document"] > .w-scroll.fill > .w-page[data-layout-page]:only-child {
+    --section-space: clamp(0px, 5cqb - 20px, 8px);
+    padding-block: clamp(10px, 10cqb - 30px, 24px) clamp(10px, 20cqb - 70px, 40px);
+    @media (max-width: 768px) {
+      padding-block: clamp(10px, 10cqb - 30px, 16px) clamp(10px, 20cqb - 70px, 28px);
+    }
+    & .w-col > .w-rule:first-child { margin-block: var(--section-space); }
+    & .w-disclosure.dense > .w-disclosure-body:has(> .w-list-row):not(:has(> :not(.w-list-row))) {
+      padding-block: min(4px, 2px + var(--section-space)) min(6px, 2px + var(--section-space));
+      gap: min(8px, 2px + var(--section-space));
+      & > .w-list-row {
+        padding-block: calc(4px + var(--section-space) / 2);
+        min-height: 44px;
+      }
+    }
+  }
+}
 @container document-page (width < 400px) {
   .w-page[data-layout-page] .w-input.title { font-size: 19px; }
 }

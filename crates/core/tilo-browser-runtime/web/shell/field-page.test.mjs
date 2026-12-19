@@ -4007,6 +4007,41 @@ test('crowded docks keep both ends reachable when magnified on every edge', asyn
   await tab.evaluate('pane.dispose()');
 });
 
+test('document sections adapt to their own window and keep long notes scrollable', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    document.body.innerHTML = '<div class="w-nav-content" data-kind="document" style="width:520px">' +
+      '<div class="w-scroll fill"><div class="w-page" data-layout-page><div class="w-col" style="gap:14px">' +
+      '<div style="height:128px">Q3 plan</div><div class="w-col" style="gap:14px"><hr class="w-rule">' +
+      '<details class="w-disclosure dense" open><summary class="w-disclosure-header">Sub-notes</summary>' +
+      '<div class="w-disclosure-body">' + ['Standups','Interviews'].map(title =>
+        '<div class="w-list-row interactive"><div class="w-row-main"><div class="w-row-title-line">' +
+        title + '</div><div class="w-row-sub">Notes from the team</div></div></div>').join('') +
+      '</div></details><textarea class="w-input" style="height:46px"></textarea></div></div></div></div></div>';
+    window.pane = document.querySelector('.w-nav-content');
+    window.scroller = pane.firstChild;
+    window.reply = pane.querySelector('textarea');
+    window.resizeNote = height => {
+      pane.style.height = height + 'px';
+      return reply.getBoundingClientRect().bottom - scroller.getBoundingClientRect().top;
+    };
+  })()`);
+  const [short, middle, tall, targets] = await tab.evaluate(`[
+    resizeNote(386), resizeNote(480), resizeNote(620),
+    [...pane.querySelectorAll('.w-list-row')].every(row=>row.offsetHeight >= 44)
+  ]`);
+  assert.ok(short <= 386 && short < middle && middle < tall && targets);
+  await tab.evaluate(`resizeNote(300);
+    const list = pane.querySelector('.w-disclosure-body');
+    for (let i = 0; i < 12; i++) list.append(list.firstChild.cloneNode(true));
+    reply.focus();`);
+  await tab.send('Input.insertText', {text:'Ready for review'});
+  await tab.waitFor(`reply.getBoundingClientRect().bottom <= scroller.getBoundingClientRect().bottom`);
+  assert.deepEqual(await tab.evaluate('[reply.value, scroller.scrollTop > 0, pane.scrollTop]'), ['Ready for review',true,0]);
+});
+
 test('a narrow desktop keeps page gutters, card actions and disclosure rows aligned', async t => {
   const tab = await fixture(t);
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
