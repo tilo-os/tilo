@@ -290,6 +290,43 @@ fn a_small_screen_keeps_stop_in_reach_outside_the_shared_window() {
 }
 
 #[test]
+fn desktop_bars_keep_stop_and_microphone_accessible_on_touch() {
+    for preset in ["the windows preset", "the macos preset"] {
+        let mut shell =
+            StagedWindow::staged(preset, (320, 568), Theme::dark().with_reduce_motion(true));
+        shell
+            .harness
+            .set_interaction_environment(tilo_ui_base::interaction::InteractionEnvironment::TOUCH);
+        shell.harness.relayout();
+        reading(
+            &mut shell,
+            "sound",
+            &json!({"uses": [{
+                "client_id": 7, "pid": 4242, "app_id": "so.tilo.meet", "label": "Meet",
+                "binary": "meet", "kind": "microphone",
+            }]}),
+        );
+        sharing(&mut shell, &pending_share());
+        assert!(
+            shell.shows("Meet is using the microphone"),
+            "{:?}",
+            shell.said()
+        );
+        shell.tap("Sharing 1 window");
+        shell.tap("Stop sharing");
+        assert_eq!(shell.called.called().1, "stop");
+        assert_eq!(shell.called.argument("tab"), Value::text(LOCAL));
+        sharing(&mut shell, &json!({"starting": [], "sharing": []}));
+        assert!(!shell.shows("Sharing 1 window"));
+        shell.tap("Meet is using the microphone");
+        assert_eq!(
+            shell.called.argument("surface"),
+            Value::text("quick-settings")
+        );
+    }
+}
+
+#[test]
 fn a_small_window_can_close_find_without_stopping_a_share() {
     let mut shell = desk(false, "live", (320, 568));
     let host = shell.instance.host().unwrap();

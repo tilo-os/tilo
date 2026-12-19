@@ -384,8 +384,7 @@ impl StagedWindow {
             .collect()
     }
 
-    /// Press the control `name` where it stands, as a person does.
-    pub(crate) fn press(&mut self, name: &str) {
+    fn control_center(&self, name: &str) -> (f64, f64) {
         // A row is named for what it shows: its title, then what stands beside it ("Sony
         // WH-1000XM5, Connected"). The press names the title.
         let bare = |shown: &str| shown == name || shown.starts_with(&format!("{name}, "));
@@ -404,8 +403,20 @@ impl StagedWindow {
                 },
                 |node| node.bounds.expect("the control's bounds"),
             );
-        self.harness
-            .click_at(f64::midpoint(at.x0, at.x1), f64::midpoint(at.y0, at.y1));
+        (f64::midpoint(at.x0, at.x1), f64::midpoint(at.y0, at.y1))
+    }
+
+    /// Press the control `name` where it stands, as a person does.
+    pub(crate) fn press(&mut self, name: &str) {
+        let (x, y) = self.control_center(name);
+        self.harness.click_at(x, y);
+        self.exchange();
+    }
+
+    /// A touch must land without a mouse move switching the shell to pointer sizing first.
+    pub(crate) fn tap(&mut self, name: &str) {
+        let (x, y) = self.control_center(name);
+        self.harness.tap_at(x, y);
         self.exchange();
     }
 

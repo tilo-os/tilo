@@ -285,6 +285,13 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         // Keep the tray clear even at the largest scale. A long run takes
         // the whole scrolling lane, including the unused leading space.
         let tiles = count
+        // A taskbar can be the only system bar on the display. Leave the
+        // live controls outside the scrollable run even on a full shelf.
+        let tray = not bar_shows(s)
+        let sharing = tray
+            and (not device.shares.sharing.is_empty() or not device.shares.starting.is_empty())
+        let recording = tray and not device.sound.uses.is_empty()
+        let reserve = 144.0 + if sharing { 48.0 } else { 0.0 } + if recording { 48.0 } else { 0.0 }
         // A small tablet can fit the pinned apps before it can fit a
         // separate clock, bell and person. Keep Edit desktop beside the
         // clock menu and use the saved scale again when there is room.
@@ -295,7 +302,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
             and span < 16.0 * space.rem + tiles.to_float() * 54.0 * s.dock_scale
         let fitting_width = if pack { span } else { compact_width }
         let fitting = fitting_width > 0.0
-        let tight = fitting and fitting_width < 144.0 + 48.0 * tiles.to_float()
+        let tight = fitting and fitting_width < reserve + 48.0 * tiles.to_float()
         // Keep the launcher within thumb reach while the active window
         // scrolls into view. Respect a custom order, and put it back in
         // the drag run for editing or a continuous magnification wave.
@@ -308,12 +315,13 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
             preview
         } else if fitting {
             s.dock_scale.min(
-                ((fitting_width - 144.0) / tiles.max(1).to_float() - 4.0).max(48.0) / 48.0,
+                ((fitting_width - reserve) / tiles.max(1).to_float() - 4.0).max(48.0) / 48.0,
             )
         } else { s.dock_scale }
         let centered = s.preset == .windows
             and space.width_class == .wide
-            and space.width > 28.0 + tiles.to_float() * 4.0 * s.dock_scale
+            and space.width
+                > 28.0 + (reserve - 144.0) * 2.0 / space.rem + tiles.to_float() * 4.0 * s.dock_scale
         row(fill, gap: if fitting or centered { .none } else { .sibling }, align: .center) {
             if centered {
                 spacer()
@@ -400,6 +408,12 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                     ui.Button("Edit desktop", icon: .settings, icon_only: true, role: .plain) {
                         on press: edit_desktop(s, "dock")
                     }
+                }
+                if sharing {
+                    continuity_offer(false, true)
+                }
+                if recording {
+                    capture_status(true)
                 }
                 clock_or_news(fitting, bar_is_narrow(space.width), true, tight_tray: tight or pack)
             }

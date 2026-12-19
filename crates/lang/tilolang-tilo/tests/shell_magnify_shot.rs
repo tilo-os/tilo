@@ -1047,25 +1047,10 @@ fn a_crowded_taskbar_follows_the_front_place_and_reveals_restore() {
         edge > 0 && edge * 4 < middle * 3,
         "Files at the cut edge {edge}, in the middle {middle}"
     );
-    let tap = |shell: &mut StagedWindow, label: &str| {
-        let r = shell
-            .accessible()
-            .into_iter()
-            .find_map(|node| {
-                (node.name.as_deref() == Some(label))
-                    .then_some(node.bounds)
-                    .flatten()
-            })
-            .unwrap_or_else(|| panic!("missing {label}"));
-        shell
-            .harness
-            .tap_at(f64::midpoint(r.x0, r.x1), f64::midpoint(r.y0, r.y1));
-        shell.exchange();
-    };
-    tap(&mut shell, "Minimize");
+    shell.tap("Minimize");
     assert!(visible(&shell, "Restore Tasks"), "{:?}", shell.said());
     assert_eq!(launcher(&shell), start);
-    tap(&mut shell, "Restore Tasks");
+    shell.tap("Restore Tasks");
     assert_eq!(launcher(&shell), start);
     assert!(visible(&shell, "Tasks"));
 

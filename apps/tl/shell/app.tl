@@ -929,15 +929,22 @@ view capture_status(compact: Bool) {
     if not uses.is_empty() {
         let listening = uses.any(u -> u.kind == .microphone)
         let watching = uses.any(u -> u.kind == .camera)
-        let first = uses.first()
-        let more = uses.len() - 1
-        let label = if let taking = first {
-            if more == 0 {
-                "Watching {taking.label}"
+        let label = if watching and listening {
+            "Camera and microphone in use"
+        } else if let taking = uses.first() {
+            let more = uses.len() - 1
+            if watching {
+                if more == 0 {
+                    "{taking.label} is using the camera"
+                } else {
+                    "{taking.label} and {more} more are using the camera"
+                }
+            } else if more == 0 {
+                "{taking.label} is using the microphone"
             } else {
-                "Watching {taking.label} and {more} more"
+                "{taking.label} and {more} more are using the microphone"
             }
-        } else { "Watching" }
+        } else { "Capture in progress" }
         ui.Button(
             label,
             icon: if watching { .camera } else { .mic },

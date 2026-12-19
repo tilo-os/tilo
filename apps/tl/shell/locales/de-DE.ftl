@@ -1399,9 +1399,12 @@ d-dgtjjxex = Menü der Person
     .w-you = Du
 
 d-zlo3t3an = Aufnahmestatus
-    .w-watching = { $label } sieht zu
-    .w-watching-and-more = { $label } und { $more } weitere sehen zu
-    .w-watching-2 = Sieht zu
+    .w-camera-and-microphone-in-use = Kamera und Mikrofon werden verwendet
+    .w-is-using-the-camera = { $label } verwendet die Kamera
+    .w-and-more-are-using-the-camera = { $label } und { $more } weitere verwenden die Kamera
+    .w-is-using-the-microphone = { $label } verwendet das Mikrofon
+    .w-and-more-are-using-the-microphone = { $label } und { $more } weitere verwenden das Mikrofon
+    .w-capture-in-progress = Aufnahme läuft
 
 d-fcxy4mu5 = Shell-Ansicht
     .w-edit-desktop = Schreibtisch bearbeiten

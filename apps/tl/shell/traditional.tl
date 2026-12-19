@@ -768,13 +768,19 @@ view traditional_bar() {
         BarRoom.roomy
     } else if space.compact { BarRoom.one } else { BarRoom.menus }
     let s = shell
+    let sharing = not device.shares.sharing.is_empty() or not device.shares.starting.is_empty()
+    let recording = not device.sound.uses.is_empty()
     // At large text sizes share one tray menu, as on a narrow taskbar.
     // Never bring back a clock or status group the person turned off.
     let tight_tray = space.compact
-        and space.width < 19.0
+        and (space.width < 19.0 or sharing or recording)
         and s.bar_parts.any(part -> part.shown and part.kind == .clock)
         and s.bar_parts.any(part -> part.shown and part.kind == .status)
-    row(gap: .tight, align: .center, fill) {
+    row(
+        gap: if room == .roomy { .related } else if tight_tray { .none } else { .tight },
+        align: .center,
+        fill,
+    ) {
         for part in s.bar_parts {
             if part.shown {
                 if part.kind == .menu {
@@ -822,11 +828,19 @@ view traditional_bar() {
                         people_button(hide_faces: false)
                     }
                 } else if part.kind == .status {
-                    if not space.compact {
-                        volume_status()
+                    // Keep Stop available after switching or minimizing the shared window.
+                    // The camera and microphone already open the device controls.
+                    if sharing {
+                        continuity_offer(room == .roomy, true)
                     }
-                    network_status()
-                    battery_status(space.compact)
+                    capture_status(true)
+                    if not space.compact or not (sharing or recording) {
+                        if not space.compact and (room == .roomy or not recording) {
+                            volume_status()
+                        }
+                        network_status()
+                        battery_status(space.compact)
+                    }
                     if tight_tray {
                         clock_or_news(true, true, true, true)
                     } else {
