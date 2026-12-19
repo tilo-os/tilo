@@ -3186,6 +3186,19 @@ class AssistantProviderForm(unittest.TestCase):
         self.assertGreaterEqual(self.now, 0.2)
         self.driver.op(self.gone)
 
+    def test_shell_names_the_page_and_app_but_the_window_names_only_the_page(self):
+        self.window["title"] = "Models & keys"
+        area = self.window["surface"]["geometry"]
+        frame = {"name": "Models & keys — Assistant", "rect": area, "shown": area,
+                 "pressable": True, "identity": "tl:so.tilo.shell:root-oomdh5mi\x1f5\x1fbring_forward"}
+        self.session.targets.return_value = [self.button, frame]
+        self.driver.op(self.save)
+        self.session.click_at.assert_called_once_with(245, 196)
+        frame["name"] = "Models & keys — Settings"
+        with self.assertRaisesRegex(walk.Failed, "another control covers"):
+            self.driver.op(self.save)
+        self.session.click_at.assert_called_once_with(245, 196)
+
     def test_only_the_button_in_the_edited_window_can_be_pressed(self):
         other = dict(self.button, rect=[200, 8, 90, 32], shown=[200, 8, 90, 32])
         self.session.targets.return_value = [other, self.button]

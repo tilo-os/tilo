@@ -2013,15 +2013,18 @@ def into_view(session: Session, selector, window: dict | None, target: dict, *, 
     raise Failed(f"the control {selector!r} is outside its window")
 
 
-def window_frame(window, targets):
+def window_frame(window, targets, app_name):
     """The shell's WindowFrame binds bring_forward to its bar. The frame bounds
     are also the entire content area, inside which it is the parent, not a popup."""
     area = (window.get("surface") or {}).get("geometry")
     title = window.get("title")
     if window.get("active") is not True or not area or not title:
         return None
+    # A named page keeps its own title on the surface. The shell adds the
+    # app's display name to the frame, as in “Models & keys — Assistant”.
+    titles = (title, f"{title} — {app_name}") if app_name else (title,)
     frames = [t for t in targets if t.get("shown") == area and t.get("rect") == area
-              and t.get("name") == title and re.fullmatch(
+              and t.get("name") in titles and re.fullmatch(
                   r"tl:so\.tilo\.shell:root-oomdh5mi\x1f[^\x1f]+\x1fbring_forward",
                   t.get("identity") or "")]
     return frames[0] if len(frames) == 1 else None
@@ -3700,7 +3703,7 @@ class Walk:
         if not part:
             return None
         x, y, w, h = part
-        frame = window_frame(window, offered)
+        frame = window_frame(window, offered, self.spec.get("said"))
         for other in offered:
             if other is button or other is frame or not other.get("pressable") or not drawn(other):
                 continue
