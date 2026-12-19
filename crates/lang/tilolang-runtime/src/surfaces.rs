@@ -964,27 +964,34 @@ impl Core {
                 empty("ui.SearchButton", &format!("{key}~{part}~search")),
             )?;
         }
+        // Commands from both passes share a single fallback section after named groups.
+        let mut fallback = Vec::new();
+        let mut append = |mut node: NodeBuild| {
+            if node.props.contains_key("in_menu")
+                && let Some(group) = &other
+                && !node.props.contains_key("group")
+            {
+                node.props.insert("group".to_owned(), Value::text(group));
+                fallback.push(node);
+                Ok(())
+            } else {
+                self.put_in_part(shell, part, node)
+            }
+        };
         for (index, action) in by_place.into_iter().flatten().enumerate() {
             let primary = flag(&action, PRIMARY);
-            let mut node = Self::action_button(
+            let node = Self::action_button(
                 &action,
                 &format!("{key}~{part}~action-{index}"),
                 entry,
                 true,
             );
-            if node.props.contains_key("in_menu")
-                && let Some(group) = &other
-            {
-                node.props
-                    .entry("group".to_owned())
-                    .or_insert_with(|| Value::text(group));
-            }
             // The window's main action leads the actions of its bar: it stands where a person
             // looks first, and the app's own controls follow it.
             if primary {
                 self.put_in_part_front(shell, part, node)?;
             } else {
-                self.put_in_part(shell, part, node)?;
+                append(node)?;
             }
         }
         // What the view left unplaced stands in the bar's own "…", beside what does not fit in
@@ -996,9 +1003,12 @@ impl Core {
             node.props.insert("in_menu".to_owned(), on_off(true));
             // The run an action stands in folds into one row of the bar's menu, as it does in a
             // header's: the system's one Export… lists the formats under it.
-            if let Some(group) = opt_text(action, GROUP).or(other.as_deref()) {
+            if let Some(group) = opt_text(action, GROUP) {
                 node.props.insert("group".to_owned(), Value::text(group));
             }
+            append(node)?;
+        }
+        for node in fallback {
             self.put_in_part(shell, part, node)?;
         }
         self.costs

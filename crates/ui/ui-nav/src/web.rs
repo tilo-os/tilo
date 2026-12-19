@@ -281,6 +281,10 @@ fn header_actions(
         let mut inline_items: Vec<&str> = Vec::new();
         let mut overflow_items: Vec<&str> = Vec::new();
         for item in items {
+            if item.starts_with(r#"<details class="w-menu-group">"#) {
+                overflow_items.push(item);
+                continue;
+            }
             let is_inline_eligible = item.contains("class=\"w-btn primary")
                 || item.contains("role=\"tablist\"")
                 || item.contains("class=\"w-seg\"")

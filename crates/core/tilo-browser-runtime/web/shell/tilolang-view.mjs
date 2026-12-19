@@ -595,6 +595,8 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   // the app supplies or releases control, apply its new state instead.
   const keepOpen = existing.tagName === 'DETAILS' && (
     existing.classList.contains('w-overflow-menu') ||
+    (existing.matches('.w-menu-group') && next.matches('.w-menu-group') &&
+      existing.firstElementChild?.textContent === next.firstElementChild?.textContent) ||
     (existing.matches('.w-disclosure:not([data-expanded])') && !next.hasAttribute('data-expanded'))
   );
   for (const attr of existing.getAttributeNames()) {
@@ -8025,7 +8027,11 @@ export function mountTilolangApp({
   // A person card or submenu inside the sheet also owns app menu state.
   surface.addEventListener('toggle', ev => {
     const tools = ev.target;
-    if (ev.newState !== 'closed' || !tools.matches('.w-msg > .w-hover-toolbar[popover]')) return;
+    if (ev.newState !== 'closed') return;
+    if (tools.matches('details.w-overflow-menu:not([open])')) {
+      for (const group of tools.querySelectorAll('details.w-menu-group[open]')) group.open = false;
+    }
+    if (!tools.matches('.w-msg > .w-hover-toolbar[popover]')) return;
     // Restore normal hover behavior if the primary input device changes.
     delete tools.dataset.excerpt;
     delete tools.dataset.stamp;

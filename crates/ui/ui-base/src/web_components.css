@@ -3959,6 +3959,9 @@ button.w-change-mark {
     transform: rotate(45deg);
   }
   &[open] > summary::after { transform: rotate(135deg); }
+  @media (prefers-reduced-motion: no-preference) {
+    & > summary::after { transition: transform var(--tilo-move, 160ms) var(--tilo-settle, ease-out); }
+  }
   & > button { width: 100%; padding-inline-start: 24px; }
 }
 .w-menu-sep { flex: none; height: 1px; background: var(--tilo-menu-rule, var(--tilo-border)); margin: 4px 6px; }
@@ -6482,6 +6485,11 @@ dialog.w-emoji-pane {
 .w-nav-actions .w-overflow-menu[open] > .w-menu-popup {
   width: min(292px, 88vw); min-width: 0; box-sizing: border-box;
   scrollbar-width: thin; overscroll-behavior: contain;
+  transform-origin: calc(100% - 18px) top;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: opacity var(--tilo-fade, 120ms) ease-out, scale var(--tilo-move, 160ms) var(--tilo-settle, ease-out);
+    @starting-style { opacity: 0; scale: .965; }
+  }
   & > .w-menu-wrap { flex: none; flex-direction: column; }
   & > .w-menu-wrap.open > .w-menu-popup {
     position: static; min-width: 0; max-height: none; overflow: visible;

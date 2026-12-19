@@ -355,6 +355,26 @@ fn is_own_assistant_thread(me: Actor, thread: chat.Thread) -> Bool {
     }
 }
 
+/// Keep the two setup destinations beside the first question. The shell
+/// groups the other published commands under Other actions.
+template view setup_window(a: Assistant, draft: State<RichText>, p: models.ModelProviders) {
+    ui.NavShell(content_kind: .page, title: std.say("Assistant")) {
+        menu: {
+            ui.ContextMenu {
+                ui.MenuItem("Models & API keys", icon: .key) {
+                    on choose: open_model_settings(a)
+                }
+                ui.MenuItem("Workspace permissions", icon: .shield) {
+                    on choose: open_permissions_settings(a)
+                }
+            }
+        }
+        content: {
+            making(a, draft, p)
+        }
+    }
+}
+
 /// The window: setting up a model while the workspace has none, making the assistant while it has
 /// none, and the full Assistant workspace (main chat, sub-agents, skills, and supervision) once
 /// it has.
@@ -388,11 +408,7 @@ view window(a: Assistant) {
             on act: open_model_settings(a)
         }
     } else if not has_model(p) {
-        ui.NavShell(content_kind: .page, title: std.say("Assistant")) {
-            content: {
-                making(a, main_draft, p)
-            }
-        }
+        setup_window(a, main_draft, p)
     } else if let why = unreadable(workspace.agents) {
         ui.EmptyState(
             "The workspace's agents could not be read",
@@ -402,11 +418,7 @@ view window(a: Assistant) {
         )
     } else {
         match main_assistant(workspace.agents) {
-            .none => ui.NavShell(content_kind: .page, title: std.say("Assistant")) {
-                content: {
-                    making(a, main_draft, p)
-                }
-            },
+            .none => setup_window(a, main_draft, p),
             .some(ag) => match chat.agent_member(ag) {
                 .none => ui.NavShell(
                     content_kind: .page,

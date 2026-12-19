@@ -2247,8 +2247,10 @@ impl WebNodeHost<'_> {
     // disclosure of consecutive commands in one group is local to the page.
     fn render_menu_rows(&self, children: &[&Node], out: &mut String) {
         fn group(node: &Node) -> Option<&str> {
-            if component_name(&node.kind) != Some("MenuItem") {
-                return None;
+            match component_name(&node.kind) {
+                Some("MenuItem") => {}
+                Some("Button") if node.props.get("in_menu").and_then(wire_bool) == Some(true) => {}
+                _ => return None,
             }
             node.props
                 .get("group")
@@ -2366,7 +2368,10 @@ impl WebHost for WebNodeHost<'_> {
             self.render_child(&named, out);
             return;
         }
-        if part == "items" && component_name(&self.node.kind) == Some("MenuButton") {
+        if matches!(
+            (component_name(&self.node.kind), part),
+            (Some("MenuButton"), "items") | (Some("NavShell"), "actions" | "overview_actions")
+        ) {
             self.render_menu_rows(&children, out);
             return;
         }
@@ -3757,6 +3762,49 @@ mod tests {
         let calendar = render(&row);
         assert!(calendar.contains(&tilo_ui_base::format::day_heading_short(day)));
         assert!(!calendar.contains("tone-danger"));
+    }
+
+    #[test]
+    fn a_window_keeps_related_commands_together_in_more() {
+        use tilo_render_protocol::patch::{Event, ResourceRef};
+        let mut window = WebWindow::new((640, 480), Theme::dark());
+        let mut shell = Node::empty("ui.NavShell", "assistant");
+        let mut actions = Node::empty("part", "commands");
+        actions
+            .props
+            .insert("name".into(), WireVal::text("actions"));
+        for (key, grouped) in [("Models", false), ("Rename", true), ("Archive", true)] {
+            let mut button = Node::empty("ui.Button", key);
+            button.props.insert("label".into(), WireVal::text(key));
+            button
+                .props
+                .insert("in_menu".into(), WireVal::Bool(grouped));
+            button
+                .props
+                .insert("group".into(), WireVal::text("Chats & tasks"));
+            button.events.insert("press".into(), Event::default());
+            actions.children.push(button);
+        }
+        shell.children.push(actions);
+        window.apply(ToUi::Open {
+            level: Level::Root,
+            target: ResourceRef {
+                id: "assistant".into(),
+                ty: "Assistant".into(),
+            },
+            tree: shell,
+            front: None,
+            capture_protected: false,
+        });
+        let html = window.render();
+        let (before, group) = html
+            .split_once(r#"<details class="w-menu-group">"#)
+            .expect("a group");
+        assert!(before.contains("Models"));
+        let (rows, _) = group.split_once("</details>").expect("the group ends");
+        assert!(rows.contains("Chats &amp; tasks"));
+        assert!(rows.contains(r#"data-k="Rename""#) && rows.contains(r#"data-k="Archive""#));
+        assert_eq!(rows.matches(r#"data-ev="press""#).count(), 2);
     }
 
     #[test]
