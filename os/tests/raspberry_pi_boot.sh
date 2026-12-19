@@ -96,25 +96,38 @@ PY
   disk="$dir/disk.img"
   truncate -s 100M "$disk"
   printf 'label: gpt\nstart=2048, size=196608, type=U\n' | sfdisk "$disk" >/dev/null
+  python3 -I "$repo/os/tests/board_boot_fixture.py" "$dir" "$dir/fat.img" "$board" "$other"
   dd if="$dir/fat.img" of="$disk" bs=1M seek=1 conv=notrunc,sparse status=none
   mkdir "$dir/disk"
   qemu-img convert -f raw -O qcow2 "$disk" "$dir/disk/disk.qcow2"
   printf '%s\n' "$board" > "$dir/board"
   printf 'test revision\n' > "$dir/revision"
   printf 'test digest\n' > "$dir/digest"
-  (cd "$repo" && bash tools/ci/publish/board-media.sh sd "$board" "$dir" "$dir/export")
+  (cd "$repo" && bash tools/ci/publish/board-media.sh sd "$board" "$dir" "$dir/export" "$dir")
   (cd "$dir/export" && sha256sum -c SHA256SUMS && test -s uboot-tools-*.src.rpm)
   zstd -dc "$dir/export/tilo-dev-$board.img.zst" | cmp "$disk" -
   mkdir "$dir/bad"
-  if python3 -I "$helper" "$other" "$dir/bad" --verify-disk "$disk" 2>"$dir/log"; then
+  if python3 -I "$helper" "$other" "$dir/bad" --verify-disk "$disk" "$dir" 2>"$dir/log"; then
     echo "accepted a $board disk as $other" >&2
     exit 1
   fi
   grep -Fq 'unexpected device trees' "$dir/log"
+  # Keep the D0 firmware intact but give Linux the original Pi 5 tree.
+  if [[ $board == raspberry-pi-5-d0 ]]; then
+    mkdir "$dir/swapped"
+    read -r _ uki < "$dir/boot.conf"
+    mcopy -o -i "$disk@@1048576" "$dir/$other.efi" "::$uki"
+    if python3 -I "$helper" "$board" "$dir/swapped" --verify-disk "$disk" "$dir" 2>"$dir/log"; then
+      echo "accepted an original Pi 5 kernel image on a D0 disk" >&2
+      exit 1
+    fi
+    grep -Fq "bcm2712-d-rpi-5-b.dtb" "$dir/log"
+    mcopy -o -i "$disk@@1048576" "$dir/$board.efi" "::$uki"
+  fi
   mkdir "$dir/damaged"
   printf 'broken' > "$dir/broken"
   mcopy -o -i "$disk@@1048576" "$dir/broken" ::/u-boot.bin
-  if python3 -I "$helper" "$board" "$dir/damaged" --verify-disk "$disk" 2>"$dir/log"; then
+  if python3 -I "$helper" "$board" "$dir/damaged" --verify-disk "$disk" "$dir" 2>"$dir/log"; then
     echo "accepted a corrupt bootloader on $board" >&2
     exit 1
   fi

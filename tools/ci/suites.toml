@@ -2147,6 +2147,11 @@ reason = "checks both Pi firmware sets with the pinned ARM64 EFI loader and offl
 check = "os-raspberry-pi-boot"
 
 [[unrequired]]
+suite = "os/tests/board_boot_fixture.py"
+reason = "writes the bootc entry and kernel fixture for SD and USB tests using the OS VM image's FAT tools"
+check = "os-board-usb-boot"
+
+[[unrequired]]
 suite = "os/tests/board_usb_boot.sh"
 reason = "checks ThinkPad and Apple USB disks using the ARM64 EFI application and GPT and FAT tools in the OS VM image"
 check = "os-board-usb-boot"

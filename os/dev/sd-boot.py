@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 
 DEV = Path(__file__).resolve().parent
 sys.path.insert(0, str(DEV))
@@ -92,7 +93,7 @@ def verify_disk(board, stage, disk):
     if board in ROCKCHIP_BOARDS:
         if sector_size != 512 or start != 32768:
             raise ValueError("Rockchip requires the EFI system partition at 16 MiB")
-        return
+        return image
     # Extract every root-level tree to catch a leftover for a different Pi.
     subprocess.run(["mcopy", "-i", image, "::/*.dtb", stage], check=True)
     trees = {path.name.casefold() for path in stage.iterdir() if path.suffix.casefold() == ".dtb"}
@@ -104,6 +105,7 @@ def verify_disk(board, stage, disk):
     files = verified_files(board, stage)
     if (stage / "config.txt").read_bytes() != files["config.txt"]:
         raise ValueError("unexpected SD boot configuration")
+    return image
 
 
 def install(board, stage, esp):
@@ -139,7 +141,7 @@ def main():
     parser.add_argument("board", choices=[*BOARD_FILES, *ROCKCHIP_BOARDS])
     parser.add_argument("stage", type=Path)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--verify-disk", type=Path, metavar="RAW")
+    mode.add_argument("--verify-disk", type=Path, nargs=2, metavar=("RAW", "KERNEL_LAYER"))
     mode.add_argument("--install", type=Path, metavar="ESP")
     mode.add_argument("--check-profile", action="store_true", help="check the image profile on stdin before staging")
     args = parser.parse_args()
@@ -153,7 +155,10 @@ def main():
         if args.board in ROCKCHIP_BOARDS:
             return
     if args.verify_disk is not None:
-        verify_disk(args.board, args.stage, args.verify_disk)
+        from board_boot import verify_uki
+        raw, kernel = args.verify_disk
+        image = verify_disk(args.board, args.stage, raw)
+        verify_uki(args.board, args.stage, image, kernel, medium="sd")
     elif args.install is None:
         prepare(args.board, args.stage)
     else:
@@ -163,5 +168,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, tarfile.TarError, subprocess.SubprocessError) as error:
         sys.exit(f"SD boot files: {error}")

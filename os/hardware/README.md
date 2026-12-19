@@ -1006,15 +1006,22 @@ Stop if either check fails. In your disk image writer, choose the resulting
 writing. Keep the original boot media available for recovery.
 
 The export comes from the QCOW2 disk built by `os-board-<profile>`.
-It checks that decompressing the image reproduces the raw disk. The
-checksums detect damage. They do not establish who produced the disk.
+Before compression the exporter follows the boot entry on the card. It
+checks the selected UKI against the deployment digest and compares its
+Linux device tree byte for byte with the tree for this profile in the
+matching kernel layer. This catches a wrong board revision even when
+two boards use the same loader. It then checks that decompressing the
+image reproduces the raw disk. The checksums detect damage. They do
+not establish who produced the disk.
 
 ### Raspberry Pi boot files
 
 For Raspberry Pi, the exporter reads the EFI partition on the converted
-disk to verify the firmware, device tree, U-Boot, configuration and ARM64
-loader. The directory includes the source revision, OS image digest,
-firmware licence, U-Boot licence and matching Fedora U-Boot source RPM.
+disk to verify the firmware, U-Boot, configuration and ARM64 loader.
+It also checks the tree supplied to U-Boot separately from the Linux
+tree. On the CM4 these have different filenames. The directory includes
+the source revision, OS image digest, firmware licence, U-Boot licence
+and matching Fedora U-Boot source RPM.
 
 For a quick packaging check across all five profiles, run
 `t test os-raspberry-pi-boot`. It uses an ARM64 EFI test application on

@@ -2,10 +2,11 @@
 # A whole development system for a spare SD card or external SSD. Never emit a live
 # installer catalogue entry or a release receipt for these bytes.
 set -euo pipefail
-medium=${1:?usage: board-media.sh sd|usb BOARD BOARD_OUTPUT OUT [KERNEL_INPUT]}
+medium=${1:?usage: board-media.sh sd|usb BOARD BOARD_OUTPUT OUT KERNEL_INPUT}
 board=${2:?}
 input=${3:?}
 out=${4:?}
+kernel=${5:?missing kernel input}
 [[ $board =~ ^[a-z0-9-]+$ && $(<"$input/board") == "$board" ]] ||
   { echo "wrong board disk for $board" >&2; exit 1; }
 work=$(mktemp -d)
@@ -17,10 +18,10 @@ sources=()
 config=
 case "$medium" in
   usb)
-    python3 -I os/dev/verify-board-usb.py "$board" "$work/esp" "$work/$raw" "${5:?missing kernel input}"
+    python3 -I os/dev/board_boot.py "$board" "$work/esp" "$work/$raw" "$kernel"
     ;;
   sd)
-    python3 -I os/dev/sd-boot.py "$board" "$work/esp" --verify-disk "$work/$raw"
+    python3 -I os/dev/sd-boot.py "$board" "$work/esp" --verify-disk "$work/$raw" "$kernel"
     config=$(python3 -I os/dev/sd-boot.py --rockchip-config "$board")
     ;;
   *) echo "unknown board medium: $medium" >&2; exit 1 ;;

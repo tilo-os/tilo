@@ -31,7 +31,7 @@ done
 
 export_disk() {
   qemu-img convert -f raw -O qcow2 "$raw" "$work/disk/disk.qcow2"
-  bash tools/ci/publish/board-media.sh sd "$board" "$work" "$1"
+  bash tools/ci/publish/board-media.sh sd "$board" "$work" "$1" "$work"
 }
 printf 'licence\n' > "$loader/LICENSE.rkbin"
 read -r hash _ < <(sha256sum "$loader/LICENSE.rkbin")
@@ -45,7 +45,11 @@ stage_loader() {
 
 # Same SoC, different wiring. Reject a mismatched image before installation
 # and a mismatched loader at export.
-board=orangepi-5-plus
+boards=(orangepi-5-plus orangepi-5 rock-5b orangepi-3b-v1-1 orangepi-3b-v2-1)
+board=${boards[0]}
+esp="$raw@@16777216"
+python3 -I os/tests/board_boot_fixture.py "$work" "$esp" "${boards[@]}"
+read -r _ uki < "$work/boot.conf"
 printf '%s\n' "$board" > "$work/board"
 stage_loader rock-5b
 if python3 -I os/dev/sd-boot.py "$board" "$loader" --check-profile 2>"$work/log" \
@@ -60,8 +64,9 @@ if export_disk "$work/bad" 2>"$work/log"; then
 fi
 grep -Fq 'wrong loader' "$work/log"
 
-for board in orangepi-5 rock-5b orangepi-5-plus orangepi-3b-v1-1 orangepi-3b-v2-1; do
+for board in "${boards[@]}"; do
   printf '%s\n' "$board" > "$work/board"
+  mcopy -o -i "$esp" "$work/$board.efi" "::$uki"
   stage_loader "$board"
   out=$work/export-$board
   export_disk "$out"
@@ -73,12 +78,21 @@ for board in orangepi-5 rock-5b orangepi-5-plus orangepi-3b-v1-1 orangepi-3b-v2-
 done
 
 # The loader is shared, but the Linux device trees are revision-specific.
-if bash tools/ci/publish/board-media.sh sd orangepi-3b-v1-1 "$work" "$work/bad" 2>"$work/log"; then
+if bash tools/ci/publish/board-media.sh sd orangepi-3b-v1-1 "$work" "$work/bad" "$work" 2>"$work/log"; then
   echo "accepted v2.1 disk as v1.1" >&2
   exit 1
 fi
 grep -Fq 'wrong board disk' "$work/log"
 test ! -e "$work/bad"
+
+# Even with the sidecar changed, the shared loader cannot mask the wrong UKI.
+printf '%s\n' orangepi-3b-v1-1 > "$work/board"
+if bash tools/ci/publish/board-media.sh sd orangepi-3b-v1-1 "$work" "$work/bad" "$work" 2>"$work/log"; then
+  echo "accepted a v2.1 kernel tree on a relabelled v1.1 disk" >&2
+  exit 1
+fi
+grep -Fq 'rk3566-orangepi-3b-v1.1.dtb' "$work/log"
+printf '%s\n' "$board" > "$work/board"
 
 # Corrupt each stage independently and ensure export never repairs a bad disk.
 for lba in 64 16384; do

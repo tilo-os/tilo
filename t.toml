@@ -8401,8 +8401,8 @@ board = ["lenovo-83ed", "lenovo-21n1-lcd", "lenovo-21n1-oled", "dell-xps13-9345"
 # Keep the model-specific disk and its matching bootloader source together.
 [[check]]
 name = "os-board-sd-{board}"
-run = "bash tools/ci/publish/board-media.sh sd {board} /target/publish/os-board/{board} /target/publish/os-board-sd/{board}"
-needs = ["os-board-{board}", "os-board-size-{board}", "os-assets-boards"]
+run = "bash tools/ci/publish/board-media.sh sd {board} /target/publish/os-board/{board} /target/publish/os-board-sd/{board} /target/os/aarch64/layers/kernel"
+needs = ["os-board-{board}", "os-board-size-{board}", "os-assets-boards", "os-layer-kernel-aarch64"]
 image = { check = "image-os-vm-x86_64", path = "/target/publish/os-vm/x86_64/image.oci.tar" }
 requires = ["arch=x86_64", "disk-100g"]
 env = { TILO_ASSET_OFFLINE = "1" }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the boot files actually written to an ARM64 USB development disk."""
+"""Check the installed kernel on an ARM64 development disk."""
 
 import argparse
 import hashlib
@@ -38,13 +38,15 @@ def kernel_tree(layer, name):
     return tree
 
 
-def verify(board, stage, disk, kernel):
+def verify_uki(board, stage, image, kernel, *, medium):
     profile = hardware_profile.load_definition(board)
     tree = profile["devicetree"]
     apple = board.startswith("apple-j") and profile.get("arm64_page_size_kib") == 16
-    if not apple and not (tree and tree.startswith("qcom/x1e")):
-        raise ValueError(f"{board} has no USB disk verification policy")
-    image, _, _ = arm64_esp.read_esp(disk, stage)
+    if medium == "usb":
+        if not apple and not (tree and tree.startswith("qcom/x1e")):
+            raise ValueError(f"{board} has no USB disk verification policy")
+    elif medium != "sd" or not tree or not tree.startswith(("broadcom/", "rockchip/")):
+        raise ValueError(f"{board} has no SD disk verification policy")
     uki, digest = bootc_esp.extract_boot(image, stage)
     if not uki.is_file() or uki.is_symlink() or uki.stat().st_size > development_boot.UKI_LIMIT:
         raise ValueError("invalid installed development UKI")
@@ -79,6 +81,7 @@ if __name__ == "__main__":
     parser.add_argument("kernel", type=Path, help="Snapdragon kernel layer or Apple kernel build directory")
     args = parser.parse_args()
     try:
-        verify(args.board, args.stage, args.disk, args.kernel)
+        image, _, _ = arm64_esp.read_esp(args.disk, args.stage)
+        verify_uki(args.board, args.stage, image, args.kernel, medium="usb")
     except (OSError, ValueError, tarfile.TarError, subprocess.SubprocessError) as error:
         sys.exit(f"USB boot files: {error}")
