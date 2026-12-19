@@ -22,6 +22,7 @@ use serde_json::{Map, Value, json};
 use tilo_compositor::{InputEvent, OutputConfig};
 use tilo_desktop_model::{Layout, Strip, StripId, Workspace, WorkspaceId};
 use tilo_session::{Options, Session};
+use tilo_session_core::layout::PlaceReading;
 use tilolang_service::ResourceService;
 use ui::kurbo::Rect;
 
@@ -369,6 +370,11 @@ fn the_arranging_controls_press_the_place_they_name_on_a_salted_device() {
 #[test]
 fn two_places_in_one_strip_are_its_tabs_on_the_shells_screen() {
     let _settled = tilo_ui_base::motion::testing::settled();
+    switch_and_close(2);
+    switch_and_close(1);
+}
+
+fn switch_and_close(switches: usize) {
     let (mut session, notes) = session_at(WIDTH, HEIGHT);
     until(&mut session, "the strips", |session| {
         on_screen(session, "Showing Strips").is_some()
@@ -391,6 +397,8 @@ fn two_places_in_one_strip_are_its_tabs_on_the_shells_screen() {
     // front is the one the person is working in, so its menu is the one that stands.
     let one_name = shown_as(&session, TITLES[0]);
     let two_name = shown_as(&session, TITLES[1]);
+    assert_eq!(one_name, "Groceries — Notes");
+    assert_eq!(two_name, "Packing list — Notes");
     until(&mut session, "the window's controls", |session| {
         window_menu(session, &one_name).is_some()
     });
@@ -399,7 +407,9 @@ fn two_places_in_one_strip_are_its_tabs_on_the_shells_screen() {
     until(&mut session, "the strips to move into", |session| {
         on_screen(session, &menu).is_some()
     });
-    crate::common::shot(&mut session, "tabs-move-into-strip-menu");
+    if switches == 2 {
+        crate::common::shot(&mut session, "tabs-move-into-strip-menu");
+    }
     press(&mut session, &menu);
     until(&mut session, "both places in one strip", |session| {
         place_strip(session, one) == Some(strip_of_two)
@@ -413,45 +423,172 @@ fn two_places_in_one_strip_are_its_tabs_on_the_shells_screen() {
         .collect();
     assert_eq!(placed.len(), 2, "the strip holds both places: {placed:?}");
 
-    // The strip shows its tabs: both titles stand in its one bar, and the place moved in is the one
-    // in front.
-    until(&mut session, "both tab titles", |session| {
-        on_screen(session, &one_name).is_some() && on_screen(session, &two_name).is_some()
-    });
-    crate::common::shot(&mut session, "tabs-two-in-one-strip");
     assert_eq!(
         strip.active,
         one.to_string(),
         "the place moved in stands in front"
     );
-
-    // Choosing a tab shows its place: the second tab, and the strip's reading follows.
-    press(&mut session, &two_name);
-    until(&mut session, "the second tab in front", |session| {
-        crate::common::strip(session, strip_of_two)
-            .is_some_and(|strip| strip.active == two.to_string())
-    });
-
-    // And the first one again.
-    press(&mut session, &one_name);
-    until(&mut session, "the first tab in front", |session| {
-        crate::common::strip(session, strip_of_two)
-            .is_some_and(|strip| strip.active == one.to_string())
-    });
-
-    // Closing a tab takes that place off the strip, and the other stays.
-    press(&mut session, "Close");
-    until(&mut session, "the first place gone", |session| {
-        place_strip(session, one).is_none()
-    });
-    assert_eq!(
-        place_strip(&session, two),
-        Some(strip_of_two),
-        "the tab that stayed is the second place, in the strip it was in"
+    let mut shown = crate::common::place(&session, one).expect("the moved note");
+    let mut other = crate::common::place(&session, two).expect("the original note");
+    assert_eq!(shown.resource, first);
+    assert_eq!(other.resource, second);
+    assert_eq!(shown.name, one_name);
+    assert_eq!(other.name, two_name);
+    assert_eq!(shown.title, TITLES[0]);
+    assert_eq!(other.title, TITLES[1]);
+    // The old frame remains in the reading while it leaves. Its departure
+    // changes the row, so take the tab identities from the settled bar.
+    until(
+        &mut session,
+        "the moved note's former frame to leave",
+        |s| crate::common::strip(s, strip_of_one).is_none(),
     );
-    until(&mut session, "one title left in the strip", |session| {
-        on_screen(session, &two_name).is_some() && on_screen(session, &one_name).is_none()
+    crate::common::helpers::until_at_rest(&mut session, 2);
+    let mut ids =
+        crate::common::wait_for(&mut session, "both tabs in the first note's frame", |s| {
+            note_tabs(s, &shown, &other).map(|tabs| tabs.ids)
+        });
+    if switches == 2 {
+        crate::common::shot(&mut session, "tabs-two-in-one-strip");
+    }
+
+    // Choose the second tab, then the first again. In the other session close
+    // the second tab instead, so both close controls must reach the right note.
+    for _ in 0..switches {
+        press_where(&mut session, &other.name, |s| {
+            let tabs = note_tabs(s, &shown, &other)?;
+            assert_eq!(tabs.ids, ids, "the two tabs before switching");
+            Some(tabs.switch)
+        });
+        std::mem::swap(&mut shown, &mut other);
+        ids.swap(0, 1);
+        let chosen =
+            crate::common::wait_for(&mut session, format!("{} in front", shown.name), |s| {
+                note_tabs(s, &shown, &other)
+            });
+        assert_eq!(chosen.ids, ids, "the same tabs changed selection");
+    }
+
+    press_where(&mut session, &format!("Close {}", shown.name), |s| {
+        let tabs = note_tabs(s, &shown, &other)?;
+        assert_eq!(tabs.ids, ids, "the two tabs before closing");
+        Some(tabs.close)
     });
+    until(
+        &mut session,
+        "only the other note in its original strip",
+        |s| only_note_left(s, &other, &shown),
+    );
+}
+
+fn only_note_left(session: &Session, kept: &PlaceReading, closed: &PlaceReading) -> bool {
+    let layout = crate::common::layout(session);
+    layout.places.as_slice() == std::slice::from_ref(kept)
+        && layout.front == kept.strip
+        && layout
+            .strips
+            .iter()
+            .any(|s| s.key == kept.strip && s.active == kept.key)
+        && on_screen(session, &kept.name).is_some()
+        && on_screen(session, &closed.name).is_none()
+        && session.a11y_windows().iter().any(|(_, name, tree)| {
+            name == "Desktop shell"
+                && tree
+                    .nodes
+                    .iter()
+                    .all(|(_, n)| n.role() != ui::accesskit::Role::TabList)
+        })
+}
+
+// The frame names the active document and its app. The pills name the documents
+// alone. Remember their published identities across changes of selection.
+struct NoteTabs {
+    ids: [String; 2],
+    switch: (f64, f64, f64, f64),
+    close: (f64, f64, f64, f64),
+}
+
+fn note_tabs(session: &Session, shown: &PlaceReading, other: &PlaceReading) -> Option<NoteTabs> {
+    use ui::accesskit::{Action, Node, Role};
+
+    fn only<T>(mut matches: impl Iterator<Item = T>) -> Option<T> {
+        let item = matches.next()?;
+        matches.next().is_none().then_some(item)
+    }
+
+    let layout = crate::common::layout(session);
+    let strip = layout.strips.iter().find(|s| s.key == shown.strip)?;
+    if strip.active != shown.key
+        || layout.front != strip.key
+        || !layout.places.contains(shown)
+        || !layout.places.contains(other)
+    {
+        return None;
+    }
+    let (_, _, tree) = only(
+        session
+            .a11y_windows()
+            .into_iter()
+            .filter(|(_, name, _)| name == "Desktop shell"),
+    )?;
+    let (bar_id, bar) = only(tree.nodes.iter().filter(|(_, n)| n.role() == Role::TabList))?;
+    let (_, frame) = only(
+        tree.nodes
+            .iter()
+            .filter(|(_, n)| n.children().contains(bar_id)),
+    )?;
+    if frame.is_disabled()
+        || bar.is_disabled()
+        || frame.role() != Role::Group
+        || frame.label() != Some(shown.name.as_str())
+        || frame.is_hidden()
+        || bar.is_hidden()
+        || bar.value() != Some(shown.title.as_str())
+    {
+        return None;
+    }
+    let bounds = |node: &Node| {
+        let b = node.bounds()?;
+        let rect = (b.x0, b.y0, b.width(), b.height());
+        whole_on(rect, WIDTH, HEIGHT).then_some(rect)
+    };
+    let clickable =
+        |n: &Node| !n.is_hidden() && !n.is_disabled() && n.supports_action(Action::Click);
+    let tabs = tree
+        .nodes
+        .iter()
+        .filter(|(id, n)| bar.children().contains(id) && n.role() == Role::Tab);
+    if tabs.clone().count() != 2 {
+        return None;
+    }
+    let tab = |place: &PlaceReading| {
+        let (_, pill) = only(
+            tabs.clone()
+                .filter(|(_, n)| n.label() == Some(place.title.as_str())),
+        )?;
+        let name = format!("Close {}", place.title);
+        let (_, close) =
+            only(tree.nodes.iter().filter(|(id, n)| {
+                pill.children().contains(id) && n.label() == Some(name.as_str())
+            }))?;
+        if !clickable(pill)
+            || pill.is_selected() != Some(place.key == strip.active)
+            || close.role() != Role::Button
+            || !clickable(close)
+        {
+            return None;
+        }
+        let identity = pill.author_id().filter(|id| !id.is_empty())?.to_owned();
+        Some((identity, bounds(pill)?, close))
+    };
+    // Only the active pill has to show its close chip before a hover.
+    let (active, _, close) = tab(shown)?;
+    let (inactive, switch, _) = tab(other)?;
+    (active != inactive).then_some(NoteTabs {
+        ids: [active, inactive],
+        switch,
+        close: bounds(close)?,
+    })
 }
 
 /// A resource a text finds opens into the strip in front as its tab, through the layout action
