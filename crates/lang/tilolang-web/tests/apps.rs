@@ -1261,6 +1261,29 @@ fn assistant_setup_has_one_window_header_and_one_set_of_commands() {
 }
 
 #[test]
+fn tasks_opens_the_latest_undated_task_directly_from_today() {
+    let first = open(
+        &files_json(&app_files()),
+        "apps/tl/tasks",
+        r#"{"scenario":"an open inbox","width":320,"height":568}"#,
+    );
+    let h = handle(&first);
+    let today = first["body"].as_str().expect("tasks home");
+    let row = today
+        .split_once("class=\"w-list-row interactive\"")
+        .expect("an inbox preview")
+        .1
+        .split_once('>')
+        .expect("row attributes")
+        .0;
+    let opened = fire(h, row);
+    let detail = opened["body"].as_str().expect("task detail");
+    assert!(detail.contains(">Pick up the prints</textarea>"));
+    assert!(detail.contains("w-list-back"));
+    assert!(tilolang_web::web_close_app(h));
+}
+
+#[test]
 fn tasks_opens_a_live_inbox_row_and_returns_to_the_same_list() {
     let files = files_json(&app_files());
     let first = open(
@@ -1272,7 +1295,7 @@ fn tasks_opens_a_live_inbox_row_and_returns_to_the_same_list() {
     let today = first["body"].as_str().expect("tasks home");
     assert!(today.contains("Nothing planned for today"));
     let button = today
-        .split_once(">Open inbox</button>")
+        .split_once(">Open inbox</span>")
         .expect("an inbox shortcut")
         .0
         .rsplit_once("<button")

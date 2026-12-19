@@ -2866,6 +2866,7 @@ view home(t: Tasks) {
                 if all_done {
                     ui.EmptyState(phrase("tilolang-all-done"), icon: .list_checks, inline: true)
                 } else if shown.is_empty() and showing == .none {
+                    let inbox = t.items.matching(Task.inbox)
                     if not searched.is_empty() {
                         ui.EmptyState(
                             "No matches in {title}",
@@ -2878,16 +2879,36 @@ view home(t: Tasks) {
                             message: "Type your first task below.",
                             icon: .list_checks,
                         )
-                    } else if in_today
-                        and label == ""
-                        and not t.items.matching(Task.inbox).is_empty() {
-                        ui.EmptyState(
-                            "Nothing planned for today",
-                            message: "Check your inbox for tasks without a due date.",
-                            icon: .calendar,
-                            action: "Open inbox",
-                        ) {
-                            on act: set(chosen, "inbox").then(set(opened, .none))
+                    } else if in_today and label == "" and not inbox.is_empty() {
+                        // Open the task in its Inbox so Back returns to the list.
+                        ui.Scroll(fill_height: true) {
+                            page {
+                                stack {
+                                    ui.EmptyState(
+                                        "Nothing planned for today",
+                                        icon: .calendar,
+                                        inline: true,
+                                    )
+                                    ui.Card(title: "Inbox", icon: .inbox) {
+                                        for x in inbox.sort_by(.number, desc).take(3) {
+                                            ui.ListRow(
+                                                x.title,
+                                                item: x,
+                                                secondary: row_facts(x, .none, false),
+                                                disclosure: true,
+                                            ) {
+                                                on activate: set(chosen, "inbox")
+                                                    .then(
+                                                        set(opened, .some(x)),
+                                                    )
+                                            }
+                                        }
+                                        ui.Button("Open inbox", icon: .arrow_right, role: .plain) {
+                                            on press: set(chosen, "inbox").then(set(opened, .none))
+                                        }
+                                    }
+                                }
+                            }
                         }
                     } else {
                         let empty_title = if project != .none {

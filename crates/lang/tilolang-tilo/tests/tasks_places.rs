@@ -306,42 +306,23 @@ tilo_test_env::scenario! {
         call(
             &ada,
             "schedule",
-            vec![task, Value::some(Value::text("2026-10-29"))],
+            vec![task.clone(), Value::some(Value::text("2026-10-29"))],
         );
         ada.commit();
         let mut view = ada.view(APP);
         go_to(&mut view, "Inbox");
-        let said: Vec<String> = view.tree().of_kind("ui.EmptyState")
-            .into_iter()
-            .filter_map(|node| match node.props.get("title") {
-                Some(Value::Text(title)) => Some(title.clone()),
-                _ => None,
-            })
-            .collect();
-        assert!(
-            said.iter().any(|title| title == "Nothing here yet"),
-            "the place says it holds nothing, and where the rest are: {said:?}"
-        );
-        let where_the_rest =
-            view.tree()
-                .of_kind("ui.EmptyState")
-                .into_iter()
-                .find(|node| node.props.get("title") == Some(&Value::text("Nothing here yet")))
-                .and_then(|node| node.props.get("message").cloned());
-        assert!(
-            matches!(&where_the_rest, Some(Value::Text(message)) if message.contains("sidebar")),
-            "the empty place says the other places hold the rest: {where_the_rest:?}"
-        );
-        assert!(
-            !said
-                .iter()
-                .any(|title| title == "All done" || title == "tilolang-all-done"),
-            "and not that everything is done: {said:?}"
-        );
-        assert!(
-            home_list_rows(&mut view).is_empty(),
-            "a place that holds nothing draws no list"
-        );
+        let shortcut = key_of(&view, "ui.EmptyState", &|node| {
+            node.props.get("title") == Some(&Value::text("Your inbox is empty"))
+                && node.props.get("action") == Some(&Value::text("View all tasks"))
+        });
+        assert!(!view.tree().of_kind("ui.EmptyState").into_iter().any(|node| {
+            matches!(node.props.get("title"), Some(Value::Text(title)) if title == "All done" || title == "tilolang-all-done")
+        }));
+        assert!(home_list_rows(&mut view).is_empty());
+        view.fire(&shortcut, "act").unwrap();
+        let rows = home_list_rows(&mut view);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].2, target(&task).unwrap());
     }
 
     phase an_empty_workspace_says_where_tasks_come_from;
