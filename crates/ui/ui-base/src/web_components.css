@@ -3972,7 +3972,9 @@ button.w-change-mark {
 .w-signal-bar.on { background: var(--tilo-accent); }
 .w-media-transport {
   container: transport / inline-size;
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr);
+  display: grid;
+  /* Split the central column so a split pane can use two equal halves. */
+  grid-template-columns: minmax(0, 1fr) repeat(2, minmax(0, .75fr)) minmax(0, 1fr);
   align-items: center; column-gap: 12px; width: 100%; min-width: 0;
 }
 .w-media-transport[data-panel] { background: var(--tilo-material, var(--tilo-raised)); padding: 12px; border-radius: var(--tilo-radius); }
@@ -3993,15 +3995,18 @@ button.w-change-mark {
 .w-track .w-media-monogram > span { display: none; }
 .w-transport-info { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
 .w-transport-info > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.w-media-transport .w-playback { grid-area: 1 / 2; justify-content: center; }
+.w-media-transport .w-playback { grid-area: 1 / 2 / 2 / 4; justify-content: center; }
 .w-media-transport .w-playhead {
-  grid-area: 2 / 2; font-size: 12px; font-variant-numeric: tabular-nums;
+  grid-area: 2 / 2 / 3 / 4; font-size: 12px; font-variant-numeric: tabular-nums;
   color: var(--tilo-text-dim); gap: 10px;
 }
-.w-media-transport .w-track-tools { grid-area: 1 / 3 / 3 / 4; justify-content: end; }
+.w-media-transport .w-track-tools { grid-area: 1 / 4 / 3 / 5; justify-content: end; }
 .w-track-tools .w-slider-input { max-width: 128px; }
 .w-media-transport .w-btn { flex: none; border-radius: 50%; }
 .w-media-transport .w-btn.primary { width: 38px; height: 38px; }
+.w-media-transport .w-btn .tilo-glyph { flex: none; }
+.w-media-transport .w-playback .primary .tilo-glyph { width: 22px; height: 22px; fill: currentColor; }
+.w-media-transport .w-playhead:has(.w-slider-input:is(:active,:focus-visible)) { color: var(--tilo-text); }
 .w-media-transport .w-btn[aria-pressed=true] { color: var(--tilo-accent-ink, var(--tilo-accent)); background: var(--tilo-selected); }
 .w-media-transport .w-slider-input { width: 100%; min-width: 0; }
 .w-media-transport .w-slider-input::-webkit-slider-runnable-track { height: 6px; }
@@ -4009,26 +4014,36 @@ button.w-change-mark {
 .w-media-transport .w-slider-input::-moz-range-track { height: 6px; }
 .w-media-transport .w-slider-input::-moz-range-thumb { width: 8px; height: 8px; }
 @media (prefers-reduced-motion: no-preference) {
-  .w-media-transport .w-btn { transition: scale var(--tilo-move) var(--tilo-settle), background var(--tilo-fade) ease; }
-  .w-media-transport .w-btn:active:enabled { scale: .9; }
+  /* Move the mark without pulling the button out from under a press. */
+  .w-media-transport .w-btn .tilo-glyph { transition: scale var(--tilo-move) var(--tilo-settle); }
+  .w-media-transport .w-btn:active:enabled .tilo-glyph { scale: .82; transition-duration: var(--tilo-fade); }
+  .w-media-transport .w-playhead { transition: color var(--tilo-fade) ease; }
+  @media (hover: hover) {
+    .w-media-transport .w-btn:hover:enabled:not(:active) .tilo-glyph { scale: 1.1; }
+  }
 }
-@container transport (width < 800px) {
+/* A full row of playback buttons needs 240px at touch sizes. Keep
+   seeking beneath the song and volume beneath the playback controls. */
+@container transport (504px <= width < 896px) {
   .w-media-transport .w-track { grid-area: 1 / 1 / 2 / 3; }
-  .w-media-transport .w-track-tools { grid-area: 1 / 3; }
-  .w-media-transport .w-playback { grid-area: 2 / 1 / 3 / 4; }
-  .w-media-transport .w-playhead { grid-area: 3 / 1 / 4 / 4; }
+  .w-media-transport .w-playhead { grid-area: 2 / 1 / 3 / 3; }
+  .w-media-transport .w-playback { grid-area: 1 / 3 / 2 / 5; }
+  .w-media-transport .w-track-tools { grid-area: 2 / 3 / 3 / 5; justify-content: center; }
 }
-@container transport (width < 650px) {
-  .w-media-transport .w-track { grid-area: 1 / 1 / 2 / 4; }
-  .w-media-transport .w-track-tools { grid-area: 4 / 1 / 5 / 4; justify-content: center; }
+@container transport (width < 504px) {
+  .w-media-transport .w-track { grid-area: 1 / 1 / 2 / 5; }
+  .w-media-transport .w-playback { grid-area: 2 / 1 / 3 / 5; }
+  .w-media-transport .w-playhead { grid-area: 3 / 1 / 4 / 5; }
+  .w-media-transport .w-track-tools { grid-area: 4 / 1 / 5 / 5; justify-content: center; }
   .w-track .w-media-art { width: 36px; }
   .w-transport-info { flex: 1; }
 }
 @media (pointer: coarse) and (min-height: 480px) {
-  @container transport (width >= 244px) and (width < 650px) {
+  @container transport (width >= 244px) {
     .w-media-transport .w-btn.icon-only { width: 44px; height: 44px; }
     .w-media-transport .w-playback .primary { width: 48px; height: 48px; }
-    .w-media-transport .w-playback .tilo-glyph { width: 20px; height: 20px; }
+    .w-media-transport .w-btn .tilo-glyph { width: 20px; height: 20px; }
+    .w-media-transport .w-playback .primary .tilo-glyph { width: 26px; height: 26px; }
     .w-media-transport .w-slider-input { height: 44px; }
     .w-media-transport .w-slider-input::-webkit-slider-runnable-track { height: 8px; }
     .w-media-transport .w-slider-input::-webkit-slider-thumb { width: 18px; height: 18px; margin-top: -5px; }

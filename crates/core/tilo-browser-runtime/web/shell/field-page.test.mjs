@@ -4520,6 +4520,43 @@ test('a device slider sends a numeric change and a bound slider edits its field'
   await tab.evaluate('window.pane.dispose()');
 });
 
+test('media controls keep touch targets and both sliders usable as the pane narrows', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:1200,height:660,deviceScaleFactor:1,mobile:false});
+  await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const button = '<button class="w-btn plain icon-only"><svg class="tilo-glyph"></svg></button>';
+    const slider = '<input class="w-slider-input" type="range">';
+    document.body.innerHTML = '<div class="w-root"><div class="w-media-transport">' +
+      '<div class="w-track"><span class="w-media-art"></span><div class="w-transport-info">' +
+      '<span class="w-row-title">' + 'An afternoon concert '.repeat(10) + '</span></div>' + button + '</div>' +
+      '<div class="w-playback">' + button.repeat(2) + button.replace('plain','primary') + button.repeat(2) + '</div>' +
+      '<div class="w-track-tools">' + button.repeat(3) + slider + '</div>' +
+      '<div class="w-playhead"><span>1:10:47</span>' + slider + '<span>2:15:00</span></div></div></div>';
+    window.player = document.querySelector('.w-media-transport');
+  })()`);
+  for (const width of [288, 390, 504, 618, 760, 895, 896, 1120]) {
+    const result = await tab.evaluate(`(() => {
+      player.style.width = '${width}px';
+      const bounds = player.getBoundingClientRect();
+      const boxes = [...player.querySelectorAll('button,input')].map(el => el.getBoundingClientRect());
+      return {
+        inside: boxes.every(b => b.left >= bounds.left && b.right <= bounds.right),
+        spaced: boxes.every((a,i) => boxes.slice(i+1).every(b =>
+          a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top)),
+        touch: boxes.every(b => b.width >= 44 && b.height >= 44),
+        sliders: [...player.querySelectorAll('input')].every(el => el.offsetWidth >= 96),
+        height: bounds.height,
+      };
+    })()`);
+    const {height, ...controls} = result;
+    assert.deepEqual(controls, {inside:true, spaced:true, touch:true, sliders:true}, String(width));
+    if (width >= 504) assert.ok(height <= 100, 'Playback crowded out the split pane at ' + width);
+  }
+});
+
 test('the Music package clip keeps playing through updates and releases its URL on close', async t => {
   const clip = readFileSync(new URL('../../../../../apps/tl/music/media/first-light.wav', import.meta.url));
   const tab = await fixture(t, `

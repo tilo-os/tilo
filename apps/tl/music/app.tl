@@ -312,7 +312,9 @@ fn place_title(place: Text) -> Text {
 
 view library(lib: Library) {
     // Reserve space for the song, actions and transport as the cover grows.
-    let cover_side = ((space.height - 44.0) * 12.0 + 208.0).min(space.width * 11.0).min(304.0)
+    // On phones the transport stacks the volume and queue below the timeline.
+    let room = if space.compact { 48.0 } else { 44.0 }
+    let cover_side = ((space.height - room) * 12.0 + 208.0).min(space.width * 11.0).min(304.0)
     state place: Text = "home"
     let downloads = lib.tracks.filter(t -> t.offline != "")
     let liked = lib.tracks.filter(.liked)
@@ -879,9 +881,11 @@ view home_page(lib: Library, place: State<Text>, cover_side: Float) {
                 // A first song can be the whole library. Give it the stage
                 // until there are shelves to browse under it.
                 let alone = saved.is_empty() and recs.is_empty() and lib.suggestions.is_empty()
-                let tall = alone and space.compact and cover_side >= 208.0
+                let tall = alone and space.compact and cover_side >= 176.0
                 let side = if tall {
                     cover_side
+                } else if alone and space.compact {
+                    cover_side.clamp(80.0, 120.0)
                 } else if alone and space.width > 34.0 {
                     cover_side.clamp(208.0, 304.0)
                 } else if space.compact { 80.0 } else { 112.0 }
@@ -894,7 +898,7 @@ view home_page(lib: Library, place: State<Text>, cover_side: Float) {
                     record_cover(p.cover, p.title, p.state == .playing, side: side)
                     stack(
                         fill,
-                        min: 9rem,
+                        min: if tall { 16rem } else { 9rem },
                         gap: .related,
                         align: if tall { .center } else { .start },
                     ) {
