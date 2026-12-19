@@ -91,6 +91,15 @@ fn a_new_events_title_takes_the_keys_typed_after_a_click_in_it() {
         "a new event's title holds what the person typed in it"
     );
 
+    let edited = page_as_drawn(&mut session);
+    assert!(!edited.is_empty());
+    assert!(
+        edited
+            .iter()
+            .all(|&(y, discard)| y == bounds.y0 && !discard),
+        "typing keeps the title in place and removes draft dismissal: {edited:?}"
+    );
+
     session.close();
     let reopened = open(2);
     let host = reopened.instance_host();
@@ -124,7 +133,7 @@ fn a_new_events_title_takes_the_keys_typed_after_a_click_in_it() {
 }
 
 /// The page a new event opens, as each frame draws it once the page is there: where it stands
-/// the title field, and whether it draws the banner that says the event is still empty.
+/// the title field, and whether it draws the action for discarding an empty event.
 fn page_as_drawn(session: &mut Session) -> Vec<(f64, bool)> {
     let mut frames = Vec::new();
     for _ in 0..6 {
@@ -147,14 +156,12 @@ fn page_as_drawn(session: &mut Session) -> Vec<(f64, bool)> {
             .and_then(|(_, node)| node.bounds())
             .map(|bounds| bounds.y0)
             .expect("the page draws its title field");
-        let emptied = frame("This event is still empty").is_some();
-        frames.push((title, emptied));
+        frames.push((title, frame("Discard").is_some()));
     }
     frames
 }
 
-/// The page a new event opens shows as it will stay from its first frame: the banner it comes
-/// with stands there too, so nothing a person aims at moves as the page appears.
+/// The page a new event opens shows as it will stay from its first frame.
 #[test]
 fn the_page_a_new_event_opens_stands_still_from_its_first_frame() {
     let mut session = Session::open(CALENDAR, "ada", Window::live);
@@ -162,6 +169,7 @@ fn the_page_a_new_event_opens_stands_still_from_its_first_frame() {
     let frames = page_as_drawn(&mut session);
     assert!(!frames.is_empty(), "the page draws the title field");
     let settled = frames.last().copied();
+    assert!(settled.is_some_and(|(_, discard)| discard), "{frames:?}");
     assert!(
         frames.iter().all(|frame| Some(*frame) == settled),
         "the page a new event opens stands still from its first frame: {frames:?}"

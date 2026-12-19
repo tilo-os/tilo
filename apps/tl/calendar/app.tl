@@ -1504,6 +1504,7 @@ action end_on_day(e: Event, end_day: Date) uses time (group: "Days", settles: e.
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require end_day >= (Date.parse(e.start, near: now) ?? today) "An event does not end before it starts"
+    require e.all_day or wall_moved(e.end, end_day) > e.start "An event ends after it starts"
     let ends_on = if e.all_day { end_day + 1d } else { end_day }
     e.end = wall_moved(e.end, ends_on)
     e.end_day = end_day_of(e.all_day, ends_on)
@@ -1952,12 +1953,6 @@ fn zone_of(e: Event) -> Text {
 fn zone_label(e: Event) -> Text {
     let zone = zone_of(e)
     if zone == "" or zone == "floating" { std.say("Local time") } else { zone }
-}
-
-/// The time of day a wall time names, as the person reads a clock: the hour an event ends at,
-/// kept as the wall its calendar writes rather than moved to the reader's zone.
-fn wall_clock(wall: Text) -> Text {
-    if let at = Time.from_wall("floating", wall) { at.clock() } else { "" }
 }
 
 /// The moment an event starts: its wall time where the zone it names says, or where the reader
@@ -3939,19 +3934,6 @@ template view event_body(e: Event) {
     state at_time: Option<Time> = .some(starts(e))
     state to_time: Option<Time> = .some(ends(e))
     stack(gap: .group) {
-        // An event still waiting for its first word says so, and the person can let it go
-        // instead of leaving an untitled entry behind.
-        if pristine(e) {
-            ui.Banner(
-                std.say("This event is still empty"),
-                message: std.say("Fill it in, or discard it and it leaves no trace."),
-                kind: .neutral,
-                icon: .calendar,
-                action: std.say("Discard"),
-            ) {
-                on act: discard_draft(calendar, e)
-            }
-        }
         stack(gap: .related) {
             ui.TextInput(bind: e.title, placeholder: std.say("Event title"), title: true)
             stack {
@@ -3968,14 +3950,36 @@ template view event_body(e: Event) {
             }
         }
         stack(gap: .group) {
-            stack(gap: .related) {
-                // When it is: one start and end, the end's day shown only where it leaves the
-                // start's, and each day's time inside its own chip. A phone's line is too
-                // narrow for a range, so there each end stands on its own row, named.
-                if space.compact {
-                    stack(gap: .related) {
-                        row(gap: .tight, align: .center) {
-                            ui.Text(std.say("Starts"), role: .caption, secondary: true)
+            stack(gap: .group) {
+                // A day and its time stay together. The end is editable directly,
+                // including when a meeting crosses midnight.
+                ui.Card {
+                    stack(gap: .related, align: .stretch) {
+                        row(gap: .related, align: .center, wrap: true) {
+                            ui.Toggle(bind: e.all_day, label: std.say("All day")) {
+                                on check: if e.all_day { give_hours(e) } else { make_all_day(e) }
+                            }
+                            spacer()
+                            ui.MenuButton(zone_label(e), icon: .globe, role: .plain) {
+                                ui.MenuItem(
+                                    std.say("Local time"),
+                                    icon: .globe,
+                                    checked: zone_of(e) == "floating" or zone_of(e) == "",
+                                ) {
+                                    on choose: set_zone(e, "floating")
+                                }
+                                ui.MenuItem(
+                                    std.say("UTC"),
+                                    icon: .globe,
+                                    checked: zone_of(e) == "UTC",
+                                ) {
+                                    on choose: set_zone(e, "UTC")
+                                }
+                            }
+                        }
+                        row(gap: .related, align: .center, wrap: true) {
+                            ui.Text(std.say("Starts"), role: .label)
+                            spacer()
                             if e.all_day {
                                 ui.DateField(bind: e.day, label: std.say("Starts")) {
                                     on change(at): change_day(e, at)
@@ -3995,76 +3999,14 @@ template view event_body(e: Event) {
                                 }
                             }
                         }
-                        if e.end_day != e.day {
-                            row(gap: .tight, align: .center) {
-                                ui.Text(std.say("Ends"), role: .caption, secondary: true)
-                                if e.all_day {
-                                    ui.DateField(bind: e.end_day, label: std.say("Ends")) {
-                                        on change(at): move_end_day(e, at)
-                                    }
-                                } else {
-                                    ui.DateField(
-                                        bind: e.end_day,
-                                        label: std.say("Ends"),
-                                        at: e.end.slice(11, 16),
-                                    ) {
-                                        on change(at): move_end_day(e, at)
-                                        time: {
-                                            ui.TimeField(bind: to_time) {
-                                                on change(at): change_end(e, at)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        } else if not e.all_day {
-                            row(gap: .tight, align: .center) {
-                                ui.Text(std.say("Ends"), role: .caption, secondary: true)
-                                ui.PopoverButton(wall_clock(e.end), icon: .clock, side: .below) {
-                                    ui.TimeField(bind: to_time) {
-                                        on change(at): change_end(e, at)
-                                    }
-                                }
-                            }
-                        }
-                        row(gap: .tight, align: .center, wrap: true) {
-                            ui.Toggle(bind: e.all_day, label: std.say("All day")) {
-                                on check: if e.all_day { give_hours(e) } else { make_all_day(e) }
-                            }
-                            if e.end_day == e.day {
-                                ui.Button(std.say("Add an end date"), icon: .plus) {
-                                    on press: end_on_day(e, e.day + 1d)
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    row(gap: .tight, align: .center) {
-                        if e.all_day {
-                            ui.DateField(bind: e.day, label: std.say("Starts")) {
-                                on change(at): change_day(e, at)
-                            }
-                            if e.end_day != e.day {
-                                ui.Text("–", role: .caption, secondary: true)
+                        row(gap: .related, align: .center, wrap: true) {
+                            ui.Text(std.say("Ends"), role: .label)
+                            spacer()
+                            if e.all_day {
                                 ui.DateField(bind: e.end_day, label: std.say("Ends")) {
                                     on change(at): move_end_day(e, at)
                                 }
-                            }
-                        } else {
-                            ui.DateField(
-                                bind: e.day,
-                                label: std.say("Starts"),
-                                at: e.start.slice(11, 16),
-                            ) {
-                                on change(at): change_day(e, at)
-                                time: {
-                                    ui.TimeField(bind: at_time) {
-                                        on change(at): change_start(e, at)
-                                    }
-                                }
-                            }
-                            ui.Text("–", role: .caption, secondary: true)
-                            if e.end_day != e.day {
+                            } else {
                                 ui.DateField(
                                     bind: e.end_day,
                                     label: std.say("Ends"),
@@ -4077,60 +4019,15 @@ template view event_body(e: Event) {
                                         }
                                     }
                                 }
-                            } else {
-                                ui.PopoverButton(wall_clock(e.end), icon: .clock, side: .below) {
-                                    ui.TimeField(bind: to_time) {
-                                        on change(at): change_end(e, at)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    row(gap: .tight, align: .center, wrap: true) {
-                        ui.Toggle(bind: e.all_day, label: std.say("All day")) {
-                            on check: if e.all_day { give_hours(e) } else { make_all_day(e) }
-                        }
-                        if e.end_day == e.day {
-                            ui.Button(std.say("Add an end date"), icon: .plus) {
-                                on press: end_on_day(e, e.day + 1d)
                             }
                         }
                     }
                 }
-                // Give the location room for a full address or a meeting link.
-                row(gap: .related, align: .center, wrap: true) {
-                    stack(fill, min: 10rem) {
-                        ui.TextInput(bind: e.location, placeholder: std.say("Add a place"))
-                    }
-                    if e.location.starts_with("https://") or e.location.starts_with("http://") {
-                        ui.Link(e.location, label: std.say("Join link"))
-                    }
-                    ui.MenuButton(zone_label(e), icon: .globe) {
-                        ui.MenuItem(
-                            std.say("Local time"),
-                            icon: .globe,
-                            checked: zone_of(e) == "floating" or zone_of(e) == "",
-                        ) {
-                            on choose: set_zone(e, "floating")
-                        }
-                        ui.MenuItem(std.say("UTC"), icon: .globe, checked: zone_of(e) == "UTC") {
-                            on choose: set_zone(e, "UTC")
-                        }
-                    }
+                ui.TextInput(bind: e.location, placeholder: std.say("Add a place"))
+                if e.location.starts_with("https://") or e.location.starts_with("http://") {
+                    ui.Link(e.location, label: std.say("Join link"))
                 }
                 row(gap: .related, align: .center, wrap: true) {
-                    // An event nothing was written in yet has nothing to move: it is made where
-                    // the person stands on it.
-                    if not pristine(e) {
-                        ui.MenuButton(std.say("Move"), icon: .arrow_right) {
-                            ui.MenuItem(std.say("Tomorrow"), icon: .arrow_right) {
-                                on choose: move_to_day(e, e.day + 1d)
-                            }
-                            ui.MenuItem(std.say("Next week"), icon: .arrow_right) {
-                                on choose: move_to_day(e, e.day + 1w)
-                            }
-                        }
-                    }
                     ui.MenuButton(
                         if e.repeat == .daily {
                             std.say("Every day")
@@ -4142,6 +4039,7 @@ template view event_body(e: Event) {
                             std.say("Every year")
                         } else { std.say("Repeat") },
                         icon: .repeat,
+                        role: .plain,
                     ) {
                         ui.MenuItem(
                             std.say("Every day"),
@@ -4186,6 +4084,7 @@ template view event_body(e: Event) {
                             std.say("A day before")
                         } else { std.say("{e.remind_min} min before") },
                         icon: .bell,
+                        role: .plain,
                     ) {
                         ui.MenuItem(
                             std.say("At the start"),
@@ -4218,6 +4117,21 @@ template view event_body(e: Event) {
                             checked: e.remind_min < 0,
                         ) {
                             on choose: remind_off(e)
+                        }
+                    }
+                    spacer()
+                    if pristine(e) {
+                        ui.Button(std.say("Discard"), icon: .trash, role: .plain) {
+                            on press: discard_draft(calendar, e)
+                        }
+                    } else {
+                        ui.MenuButton(std.say("Move"), icon: .arrow_right, role: .plain) {
+                            ui.MenuItem(std.say("Tomorrow"), icon: .arrow_right) {
+                                on choose: move_to_day(e, e.day + 1d)
+                            }
+                            ui.MenuItem(std.say("Next week"), icon: .arrow_right) {
+                                on choose: move_to_day(e, e.day + 1w)
+                            }
                         }
                     }
                 }
@@ -4305,14 +4219,18 @@ template view event_body(e: Event) {
             }
             section(std.say("Filed under")) {
                 row(gap: .related, align: .center, wrap: true) {
-                    ui.MenuButton(e.calendar?.name ?? std.say("My calendar"), icon: .calendar) {
+                    ui.MenuButton(
+                        e.calendar?.name ?? std.say("My calendar"),
+                        icon: .calendar,
+                        role: .plain,
+                    ) {
                         for k in calendar.calendars {
                             ui.MenuItem(k.name, icon: .calendar, checked: e.calendar == .some(k)) {
                                 on choose: file_in(e, k)
                             }
                         }
                     }
-                    ui.MenuButton(std.say("Colour"), icon: .palette) {
+                    ui.MenuButton(std.say("Colour"), icon: .palette, role: .plain) {
                         for tone in [
                             "",
                             "indigo",
@@ -4336,7 +4254,11 @@ template view event_body(e: Event) {
                             }
                         }
                     }
-                    ui.MenuButton(e.filed_under?.name ?? std.say("No project"), icon: .folder) {
+                    ui.MenuButton(
+                        e.filed_under?.name ?? std.say("No project"),
+                        icon: .folder,
+                        role: .plain,
+                    ) {
                         ui.MenuItem(
                             std.say("No project"),
                             icon: .x,

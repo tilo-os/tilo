@@ -417,6 +417,28 @@ fn linked(ada: &Ada, at: &ResourceRef, ty: &str, field: &str) -> Option<String> 
     }
 }
 
+#[test]
+fn moving_an_overnight_end_keeps_the_clock_and_refuses_a_backwards_interval() {
+    let ada = Ada::new();
+    let event = ada.entry_from_her_server("trip@example.org", "Trip", "", &[]);
+    let change = |action, at: &str| {
+        ada.call(
+            &herself(),
+            action,
+            vec![Value::resource(&event), Value::text(at)],
+        )
+    };
+    change("change_end", "2026-11-21T08:00:00Z").expect("end the next morning");
+    refused(
+        "ending before departure",
+        change("end_on_day", "2026-11-20"),
+    );
+    assert_eq!(ada.text(&event, "Event", "end"), "2026-11-21T08:00:00");
+    assert_eq!(ada.text(&event, "Event", "end_day"), "2026-11-21");
+    change("end_on_day", "2026-11-22").expect("extend by one day");
+    assert_eq!(ada.text(&event, "Event", "end"), "2026-11-22T08:00:00");
+}
+
 tilo_test_env::scenario! {
     fn every_members_agent_asks_and_changes_only_what_it_put_in;
 
