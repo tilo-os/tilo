@@ -1,6 +1,6 @@
 //! Signing a person in with their `OpenAI` account on the server.
 //!
-//! Local deployments use Sign in with ChatGPT (authorization code and
+//! Local deployments use Sign in with `ChatGPT` (authorization code and
 //! PKCE). Hosts without a browser on the same machine use device codes.
 //!
 //! The grant is kept in the workspace's vault in the place a provider's key
@@ -440,6 +440,10 @@ impl Models {
 
 /// `OpenAI`'s one-time code for a sign-in.
 #[derive(Clone, Deserialize)]
+#[expect(
+    clippy::struct_field_names,
+    reason = "OpenAI's own name for the code, as it writes it"
+)]
 struct UserCode {
     device_auth_id: String,
     #[serde(alias = "usercode")]
@@ -544,7 +548,10 @@ fn kept_provider(
 ) -> Result<ProviderProfile, String> {
     let mut config = provider_config(root);
     let is_it = |profile: &ProviderProfile| match using {
-        AccountUse::Subscription => profile.sign_in_issuer() == Some(SignInIssuer::ChatGpt),
+        AccountUse::Subscription => {
+            profile.sign_in_issuer() == Some(SignInIssuer::ChatGpt)
+                && profile.endpoint.trim_end_matches('/') == openai.backend.trim_end_matches('/')
+        }
         AccountUse::ApiUsage => {
             profile.sign_in.is_none()
                 && profile.endpoint.trim_end_matches('/') == openai.api.trim_end_matches('/')
@@ -716,4 +723,32 @@ async fn request<T: serde::de::DeserializeOwned>(
         read.extend_from_slice(&chunk);
     }
     serde_json::from_slice(&read).map_err(|_| Failure::Unreadable)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_sign_in_keeps_the_browser_registration_separate() {
+        let root = tempfile::tempdir().unwrap();
+        let openai = OpenAiSignIn::default();
+        let mut browser = Preset::CHATGPT.profile();
+        browser.endpoint.clone_from(&openai.api);
+        let mut config = provider_config(root.path());
+        config.profiles.push(browser.clone());
+        save_provider_config(root.path(), &config).unwrap();
+
+        let device = kept_provider(root.path(), &openai, AccountUse::Subscription).unwrap();
+        assert_eq!(device.endpoint, openai.backend);
+        assert_ne!(device.id, browser.id);
+        let again = kept_provider(root.path(), &openai, AccountUse::Subscription).unwrap();
+        assert_eq!(device.id, again.id);
+        assert!(
+            provider_config(root.path())
+                .profiles
+                .iter()
+                .any(|kept| { kept.id == browser.id && kept.endpoint == browser.endpoint })
+        );
+    }
 }

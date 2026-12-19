@@ -845,7 +845,7 @@ fn dispatch(handle: u32, cmd_json: &str, gesture: bool) -> String {
                 && cmd.get("event").and_then(Json::as_str) == Some("choose")
         });
         let previous = paragraph.and_then(|origin| page.note_format(origin));
-        let (body, copy) = if gesture && cmd["kind"] == "fire" {
+        let (body, copy) = if gesture && cmd.get("kind").and_then(Json::as_str) == Some("fire") {
             page.act_with_clipboard(&cmd, dragged.as_deref())?
         } else {
             (page.act_with_drag(&cmd, dragged.as_deref())?, None)
@@ -871,11 +871,10 @@ fn dispatch(handle: u32, cmd_json: &str, gesture: bool) -> String {
             )?;
             return Ok(json!({"body":page.render(),"pressed":pressed,"formatted":true}));
         }
-        let mut response = json!({ "body": body, "pressed": pressed });
-        if let Some(text) = copy {
-            response["copy"] = Json::String(text);
-        }
-        Ok(response)
+        Ok(match copy {
+            Some(text) => json!({ "body": body, "pressed": pressed, "copy": text }),
+            None => json!({ "body": body, "pressed": pressed }),
+        })
     })
 }
 

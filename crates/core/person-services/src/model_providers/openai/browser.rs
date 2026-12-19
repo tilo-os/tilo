@@ -1,5 +1,5 @@
-//! Sign in with ChatGPT for a browser and agent on the same host.
-//! https://developers.openai.com/siwc/token-sharing-open-source/sign-in
+//! Sign in with `ChatGPT` for a browser and agent on the same host.
+//! <https://developers.openai.com/siwc/token-sharing-open-source/sign-in>
 use super::{
     Failure, Grant, ProviderKeys, ProviderView, Reach, SIGN_IN_LIFETIME, SignInStarted,
     SignInState, Started, Tokens, account_in_claims, listed_and_chosen, now_secs, post_form,
@@ -154,19 +154,29 @@ fn verify(
     let decode = |s: &str| URL_SAFE_NO_PAD.decode(s).map_err(|_| IDENTITY);
     let header: serde_json::Value =
         serde_json::from_slice(&decode(header)?).map_err(|_| IDENTITY)?;
-    let kid = header["kid"].as_str().ok_or(IDENTITY)?;
-    if header["alg"] != "RS256" {
+    let kid = header
+        .get("kid")
+        .ok_or(IDENTITY)?
+        .as_str()
+        .ok_or(IDENTITY)?;
+    if header.get("alg").ok_or(IDENTITY)? != "RS256" {
         return Err(IDENTITY);
     }
-    let key = keys["keys"]
+    let key = keys
+        .get("keys")
+        .ok_or(IDENTITY)?
         .as_array()
         .ok_or(IDENTITY)?
         .iter()
-        .find(|k| k["kid"] == kid && k["kty"] == "RSA" && k["alg"] == "RS256")
+        .find(|k| {
+            k.get("kid").and_then(serde_json::Value::as_str) == Some(kid)
+                && k.get("kty").and_then(serde_json::Value::as_str) == Some("RSA")
+                && k.get("alg").and_then(serde_json::Value::as_str) == Some("RS256")
+        })
         .ok_or(IDENTITY)?;
     let rsa = RsaPublicKeyComponents {
-        n: decode(key["n"].as_str().ok_or(IDENTITY)?)?,
-        e: decode(key["e"].as_str().ok_or(IDENTITY)?)?,
+        n: decode(key.get("n").ok_or(IDENTITY)?.as_str().ok_or(IDENTITY)?)?,
+        e: decode(key.get("e").ok_or(IDENTITY)?.as_str().ok_or(IDENTITY)?)?,
     };
     rsa.verify(
         &RSA_PKCS1_2048_8192_SHA256,
@@ -176,14 +186,21 @@ fn verify(
     .map_err(|_| IDENTITY)?;
     let claims: serde_json::Value =
         serde_json::from_slice(&decode(payload)?).map_err(|_| IDENTITY)?;
-    if claims["iss"] != super::OPENAI_ISSUER
-        || claims["aud"] != client
-        || claims["nonce"] != nonce
-        || claims["exp"].as_u64().ok_or(IDENTITY)? <= now_secs()
+    if claims.get("iss").ok_or(IDENTITY)? != super::OPENAI_ISSUER
+        || claims.get("aud").ok_or(IDENTITY)? != client
+        || claims.get("nonce").ok_or(IDENTITY)? != nonce
+        || claims
+            .get("exp")
+            .ok_or(IDENTITY)?
+            .as_u64()
+            .ok_or(IDENTITY)?
+            <= now_secs()
     {
         return Err(IDENTITY);
     }
-    claims["sub"]
+    claims
+        .get("sub")
+        .ok_or(IDENTITY)?
         .as_str()
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
@@ -217,7 +234,7 @@ impl crate::PersonServices {
             .unwrap_or_else(|| {
                 let mut profile = Preset::CHATGPT.profile();
                 profile.id = format!("chatgpt-{}", uuid::Uuid::new_v4());
-                profile.endpoint = RESOURCE.to_owned();
+                RESOURCE.clone_into(&mut profile.endpoint);
                 profile.models_path = Some("models".to_owned());
                 profile
             });
