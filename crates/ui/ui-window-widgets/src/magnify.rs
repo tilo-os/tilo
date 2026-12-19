@@ -406,16 +406,27 @@ impl Magnify {
         if theme.colors_are_forced() || colors.palette.high_contrast {
             return;
         }
-        let radius = f64::from(theme.tokens.radii.control);
+        // Follow the outer silhouette of the app tile. Keep the rim inside
+        // the hit box even when two adjacent items share a boundary.
+        let side = self.rect.width().min(self.rect.height());
+        let radius = (side * 0.28).max(f64::from(theme.tokens.radii.control));
         let plate = self.rect.to_rounded_rect(radius);
         if selected > 0.0 {
-            let strength = if colors.palette.dark { 0.24 } else { 0.14 };
+            let accent = colors.intent.accent_ink;
+            let strength = if colors.palette.dark { 0.20 } else { 0.105 };
             scene.fill(
                 Fill::NonZero,
                 transform,
-                colors.intent.accent_ink.with_alpha(strength * selected),
+                accent.with_alpha(strength * selected),
                 None,
                 &plate,
+            );
+            scene.stroke(
+                &vello::kurbo::Stroke::new(1.0),
+                transform,
+                accent.with_alpha(0.22 * selected),
+                None,
+                &self.rect.inset(-0.5).to_rounded_rect(radius - 0.5),
             );
         }
         if hover > 0.0 {

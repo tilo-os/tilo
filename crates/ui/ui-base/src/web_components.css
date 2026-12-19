@@ -5377,20 +5377,23 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 }
 /* The plate stays on the shelf while the tile lifts. Keep the inner button
    and the outward running indicator in their original hit boxes. */
-.w-magnify.tiled { border-radius: var(--tilo-control-radius, 8px); }
+.w-magnify.tiled { border-radius: max(28%, var(--tilo-control-radius, 8px)); }
 @media (forced-colors: none) and (prefers-contrast: no-preference) {
   .w-magnify.tiled[data-active] {
-    background-color: color-mix(in srgb, var(--tilo-accent) 16%, transparent);
+    --plate-ink: var(--tilo-accent-ink, var(--tilo-accent));
+    --plate-rim: inset 0 0 0 1px color-mix(in srgb, var(--plate-ink) 22%, transparent);
+    background-color: color-mix(in srgb, var(--plate-ink) 12%, transparent);
+    box-shadow: var(--plate-rim);
   }
 }
 @media (hover: hover) and (forced-colors: none) and (prefers-contrast: no-preference) {
   .w-magnify.tiled[data-fixed]:not([data-landing]):hover {
-    box-shadow: inset 0 0 0 100px color-mix(in srgb, var(--tilo-text) 7%, transparent);
+    box-shadow: var(--plate-rim, inset 0 0 0 1px transparent), inset 0 0 0 100px color-mix(in srgb, var(--tilo-text) 7%, transparent);
   }
 }
 @media (hover: hover) and (prefers-reduced-motion: reduce) and (forced-colors: none) and (prefers-contrast: no-preference) {
   .w-magnify.tiled:not([data-landing]):hover {
-    box-shadow: inset 0 0 0 100px color-mix(in srgb, var(--tilo-text) 7%, transparent);
+    box-shadow: var(--plate-rim, inset 0 0 0 1px transparent), inset 0 0 0 100px color-mix(in srgb, var(--tilo-text) 7%, transparent);
   }
 }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
