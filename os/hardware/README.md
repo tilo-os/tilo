@@ -30,7 +30,11 @@ The [Apple fragment](../kernel/config-fragments/apple-16k.config) selects
 separate. The test boots the packaged kernel in QEMU, checks the page size
 from userspace and exercises module signature enforcement. It also stages
 the M1 Mac mini profile against that RPM and resolves the drivers requested
-for the initramfs. This checks packaging. Only a Mac can test the hardware.
+for the initramfs. It uses the board build’s firmware step and checks that
+the UKI builder selects no static device tree. Look for
+`TILO_KERNEL_PROFILE_OK profile=apple-j274` in the boot log. This checks
+packaging. Only a Mac can test the hardware.
+
 The output
 `target/kernel-apple-16k/image.oci.tar` contains an RPM repository.
 Do not flash it to a disk.

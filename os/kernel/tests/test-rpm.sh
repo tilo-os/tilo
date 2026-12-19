@@ -30,10 +30,21 @@ if [[ -n ${TILO_TEST_PROFILE:-} ]]; then
     root=$tmp/stage
     mv "$root/lib" "$root/usr/lib"
     ln -s usr/lib "$root/lib"
-    mkdir "$tmp/firmware" "$tmp/modprobe.d"
+    # Exercise the board build's firmware selection even for profiles with
+    # no OEM files. Podman still needs a directory for the build context.
+    repo=$(cd "$script_dir/../../.." && pwd)
+    bash "$repo/tools/ci/publish/board-firmware.sh" "$TILO_TEST_PROFILE"
+    firmware="$repo/os/hardware/firmware/$TILO_TEST_PROFILE"
+    test -d "$firmware"
+    mkdir "$tmp/modprobe.d"
     python3 "$script_dir/../../dev/prepare-hardware-profile.py" \
         --profile "$TILO_TEST_PROFILE" --root "$root" --kernel-version "$release" \
-        --firmware-dir "$tmp/firmware" --target-update-ref registry.tilo.so/tilo/tilo:profile-test
+        --firmware-dir "$firmware" --target-update-ref registry.tilo.so/tilo/tilo:profile-test
+    dtb=$(python3 "$repo/os/dev/uki-hardware-profile.py" "$root" "$release" "$(uname -m)")
+    if [[ $TILO_TEST_PROFILE == apple-j274 && -n $dtb ]]; then
+        echo "J274 must preserve the bootloader's device tree" >&2
+        exit 1
+    fi
     depmod -b "$root" "$release"
     add_drivers=
     # Read the dracut input produced by the image builder.
