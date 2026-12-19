@@ -13,17 +13,36 @@ export async function launcherTabs(tab, press, nativeKey) {
       ${windows}.length === ${tabs}.length`, 'Search offering each open tab');
     const target = `${windows}[${index}]`;
     assert.equal(await tab.evaluate(`${target}.innerText`), await tab.evaluate(`${tabs}[${index}].innerText`));
+    const choice = await tab.evaluate(`'win:' + ${tabs}[${index}].dataset.val`);
+    assert.equal(await tab.evaluate(`${target}.dataset.val`), choice);
+    const events = index === 0 ? ['pointerdown', 'pointerup', 'click'] : ['click'];
+    await tab.evaluate(`{
+      window.tabInput = [];
+      for (const type of ${JSON.stringify(events)}) document.addEventListener(type, event => {
+        if (event.isTrusted) tabInput.push([type, event.target.closest('.w-ac-item')?.dataset.val ?? event.target.tagName]);
+      }, {capture: true, once: true});
+    }`);
     if (index === 0) {
-      // The previous tab has a sandboxed frame. Let the browser paint the
-      // overlay above it before sending a pointer event to the scrolled row.
-      assert.ok(await tab.evaluate(`new Promise(resolve => {
+      // Layout can see Search while Chromium still routes input to the
+      // underlying frame. Get the composited view, then wheel the actual list.
+      assert.ok(await tab.screenshot(), 'a frame of Search above the Browser');
+      const wheel = await tab.evaluate(`(() => {
         const row = ${target};
-        row.scrollIntoView({block: 'center'});
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-          const r = row.getBoundingClientRect();
-          resolve(row.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)));
-        }));
-      })`));
+        const list = row.closest('.w-ac-list');
+        const r = row.getBoundingClientRect(), box = list.getBoundingClientRect();
+        if (r.top >= box.top && r.bottom <= box.bottom) return null;
+        const y = box.y + box.height / 2;
+        window.searchScrolled = new Promise(done => list.addEventListener('scroll', () => done(true), {once: true}));
+        return {x: box.x + box.width / 2, y, deltaX: 0, deltaY: Math.round(r.y + r.height / 2 - y)};
+      })()`);
+      if (wheel) {
+        await tab.send('Input.dispatchMouseEvent', {type: 'mouseWheel', ...wheel});
+        await until(tab, 'window.searchScrolled', 'the Search list scrolling over the Browser');
+      }
+      assert.ok(await tab.evaluate(`(() => {
+        const row = ${target}, r = row.getBoundingClientRect();
+        return row.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      })()`), 'the displayed Search result receives hits at its centre');
       await press(target);
     } else {
       const steps = await tab.evaluate(`[...rail.querySelectorAll('.w-ac-item')].indexOf(${target}) + 1`);
@@ -31,6 +50,8 @@ export async function launcherTabs(tab, press, nativeKey) {
       assert.ok(await tab.evaluate(`document.activeElement === ${target}`));
       await nativeKey('Enter');
     }
+    assert.deepEqual(await tab.evaluate('tabInput'), events.map(type => [type, choice]),
+      `Search received the activation for tab ${index + 1}`);
     await until(tab, `!rail.querySelector('.w-autocomplete') && document.activeElement === ${tabs}[${index}] &&
       document.activeElement.ariaSelected === 'true' && !document.activeElement.closest('[inert]')`,
       `tab ${index + 1} active and uncovered`);
