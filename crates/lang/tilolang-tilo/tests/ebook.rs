@@ -239,10 +239,13 @@ action open_window(resource: host.Resource) {
     }
 
     impl Books {
-        fn new() -> Self {
-            let authority = TestAuthority::new();
-            let rt = Runtime::new(ResourceStore::in_memory(), authority.clone()).unwrap();
-            let device = Device::default();
+        fn load(
+            store: ResourceStore,
+            device: &Device,
+            authority: &TestAuthority,
+            ids: &tilolang::IdsLock,
+        ) -> (Runtime, App) {
+            let rt = Runtime::new(store, authority.clone()).unwrap();
             rt.set_blobs(device.files.clone());
             rt.set_web(device.clone());
             rt.set_clipboard(device.clip.clone());
@@ -258,8 +261,52 @@ action open_window(resource: host.Resource) {
             session.load(&rt);
             let workspace = App::compile(WORKSPACE_SOURCE, &[]);
             workspace.load(&rt);
-            let app = App::compile(SOURCE, &[workspace.meta().clone(), session.meta().clone()]);
+            let mut imports = vec![workspace.meta().clone(), session.meta().clone()];
+            let platform = platform_named(SOURCE, &imports);
+            imports.extend(platform.iter().cloned());
+            let compiled = tilolang::compile_package(SOURCE, ids, &imports)
+                .unwrap_or_else(|errors| panic!("{errors:#?}"));
+            let app = App { compiled, platform };
             authority.trust(&app.load(&rt));
+            (rt, app)
+        }
+
+        fn from_store(
+            store: ResourceStore,
+            device: &Device,
+            existing: Option<ResourceRef>,
+        ) -> Self {
+            let authority = TestAuthority::new();
+            let (rt, app) = Books::load(
+                store,
+                device,
+                &authority,
+                &tilolang::IdsLock::parse(include_str!("../../../../apps/tl/ebook/app.ids"))
+                    .unwrap(),
+            );
+            let first = existing.is_none();
+            let lib = existing.unwrap_or_else(|| rt.create_root("Library").unwrap());
+            let books = Self {
+                rt,
+                app,
+                lib,
+                device: device.clone(),
+            };
+            if first {
+                books.call("fill", vec![Value::resource(&books.lib)]);
+            }
+            books
+        }
+
+        fn new() -> Self {
+            let authority = TestAuthority::new();
+            let device = Device::default();
+            let (rt, app) = Self::load(
+                ResourceStore::in_memory(),
+                &device,
+                &authority,
+                &tilolang::IdsLock::new(),
+            );
             authority.grant_outside(&app.action("copy_passage"));
             let lib = rt.create_root("Library").unwrap();
             let books = Self {
@@ -491,6 +538,102 @@ action open_window(resource: host.Resource) {
             Some(Value::Text(text)) => text.clone(),
             Some(Value::Float(n)) => n.to_string(),
             other => panic!("{name} of {} is {other:?}", node.kind),
+        }
+    }
+
+    #[test]
+    fn a_fresh_runtime_reads_each_readers_own_passage_and_finish_state() {
+        let port = ResourceStore::in_memory().port();
+        let device = Device::default();
+        let start =
+            |existing| Books::from_store(ResourceStore::new(port.clone()), &device, existing);
+        let other = person("bea");
+        let open_other = |books: &Books, book: &ResourceRef| {
+            books
+                .rt
+                .open_view(
+                    &other,
+                    &books.app.view("book_page"),
+                    vec![Value::resource(book)],
+                )
+                .unwrap()
+        };
+        let press = |view: &mut ViewInstance, label: &str| {
+            let key = of_kind(view.tree(), "ui.Button")
+                .into_iter()
+                .find(|node| text_prop(node, "label") == label)
+                .unwrap()
+                .key
+                .clone();
+            view.press(&key).unwrap();
+            view.poll_patches().unwrap();
+        };
+        let page = |view: &ViewInstance| of_kind(view.tree(), "ui.Reading")[0].key.clone();
+        let end = |view: &mut ViewInstance| {
+            view.fire_with(&page(view), "at_end", Some(&Value::Bool(true)))
+                .unwrap();
+            view.poll_patches().unwrap();
+        };
+        let check = |view: &ViewInstance, chapter: &str, character: i64| {
+            assert_eq!(
+                text_prop(of_kind(view.tree(), "ui.NavList")[0], "selected"),
+                chapter
+            );
+            assert_eq!(
+                of_kind(view.tree(), "ui.Reading")[0].props.get("resume"),
+                Some(&Value::List(vec![Value::Int(1), Value::Int(character)]))
+            );
+        };
+        let (lib, book) = {
+            let books = start(None);
+            let book = books.open();
+            let mut mine = books.book_window(&book);
+            settle_page(&mine, &page(&mine), [0, 0, 0, 1600, 0, 0, 1]);
+            mine.poll_patches().unwrap();
+            for chapter in [1, 2] {
+                press(&mut mine, "Next");
+                settle_page(&mine, &page(&mine), [1, 3, 12, 1600, chapter, 0, 1]);
+                mine.poll_patches().unwrap();
+            }
+            end(&mut mine);
+            press(&mut mine, "Mark finished");
+            let mut peer = open_other(&books, &book);
+            assert_eq!(
+                text_prop(of_kind(peer.tree(), "ui.NavList")[0], "selected"),
+                "0"
+            );
+            settle_page(&peer, &page(&peer), [1, 7, 16, 1600, 0, 0, 1]);
+            peer.poll_patches().unwrap();
+            (books.lib, book)
+        };
+
+        // Keep only the store port, file device and resource addresses between runtimes.
+        for label in ["Mark as reading", "Mark finished"] {
+            let books = start(Some(lib.clone()));
+            assert_eq!(books.opened_books(), vec![book.clone()]);
+            let progress = books.rt.project(&books.rt.read(&book, "progress").unwrap());
+            let rows = progress["items"].as_array().unwrap();
+            assert_eq!(rows.len(), 2);
+            for (who, done) in [("me", label == "Mark as reading"), ("bea", false)] {
+                let row = rows
+                    .iter()
+                    .find(|row| row["fields"]["who"]["actor"]["member"]["person"] == who)
+                    .unwrap();
+                assert_eq!(row["fields"]["finished"], done);
+            }
+            check(&open_other(&books, &book), "0", 7);
+            let mut mine = books.book_window(&book);
+            check(&mine, "2", 3);
+            end(&mut mine);
+            if label == "Mark as reading" {
+                press(&mut mine, label);
+            } else {
+                assert!(
+                    of_kind(mine.tree(), "ui.Button")
+                        .into_iter()
+                        .any(|node| text_prop(node, "label") == label)
+                );
+            }
         }
     }
 
