@@ -689,6 +689,8 @@ export function resourceLinks(root, workspace) {
   }
 }
 
+const conversationPane = list => list.closest('[data-w="Docked"] > :first-child') ?? list;
+
 // A result is a second hosted view, with its own stream and the same access
 // checks as opening the link in a tab. Keep it outside the tree patched by
 // Assistant. Back across this boundary must never reopen the conversation.
@@ -696,6 +698,21 @@ export function conversationResults(page, address) {
   if (!['assistant', 'so.tilo.assistant'].includes(address.app) || self !== top) return null;
   const narrow = matchMedia('(max-width: 899px)');
   let panel, opener, leaving, parentPath, expanded, conversation;
+  // Browser scroll anchoring usually tracks the first visible paragraph.
+  // Rewrapping that paragraph can carry the reference out of sight. Keep
+  // its line steady only while visible and reading back through history.
+  const reflow = change => {
+    const list = opener?.isConnected && opener.closest('[data-follow-end]');
+    if (!list || narrow.matches) return change();
+    const pane = conversationPane(list);
+    if (pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 2) return change();
+    const bounds = pane.getBoundingClientRect();
+    const before = opener.getBoundingClientRect();
+    if (before.bottom <= bounds.top || before.top >= bounds.bottom) return change();
+    change();
+    const delta = opener.getBoundingClientRect().top - before.top;
+    if (Math.abs(delta) > 0.5) pane.scrollTop += delta;
+  };
   const divider = document.createElement('div');
   divider.className = 'tilo-result-divider';
   divider.setAttribute('role', 'separator');
@@ -706,8 +723,15 @@ export function conversationResults(page, address) {
     minimum: 400,
     initial: width => Math.min(.44, 720 / width) * 100,
     apply(width) {
-      page.style.setProperty('--conversation-width', width + 'px');
-      panel.style.setProperty('--conversation-width', width + 'px');
+      const value = width + 'px';
+      if (page.style.getPropertyValue('--conversation-width') === value) return;
+      const setWidth = () => {
+        page.style.setProperty('--conversation-width', value);
+        panel.style.setProperty('--conversation-width', value);
+      };
+      // On open the width only takes effect when data-beside is set.
+      if (page.hasAttribute('data-beside')) reflow(setWidth);
+      else setWidth();
     },
   });
   const resource = href => {
@@ -769,9 +793,11 @@ export function conversationResults(page, address) {
         if (leaving === old) leaving = null;
       });
     } else old.remove();
-    delete page.dataset.beside;
     window.removeEventListener('resize', fit);
-    page.style.removeProperty('--conversation-width');
+    reflow(() => {
+      delete page.dataset.beside;
+      page.style.removeProperty('--conversation-width');
+    });
     fit();
     if (restore && opener?.isConnected) opener.focus({preventScroll:true});
   };
@@ -852,9 +878,9 @@ export function conversationResults(page, address) {
     panel.append(divider);
     load(result);
     page.after(panel);
-    page.dataset.beside = '';
     window.addEventListener('resize', fit);
     fit();
+    reflow(() => { page.dataset.beside = ''; });
     if (!narrow.matches) close.focus({preventScroll:true});
   };
   window.addEventListener('keydown', escape);
@@ -933,7 +959,6 @@ export function replacePageElement(old, fresh) {
 export function followConversations(page) {
   const positions = new Map();
   const live = new Map();
-  const paneFor = list => list.closest('[data-w="Docked"] > :first-child') ?? list;
   const motion = matchMedia('(prefers-reduced-motion: no-preference)');
   const updateJump = (pane, state) => {
     const jump = pane.parentElement?.lastElementChild;
@@ -1005,7 +1030,7 @@ export function followConversations(page) {
     state.move.follow(position, end, same);
   };
   const resize = new ResizeObserver(entries => {
-    for (const {target} of entries) pin(paneFor(target));
+    for (const {target} of entries) pin(conversationPane(target));
   });
   page.addEventListener('scroll', event => remember(event.target), true);
   return address => {
@@ -1013,7 +1038,7 @@ export function followConversations(page) {
     if (!lists.length && !live.size) return;
     const current = new Set();
     for (const [index, list] of lists.entries()) {
-      const pane = paneFor(list);
+      const pane = conversationPane(list);
       if (current.has(pane)) continue;
       current.add(pane);
       const key = JSON.stringify([address, index]);

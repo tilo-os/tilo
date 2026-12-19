@@ -8997,6 +8997,59 @@ test('Assistant follows the open document and keeps the split when switching res
   assert.equal(await tab.evaluate("document.activeElement.textContent === 'Plan' && !document.querySelector('[data-preview]')"), true);
 });
 
+test('hosted Assistant keeps a reference in view while the conversation rewraps beside a document', async t => {
+  const tab = await hostedConversationFixture(t, {hostedResult:'<!doctype html><p>Survey</p>'});
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:1120,height:640,deviceScaleFactor:1,mobile:false});
+  await tab.evaluate(`(async () => {
+    const {conversationResults, followConversations} = await import(window.hostedURL);
+    const page = document.body.appendChild(document.createElement('div'));
+    page.id = 'tilo-page';
+    const paragraph = '<p>We compared the estimates for each week. The biggest change was in the second week, ' +
+      'when most of the work moved from the survey into the final maps.</p>';
+    page.innerHTML = '<div class="tilo-view"><section data-w="Docked"><main>' +
+      '<div data-follow-end style="padding:20px;line-height:1.6">' + paragraph.repeat(24) +
+      '<a href="/w/home/writer/plan.html">Survey</a>' + paragraph.repeat(28) +
+      '</div></main><textarea>Unsent</textarea></section></div>';
+    const results = conversationResults(page, {workspace:'home',app:'assistant'});
+    addEventListener('popstate', () => results.restore());
+    followConversations(page)(location.pathname);
+    window.reference = page.querySelector('a');
+    window.pane = page.querySelector('main');
+    window.line = () => reference.getBoundingClientRect().top;
+    reference.scrollIntoView({block:'center'});
+  })()`);
+  const paint = () => tab.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))');
+  await paint();
+  const start = await tab.evaluate('line()');
+  assert.ok(start > 200 && start < 400);
+  await tab.evaluate('reference.click()');
+  await tab.waitFor("!!document.querySelector('.tilo-result:not([aria-busy]) iframe')");
+  const resize = async key => {
+    await tab.evaluate('document.querySelector(".tilo-result-divider").focus()');
+    await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key,code:key});
+    await paint();
+  };
+  for (const key of ['End','Home']) {
+    assert.ok(Math.abs(await tab.evaluate('line()') - start) <= 1);
+    const width = await tab.evaluate('pane.clientWidth');
+    await resize(key);
+    assert.notEqual(await tab.evaluate('pane.clientWidth'), width);
+  }
+  assert.ok(Math.abs(await tab.evaluate('line()') - start) <= 1);
+  await tab.evaluate('history.back()');
+  await tab.waitFor("!document.querySelector('#tilo-page[data-beside]')");
+  await paint();
+  assert.ok(Math.abs(await tab.evaluate('line()') - start) <= 1);
+  await tab.evaluate('reference.click(); pane.scrollTop = 0');
+  await paint();
+  await resize('End');
+  assert.equal(await tab.evaluate('pane.scrollTop'), 0);
+  await tab.evaluate('pane.scrollTop = pane.scrollHeight');
+  await paint();
+  await resize('Home');
+  assert.ok(await tab.evaluate('pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 1'));
+});
+
 test('hosted Assistant keeps a live conversation and its draft while inspecting a workspace result', async t => {
   const tab = await hostedConversationFixture(t, {hostedResult:'<!doctype html><textarea>Project plan</textarea>'});
   const size = width => tab.send('Emulation.setDeviceMetricsOverride', {width,height:720,deviceScaleFactor:1,mobile:false});
