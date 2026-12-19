@@ -108,4 +108,7 @@ PY
 cp "$fonts/Noto-COLRv1.ttf" crates/ui/ui-core/assets/fonts/LICENSES/Noto-Color-Emoji-OFL.txt "$out/fonts/"
 web="$(python3 -I tools/font-catalog.py root crates/ui/ui-core/assets/fonts --scope web)"
 cp "$web"/*.woff2 "$out/fonts/"
+# Ship the same first window locally and on the site. The browser restores
+# these modules into its package cache instead of compiling them on first paint.
+node crates/core/tilo-browser-runtime/scripts/compile-startup.mjs "$out"
 ls -l "$out" "$out/fonts"

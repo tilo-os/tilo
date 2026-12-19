@@ -12,7 +12,7 @@ The page check adds app sources and fonts, then uses that same engine under Node
 compile the shell, Assistant and the apps that supply embedded views. Editing a launcher
 view in `apps/tl/shell` can reuse the compiled engine.
 
-For a standalone build, `crates/lang/tilolang-web/build-page.sh OUT` builds the engine and source bundles.
+For a standalone build, `crates/lang/tilolang-web/build-page.sh OUT` builds the engine, source bundles and precompiled startup packages with Node.js.
 It defaults to `target/tilolang-web` and the `wasm-release` profile. Set `PROFILE=wasm-dev`
 for a faster development build.
 
@@ -30,8 +30,7 @@ Panics print `tilolang-web: panicked at …` to `console.error` before the modul
 The site loader reads the `startup` flag in `apps-index.json`. Only those built-in
 packages load through `merge_startup_packages`. Use `merge_files` for workspace edits
 and source packages. A changed source invalidates the cached apps that use it.
-Standalone builds keep the source path unless you also run
-`node crates/core/tilo-browser-runtime/scripts/compile-startup.mjs OUT`.
+The standalone build and the site both use the same startup package compiler.
 
 ## Loading
 

@@ -132,7 +132,14 @@ pub fn main(args: &[String]) -> Result<ExitCode, String> {
     let origin = format!("http://127.0.0.1:{}", bound.port());
 
     let stop = Arc::new(AtomicBool::new(false));
-    let tilolang_web = target_dir(&repo).join("tilolang-web");
+    // A built page and its engine travel together. Older local builds
+    // kept a separate source catalogue in the target directory.
+    let packaged = bundle.join("tilolang-web");
+    let tilolang_web = if !no_build || packaged.join("startup.json").is_file() {
+        packaged
+    } else {
+        target_dir(&repo).join("tilolang-web")
+    };
     let server = {
         let bundle = bundle.clone();
         let tilolang_web = tilolang_web.clone();
@@ -166,17 +173,10 @@ pub fn main(args: &[String]) -> Result<ExitCode, String> {
     }
     let loaded = loaded?;
     println!("ok: {loaded}");
-    if tilolang_web.join("tilolang_web.js").is_file() && tilolang_web.join("apps.json").is_file() {
-        println!(
-            "ok: serving /tilolang-web/* from {}",
-            tilolang_web.display()
-        );
-    } else {
-        eprintln!(
-            "note: {} is missing tilolang-web assets; build with: t exec --fetch target/tilolang-web -- env PROFILE=wasm-dev bash crates/lang/tilolang-web/build-page.sh /target/tilolang-web",
-            tilolang_web.display()
-        );
-    }
+    println!(
+        "ok: serving /tilolang-web/* from {}",
+        tilolang_web.display()
+    );
     println!(
         "ok: serving {} at {origin}/ (ready in {})",
         bundle.display(),
@@ -185,6 +185,31 @@ pub fn main(args: &[String]) -> Result<ExitCode, String> {
     println!("    press Ctrl-C to stop");
     let _ = server.join();
     Ok(ExitCode::SUCCESS)
+}
+
+/// Assemble the same startup packages as the site. Keep the Cargo target
+/// cache between builds, but never carry removed app files into a new page.
+fn workspace_apps(repo: &Path, release: bool) -> Result<PathBuf, String> {
+    if let Some(path) = std::env::var_os("TILO_WEB_APPS").filter(|p| !p.is_empty()) {
+        return Ok(PathBuf::from(path));
+    }
+    let profile = if release { "wasm-release" } else { "wasm-dev" };
+    let out = target_dir(repo)
+        .join("tilo-local")
+        .join(format!("apps-{profile}"));
+    if out.exists() {
+        std::fs::remove_dir_all(&out).map_err(|error| format!("{}: {error}", out.display()))?;
+    }
+    let status = crate::bash()
+        .env("PROFILE", profile)
+        .arg(repo.join("crates/lang/tilolang-web/build-page.sh"))
+        .arg(&out)
+        .status()
+        .map_err(|error| error.to_string())?;
+    if !status.success() {
+        return Err("the workspace apps did not build (above)".into());
+    }
+    Ok(out)
 }
 
 /// Build the web entry's bundle into the target directory: the development profile updated in place
@@ -214,7 +239,9 @@ fn build_bundle(repo: &Path, release: bool) -> Result<PathBuf, String> {
         if updating { ", in place" } else { "" }
     );
     let began = Instant::now();
+    let apps = workspace_apps(repo, release)?;
     let status = crate::bash()
+        .env("TILO_WEB_APPS", apps)
         .arg(repo.join("crates/core/tilo-browser-runtime/scripts/build.sh"))
         .arg(&out)
         .args(&args)
@@ -810,6 +837,18 @@ fn verify(origin: &str) -> Result<String, String> {
         .into_iter()
         .map(|file| (resolve(&page_url, &file), page_url.clone()))
         .collect();
+    // The shell resolves these at runtime, so the static import walk
+    // cannot discover them. Check the same URLs the page will use.
+    for name in ["tilolang_web.js", "tilolang_web_bg.wasm"] {
+        queue.push_back((format!("{origin}/tilolang-web/{name}"), page_url.clone()));
+    }
+    for name in ["apps-index.json", "startup.json"] {
+        let url = format!("{origin}/tilolang-web/{name}");
+        let file = fetch(&url, "application/json")?;
+        if file.code != 200 || !file.kind.starts_with("application/json") || file.body.is_empty() {
+            return Err(format!("could not load {url} (HTTP {})", file.code));
+        }
+    }
     let mut seen = BTreeSet::new();
     let (mut modules, mut missing, mut runtime_js, mut runtime_wasm) =
         (0_usize, Vec::new(), None, None);

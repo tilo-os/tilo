@@ -140,8 +140,8 @@ no Caddy, no `stack.sh`. It verifies every module and WebAssembly file loads bef
 the address, and runs in the foreground until you press Ctrl-C. Pair it with `cargo daemon`
 (pass `--host-origin URL` to publish a backend origin in `/entry.json`). Useful flags:
 `--port PORT`, `--no-build`, `--release`, and `--check`. It needs the
-`wasm32-unknown-unknown` Rust target (`rustup target add wasm32-unknown-unknown`) and the
-`wasm-bindgen` CLI at the version `crates/core/tilo-browser-runtime/Cargo.toml` pins.
+`wasm32-unknown-unknown` Rust target (`rustup target add wasm32-unknown-unknown`), Node.js to precompile
+the first workspace, and the `wasm-bindgen` CLI at the version `crates/core/tilo-browser-runtime/Cargo.toml` pins.
 
 A single app in its own window needs none of these: `cargo run --locked -p
 notes` (on macOS too). For changes to the OS image, boot or devices, use a

@@ -9938,7 +9938,6 @@ run = """
 set -eu
 out=/target/publish/tilolang-web
 bash crates/lang/tilolang-web/build-page.sh "$out" /target/publish/tilolang-web-module
-node crates/core/tilo-browser-runtime/scripts/compile-startup.mjs "$out"
 """
 needs = ["tilolang-web-module", "font-seed"]
 env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
