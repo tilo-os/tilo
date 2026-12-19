@@ -3425,6 +3425,8 @@ d-ronccz6j = Dock-Stile
 
 d-4frhv5qh = Dock-Vorschau
 
+d-lqfeunu3 = Beispielsymbole
+
 d-tuuyyhf4 = Name der Vorlage
     .w-tilo = Tilo
 

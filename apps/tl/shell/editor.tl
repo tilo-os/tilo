@@ -173,7 +173,14 @@ view dock_styles(s: Shell, extra: Option<ExtraDock>, width: Float, height: Float
             }
         }
     } else {
-        let items = saved_shortcuts(s, extra).take(if width >= 340.0 { 3 } else { 2 })
+        let edge = extra?.edge ?? s.dock_edge
+        // Reserve the same space on all four edges so moving a dock
+        // leaves the material picker under the pointer.
+        let roomy = height
+            >= if extra == .none { 440.0 } else { 280.0 } * (space.rem / 14.0).max(1.0)
+        let items = saved_shortcuts(s, extra)
+            .filter(i -> extra != .none or i.pinned or s.dock_running)
+            .take(3)
         stack(gap: .tight) {
             ui.Text("Dock style", role: .caption, secondary: true)
             grid(columns: 3, gap: .tight) {
@@ -182,7 +189,7 @@ view dock_styles(s: Shell, extra: Option<ExtraDock>, width: Float, height: Float
                         on activate: dock_look(s, s.editing, look)
                         body: {
                             stack(gap: .tight, align: .center) {
-                                dock_sample(items, look)
+                                dock_sample(items, look, edge, roomy)
                                 ui.Text(look.label(), role: .label, lines: 1, truncate)
                             }
                         }
@@ -193,22 +200,44 @@ view dock_styles(s: Shell, extra: Option<ExtraDock>, width: Float, height: Float
     }
 }
 
-view dock_sample(items: List<DockItem>, look: DockLook) {
-    row(height: 28dp, align: .center, distribute: .center, gap: .tight) {
-        if items.is_empty() {
-            ui.Icon(
-                .app_window,
-                size: if look == .compact { .small } else { .regular },
-                tile: look == .tiles,
-            )
+view dock_sample(items: List<DockItem>, look: DockLook, edge: Edge, roomy: Bool) {
+    if roomy and (edge == .left or edge == .right) {
+        stack(height: 84dp, align: .center, gap: .none) {
+            spacer()
+            stack(align: .center, gap: if look == .plain { .related } else { .tight }) {
+                sample_icons(items, look)
+            }
+            spacer()
         }
-        for item in items {
-            ui.Icon(
-                if item.icon == "" { .app_window } else { item.icon },
-                size: if look == .compact { .small } else { .regular },
-                tile: look == .tiles,
-            )
+    } else {
+        row(
+            height: if roomy { 84dp } else { 28dp },
+            align: .center,
+            distribute: .center,
+            gap: if look == .plain { .related } else { .tight },
+        ) {
+            // Three compact glyphs fit in the space of two full-size ones.
+            sample_icons(items.take(if look == .compact { 3 } else { 2 }), look)
         }
+    }
+}
+
+view sample_icons(items: List<DockItem>, look: DockLook) {
+    if items.is_empty() {
+        ui.Icon(
+            .app_window,
+            size: if look == .compact { .small } else { .regular },
+            tile: look == .tiles,
+        )
+    }
+    for item in items {
+        ui.Icon(
+            if item.icon == "" { .app_window } else { item.icon },
+            size: if look == .compact {
+                .small
+            } else if look == .tiles { .large } else { .regular },
+            tile: look == .tiles,
+        )
     }
 }
 
