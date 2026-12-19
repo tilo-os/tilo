@@ -8,14 +8,11 @@
 # the repository the board's update origin names, as <board>-<commit>, <board>-gen<N> in the
 # board's own series (os/dev/board-generation.sh) and <board>-latest.
 #
-#   os-release.sh seal TARGET IMAGE OUT      no secrets, as root in a micro-VM step with KVM: the
-#                                            image IMAGE/oci checked inside, installed onto a disk
-#                                            as a device installs it (which seals its UKI with the
-#                                            composefs digest the install computes) and booted
-#                                            until the greeter accepts input with no unit failed
-#                                            (a board's is not booted: see cmd_seal); the sealed
-#                                            image into OUT (image.oci.tar, digest, generation)
-#                                            with what its boot signing signs (OUT/boot)
+#   os-release.sh seal TARGET IMAGE OUT      check IMAGE/oci and install it as a device does.
+#                                            The install seals the UKI with its composefs digest.
+#                                            OUT holds the sealed archive and signing request.
+#                                            For a generic image it also holds disk.qcow2 for
+#                                            os-boot-proof.sh, required before signing.
 #   os-release.sh sign-boot SEALED OUT       the EFI and PCR signatures of SEALED/boot, into
 #                                            OUT/boot, with the keys in KMS (tools/signing/
 #                                            boot-signer.sh); runs nothing of the image
@@ -82,15 +79,15 @@ oci_arch() {
   esac
 }
 
-# Root's tools in the guest: podman, what build-image.sh installs with, and QEMU with $@.
+# The installer runs in a root guest. The separate boot job owns KVM.
 guest_tools() {
   local p missing=()
-  for p in dosfstools btrfs-progs systemd-container binutils socat qemu-img jq "$@"; do
+  for p in dosfstools btrfs-progs systemd-container binutils socat qemu-img jq; do
     rpm -q "$p" >/dev/null 2>&1 || missing+=("$p")
   done
   command -v podman >/dev/null || missing+=(podman skopeo fuse-overlayfs e2fsprogs util-linux python3)
   if ((${#missing[@]})); then
-    if (($#)); then
+    if [[ ${1:-} == offline ]]; then
       die "the VM image lacks ${missing[*]} (tools/ci/packages/os-vm.txt and qemu-$arch.txt)"
     fi
     dnf install -y --setopt=install_weak_deps=False "${missing[@]}" >/dev/null
@@ -101,22 +98,12 @@ guest_tools() {
 }
 
 cmd_seal() {
-  local image=$1 out=$2 status=0 qemu=()
-  case $arch in
-    x86_64) qemu=(edk2-ovmf qemu-system-x86-core qemu-device-display-virtio-vga) ;;
-    aarch64) qemu=(edk2-aarch64 qemu-system-aarch64-core qemu-device-display-virtio-gpu-pci) ;;
-  esac
+  local image=$1 out=$2
   [[ -f $image/oci/index.json ]] || die "$image holds no OS image layout (oci/)"
-  if [[ -n $board ]]; then
-    qemu=()
-  else
-    [[ -c /dev/kvm ]] || die 'no /dev/kvm: the check needs requires = ["/dev/kvm"]'
-    qemu+=(ipxe-roms-qemu)
-  fi
-  guest_tools "${qemu[@]}"
+  if [[ -n $board ]]; then guest_tools; else guest_tools offline; fi
   local id load_started=$SECONDS
   echo "Loading the $arch release image into container storage"
-  id=$(podman pull -q "oci:$image/oci")
+  id=$(podman pull "oci:$image/oci")
   echo "TILO_SEAL_TIMING phase=load seconds=$((SECONDS - load_started))"
   [[ $(podman image inspect --format '{{.Digest}}' "$id") == "$(cat "$image/digest")" ]] || die "$image/oci is not the image $image/digest names"
   podman tag "$id" localhost/tilo:release
@@ -128,44 +115,14 @@ cmd_seal() {
   # The finished tree, inside the image and without a network.
   podman run --rm --network=none --security-opt label=disable \
     -v "$repo_root/tools/ci/image_smoke.py:/run/image-smoke.py:ro" localhost/tilo:release \
-    python3 -I -B /run/image-smoke.py 2>&1 | tee "$out/image-smoke.log" || status=1
+    python3 -I -B /run/image-smoke.py 2>&1 | tee "$out/image-smoke.log"
 
-  if [[ -n $board ]]; then
-    seal_board "$out" || status=1
-    ((status == 0)) || exit "$status"
-    save_archive localhost/tilo:release "$out"
-    bash os/dev/sign-target-prediction.sh prepare localhost/tilo:release "$out/boot"
-    return
+  if [[ -n $board ]]; then check_board "$out"; fi
+  install_disk localhost/tilo:release 2>&1 | tee "$out/install.log"
+  echo 'ok    the image installs onto a disk, which sealed its UKI'
+  if [[ -z $board ]]; then
+    mv "$scratch/boot-output/qcow2/disk.qcow2" "$out/disk.qcow2"
   fi
-
-  # Installed and booted with the repository's VM harness (os/dev/vm.sh) until the greeter
-  # accepts input on its console channel. A unit that fails on the way prints `[FAILED]` on the
-  # serial console, where the sealed command line sends it; any such line fails the boot.
-  boot() {
-    install_disk localhost/tilo:release || { echo 'FAIL  the image does not install onto a disk'; return 1; }
-    export TILO_DISK=$scratch/boot-output/qcow2/disk.qcow2 TILO_RUN=$scratch/boot-run TILO_VM_ARCH=$arch \
-      TILO_MEM=6144 TILO_SMP=4 TILO_BOOT_WAIT_SECS=420 TILO_DISTROBOX=
-    bash os/dev/vm.sh boot --2d || { echo 'FAIL  the VM does not start'; return 1; }
-    local booted=0
-    bash os/dev/vm.sh wait && booted=1
-    bash os/dev/vm.sh stop >/dev/null 2>&1 || true
-    tr -d '\000\r' < "$TILO_RUN/serial.log" | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' > "$out/serial.log" || true
-    if (( booted )); then
-      echo 'ok    the installed image boots to a greeter that accepts input'
-    else
-      echo 'FAIL  the installed image does not boot to a greeter that accepts input'
-    fi
-    if grep -aq 'FAILED' "$out/serial.log"; then
-      echo 'FAIL  units failed while it booted:'
-      grep -a 'FAILED' "$out/serial.log" | sed 's/^/        /'
-      booted=0
-    elif (( booted )); then
-      echo 'ok    no unit failed while it booted'
-    fi
-    (( booted )) || { tail -n 80 "$out/serial.log" | sed 's/^/  serial: /'; return 1; }
-  }
-  boot 2>&1 | tee "$out/boot.log" || status=1
-  ((status == 0)) || exit "$status"
   save_archive localhost/tilo:release "$out"
   bash os/dev/sign-target-prediction.sh prepare localhost/tilo:release "$out/boot"
 }
@@ -175,7 +132,7 @@ cmd_seal() {
 # tree, which systemd-stub hands the kernel in place of the one QEMU's virt machine describes
 # itself with, so the kernel would look for the board's controllers, console and storage and
 # find none of QEMU's. It boots only on the board.
-seal_board() {
+check_board() {
   local out=$1 origin
   origin=code.tilo.so/tilo/tilo:$board-$(git rev-parse --verify HEAD) || die 'the seal names its commit: git = true'
   podman run --rm --network=none --entrypoint /bin/cat localhost/tilo:release /usr/lib/tilo/hardware-profile.json \
@@ -189,9 +146,6 @@ seal_board() {
       localhost/tilo:release /run/board_audio_contract.sh --root / 2>&1 | tee "$out/audio.log" \
       || { echo 'FAIL  the sound stack is incomplete'; return 1; }
   fi
-  install_disk localhost/tilo:release > "$out/install.log" 2>&1 \
-    || { tail -n 80 "$out/install.log"; echo 'FAIL  the image does not install onto a disk'; return 1; }
-  echo 'ok    the image installs onto a disk, which sealed its UKI'
 }
 
 cmd_sign_boot() {
@@ -238,8 +192,7 @@ cmd_apply() {
     TILO_EFI_SIGNING_CERT_SHA256=$(publication TILO_EFI_SIGNING_CERT_SHA256) \
     bash os/dev/sign-target-prediction.sh apply localhost/tilo:release "$scratch/boot"
   id=$(podman image inspect --format '{{.Id}}' localhost/tilo:release)
-  install_disk localhost/tilo:release > "$out/install.log" 2>&1 \
-    || { tail -n 80 "$out/install.log"; die 'the signed image does not install'; }
+  install_disk localhost/tilo:release 2>&1 | tee "$out/install.log"
   [[ $(podman image inspect --format '{{.Id}}' localhost/tilo:release) == "$id" ]] \
     || die 'adding the signed /boot sidecars moved the composefs digest the UKI seals'
   save_archive localhost/tilo:release "$out"

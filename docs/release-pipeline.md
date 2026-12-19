@@ -335,8 +335,12 @@ tools/ci/publish/os-release.sh at a time:
   EFI key and adds its `.efi.signed` companion, which `bootctl install` copies to the ESP;
   the signature has to be inside the image the seal describes, so it cannot be added to an
   installed disk afterwards.
-- `seal` checks the image inside, installs it, which seals its UKI with
-  the composefs digest the install computes, and boots it under KVM to the greeter.
+- `install` checks the image and installs it in a VM, sealing its UKI with
+  the composefs digest the install computes. For each generic image, `seal`
+  boots that disk through a private overlay on the worker’s KVM. This keeps
+  nested virtualization out of the image import and disk installation.
+  Signing requires both steps. Hardware-specific kernels need their own
+  device trees and cannot be booted on the generic virtual machine.
 - `sign-boot` signs every UKI with the EFI key and the target's PCR 11
   prediction for its generation with the PCR authority, both in KMS
   (tools/signing/boot-signer.sh), over what the seal left: no code of the image runs while

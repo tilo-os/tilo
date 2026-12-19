@@ -7933,15 +7933,13 @@ id_token = ["sts.amazonaws.com"]
 arch = ["x86_64", "aarch64"]
 
 [[check]]
-name = "os-release-seal-{arch}"
-# Install the disk as root in an isolated VM, with the same cached QEMU and firmware
-# as the cycle. Sealing has no reason to reach a package mirror.
+name = "os-release-install-{arch}"
+# Install as root without enabling nested virtualization for the entire build.
 run = "loader=/target/publish/os-release/{arch}/boot-loader\nif [ -f \"$loader/oci/index.json\" ]; then image=$loader\nelif case \"${T_REF:-}\" in tag:*) true ;; *) false ;; esac; then echo 'a release signs its boot loader before it seals; sign-os-loader-{arch} produced nothing' >&2; exit 1\nelse image=/target/os/{arch}/release-image; fi\nbash tools/ci/publish/os-release.sh seal {arch} \"$image\" /target/publish/os-release/{arch}/sealed"
-needs = ["os-release-image-{arch}", "os-release-image-size-{arch}", "tilo-vm-tool-{arch}", "signing-tools"]
+needs = ["os-release-image-{arch}", "os-release-image-size-{arch}", "signing-tools"]
 optional_needs = ["sign-os-loader-{arch}"]
 image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
-env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
-requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
+requires = ["arch={arch}", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/publish/os-release/{arch}/sealed/**"]
 git = true
@@ -7952,11 +7950,26 @@ heavy = true
 arch = ["x86_64", "aarch64"]
 
 [[check]]
+name = "os-release-seal-{arch}"
+run = "bash tools/ci/publish/os-boot-proof.sh /target/publish/os-release/{arch}/sealed/disk.qcow2 /target/publish/os-release/{arch}/sealed-boot"
+needs = ["os-release-install-{arch}", "tilo-vm-tool-{arch}"]
+image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
+env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
+requires = ["arch={arch}", "/dev/kvm"]
+isolation = "nested"
+outputs = ["/target/publish/os-release/{arch}/sealed-boot/serial.log"]
+evidence = ["/target/publish/os-release/{arch}/sealed-boot/serial.log"]
+timeout_secs = 900
+on = ["dispatch"]
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
+[[check]]
 name = "sign-os-boot-{arch}"
 # Takes an identity token from t (at its deployment's own address) to registries and AWS STS/KMS: no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-release.sh sign-boot /target/publish/os-release/{arch}/sealed /target/publish/os-release/{arch}/boot-signed"
-needs = ["os-release-seal-{arch}", "os-assets", "signing-tools"]
+needs = ["os-release-install-{arch}", "os-release-seal-{arch}", "os-assets", "signing-tools"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 requires = ["arch={arch}"]
 env = { AWS_SIGNING_ROLE_ARN = "arn:aws:iam::125650147312:role/TiloTReleaseSigner", TILO_EFI_SIGNING_KMS_KEY = "arn:aws:kms:us-east-1:125650147312:alias/tilo-efi-signing", TILO_PCR_SIGNING_KMS_KEY = "arn:aws:kms:us-east-1:125650147312:alias/tilo-pcr-prediction" }
@@ -7972,7 +7985,7 @@ name = "os-release-{arch}"
 # dnf installs from Fedora's mirrors, which are no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-release.sh apply {arch} /target/publish/os-release/{arch}/sealed /target/publish/os-release/{arch}/boot-signed /target/publish/os-release/{arch}"
-needs = ["rpm-snapshot-{arch}", "os-release-seal-{arch}", "sign-os-boot-{arch}", "os-assets", "signing-tools"]
+needs = ["rpm-snapshot-{arch}", "os-release-install-{arch}", "os-release-seal-{arch}", "sign-os-boot-{arch}", "os-assets", "signing-tools"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 requires = ["arch={arch}", "disk-100g"]
 isolation = "vm"
@@ -8023,7 +8036,7 @@ name = "os-release-rehearsal-{arch}"
 # dnf installs from Fedora's mirrors, which are no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-release.sh rehearse {arch} /target/publish/os-release/{arch}/sealed /target/publish/os-release/{arch}/rehearsal"
-needs = ["rpm-snapshot-{arch}", "os-release-seal-{arch}", "os-assets", "signing-tools"]
+needs = ["rpm-snapshot-{arch}", "os-release-install-{arch}", "os-release-seal-{arch}", "os-assets", "signing-tools"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 requires = ["arch={arch}", "disk-100g"]
 isolation = "vm"
@@ -9047,12 +9060,11 @@ default = false
 arch = ["x86_64", "aarch64"]
 
 [[check]]
-name = "os-preview-seal-{arch}"
+name = "os-preview-install-{arch}"
 run = "bash tools/ci/publish/os-release.sh seal {arch} /target/os/{arch}/preview-image /target/os/{arch}/preview-sealed"
-needs = ["os-preview-image-{arch}", "tilo-vm-tool-{arch}", "signing-tools"]
+needs = ["os-preview-image-{arch}", "signing-tools"]
 image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
-env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
-requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
+requires = ["arch={arch}", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/os/{arch}/preview-sealed/**"]
 evidence = ["/target/os/{arch}/preview-sealed/*.log"]
@@ -9064,11 +9076,26 @@ default = false
 arch = ["x86_64", "aarch64"]
 
 [[check]]
+name = "os-preview-seal-{arch}"
+run = "bash tools/ci/publish/os-boot-proof.sh /target/os/{arch}/preview-sealed/disk.qcow2 /target/os/{arch}/preview-sealed-boot"
+needs = ["os-preview-install-{arch}", "tilo-vm-tool-{arch}"]
+image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
+env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
+requires = ["arch={arch}", "/dev/kvm"]
+isolation = "nested"
+outputs = ["/target/os/{arch}/preview-sealed-boot/serial.log"]
+evidence = ["/target/os/{arch}/preview-sealed-boot/serial.log"]
+timeout_secs = 900
+default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
+[[check]]
 name = "os-preview-rehearsal-{arch}"
 # The dry-run signer installs its Java tooling from Fedora's mirrors.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-release.sh rehearse {arch} /target/os/{arch}/preview-sealed /target/os/{arch}/preview-rehearsal"
-needs = ["os-preview-seal-{arch}", "rpm-snapshot-{arch}", "os-assets", "signing-tools"]
+needs = ["os-preview-install-{arch}", "os-preview-seal-{arch}", "rpm-snapshot-{arch}", "os-assets", "signing-tools"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 requires = ["arch={arch}", "disk-100g"]
 isolation = "vm"

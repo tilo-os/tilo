@@ -168,9 +168,11 @@ OCI index.
 For a boot rehearsal before the runtime is published, run
 `t test os-preview-seal-x86_64 os-preview-seal-aarch64`. These jobs build the
 native release binaries and use the temporary runtime publisher above.
-Each VM checks the installed system, boots to the greeter and checks the
-serial log for failed units. Use `t log os-preview-seal-aarch64` to inspect
-the ARM boot. For the complete signing rehearsal, run
+The install job checks the image and installs it in a private VM. The boot
+job starts the installed disk on native KVM through a disposable overlay.
+It checks that the greeter accepts input and no unit failed. Inspect ARM
+installation with `t log os-preview-install-aarch64` and boot with
+`t log os-preview-seal-aarch64`. For the complete signing rehearsal, run
 `t test os-preview-rehearsal-x86_64 os-preview-rehearsal-aarch64`. The
 signer uses temporary keys and writes to a local OCI layout. Preview
 artifacts stay out of the release jobs.
