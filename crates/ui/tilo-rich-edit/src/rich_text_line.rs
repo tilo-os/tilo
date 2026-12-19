@@ -241,6 +241,9 @@ pub struct RichTextLine {
     /// The line's 1× type size: its role's, or a document editor's own
     /// (a heading block under the page zoom).
     font_size: f32,
+    // The paragraph's own multiplier is separate from the line height
+    // used to shape wrapped prose. The block already allows for leading.
+    paragraph_spacing: f32,
     wrap: bool,
     /// The rows sit as close as a document's prose (see
     /// [`Self::set_compact_wrapped`]).
@@ -344,6 +347,7 @@ impl RichTextLine {
             inner,
             signal: None,
             font_size: tilo_ui_base::tokens::typography::stock().size(TextRole::Body),
+            paragraph_spacing: 1.0,
             wrap: false,
             compact_wrapped: false,
             inline_formatting: true,
@@ -1444,6 +1448,17 @@ impl RichTextLine {
     /// nothing, and its measured heights are kept only while it fits.
     pub(super) fn set_line_spacing(&mut self, multiplier: f32) {
         let ratio = TextInput::DEFAULT_LINE_HEIGHT_RATIO * multiplier.clamp(0.5, 3.0);
+        self.set_row_ratio(ratio);
+        self.paragraph_spacing =
+            self.inner.line_height_ratio() / TextInput::DEFAULT_LINE_HEIGHT_RATIO;
+    }
+
+    pub(super) fn set_prose_leading(&mut self, leading: f32) {
+        self.set_row_ratio(leading);
+        self.paragraph_spacing = 1.0;
+    }
+
+    fn set_row_ratio(&mut self, ratio: f32) {
         if (self.inner.line_height_ratio() - ratio).abs() <= 1e-4 {
             return;
         }
@@ -1460,8 +1475,7 @@ impl RichTextLine {
     pub(super) fn row_height(&self, text_scale: f32) -> f32 {
         let style = tilo_ui_base::tokens::typography::stock().style(self.inner.text_role());
         let leading = (style.line_height_px() / style.size.max(1.0)).max(1.0);
-        let spacing = self.inner.line_height_ratio() / TextInput::DEFAULT_LINE_HEIGHT_RATIO;
-        (self.font_size * text_scale * leading * spacing).max(20.0 * text_scale)
+        (self.font_size * text_scale * leading * self.paragraph_spacing).max(20.0 * text_scale)
     }
 
     /// Whether the line's height comes from measuring its content rather

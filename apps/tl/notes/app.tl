@@ -1900,6 +1900,7 @@ template view note_page(
         ui.BlockEditor(
             bind: n.body,
             placeholder: "Write something",
+            size: 16.0,
             links: if linking { nb.notes.matching(link_text).take(48) } else { [] },
             reveal: reveal,
             format: format_ask,

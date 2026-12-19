@@ -1068,6 +1068,22 @@ fn note_style_choices_keep_marks_and_offer_the_selected_paragraph() {
     let page = handle(&answer);
     let body = answer["body"].as_str().expect("a note");
     assert!(body.contains("<strong>First</strong>"));
+    // A fallback to plain editing must retain the size of the styled note.
+    let type_style = |host: &str| {
+        body.split('<')
+            .find(|tag| tag.contains(&format!(r#"class="{host}""#)))
+            .expect("note editing host")
+            .split_once('>')
+            .unwrap()
+            .0
+            .split_once("style=\"")
+            .expect("the note sets a body size")
+            .1
+            .split_once('"')
+            .unwrap()
+            .0
+    };
+    assert_eq!(type_style("w-block-editor"), type_style("w-block-prose"));
     let editor = body
         .split_once(r#"<textarea class="w-block-editor""#)
         .expect("body editor")

@@ -9041,6 +9041,7 @@ impl BlockEditor {
             .collect();
         let space_after_above: Vec<Option<f32>> =
             looks.iter().map(|(look, _)| look.space_after).collect();
+        let prose_leading = theme.text(TextRole::Body).line_height;
         for (i, b) in self.blocks.iter_mut().enumerate() {
             let (look, run_look) = looks.get(i).cloned().unwrap_or_default();
             b.line.set_run_look(run_look);
@@ -9088,8 +9089,17 @@ impl BlockEditor {
             // indent rides with the inset until a hanging one is asked for, which no codec
             // stores yet, so the first line shares the paragraph's.
             b.line.set_align(look.align.unwrap_or(self.text_align));
-            // A paragraph set double-spaced stands taller and breaks pages as it prints.
-            b.line.set_line_spacing(look.line_spacing.unwrap_or(1.0));
+            // Flowing prose keeps the same baseline spacing when it wraps as
+            // when it fits on one line. Preserve print and authored spacing.
+            if self.compact_paragraph_spacing
+                && self.pages.is_none()
+                && look.line_spacing.is_none()
+                && b.kind.text_role() == TextRole::Body
+            {
+                b.line.set_prose_leading(prose_leading);
+            } else {
+                b.line.set_line_spacing(look.line_spacing.unwrap_or(1.0));
+            }
             // A document paragraph already receives spacing from the block stack, and TextInput's
             // normal multiline field padding would add another 8 px above and below every line,
             // making consecutive prose read like separate form fields: keep that padding for richer

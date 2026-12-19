@@ -1285,6 +1285,28 @@ tilo_test_env::scenario! {
         }
     }
 
+    phase wrapping_keeps_the_baseline_distance_of_a_single_line;
+    {
+        for scale in [1.0, 1.5] {
+            let words = "A long paragraph wraps in the narrow column beside the notebook.";
+            let fixture = RetainedEditor::with_compact_blocks(
+                204.0,
+                scale,
+                vec![Block::paragraph(words), Block::paragraph("End")],
+            );
+            let first = &fixture.editor.blocks[0].line;
+            let baseline = first.caret_rect(&fixture.theme, 0).y0;
+            let step = (1..words.len())
+                .map(|at| first.caret_rect(&fixture.theme, at).y0 - baseline)
+                .find(|dy| *dy > 1.0)
+                .expect("a second visual line");
+            let single = fixture.editor.blocks[1].line.get_rect().height();
+            assert!((step - single).abs() < 1.0, "wrapped {step}, single {single}");
+            let end = first.caret_rect(&fixture.theme, words.len());
+            assert!(end.y1 <= first.get_rect().y1 + 1.0, "last row fits at {scale}x");
+        }
+    }
+
     phase handles_hang_in_their_own_gutter_outside_the_text_column;
     {
         for scale in [1.0, 2.0] {
