@@ -81,7 +81,6 @@ async fn a_built_in_apps_root_is_made_where_the_workspace_runs_the_app() {
             "surface": blake3::hash(&surface).to_hex().to_string(),
             "package": "00".repeat(32),
             "publisher": "00".repeat(32),
-            "dev": true,
         }),
     )
     .await

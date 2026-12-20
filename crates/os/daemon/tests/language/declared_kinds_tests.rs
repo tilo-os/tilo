@@ -31,22 +31,25 @@ async fn an_app_that_names_a_workspace_record_still_has_its_own_kinds_declared()
     );
     // The version the workspace runs names Chat's surface by its hash: the record's writes name
     // it, and one nobody installed is held rather than judged.
-    super::govern(
-        workspaces,
-        &workspace,
-        &device.cert,
-        "install-app",
-        serde_json::json!({
-            "app": APP,
-            "version": "1.0.0",
-            "surface": blake3::hash(&surface).to_hex().to_string(),
-            "package": "00".repeat(32),
-            "publisher": "00".repeat(32),
-            "dev": true,
-        }),
-    )
-    .await
-    .expect("the workspace runs a version of Chat");
+    let release = serde_json::json!({
+        "app": APP,
+        "version": "1.0.0",
+        "surface": blake3::hash(&surface).to_hex().to_string(),
+        "package": "00".repeat(32),
+        "publisher": "00".repeat(32),
+    });
+    // The fixture publisher is not this device. Its release cannot be installed
+    // as this device's development build under Chat's built-in id.
+    let mut development = release.clone();
+    development["dev"] = true.into();
+    assert!(matches!(
+        super::govern(workspaces, &workspace, &device.cert, "install-app", development).await,
+        Err(tilo_actions::remote::ActionCallError::Refused { reason })
+            if reason.contains("Only that device can install")
+    ));
+    super::govern(workspaces, &workspace, &device.cert, "install-app", release)
+        .await
+        .expect("the workspace runs a version of Chat");
     let route = super::record_route(&workspace, APP);
     assert!(
         workspaces
