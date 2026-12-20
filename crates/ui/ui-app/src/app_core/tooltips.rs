@@ -58,9 +58,15 @@ pub(crate) struct TooltipLayer {
 impl TooltipLayer {
     /// Resolve a pending reveal or a completed crossing before painting.
     pub(crate) fn tick(&mut self) {
-        let now = tilo_process_services::time::now();
+        self.tick_at(tilo_process_services::time::now());
+    }
+
+    fn tick_at(&mut self, now: Instant) {
         self.expire_gap(now);
-        self.host.tick(now);
+        // Never reveal the previous shortcut while the pointer is in a gap.
+        if self.left_at.is_none() {
+            self.host.tick(now);
+        }
     }
 
     fn expire_gap(&mut self, now: Instant) -> bool {
@@ -171,9 +177,10 @@ impl TooltipLayer {
         self.pointer = point;
         let expired = self.expire_gap(now);
         if target.is_none()
-            && let Some((_, anchor)) = self.host.visible()
+            && (self.side.is_dock() || self.host.visible().is_some())
+            && let Some(anchor) = self.host.anchor()
         {
-            // Keep a painted hint only along its row or rail. Leaving across
+            // Keep a hint only along its row or rail. Leaving across
             // the short axis, or moving into the workspace, hides it at once.
             if self.in_strip(anchor) && !anchor.contains(point) {
                 // Multiple samples in the gutter must not postpone dismissal.
@@ -182,6 +189,7 @@ impl TooltipLayer {
             }
         }
         self.left_at = None;
+        let previous = self.side;
         let target = target.map(|(anchor, label, side)| {
             if self.side.is_dock() != side.is_dock() {
                 // Match the web dock's discovery delay. Keep ordinary
@@ -195,8 +203,53 @@ impl TooltipLayer {
             self.side = side;
             (anchor, label)
         });
-        let changed = self.host.on_pointer(target, now) || expired;
+        let changed = match target {
+            Some((anchor, label)) if self.side.is_dock() && self.side == previous => {
+                self.host.on_dock_pointer(anchor, label, now)
+            }
+            other => self.host.on_pointer(other, now),
+        } || expired;
         self.redraw |= changed;
         changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sweep_discovers_the_current_dock_shortcut_even_across_a_gap() {
+        let start = tilo_process_services::time::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let item =
+            |x, label: &str, side| Some((Rect::new(x, 0., x + 48., 48.), label.to_owned(), side));
+        let mut layer = TooltipLayer::default();
+        let dock = TooltipSide::DockAbove;
+        layer.on_pointer(Point::new(24., 24.), item(0., "Mail", dock), at(0));
+        let reveal = layer.next_wake();
+        layer.on_pointer(Point::new(76., 24.), item(52., "Files", dock), at(100));
+        assert_eq!(layer.next_wake(), reveal);
+        layer.on_pointer(Point::new(102., 24.), None, at(175));
+        layer.tick_at(at(200));
+        assert!(layer.visible().is_none());
+        layer.on_pointer(Point::new(120., 24.), item(104., "Notes", dock), at(210));
+        assert_eq!(layer.visible().unwrap().0, "Notes");
+
+        layer.dismiss();
+        layer.on_pointer(Point::new(24., 24.), item(0., "Mail", dock), at(300));
+        layer.on_pointer(Point::new(50., 24.), None, at(400));
+        layer.on_pointer(Point::new(76., 24.), item(52., "Files", dock), at(510));
+        assert!(layer.visible().is_none(), "a long pause ends the sweep");
+        layer.on_pointer(
+            Point::new(120., 24.),
+            item(104., "Copy", TooltipSide::Below),
+            at(620),
+        );
+        layer.tick_at(at(900));
+        assert!(
+            layer.visible().is_none(),
+            "ordinary controls keep their own dwell"
+        );
     }
 }

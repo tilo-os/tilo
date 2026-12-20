@@ -857,6 +857,26 @@ impl TooltipHost {
         }
     }
 
+    /// The current control, including while its hint is waiting to appear.
+    pub fn anchor(&self) -> Option<Rect> {
+        self.target.as_ref().map(|t| t.anchor)
+    }
+
+    /// Reading across neighbouring dock shortcuts shares one discovery
+    /// delay. Keep only the current face eligible for that first reveal.
+    pub fn on_dock_pointer(&mut self, anchor: Rect, label: String, now: Instant) -> bool {
+        if !self.visible
+            && let Some(current) = &mut self.target
+            && neighbouring(current.anchor, anchor)
+        {
+            current.anchor = anchor;
+            current.label = label;
+            self.recompute_visible(now);
+            return self.visible;
+        }
+        self.on_pointer(Some((anchor, label)), now)
+    }
+
     /// Preserve the dwell as a control grows. After the first reveal a
     /// neighbouring hint can take its place without another half-second wait.
     pub fn on_pointer(&mut self, target: Option<(Rect, String)>, now: Instant) -> bool {
