@@ -89,7 +89,7 @@ model=j274
 t outputs "os-apple-usb-$model" --to ../apple-disks
 cd "../apple-disks/target/os/aarch64/apple-usb/$model"
 sha256sum -c SHA256SUMS
-zstd -d "tilo-dev-apple-$model.img.zst"
+zstd -d --sparse "tilo-dev-apple-$model.img.zst"
 sha256sum -c "tilo-dev-apple-$model.img.sha256"
 ```
 
@@ -157,6 +157,63 @@ to build for a machine. Before recommending an install, verify the published
 image and test boot, installation, recovery and updates on that model.
 The [build diagram](../../docs/release-pipeline.md#how-a-source-change-reaches-a-disk)
 shows where the hardware files enter the image.
+
+### Download a development disk
+
+Use these disks to test booting from removable storage. Neither model has
+passed installation and recovery testing. The images are **unsigned and
+unencrypted**, with a shared test account. Use an isolated network and
+disposable data. Keep your working system and recovery media intact.
+
+| Check the model first | Set `board` to | Spare drive to erase | Expanded size |
+| --- | --- | --- | --- |
+| Yoga Slim 7x, model 83ED on the laptop label | `lenovo-83ed` | External USB SSD, 128 GB or larger | 64 GiB |
+| Orange Pi 3B, v2.1 printed on the board | `orangepi-3b-v2-1` | microSD card, 32 GB or larger | 16 GiB |
+
+In a new empty directory on Linux, set `board` to the value in the table.
+For example, run `board=orangepi-3b-v2-1` for the v2.1 board. Then run this
+block in Bash with curl, awk, zstd and GNU coreutils installed. During a
+channel update the first request can take several minutes while the new
+files arrive. Allow space for both the archive and the expanded image.
+On filesystems that support sparse files, `--sparse` skips writing empty
+blocks. Your destination drive still needs to fit the full image.
+
+```bash
+(
+  set -eu
+  base="https://code.tilo.so/api/packages/tilo/generic/tilo-vm-disk-latest/aarch64-${board:?choose a board first}"
+  image="tilo-dev-$board.img"
+  curl -fsSL --retry 10 --retry-all-errors --retry-max-time 600 -o revision "$base/revision"
+  for file in SHA256SUMS "$image.sha256" "$image.zst"; do
+    curl -fSL -o "$file" "$base/$file"
+  done
+  current=$(curl -fsSL "$base/revision")
+  [[ $current == "$(<revision)" ]] || { echo "Build changed. Start again."; exit 1; }
+  for file in revision "$image.sha256" "$image.zst"; do
+    awk -v name="$file" '$2 == name { print }' SHA256SUMS | sha256sum --check
+  done
+  zstd -d --sparse "$image.zst"
+  sha256sum --check "$image.sha256"
+)
+```
+
+Look for `OK` next to the revision, the two downloaded image files and
+the expanded `.img`. **Stop if any are missing or a step fails.** A build
+might have changed during the download. Start again in a fresh directory.
+Checksums detect damage. They cannot prove who made a disk. The Orange Pi
+package also lists bootloader sources and the firmware license in `SHA256SUMS`.
+
+In your disk writer select the expanded `.img` and verify the destination
+by model and capacity. **Writing erases the whole drive.** Never select
+the internal drive. The `.qcow2` file is for virtual disk tools.
+
+- **Yoga** — Use the one-time boot menu to select the SSD. If firmware
+  refuses it, keep the security settings in place and return to Windows.
+- **Orange Pi** — Power off before swapping cards. Keep the original card
+  for recovery. The development session signs in automatically.
+
+To return to your system, shut down, remove the test drive and restore
+the original card if you swapped it.
 
 ## Defining a hardware profile
 
@@ -253,7 +310,7 @@ board=lenovo-21n1-lcd
 t outputs "os-board-usb-$board" --to ./laptop-build
 cd "laptop-build/target/publish/os-board-usb/$board"
 sha256sum -c SHA256SUMS
-zstd -d "tilo-dev-$board.img.zst"
+zstd -d --sparse "tilo-dev-$board.img.zst"
 sha256sum -c "tilo-dev-$board.img.sha256"
 ```
 
@@ -474,7 +531,7 @@ a compressed disk and checksums locally. No drive is written.
 ```sh
 cd "$build/publish/os-board-usb/$TILO_HARDWARE_PROFILE" &&
   sha256sum -c SHA256SUMS &&
-  zstd -d "tilo-dev-$TILO_HARDWARE_PROFILE.img.zst" &&
+  zstd -d --sparse "tilo-dev-$TILO_HARDWARE_PROFILE.img.zst" &&
   sha256sum -c "tilo-dev-$TILO_HARDWARE_PROFILE.img.sha256"
 ```
 
@@ -1082,7 +1139,7 @@ board=raspberry-pi-400
 t outputs "os-board-sd-$board" --to ./pi-build
 cd "pi-build/target/publish/os-board-sd/$board"
 sha256sum --check SHA256SUMS
-zstd -d "tilo-dev-$board.img.zst"
+zstd -d --sparse "tilo-dev-$board.img.zst"
 sha256sum --check "tilo-dev-$board.img.sha256"
 ```
 
