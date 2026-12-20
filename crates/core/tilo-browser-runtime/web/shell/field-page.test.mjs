@@ -5265,6 +5265,81 @@ test('a minimized window restores from its app badge on every dock edge', async 
   }
 });
 
+test('reserved docks keep the shortcut through the last pixel without taking the next band', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const edges = {bottom:'bottom',top:'top',leading:'left',trailing:'right'};
+  const shelves = Object.entries(edges).map(([edge,side]) => {
+    const vertical = edge !== side;
+    const strip = vertical ? ' vertical' : '';
+    const tiles = [0,1,2,3].map(i =>
+      '<div class="w-layer"><div class="w-magnify tiled' + strip + '" style="--grow:.55;zoom:1.45">' +
+      '<button class="w-btn plain tile icon-only" data-k="' + edge + i + '" aria-label="App ' + i +
+      '" data-ev="press">' + i + '</button></div></div>').join('');
+    const shelf = '<div data-reserve class="w-chrome-body rounded" data-edge="' + edge + '">' +
+      '<div class="w-scroll strip' + (vertical ? '' : ' across') + '"><div class="w-drag-run">' +
+      tiles + '</div></div></div>';
+    const band = vertical ? '<div class="w-layer"><div data-at="center" class="w-col">' +
+      shelf + '</div></div>' : shelf;
+    return '<div class="w-row" style="position:absolute;' + side + ':12px;padding:10px;' +
+      (vertical ? 'top:120px;height:360px' : 'left:200px;width:400px;justify-content:center') +
+      '">' + band + '</div>';
+  }).join('');
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok:true,handle:1,css:${JSON.stringify(css)},body:${JSON.stringify(shelves)}});
+    }
+    export function web_act(_,raw) { window.pressed = JSON.parse(raw).key; return '{"ok":true}'; }
+    export function web_close_app() {}
+  `);
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:800,height:600,deviceScaleFactor:1,mobile:false});
+  await tab.evaluate(`(async()=>{
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady=>window.pane=mountTilolangApp({container:document.body,
+      appDir:'apps/tl/shell',appId:'so.tilo.shell',client:{onChanges(){return ()=>{};}},onReady}));
+    window.sizes = () => [...shelf.querySelectorAll('.w-magnify')].map(el=>el.getBoundingClientRect().width);
+  })()`);
+  for (const [edge,side] of Object.entries(edges)) {
+    const point = await tab.evaluate(`(()=>{
+      window.shelf=document.querySelector('[data-edge="${edge}"]');
+      const band=shelf.closest('.w-row').getBoundingClientRect();
+      const b=shelf.querySelectorAll('button')[1].getBoundingClientRect();
+      const sign=${side === 'left' || side === 'top' ? 1 : -1};
+      window.at=offset=>{
+        const pixel=band['${side}']+sign*offset;
+        return ${side === edge} ? {x:b.x+b.width/2,y:pixel} : {x:pixel,y:b.y+b.height/2};
+      };
+      window.hit=offset=>{const {x,y}=at(offset);return document.elementFromPoint(x,y)?.closest('button')?.dataset.k};
+      window.rest=sizes()[1];
+      return at(1);
+    })()`);
+    assert.equal(await tab.evaluate('hit(1)'), edge+'1', edge);
+    await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
+    await settledDock(tab, false);
+    assert.equal(await tab.evaluate('sizes()[1] > rest * 1.2'), true, edge);
+    assert.equal(await tab.evaluate('hit(-2) ?? null'), null, edge);
+    for (const type of ['mousePressed','mouseReleased']) {
+      await tab.send('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
+    }
+    assert.equal(await tab.evaluate('window.pressed'), edge+'1');
+    if (edge === 'bottom') {
+      await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:5,y:5});
+      await settledDock(tab, false);
+      const gap = await tab.evaluate(`(() => {
+        const [,first,second] = [...shelf.querySelectorAll('.w-layer')].map(el=>el.getBoundingClientRect());
+        return {...at(1), x:(first.right + second.left)/2};
+      })()`);
+      await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
+      await settledDock(tab, false);
+      await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved',...gap});
+      const widths = await settledDock(tab, false);
+      assert.equal(await tab.evaluate(`!!document.elementFromPoint(${gap.x},${gap.y}).closest('button')`), false);
+      const rest = await tab.evaluate('rest');
+      assert.ok(widths[1] > rest && widths[2] > rest);
+    }
+  }
+});
+
 test('a dock shortcut takes presses in its lifted padding but leaves the gutter clear', async t => {
   const tab = await dockFixture(t);
   const mouse = (type, point) => tab.send('Input.dispatchMouseEvent', {

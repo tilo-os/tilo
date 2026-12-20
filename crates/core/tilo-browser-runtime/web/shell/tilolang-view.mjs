@@ -2470,6 +2470,26 @@ function packageAudio(surface, read, send, notify) {
   };
 }
 
+// Read the shell's declared edge inset before mounting. The visible
+// shelf can be inset from the screen, but the pointer should reach the
+// same shortcut at the last pixel without measuring on pointer moves.
+function prepareDockEdges(root) {
+  for (const body of root.querySelectorAll('.w-chrome-body[data-reserve]:has(.w-magnify)')) {
+    const edge = body.dataset.edge;
+    const side = edge === 'leading' || edge === 'trailing';
+    const band = side && body.parentElement?.matches('.w-layer > .w-col[data-at="center"]')
+      ? body.parentElement.parentElement.parentElement : body.parentElement;
+    const padding = side ? (edge === 'leading' ? 'paddingLeft' : 'paddingRight')
+      : edge === 'top' ? 'paddingTop' : 'paddingBottom';
+    if (band?.matches('.w-row,.w-col') && band.style[padding]) {
+      body.style.setProperty('--edge-inset', band.style[padding]);
+    }
+    for (const tile of body.querySelectorAll('.w-magnify')) {
+      if (tile.style.zoom) tile.style.setProperty('--edge-zoom', tile.style.zoom);
+    }
+  }
+}
+
 // List rows get a dedicated grip so scrolling and nested actions (such as
 // Remove) remain independent. A dock tile is itself the handle.
 function prepareRuns(root) {
@@ -9009,6 +9029,7 @@ export function mountTilolangApp({
     if (features.has('w-block-editor')) prepareProse(incoming);
     if (isBrowser()) prepareBrowserPage(surface, incoming, submitted, windowBar?.ownsPage);
     if (reorder) prepareRuns(incoming);
+    if (features.has('w-magnify')) prepareDockEdges(incoming);
     if (features.has('w-nav-head') || features.has('w-view-tabs') || features.has('w-toolbar-spacer')) {
       composePageHeaders(incoming);
     }
