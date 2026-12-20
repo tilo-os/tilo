@@ -154,3 +154,46 @@ impl Auto {
         Box::new(<Autocomplete as Described>::from_props(key, props))
     }
 }
+
+#[test]
+fn neighbouring_contact_links_respond_only_inside_their_own_touch_targets() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let link = |label: &'static str| {
+        let log = Rc::clone(&calls);
+        Box::new(
+            Link::new("https://example.org")
+                .with_label(label)
+                .on_click(move || {
+                    log.borrow_mut().push(label);
+                }),
+        )
+    };
+    let mut host = Driver::for_root(
+        tilo_ui_app::State::new(),
+        Row::new().push(link("Call")).push(link("Text")),
+        (320, 160),
+        Theme::light(),
+    );
+    let width = |host: &Driver| host.root_widget().children()[0].get_rect().width();
+    host.set_interaction_environment(InteractionEnvironment::POINTER);
+    let compact = width(&host);
+    host.set_interaction_environment(InteractionEnvironment::TOUCH);
+    let bounds: Vec<_> = host
+        .root_widget()
+        .children()
+        .iter()
+        .map(|item| item.accessibility().unwrap().bounds.unwrap().to_rect())
+        .collect();
+    let [call, text] = bounds.as_slice() else {
+        panic!("expected two links")
+    };
+    assert!(
+        call.x1 <= text.x0 && call.width() >= finger() && text.width() >= finger(),
+        "{bounds:?}"
+    );
+    host.tap_at(call.x1 - 1.0, call.center().y);
+    host.tap_at(text.x0 + 1.0, text.center().y);
+    assert_eq!(calls.borrow().as_slice(), ["Call", "Text"]);
+    host.set_interaction_environment(InteractionEnvironment::POINTER);
+    assert!(compact < finger() && (width(&host) - compact).abs() < 0.5);
+}

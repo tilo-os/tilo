@@ -135,6 +135,14 @@ impl Link {
         self.dirty = true;
     }
 
+    fn touch_side(&self) -> f32 {
+        if self.interaction.supports_hover() {
+            0.0
+        } else {
+            self.interaction.minimum_target()
+        }
+    }
+
     /// What a press lands on: its face, grown to the host's minimum target about its
     /// centre, so a finger meets it however thin its line is.
     #[must_use]
@@ -280,9 +288,13 @@ impl Widget for Link {
         text_renderer: &mut TextRenderer,
     ) -> taffy::Size<f32> {
         let (w, h) = text_renderer.measure_style(self.label_text(), None, &self.style);
+        // Adjacent links such as Call and Text must reserve their touch
+        // targets before the row wraps. Expanding after layout alone can
+        // put a tap inside both links.
+        let side = self.touch_side();
         taffy::Size {
-            width: w + 0.1,
-            height: h,
+            width: (w + 0.1).max(side),
+            height: h.max(side),
         }
     }
 
@@ -326,8 +338,11 @@ impl Widget for Link {
         let style = theme.text(self.props.role);
         let (tw, th) = text_renderer.measure_style(self.label_text(), None, &style);
         let (tw, th) = (f64::from(tw), f64::from(th));
-        let x0 = self.rect.x0;
-        let y0 = self.rect.y0;
+        // Centre short labels within the reserved square. Longer links
+        // still start at the field edge, even in a stretched column.
+        let side = f64::from(self.touch_side());
+        let x0 = self.rect.x0 + (side.min(self.rect.width()) - tw).max(0.0) * 0.5;
+        let y0 = self.rect.y0 + (side.min(self.rect.height()) - th).max(0.0) * 0.5;
 
         text_renderer.draw_style(
             scene,
