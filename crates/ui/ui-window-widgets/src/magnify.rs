@@ -884,6 +884,12 @@ impl Widget for Magnify {
             .set(if held { 0.09 } else { 0.0 }, timing, now);
         // A completed press rebounds in paint only. The wave, hit testing
         // and minimize destination keep their layout through the release.
+        if self.tile.is_some()
+            && !theme.motion().reduced()
+            && let Some(at) = self.child.pending_activation()
+        {
+            self.release.pulse(theme.motion(), at);
+        }
         let pulse = if theme.motion().reduced() {
             0.0
         } else {
@@ -993,19 +999,6 @@ impl Widget for Magnify {
         ctx: &mut tilo_ui_base::widget::EventCtx<'_>,
     ) {
         match event {
-            winit::event::WindowEvent::MouseInput {
-                state: winit::event::ElementState::Released,
-                button: winit::event::MouseButton::Left,
-                ..
-            } if self.tile.is_some()
-                && !self.away
-                && !self.motion.reduced()
-                && self.child.has_held_press()
-                && last_pointer().is_some_and(|p| self.rect.contains(p)) =>
-            {
-                self.release.pulse(self.motion, frame_now());
-                self.dirty = true;
-            }
             winit::event::WindowEvent::CursorMoved { .. } => self.away = false,
             winit::event::WindowEvent::CursorLeft { .. }
             | winit::event::WindowEvent::Focused(false) => {

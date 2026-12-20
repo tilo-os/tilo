@@ -667,6 +667,14 @@ pub trait Widget {
         held
     }
 
+    /// When a control dispatched an activation awaiting paint. A decoration
+    /// can animate the same response for pointer, keyboard and access actions.
+    fn pending_activation(&self) -> Option<Instant> {
+        let mut latest = None;
+        self.for_each_child(&mut |child| latest = latest.max(child.pending_activation()));
+        latest
+    }
+
     /// How much this widget, or what it holds, is magnified now: 1 at rest, more while it grows
     /// under the pointer ([`Widget::set_visual_scale`]). A body that keeps its own room for the
     /// layout reads it to tell its rested size from a magnified one.

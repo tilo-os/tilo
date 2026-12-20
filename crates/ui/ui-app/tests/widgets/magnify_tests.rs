@@ -214,6 +214,49 @@ fn keyboard_focus_moves_the_wave_until_the_pointer_moves_again() {
 }
 
 #[test]
+fn keyboard_launch_moves_only_the_painted_tile_and_returns_to_rest() {
+    use tilo_process_services::time::testing::with_monotonic_time;
+
+    for (theme, reduced) in [(Theme::dark(), false), (Theme::light(), true)] {
+        let launches = Rc::new(Cell::new(0));
+        let count = launches.clone();
+        let button = Button::icon_only("files", Icon::Folder, "Files")
+            .on_click(move || count.set(count.get() + 1));
+        let mut wrapper = Container::new().hug();
+        wrapper.set_child(Box::new(button));
+        let item = Magnify::from_props(
+            "item",
+            MagnifyProps {
+                tile: Some("folder".into()),
+                body: Some(Box::new(wrapper)),
+                ..Default::default()
+            },
+        );
+        let mut driver = Driver::for_root(
+            tilo_ui_app::State::new(),
+            Row::new().push(Box::new(item)),
+            (240, 100),
+            theme.with_reduce_motion(reduced),
+        );
+        driver.hover_at(220., 80.);
+        assert!(driver.tab(false).is_some());
+        assert!(settle(&mut driver, &mut Vec::new()));
+        let rest = driver.render_rgba();
+        let target = driver.targets()["files"];
+        let start = Instant::now();
+        with_monotonic_time(start, || driver.key("Enter"));
+        assert_eq!(launches.get(), 1);
+        for ms in [40, 500] {
+            with_monotonic_time(start + Duration::from_millis(ms), || {
+                driver.poll_frame().unwrap();
+                assert_eq!(driver.targets()["files"], target);
+                assert_eq!(driver.render_rgba() != rest, !reduced && ms == 40);
+            });
+        }
+    }
+}
+
+#[test]
 fn jumping_to_a_displaced_shortcut_keeps_it_under_the_pointer() {
     use tilo_process_services::time::testing::with_monotonic_time;
     use tilo_ui_app::widget::arrange::{Align, Distribute, Row as Shelf};

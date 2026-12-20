@@ -158,6 +158,7 @@ pub struct Button {
     /// When the pointer changed the face. A navigation button may leave the
     /// screen before its first paint and return after the feedback is over.
     feedback_at: Option<tilo_process_services::time::Instant>,
+    activation_at: Option<tilo_process_services::time::Instant>,
     /// The fill actually shown, so reversing mid-fade starts on that frame.
     shown_fill: vello::peniko::Color,
     /// Also keeps the last, settled repaint pending until it reaches the cache.
@@ -275,6 +276,7 @@ impl Button {
             ),
             shown_fill: vello::peniko::Color::TRANSPARENT,
             feedback_at: None,
+            activation_at: None,
             fade_from: None,
             painted_hit: None,
         }
@@ -2788,6 +2790,10 @@ impl Widget for Button {
         }
     }
 
+    fn pending_activation(&self) -> Option<tilo_process_services::time::Instant> {
+        self.activation_at
+    }
+
     fn has_held_press(&self) -> bool {
         self.pointer.pressed().is_some() && self.is_hovered() && self.effectively_enabled()
     }
@@ -3054,6 +3060,7 @@ impl Widget for Button {
         let states = container_states(interact, on);
         let previous = self.motion.target();
         let moving = self.fade_from.is_some();
+        self.activation_at = None;
         let feedback_at = self.feedback_at.take().unwrap_or(now);
         if !same_theme || theme.motion().reduced() || theme.colors_are_forced() {
             self.motion = PartMotion::new(states);
@@ -3543,13 +3550,19 @@ impl Button {
         if let Some(action) = &mut self.action {
             if let Err(error) = action.emit(()) {
                 tracing::warn!(%error, button = %self.id, "action-bound control refused its arguments");
+                return;
             }
-            return;
-        }
-        if let Some(cb) = &mut self.on_click {
+        } else if let Some(cb) = &mut self.on_click {
             cb();
+        } else {
+            self.unanswered_press();
             return;
         }
+        self.activation_at = Some(tilo_ui_base::motion::frame_now());
+        self.dirty = true;
+    }
+
+    fn unanswered_press(&self) {
         // A button nothing is bound to and nothing answers runs nothing: it says so with the
         // label the person read on it, so the window refuses the press at it instead of taking
         // the press and answering nothing.

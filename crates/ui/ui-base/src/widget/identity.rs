@@ -529,6 +529,7 @@ decorator_trait! {
         fn accessibility() -> Option<::tilo_ui_base::a11y::AccessNode>;
         fn live_picture() -> Option<String>;
         fn has_held_press() -> bool;
+        fn pending_activation() -> Option<Instant>;
         fn pressable_child() -> Option<usize>;
         fn synthetic_accessibility_rect(path: &[usize]) -> Option<vello::kurbo::Rect>;
         fn accessibility_child_parent(child_index: usize) -> Option<usize>;
