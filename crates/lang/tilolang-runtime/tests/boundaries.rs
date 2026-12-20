@@ -253,6 +253,20 @@ view tinted(bag: Bag) {
     }
 }
 
+view responsive(bag: Bag) {
+    ui.VirtualList(name: bag.name) {
+        for item in bag.items {
+            responsive_item(item)
+        }
+    }
+}
+
+view responsive_item(item: Item) {
+    ui.ListItem(item: item) {
+        text(if space.compact { "compact" } else { "roomy" })
+    }
+}
+
 view tinted_listed(bag: Bag) {
     ui.VirtualList(name: bag.name) {
         for title in ["item 0", "item 1", "item 2"] {
@@ -641,6 +655,28 @@ view deck(d: Deck) {
             rows.retitle(0, "first");
             view.poll_patches().unwrap();
             assert_eq!(titles(view.tree())[0], "first");
+        }
+
+        phase rows_first_drawn_after_a_resize_start_in_the_space_of_their_list;
+        {
+            let rows = Rows::new(3);
+            let mut view = rows.view("responsive");
+            let list = list_key(&view);
+            view.set_space("", tilolang_runtime::Space::from_rem(20.0, 50.0));
+            view.poll_patches().unwrap();
+            assert_eq!(texts(view.row(&list, 0).unwrap().unwrap()), ["compact"]);
+
+            view.set_space("", tilolang_runtime::Space::from_rem(70.0, 50.0));
+            view.poll_patches().unwrap();
+            assert_eq!(texts(view.row(&list, 0).unwrap().unwrap()), ["roomy"]);
+            assert_eq!(texts(view.row(&list, 1).unwrap().unwrap()), ["roomy"]);
+
+            view.set_space("", tilolang_runtime::Space::from_rem(20.0, 50.0));
+            view.poll_patches().unwrap();
+            assert_eq!(texts(view.row(&list, 2).unwrap().unwrap()), ["compact"]);
+            rows.call("add", vec![Value::resource(&rows.bag), Value::text("new")]);
+            view.poll_patches().unwrap();
+            assert_eq!(texts(view.row(&list, 3).unwrap().unwrap()), ["compact"]);
         }
 
         phase a_virtual_lists_rows_follow_steps_and_a_filter_chosen;

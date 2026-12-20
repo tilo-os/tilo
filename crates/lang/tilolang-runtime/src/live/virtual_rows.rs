@@ -669,7 +669,7 @@ impl Live {
         stub.menu = rows.menu.as_deref() == Some(key.as_str());
         let mut bound = Bound::new(stub, true);
         bound.path = [at.as_slice(), &[place]].concat();
-        let id = self.add_bound(bound);
+        let id = self.add_bound(holder, bound);
         if let Some(b) = self.bound_mut(holder) {
             b.children.push(id);
         }
@@ -1504,7 +1504,7 @@ impl Builder<'_> {
             self.old.remove(stub.key);
             self.live.drop_bound(id);
         }
-        let id = self.live.add_bound(Bound::new(stub, true));
+        let id = self.live.add_bound(self.id, Bound::new(stub, true));
         self.new.push(id);
         Ok((id, vec![self.live.render(self.core, id)?]))
     }

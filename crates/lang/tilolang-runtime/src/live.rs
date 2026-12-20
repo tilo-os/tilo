@@ -1540,7 +1540,13 @@ impl Live {
         }
     }
 
-    fn add_bound(&mut self, b: Bound) -> BoundId {
+    // All children, including rows materialized after a scroll or a
+    // collection edit, start in their caller's space. Layout can still
+    // give a child its own offer on a subsequent pass.
+    fn add_bound(&mut self, holder: BoundId, mut b: Bound) -> BoundId {
+        if let Some(parent) = self.bound(holder) {
+            b.space = parent.space;
+        }
         let key = b.key.clone();
         let id = if let Some(id) = self.free.pop() {
             if let Some(slot) = self.bounds.get_mut(id) {
@@ -2100,7 +2106,7 @@ impl Live {
         let stub = rows.rows.stub(&key, args);
         let mut bound = Bound::new(stub, lazy);
         bound.path.clone_from(&path);
-        let id = self.add_bound(bound);
+        let id = self.add_bound(step.holder, bound);
         if let Some(holder) = self.bound_mut(step.holder) {
             holder.children.push(id);
         }
@@ -2526,12 +2532,7 @@ impl Boundaries for Builder<'_> {
         let shown_in = lazy
             .then(|| self.live.shown_keys.get(stub.key).cloned())
             .flatten();
-        let id = self.live.add_bound(Bound::new(stub, lazy));
-        // A call starts with the space its caller has, until the host says what layout gives it.
-        let inherited = self.live.bound(self.id).map(|b| b.space);
-        if let (Some(space), Some(b)) = (inherited, self.live.bound_mut(id)) {
-            b.space = space;
-        }
+        let id = self.live.add_bound(self.id, Bound::new(stub, lazy));
         self.new.push(id);
         match shown_in {
             Some(list) => {
