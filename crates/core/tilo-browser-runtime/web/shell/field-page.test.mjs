@@ -8194,6 +8194,7 @@ test('a long reply keeps Copy with its sample and scrolls only genuinely wide ta
     app.setReading('thread','<div class="w-docked-content" style="width:286px;height:320px;flex:none">' +
       '<article class="w-reading" style="flex:none">' + table('Cold') + table('abc'.repeat(60)) +
       '<div class="w-code-block"><div class="w-code-head"><span class="w-code-lang">JS</span>' +
+      '<button class="w-btn w-code-wrap" aria-pressed="false">Wrap</button>' +
       '<button class="w-btn w-code-copy">Copy</button></div><pre class="w-reading-code"><code>' +
       ('const name = "abcdefghijklmnopqrstuvwxyz0123456789";\\n').repeat(50) +
       '</code></pre></div><p style="height:360px">After the example</p></article></div>');
@@ -8203,15 +8204,26 @@ test('a long reply keeps Copy with its sample and scrolls only genuinely wide ta
     const top = el=>el.getBoundingClientRect().top;
     pane.scrollTop = top(code)-top(pane)+160;
     code.scrollLeft = large.scrollLeft = 45;
-    const button = head.querySelector('button').getBoundingClientRect();
+    const button = head.querySelector('.w-code-copy').getBoundingClientRect();
     const pinned = Math.abs(top(head)-top(pane))<1 &&
-      document.elementFromPoint(button.x+10,button.y+10)===head.querySelector('button');
+      document.elementFromPoint(button.x+10,button.y+10)===head.querySelector('.w-code-copy');
+    const wrap = head.querySelector('.w-code-wrap');
+    const point = document.caretPositionFromPoint(button.left,head.getBoundingClientRect().bottom + 10);
+    const line = document.createRange();
+    const start = point.offsetNode.textContent.lastIndexOf('\\n',point.offset-1)+1;
+    line.setStart(point.offsetNode,start);
+    line.collapse(true);
+    const y = top(line), scrolled = code.scrollLeft > 0;
+    wrap.click();
+    const held = Math.abs(top(line)-y)<1 && code.scrollWidth === code.clientWidth;
+    wrap.click();
+    const back = Math.abs(top(line)-y)<1 && code.scrollWidth > code.clientWidth;
     pane.scrollTop = pane.scrollHeight;
     return [small.scrollWidth<=small.clientWidth, large.scrollLeft>0, pane.scrollWidth<=pane.clientWidth,
-      getComputedStyle(small.querySelector('td:last-child')).textAlign, code.scrollLeft>0, pinned,
+      getComputedStyle(small.querySelector('td:last-child')).textAlign, scrolled, pinned, held, back,
       head.getBoundingClientRect().bottom<=top(pane)];
   })()`);
-  assert.deepEqual(result,[true,true,true,'right',true,true,true]);
+  assert.deepEqual(result,[true,true,true,'right',true,true,true,true,true]);
 });
 
 test('a streaming reply copies its visible code once and only confirms successful writes', async t => {
@@ -8237,13 +8249,29 @@ test('a streaming reply copies its visible code once and only confirms successfu
     });
     const show = (source, after = '') => app.setReading('thread', '<article class="w-reading">' +
       '<div class="w-code-block"><div class="w-code-head"><span class="w-code-lang">' +
-      'A-very-long-language-name-for-this-example</span><button class="w-btn plain small w-code-copy" ' +
+      'A-very-long-language-name-for-this-example</span>' +
+      '<button class="w-btn plain icon-only w-code-wrap" aria-pressed="false">↩</button>' +
+      '<button class="w-btn plain small w-code-copy" ' +
       'data-copy-code="1" data-copy-done="Kopiert" data-copy-failure="Fehler" aria-label="Code kopieren">' +
       '<svg class="tilo-glyph"></svg><svg class="tilo-glyph"></svg><span role="status">Kopieren</span></button></div>' +
       '<pre class="w-reading-code"><code>' + source + '</code></pre></div>' + after + '</article>');
     const source = 'if (a &lt; b) {\\n    print(&quot;&amp;&quot;);\\n}';
+    const long = 'const response = ' + 'value'.repeat(28);
+    show(long);
+    const button = app.surface.querySelector('.w-code-copy');
+    const wrap = app.surface.querySelector('.w-code-wrap');
+    const pre = app.surface.querySelector('pre');
+    const wide = pre.scrollWidth > pre.clientWidth;
+    wrap.focus();
+    wrap.click();
+    show(long + ';');
+    const wrapped = wide && pre.scrollWidth === pre.clientWidth && wrap === document.activeElement &&
+      wrap.getAttribute('aria-pressed') === 'true' && wrap.offsetWidth >= 44 && wrap.offsetHeight >= 44;
+    button.click();
+    await settle(true);
+    wrap.click();
+    const restored = pre.scrollWidth > pre.clientWidth && wrap.getAttribute('aria-pressed') === 'false';
     show(source);
-    const button = app.surface.querySelector('button');
     const box = button.getBoundingClientRect();
     const fits = box.height >= 44 && box.right <= innerWidth && box.left >= 0;
     button.focus();
@@ -8266,11 +8294,11 @@ test('a streaming reply copies its visible code once and only confirms successfu
     button.click();
     app.dispose();
     await settle(false);
-    return {fits, pending, kept, fresh, refused, writes, errors};
+    return {wrapped, restored, fits, pending, kept, fresh, refused, writes, errors};
   })()`);
   const code = 'if (a < b) {\n    print("&");\n}';
-  assert.deepEqual(result, {fits:true, pending:true, kept:true, fresh:true, refused:true,
-    writes:[code,code,'return 42;','return 42;'], errors:['Fehler','Fehler']});
+  assert.deepEqual(result, {wrapped:true, restored:true, fits:true, pending:true, kept:true, fresh:true, refused:true,
+    writes:['const response = ' + 'value'.repeat(28) + ';',code,code,'return 42;','return 42;'], errors:['Fehler','Fehler']});
 });
 
 test('Assistant jumps between questions without following a streaming reply or losing the draft', async t => {
@@ -12558,6 +12586,7 @@ test('hosted code scrolls as one sample and copies only the current fence', asyn
     const row = text => '<div role="listitem" data-paragraph="code"><div class="tilo-block">' + text + '</div></div>';
     const listing = lines => '<div class="w-code-block"><div class="w-code-head">' +
       '<span class="w-code-lang">An-unusually-long-language-label</span>' +
+      '<button type="button" class="w-code-wrap" aria-pressed="false">↩</button>' +
       '<button type="button" class="w-code-copy" data-copy-code="1" data-copy-done="Copied" data-copy-failure="Denied">' +
       '<svg></svg><svg></svg><span role="status">Copy</span></button></div>' +
       '<div class="tilo-code-body">' + lines.map(row).join('') + '</div></div>';
@@ -12565,7 +12594,7 @@ test('hosted code scrolls as one sample and copies only the current fence', asyn
     page.innerHTML = '<article data-root>' + listing(['if a &lt; b:',long,'','    return "☕"']) +
       listing(['separate']) + '</article>';
     const body = page.querySelector('.tilo-code-body');
-    const button = page.querySelector('button');
+    const button = page.querySelector('.w-code-copy');
     const rect = button.getBoundingClientRect();
     body.scrollLeft = 68;
     const fits = body.scrollLeft > 0 && button.getBoundingClientRect().x === rect.x &&
@@ -12578,6 +12607,10 @@ test('hosted code scrolls as one sample and copies only the current fence', asyn
     }}});
     const copies = readingCopies(page, message => errors.push(message));
     page.addEventListener('click', event => copies.handle(event));
+    const wrap = page.querySelector('.w-code-wrap');
+    wrap.click();
+    const wrapped = body.scrollWidth === body.clientWidth && body.scrollLeft === 0 && wrap.offsetWidth >= 44 &&
+      body.children[1].offsetHeight > body.children[0].offsetHeight && !page.querySelectorAll('.w-code-wrap')[1].matches('[aria-pressed=true]');
     button.focus();
     button.querySelector('svg').dispatchEvent(new MouseEvent('click',{bubbles:true}));
     const pending = writes.length === 1 && button.textContent === 'Copy';
@@ -12587,7 +12620,7 @@ test('hosted code scrolls as one sample and copies only the current fence', asyn
     body.querySelector('.tilo-block').textContent = 'if a > b:';
     copies.reconcile();
     const cleared = button.textContent === 'Copy';
-    const second = page.querySelectorAll('button')[1];
+    const second = page.querySelectorAll('.w-code-copy')[1];
     second.click();
     second.closest('.w-code-block').querySelector('.tilo-block').textContent = 'updated';
     finish(true);
@@ -12597,11 +12630,11 @@ test('hosted code scrolls as one sample and copies only the current fence', asyn
     finish(false);
     await Promise.resolve();
     copies.dispose();
-    return {fits,pending,confirmed,cleared,stale,writes,errors};
+    return {fits,wrapped,pending,confirmed,cleared,stale,writes,errors};
   })()`);
   const long = '    ' + 'abcdefghijklmnopqrstuvwxyz'.repeat(4);
   assert.deepEqual(result, {
-    fits:true,pending:true,confirmed:true,cleared:true,stale:false,
+    fits:true,wrapped:true,pending:true,confirmed:true,cleared:true,stale:false,
     writes:['if a < b:\n' + long + '\n\n    return "☕"','separate','updated'],errors:['Denied'],
   });
 });

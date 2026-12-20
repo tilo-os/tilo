@@ -271,6 +271,17 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--tilo-text-dim);
   font:500 var(--tilo-code-size,13px)/1.4 var(--tilo-mono);
 }
+.tilo-view .w-code-head .w-code-wrap {
+  margin-inline-start:auto;flex:none;width:32px;height:32px;padding:0;
+  background:transparent;box-shadow:none;color:var(--tilo-text-dim);
+}
+.tilo-view .w-code-wrap>svg {width:16px;height:16px;}
+.tilo-view .w-code-head .w-code-wrap:hover {background:var(--tilo-hover);}
+.tilo-view .w-code-head .w-code-wrap[aria-pressed=true] {color:var(--tilo-accent-ink);background:var(--tilo-selected);}
+.tilo-view .w-code-head:has(>.w-code-wrap[aria-pressed=true]) + .tilo-code-body {
+  & > [role=listitem] {width:100%;}
+  & .tilo-block {white-space:pre-wrap;overflow-wrap:anywhere;}
+}
 .tilo-view .w-code-head .w-code-copy {
   flex:none;gap:6px;padding:0 9px;min-width:6em;min-height:32px;
   font-size:var(--tilo-caption-size,13px);background:transparent;box-shadow:none;color:var(--tilo-text-dim);
@@ -282,6 +293,7 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
 .tilo-view .w-code-copy:not([data-copied])>svg+svg,
 .tilo-view .w-code-copy[data-copied]>svg:first-child {display:none;}
 @media (pointer:coarse) {
+  .tilo-view .w-code-head .w-code-wrap {width:44px;height:44px;}
   .tilo-view .w-code-head .w-code-copy {min-height:44px;}
 }
 @media (prefers-reduced-motion:no-preference) {

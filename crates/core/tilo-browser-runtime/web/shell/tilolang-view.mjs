@@ -706,6 +706,8 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   for (const attr of nextNames) {
     if (attr === 'type' && visibleSecrets.has(existing)) continue;
     if (attr === 'aria-expanded' && existing.classList.contains('w-prompt-toggle')) continue;
+    // Line wrapping belongs to the reader while the code streams in.
+    if (attr === 'aria-pressed' && existing.matches('.w-code-wrap') && next.matches('.w-code-wrap')) continue;
     // These groups start expanded. A live update must respect a fold, too.
     if (attr === 'open' && existing.matches('.w-nav-disclosure, .w-list-group')) continue;
     if (attr === 'value' && (existing.tagName === 'INPUT' || existing.tagName === 'TEXTAREA')) {

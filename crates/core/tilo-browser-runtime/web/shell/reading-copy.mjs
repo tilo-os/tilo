@@ -3,6 +3,29 @@
 export function readingCopies(surface, onToast) {
   const doc = surface.ownerDocument;
   const copies = new Map();
+  function toggleWrap(button) {
+    // A sticky header can be hundreds of lines below the start of a
+    // sample. Keep the text just beneath it in place through reflow.
+    const head = button.closest('.w-code-head');
+    if (!head) return;
+    const body = head.parentElement.querySelector(':scope > .w-reading-code, :scope > .tilo-code-body');
+    const edge = head.getBoundingClientRect();
+    let anchor, pane, top;
+    if (body && body.getBoundingClientRect().top < edge.bottom - 1) {
+      const point = doc.caretPositionFromPoint?.(edge.left + 16, edge.bottom + 10);
+      if (point && body.contains(point.offsetNode)) {
+        anchor = doc.createRange();
+        anchor.setStart(point.offsetNode, point.offset);
+        anchor.collapse(true);
+        top = anchor.getBoundingClientRect().top;
+        pane = head.parentElement;
+        while (pane && !pane.scrollTop) pane = pane.parentElement;
+      }
+    }
+    button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true'));
+    if (pane) pane.scrollTop += anchor.getBoundingClientRect().top - top;
+  }
+
   async function copyReading(button) {
     const code = button.hasAttribute('data-copy-code');
     const text = () => {
@@ -61,11 +84,15 @@ export function readingCopies(surface, onToast) {
 
   return {
     handle(event) {
-      const button = event.target?.closest?.('[data-copy-code], [data-copy-text]');
+      const button = event.target?.closest?.('[data-copy-code], [data-copy-text], .w-code-wrap');
       if (!button || !surface.contains(button)) return false;
       event.preventDefault();
       event.stopPropagation();
-      void copyReading(button);
+      if (button.classList.contains('w-code-wrap')) {
+        toggleWrap(button);
+      } else {
+        void copyReading(button);
+      }
       return true;
     },
     reconcile() {

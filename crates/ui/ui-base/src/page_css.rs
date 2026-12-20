@@ -60,6 +60,7 @@ pub fn write_code_header(out: &mut String, language: Option<&str>) {
     use crate::i18n::widget_text;
     use crate::icons::{Icon, glyph_svg};
 
+    let wrap = escape(&widget_text("block-editor-wrap-code"));
     let label = language
         .map(str::trim)
         .filter(|lang| !lang.is_empty())
@@ -68,6 +69,8 @@ pub fn write_code_header(out: &mut String, language: Option<&str>) {
         out,
         concat!(
             r#"<div class="w-code-head"><span class="w-code-lang" dir="auto">{}</span>"#,
+            r#"<button type="button" class="w-btn plain icon-only w-code-wrap" "#,
+            r#"aria-pressed="false" aria-label="{wrap}" title="{wrap}">{wrap_icon}</button>"#,
             r#"<button type="button" class="w-btn plain small w-code-copy" data-copy-code="1" "#,
             r#"data-copy-done="{}" data-copy-failure="{}" aria-label="{}">"#,
             r#"{}{}<span role="status">{}</span></button></div>"#,
@@ -79,6 +82,8 @@ pub fn write_code_header(out: &mut String, language: Option<&str>) {
         glyph_svg(Icon::Copy),
         glyph_svg(Icon::Check),
         escape(&widget_text("widget-copy")),
+        wrap = wrap,
+        wrap_icon = glyph_svg(Icon::WrapText),
     );
 }
 

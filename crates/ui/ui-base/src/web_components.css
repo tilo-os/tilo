@@ -5607,6 +5607,19 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   font: 500 13px/1.4 var(--tilo-font-mono);
   color: var(--tilo-text-dim);
 }
+.w-code-head > .w-btn.w-code-wrap {
+  margin-inline-start: auto;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  color: var(--tilo-text-dim);
+  &[aria-pressed="true"] { color: var(--tilo-accent-ink); background: var(--tilo-selected); }
+  @media (pointer: coarse) { width: 44px; height: 44px; }
+}
+.w-code-head:has(> .w-code-wrap[aria-pressed="true"]) + .w-reading-code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .w-btn.w-code-copy {
   flex: none;
   height: 32px;

@@ -297,6 +297,7 @@ table-add-column = Add column
 
 block-editor-empty = Write something…
 block-editor-change-type = Change block type
+block-editor-wrap-code = Wrap lines
 block-editor-copy-code-hint = Copy code
 
 block-editor-code-copied = Copied

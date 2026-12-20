@@ -298,6 +298,7 @@ table-add-column = Spalte hinzufügen
 
 block-editor-empty = Etwas schreiben…
 block-editor-change-type = Blocktyp ändern
+block-editor-wrap-code = Zeilen umbrechen
 block-editor-copy-code-hint = Code kopieren
 
 block-editor-code-copied = Kopiert
