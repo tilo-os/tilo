@@ -423,11 +423,21 @@ fn error_chain(error: &dyn std::error::Error) -> String {
 }
 
 fn http_open(url: &str, offset: u64) -> Result<Box<dyn Response>, HttpError> {
-    let mut request = client()?.get(url);
-    if offset > 0 {
-        request = request.header(reqwest::header::RANGE, format!("bytes={offset}-"));
-    }
-    let response = request.send().map_err(|error| {
+    let client = client()?;
+    let send = || {
+        let mut request = client.get(url);
+        if offset > 0 {
+            request = request.header(reqwest::header::RANGE, format!("bytes={offset}-"));
+        }
+        request.send()
+    };
+    // A mirror can close the connection before returning headers. Replay
+    // this idempotent GET once, with the same range and redirect policy.
+    let response = match send() {
+        Err(error) if error.is_request() && !error.is_connect() && !error.is_timeout() => send(),
+        result => result,
+    };
+    let response = response.map_err(|error| {
         let mut source: Option<&dyn std::error::Error> = Some(&error);
         while let Some(inner) = source {
             if let Some(refused) = inner.downcast_ref::<RedirectRefused>() {
@@ -727,9 +737,13 @@ mod tests {
                     .unwrap_or_default()
                     .to_owned();
                 let ranged = request.to_ascii_lowercase().contains("range: bytes=4-");
+                if path == "/drop" || (path == "/resume" && requests.is_empty()) {
+                    requests.push(path);
+                    continue;
+                }
                 let answer = match path.as_str() {
                     "/redirect" => format!("HTTP/1.1 302 Found\r\nLocation: {next}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"),
-                    "/file" if ranged => "HTTP/1.1 206 Partial Content\r\nConnection: close\r\nContent-Length: 2\r\n\r\nef".to_owned(),
+                    "/file" | "/resume" if ranged => "HTTP/1.1 206 Partial Content\r\nConnection: close\r\nContent-Length: 2\r\n\r\nef".to_owned(),
                     "/file" => "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 6\r\n\r\nabcdef".to_owned(),
                     _ => "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".to_owned(),
                 };
@@ -739,6 +753,31 @@ mod tests {
             requests
         });
         (base, handle)
+    }
+
+    #[test]
+    fn a_closed_connection_before_headers_gets_one_retry_with_the_same_range() {
+        let (base, server) = serve(2);
+        let mut response = System.http_open(&format!("{base}/resume"), 4).unwrap();
+        let mut tail = String::new();
+        response.read_to_string(&mut tail).unwrap();
+        assert_eq!((response.status(), tail.as_str()), (206, "ef"));
+        assert_eq!(server.join().unwrap(), ["/resume", "/resume"]);
+
+        let (base, server) = serve(3);
+        assert!(matches!(
+            System.http_open(&format!("{base}/drop"), 0),
+            Err(HttpError::Unreachable(_))
+        ));
+        // The next request must still reach this server.
+        assert_eq!(
+            System
+                .http_open(&format!("{base}/file"), 0)
+                .unwrap()
+                .status(),
+            200
+        );
+        assert_eq!(server.join().unwrap(), ["/drop", "/drop", "/file"]);
     }
 
     #[test]
