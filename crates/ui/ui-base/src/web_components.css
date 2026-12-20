@@ -5358,7 +5358,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
    actions. Leave a clear drag target between the tools and controls. */
 .w-window-frame {
   --window-controls: 188px;
-  --window-insets: 10px var(--window-controls);
+  --window-insets: 8px var(--window-controls);
 }
 .w-window-frame:has(> .w-window-bar > .w-row > :last-child:nth-child(-n+3)) {
   --window-controls: 144px;
@@ -5366,7 +5366,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-window-frame:has(> .w-window-bar > .w-row > :last-child:nth-child(-n+2)) {
   --window-controls: 108px;
 }
-.w-window-frame.controls-leading { --window-insets: var(--window-controls) 10px; }
+.w-window-frame.controls-leading { --window-insets: var(--window-controls) 8px; }
 /* Size shortcuts to the header itself, including a narrow app inside
    a wide desktop. Keep the command name available to assistive tech. */
 .w-nav-head { container: nav-head / inline-size; }
@@ -6883,9 +6883,6 @@ dialog.w-emoji-pane {
 /* Keep the position marker proportional to the visible commands, even
    when the strip is too narrow for arrows. Native scrolling drives it. */
 @keyframes tool-position { from { background-position-x: 0%; } to { background-position-x: 100%; } }
-.document-tools[data-slots]:not([data-paged]):has(> .w-tool-page:enabled) > .w-toolbar {
-  scrollbar-width: thin;
-}
 .document-tools[data-slots]:has(> .w-tool-page:enabled) > .w-toolbar {
   @supports (animation-timeline: scroll(self inline)) {
     @media (forced-colors: none) {
@@ -6896,6 +6893,14 @@ dialog.w-emoji-pane {
       animation-timeline: scroll(self inline);
       &:dir(rtl) { animation-direction: reverse; }
     }
+  }
+}
+/* Without paging arrows keep a draggable thumb for the mouse. On
+   touch the marker alone fits beside the window controls. */
+.document-tools[data-slots]:not([data-paged]):has(> .w-tool-page:enabled) > .w-toolbar {
+  @media (forced-colors: none) {
+    @supports not (animation-timeline: scroll(self inline)) { scrollbar-width: thin; }
+    @media (pointer: fine) { animation: none; background: none; scrollbar-width: thin; }
   }
 }
 @supports (animation-timeline: scroll(self inline)) {

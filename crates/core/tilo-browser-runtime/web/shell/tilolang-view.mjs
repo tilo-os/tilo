@@ -1855,6 +1855,78 @@ function navigateStrip(event, lane, shortcut, vertical = false, select = false, 
   if (select && !buttons[next].classList.contains('active')) buttons[next].click();
 }
 
+// The server splits a filename near its middle. When even the first
+// half would ellipsize, move the excess onto the line with the suffix.
+// Read the shaped text in a batch before changing any row.
+function pathLines(surface) {
+  const win = surface.ownerDocument.defaultView;
+  const splits = new WeakMap();
+  let graphemes;
+  const observer = new win.ResizeObserver(entries => {
+    const changes = [];
+    for (const {target:label, contentRect} of entries) {
+      if (!contentRect.width) continue;
+      const first = label.firstElementChild;
+      const second = label.lastElementChild?.firstElementChild;
+      if (!second || !first.firstChild) continue;
+      const prefix = first.textContent, tail = second.textContent;
+      const prior = splits.get(label);
+      const saved = prior?.prefix === prefix && prior.tail === tail ? prior : null;
+      if (!saved && first.scrollWidth <= first.clientWidth) continue;
+      const name = prefix + tail;
+      const middle = saved?.middle ?? prefix.length;
+      // Measure both runs at their current scale, including canvas zoom.
+      const width = label.getBoundingClientRect().width;
+      const range = label.ownerDocument.createRange();
+      const measure = (node, end) => {
+        range.setStart(node, 0);
+        range.setEnd(node, end);
+        return range.getBoundingClientRect().width;
+      };
+      const used = measure(first.firstChild, prefix.length);
+      const fits = end => (end <= prefix.length ? measure(first.firstChild, end)
+        : used + measure(second.firstChild, end - prefix.length)) <= width;
+      let cut = middle;
+      if (!fits(middle)) {
+        // Search only at grapheme boundaries, then prefer a nearby
+        // word break. Long unbroken file names take logarithmic reads.
+        graphemes ??= new Intl.Segmenter();
+        const offsets = Array.from(graphemes.segment(name.slice(0, middle)), part => part.index);
+        let lo = 0, hi = offsets.length;
+        while (lo + 1 < hi) {
+          const mid = (lo + hi) >>> 1;
+          if (fits(offsets[mid])) lo = mid;
+          else hi = mid;
+        }
+        cut = offsets[lo];
+        for (let i = lo; i > lo * .65; i--) {
+          if (/[\s_-]/u.test(name[offsets[i]-1])) { cut = offsets[i]; break; }
+        }
+      }
+      if (!cut || cut === prefix.length) continue;
+      changes.push({label, first, second, middle, prefix:name.slice(0,cut), tail:name.slice(cut)});
+    }
+    for (const {label, first, second, middle, prefix, tail} of changes) {
+      first.textContent = prefix;
+      second.textContent = tail;
+      if (prefix.length === middle) splits.delete(label);
+      else splits.set(label, {middle, prefix, tail});
+    }
+  });
+  // A folder can have thousands of entries. Subscribe to changes in
+  // width only for the rows that are on screen.
+  const visible = new win.IntersectionObserver(entries => {
+    for (const {target, isIntersecting} of entries) {
+      if (isIntersecting) observer.observe(target);
+      else observer.unobserve(target);
+    }
+  });
+  return {
+    observe: label => visible.observe(label),
+    disconnect() { visible.disconnect(); observer.disconnect(); },
+  };
+}
+
 // Keep a single strip of real commands, including their selection state and menus.
 // Measure against the space without the arrows so widening a window always restores it.
 function documentTools(surface, current) {
@@ -5827,7 +5899,7 @@ export function settingSwitches(surface, current, notify) {
 // These are hints only. The adapters still check the actual controls.
 const pageMarkers = new RegExp([
   'data-reorder', 'data-follow-end', 'w-modal-backdrop', 'data-flight-to', 'data-landing',
-  'w-magnify', 'w-block-editor', 'w-nav-head', 'w-view-tabs', 'w-toolbar-spacer', 'w-toolbar',
+  'w-path-lines', 'w-magnify', 'w-block-editor', 'w-nav-head', 'w-view-tabs', 'w-toolbar-spacer', 'w-toolbar',
   'w-seg-group', 'data-opens-item', 'w-history-jump', 'w-timeline-month', 'w-autocomplete',
   'data-tree-toggle', 'w-tree-node', 'aria-checked="mixed"', 'data-board-move', 'w-map canvas',
   'data-window-picture', 'w-drawing', 'data-in-view', 'data-drop-ev', 'w-drag-source',
@@ -6449,7 +6521,7 @@ export function mountTilolangApp({
       ? entry.source : null;
   }
   let emojiPicker;
-  let dock, runs, boards, flights, canvases, drawings, inView, edges, disposeDrops, dragPane, audio, tools;
+  let dock, runs, boards, flights, canvases, drawings, inView, edges, disposeDrops, dragPane, audio, tools, paths;
   surface.style.cssText = 'flex:1;min-height:0;width:100%;height:100%;position:relative;display:flex;flex-direction:column;';
 
   // The desktop scrolls its canvas, documents and docks independently.
@@ -8830,6 +8902,11 @@ export function mountTilolangApp({
         !client?.peer?.actions?.retired?.aborted);
     }
     tools?.refresh();
+    paths?.disconnect();
+    if (features.has('w-path-lines')) {
+      paths ??= pathLines(surface);
+      for (const label of surface.querySelectorAll('.w-path-lines')) paths.observe(label);
+    }
     if (!dock && features.has('w-magnify')) dock = dockMotion(surface, flights.followDock);
     dock?.refresh(features.has('data-flight-to'));
     if (features.has('data-board-move')) {
@@ -10861,6 +10938,7 @@ export function mountTilolangApp({
       runs?.dispose();
       boards?.dispose();
       tools?.dispose();
+      paths?.disconnect();
       audio?.dispose();
       flushPendingEditPressed();
       clearTimeout(resizeTimer);

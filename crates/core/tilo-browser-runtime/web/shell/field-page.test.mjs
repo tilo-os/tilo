@@ -1401,7 +1401,12 @@ test('standalone touch document pages tools without clipping the document or cov
     tools.scrollLeft = tools.scrollWidth;
     await tick();
     inspect();
-    if (CSS.supports('animation-timeline: scroll(self inline)') && marker() === leading) throw Error('Static scroll marker');
+    if (CSS.supports('animation-timeline: scroll(self inline)')) {
+      if (marker() === leading) throw Error('Static scroll marker');
+      if (tools.offsetHeight !== tools.clientHeight || rect(tools).height > 56) {
+        throw Error('A second scroll indicator crowds the window controls');
+      }
+    }
     header.style.width = '760px';
     await tick();
     if (prev.offsetWidth || next.offsetWidth || tools.scrollWidth > tools.clientWidth) throw Error('Unneeded paging');
@@ -6200,6 +6205,45 @@ test('an inspector keeps short facts inline and a long path clear of Copy in eit
     });
   })()`);
   assert.deepEqual(result,[true,true]);
+});
+
+test('two-line filenames keep the first line whole and the suffix visible through resize and scroll', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const prefix = 'South beach at the last low ';
+  const tail = 'tide before sunrise in November';
+  const name = prefix + tail + '.jpg';
+  const label = '<span class="w-path-lines"><span>' + prefix + '</span><span class="w-path"><span>' +
+    tail + '</span><span>.jpg</span></span></span>';
+  const html = '<div id="folder" style="width:138px;height:120px;overflow:auto;font:14px/20px monospace">' +
+    label.repeat(100) + '</div>';
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, body:${JSON.stringify(html)}, css:${JSON.stringify(css)}});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/files', appId:'so.tilo.file-explorer', onReady}));
+    window.list = pane.surface.querySelector('#folder');
+    window.fitsName = row => {
+      const first = row.firstElementChild, ext = row.lastElementChild.lastElementChild;
+      return row.textContent === ${JSON.stringify(name)} && row.offsetHeight === 40 &&
+        first.scrollWidth <= first.clientWidth && ext.scrollWidth === ext.clientWidth &&
+        ext.getBoundingClientRect().bottom <= row.getBoundingClientRect().bottom + 1;
+    };
+  })()`);
+  await tab.waitFor('fitsName(list.firstElementChild)', {timeout:4000});
+  assert.equal(await tab.evaluate('list.lastElementChild.firstElementChild.textContent'), prefix);
+  await tab.evaluate('list.scrollTop = list.scrollHeight');
+  await tab.waitFor('fitsName(list.lastElementChild)', {timeout:4000});
+  await tab.evaluate('list.style.width = "620px"');
+  await tab.waitFor('list.lastElementChild.offsetHeight === 20', {timeout:4000});
+  assert.equal(await tab.evaluate('list.lastElementChild.textContent'), name);
+  await tab.evaluate('list.scrollTop = 0;list.style.width = "175px"');
+  await tab.waitFor('fitsName(list.firstElementChild)', {timeout:4000});
 });
 
 test('a touch file grid keeps two columns, folder navigation and selection separate', async t => {
