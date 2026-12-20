@@ -472,7 +472,17 @@ export function morphChildren(parent, nextParent, activeEl, preserveInputValue) 
     }
   }
 
-  let oldIdx = 0;
+  // When a row leaves a keyed list, moving every survivor in front of
+  // it detaches live controls and can reload embedded views. Remove just
+  // the departing rows first. Mixed lists still match unkeyed nodes by index.
+  if (keyedOld.size === oldChildren.length && nextChildren.length < oldChildren.length &&
+      nextChildren.every(child => child.nodeType === 1 && child.dataset?.k)) {
+    const retained = new Set(nextChildren.map(controlKey));
+    for (const [key,child] of keyedOld) {
+      if (!retained.has(key)) child.remove();
+    }
+  }
+
   for (let i = 0; i < nextChildren.length; i++) {
     const nextChild = nextChildren[i];
     let match = null;
@@ -518,7 +528,6 @@ export function morphChildren(parent, nextParent, activeEl, preserveInputValue) 
       const ref = parent.childNodes[i] || null;
       parent.insertBefore(nextChild, ref);
     }
-    oldIdx = i + 1;
   }
 
   while (parent.childNodes.length > nextChildren.length) {
@@ -644,8 +653,10 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   // A status update often changes one card out of an entire roster.
   // Let the browser compare the other subtrees without walking every icon
   // and attribute in JS. Live form values can differ from their markup.
-  if (existing.matches('.w-card,.w-nav-sidebar,.w-nav-item-wrap') &&
-      existing.isEqualNode(next) && !existing.querySelector('input,textarea,select,[contenteditable]')) return;
+  if (existing.matches('.w-card,.w-board-card,.w-nav-sidebar,.w-nav-item-wrap') &&
+      existing.isEqualNode(next) && !existing.querySelector(
+        'textarea,select,[contenteditable],input:not(.w-row-check[type=checkbox]),' +
+        'input:indeterminate,input:checked:not([checked]),input[checked]:not(:checked)')) return;
 
   if (next.hasAttribute('data-swap') && existing.hasAttribute('data-swap') &&
       existing.dataset.swap !== next.dataset.swap) {

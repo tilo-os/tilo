@@ -3711,6 +3711,37 @@ test('window controls share a reveal within one window and remain legible on tou
   })`));
 });
 
+test('removing a board card leaves surviving rows attached and reconciles live checkboxes', async t => {
+  const tab = await fixture(t);
+  const result = await tab.evaluate(`(async()=>{
+    const {morphChildren} = await import('/shell/tilolang-view.mjs');
+    const body = document.body.appendChild(document.createElement('div'));
+    function show(keys) {
+      const next = document.createElement('div');
+      next.innerHTML = keys.map(k=>'<div class="w-board-card" data-k="'+k+'">'+
+        (k==='edit' ? '<input value="Title">' :
+          '<input type="checkbox" class="w-row-check" '+(k==='done'?'checked':'')+'>')+'</div>').join('');
+      morphChildren(body,next,document.activeElement,false);
+    }
+    show(['gone','edit','open','done']);
+    const [,editor,open,done] = body.querySelectorAll('input');
+    editor.focus();
+    editor.value='New draft';
+    editor.setSelectionRange(2,5);
+    // The browser toggled both controls but the app refused those changes.
+    open.checked=true;
+    done.checked=false;
+    const observer=new MutationObserver(()=>{});
+    observer.observe(body,{childList:true});
+    show(['edit','open','done']);
+    const removed=observer.takeRecords().flatMap(change=>Array.from(change.removedNodes,n=>n.dataset.k));
+    observer.disconnect();
+    return {removed,focus:document.activeElement===editor,draft:editor.value,
+      selection:[editor.selectionStart,editor.selectionEnd],checked:[open.checked,done.checked]};
+  })()`);
+  assert.deepEqual(result,{removed:['gone'],focus:true,draft:'New draft',selection:[2,5],checked:[false,true]});
+});
+
 test('board moves keep the source in place until release and respect touch, Escape and keyboard control', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const card = key => '<div class="w-list-item w-board-card" data-board-move data-k="'+key+'" data-row="'+key+
