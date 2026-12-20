@@ -240,6 +240,40 @@ mod cases {
         }
     }
 
+    #[test]
+    fn hours_to_minutes_recover_without_reinterpreting_commas() {
+        let c = Calc::new();
+        c.choose_mode(1);
+        c.press_segment("Time");
+        let mut view = c.window();
+        for (caption, unit) in [("From", "h"), ("To", "min")] {
+            let key = of_kind(view.tree(), "ui.Dropdown")
+                .into_iter()
+                .find(|n| n.props.get("caption") == Some(&Value::text(caption)))
+                .unwrap()
+                .key
+                .clone();
+            view.edit(&key, &Value::text(unit)).unwrap();
+            view.poll_patches().unwrap();
+        }
+        let key = of_kind(view.tree(), "ui.TextInput")[0].key.clone();
+        for amount in ["2,5", "2.5"] {
+            view.edit(&key, &Value::text(amount)).unwrap();
+            view.poll_patches().unwrap();
+            let shown = texts(view.tree());
+            assert_eq!(
+                shown
+                    .iter()
+                    .any(|t| t == "Use a decimal point, for example 1.8"),
+                amount == "2,5"
+            );
+            assert_eq!(
+                shown.iter().any(|t| t == "2.5 h = 150 min"),
+                amount == "2.5"
+            );
+        }
+    }
+
     tilo_test_env::scenario! {
         fn the_calculator_works_out_values_and_draws_its_windows;
 
@@ -723,6 +757,8 @@ mod cases {
             let mut view = c.window();
             let field = of_kind(view.tree(), "ui.TextInput")[0].key.clone();
             for (typed, why) in [
+                ("(1,8)", "Use a decimal point. Commas separate arguments."),
+                ("1,8", "Use a decimal point. Commas separate arguments."),
                 ("(2+3", "A bracket is not closed"),
                 ("2 +", "The expression ends where a value belongs"),
                 ("nope(2)", "There is no function by that name"),

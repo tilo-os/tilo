@@ -397,14 +397,20 @@ view display(
         ui.TextInput(bind: expr, placeholder: "Type a calculation", autofocus: true, lines: 1) {
             on submit: commit
         }
+        let explain = not valid and typed != "" and space.width_class != .wide
+        if explain {
+            ui.Text(why, role: .body)
+        }
         row(gap: .related, align: .center) {
-            ui.TextInput(
-                text: if valid { out } else if typed == "" { "0" } else { why },
-                read_only: true,
-                title: valid or typed == "",
-                placeholder: "Result",
-                fill: 1.0,
-            )
+            if not explain {
+                ui.TextInput(
+                    text: if valid { out } else if typed == "" { "0" } else { why },
+                    read_only: true,
+                    title: valid or typed == "",
+                    placeholder: "Result",
+                    fill: 1.0,
+                )
+            }
             row(gap: .tight) {
                 copy_keys(out, typed, valid, answer)
             }
@@ -816,6 +822,27 @@ view convert_face(
     let value = amount.trim().to_float() ?? bad()
     let converted = convert_value(quantity, value, src, dst)
     stack(gap: .section) {
+        if quantity != .currency {
+            stack(gap: .related) {
+                ui.TextInput(bind: amount, placeholder: "Amount", autofocus: true)
+                if value.is_nan() and amount.split("").contains(",") {
+                    ui.Text("Use a decimal point, for example 1.8", role: .body)
+                } else {
+                    ui.TextInput(
+                        text: if converted.is_nan() { "" } else { amount_text(converted) },
+                        read_only: true,
+                        placeholder: "Result",
+                    )
+                }
+                if not converted.is_nan() {
+                    ui.Text(
+                        "{amount_text(value)} {src} = {amount_text(converted)} {dst}",
+                        role: .caption,
+                        secondary: true,
+                    )
+                }
+            }
+        }
         ui.ToggleGroup(caption: "Quantity", fill: true) {
             for q in cases(Quantity) {
                 ui.Segment(q.label(), chosen: quantity == q) {
@@ -832,27 +859,12 @@ view convert_face(
                 secondary: true,
             )
         } else {
-            stack(gap: .related) {
-                ui.TextInput(bind: amount, placeholder: "Amount", autofocus: true)
-                row(gap: .related) {
-                    ui.Dropdown(options: units, bind: from, caption: "From", fill)
-                    ui.Button("Swap", icon: .arrow_up_down, icon_only: true) {
-                        on press: set(from, dst).then(set(to, src))
-                    }
-                    ui.Dropdown(options: units, bind: to, caption: "To", fill)
+            row(gap: .related) {
+                ui.Dropdown(options: units, bind: from, caption: "From", fill: true)
+                ui.Button("Swap", icon: .arrow_up_down, icon_only: true) {
+                    on press: set(from, dst).then(set(to, src))
                 }
-            }
-            ui.TextInput(
-                text: if converted.is_nan() { "" } else { amount_text(converted) },
-                read_only: true,
-                placeholder: "Result",
-            )
-            if not converted.is_nan() {
-                ui.Text(
-                    "{amount_text(value)} {src} = {amount_text(converted)} {dst}",
-                    role: .caption,
-                    secondary: true,
-                )
+                ui.Dropdown(options: units, bind: to, caption: "To", fill: true)
             }
         }
     }
@@ -1277,6 +1289,8 @@ fn trouble_words(text: Text, degrees: Bool, answer: Float, memory: Float) -> Tex
     let recorded = st.get("why") ?? 0.0
     let code = if recorded != 0.0 {
         recorded
+    } else if peek(cs, st) == "," {
+        10.0
     } else if peek(cs, st) != "" { 8.0 } else if value.is_nan() { 9.0 } else { 0.0 }
     if code == 0.0 {
         return ""
@@ -1302,6 +1316,8 @@ fn fail_words(code: Float) -> Text {
         std.say("The integral is written in a way this calculator cannot read")
     } else if code == 8.0 {
         std.say("There is more after the calculation")
+    } else if code == 10.0 {
+        std.say("Use a decimal point. Commas separate arguments.")
     } else { std.say("That is not a calculation") }
 }
 
@@ -1464,8 +1480,9 @@ fn atom(cs: List<Text>, st: Map<Float>) -> Float {
     if c == "(" {
         take(cs, st)
         let inner = sum(cs, st)
-        if take(cs, st) != ")" {
-            return fail(st, 2.0)
+        let closing = take(cs, st)
+        if closing != ")" {
+            return fail(st, if closing == "," { 10.0 } else { 2.0 })
         }
         return inner
     }

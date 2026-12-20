@@ -3201,6 +3201,78 @@ pub(crate) mod tests {
         );
     }
 
+    #[test]
+    fn decimal_help_de() {
+        decimal_help(
+            "de-DE",
+            "Punkt statt Komma verwenden. Kommas trennen Argumente.",
+            "Punkt statt Komma verwenden, zum Beispiel 1.8",
+        );
+    }
+
+    #[test]
+    fn decimal_help_en() {
+        decimal_help(
+            "en-US",
+            "Use a decimal point. Commas separate arguments.",
+            "Use a decimal point, for example 1.8",
+        );
+    }
+
+    fn decimal_help(locale: &str, calculation: &str, conversion: &str) {
+        crate::layout_check::stage_person_locale(locale).unwrap();
+        for size in [(355, 720), (720, 320)] {
+            for scale in [1.0, 1.5] {
+                let (_, mut stage) = staged_over("calculator", "a working morning", size);
+                stage
+                    .lay_out(
+                        size,
+                        tilo_ui_base::Theme::light().with_text_scale(scale),
+                        tilo_ui_base::interaction::InteractionEnvironment::TOUCH,
+                        1.0,
+                    )
+                    .unwrap();
+                for (key, help, corrected, answer) in [
+                    ("Ctrl+1", calculation, "min(3,8)", "3"),
+                    ("Ctrl+2", conversion, "2.5", "8.2021"),
+                ] {
+                    stage.key(key);
+                    stage.freshen().unwrap();
+                    for (input, expected) in [("2,5", help), (corrected, answer)] {
+                        stage.key("Ctrl+A");
+                        stage.harness_mut().type_text(input);
+                        stage.freshen().unwrap();
+                        assert_eq!(stage.failed(), None);
+                        let tree = stage.harness().inspection();
+                        let nodes = tree.root.nodes();
+                        let visible = |label: &str| {
+                            nodes.iter().any(|n| {
+                                let [x, y, w, h] = n.rect;
+                                x >= 0.0
+                                    && y >= 0.0
+                                    && w > 0.0
+                                    && h > 0.0
+                                    && x + w <= f64::from(size.0)
+                                    && y + h <= f64::from(size.1)
+                                    && n.semantics.as_ref().is_some_and(|a| {
+                                        if n.widget == "TextInput" {
+                                            a.value.as_deref() == Some(label)
+                                        } else {
+                                            n.widget == "Text" && a.name.as_deref() == Some(label)
+                                        }
+                                    })
+                            })
+                        };
+                        assert!(visible(input), "{size:?} {scale} {key} {input}");
+                        assert!(visible(expected), "{size:?} {scale} {key} {expected}");
+                        if input == corrected {
+                            assert!(!shown_named(&tree.root, help));
+                        }
+                    }
+                }
+            }
+        }
+    }
     /// The calculator's result field is a target a finger reaches at a phone's width with the
     /// text grown 1.5×: an icon-only button beside it stands as its icon's square, never as wide
     /// as a shortcut hint it does not paint, so the field keeps a finger's width.
