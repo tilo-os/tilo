@@ -47,6 +47,7 @@ pub struct HoverToolbar {
     layers: Layers,
     shown: Rc<Shown>,
     presence: Presence,
+    painted: f64,
     motion: EffectiveMotion,
     hovered: bool,
     focused: bool,
@@ -251,6 +252,7 @@ impl HoverToolbar {
             layers,
             shown,
             presence: Presence::closed(),
+            painted: 0.0,
             motion: EffectiveMotion::default(),
             hovered: false,
             focused: false,
@@ -320,7 +322,11 @@ impl HoverToolbar {
         let want = self.hovered || self.focused;
         self.shown.active.set(want);
         let now = tilo_ui_base::motion::frame_now();
-        if want != self.presence.is_open() {
+        if self.focused && self.presence.is_moving(now) {
+            // Tab can arrive during the pointer reveal. Show the focused
+            // control as promptly as if the mouse had never been there.
+            self.presence.snap(true);
+        } else if want != self.presence.is_open() {
             let source = if self.hovered {
                 MotionSource::Pointer
             } else {
@@ -331,7 +337,12 @@ impl HoverToolbar {
             } else {
                 Transient::CONFIRMATION
             };
-            self.presence.show(want, spec, self.motion, source, now);
+            if !want && matches!(self.stands, Stands::Straddling) {
+                self.presence
+                    .hide_hover(self.painted, spec, self.motion, now);
+            } else {
+                self.presence.show(want, spec, self.motion, source, now);
+            }
         }
         let openness = self.presence.progress(now);
         if (openness - self.shown.openness.get()).abs() > f64::EPSILON {
@@ -370,7 +381,7 @@ impl Decorator for HoverToolbar {
                         .is_some_and(|face| face.get_rect().contains(at));
                 self.hovered = !self.touch && (self.layers.get_rect().contains(at) || on_strip);
             }
-            WindowEvent::CursorLeft { .. } => self.hovered = false,
+            WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => self.hovered = false,
             WindowEvent::Touch(_) => {
                 self.touch = true;
                 self.hovered = false;
@@ -396,10 +407,14 @@ impl Decorator for HoverToolbar {
         self.motion = theme.motion();
         self.follow();
         self.layers.draw_child(scene, transform, text, theme, &env);
+        self.painted = self.shown.openness.get();
     }
 
     fn needs_animation_frame(&self) -> bool {
+        // A slow frame can miss the end of the spring. The final frame
+        // still has to clear the toolbar and its shadow.
         self.presence.is_moving(tilo_ui_base::motion::frame_now())
+            || (self.painted - f64::from(self.presence.is_open())).abs() > f64::EPSILON
             || self.layers.needs_animation_frame()
     }
 
@@ -464,9 +479,16 @@ impl Decorator for ToolbarFace {
                 | WindowEvent::MouseWheel { .. }
                 | WindowEvent::Touch(_)
         );
+        // A fading strip can overlap the next message. Deliver moves to
+        // clear hover and finish captured gestures, but no fresh presses.
+        let press = matches!(
+            event,
+            WindowEvent::MouseInput { .. } | WindowEvent::Touch(_)
+        );
         if pointer
             && !self.shown.active.get()
-            && !self.visible()
+            && (!self.visible() || press)
+            && !self.bar.has_held_press()
             && self.bar.modal_capture().is_none()
         {
             return;

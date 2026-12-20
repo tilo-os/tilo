@@ -168,3 +168,88 @@ fn a_places_handle_stays_away_for_focus_in_its_content() {
     drawn(&mut laid);
     assert!(laid.is_shown(), "focus in the handle shows it");
 }
+
+#[test]
+fn sweeping_across_messages_leaves_no_trail_and_clears_the_last_frame() {
+    use crate::test_support::{draw_tags, ms};
+    use tilo_ui_base::synthetic_input::cursor_moved;
+
+    for show_frame in [false, true] {
+        let mut laid = message();
+        let theme = Theme::dark().with_reduce_motion(false);
+        let row = Widget::get_rect(&*laid);
+        let idle = draw_tags(&mut *laid, &theme);
+        let start = tilo_process_services::time::now();
+        let at = |millis| tilo_ui_base::motion::pin_frame_at(ms(start, millis));
+        {
+            let _frame = at(0);
+            laid.send(&cursor_moved(row.center().x, row.center().y));
+        }
+        if show_frame {
+            let _frame = at(20);
+            laid.present(&theme);
+            assert!(laid.painted > 0.0 && laid.painted < 1.0);
+        }
+        let mut last = laid.painted;
+        {
+            let _frame = at(32);
+            laid.send(&cursor_moved(row.center().x, row.y1 + 20.0));
+        }
+        for millis in [33, 42, 52] {
+            let _frame = at(millis);
+            laid.present(&theme);
+            assert!(
+                laid.painted <= last,
+                "brightened after leaving at {millis} ms"
+            );
+            last = laid.painted;
+        }
+        let _frame = at(700);
+        if last > 0.0 {
+            assert!(
+                Widget::needs_animation_frame(&*laid),
+                "a final clear is due"
+            );
+        }
+        assert_eq!(draw_tags(&mut *laid, &theme), idle);
+        Widget::mark_drawn(&mut *laid);
+        assert!(!Widget::needs_animation_frame(&*laid));
+    }
+}
+
+#[test]
+fn tabbing_into_a_message_mid_reveal_shows_the_focused_action_immediately() {
+    use tilo_ui_base::synthetic_input::cursor_moved;
+
+    let mut laid = message();
+    let _frame = tilo_ui_base::motion::pin_frame();
+    let row = Widget::get_rect(&*laid);
+    laid.send(&cursor_moved(row.center().x, row.center().y));
+    let mut focused = false;
+    focus_button(&mut *laid, Some("Reply"), &mut focused);
+    assert!(focused);
+    drawn(&mut laid);
+    assert!((laid.painted - 1.0).abs() < f64::EPSILON);
+}
+
+#[test]
+fn a_fading_reply_cannot_take_a_press_on_the_preceding_message() {
+    use crate::test_support::ms;
+    use tilo_ui_base::synthetic_input::{cursor_moved, mouse_press};
+    let mut laid = message();
+    let row = Widget::get_rect(&*laid);
+    let strip = Widget::children(&*laid)[1].get_rect();
+    let start = tilo_process_services::time::now();
+    {
+        let _frame = tilo_ui_base::motion::pin_frame_at(start);
+        laid.send(&cursor_moved(row.center().x, row.center().y));
+    }
+    let _frame = tilo_ui_base::motion::pin_frame_at(ms(start, 500));
+    drawn(&mut laid);
+    assert!(laid.painted > 0.0);
+    laid.send(&cursor_moved(row.center().x, row.y1 + 20.0));
+    let target = Point::new(strip.x0 + strip.width() / 4.0, (strip.y0 + row.y0) / 2.0);
+    laid.send(&cursor_moved(target.x, target.y));
+    assert!(!laid.claims_pointer(target));
+    assert!(!laid.send(&mouse_press()));
+}

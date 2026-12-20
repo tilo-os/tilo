@@ -224,26 +224,6 @@ fn falloff(distance: f64) -> f64 {
     t * t * t * (10.0 + t * (6.0 * t - 15.0))
 }
 
-// A quick pass can end between two frames of the rise. Letting the
-// spring advance to the input time and carry its upward velocity would
-// enlarge an icon *after* the pointer left. Return from the last visible
-// height instead. Preserve a spring already travelling back down.
-fn follow_hover(
-    value: &mut MotionValue<f64>,
-    visible: f64,
-    target: f64,
-    timing: tilo_ui_base::motion::Timing,
-    now: tilo_clock::time::Instant,
-) {
-    if target == 0.0 && value.target() > 0.0 && !timing.is_instant() {
-        let current = value.get(now);
-        if current > visible || value.velocity(now) > 0.0 {
-            value.snap(visible.min(current));
-        }
-    }
-    value.set(target, timing, now);
-}
-
 /// The direction a run of magnified items lies in: an item grows while the pointer is on the
 /// run's band, and never because it merely stands near it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -619,7 +599,7 @@ impl Magnify {
                     .shift_by(step.signum() * step.abs().min(remaining.abs()) * direct);
             }
         }
-        follow_hover(&mut self.extra, self.applied, target, timing, now);
+        self.extra.follow_hover(self.applied, target, timing, now);
         let scale = self.extra.get(now);
         if (scale - self.applied).abs() > 1e-4 || (scale == 0.0 && self.applied > 0.0) {
             // A packed shelf rounds growth to pixels. Keep the continuous
@@ -892,8 +872,7 @@ impl Widget for Magnify {
             ControlChange::grow(theme.motion())
         };
         let lift = self.lift_target();
-        follow_hover(
-            &mut self.lift,
+        self.lift.follow_hover(
             self.painted_lift,
             lift,
             ControlChange::magnify(theme.motion()),

@@ -75,6 +75,25 @@ impl Presence {
         self.openness.set(if open { 1.0 } else { 0.0 }, timing, now);
     }
 
+    /// Dismiss a hover affordance from its last painted opacity, even if
+    /// the pointer crossed it without a single frame reaching the screen.
+    #[track_caller]
+    pub fn hide_hover(
+        &mut self,
+        painted: f64,
+        spec: MotionSpec,
+        motion: EffectiveMotion,
+        now: Instant,
+    ) {
+        if !self.open {
+            return;
+        }
+        self.held = false;
+        self.open = false;
+        let timing = spec.timing(Direction::Exit, motion, MotionSource::Pointer);
+        self.openness.follow_hover(painted, 0.0, timing, now);
+    }
+
     /// Hold the motion for `by` (time spent waiting on a full presenter).
     #[track_caller]
     pub fn defer(&mut self, by: crate::time::Duration) {

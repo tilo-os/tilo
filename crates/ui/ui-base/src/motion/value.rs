@@ -140,6 +140,23 @@ pub struct MotionValue<T: Animatable> {
     wish: Option<u64>,
 }
 
+impl MotionValue<f64> {
+    /// Follow a nonnegative hover response that rests at zero. When a sweep
+    /// ends between frames, discard any rise the person never saw. Carrying
+    /// its velocity would brighten a message toolbar or enlarge a dock tile
+    /// after the pointer had left. Preserve an existing return to rest.
+    #[track_caller]
+    pub fn follow_hover(&mut self, painted: f64, target: f64, timing: Timing, now: Instant) {
+        if target == 0.0 && self.target() > 0.0 && !timing.is_instant() {
+            let current = self.get(now);
+            if current > painted || self.velocity(now) > 0.0 {
+                self.snap(painted.min(current));
+            }
+        }
+        self.set(target, timing, now);
+    }
+}
+
 impl<T: Animatable> MotionValue<T> {
     /// A value at rest.
     #[must_use]
