@@ -289,19 +289,31 @@ async fn a_resolved_target_that_is_gone_or_stale_is_refused() {
                 invoke_request(tilo_actions::InvocationId(uuid::Uuid::from_u128(FULL_ID)));
             fixture.directory_state.borrow_mut().resolve_mode = DirectoryResolveMode::NotFound;
             refused(&fixture, &api, &caller, &request).await;
+            assert!(fixture.invocation_rx.is_empty());
             request.revision = Some("stale-directory".into());
             fixture.directory_state.borrow_mut().resolve_mode = DirectoryResolveMode::Stale;
             refused(&fixture, &api, &caller, &request).await;
             assert!(fixture.invocation_rx.try_recv().is_err());
             fixture.directory_state.borrow_mut().resolve_mode = DirectoryResolveMode::Found;
+            // Finding the target again does not make the old revision current.
+            assert!(matches!(
+                answered(&fixture, api.invoke(&caller, request.clone())).await,
+                Err(tilo_actions::remote::ActionCallError::StaleRevision)
+            ));
+            assert!(fixture.invocation_rx.is_empty());
+
+            request.revision = Some(fixture.directory_state.borrow().revision.clone());
+            let expected = request.invocation;
             let admitted = answered(&fixture, api.invoke(&caller, request))
                 .await
                 .unwrap();
             assert!(matches!(admitted.status, ReceiptStatus::Accepted));
+            assert_eq!(admitted.invocation, expected);
             assert_eq!(
                 fixture.invocation_rx.try_recv().unwrap().invocation,
                 admitted.invocation
             );
+            assert!(fixture.invocation_rx.is_empty());
         })
         .await;
 }
