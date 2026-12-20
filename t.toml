@@ -6575,7 +6575,7 @@ name = "publish-internal-bundle-{arch}"
 # Publishes with a stored token, to the forge's package registry.
 egress = { to = ["code.tilo.so:443"] }
 run = "GITHUB_REF_NAME=${T_REF#tag:} FORGEJO_TOKEN=$TILO_PACKAGES_TOKEN bash apps/imager/packaging/publish-internal-bundle.sh /target/imager-medium/{arch}/bundle"
-needs = ["medium/imager-{arch}", "medium/cycle-x86_64", "medium/cycle-aarch64", "release/internal-cycle-x86_64"]
+needs = ["medium/imager-{arch}", "medium/cycle-x86_64", "medium/cycle-aarch64", "release/internal-cycle-x86_64", "release/internal-cycle-aarch64"]
 requires = ["arch={arch}"]
 cache = false
 timeout_secs = 3600
@@ -6621,7 +6621,7 @@ bash tools/ci/imager-release/assets.sh gather /target/imager-release/published "
 apps/imager/packaging/publish-github-release.sh /target/imager-release/published
 """
 outputs = ["/target/imager-release/published/**"]
-needs = ["release/internal-cycle-x86_64", "publish-internal-bundle-x86_64", "publish-internal-bundle-aarch64", "sign/linux-x86_64", "sign/linux-aarch64", "sign/windows-x86_64", "sign/windows-aarch64", "sign/macos-x86_64", "sign/macos-aarch64", "sign/medium-x86_64", "sign/medium-aarch64", "install/linux-x86_64", "install/linux-aarch64", "wine/windows-x86_64-install", "install/macos-x86_64", "install/macos-aarch64"]
+needs = ["release/internal-cycle-x86_64", "release/internal-cycle-aarch64", "publish-internal-bundle-x86_64", "publish-internal-bundle-aarch64", "sign/linux-x86_64", "sign/linux-aarch64", "sign/windows-x86_64", "sign/windows-aarch64", "sign/macos-x86_64", "sign/macos-aarch64", "sign/medium-x86_64", "sign/medium-aarch64", "install/linux-x86_64", "install/linux-aarch64", "wine/windows-x86_64-install", "install/macos-x86_64", "install/macos-aarch64"]
 image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
 env = { TILO_RELEASE_REPOSITORY = "tilo-os/releases" }
 requires = ["arch=x86_64"]
@@ -7553,19 +7553,24 @@ on = ["dispatch"]
 # Prove the packaged binary can stage the exact bundle that will be published.
 # This check has no signing keys or publishing credentials.
 [[check]]
-name = "release/internal-cycle-x86_64"
-# Fedora Cloud Base and the VM tools are fetched from Fedora's mirrors.
-egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "SCENARIO=all TILO_INTERNAL_CYCLE_RELEASE_TAG=${T_REF#tag:} TILO_INTERNAL_CYCLE_RUN_ID=t-${T_COMMIT:0:12} TILO_INTERNAL_CYCLE_STORAGE_ROOT=/var/tmp/tilo-installer-internal-cycle TILO_ACCEL=kvm TILO_MEM=8192 TILO_INTERNAL_CYCLE_MAX_INSTALL_SECONDS=3600 bash os/dev/ci-internal-install-cycle.sh /target/imager-medium/x86_64 /target/imager-release-cycle /target/linux/x86_64/signed"
-needs = ["medium/imager-x86_64", "sign/linux-x86_64", "tilo-vm-binary-x86_64"]
-env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm" }
-requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
-isolation = "vm"
-evidence = ["/target/imager-release-cycle/**"]
+name = "release/internal-cycle-{arch}"
+run = "SCENARIO=all TILO_INTERNAL_CYCLE_RELEASE_TAG=${T_REF#tag:} TILO_INTERNAL_CYCLE_RUN_ID=t-${T_COMMIT:0:12} bash os/dev/ci-internal-install-cycle.sh /target/imager-medium/{arch} /target/imager-release-cycle/{arch} /target/linux/{arch}/signed /target/server-plan-retained"
+needs = ["medium/imager-{arch}", "sign/linux-{arch}", "{retained}", "tilo-vm-tool-{arch}"]
+image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
+env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm", TILO_VM_ARCH = "{arch}", TILO_DISTROBOX = "", TILO_ACCEL = "kvm", TILO_INTERNAL_CYCLE_MAX_INSTALL_SECONDS = "3600" }
+requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
+isolation = "nested"
+outputs = ["/target/imager-release-cycle/{arch}/**"]
+evidence = ["/target/imager-release-cycle/{arch}/**"]
 cache = false
 timeout_secs = 14400
 heavy = true
 on = ["tag:imager-v*"]
+[check.matrix]
+arch = [
+    { arch = "x86_64", retained = "server-plan-retained" },
+    { arch = "aarch64", retained = "server-plan-retained-aarch64" },
+]
 
 # The signed target policy a preparation host reviews instead of mounting a live medium: one
 # architecture's small boot bundle and the catalog fragment that names it, exported from the

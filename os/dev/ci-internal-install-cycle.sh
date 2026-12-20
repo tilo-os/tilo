@@ -5,7 +5,7 @@
 #   ./os/dev/ci-internal-install-cycle.sh INSTALLER_DISK OUT_DIR
 #   ./os/dev/ci-internal-install-cycle.sh --development EXPORT_DIR OUT_DIR IMAGER RETAINED_DIR
 #
-#   ./os/dev/ci-internal-install-cycle.sh EXPORT_DIR OUT_DIR SIGNED_PACKAGES
+#   ./os/dev/ci-internal-install-cycle.sh EXPORT_DIR OUT_DIR SIGNED_PACKAGES [RETAINED_DIR]
 #
 # Environment (all required unless noted):
 #   FEDORA_URL, FEDORA_SHA256        optional Fedora Cloud Base pin overrides
@@ -29,7 +29,7 @@ if [[ ${1:-} == --development ]]; then
   [[ $# == 5 ]] || die "expected --development EXPORT_DIR OUT_DIR IMAGER RETAINED_DIR"
   shift
   mode=development
-elif [[ $# == 3 ]]; then
+elif [[ $# == 3 || $# == 4 ]]; then
   mode=package
 elif [[ $# == 2 ]]; then
   mode=disk
@@ -60,6 +60,7 @@ if [[ ${T_REF:-} == tag:imager-v* ]]; then
     || die "a release must exercise the packaged Imager and all scenarios for its tag"
 fi
 proof=()
+retained=
 if [[ $mode == development ]]; then
   proof=(--install-proof)
   retained=$4
@@ -69,17 +70,18 @@ if [[ $mode == development ]]; then
 elif [[ $mode == package ]]; then
   export_dir="$input"
   packages="$3"
+  retained=${4:-}
   base=tilo-imager-linux-$arch
   manifest="$export_dir/bundle/tilo-internal-installer-$arch.json"
-  [ "$(jq -er .release_id "$manifest")" = "$tag" ] || die "wrong release bundle"
-  (cd "$packages" && sha256sum --check --strict --quiet "$base.tar.gz.sha256")
+  jq -e --arg tag "$tag" --arg arch "$arch" \
+    '.release_id == $tag and .architecture == $arch' "$manifest" >/dev/null || die "wrong release bundle"
+  checksum=$(cd "$packages" && sha256sum "$base.tar.gz")
+  [[ $checksum == "$(<"$packages/$base.tar.gz.sha256")" ]] || die "wrong package checksum"
   [ -s "$packages/$base.tar.gz.asc" ] || die "missing package signature"
 else
   [ -f "$input" ] || die "installer disk not found: $input"
 fi
 
-# Development runs inside the prebuilt OS VM image. It needs no compiler
-# or package manager and reads the bundle and executable from its dependencies.
 mkdir -p "$out" "$storage_root"
 work=$(mktemp -d /var/tmp/ic.XXXXXXXX)
 cleanup() {
@@ -96,18 +98,21 @@ trap cleanup EXIT
 # vm.sh derives and validates its private directory from this root and the cycle.
 export XDG_RUNTIME_DIR=$work
 unset TILO_RUN TILO_CYCLE_DIR
-if [[ $mode != development ]]; then
+# Both native CI jobs bring a prepared disk and VM tools. Standalone
+# runs can still bootstrap them from the pinned Fedora image.
+if [[ -z $retained ]]; then
   bash "$repo/tools/ci/install-packages.sh" \
     "$repo/tools/ci/packages/os-vm.txt" "$repo/tools/ci/packages/qemu-$arch.txt" \
     "$repo/tools/ci/packages/installer-cycle.txt" >/dev/null
-  imager="$storage_root/imager"
-  rm -f "$imager"
+fi
+if [[ $mode != development ]]; then
+  imager="$work/imager"
   if [[ $mode == package ]]; then
     # Extract only the executable. Its embedded manifest digest is checked by
     # test-internal-install-cycle.sh before it is copied into the retained OS.
     tar -xOzf "$packages/$base.tar.gz" "$base/tilo-imager-bin" >"$imager"
     chmod 0755 "$imager"
-    sha256sum "$packages/$base.tar.gz" >"$out/package.sha256"
+    printf '%s\n' "$checksum" >"$out/package.sha256"
   else
     export_dir="$out/export"
     rm -rf "$export_dir"
@@ -115,6 +120,8 @@ if [[ $mode != development ]]; then
     "$repo/os/dev/export-internal-bundle.sh" "$input" "$arch" "$tag" "$export_dir"
     "$repo/os/dev/build-internal-cycle-imager.sh" "$export_dir" "$tag" "$imager"
   fi
+fi
+if [[ -z $retained ]]; then
   retained="$work/retained"
   bash "$repo/os/dev/prepare-server-plan-retained.sh" --out "$retained" \
     --fedora-url "$FEDORA_URL" --fedora-sha256 "$FEDORA_SHA256"

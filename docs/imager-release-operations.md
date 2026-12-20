@@ -386,9 +386,11 @@ travel through workflow artifacts. Configure Forgejo accordingly:
   `write:package` for that owner only, after the usual protected-tag OIDC
   validation.
 
-Before publishing the internal bundles, `release/internal-cycle-x86_64`
-takes the executable directly from the signed Linux x86-64 tarball. It stages
-the same exported bundle the package job will upload. It checks refusal when
+Both `release/internal-cycle-x86_64` and `release/internal-cycle-aarch64`
+must pass before either internal bundle or the downloads can go live.
+Each runs on native hardware with a prepared Fedora guest. It extracts the
+executable from that architecture’s signed Linux tarball and stages the exact
+bundle queued for publication. Each check covers refusal when
 another system has scheduled a boot, removal, interruption and resume, and a
 full install followed by a cold boot of the retained Fedora system. Compare
 `package.sha256` and each scenario’s `evidence/01-inputs.json` with the

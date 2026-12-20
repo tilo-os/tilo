@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tarfile
 import tempfile
 import tomllib
 import unittest
@@ -75,9 +76,65 @@ class InstallerRelease(unittest.TestCase):
             self.assertNotIn(package, found[cycle]["needs"])
             gates = found[f"publish-internal-bundle-{arch}"]["needs"]
             self.assertIn(package, gates)
-            self.assertIn("release/internal-cycle-x86_64", gates)
+            packaged = found[f"release/internal-cycle-{arch}"]["needs"]
+            self.assertIn(package, packaged)
+            self.assertIn(f"sign/linux-{arch}", packaged)
             for other in ARCHES:
                 self.assertIn(f"medium/cycle-{other}", gates)
+                proof = f"release/internal-cycle-{other}"
+                self.assertIn(proof, gates)
+                self.assertIn(proof, found["publish-github-release"]["needs"])
+
+    def test_tagged_cycle_passes_the_packaged_executable_to_every_scenario(self):
+        for arch in ARCHES:
+            with self.subTest(arch=arch), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                dev = root / "os/dev"
+                dev.mkdir(parents=True)
+                for script in ("ci-internal-install-cycle.sh", "fedora-cloud-base.sh"):
+                    (dev / script).write_bytes((ROOT / "os/dev" / script).read_bytes())
+                # Record the handoff at the VM boundary, before the driver deletes its executable.
+                driver = dev / "test-internal-install-cycle.sh"
+                driver.write_text("""#!/usr/bin/env python3
+from pathlib import Path
+import sys
+args = sys.argv[1:]
+assert "--install-proof" not in args
+assert args[args.index("--prepared-dir") + 1] == "retained"
+print(args[args.index("--scenario") + 1], Path(args[args.index("--imager") + 1]).read_text())
+""")
+                driver.chmod(0o755)
+                tag = "imager-v1.2.3"
+                env = dict(os.environ, T_REF=f"tag:{tag}", TILO_VM_ARCH=arch, SCENARIO="all",
+                           TILO_INTERNAL_CYCLE_RELEASE_TAG=tag, TILO_INTERNAL_CYCLE_STORAGE_ROOT=str(root))
+                out = root / "evidence"
+
+                def run():
+                    return subprocess.run(["bash", dev / "ci-internal-install-cycle.sh", root, out, root, "retained"],
+                                          env=env, capture_output=True, text=True)
+
+                (root / "bundle").mkdir()
+                manifest = root / f"bundle/tilo-internal-installer-{arch}.json"
+                other = next(value for value in ARCHES if value != arch)
+                manifest.write_text(json.dumps(dict(release_id=tag, architecture=other)))
+                self.assertIn("wrong release bundle", run().stderr)
+                manifest.write_text(json.dumps(dict(release_id=tag, architecture=arch)))
+                base = f"tilo-imager-linux-{arch}"
+                binary = root / "tilo-imager-bin"
+                binary.write_text(arch)
+                package = root / f"{base}.tar.gz"
+                with tarfile.open(package, "w:gz") as archive:
+                    archive.add(binary, arcname=f"{base}/tilo-imager-bin")
+                (root / f"{base}.tar.gz.asc").write_text("signature fixture")
+                receipt = root / f"{base}.tar.gz.sha256"
+                receipt.write_text(f"{hashlib.sha256(binary.read_bytes()).hexdigest()}  {binary.name}\n")
+                self.assertIn("wrong package checksum", run().stderr)
+                receipt.write_text(f"{hashlib.sha256(package.read_bytes()).hexdigest()}  {package.name}\n")
+                result = run()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertCountEqual([line for line in result.stdout.splitlines() if line.endswith(f" {arch}")],
+                                      [f"{name} {arch}" for name in
+                                       ("round-trip", "remove", "interrupt-resume", "boot-next-busy")])
 
     def test_packaging_refuses_a_substituted_disk_or_hardware_record(self):
         arch = os.uname().machine
