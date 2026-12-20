@@ -4524,15 +4524,15 @@ test('the compact shelf fits pins and a running app at both ends without losing 
   }
 });
 
-test('a busy floating dock fits the last app and recovers its preferred size on a wider display', async t => {
+async function floatingDock(t, count, scales) {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const grip = '<div class="w-drawing" data-drag-start style="flex:none;width:12px;height:48px"></div>';
-  const body = '<div class="w-chrome-body rounded" data-edge="bottom" style="margin:10px;max-width:calc(100% - 20px)">' +
+  const body = scales.map(scale => '<div class="w-chrome-body rounded" data-edge="bottom" style="margin:10px;max-width:calc(100% - 20px)">' +
     '<div class="w-scroll strip across"><div class="w-row" style="gap:0">' + grip + '<div class="w-drag-run" data-reorder>' +
-    Array.from({length:31}, (_,i) => '<div class="w-part" data-run-item><div class="w-layer">' +
-      '<div class="w-magnify tiled" data-fixed style="zoom:.884;--grow:0">' +
-      '<button class="w-btn tile large icon-only" aria-label="App ' + i + '">' + i + '</button></div></div></div>').join('') +
-    '</div>' + grip + '</div></div></div>';
+    Array.from({length:count}, (_,i) => '<div class="w-part" data-run-item><div class="w-layer">' +
+      '<div class="w-magnify tiled" data-fixed style="zoom:' + scale + ';--grow:0">' +
+      '<button class="w-btn tile large icon-only" aria-label="App ' + i + '">' + i + '<span class="w-badge">3</span></button></div></div></div>').join('') +
+    '</div>' + grip + '</div></div></div>').join('');
   const tab = await fixture(t, `
     export default function init() {}
     export function web_open_app() { return JSON.stringify({ok:true, handle:1, body:${JSON.stringify(body)}}); }
@@ -4549,6 +4549,29 @@ test('a busy floating dock fits the last app and recovers its preferred size on 
     window.lane = document.querySelector('.w-scroll');
     window.face = () => lane.querySelector('button').getBoundingClientRect().width;
   })()`);
+  return {tab, resize};
+}
+
+test('resizing the floating dock grows the artwork and keeps unread counts clear of the next app', async t => {
+  const {tab} = await floatingDock(t, 6, [1, 1.15, 1.25, 1.45, 1.75]);
+  const sizes = await tab.evaluate(`Array.from(document.querySelectorAll('.w-scroll'), shelf => {
+    const [first, next] = shelf.querySelectorAll('button');
+    const badge = first.querySelector('.w-badge').getBoundingClientRect();
+    return [first.getBoundingClientRect().width, badge.height, next.getBoundingClientRect().left - badge.right,
+      first.parentElement.getBoundingClientRect().width];
+  })`);
+  assert.equal(sizes.length, 5);
+  for (const [i, [art, count, gap]] of sizes.entries()) {
+    if (i) assert.ok(art > sizes[i-1][0]);
+    assert.ok(count >= 15 && count <= 18.1 && gap > 0);
+  }
+  // At 145%, match the native 40px control with its 46px painted face.
+  const [art,,,slot] = sizes[3];
+  assert.ok(Math.abs(art - 46) < 1 && Math.abs(slot - 58) < 1);
+});
+
+test('a busy floating dock fits the last app and recovers its preferred size on a wider display', async t => {
+  const {tab, resize} = await floatingDock(t, 31, [.884]);
   await tab.waitFor('face() < 34 && lane.scrollWidth <= lane.clientWidth');
   assert.ok(await tab.evaluate(`[...lane.querySelectorAll('button, [data-drag-start]')].every(el => {
     const r = el.getBoundingClientRect();

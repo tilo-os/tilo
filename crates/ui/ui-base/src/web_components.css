@@ -1584,12 +1584,12 @@ html, body {
 }
 .w-btn.tile .w-dot, .w-edge-cell .w-dot { width: 10px; height: 10px; }
 /* Counts and dots follow the corner without growing into the artwork.
-   The button's own zoom still sets the resting size. */
+   Limit the resting count to 18px even on a magnified shelf. */
 .w-magnify.tiled > .w-btn.tile > :is(.w-badge, .w-dot) {
   inset-block-start: -2px; inset-inline-end: -2px;
   transform-origin: 70% 30%;
   &:dir(rtl) { transform-origin: 30% 30%; }
-  transform: scale(calc(1 / (1 + var(--dock-lift, 0))));
+  transform: scale(calc(min(1, 1.125 / var(--dock-scale, 1)) / (1 + var(--dock-lift, 0))));
   pointer-events: none;
 }
 .w-btn.tile:hover:not(:disabled) { background: rgb(255 255 255 / 12%); }
@@ -6473,7 +6473,15 @@ dialog.w-emoji-pane {
 .w-chrome-body[data-edge="trailing"] .w-magnify:not(.tiled) { padding-right: 8px; }
 .w-magnify.tiled { padding: var(--tile-inset, 2px 4px 6px); --half: 22px; }
 .w-magnify.tiled > .w-btn.tile {
-  width: 36px; height: 36px; border: 0;
+  /* The shell budgets 26, 32 or 40px including the eight pixels of
+     padding. Keep the roomier faces for compact and unscaled controls. */
+  --preferred: 36px;
+  --minimum: 24px;
+  /* Ease out the extra target area as zoom grows. Keep a quarter of
+     the face scaling throughout the resize so it never stalls. */
+  --target: calc(var(--preferred) * (.75 / var(--dock-scale, 1) + .25));
+  --face: clamp(var(--minimum), var(--target), min(var(--preferred), var(--available-face, 42px)));
+  width: var(--face); height: var(--face); border: 0;
 }
 /* A lifted mark must never steal a click from the workspace above it. */
 .w-magnify.tiled::before, .w-magnify.tiled > .w-btn.tile > * { pointer-events: none; }
@@ -6481,19 +6489,18 @@ dialog.w-emoji-pane {
   border-radius: 25%;
   outline-offset: 1px;
 }
-.w-magnify.tiled > .w-btn.tile.small { width: 30px; height: 30px; }
-.w-magnify.tiled > .w-btn.tile.large { width: 42px; height: 42px; }
+.w-magnify.tiled > .w-btn.tile.small { --preferred: 30px; --minimum: 18px; }
+.w-magnify.tiled > .w-btn.tile.large { --preferred: 42px; --minimum: 32px; }
 @media not (any-pointer: coarse) {
   /* Spend four of the ten pixels on the side insets so the artwork
      stays legible. Keep the badge and running mark gutters intact. */
   .w-magnify.tiled:not([data-landing]):has(> .w-btn.tile.large) {
     --space: calc(4px - .2 * var(--dock-trim, 0px));
-    --face: calc(42px - .6 * var(--dock-trim, 0px));
+    --available-face: calc(42px - .6 * var(--dock-trim, 0px));
     --tile-inset: 2px var(--space) 6px;
     [data-edge="top"] & { --tile-inset: 6px var(--space) 2px; }
     [data-edge="leading"] & { --tile-inset: var(--space) 2px var(--space) 6px; }
     [data-edge="trailing"] & { --tile-inset: var(--space) 6px var(--space) 2px; }
-    & > .w-btn.tile.large { width: var(--face); height: var(--face); }
   }
 }
 /* A narrow shelf asks for no gap. Pack the running apps at the

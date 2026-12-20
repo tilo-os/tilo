@@ -2260,6 +2260,7 @@ function prepareRuns(root) {
       if (tiles.length && scale) {
         const span = vertical ? 'var(--dock-height, 100vh)' : 'var(--dock-width, 100vw)';
         const gap = 4 * (tiles.length - 1);
+        lane.style.setProperty('--dock-scale', scale);
         // Leave room for the frame, two grips and margins. The large
         // tile can give up to ten pixels of its resting fifty.
         lane.style.setProperty('--dock-trim',
