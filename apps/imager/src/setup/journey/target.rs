@@ -66,11 +66,18 @@ fn select_profile(
         "Raspberry Pi Trading Ltd",
         "Orange Pi",
         "Xunlong",
+        "FriendlyELEC",
+        "FriendlyARM",
+        "ArmSoM",
     ]
     .iter()
     .any(|s| vendor.eq_ignore_ascii_case(s))
         || board_id.starts_with("raspberrypi,")
         || board_id.starts_with("xunlong,orangepi-")
+        || board_id.starts_with("friendlyarm,nano")
+        || board_id.starts_with("armsom,")
+        || board_id.starts_with("hardkernel,odroid-")
+        || (vendor.eq_ignore_ascii_case("Hardkernel") && model.eq_ignore_ascii_case("ODROID-M2"))
         || board_id.starts_with("radxa,rock-")
         || (vendor.eq_ignore_ascii_case("Radxa") && model.to_ascii_lowercase().starts_with("rock"))
     {
