@@ -506,7 +506,9 @@ def open_in_session(
     before_pids = set(all_pids())
     if package:
         windows = session_windows(shell)
-        command("tilo", "open", package)
+        # A running workspace can briefly omit an installed package while updating
+        # its catalogue. Wait for the offer on one connection, never replay an open.
+        command("tilo", "open", "--wait-for-app", str(START_TIMEOUT_SECONDS), package)
         return opened_window(address, shell, before_buses, before_pids, windows, app_name)
     label = action or app_name
     # The Apps and Actions sections can both publish "Notes". The first
