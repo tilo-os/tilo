@@ -138,11 +138,18 @@ root document: Document
 
 default view writer for Document
 
+/// A recovered text preview has no writable format. A regular read-only
+/// file keeps its format and can still be saved as an editable copy.
+fn is_preview(d: Document) -> Bool {
+    d.view_only and d.format == ""
+}
+
 /// Whether the page records the changes made to its words: each word written kept as an
 /// insertion and each word removed kept, struck through, as a deletion, marked with who made the
 /// change and when, until someone accepts or rejects it. The answer is the document's, so every
 /// view of it records or none does, and a file keeps it with the document.
 action set_recording(d: Document, on: Bool) (label: "Record changes") {
+    require not is_preview(d) "This document is open to view only"
     d.record_changes = on
 }
 
@@ -150,6 +157,7 @@ action set_recording(d: Document, on: Bool) (label: "Record changes") {
 /// stay and the words it removed go. Accepting is one change of the document, which the person
 /// takes back as any other.
 action accept_change(d: Document, change: Text = "") (icon: .check, label: "Accept the change") {
+    require not is_preview(d) "This document is open to view only"
     d.body = d.body.resolved(change: change, accept: true)
 }
 
@@ -157,6 +165,7 @@ action accept_change(d: Document, change: Text = "") (icon: .check, label: "Acce
 /// go and the words it removed come back. Rejecting is one change of the document, which the
 /// person takes back as any other.
 action reject_change(d: Document, change: Text = "") (icon: .x, label: "Reject the change") {
+    require not is_preview(d) "This document is open to view only"
     d.body = d.body.resolved(change: change, accept: false)
 }
 
@@ -170,6 +179,7 @@ primary action new_document(d: Document, template: Text = "blank") -> Document (
     d.title = ""
     d.body = RichText.from_markdown(template_body(template))
     d.started = template
+    d.notice = ""
     d.record_changes = false
     // A page started over is not the file it was opened from: Save asks where it goes.
     d.source = ""
@@ -204,6 +214,7 @@ action dismiss_notice(d: Document) {
 
 /// Adds a paragraph of `text` at the end of the document, as Markdown says it.
 action append_paragraph(d: Document, text: Text) {
+    require not is_preview(d) "This document is open to view only"
     require text != "" "The paragraph needs text"
     d.body = d.body.appended(RichText.from_markdown(text))
 }
@@ -211,6 +222,7 @@ action append_paragraph(d: Document, text: Text) {
 /// Replaces the whole body from Markdown: headings, lists, pipe tables, emphasis and links. A
 /// picture is not written into the Markdown; it is placed with `place_image`.
 action replace_body(d: Document, markdown: Text) {
+    require not is_preview(d) "This document is open to view only"
     d.body = RichText.from_markdown(markdown)
 }
 
@@ -228,6 +240,7 @@ fn markdown_of(d: Document) -> Text {
 /// words are replaced where they stand, as the editor replaces them: a paragraph's marks, its
 /// formatting and the comments anchored in it stay around the words that stay.
 action replace_text(d: Document, find: Text, replace: Text, all: Bool = false) {
+    require not is_preview(d) "This document is open to view only"
     require find != "" "Name the text to find"
     require d.body.text.contains(find) "The document does not hold {find}"
     d.body = d.body.replaced(find: find, with: replace, all: all)
@@ -238,6 +251,7 @@ action insert_table(d: Document, rows: Int = 2, columns: Int = 2) (
     icon: .table,
     label: "Insert table",
 ) {
+    require not is_preview(d) "This document is open to view only"
     let n = columns.max(1)
     let head = table_row(fill(n, "Column"))
     let rule = table_row(fill(n, "---"))
@@ -262,6 +276,7 @@ action add_row(d: Document, row: Int = 0, table: Int = 1) (
     label: "Add row",
     group: "Table",
 ) {
+    require not is_preview(d) "This document is open to view only"
     applies has_table(d) "The document holds no table"
     d.body = d.body.table_edited(table: table, edit: "add-row", row: row - 1, column: 0)
 }
@@ -273,6 +288,7 @@ action add_column(d: Document, column: Int = 0, table: Int = 1) (
     label: "Add column",
     group: "Table",
 ) {
+    require not is_preview(d) "This document is open to view only"
     applies has_table(d) "The document holds no table"
     d.body = d.body.table_edited(table: table, edit: "add-column", row: 0, column: column - 1)
 }
@@ -283,6 +299,7 @@ destructive action delete_row(d: Document, row: Int, table: Int = 1) (
     label: "Delete row",
     group: "Table",
 ) {
+    require not is_preview(d) "This document is open to view only"
     d.body = d.body.table_edited(table: table, edit: "delete-row", row: row - 1, column: 0)
 }
 
@@ -292,6 +309,7 @@ destructive action delete_column(d: Document, column: Int, table: Int = 1) (
     label: "Delete column",
     group: "Table",
 ) {
+    require not is_preview(d) "This document is open to view only"
     d.body = d.body.table_edited(table: table, edit: "delete-column", row: 0, column: column - 1)
 }
 
@@ -301,6 +319,7 @@ destructive action delete_table(d: Document, table: Int = 1) (
     label: "Delete table",
     group: "Table",
 ) {
+    require not is_preview(d) "This document is open to view only"
     d.body = d.body.table_edited(table: table, edit: "delete-table", row: 0, column: 0)
 }
 
@@ -312,6 +331,7 @@ action write_cell(d: Document, row: Int, column: Int, text: Text, table: Int = 1
     label: "Write in a cell",
     group: "Table",
 ) {
+    require not is_preview(d) "This document is open to view only"
     d.body = d.body.cell_written(table: table, row: row - 1, column: column - 1, text: text)
 }
 
@@ -338,6 +358,7 @@ action set_style_look(
     after: Option<Float> = .none,
     indent: Option<Float> = .none,
 ) (icon: .palette, label: "Change a style", group: "Styles") {
+    require not is_preview(d) "This document is open to view only"
     require d.body.style_names().contains(style) "The document has no style called {style}"
     if let f = font {
         d.body = d.body.style_set(style: style, key: "font", value: f)
@@ -376,6 +397,7 @@ action set_style_ink(d: Document, style: Text, swatch: Int) (
     label: "Change a style's ink",
     group: "Styles",
 ) {
+    require not is_preview(d) "This document is open to view only"
     require d.body.style_names().contains(style) "The document has no style called {style}"
     require swatch >= 0 and swatch < style_inks().len() "The page offers {style_inks().len()} inks"
     d.body = d.body.style_set(
@@ -397,6 +419,7 @@ action new_style(d: Document, name: Text, from: Text = "Body") (
     label: "New style",
     group: "Styles",
 ) {
+    require not is_preview(d) "This document is open to view only"
     require name.trim() != "" "Name the style"
     require not d.body.style_names().contains(name.trim()) "The document already has a style called {name}"
     d.body = d.body.style_copied(style: from, named: name.trim())
@@ -408,6 +431,7 @@ action duplicate_style(d: Document, style: Text) (
     label: "Duplicate style",
     group: "Styles",
 ) {
+    require not is_preview(d) "This document is open to view only"
     require d.body.style_names().contains(style) "The document has no style called {style}"
     require not d.body.style_names().contains("{style} copy") "The document already has a style called {style} copy"
     d.body = d.body.style_copied(style: style, named: "{style} copy")
@@ -420,6 +444,7 @@ destructive action delete_style(d: Document, style: Text) (
     label: "Delete style",
     group: "Styles",
 ) {
+    require not is_preview(d) "This document is open to view only"
     require d.body.style_names().contains(style) "The document has no style called {style}"
     require not built_in_styles().contains(style) "{style} is one of the styles every document has"
     d.body = d.body.style_removed(style: style)
@@ -436,6 +461,7 @@ action set_proofing(d: Document, spelling: Bool = d.spelling, language: Text = d
     icon: .spell_check,
     label: "Set proofing",
 ) {
+    require not is_preview(d) "This document is open to view only"
     d.spelling = spelling
     d.spell_language = language
 }
@@ -444,6 +470,7 @@ action set_proofing(d: Document, spelling: Bool = d.spelling, language: Text = d
 action set_page_margins(d: Document, top: Float, right: Float, bottom: Float, left: Float) (
     label: "Set page margins",
 ) {
+    require not is_preview(d) "This document is open to view only"
     d.margin_top = top
     d.margin_right = right
     d.margin_bottom = bottom
@@ -452,6 +479,7 @@ action set_page_margins(d: Document, top: Float, right: Float, bottom: Float, le
 
 /// Sets the paper the page is written on: A4, Letter or Legal.
 action set_paper(d: Document, paper: Text) (label: "Set paper") {
+    require not is_preview(d) "This document is open to view only"
     d.paper = paper
 }
 
@@ -460,6 +488,7 @@ action set_paper(d: Document, paper: Text) (label: "Set paper") {
 action set_page_words(d: Document, where: Text, words: Text) (
     label: "Set the page's header and footer",
 ) {
+    require not is_preview(d) "This document is open to view only"
     require where == "header" or where == "footer" "A page has a header and a footer"
     if where == "header" {
         d.header = words
@@ -472,6 +501,7 @@ action set_page_words(d: Document, where: Text, words: Text) (
 /// draws the document's headings into it as they stand, so an entry a person writes or takes
 /// away shows there at once. A document without headings is refused: there is nothing to list.
 action generate_toc(d: Document) (icon: .list, label: "Table of contents") {
+    require not is_preview(d) "This document is open to view only"
     require not headings_of(d).is_empty() "Add headings first"
     require not has_toc(d) "The document already has a table of contents"
     d.body = RichText.from_markdown("{toc_line()}\n\n{markdown_of(d)}")
@@ -499,6 +529,7 @@ fn headings_of(d: Document) -> List<Text> {
 
 /// Gives the document's words a link at the end of it, reading `text` or the address itself.
 action set_hyperlink(d: Document, target: Text, text: Text = "") (label: "Set hyperlink") {
+    require not is_preview(d) "This document is open to view only"
     require target != "" "Name the address the link goes to"
     let said = if text == "" { target } else { text }
     d.body = d.body.appended(RichText.from_markdown("[{said}]({target})\n"))
@@ -506,11 +537,13 @@ action set_hyperlink(d: Document, target: Text, text: Text = "") (label: "Set hy
 
 /// Insert a page break at the end of the writing.
 action insert_page_break(d: Document) (label: "Insert page break") {
+    require not is_preview(d) "This document is open to view only"
     d.body = d.body.appended(RichText.from_markdown("---\n"))
 }
 
 /// Puts `markdown` at the end of the writing, as a paste does.
 action paste(d: Document, text: Text = "", markdown: Text = "") (label: "Paste") {
+    require not is_preview(d) "This document is open to view only"
     require text != "" or markdown != "" "Nothing to paste"
     let said = if markdown == "" { text } else { markdown }
     d.body = RichText(d.body, RichText.from_markdown(said))
@@ -518,6 +551,7 @@ action paste(d: Document, text: Text = "", markdown: Text = "") (label: "Paste")
 
 /// Replaces the whole body with `text`, as Markdown.
 action replace_selection(d: Document, text: Text) {
+    require not is_preview(d) "This document is open to view only"
     d.body = RichText.from_markdown(text)
 }
 
@@ -525,6 +559,7 @@ action replace_selection(d: Document, text: Text) {
 /// hands the address of its content to the editor, which puts it at the caret. The document
 /// keeps the address rather than the picture.
 action place_image(d: Document, image: File) (icon: .image, label: "Insert image") {
+    require not is_preview(d) "This document is open to view only"
     d.chosen = image.url
     d.chosen_count += 1
 }
@@ -549,6 +584,7 @@ fn first_picture(markdown: Text) -> Text {
 
 /// Deletes the picture whose address is `image`.
 destructive action delete_image(d: Document, image: Text) (icon: .trash, label: "Delete image") {
+    require not is_preview(d) "This document is open to view only"
     require image != "" "Name the picture to delete"
     d.body = RichText.from_markdown(markdown_of(d).replace("![]({image})", ""))
 }
@@ -556,6 +592,7 @@ destructive action delete_image(d: Document, image: Text) (icon: .trash, label: 
 /// Adds your reaction with an emoji to the document, or takes it back when you had reacted with
 /// it: a press on one of the pills in the bar, or the pick the add button opened.
 action react(d: Document, emoji: Text) (icon: .smile_plus, label: "React") {
+    require not is_preview(d) "This document is open to view only"
     let mine = if let who = d.reactions.get(emoji) { who.any(p -> p == invoker) } else { false }
     if mine { d.reactions.remove(emoji, invoker) } else { d.reactions.add(emoji, invoker) }
 }
@@ -571,6 +608,7 @@ action comment_on(
     start: Int = 0,
     end: Int = 0,
 ) -> discussion.Comment (icon: .message_square, label: "Comment", did: "commented") {
+    require not is_preview(d) "This document is open to view only"
     require not text.is_empty() "Write a comment first"
     let c = discussion.comment(discussion.comments, text).made_from(d)
     if at != "" and end > start {
@@ -632,6 +670,32 @@ action open_document(d: Document, file: File) -> Document (
             d
         }
         .err(why) => {
+            // A reference without selected words cannot be edited losslessly.
+            // Only recover when both independent read projections succeed.
+            if extension_of(file.name) == "docx" {
+                match file.comments() {
+                    .ok(notes) => {
+                        match file.markdown() {
+                            .ok(words) => {
+                                d.body = RichText.from_markdown(words)
+                                d.title = stem_of(file.name)
+                                d.started = "blank"
+                                d.source = ""
+                                d.source_name = file.name
+                                d.kept = file.url
+                                d.format = ""
+                                d.record_changes = false
+                                d.brought = notes
+                                d.view_only = true
+                                d.notice = ""
+                                return d
+                            }
+                            .err(_) => {}
+                        }
+                    }
+                    .err(_) => {}
+                }
+            }
             d.notice = why
             d
         }
@@ -650,6 +714,9 @@ fn brought_of(file: File) -> Text {
 /// already holds — a thread this page made and saved into the file is listed once, as the
 /// thread it is, not again as something the file brought.
 fn brought_comments(d: Document) -> List<BroughtComment> {
+    if is_preview(d) {
+        return read_comments(d)
+    }
     let said = threads(d)
     read_comments(d).filter(c -> not said.any(t -> t.author == c.author and t.text == c.text))
 }
@@ -744,6 +811,7 @@ action export_document(d: Document, format: Text) -> File (
     icon: .download,
     label: "Export the document",
 ) {
+    require not is_preview(d) "This document is open to view only"
     written_document(d, "{file_name(d)}.{format}", format, kept_of(d, format), threads_of(d))
 }
 
@@ -1055,6 +1123,7 @@ action convert_file(path: Text, to: Text) -> Result<Text, Text> uses files (
 /// The page is the file a save just wrote: Save from now on writes it back there, in the format
 /// it was saved as. A save the person closed, or one refused, leaves the page as it was.
 action rebound(d: Document, done: host.SaveOutcome (label: "Save result"), format: Text) {
+    require not is_preview(d) "This document is open to view only"
     if done.refused != "" {
         d.notice = "Couldn’t save {file_name(d)}: {done.refused}"
     } else if not done.cancelled and done.file != "" {

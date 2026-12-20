@@ -91,10 +91,22 @@ view member_row(p: Member) {
             discussion.load(&rt);
             rt.create_root("Comments")
                 .expect("the discussion's root is the workspace's comments");
-            let app = App::compile(
-                SOURCE,
-                &[workspace.meta().clone(), discussion.meta().clone()],
-            );
+            let lock = tilolang::IdsLock::parse(include_str!(
+                "../../../../apps/tl/word-processor/app.ids"
+            ))
+            .unwrap();
+            let mut imports = vec![workspace.meta().clone(), discussion.meta().clone()];
+            let source = tilolang::PackageSource::read_dir(
+                &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../../apps/tl/word-processor"),
+            )
+            .unwrap();
+            let platform = platform_named(SOURCE, &imports);
+            imports.extend(platform.clone());
+            let app = App {
+                platform,
+                compiled: tilolang::compile_package_source(&source, &lock, &imports).unwrap(),
+            };
             app.load(&rt);
             // The Writer the person installed may make its comments in the discussion.
             authority.trust(&Runtime::module_hash(&app.compiled.wasm));
@@ -201,6 +213,646 @@ view member_row(p: Member) {
         }
     }
 
+    fn title_input(view: &tilolang_runtime::ViewInstance) -> Option<String> {
+        of_kind(view.tree(), "ui.TextInput")
+            .into_iter()
+            .find(|node| node.props.get("placeholder") == Some(&Value::text("Untitled Document")))
+            .map(|node| node.key.clone())
+    }
+
+    #[test]
+    fn preview_title() {
+        let writer = Writer::new();
+        let mut view = writer.window();
+        let old = title_input(&view).unwrap();
+        let editor = of_kind(view.tree(), "ui.BlockEditor")[0].key.clone();
+        view.edit(&old, &Value::text("First draft")).unwrap();
+        view.poll_patches().unwrap();
+        assert_eq!(writer.text("title"), "First draft");
+        let base = tilolang_runtime::rich::wire_of(&rich_body(&writer));
+        open(&writer, &point_file("🦊é"));
+        view.poll_patches().unwrap();
+        assert_eq!(writer.text("title"), "Plan");
+        let before = rich_body(&writer);
+        let late = view.edit(&old, &Value::text("Late title"));
+        assert_eq!(writer.text("title"), "Plan", "{late:?}");
+        assert!(!matches!(late, Ok(tilolang_runtime::EditOutcome::Applied)));
+        assert!(title_input(&view).is_none());
+        assert!(texts(&view).iter().any(|s| s == "Plan"));
+        let late = view.edit_rich(&editor, &gesture(&base, &["Late body"], false));
+        assert!(!matches!(late, Ok(tilolang_runtime::EditOutcome::Applied)));
+        assert_eq!(rich_body(&writer), before);
+        writer.one(
+            "new_document",
+            vec![Value::resource(&writer.doc), Value::text("blank")],
+        );
+        view.poll_patches().unwrap();
+        view.edit(&title_input(&view).unwrap(), &Value::text("Independent"))
+            .unwrap();
+        assert_eq!(writer.text("title"), "Independent");
+        assert!(writer.device.written_back("Plan.docx").is_none());
+    }
+    #[test]
+    fn preview_direct() {
+        let writer = Writer::new();
+        open(&writer, &point_file("🦊é"));
+        let view = writer.window();
+        let key = of_kind(view.tree(), "ui.BlockEditor")[0].key.clone();
+        let before = rich_body(&writer);
+        assert_eq!(
+            opt_bool_prop(&view, "ui.BlockEditor", "read_only"),
+            Some(true)
+        );
+        let edit = view.edit_rich(
+            &key,
+            &gesture(
+                &tilolang_runtime::rich::wire_of(&before),
+                &["Not a preview"],
+                false,
+            ),
+        );
+        assert_eq!(rich_body(&writer), before, "{edit:?}");
+        assert!(matches!(edit, Ok(tilolang_runtime::EditOutcome::Denied)));
+        assert!(matches!(
+            view.edit(&key, &Writer::words("Other")),
+            Ok(tilolang_runtime::EditOutcome::Denied)
+        ));
+        assert_eq!(rich_body(&writer), before);
+        writer.one(
+            "new_document",
+            vec![Value::resource(&writer.doc), Value::text("blank")],
+        );
+        assert!(!flag(&writer, "view_only"));
+        writer.one(
+            "append_paragraph",
+            vec![Value::resource(&writer.doc), Value::text("Independent")],
+        );
+        let next = writer.window();
+        let editor = of_kind(next.tree(), "ui.BlockEditor")[0].key.clone();
+        let base = tilolang_runtime::rich::wire_of(&rich_body(&writer));
+        assert!(matches!(
+            next.edit_rich(&editor, &gesture(&base, &["Independent edit"], false)),
+            Ok(tilolang_runtime::EditOutcome::Applied)
+        ));
+        assert!(writer.body().contains("Independent edit"));
+        writer
+            .device
+            .saving_to(Some("/run/tilo/chosen/records/Independent.docx"));
+        let mut saved = writer.window();
+        let save = menu_item(&saved, "File", "Save as Word (.docx)…");
+        saved.fire(&save, "choose").unwrap();
+        saved.poll_patches().unwrap();
+        assert_eq!(
+            writer.text("source"),
+            "/run/tilo/chosen/records/Independent.docx"
+        );
+        let asks = writer.device.save_asks();
+        assert_eq!(asks.len(), 1);
+        let (name, offered) = asks.first().unwrap();
+        assert_eq!(writer.device.saved(name).as_ref(), Some(offered));
+        let first = tilo_doc_codecs::rich::blocks_of_document("docx", offered).unwrap();
+        assert!(first.iter().any(|b| b.text == "Independent edit"));
+        writer.one(
+            "append_paragraph",
+            vec![
+                Value::resource(&writer.doc),
+                Value::text("Second paragraph"),
+            ],
+        );
+        writer.one("save", vec![Value::resource(&writer.doc)]);
+        let bytes = writer.device.written_back("Independent.docx").unwrap();
+        let copy = tilo_doc_codecs::rich::blocks_of_document("docx", &bytes).unwrap();
+        assert!(copy.iter().any(|b| b.text == "Independent edit"));
+        assert!(copy.iter().any(|b| b.text == "Second paragraph"));
+        assert!(writer.device.written_back("Plan.docx").is_none());
+    }
+    #[test]
+    fn preview_german() {
+        let german = tilolang::messages::module_catalogue(include_str!(
+            "../../../../apps/tl/word-processor/locales/de-DE.ftl"
+        ));
+        tilo_ui_base::i18n::I18nManager::install(
+            "en-US",
+            "de-DE",
+            &[("en-US", ""), ("de-DE", german.as_str())],
+        )
+        .unwrap();
+        let writer = Writer::new();
+        writer.rt.set_words(stubs::ToolkitWords);
+        open(&writer, &point_file("🦊é"));
+        let shown = dump(writer.window().tree());
+        assert!(shown.contains("Nur Textvorschau"), "{shown}");
+        assert!(shown.contains("Kommentar"));
+    }
+    #[test]
+    fn preview_compiler() {
+        let writer = Writer::new();
+        for (name, src) in [
+            (
+                "app",
+                include_str!("../../../../apps/tl/word-processor/app.tl"),
+            ),
+            (
+                "views",
+                include_str!("../../../../apps/tl/word-processor/views.tl"),
+            ),
+        ] {
+            let (f, _) = tilolang::parser::parse_file_at(src, 0, 0);
+            let out = tilolang::print::print_file(f.header.as_ref(), &f.items, &f.comments);
+            if src != out {
+                let pos = src
+                    .lines()
+                    .zip(out.lines())
+                    .position(|(a, b)| a != b)
+                    .unwrap_or_default();
+                panic!(
+                    "{name} line {pos}: {:?}",
+                    out.lines().skip(pos).take(10).collect::<Vec<_>>()
+                );
+            }
+        }
+        assert_eq!(
+            writer.app.compiled.ids.to_text(),
+            include_str!("../../../../apps/tl/word-processor/app.ids")
+        );
+    }
+    #[test]
+    fn preview_actions() {
+        let file = point_file("🦊é");
+
+        for (action, args) in [
+            ("append_paragraph", vec![Value::text("New paragraph")]),
+            ("replace_body", vec![Value::text("New body")]),
+            (
+                "replace_text",
+                vec![
+                    Value::text("plan"),
+                    Value::text("schedule"),
+                    Value::Bool(true),
+                ],
+            ),
+            (
+                "comment_on",
+                vec![
+                    Writer::words("Check Tuesday"),
+                    Value::text("¶1"),
+                    Value::Int(0),
+                    Value::Int(1),
+                ],
+            ),
+        ] {
+            let writer = Writer::new();
+            open(&writer, &file);
+            assert!(flag(&writer, "view_only"));
+            let before = rich_body(&writer);
+            let mut input = vec![Value::resource(&writer.doc)];
+            input.extend(args);
+            assert!(
+                writer.refused(action, input),
+                "{action} accepted a preview edit"
+            );
+            assert_eq!(rich_body(&writer), before);
+            assert!(writer.device.written_back("Plan.docx").is_none());
+        }
+    }
+    fn point_file(prefix: &str) -> Vec<u8> {
+        let mut package = tilo_doc_codecs::package::ZipPackage::read(&a_word_file()).unwrap();
+        let comments =
+            String::from_utf8(package.get("word/comments.xml").unwrap().to_vec()).unwrap();
+        let extra = r#"<w:comment w:id="701" w:author="River"><w:p w14:paraId="ABCDEF01"><w:r><w:t>Check here</w:t></w:r></w:p></w:comment><w:comment w:id="702" w:author="Jules" w15:paraIdParent="ABCDEF01"><w:p w14:paraId="ABCDEF02"><w:r><w:t>Confirmed</w:t></w:r></w:p></w:comment>"#;
+        package.set(
+            "word/comments.xml",
+            comments
+                .replace("</w:comments>", &format!("{extra}</w:comments>"))
+                .into_bytes(),
+        );
+        let xml = String::from_utf8(package.get("word/document.xml").unwrap().to_vec()).unwrap();
+        let point = format!(
+            r#"<w:p><w:r><w:t>{prefix}</w:t></w:r><w:r><w:commentReference w:id="701"/></w:r></w:p>"#
+        );
+        package.set(
+            "word/document.xml",
+            xml.replace("<w:body>", &format!("<w:body>{point}"))
+                .into_bytes(),
+        );
+        package.write_opc().unwrap()
+    }
+    // Each conversion allocates local block ids. Verify both original
+    // paragraphs independently before comparing across separate readers.
+    fn preview_positions(writer: &Writer) -> Vec<serde_json::Value> {
+        let mut notes: Vec<serde_json::Value> =
+            serde_json::from_str(&writer.text("brought")).unwrap();
+        assert_eq!(notes.len(), 2);
+        let mut ids = std::collections::BTreeSet::new();
+        for note in &mut notes {
+            let fields = note.as_object_mut().unwrap();
+            let id = fields.remove("block").unwrap();
+            let block = id.as_str().unwrap();
+            assert!(!block.is_empty() && ids.insert(block.to_owned()));
+            let text = fields.get("text").unwrap().as_str().unwrap();
+            match fields.get("author").unwrap().as_str().unwrap() {
+                "River" => assert!(text.starts_with("¶1 · ")),
+                "Ada Lovelace" => assert!(text.starts_with("¶2 · 4–8")),
+                other => panic!("unexpected author {other}"),
+            }
+        }
+        notes
+    }
+    #[test]
+    fn point_recovery() {
+        for prefix in ["", "🦊é"] {
+            let file = point_file(prefix);
+            let (doc, _) = tilo_doc_codecs::convert::import("docx", &file).unwrap();
+            let snapshot = doc.as_ref().materialize();
+            assert_eq!(snapshot.comments.len(), 2);
+            let point = snapshot
+                .comments
+                .iter()
+                .find(|c| c.author == "River")
+                .unwrap();
+            assert!(point.range.is_none());
+            assert_eq!(point.replies.len(), 1);
+            let writer = Writer::new();
+            open(&writer, &file);
+            assert!(
+                writer.body().contains("The plan holds"),
+                "{}",
+                writer.text("notice")
+            );
+            assert!(writer.body().contains(prefix));
+            assert!(
+                rich_body(&writer)
+                    .blocks
+                    .iter()
+                    .all(|b| b.marks.iter().all(|m| m.name != "comment"))
+            );
+            assert_eq!(panel(&writer).0, 0);
+            let view = writer.window();
+            let shown = dump(view.tree());
+            for words in [
+                "Check here",
+                "Jules",
+                "Confirmed",
+                "Which Monday?",
+                "Text preview only",
+            ] {
+                assert!(shown.contains(words), "{words} missing");
+            }
+            assert!(shown.contains(&format!("¶1 · {}", prefix.chars().count())));
+            assert!(flag(&writer, "view_only"));
+            assert_eq!(
+                opt_bool_prop(&view, "ui.BlockEditor", "read_only"),
+                Some(true)
+            );
+            assert!(writer.text("source").is_empty());
+            assert!(!shown.contains("Save as Word"));
+            let before = rich_body(&writer);
+            let mut menu = writer.window();
+            let letter = menu_item(&menu, "File", "Start from a letter");
+            menu.fire(&letter, "choose").unwrap();
+            menu.poll_patches().unwrap();
+            let dialog = of_kind(menu.tree(), "ui.ModalDialog")
+                .into_iter()
+                .find(|node| {
+                    node.props.get("title") == Some(&Value::text("Replace this document?"))
+                })
+                .unwrap()
+                .key
+                .clone();
+            menu.fire(&dialog, "act_secondary").unwrap();
+            menu.poll_patches().unwrap();
+            assert_eq!(writer.text("title"), "Plan");
+            assert!(texts(&menu).iter().any(|s| s == "Plan"));
+            assert_eq!(rich_body(&writer), before);
+            assert!(flag(&writer, "view_only"));
+            assert!(writer.refused(
+                "save_to",
+                vec![Value::resource(&writer.doc), Value::text("Plan.docx")]
+            ));
+            assert!(writer.refused("save", vec![Value::resource(&writer.doc)]));
+            assert!(writer.refused(
+                "export_document",
+                vec![Value::resource(&writer.doc), Value::text("docx")]
+            ));
+            assert_eq!(rich_body(&writer), before);
+            let fresh = Writer::new();
+            open(&fresh, &file);
+            assert_eq!(fresh.body(), writer.body());
+            assert_eq!(preview_positions(&fresh), preview_positions(&writer));
+            assert!(writer.device.written_back("Plan.docx").is_none());
+        }
+    }
+    fn open(w: &Writer, bytes: &[u8]) {
+        w.one(
+            "open_document",
+            vec![
+                Value::resource(&w.doc),
+                Value::file(chosen(&w.device, "Plan.docx", DOCX, bytes, true)),
+            ],
+        );
+    }
+    fn panel(w: &Writer) -> (usize, usize, usize) {
+        let view = w.window();
+        let button = control(&view, "ui.ToolbarButton", "Comment");
+        if !texts(&view).iter().any(|t| t == "Which Monday?") {
+            view.press(&button).unwrap();
+        }
+        let view = w.window();
+        (
+            of_kind(view.tree(), "ui.Time").len(),
+            texts(&view)
+                .iter()
+                .filter(|t| t.as_str() == "Review this")
+                .count(),
+            texts(&view)
+                .iter()
+                .filter(|t| t.as_str() == "Which Monday?")
+                .count(),
+        )
+    }
+    fn save(w: &Writer, ids: &[String], mode: &str) -> (Vec<u8>, usize) {
+        w.one("save", vec![Value::resource(&w.doc)]);
+        assert_eq!(w.text("notice"), "");
+        let bytes = w.device.written_back("Plan.docx").unwrap();
+        let mut zip =
+            bounded_zip::BoundedArchive::from_bytes(&bytes, bounded_zip::ZipLimits::default())
+                .unwrap();
+        let comments = zip.read_text("word/comments.xml", 1_000_000).unwrap();
+        let main = zip.read_text("word/document.xml", 1_000_000).unwrap();
+        let expected = if mode == "single" { 1 } else { 3 };
+        assert_eq!(
+            comments.matches("Review this").count(),
+            if mode == "single" { 1 } else { 2 }
+        );
+        assert_eq!(
+            comments.matches("Which Monday?").count(),
+            usize::from(mode != "single")
+        );
+        let parents: std::collections::BTreeSet<_> = comments
+            .split("<w:comment ")
+            .skip(1)
+            .filter_map(|s| {
+                let attrs = s.split('>').next()?;
+                if attrs.contains("paraIdParent") {
+                    return None;
+                }
+                attrs.split('"').nth(1)
+            })
+            .collect();
+        assert_eq!(parents.len(), expected);
+        for key in [
+            "<w:commentRangeStart ",
+            "<w:commentRangeEnd ",
+            "<w:commentReference ",
+        ] {
+            let anchors = main
+                .split(key)
+                .skip(1)
+                .filter_map(|s| s.split('"').nth(1))
+                .collect::<Vec<_>>();
+            assert_eq!(anchors.len(), expected);
+            assert_eq!(
+                anchors
+                    .into_iter()
+                    .collect::<std::collections::BTreeSet<_>>(),
+                parents
+            );
+        }
+        for (_, part) in zip.read_all().unwrap() {
+            let text = String::from_utf8_lossy(&part);
+            for id in ids {
+                assert!(!text.contains(id));
+            }
+            assert!(!text.contains("tilo://") && !text.contains("/run/tilo/"));
+        }
+
+        let count = check_saved_threads(&bytes, mode);
+        (bytes, count)
+    }
+    fn check_saved_threads(bytes: &[u8], mode: &str) -> usize {
+        let blocks = tilo_doc_codecs::rich::blocks_of_document("docx", bytes).unwrap();
+        let mut seen = vec![];
+        for block in &blocks {
+            for m in &block.marks {
+                if m.name != "comment" {
+                    continue;
+                }
+                let stamp =
+                    tilo_doc_codecs::rich::comment_stamp(m.value.as_str().unwrap()).unwrap();
+                let words = stamp
+                    .blocks
+                    .iter()
+                    .map(|b| b.text.clone())
+                    .collect::<Vec<_>>();
+                if words == ["Review this"] {
+                    let replies = stamp
+                        .replies
+                        .iter()
+                        .flat_map(|r| r.blocks.iter().map(|b| b.text.clone()))
+                        .collect::<Vec<_>>();
+                    seen.push((m.start, m.end, stamp.author, stamp.date, replies));
+                } else {
+                    assert_eq!(words, ["Which Monday?"]);
+                    assert_eq!(
+                        (m.start, m.end, stamp.author.as_str()),
+                        (4, 8, "Ada Lovelace")
+                    );
+                }
+            }
+        }
+        seen.sort();
+        let at = "2026-11-24T09:00:00Z";
+        let mut want = vec![(0, 3, "Ada".to_owned(), at.to_owned(), Vec::<String>::new())];
+        if mode != "single" {
+            let (start, end) = match mode {
+                "overlap" => (2, 5),
+                "disjoint" => (9, 12),
+                _ => (0, 3),
+            };
+            let author = if mode == "author" { "Ben" } else { "Ada" };
+            let time = if mode == "time" {
+                "2026-11-24T09:03:00Z"
+            } else {
+                at
+            };
+            let replies = if mode == "overlap" {
+                vec!["Second answer".to_owned()]
+            } else {
+                vec![]
+            };
+            want.push((start, end, author.to_owned(), time.to_owned(), replies));
+        }
+        assert_eq!(seen, want, "{mode}");
+        seen.len()
+    }
+    fn add_threads(w: &Writer, mode: &str) -> Vec<String> {
+        open(w, &a_word_file());
+        let mut ids = vec![];
+        for i in 0..2 {
+            if i == 1 && mode == "time" {
+                w.rt.set_clock(|| "2026-11-24T09:03:00Z".to_owned());
+            }
+            let actor = if i == 1 && mode == "author" {
+                ben()
+            } else {
+                me()
+            };
+            let (start, end) = match (mode, i) {
+                ("overlap", 1) => (2, 5),
+                ("disjoint", 1) => (9, 12),
+                _ => (0, 3),
+            };
+            let id = w.app.action("comment_on");
+            let InvokeOutcome::Done(Value::Ref(c)) =
+                w.rt.invoke_action(
+                    &actor,
+                    (
+                        id.as_str(),
+                        vec![
+                            Value::resource(&w.doc),
+                            Writer::words("Review this"),
+                            Value::text("¶1"),
+                            Value::Int(start),
+                            Value::Int(end),
+                        ],
+                    ),
+                )
+                .unwrap()
+            else {
+                panic!()
+            };
+            ids.push(c.target.id_string());
+            if i == 0 {
+                let edit = w.discussion.action("edit");
+                assert!(
+                    w.rt.invoke_action(
+                        &ben(),
+                        (
+                            edit.as_str(),
+                            vec![Value::Ref(c.clone()), Writer::words("Changed")]
+                        )
+                    )
+                    .is_err()
+                );
+            } else if mode == "overlap" {
+                w.discuss("reply", vec![Value::Ref(c), Writer::words("Second answer")]);
+            }
+        }
+        assert_ne!(ids[0], ids[1]);
+        ids
+    }
+    fn repeated_anchor_is_one_thread() {
+        let mut doc = tilo_doc::Document::new();
+        {
+            let mut dm = doc.as_mut();
+            let p = dm.insert_block(None, "paragraph");
+            dm.splice_text(&p, 0, 0, "The plan holds.");
+            let c = dm.insert_comment("Ada", "2026-11-24T09:00:00Z");
+            let t = dm.insert_comment_block(&c, None, "paragraph").unwrap();
+            dm.splice_comment_text(&c, &t, 0, 0, "Review this");
+            for _ in 0..2 {
+                dm.add_comment_mark(&p, 0, 3, &c);
+            }
+        }
+        let single = Writer::new();
+        open(
+            &single,
+            &tilo_doc_codecs::convert::export(&doc, &tilo_content::NoContent, "docx").unwrap(),
+        );
+        assert_eq!(panel(&single), (0, 1, 0));
+        let (once, count) = save(&single, &[], "single");
+        assert_eq!(count, 1);
+        let mut repeated = tilo_doc_codecs::rich::blocks_of_document("docx", &once).unwrap();
+        let block = repeated.first_mut().unwrap();
+        let anchor = block
+            .marks
+            .iter()
+            .find(|m| m.name == "comment")
+            .unwrap()
+            .clone();
+        block.marks.push(anchor);
+        let encoded = tilo_doc_codecs::rich::document_of_blocks(&repeated, "docx").unwrap();
+        assert_eq!(check_saved_threads(&encoded, "single"), 1);
+        let mut archive =
+            bounded_zip::BoundedArchive::from_bytes(&encoded, bounded_zip::ZipLimits::default())
+                .unwrap();
+        assert_eq!(
+            archive
+                .read_text("word/document.xml", 1_000_000)
+                .unwrap()
+                .matches("<w:commentReference ")
+                .count(),
+            1
+        );
+    }
+    #[test]
+    fn distinct_comment_roundtrip() {
+        repeated_anchor_is_one_thread();
+        let mut results = vec![];
+        for mode in ["author", "time", "identical", "overlap", "disjoint"] {
+            let store = ResourceStore::in_memory();
+            let w = Writer::with_store(store.clone());
+            let ids = add_threads(&w, mode);
+            let body = rich_body(&w);
+            let marks = body
+                .blocks
+                .iter()
+                .flat_map(|b| &b.marks)
+                .filter(|m| m.name == "comment")
+                .collect::<Vec<_>>();
+            for id in &ids {
+                assert!(marks.iter().any(|m| m.value.as_str() == Some(id.as_str())));
+            }
+            let local = (if mode == "overlap" { 3 } else { 2 }, 0, 1);
+            assert_eq!(panel(&w), local);
+            store.moved();
+            let loaded = rich_body(&w);
+            for id in &ids {
+                assert!(
+                    loaded
+                        .blocks
+                        .iter()
+                        .flat_map(|b| &b.marks)
+                        .any(|m| m.value.as_str() == Some(id.as_str()))
+                );
+            }
+            w.device.refusing_writes(Some("File changed since opening"));
+            w.one("save", vec![Value::resource(&w.doc)]);
+            assert!(w.text("notice").contains("File changed"));
+            assert!(w.device.written_back("Plan.docx").is_none());
+            assert_eq!(rich_body(&w), loaded);
+            w.device.refusing_writes(None);
+            let (bytes, n) = save(&w, &ids, mode);
+            open(&w, &bytes);
+            assert_eq!(panel(&w), local);
+            let fresh = Writer::new();
+            open(&fresh, &bytes);
+            assert_eq!(panel(&fresh), (0, 2, 1));
+            fresh.one(
+                "append_paragraph",
+                vec![Value::resource(&fresh.doc), Value::text("A fresh edit.")],
+            );
+            let (edited, again) = save(&fresh, &ids, mode);
+            assert!(
+                tilo_doc_codecs::rich::blocks_of_document("docx", &edited)
+                    .unwrap()
+                    .iter()
+                    .any(|b| b.text == "A fresh edit.")
+            );
+            results.push((mode, n, again));
+        }
+        assert_eq!(
+            results,
+            vec![
+                ("author", 2, 2),
+                ("time", 2, 2),
+                ("identical", 2, 2),
+                ("overlap", 2, 2),
+                ("disjoint", 2, 2)
+            ]
+        );
+    }
+
     // A read fails once after eviction. A second read made while preparing
     // a write would succeed, but it cannot validate an already computed edit.
     fn unavailable_body(observe: bool) {
@@ -212,6 +864,7 @@ view member_row(p: Member) {
         struct Interrupt {
             port: LocalPort,
             observe: bool,
+            fail_title: Cell<bool>,
             fail: Cell<bool>,
             writes: Cell<usize>,
         }
@@ -222,6 +875,9 @@ view member_row(p: Member) {
             }
 
             fn command(&self, command: Command) -> Result<Reply, String> {
+                if matches!(command, Command::Get { .. }) && self.fail_title.replace(false) {
+                    return Err("interrupted title read".into());
+                }
                 if matches!(
                     command,
                     Command::Content { .. } | Command::ObserveRich { .. }
@@ -239,6 +895,7 @@ view member_row(p: Member) {
         let port = Rc::new(Interrupt {
             port: LocalPort::in_memory(),
             observe,
+            fail_title: Cell::new(false),
             fail: Cell::new(false),
             writes: Cell::new(0),
         });
@@ -246,6 +903,27 @@ view member_row(p: Member) {
         let writer = Writer::with_store(store.clone());
         let mut view = writer.window();
         let key = of_kind(view.tree(), "ui.BlockEditor")[0].key.clone();
+        let title = title_input(&view).unwrap();
+        view.edit(&title, &Value::text("Orchard plan")).unwrap();
+        view.poll_patches().unwrap();
+        store.moved();
+        let offered = port.writes.get();
+        let history = writer.rt.history(&writer.doc.doc).unwrap().len();
+        port.fail_title.set(true);
+        let result = view.edit(&title, &Value::text("Pear plan"));
+        assert!(!port.fail_title.get());
+        store.moved();
+        assert_eq!(writer.text("title"), "Orchard plan", "{result:?}");
+        assert_eq!(writer.rt.history(&writer.doc.doc).unwrap().len(), history);
+        assert_eq!(port.writes.get(), offered);
+        assert!(matches!(
+            result,
+            Err(tilolang_runtime::RuntimeError::Store(_))
+        ));
+        view.poll_patches().unwrap();
+        view.edit(&title, &Value::text("Pear plan")).unwrap();
+        view.poll_patches().unwrap();
+        assert_eq!(writer.text("title"), "Pear plan");
         let empty = wire_of(&rich_body(&writer));
         assert!(empty.blocks.is_empty());
         view.edit_rich(&key, &gesture(&empty, &["Orchard"], false))
@@ -1361,6 +2039,20 @@ view member_row(p: Member) {
                 writer.text("notice")
             );
             assert!(writer.text("notice").starts_with("Couldn’t save"));
+
+            // Starting over retires that warning. A refusal on the new page still appears.
+            let letter = menu_item(&view, "File", "Start from a letter");
+            view.fire(&letter, "choose").unwrap();
+            view.poll_patches().unwrap();
+            assert_eq!(writer.text("started"), "letter");
+            assert_eq!(writer.text("notice"), "");
+            assert!(!dump(view.tree()).contains("The document could not be saved"));
+
+            let save = menu_item(&view, "File", "Save");
+            view.fire(&save, "choose").unwrap();
+            view.poll_patches().unwrap();
+            assert!(writer.text("notice").contains("nobody is at this computer"));
+            assert!(writer.text("source").is_empty());
         }
 
         phase a_save_as_binds_the_page_to_the_file_it_was_saved_as;
@@ -1581,7 +2273,15 @@ view member_row(p: Member) {
                 "reply",
                 vec![Value::Ref(comment), Writer::words("Agreed: Tuesday.")],
             );
+            let marked = rich_body(&writer);
+            writer.device.refusing_writes(Some("the disk is full"));
             writer.one("save", vec![Value::resource(&writer.doc)]);
+            assert!(writer.text("notice").contains("the disk is full"));
+            assert!(writer.device.written_back("Note.docx").is_none());
+            assert_eq!(rich_body(&writer), marked);
+            writer.device.refusing_writes(None);
+            writer.one("save", vec![Value::resource(&writer.doc)]);
+            assert_eq!(writer.text("notice"), "");
             let saved = writer
                 .device
                 .written_back("Note.docx")
@@ -1609,6 +2309,7 @@ view member_row(p: Member) {
                     )
                 })
                 .collect();
+            assert_eq!(stamps.len(), 2, "one original and one new thread: {stamps:?}");
             assert!(
                 stamps.iter().any(|(_, said, answers)| said
                     == "We ship Tuesday, not Monday."
@@ -1630,6 +2331,13 @@ view member_row(p: Member) {
                     Value::resource(&writer.doc),
                     Value::file(chosen(&writer.device, "Note.docx", DOCX, &saved, true)),
                 ],
+            );
+            let reopened = rich_body(&writer);
+            assert_eq!(
+                reopened.blocks.iter().flat_map(|b| &b.marks)
+                    .filter(|m| m.name == tilo_doc::schema::MARK_COMMENT).count(),
+                2,
+                "reopening keeps exactly the two anchored comments"
             );
             let view = writer.window();
             let comments = control(&view, "ui.ToolbarButton", "Comment");

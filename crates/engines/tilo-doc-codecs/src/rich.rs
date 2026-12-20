@@ -67,6 +67,80 @@ pub struct RichDocumentImport {
     pub media: tilo_content::ContentInputs,
 }
 
+#[cfg(feature = "docx")]
+fn editable_word(
+    bytes: &[u8],
+    document: &mut tilo_doc::Document,
+    media: &mut tilo_content::ContentInputs,
+) -> Result<crate::docx::CommentRanges, CodecError> {
+    crate::convert::check_size(bytes)?;
+    let ranges = crate::DocxCodec::import_ranges(bytes, &mut document.as_mut(), media)?;
+    if ranges.unsupported || !ranges.points.is_empty() {
+        return Err(CodecError::Parse("This Word file has ambiguous or unsupported comment boundaries. The original file is unchanged.".into()));
+    }
+    Ok(ranges)
+}
+
+/// Keep Word's complete range list during this conversion only. The shared
+/// document model can otherwise retain just one comment on overlapping words.
+fn imported_snapshot(
+    ext: &str,
+    bytes: &[u8],
+) -> Result<(tilo_doc::snapshot::DocSnapshot, tilo_content::ContentInputs), CodecError> {
+    #[cfg(feature = "docx")]
+    if ext.eq_ignore_ascii_case("docx") {
+        let mut document = tilo_doc::Document::new();
+        let mut media = tilo_content::ContentInputs::new();
+        let ranges = editable_word(bytes, &mut document, &mut media)?.spans;
+        return Ok((word_snapshot(&document, ranges)?, media));
+    }
+    let (document, media) = crate::convert::import(ext, bytes)?;
+    Ok((document.as_ref().materialize(), media))
+}
+
+#[cfg(feature = "docx")]
+fn word_snapshot(
+    document: &tilo_doc::Document,
+    ranges: Vec<(String, usize, usize, String)>,
+) -> Result<tilo_doc::snapshot::DocSnapshot, CodecError> {
+    let mut snapshot = document.as_ref().materialize();
+    if ranges.is_empty() {
+        return Ok(snapshot);
+    }
+    let mut blocks: BTreeMap<_, _> = snapshot
+        .blocks
+        .iter_mut()
+        .map(|block| {
+            block
+                .marks
+                .retain(|m| m.name != tilo_doc::schema::MARK_COMMENT);
+            (block.id.clone(), (block.text.chars().count(), block))
+        })
+        .collect();
+    let mut first = BTreeMap::new();
+    for (id, start, end, comment) in ranges {
+        let Some((_, block)) = blocks
+            .get_mut(&id)
+            .filter(|(len, _)| start < end && end <= *len)
+        else {
+            return Err(CodecError::Parse(
+                "A Word comment points outside its paragraph. The original file is unchanged."
+                    .into(),
+            ));
+        };
+        first.entry(comment.clone()).or_insert((id, start, end));
+        block.marks.push(MarkSpan {
+            start,
+            end,
+            name: tilo_doc::schema::MARK_COMMENT.into(),
+            value: MarkValue::Str(comment),
+        });
+    }
+    for comment in &mut snapshot.comments {
+        comment.range = first.remove(&comment.id);
+    }
+    Ok(snapshot)
+}
 /// A document file (Word, `OpenDocument`, RTF, HTML, Markdown or plain text) read with its
 /// blocks, named styles, and embedded media.
 ///
@@ -75,8 +149,7 @@ pub struct RichDocumentImport {
 /// Why the file is not a document: a format this build has no codec for, or more than
 /// [`crate::convert::MAX_DOCUMENT_BYTES`].
 pub fn import_document_rich(ext: &str, bytes: &[u8]) -> Result<RichDocumentImport, CodecError> {
-    let (document, media) = crate::convert::import(ext, bytes)?;
-    let snapshot = document.as_ref().materialize();
+    let (snapshot, media) = imported_snapshot(ext, bytes)?;
     // The file's comments and changes are stamped on its blocks before a table's cells are
     // gathered into the paragraph the editor keeps a table as, so a comment or a change inside a
     // cell is carried into that paragraph with the cell's words.
@@ -114,6 +187,50 @@ pub fn blocks_of_document(ext: &str, bytes: &[u8]) -> Result<Vec<BlockView>, Cod
     import_document_rich(ext, bytes).map(|imported| imported.blocks)
 }
 
+// For a read-only preview only. Positions refer to the original document,
+// since Markdown can omit empty paragraphs. Never turn a point into a span.
+#[cfg(feature = "docx")]
+fn preview_threads(
+    snapshot: &tilo_doc::snapshot::DocSnapshot,
+    points: Vec<(String, usize, String)>,
+) -> Result<String, CodecError> {
+    use std::fmt::Write as _;
+    let blocks: BTreeMap<_, _> = snapshot
+        .blocks
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (b.id.as_str(), (i.saturating_add(1), b.text.chars().count())))
+        .collect();
+    let points: BTreeMap<_, _> = points
+        .into_iter()
+        .map(|(b, at, id)| (id, (b, at, at)))
+        .collect();
+    let mut threads = Vec::new();
+    for c in &snapshot.comments {
+        let Some((block, start, end)) = points.get(&c.id).or(c.range.as_ref()) else {
+            return Err(CodecError::Parse("Missing comment position".into()));
+        };
+        let Some((paragraph, _)) = blocks.get(block.as_str()).filter(|(_, len)| end <= len) else {
+            return Err(CodecError::Parse("Invalid comment position".into()));
+        };
+        let mut text = format!("¶{paragraph} · {start}");
+        if start != end {
+            let _ = write!(text, "–{end}");
+        }
+        for b in &c.blocks {
+            let _ = write!(text, "\n{}", b.text);
+        }
+        for reply in &c.replies {
+            let _ = write!(text, "\n↳ {} · {}", reply.author, reply.date);
+            for b in &reply.blocks {
+                let _ = write!(text, "\n{}", b.text);
+            }
+        }
+        threads.push(serde_json::json!({"author":c.author,"date":c.date,"text":text,"block":block,"start":start,"end":end}));
+    }
+    serde_json::to_string(&threads).map_err(|e| CodecError::Export(e.to_string()))
+}
+
 /// The comments `bytes` carry, as JSON: each one's author, when it was written, what it says, and
 /// the words of the body it is about — the paragraph and the range in it, or nothing when the
 /// text it commented on is gone. What a view lists beside a document a file brought with it.
@@ -123,8 +240,30 @@ pub fn blocks_of_document(ext: &str, bytes: &[u8]) -> Result<Vec<BlockView>, Cod
 /// Why the file is not a document: a format this build has no codec for, or more than
 /// [`crate::convert::MAX_DOCUMENT_BYTES`].
 pub fn comments_json(ext: &str, bytes: &[u8]) -> Result<String, CodecError> {
-    let (document, _) = crate::convert::import(ext, bytes)?;
-    let snapshot = document.as_ref().materialize();
+    #[cfg(feature = "docx")]
+    let snapshot = if ext.eq_ignore_ascii_case("docx") {
+        crate::convert::check_size(bytes)?;
+        let mut doc = tilo_doc::Document::new();
+        let ranges = crate::DocxCodec::import_ranges(
+            bytes,
+            &mut doc.as_mut(),
+            &mut tilo_content::ContentInputs::new(),
+        )?;
+        if ranges.unsupported {
+            return Err(CodecError::Parse(
+                "Unsupported Word comment boundaries".into(),
+            ));
+        }
+        let snapshot = word_snapshot(&doc, ranges.spans)?;
+        if !ranges.points.is_empty() {
+            return preview_threads(&snapshot, ranges.points);
+        }
+        snapshot
+    } else {
+        imported_snapshot(ext, bytes)?.0
+    };
+    #[cfg(not(feature = "docx"))]
+    let snapshot = imported_snapshot(ext, bytes)?.0;
     let comments: Vec<serde_json::Value> = snapshot
         .comments
         .iter()
@@ -195,14 +334,7 @@ pub fn document_of_blocks_tracking(
     content: &dyn tilo_content::ContentSource,
     track: Option<bool>,
 ) -> Result<Vec<u8>, CodecError> {
-    let mut document = document_from_blocks(blocks)?;
-    set_tracking(&mut document, track);
-    #[cfg(feature = "epub")]
-    if ext.eq_ignore_ascii_case("epub") {
-        return crate::export_epub::render_epub(&document.as_ref().materialize(), content)
-            .map_err(|why| CodecError::Export(why.to_string()));
-    }
-    crate::convert::export(&document, content, ext)
+    document_of_blocks_tracking_with_styles(blocks, None, ext, content, track)
 }
 
 /// `blocks` written as a file of `ext`, into `from` — the file the page was read from, whose
@@ -267,14 +399,14 @@ fn document_of_blocks_tracking_with_styles(
     content: &dyn tilo_content::ContentSource,
     track: Option<bool>,
 ) -> Result<Vec<u8>, CodecError> {
-    let mut document = document_from_blocks_with_styles(blocks, styles)?;
+    let (mut document, written) = prepared_document(blocks, styles)?;
     set_tracking(&mut document, track);
     #[cfg(feature = "epub")]
     if ext.eq_ignore_ascii_case("epub") {
         return crate::export_epub::render_epub(&document.as_ref().materialize(), content)
             .map_err(|why| CodecError::Export(why.to_string()));
     }
-    crate::convert::export(&document, content, ext)
+    export_editor(&document, content, ext, &written)
 }
 
 /// Whether the document file `bytes` of `ext` records the changes its writers make: Word's
@@ -323,6 +455,34 @@ pub fn document_from_blocks_with_styles(
     blocks: &[BlockView],
     styles: Option<&BTreeMap<String, BTreeMap<String, AttrVal>>>,
 ) -> Result<tilo_doc::Document, CodecError> {
+    prepared_document(blocks, styles).map(|(doc, _)| doc)
+}
+
+fn export_editor(
+    document: &tilo_doc::Document,
+    content: &dyn tilo_content::ContentSource,
+    ext: &str,
+    written: &[BlockView],
+) -> Result<Vec<u8>, CodecError> {
+    #[cfg(feature = "docx")]
+    if ext.eq_ignore_ascii_case("docx")
+        && written.iter().any(|b| {
+            b.marks
+                .iter()
+                .any(|m| m.name == tilo_doc::schema::MARK_COMMENT)
+        })
+    {
+        return crate::docx::export::export(document.as_ref(), content, Some(written));
+    }
+    #[cfg(not(feature = "docx"))]
+    let _ = written;
+    crate::convert::export(document, content, ext)
+}
+
+fn prepared_document(
+    blocks: &[BlockView],
+    styles: Option<&BTreeMap<String, BTreeMap<String, AttrVal>>>,
+) -> Result<(tilo_doc::Document, Vec<BlockView>), CodecError> {
     let expanded = expand_tables(blocks)?;
     let mut document = tilo_doc::Document::new();
     let written = {
@@ -339,7 +499,7 @@ pub fn document_from_blocks_with_styles(
         let mut dm = document.as_mut();
         tilo_doc::reconcile::reconcile_body(&mut dm, &written);
     }
-    Ok(document)
+    Ok((document, written))
 }
 
 /// The document `blocks` say, with the comments and tracked changes their marks carry, as the
@@ -407,6 +567,20 @@ pub fn document_into_tracking(
     document_into_tracking_with_styles(original, ext, blocks, None, content, track)
 }
 
+fn import_for_edit(
+    ext: &str,
+    bytes: &[u8],
+) -> Result<(tilo_doc::Document, tilo_content::ContentInputs), CodecError> {
+    #[cfg(feature = "docx")]
+    if ext.eq_ignore_ascii_case("docx") {
+        let mut doc = tilo_doc::Document::new();
+        let mut media = tilo_content::ContentInputs::new();
+        editable_word(bytes, &mut doc, &mut media)?;
+        return Ok((doc, media));
+    }
+    crate::convert::import(ext, bytes)
+}
+
 fn document_into_tracking_with_styles(
     original: &[u8],
     ext: &str,
@@ -416,7 +590,7 @@ fn document_into_tracking_with_styles(
     track: Option<bool>,
 ) -> Result<Vec<u8>, CodecError> {
     let expanded = expand_tables(blocks)?;
-    let (mut document, inputs) = crate::convert::import(ext, original)?;
+    let (mut document, inputs) = import_for_edit(ext, original)?;
     let written = {
         let mut dm = document.as_mut();
         if let Some(styles) = styles {
@@ -435,7 +609,7 @@ fn document_into_tracking_with_styles(
         tilo_doc::reconcile::reconcile_body(&mut dm, &written);
     }
     set_tracking(&mut document, track);
-    crate::convert::export(&document, &Held::new(&inputs, content), ext)
+    export_editor(&document, &Held::new(&inputs, content), ext, &written)
 }
 
 /// Two places a picture's bytes may be: what reading the file it was opened from put aside, and
@@ -460,6 +634,15 @@ impl tilo_content::ContentSource for Held<'_> {
     }
 }
 
+/// Distinguish equal authored content without exporting a workspace resource id.
+/// The ordinal only groups anchors during conversion. The file assigns its own ids.
+#[derive(serde::Serialize)]
+struct AnchoredComment<'a> {
+    anchor: (&'static str, usize),
+    #[serde(flatten)]
+    stamp: &'a CommentStamp,
+}
+
 /// `blocks` with each comment mark valued by a thread's id — a comment the page made, whose words
 /// are a resource of the workspace rather than a file's — valued instead with the stamp the
 /// thread's words make, so the export writes it as the file's comment. A mark over no thread of
@@ -469,6 +652,7 @@ pub fn stamp_threads(
     blocks: &[BlockView],
     threads: &BTreeMap<String, CommentStamp>,
 ) -> Vec<BlockView> {
+    let mut anchors = BTreeMap::new();
     let mut out = blocks.to_vec();
     for block in &mut out {
         for mark in &mut block.marks {
@@ -481,7 +665,12 @@ pub fn stamp_threads(
             let Some(stamp) = threads.get(id) else {
                 continue;
             };
-            if let Ok(json) = serde_json::to_string(stamp) {
+            let next = anchors.len();
+            let ordinal = *anchors.entry(id.to_owned()).or_insert(next);
+            if let Ok(json) = serde_json::to_string(&AnchoredComment {
+                anchor: ("thread", ordinal),
+                stamp,
+            }) {
                 mark.value = MarkValue::Str(json);
             }
         }
@@ -550,10 +739,11 @@ pub fn change_stamp(value: &str) -> Option<ChangeStamp> {
 /// Replace each comment and change mark's file id with the stamp of what the file says about it.
 fn stamp_marks(blocks: &mut [BlockView], snapshot: &tilo_doc::snapshot::DocSnapshot) {
     use tilo_doc::schema::{MARK_COMMENT, MARK_DEL, MARK_INS};
-    let comments: BTreeMap<&str, &tilo_doc::snapshot::CommentView> = snapshot
+    let comments: BTreeMap<_, _> = snapshot
         .comments
         .iter()
-        .map(|comment| (comment.id.as_str(), comment))
+        .enumerate()
+        .map(|(index, comment)| (comment.id.as_str(), (index, comment)))
         .collect();
     let changes: BTreeMap<&str, &tilo_doc::snapshot::ChangeView> = snapshot
         .changes
@@ -566,7 +756,7 @@ fn stamp_marks(blocks: &mut [BlockView], snapshot: &tilo_doc::snapshot::DocSnaps
                 continue;
             };
             if mark.name == MARK_COMMENT {
-                let Some(comment) = comments.get(id) else {
+                let Some(&(ordinal, comment)) = comments.get(id) else {
                     continue;
                 };
                 let stamp = CommentStamp {
@@ -583,7 +773,10 @@ fn stamp_marks(blocks: &mut [BlockView], snapshot: &tilo_doc::snapshot::DocSnaps
                         })
                         .collect(),
                 };
-                if let Ok(json) = serde_json::to_string(&stamp) {
+                if let Ok(json) = serde_json::to_string(&AnchoredComment {
+                    anchor: ("file", ordinal),
+                    stamp: &stamp,
+                }) {
                     mark.value = MarkValue::Str(json);
                 }
             } else if mark.name == MARK_INS || mark.name == MARK_DEL {
@@ -988,6 +1181,169 @@ fn marks_within(marks: &[MarkSpan], len: usize) -> Vec<MarkSpan> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn word_comment_boundaries_from_file() {
+        let original = commented_with_an_answer("docx");
+        let blocks = blocks_of_document("docx", &original).unwrap();
+        for mode in ["point", "overlap", "empty"] {
+            let file = edit_xml(&original, |text| {
+                let begin = text.find("<w:commentRangeStart ").unwrap();
+                let start = text
+                    .get(begin..)
+                    .unwrap()
+                    .split_once("/>")
+                    .unwrap()
+                    .0
+                    .to_owned()
+                    + "/>";
+                let finish = text.find("<w:commentRangeEnd ").unwrap();
+                let end = text
+                    .get(finish..)
+                    .unwrap()
+                    .split_once("/>")
+                    .unwrap()
+                    .0
+                    .to_owned()
+                    + "/>";
+                match mode {
+                    "point" => text.replace(&start, "").replace(&end, ""),
+                    "overlap" => text
+                        .replace(&start, &start.repeat(2))
+                        .replace(&end, &end.repeat(2)),
+                    _ => text
+                        .replace(&end, "")
+                        .replace(&start, &format!("{start}{end}")),
+                }
+            });
+            let (doc, _) = crate::convert::import("docx", &file).unwrap();
+            let snapshot = doc.as_ref().materialize();
+            assert_eq!(snapshot.comments.len(), 1);
+            if mode == "point" {
+                assert!(snapshot.comments.first().unwrap().range.is_none());
+            }
+            assert!(blocks_of_document("docx", &file).is_err());
+            assert!(document_into(&file, "docx", &blocks).is_err());
+        }
+    }
+
+    fn check_comment_xml(file: &[u8]) {
+        let mut zip =
+            bounded_zip::BoundedArchive::from_bytes(file, bounded_zip::ZipLimits::default())
+                .unwrap();
+        let xml = zip.read_text("word/document.xml", 1_000_000).unwrap();
+        let events = xml
+            .split("<w:comment")
+            .skip(1)
+            .map(|s| {
+                (
+                    s.split_whitespace().next().unwrap(),
+                    s.split('"').nth(1).unwrap(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let id = events.first().unwrap().1;
+        let next = events.get(3).unwrap().1;
+        assert_ne!(id, next);
+        assert_eq!(
+            events,
+            [
+                ("RangeStart", id),
+                ("RangeEnd", id),
+                ("Reference", id),
+                ("RangeStart", next),
+                ("RangeEnd", next),
+                ("Reference", next),
+                ("RangeStart", id),
+                ("RangeEnd", id),
+                ("Reference", id)
+            ]
+        );
+        let comments = zip.read_text("word/comments.xml", 1_000_000).unwrap();
+        assert_eq!(comments.matches("Which Monday?").count(), 2);
+        assert_eq!(comments.matches("The second one: Tuesday.").count(), 2);
+    }
+    #[test]
+    fn word_comment_boundaries() {
+        let original = commented_with_an_answer("docx");
+        let mut blocks = blocks_of_document("docx", &original).unwrap();
+        let block = blocks.first_mut().unwrap();
+        block.text = "A🦊é plan!".into();
+        let mark = block
+            .marks
+            .iter_mut()
+            .find(|m| m.name == "comment")
+            .unwrap();
+        mark.start = 1;
+        mark.end = 3;
+        let mut other = mark.clone();
+        other.start = 5;
+        other.end = 9;
+        block.marks.push(other);
+        let mut neighbor = block.marks.first().unwrap().clone();
+        let stamp = comment_stamp(neighbor.value.as_str().unwrap()).unwrap();
+        neighbor.value = MarkValue::Str("second-thread".into());
+        neighbor.start = 3;
+        neighbor.end = 5;
+        block.marks.push(neighbor);
+        block.marks.push(MarkSpan {
+            start: 1,
+            end: 9,
+            name: "strong".into(),
+            value: MarkValue::Bool(true),
+        });
+        blocks = stamp_threads(
+            &blocks,
+            &BTreeMap::from([("second-thread".to_owned(), stamp)]),
+        );
+        let mut file = original;
+        for _ in 0..2 {
+            file = document_into(&file, "docx", &blocks).unwrap();
+            blocks = blocks_of_document("docx", &file).unwrap();
+            let first = blocks.first().unwrap();
+            assert_eq!(first.text, "A🦊é plan!");
+            assert!(
+                first
+                    .marks
+                    .iter()
+                    .any(|m| m.name == "strong" && (m.start, m.end) == (1, 9))
+            );
+            check_comment_xml(&file);
+            let spans = first
+                .marks
+                .iter()
+                .filter(|m| m.name == "comment")
+                .collect::<Vec<_>>();
+            assert_eq!(
+                spans.iter().map(|m| (m.start, m.end)).collect::<Vec<_>>(),
+                [(1, 3), (3, 5), (5, 9)]
+            );
+            assert_eq!(spans.first().unwrap().value, spans.last().unwrap().value);
+            assert_eq!(
+                comment_stamp(spans.first().unwrap().value.as_str().unwrap())
+                    .unwrap()
+                    .replies
+                    .len(),
+                1
+            );
+        }
+        let mut accepted = vec![];
+        for (start, end) in [(3, 3), (4, 2), (5, 10), (2, 6)] {
+            let mut edit = blocks.clone();
+            let mark = edit
+                .first_mut()
+                .unwrap()
+                .marks
+                .iter_mut()
+                .find(|m| m.name == "comment")
+                .unwrap();
+            mark.start = start;
+            mark.end = end;
+            if document_into(&file, "docx", &edit).is_ok() {
+                accepted.push((start, end));
+            }
+        }
+        assert!(accepted.is_empty(), "{accepted:?}");
+    }
 
     fn document() -> Vec<BlockView> {
         blocks_of_markdown(
@@ -1185,6 +1541,13 @@ mod tests {
     /// `bytes`, a Word file, with `body` put at the start of its document body: the part of a
     /// file a colleague sends that the editor models nothing of.
     fn with_body(bytes: &[u8], body: &str) -> Vec<u8> {
+        edit_xml(bytes, |text| {
+            let (before, rest) = text.split_at(text.find("<w:body>").expect("a body"));
+            let after = rest.strip_prefix("<w:body>").unwrap_or(rest);
+            format!("{before}<w:body>{body}{after}")
+        })
+    }
+    fn edit_xml(bytes: &[u8], edit: impl Fn(&str) -> String) -> Vec<u8> {
         use std::io::{Cursor, Read as _, Write as _};
         let mut archive =
             zip::ZipArchive::new(Cursor::new(bytes.to_vec())).expect("a Word file is a zip");
@@ -1196,9 +1559,7 @@ mod tests {
             entry.read_to_end(&mut held).expect("the entry reads");
             if name == "word/document.xml" {
                 let text = String::from_utf8(held).expect("XML is text");
-                let (before, rest) = text.split_at(text.find("<w:body>").expect("a body"));
-                let after = rest.strip_prefix("<w:body>").unwrap_or(rest);
-                held = format!("{before}<w:body>{body}{after}").into_bytes();
+                held = edit(&text).into_bytes();
             }
             written
                 .start_file(name, zip::write::SimpleFileOptions::default())
@@ -1587,6 +1948,22 @@ mod tests {
         for (case, run) in cases {
             eprintln!("case: {case}");
             run();
+        }
+    }
+
+    #[test]
+    fn markdown_has_no_recording_flag() {
+        let blocks = blocks_of_markdown("Orchard plan").unwrap();
+        for recording in [true, false] {
+            let bytes = document_of_blocks_tracking(
+                &blocks,
+                "md",
+                &tilo_content::NoContent,
+                Some(recording),
+            )
+            .unwrap();
+            assert_eq!(std::str::from_utf8(&bytes).unwrap().trim(), "Orchard plan");
+            assert!(!tracks_changes("md", &bytes));
         }
     }
 

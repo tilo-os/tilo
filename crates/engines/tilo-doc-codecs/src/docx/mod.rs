@@ -32,6 +32,29 @@ impl FormatProvider for DocxCodec {
         doc: &mut DocMut,
         inputs: &mut ContentInputs,
     ) -> Result<(), CodecError> {
+        Self::import_ranges(bytes, doc, inputs).map(drop)
+    }
+
+    fn export(&self, doc: DocRef, content: &dyn ContentSource) -> Result<Vec<u8>, CodecError> {
+        export::export(doc, content, None)
+    }
+}
+
+/// The complete ranges read from Word, including coincident anchors that a
+/// scratch document's single comment mark per character cannot represent.
+#[derive(Default)]
+pub(crate) struct CommentRanges {
+    pub(crate) spans: Vec<(String, usize, usize, String)>,
+    pub(crate) points: Vec<(String, usize, String)>,
+    pub(crate) unsupported: bool,
+}
+
+impl DocxCodec {
+    pub(crate) fn import_ranges(
+        bytes: &[u8],
+        doc: &mut DocMut,
+        inputs: &mut ContentInputs,
+    ) -> Result<CommentRanges, CodecError> {
         doc.bulk(|doc| {
             let container = crate::package::ZipPackage::read(bytes)?;
             let document = container
@@ -68,7 +91,17 @@ impl FormatProvider for DocxCodec {
                 comment: &comment_map,
                 links: &link_map,
             };
-            content::parse_body(&document, &reg, &maps, &image_map, doc, inputs)?;
+            let mut ranges = content::parse_body(&document, &reg, &maps, &image_map, doc, inputs)?;
+            // A reference alone is a point, not a selection of the next character.
+            let anchored: std::collections::BTreeSet<_> =
+                ranges.spans.iter().map(|(_, _, _, id)| id).collect();
+            ranges.points.retain(|(_, _, id)| !anchored.contains(id));
+            let points: std::collections::BTreeSet<_> =
+                ranges.points.iter().map(|(_, _, id)| id).collect();
+            ranges.unsupported |= points.len() != ranges.points.len()
+                || comment_map
+                    .values()
+                    .any(|id| !anchored.contains(id) && !points.contains(id));
             if let Some(core_xml) = container.get("docProps/core.xml") {
                 meta::import_core(core_xml, doc);
             }
@@ -96,11 +129,7 @@ impl FormatProvider for DocxCodec {
             if let Some(root) = crate::preserve::root_start_tag(&document) {
                 crate::preserve::set_preserved(doc, DOCUMENT_ROOT_KEY, root.as_bytes(), inputs);
             }
-            Ok(())
+            Ok(ranges)
         })
-    }
-
-    fn export(&self, doc: DocRef, content: &dyn ContentSource) -> Result<Vec<u8>, CodecError> {
-        export::export(doc, content)
     }
 }

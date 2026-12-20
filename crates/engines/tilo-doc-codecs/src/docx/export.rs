@@ -494,6 +494,58 @@ fn write_lists_and_styles(
     }
 }
 
+fn restore_anchors(snapshot: &mut DocSnapshot, source: &[BlockView]) -> Result<(), CodecError> {
+    // Reconciliation gives the document its own ids. Restore the editor's
+    // independent comment ranges only on the exact blocks just reconciled.
+    if snapshot.blocks.len() != source.len() {
+        return Err(CodecError::Export(
+            "Document blocks changed while saving comments".into(),
+        ));
+    }
+    for (block, original) in snapshot.blocks.iter_mut().zip(source) {
+        if block.text != original.text || block.kind != original.kind {
+            return Err(CodecError::Export(
+                "Document text changed while saving comments".into(),
+            ));
+        }
+        block
+            .marks
+            .retain(|m| m.name != tilo_doc::schema::MARK_COMMENT);
+        let len = block.text.chars().count();
+        let mut ranges = std::collections::BTreeSet::new();
+        for mark in original
+            .marks
+            .iter()
+            .filter(|m| m.name == tilo_doc::schema::MARK_COMMENT)
+        {
+            let Some(id) = mark.value.as_str() else {
+                continue;
+            };
+            if mark.start >= mark.end || mark.end > len {
+                return Err(CodecError::Export(
+                    "A comment no longer covers valid text. Restore its selection before saving."
+                        .into(),
+                ));
+            }
+            if ranges.insert((id, mark.start, mark.end)) {
+                block.marks.push(mark.clone());
+            }
+        }
+        // Check in position order without changing the editor's boundary order.
+        let mut previous = None;
+        for (id, start, end) in ranges {
+            if previous.is_some_and(|(last, until)| last == id && start < until) {
+                return Err(CodecError::Export(
+                    "Two selections of the same comment overlap. Separate them before saving."
+                        .into(),
+                ));
+            }
+            previous = Some((id, end));
+        }
+    }
+    Ok(())
+}
+
 // `DocRef` is a two-pointer read-only view (like `&[T]`); `FormatProvider::export` hands one to
 // every codec by value, and `DocxCodec::export` (mod.rs) forwards its own owned copy here
 // unchanged, so re-borrowing it as `&DocRef` only to satisfy this lint adds an indirection with
@@ -502,8 +554,15 @@ fn write_lists_and_styles(
     clippy::needless_pass_by_value,
     reason = "DocRef is two Copy pointers handed down by value from FormatProvider::export; re-borrowing buys nothing"
 )]
-pub(crate) fn export(doc: DocRef, content: &dyn ContentSource) -> Result<Vec<u8>, CodecError> {
-    let snapshot = doc.materialize();
+pub(crate) fn export(
+    doc: DocRef,
+    content: &dyn ContentSource,
+    editor: Option<&[BlockView]>,
+) -> Result<Vec<u8>, CodecError> {
+    let mut snapshot = doc.materialize();
+    if let Some(source) = editor {
+        restore_anchors(&mut snapshot, source)?;
+    }
     let snap = &Resolved::new(&snapshot, content);
     let cols = super::columns::section_columns_xml(&doc).unwrap_or_default();
 

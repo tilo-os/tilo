@@ -142,6 +142,8 @@ struct BodyState {
     pending_marks: Vec<(String, usize, usize, String, MarkValue)>,
     cur_para_marks: Vec<(String, MarkValue)>,
     note_refs: Vec<(String, usize, String)>,
+    references: Vec<(String, usize, String)>,
+    unsupported_anchor: bool,
     open_comments: BTreeMap<String, (String, String, usize)>,
     comment_ranges: Vec<(String, usize, usize, String)>,
 
@@ -908,6 +910,10 @@ impl BodyState {
         }
         match e.name().as_ref() {
             b"w:body" => self.in_body = true,
+            b"w:commentReference" if self.in_body => self.comment_reference(e, maps),
+            b"w:commentRangeStart" | b"w:commentRangeEnd" if self.in_body => {
+                self.comment_boundary(e, maps);
+            }
             b"w:p" if self.table_id.is_some() => {
                 self.in_para = true;
                 if self.cell_paras > 0 {
@@ -1001,6 +1007,36 @@ impl BodyState {
         }
     }
 
+    fn comment_reference(&mut self, e: &BytesStart, maps: &RefMaps) {
+        if let Some(cid) = attr_val(e, b"w:id").and_then(|id| maps.comment.get(&id))
+            && let Some(block) = &self.cur
+        {
+            self.references
+                .push((block.clone(), self.cur_len, cid.clone()));
+        }
+    }
+    fn comment_boundary(&mut self, e: &BytesStart, maps: &RefMaps) {
+        let Some(id) = attr_val(e, b"w:id") else {
+            self.unsupported_anchor = true;
+            return;
+        };
+        if e.name().as_ref() == b"w:commentRangeStart" {
+            if let (Some(cid), Some(block)) = (maps.comment.get(&id), self.cur.clone()) {
+                self.unsupported_anchor |= self
+                    .open_comments
+                    .insert(id, (cid.clone(), block, self.cur_len))
+                    .is_some();
+            } else {
+                self.unsupported_anchor = true;
+            }
+        } else if let Some((cid, block, start)) = self.open_comments.remove(&id) {
+            self.unsupported_anchor |= self.cur.as_ref() != Some(&block) || start >= self.cur_len;
+            self.comment_ranges.push((block, start, self.cur_len, cid));
+        } else {
+            self.unsupported_anchor = true;
+        }
+    }
+
     fn handle_empty(
         &mut self,
         e: &BytesStart,
@@ -1049,22 +1085,9 @@ impl BodyState {
                     self.note_refs.push((b, idx, note_id.clone()));
                 }
             }
-            b"w:commentRangeStart" if self.in_body && self.cur.is_some() => {
-                // The start of a commented range: remember the char index; the matching `w:commentRangeEnd` records the end.
-                if let Some(docx_id) = attr_val(e, b"w:id")
-                    && let Some(cid) = maps.comment.get(&docx_id)
-                    && let Some(b) = self.cur.clone()
-                {
-                    self.open_comments
-                        .insert(docx_id, (cid.clone(), b, self.cur_len));
-                }
-            }
-            b"w:commentRangeEnd" if self.in_body => {
-                if let Some(docx_id) = attr_val(e, b"w:id")
-                    && let Some((cid, b, start)) = self.open_comments.remove(&docx_id)
-                {
-                    self.comment_ranges.push((b, start, self.cur_len, cid));
-                }
+            b"w:commentReference" if self.in_body => self.comment_reference(e, maps),
+            b"w:commentRangeStart" | b"w:commentRangeEnd" if self.in_body => {
+                self.comment_boundary(e, maps);
             }
             b"w:bookmarkStart" if self.in_body && self.cur.is_some() => {
                 // Opens a bookmark's range: remember name + start index. Word's built-in `_GoBack` bookmark has no useful name, so it's skipped.
@@ -1237,7 +1260,7 @@ impl BodyState {
     /// Applies every mark gathered during parsing (runs, paragraph styles, notes, comments,
     /// bookmarks, tracked changes, cross-references), now that all text is present (exact
     /// ranges, no expansion). Called once after the event loop ends.
-    fn finish(mut self, doc: &mut DocMut) {
+    fn finish(mut self, doc: &mut DocMut) -> super::CommentRanges {
         for (b, start, end, name, value) in self.pending_marks {
             if start >= end {
                 continue;
@@ -1258,10 +1281,16 @@ impl BodyState {
         for (b, start, end, kept) in self.rpr_marks {
             doc.add_mark(&b, start, end, super::paragraph::MARK_RPR, kept.as_str());
         }
+        self.unsupported_anchor |= !self.open_comments.is_empty();
         for (_docx_id, (cid, b, start)) in std::mem::take(&mut self.open_comments) {
             let end = doc_block_len(doc, &b).max(start);
             self.comment_ranges.push((b, start, end, cid));
         }
+        let mut ranges = super::CommentRanges {
+            points: self.references,
+            unsupported: self.unsupported_anchor,
+            ..super::CommentRanges::default()
+        };
         for (b, start, mut end, cid) in self.comment_ranges {
             if end <= start {
                 let blen = doc_block_len(doc, &b);
@@ -1269,6 +1298,7 @@ impl BodyState {
             }
             if end > start {
                 doc.add_mark(&b, start, end, MARK_COMMENT, cid.as_str());
+                ranges.spans.push((b, start, end, cid));
             }
         }
         for (b, start, end, kind, cid) in self.change_ranges {
@@ -1288,6 +1318,7 @@ impl BodyState {
                 doc.add_mark(&b, start, end, tilo_doc::schema::MARK_LINK, value.as_str());
             }
         }
+        ranges
     }
 }
 
@@ -1298,7 +1329,7 @@ pub(crate) fn parse_body(
     image_map: &BTreeMap<String, Vec<u8>>,
     doc: &mut DocMut,
     inputs: &mut ContentInputs,
-) -> Result<(), CodecError> {
+) -> Result<super::CommentRanges, CodecError> {
     let s = std::str::from_utf8(document_xml).map_err(|e| CodecError::Parse(e.to_string()))?;
     let mut reader = Reader::from_str(s);
     let mut st = BodyState::default();
@@ -1336,8 +1367,7 @@ pub(crate) fn parse_body(
         }
     }
 
-    st.finish(doc);
-    Ok(())
+    Ok(st.finish(doc))
 }
 
 /// The character length of a body block's text (0 if absent).

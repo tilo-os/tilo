@@ -31,13 +31,18 @@ pub fn reading(ext: &str) -> Reading {
     }
 }
 
-pub fn import(ext: &str, bytes: &[u8]) -> Result<(Document, ContentInputs), CodecError> {
+pub(crate) fn check_size(bytes: &[u8]) -> Result<(), CodecError> {
     if bytes.len() > MAX_DOCUMENT_BYTES {
         return Err(CodecError::Unsupported(format!(
             "the file is larger than {} MiB",
             MAX_DOCUMENT_BYTES / (1024 * 1024)
         )));
     }
+    Ok(())
+}
+
+pub fn import(ext: &str, bytes: &[u8]) -> Result<(Document, ContentInputs), CodecError> {
+    check_size(bytes)?;
     let mut document = Document::new();
     let mut inputs = ContentInputs::new();
     match (reading(ext), crate::provider_for_ext(ext)) {

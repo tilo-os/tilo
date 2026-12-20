@@ -2661,6 +2661,9 @@ impl ViewInstance {
             .live
             .find(key)
             .ok_or_else(|| RuntimeError::NotFound(format!("a unique node `{key}`")))?;
+        if read_only_editor(node) {
+            return Ok(EditOutcome::Denied);
+        }
         let binding = node
             .binding
             .clone()
@@ -2703,6 +2706,15 @@ impl ViewInstance {
             kind: field.kind,
         };
         let held = self.core.store.borrow().read(&target, &spec);
+        // A later read during write preparation cannot validate a replacement
+        // after the control's first read failed. Let the caller retry.
+        if matches!(
+            mutation,
+            Mutation::SetText { .. } | Mutation::SetRich { .. }
+        ) && let Err(error) = held
+        {
+            return Err(error.into());
+        }
         if already_holds(&mutation, held) {
             return Ok(EditOutcome::Applied);
         }
@@ -2752,6 +2764,9 @@ impl ViewInstance {
             .live
             .find(key)
             .ok_or_else(|| RuntimeError::NotFound(format!("a unique node `{key}`")))?;
+        if read_only_editor(node) {
+            return Ok(EditOutcome::Denied);
+        }
         let binding = node
             .binding
             .clone()
@@ -3027,6 +3042,16 @@ impl Drop for ViewInstance {
         drop(store);
         self.live.release_all(&self.core);
     }
+}
+
+// Whole-value writes and rich gestures must respect the same live editor state.
+fn read_only_editor(node: &UiNode) -> bool {
+    node.kind == "ui.BlockEditor"
+        && match node.props.get("read_only") {
+            Some(Value::Bool(flag)) => *flag,
+            Some(Value::Opt(Some(value))) => matches!(value.as_ref(), Value::Bool(true)),
+            _ => false,
+        }
 }
 
 fn collect_lists(node: &UiNode, out: &mut Vec<String>) {

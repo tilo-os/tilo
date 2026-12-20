@@ -71,12 +71,14 @@ d-3wjnu2o4 = Hinweis ausblenden
     .doc = Nimmt den Grund weg, den die Seite über dem Text zeigt: die Person hat ihn gelesen.
 
 d-ugxxfqvv = Absatz anhängen
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Hängt einen Absatz `text` an das Ende des Dokuments, wie Markdown ihn sagt.
     .w-the-paragraph-needs-text = Der Absatz braucht Text
 
 d-ugxxfqvv-text = Text
 
 d-wpgddfh2 = Inhalt ersetzen
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Ersetzt den ganzen Inhalt aus Markdown: Überschriften, Listen, Pipe-Tabellen, Betonung und Links.
 
 d-wpgddfh2-markdown = Markdown
@@ -85,6 +87,7 @@ d-6ntiozxy = Das Dokument lesen
     .doc = Was das Dokument als Markdown sagt, bereit für einen Agenten oder eine Datei.
 
 d-wzulaefw = Text ersetzen
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Findet `find` im Dokument und ersetzt das erste Vorkommen, oder jedes, durch `replace`.
     .w-name-the-text-to-find = Nennen Sie den zu findenden Text
     .w-the-document-does-not-hold = Das Dokument enthält { $find } nicht
@@ -96,6 +99,7 @@ d-wzulaefw-replace = Ersetzen
 d-wzulaefw-all = Alle
 
 d-zmtcru23 = Tabelle einfügen
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Fügt eine leere Tabelle mit `rows` Zeilen und `columns` Spalten ans Ende des Textes ein, ihre Kopfzeile die erste Zeile.
 
 d-zmtcru23-rows = Zeilen
@@ -103,6 +107,7 @@ d-zmtcru23-rows = Zeilen
 d-zmtcru23-columns = Spalten
 
 d-lr3udps3 = Zeile hinzufügen
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Fügt eine Zeile wie die letzte der ersten Tabelle des Dokuments darunter ein.
     .w-the-document-holds-no-table = Das Dokument enthält keine Tabelle
 
@@ -111,6 +116,7 @@ d-lr3udps3-row = Zeile
 d-lr3udps3-table = Tabelle
 
 d-vow4yaii = Spalte hinzufügen
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Fügt jeder Zeile der ersten Tabelle des Dokuments eine Zelle hinzu.
     .w-the-document-holds-no-table = Das Dokument enthält keine Tabelle
 
@@ -119,6 +125,7 @@ d-vow4yaii-column = Spalte
 d-vow4yaii-table = Tabelle
 
 d-ch3lkk4w = Zeile löschen
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Löscht eine Zeile der ersten Tabelle des Dokuments, von oben ab 1 gezählt.
 
 d-ch3lkk4w-row = Zeile
@@ -126,6 +133,7 @@ d-ch3lkk4w-row = Zeile
 d-ch3lkk4w-table = Tabelle
 
 d-ak6dfurk = Spalte löschen
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Löscht eine Spalte der ersten Tabelle des Dokuments, von links ab 1 gezählt.
 
 d-ak6dfurk-column = Spalte
@@ -133,11 +141,13 @@ d-ak6dfurk-column = Spalte
 d-ak6dfurk-table = Tabelle
 
 d-jwhhfb6k = Tabelle löschen
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Löscht die erste Tabelle des Dokuments mit allem, was sie enthält.
 
 d-jwhhfb6k-table = Tabelle
 
 d-vtp2tggc = Seitenränder setzen
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Setzt die Ränder der Seite in Punkten von ihren Kanten.
 
 d-vtp2tggc-top = Oben
@@ -149,11 +159,13 @@ d-vtp2tggc-bottom = Unten
 d-vtp2tggc-left = Links
 
 d-jm653hke = Papier setzen
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Setzt das Papier, auf das die Seite geschrieben ist: A4, Letter oder Legal.
 
 d-jm653hke-paper = Papier
 
 d-zp6agjhw = Kopf- und Fußzeile der Seite setzen
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Setzt die Wörter, die der obere oder untere Rand jeder Seite trägt: `where` ist `header` oder `footer`.
     .w-a-page-has-a-header-and = Eine Seite hat eine Kopf- und eine Fußzeile
 
@@ -162,11 +174,13 @@ d-zp6agjhw-where = Wo
 d-zp6agjhw-words = Wörter
 
 d-5en3y2gh = Inhaltsverzeichnis
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Schreibt ein Inhaltsverzeichnis an den Anfang des Dokuments.
     .w-add-headings-first = Fügen Sie zuerst Überschriften hinzu
     .w-the-document-already-has-a-table = Das Dokument hat bereits ein Inhaltsverzeichnis
 
 d-jni6g54e = Hyperlink setzen
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Gibt den Worten des Dokuments einen Link an seinem Ende, der `text` liest oder die Adresse selbst.
     .w-name-the-address-the-link-goes = Nennen Sie die Adresse, zu der der Link führt
 
@@ -175,9 +189,11 @@ d-jni6g54e-target = Ziel
 d-jni6g54e-text = Text
 
 d-exhyhsgg = Seitenumbruch einfügen
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Fügt am Ende des Textes einen Seitenumbruch ein.
 
 d-fuzgbywh = Einfügen
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Setzt `markdown` ans Ende des Textes, wie ein Einfügen es tut.
     .w-nothing-to-paste = Nichts zum Einfügen
 
@@ -186,11 +202,13 @@ d-fuzgbywh-text = Text
 d-fuzgbywh-markdown = Markdown
 
 d-wnzg47ko = Auswahl ersetzen
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Ersetzt den ganzen Inhalt durch `text`, als Markdown.
 
 d-wnzg47ko-text = Text
 
 d-c3edrhdp = Bild einfügen
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Setzt ein Bild ins Dokument, wo der Text endet: die Person wählt die Datei, und das Dokument behält die Adresse ihres Inhalts statt des Bildes.
 
 d-c3edrhdp-image = Bild
@@ -200,17 +218,20 @@ d-hi6fm3p5 = Bild teilen
     .w-the-document-shows-no-picture = Das Dokument zeigt kein Bild
 
 d-lxvnkazw = Bild löschen
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Löscht das Bild, dessen Adresse `image` ist.
     .w-name-the-picture-to-delete = Nennen Sie das zu löschende Bild
 
 d-lxvnkazw-image = Bild
 
 d-5huipo2c = Reagieren
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Fügt dem Dokument Ihre Reaktion mit einem Emoji hinzu oder nimmt sie zurück, wenn Sie schon damit reagiert hatten: ein Druck auf eine der Pillen in der Leiste oder die Auswahl, die die Hinzufügen-Schaltfläche geöffnet hat.
 
 d-5huipo2c-emoji = Emoji
 
 d-tb4ewbef = Kommentar
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Sagt etwas über das Dokument, im Gespräch neben seiner Seite.
     .did = kommentiert
     .w-write-a-comment-first = Schreiben Sie zuerst einen Kommentar
@@ -236,6 +257,7 @@ d-r5rzmgc2 = Als reinen Text exportieren
     .doc = Das Dokument als reine Textdatei: seine Worte, ein Absatz je Zeile.
 
 d-cvk3spaq = Das Dokument exportieren
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Das Dokument als Word-, OpenDocument-, RTF-, EPUB- oder PDF-Datei, nach seinem Titel benannt: was eine Person jemandem schickt, der nicht in Tilo schreibt.
 
 d-cvk3spaq-format = Format
@@ -277,7 +299,48 @@ d-acwew27t = Bild löschen~present
 
 d-6mswb2vv = Kommentieren~present
 
+d-uqzlle33 = Änderungen aufzeichnen~present
+
+d-623kx7lz = Änderung annehmen~present
+
+d-2kexjwr5 = Änderung ablehnen~present
+
+d-27hglmxe = Inhalt ersetzen~present
+
+d-w2atu44o = Tabelle einfügen~present
+
+d-otuhcfnd = Zeile hinzufügen~present
+
+d-d36gdjpj = Spalte hinzufügen~present
+
+d-pf2oltos = Zeile löschen~present
+
+d-lpqsiu4z = Spalte löschen~present
+
+d-eemmcezk = Tabelle löschen~present
+
+d-aspugput = In eine Zelle schreiben~present
+
+d-43jcebtv = Rechtschreibung einstellen~present
+
+d-v7fpsyy3 = Seitenränder setzen~present
+
+d-zolwclex = Papier setzen~present
+
+d-s2nuhxa6 = Seitenumbruch einfügen~present
+
+d-snb2c4ht = Auswahl ersetzen~present
+
+d-xnl4ycrn = Bild einfügen~present
+
+d-45rrtofc = Reagieren~present
+
+d-6qaki4ua = Das Dokument exportieren~present
+
+d-ysjjw6aj = Datei gebunden~present
+
 d-xxexkmsk = Writer
+    .w-text-preview-only-comment-positions-refer = Nur Textvorschau. Kommentarpositionen beziehen sich auf die ursprünglichen Absätze. Diese Datei kann hier nicht gespeichert werden.
     .w-check-spelling-in-this-document = Rechtschreibung in diesem Dokument prüfen
     .w-crop = Zuschneiden
     .w-flip-horizontally = Horizontal spiegeln
@@ -451,6 +514,7 @@ d-xxexkmsk = Writer
     .w-projections-2 = { $len } Projektionen
 
 d-yhubhh7t = In eine Zelle schreiben
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Schreibt `text` in eine Zelle einer Tabelle des Dokuments, in `row` vom Kopf ab 1 gezählt und `column` von links ab 1: nur die Wörter dieser Zelle ändern sich, wie beim Tippen im Raster des Editors.
 
 d-yhubhh7t-row = Zeile
@@ -462,6 +526,7 @@ d-yhubhh7t-text = Text
 d-yhubhh7t-table = Tabelle
 
 d-fwwnuhd2 = Einen Stil ändern
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Ändert, wie der benannte Stil `style` aussieht: Schrift (sans, serif oder mono), Größe in Punkt, fett oder kursiv, Farbe (#rrggbb), Ausrichtung (left, center, right, justify) sowie Abstand davor und danach und Einzug in Punkt.
     .w-the-document-has-no-style-called = Das Dokument hat keinen Stil namens { $style }
 
@@ -486,6 +551,7 @@ d-fwwnuhd2-after = Danach
 d-fwwnuhd2-indent = Einzug
 
 d-4sjj74ty = Die Farbe eines Stils ändern
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Setzt die Farbe des benannten Stils `style` auf eine der Farben der Seite, ab 0 gezählt in der Reihenfolge ihrer Farbfelder: Schwarz und Grautöne der Seite, dann Blau, Grün, Ocker, Rot, Violett und Rosa.
     .w-the-document-has-no-style-called = Das Dokument hat keinen Stil namens { $style }
     .w-the-page-offers-inks = Die Seite bietet { $len } Farben
@@ -495,6 +561,7 @@ d-4sjj74ty-style = Stil
 d-4sjj74ty-swatch = Farbfeld
 
 d-dz645cf3 = Neuer Stil
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Legt einen neuen benannten Stil `name` an, der wie der Stil `from` aussieht: Absätze lassen sich darin setzen und sein Aussehen ändern, ohne die Stile anzurühren, die jedes Dokument hat.
     .w-name-the-style = Gib dem Stil einen Namen
     .w-the-document-already-has-a-style = Das Dokument hat schon einen Stil namens { $name }
@@ -504,6 +571,7 @@ d-dz645cf3-name = Name
 d-dz645cf3-from = Ausgehend von
 
 d-5fftekqj = Stil duplizieren
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Legt eine Kopie des benannten Stils `style` an, „`style` copy“ genannt, um sie getrennt davon zu ändern.
     .w-the-document-has-no-style-called = Das Dokument hat keinen Stil namens { $style }
     .w-the-document-already-has-a-style = Das Dokument hat schon einen Stil namens { $style } copy
@@ -511,6 +579,7 @@ d-5fftekqj = Stil duplizieren
 d-5fftekqj-style = Stil
 
 d-umhbtumc = Stil löschen
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Löscht einen Stil, den das Dokument angelegt hat: seine Absätze erhalten wieder das Aussehen des Fließtexts.
     .w-the-document-has-no-style-called = Das Dokument hat keinen Stil namens { $style }
     .w-is-one-of-the-styles-every = { $style } gehört zu den Stilen, die jedes Dokument hat
@@ -575,6 +644,7 @@ d-c67ntnfl = Nur Ansicht
     .doc = Ob die Seite nur zum Ansehen geöffnet ist: die Datei, aus der sie geöffnet wurde, konnte dieses Gerät nicht zum Schreiben öffnen, also werden ihre Wörter gelesen und nie geändert.
 
 d-wlmvgxoq = Rechtschreibung einstellen
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Stellt ein, wie die Wörter des Dokuments geprüft werden: ob die Rechtschreibung geprüft wird, während eine Person tippt, und die Sprache des Wörterbuchs, ein Kürzel wie `de-DE` (leer für die eigene Sprache der Person).
 
 d-wlmvgxoq-spelling = Rechtschreibung
@@ -594,6 +664,7 @@ d-6hichtev = Wörterbuchname
     .w-your-own-language = Ihre eigene Sprache
 
 d-bzdpeux4 = Datei gebunden
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Die Seite ist die Datei, die ein Speichern gerade geschrieben hat: Speichern schreibt sie von nun an dorthin zurück, in dem Format, in dem sie gespeichert wurde. Ein Speichern, das die Person geschlossen hat, oder eines, das abgelehnt wurde, lässt die Seite, wie sie war.
 
 d-bzdpeux4-done = Speicherergebnis
@@ -677,16 +748,19 @@ d-4gobcg2c = Datum
 
 
 d-gzpplr62 = Änderungen aufzeichnen
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Ob die Seite die Änderungen an ihren Wörtern aufzeichnet: jedes geschriebene Wort bleibt als Einfügung erhalten und jedes entfernte als durchgestrichene Löschung, mit der Angabe, wer die Änderung gemacht hat und wann, bis jemand sie annimmt oder ablehnt.
 
 d-gzpplr62-on = An
 
 d-hzhmtigg = Änderung annehmen
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Nimmt die aufgezeichnete Änderung `change` an, oder jede Änderung, wenn sie keine nennt: die Wörter, die sie geschrieben hat, bleiben, die Wörter, die sie entfernt hat, gehen.
 
 d-hzhmtigg-change = Änderung
 
 d-f5sssvfz = Änderung ablehnen
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .doc = Lehnt die aufgezeichnete Änderung `change` ab, oder jede Änderung, wenn sie keine nennt: die Wörter, die sie geschrieben hat, gehen, die Wörter, die sie entfernt hat, kommen zurück.
 
 d-f5sssvfz-change = Änderung

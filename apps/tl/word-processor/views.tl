@@ -60,7 +60,25 @@ view writer(d: Document) {
             .then(set(asked, asked + 1))
             .then(set(found, words))
         actions: {
-            toolbar(d, format_ask, asked, panel, ruler, outline, zoom, link_open, change_ids.len())
+            if is_preview(d) {
+                ui.Toolbar {
+                    ui.ToolbarButton("Comment", icon: .message_square) {
+                        on press: set(panel, "comments")
+                    }
+                }
+            } else {
+                toolbar(
+                    d,
+                    format_ask,
+                    asked,
+                    panel,
+                    ruler,
+                    outline,
+                    zoom,
+                    link_open,
+                    change_ids.len(),
+                )
+            }
             spacer()
             file_menu(d, panel)
         }
@@ -84,7 +102,7 @@ view writer(d: Document) {
             }
         }
         inspector: {
-            if panel != "" {
+            if panel != "" and (not is_preview(d) or panel == "comments") {
                 side_panel(
                     d,
                     format_ask,
@@ -107,7 +125,7 @@ view writer(d: Document) {
                 if not d.view_only and d.projections.any(p -> p.auto_sync) {
                     every 5s: sync_all_projections(d)
                 }
-                if ruler {
+                if ruler and not is_preview(d) {
                     ruler_band(d, format_ask, asked)
                 }
                 if found.trim() != "" {
@@ -116,7 +134,11 @@ view writer(d: Document) {
                 if d.view_only {
                     ui.Banner(
                         "This document is open to view only",
-                        message: "Save a copy with Save as to write in it.",
+                        message: if is_preview(d) {
+                            "Text preview only. Comment positions refer to the original paragraphs. This file cannot be saved here."
+                        } else {
+                            "Save a copy with Save as to write in it."
+                        },
                         kind: .warning,
                     )
                 }
@@ -198,11 +220,15 @@ view writer(d: Document) {
                                     .sibling
                                 } else { .group },
                             ) {
-                                ui.TextInput(
-                                    bind: d.title,
-                                    title: true,
-                                    placeholder: "Untitled Document",
-                                )
+                                if is_preview(d) {
+                                    text(d.title, role: .heading)
+                                } else {
+                                    ui.TextInput(
+                                        bind: d.title,
+                                        title: true,
+                                        placeholder: "Untitled Document",
+                                    )
+                                }
                                 ui.Reactions(reactions: d.reactions) {
                                     on toggle(e): react(d, e)
                                 }
@@ -464,78 +490,80 @@ view file_menu(d: Document, panel: State<Text>) {
         ui.MenuItem("Open…", icon: .folder, key: "Ctrl+O") {
             on choose: file.choose(open_document(d), accept: opened_kinds(), edit: true)
         }
-        // Save writes the document back to the file it was opened from, in that file's format; a
-        // page that has never been a file asks where it goes, as Markdown, and is that file from
-        // then on.
-        ui.MenuItem("Save", icon: .hard_drive, key: "Ctrl+S") {
-            on choose: if d.source == "" {
-                file.save(
-                    export_document(d, saved_format(d)),
-                    name: saved_name(d),
-                    then: saved -> rebound(d, saved, saved_format(d)),
+        if not is_preview(d) {
+            // Save writes the document back to the file it was opened from, in that file's format; a
+            // page that has never been a file asks where it goes, as Markdown, and is that file from
+            // then on.
+            ui.MenuItem("Save", icon: .hard_drive, key: "Ctrl+S") {
+                on choose: if d.source == "" {
+                    file.save(
+                        export_document(d, saved_format(d)),
+                        name: saved_name(d),
+                        then: saved -> rebound(d, saved, saved_format(d)),
+                    )
+                } else { save(d) }
+            }
+            ui.MenuSeparator()
+            ui.MenuItem("File projections…", icon: .link) {
+                on choose: set(panel, "projections")
+            }
+            ui.MenuItem("Project as Word (.docx)", icon: .file_text) {
+                on choose: project_to(d, "{file_name(d)}.docx").then(set(panel, "projections"))
+            }
+            ui.MenuItem("Project as OpenDocument (.odt)", icon: .file_text) {
+                on choose: project_to(d, "{file_name(d)}.odt").then(set(panel, "projections"))
+            }
+            ui.MenuSeparator()
+            ui.MenuItem("Save as Markdown…", icon: .download) {
+                on choose: file.save(
+                    export_content(d),
+                    name: "{file_name(d)}.md",
+                    then: saved -> rebound(d, saved, "md"),
                 )
-            } else { save(d) }
+            }
+            ui.MenuItem("Save as plain text…", icon: .download) {
+                on choose: file.save(
+                    export_text(d),
+                    name: "{file_name(d)}.txt",
+                    then: saved -> rebound(d, saved, "txt"),
+                )
+            }
+            ui.MenuItem("Export as HTML…", icon: .download) {
+                on choose: file.save(
+                    export_html(d),
+                    name: "{file_name(d)}.html",
+                    then: saved -> rebound(d, saved, "html"),
+                )
+            }
+            ui.MenuItem("Save as Word (.docx)…", icon: .download) {
+                on choose: file.save(
+                    export_document(d, "docx"),
+                    name: "{file_name(d)}.docx",
+                    then: saved -> rebound(d, saved, "docx"),
+                )
+            }
+            ui.MenuItem("Save as OpenDocument (.odt)…", icon: .download) {
+                on choose: file.save(
+                    export_document(d, "odt"),
+                    name: "{file_name(d)}.odt",
+                    then: saved -> rebound(d, saved, "odt"),
+                )
+            }
+            ui.MenuItem("Save as rich text (.rtf)…", icon: .download) {
+                on choose: file.save(
+                    export_document(d, "rtf"),
+                    name: "{file_name(d)}.rtf",
+                    then: saved -> rebound(d, saved, "rtf"),
+                )
+            }
+            ui.MenuItem("Save as EPUB…", icon: .download) {
+                on choose: file.save(export_document(d, "epub"), name: "{file_name(d)}.epub")
+            }
+            ui.MenuItem("Export as PDF…", icon: .download) {
+                on choose: file.save(export_document(d, "pdf"), name: "{file_name(d)}.pdf")
+            }
+            ui.MenuSeparator()
         }
-        ui.MenuSeparator()
-        ui.MenuItem("File projections…", icon: .link) {
-            on choose: set(panel, "projections")
-        }
-        ui.MenuItem("Project as Word (.docx)", icon: .file_text) {
-            on choose: project_to(d, "{file_name(d)}.docx").then(set(panel, "projections"))
-        }
-        ui.MenuItem("Project as OpenDocument (.odt)", icon: .file_text) {
-            on choose: project_to(d, "{file_name(d)}.odt").then(set(panel, "projections"))
-        }
-        ui.MenuSeparator()
-        ui.MenuItem("Save as Markdown…", icon: .download) {
-            on choose: file.save(
-                export_content(d),
-                name: "{file_name(d)}.md",
-                then: saved -> rebound(d, saved, "md"),
-            )
-        }
-        ui.MenuItem("Save as plain text…", icon: .download) {
-            on choose: file.save(
-                export_text(d),
-                name: "{file_name(d)}.txt",
-                then: saved -> rebound(d, saved, "txt"),
-            )
-        }
-        ui.MenuItem("Export as HTML…", icon: .download) {
-            on choose: file.save(
-                export_html(d),
-                name: "{file_name(d)}.html",
-                then: saved -> rebound(d, saved, "html"),
-            )
-        }
-        ui.MenuItem("Save as Word (.docx)…", icon: .download) {
-            on choose: file.save(
-                export_document(d, "docx"),
-                name: "{file_name(d)}.docx",
-                then: saved -> rebound(d, saved, "docx"),
-            )
-        }
-        ui.MenuItem("Save as OpenDocument (.odt)…", icon: .download) {
-            on choose: file.save(
-                export_document(d, "odt"),
-                name: "{file_name(d)}.odt",
-                then: saved -> rebound(d, saved, "odt"),
-            )
-        }
-        ui.MenuItem("Save as rich text (.rtf)…", icon: .download) {
-            on choose: file.save(
-                export_document(d, "rtf"),
-                name: "{file_name(d)}.rtf",
-                then: saved -> rebound(d, saved, "rtf"),
-            )
-        }
-        ui.MenuItem("Save as EPUB…", icon: .download) {
-            on choose: file.save(export_document(d, "epub"), name: "{file_name(d)}.epub")
-        }
-        ui.MenuItem("Export as PDF…", icon: .download) {
-            on choose: file.save(export_document(d, "pdf"), name: "{file_name(d)}.pdf")
-        }
-        ui.MenuSeparator()
         ui.MenuItem("Start from a letter", icon: .file_text) {
             on choose: if d.body.text.trim() == "" {
                 new_document(d, "letter")
@@ -786,12 +814,14 @@ template view side_panel(
                         }
                     }
                 }
-                discussion.thread_where(
-                    d,
-                    comment_draft,
-                    comment_on(d, comment_draft, comment_at, comment_start, comment_end),
-                    open: comment_open,
-                )
+                if not is_preview(d) {
+                    discussion.thread_where(
+                        d,
+                        comment_draft,
+                        comment_on(d, comment_draft, comment_at, comment_start, comment_end),
+                        open: comment_open,
+                    )
+                }
             } else if panel == "projections" {
                 projections_panel(d)
             } else {
