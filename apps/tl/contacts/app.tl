@@ -2064,58 +2064,68 @@ view contact_page(c: Contact) {
     }
 }
 
+template view contact_heading(c: Contact) {
+    stack(gap: .tight, align: if space.compact { .center } else { .start }) {
+        text(if c.name.trim().is_empty() { "Name" } else { c.name }, role: .title)
+        if not c.org.trim().is_empty() or not c.role.trim().is_empty() {
+            if let line = about(c) {
+                text(line, secondary: true)
+            }
+        }
+    }
+}
+
+template view contact_commands(c: Contact, editing: State<Text>) {
+    row(gap: .related, align: .center, distribute: .center) {
+        ui.Button("Favorite", icon: .star, icon_only: true, role: .plain, toggled: c.favorite) {
+            on press: favorite(c)
+        }
+        if editing == c.id() {
+            ui.Button("Done", role: .primary) {
+                on press: set(editing, "")
+            }
+        } else {
+            ui.Button("Edit") {
+                on press: set(editing, c.id())
+            }
+        }
+    }
+}
+
 /// A saved card opens for reading. Keep edit mode local to this person,
 /// including while typing the first name into a new, unnamed card.
 view contact_page_body(c: Contact) {
     state editing: Text = if c.name.trim().is_empty() { c.id() } else { "" }
     let writing = editing == c.id()
+    let portrait = space.compact and not writing
     stack(gap: .group) {
         stack(gap: .related) {
-            row(gap: .related, align: .center, wrap: true) {
-                row(fill, min: 11rem, gap: .related, align: .center) {
-                    ui.Avatar(
-                        name: c.name,
-                        picture: c.photo,
-                        size: if space.compact { .regular } else { .large },
-                    )
-                    if writing {
-                        ui.TextInput(bind: c.name, title: true, placeholder: "Name", fill) {
-                            on blur: refresh_priority(root Book, c)
-                            on submit: refresh_priority(root Book, c)
-                        }
-                    } else {
-                        stack(fill, gap: .tight) {
-                            text(
-                                if c.name.trim().is_empty() { "Name" } else { c.name },
-                                role: .title,
-                            )
-                            if not c.org.trim().is_empty() or not c.role.trim().is_empty() {
-                                if let line = about(c) {
-                                    text(line, secondary: true)
-                                }
+            if portrait {
+                stack(gap: .related, align: .center) {
+                    ui.Avatar(name: c.name, picture: c.photo, size: .large)
+                    contact_heading(c)
+                    contact_commands(c, editing)
+                }
+            } else {
+                row(gap: .related, align: .center, wrap: true) {
+                    row(fill, min: 11rem, gap: .related, align: .center) {
+                        ui.Avatar(
+                            name: c.name,
+                            picture: c.photo,
+                            size: if space.compact { .regular } else { .large },
+                        )
+                        if writing {
+                            ui.TextInput(bind: c.name, title: true, placeholder: "Name", fill) {
+                                on blur: refresh_priority(root Book, c)
+                                on submit: refresh_priority(root Book, c)
+                            }
+                        } else {
+                            stack(fill, gap: .none) {
+                                contact_heading(c)
                             }
                         }
                     }
-                }
-                row(gap: .related, align: .center) {
-                    ui.Button(
-                        "Favorite",
-                        icon: .star,
-                        icon_only: true,
-                        role: .plain,
-                        toggled: c.favorite,
-                    ) {
-                        on press: favorite(c)
-                    }
-                    if writing {
-                        ui.Button("Done", role: .primary) {
-                            on press: set(editing, "")
-                        }
-                    } else {
-                        ui.Button("Edit") {
-                            on press: set(editing, c.id())
-                        }
-                    }
+                    contact_commands(c, editing)
                 }
             }
             std.origin(c)
@@ -2128,23 +2138,52 @@ view contact_page_body(c: Contact) {
     }
 }
 
+template view contact_fact(label: Text, content: View) {
+    if space.compact {
+        stack(gap: .none) {
+            text(label, role: .caption, secondary: true)
+            content
+        }
+    } else {
+        field(label) {
+            content
+        }
+    }
+}
+
 /// Use the same link resolvers as the editor. Keep invalid values visible for correction.
 view profile(c: Contact) {
     let book = root Book
     std.body() {
         for p in c.phones {
-            field(if p.label.trim().is_empty() { "Phone number" } else { p.label }) {
+            let label = if p.label.trim().is_empty() { "Phone number" } else { p.label }
+            if space.compact {
                 row(gap: .related, align: .center, wrap: true) {
-                    text(p.value)
+                    stack(fill, min: 9rem, gap: .tight) {
+                        text(label, role: .caption, secondary: true)
+                        text(p.value)
+                    }
                     if not tel_uri(p.value).is_empty() {
-                        ui.Link(tel_uri(p.value), label: "Call")
-                        ui.Link(sms_uri(p.value), label: "Text")
+                        row(gap: .tight, align: .center) {
+                            ui.Link(tel_uri(p.value), label: "Call")
+                            ui.Link(sms_uri(p.value), label: "Text")
+                        }
+                    }
+                }
+            } else {
+                field(label) {
+                    row(gap: .related, align: .center, wrap: true) {
+                        text(p.value)
+                        if not tel_uri(p.value).is_empty() {
+                            ui.Link(tel_uri(p.value), label: "Call")
+                            ui.Link(sms_uri(p.value), label: "Text")
+                        }
                     }
                 }
             }
         }
         for e in c.emails {
-            field(if e.label.trim().is_empty() { "Email" } else { e.label }) {
+            contact_fact(if e.label.trim().is_empty() { "Email" } else { e.label }) {
                 if not mailto_uri(e.value).is_empty() {
                     ui.Link(mailto_uri(e.value), label: e.value)
                 } else {
@@ -2153,12 +2192,12 @@ view profile(c: Contact) {
             }
         }
         if not c.website.trim().is_empty() {
-            field("Website") {
+            contact_fact("Website") {
                 ui.Link(c.website, label: c.website)
             }
         }
         for a in c.addresses {
-            field(if a.label.trim().is_empty() { "Addresses" } else { a.label }) {
+            contact_fact(if a.label.trim().is_empty() { "Addresses" } else { a.label }) {
                 let line = [a.city, a.region, a.postal]
                     .filter(v -> not v.trim().is_empty())
                     .join(" ")
@@ -2166,7 +2205,7 @@ view profile(c: Contact) {
             }
         }
         if let day = c.birthday {
-            field("Birthday") {
+            contact_fact("Birthday") {
                 let month = month_word(day.month())
                 if c.birthday_year {
                     text("{month} {day.day()}, {day.year()}")
@@ -2176,7 +2215,7 @@ view profile(c: Contact) {
             }
         }
         if not c.groups.is_empty() {
-            field("Groups") {
+            contact_fact("Groups") {
                 text(c.groups.sort_by(n -> n.lower()).join(", "))
             }
         }
@@ -2284,23 +2323,27 @@ view phones(c: Contact) {
         }
         for p in c.phones {
             stack(gap: .tight) {
-                row(gap: .tight, align: .center) {
+                row(gap: .tight, align: .center, wrap: true) {
                     ui.Autocomplete(
                         bind: p.label,
                         placeholder: "Home",
                         filter: false,
                         max_visible: 5,
+                        fill,
+                        min: 9rem,
                     ) {
                         for kind in reach_kinds() {
                             ui.Suggestion(kind, label: kind, icon: .tag)
                         }
                     }
-                    ui.TextInput(bind: p.value, placeholder: "Phone number", fill) {
-                        on blur: refresh_priority(root Book, c)
-                        on submit: refresh_priority(root Book, c)
-                    }
-                    ui.Button("Remove phone", icon: .x, icon_only: true, role: .plain) {
-                        on press: remove_phone(c, p)
+                    row(fill, min: 12rem, gap: .tight, align: .center) {
+                        ui.TextInput(bind: p.value, placeholder: "Phone number", fill) {
+                            on blur: refresh_priority(root Book, c)
+                            on submit: refresh_priority(root Book, c)
+                        }
+                        ui.Button("Remove phone", icon: .x, icon_only: true, role: .plain) {
+                            on press: remove_phone(c, p)
+                        }
                     }
                 }
                 // The app on this device that takes a call or a message opens it, as the system's
@@ -2330,23 +2373,27 @@ view emails(c: Contact) {
         }
         for e in c.emails {
             stack(gap: .tight) {
-                row(gap: .tight, align: .center) {
+                row(gap: .tight, align: .center, wrap: true) {
                     ui.Autocomplete(
                         bind: e.label,
                         placeholder: "Work",
                         filter: false,
                         max_visible: 5,
+                        fill,
+                        min: 9rem,
                     ) {
                         for kind in reach_kinds() {
                             ui.Suggestion(kind, label: kind, icon: .tag)
                         }
                     }
-                    ui.TextInput(bind: e.value, placeholder: "Email address", fill) {
-                        on blur: refresh_priority(root Book, c)
-                        on submit: refresh_priority(root Book, c)
-                    }
-                    ui.Button("Remove email", icon: .x, icon_only: true, role: .plain) {
-                        on press: remove_email(c, e)
+                    row(fill, min: 12rem, gap: .tight, align: .center) {
+                        ui.TextInput(bind: e.value, placeholder: "Email address", fill) {
+                            on blur: refresh_priority(root Book, c)
+                            on submit: refresh_priority(root Book, c)
+                        }
+                        ui.Button("Remove email", icon: .x, icon_only: true, role: .plain) {
+                            on press: remove_email(c, e)
+                        }
                     }
                 }
                 // A mailto: address opens the mail app that takes it, with a message to them; one
@@ -2372,27 +2419,31 @@ view addresses(c: Contact) {
         }
         for a in c.addresses {
             ui.Card {
-                row(gap: .tight, align: .center) {
+                row(gap: .tight, align: .center, wrap: true) {
                     ui.Autocomplete(
                         bind: a.label,
                         placeholder: "Home",
                         filter: false,
                         max_visible: 5,
+                        fill,
+                        min: 9rem,
                     ) {
                         for kind in reach_kinds() {
                             ui.Suggestion(kind, label: kind, icon: .tag)
                         }
                     }
-                    ui.TextInput(bind: a.street, placeholder: "Street", fill)
-                    ui.Button("Remove address", icon: .x, icon_only: true, role: .plain) {
-                        on press: remove_address(c, a)
+                    row(fill, min: 12rem, gap: .tight, align: .center) {
+                        ui.TextInput(bind: a.street, placeholder: "Street", fill)
+                        ui.Button("Remove address", icon: .x, icon_only: true, role: .plain) {
+                            on press: remove_address(c, a)
+                        }
                     }
                 }
-                row(gap: .tight, align: .center) {
-                    ui.TextInput(bind: a.city, placeholder: "City", fill)
-                    ui.TextInput(bind: a.region, placeholder: "Region", fill)
+                row(gap: .tight, align: .center, wrap: true) {
+                    ui.TextInput(bind: a.city, placeholder: "City", fill, min: 7rem)
+                    ui.TextInput(bind: a.region, placeholder: "Region", fill, min: 7rem)
                     ui.TextInput(bind: a.postal, placeholder: "Postal code", min: 6rem, max: 10rem)
-                    ui.TextInput(bind: a.country, placeholder: "Country", fill)
+                    ui.TextInput(bind: a.country, placeholder: "Country", fill, min: 7rem)
                 }
             }
         }
