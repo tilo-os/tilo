@@ -154,6 +154,85 @@ fn snapshot_contracts(ws: &Workspaces, rows: &[String]) {
     }
 }
 
+// A failed review can reach clients that have no retry offer. Read the real
+// status the worker publishes, including when no model could be selected.
+async fn check_failed_analysis(onboarding: bool, answers: usize, expected: &str) {
+    use tilo_person_services::PersonServices;
+    use tilo_person_services::model_answers::scripted::Reply;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let (host, workspace, _) = device_turn_tests::scout_on_a_device(scratch.path()).await;
+    host.away();
+    let ws = host.workspaces();
+    let person = ws.device_cert().user_public_key;
+    let services = PersonServices::of(ws);
+    let script = if answers == 0 {
+        let unused = ScriptedProvider::answering([]);
+        services.answer_models_with(unused.clone());
+        unused
+    } else {
+        let (script, _) = snapshot_model(ws, &workspace).await;
+        for _ in 0..answers {
+            script.then(Reply::text("["));
+        }
+        script
+    };
+    let scout = assistant::assistant_of(ws, &workspace, &person)
+        .await
+        .unwrap()
+        .unwrap();
+    let broker = Arc::new(TestProvider::new());
+    let agents = ServerAgents::on_device(ws.clone(), broker, Arc::new(FixedKeys));
+    let upload = serde_json::from_value(json!({
+        "deviceId": "notebook", "deviceName": "Notebook", "enabledSources": ["notes"],
+        "sections": {"notes": [{"title": "Workshop", "excerpt": "The hall has 12 seats."}]}
+    }))
+    .unwrap();
+    services
+        .sync_device_context((&person, Some(&workspace)), upload)
+        .await
+        .unwrap();
+    if onboarding {
+        services.set_device_onboarding_hold(&person, true);
+    }
+    let mut changes = services.device_context_changes();
+    agents
+        .maybe_distill_device_contexts_in(&workspace, &[(scout.id.0.clone(), scout)].into())
+        .await;
+    let status = tilo_test_env::within("the review to report its outcome", async {
+        loop {
+            let status = services.person_device_context_status(&person, Some(&workspace));
+            if status.distillation_stage.as_deref() == Some("failed") || status.briefing_ready {
+                break status;
+            }
+            changes.changed().await.unwrap();
+        }
+    })
+    .await;
+    assert_eq!(status.distillation_stage.as_deref(), Some("failed"));
+    assert_eq!(status.distillation_detail.as_deref(), Some(expected));
+    assert!(status.distillation_pending && !status.briefing_ready);
+    assert!(status.retry_id.is_none());
+    assert_eq!(script.asked().len(), answers);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unconfigured_review_reports_no_response_without_diagnosing_a_connection() {
+    let update = "I couldn't get a model response to check this update.";
+    Box::pin(check_failed_analysis(false, 0, update)).await;
+    let plan = "I couldn't get a model response to prepare your plan.";
+    Box::pin(check_failed_analysis(true, 0, plan)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unusable_answer_is_distinct_from_no_response() {
+    let update = "I couldn't read the model's answer to this update.";
+    Box::pin(check_failed_analysis(false, 1, update)).await;
+    // Three sort results, a company outline, then the required plan.
+    let plan = "I couldn't use the model's answer to prepare your plan.";
+    Box::pin(check_failed_analysis(true, 5, plan)).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn only_the_local_person_can_decide_and_an_unsupported_schedule_stays_off() {
     let scratch = tempfile::tempdir().unwrap();

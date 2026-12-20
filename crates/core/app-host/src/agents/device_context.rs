@@ -2407,7 +2407,7 @@ impl ServerAgents {
                 self.fail_distillation(
                     &keeper,
                     &pending,
-                    "I couldn't reach the model to check this update.",
+                    "I couldn't get a model response to check this update.",
                 )
                 .await;
                 return;
@@ -2557,7 +2557,7 @@ impl ServerAgents {
                 self.fail_distillation(
                     &keeper,
                     &pending,
-                    "Analysis could not reach the model — you can continue or retry anytime.",
+                    "I couldn't get a model response to prepare your plan.",
                 )
                 .await;
                 return;
@@ -2572,7 +2572,7 @@ impl ServerAgents {
                 self.fail_distillation(
                     &keeper,
                     &pending,
-                    "Analysis returned an unreadable response — you can continue or retry anytime.",
+                    "I couldn't use the model's answer to prepare your plan.",
                 )
                 .await;
                 return;
@@ -3125,12 +3125,8 @@ impl ServerAgents {
                     return;
                 }
                 tracing::warn!(target: "tilo_app_host::agents", %workspace, %error, "failed to persist device context distillation watermark");
-                self.fail_distillation(
-                    &keeper,
-                    &pending,
-                    "Could not save analysis — you can continue or retry anytime.",
-                )
-                .await;
+                self.fail_distillation(&keeper, &pending, "I couldn't finish saving the analysis.")
+                    .await;
             }
         }
     }
