@@ -860,6 +860,12 @@ def new_tab(address: str, app_name: str) -> None:
             f"Super+T in {app_name} did not produce two tabs of the app in one strip: "
             f"windows {session_windows(shell)}, tabs {tabs}"
         )
+    if app_name == "Browser":
+        # The strip appears before the duplicate's first frame. Prove that
+        # it can receive input, just as we did for the original window.
+        (duplicate,) = windows - before
+        second = AtspiClient(address, f"{shell.bus_name}@{duplicate}")
+        wait_for_keyboard_focus(second, ADDRESS_FIELD, START_TIMEOUT_SECONDS * 3)
     # The host keeps the last phase reached in its failure summary.
     print("Closing duplicate tab", flush=True)
     close_front(shell, chrome, before)

@@ -14,7 +14,7 @@
 # --flatpak-only installs, opens and removes a Flathub app.
 # --call-only starts a call from search in the new workspace.
 # --notes-only also creates a note and checks saving, nesting and pasting an image.
-# --browser-only opens Browser and loads a page served in the guest.
+# --browser-only loads a guest page and duplicates a Browser tab.
 # --updates-only exercises packaged launches, updates and rollback.
 # --input-only checks hot-plug, touch typing, lock and unlock.
 # --history-only exercises sustained typing, reopening and History.
@@ -489,6 +489,36 @@ check_browser() {
   cat "$page_log"
 }
 
+# Super+T duplicates the active window. A single window gains a two-tab strip.
+new_tab_check() {
+  local app=$1 log check status=0
+  at "Super+T in $app"
+  log="$TILO_RUN/new-tab-$app.log"
+  "$vm" test installed-atspi-apps.sh new-tab "$app" > "$log" 2>&1 &
+  check=$!
+  for _ in $(seq 1 180); do
+    grep -q '^READY' "$log" && break
+    kill -0 "$check" 2>/dev/null || break
+    sleep 1
+  done
+  if ! grep -q '^READY' "$log"; then
+    wait "$check" || true
+    cat "$log"
+    die "$app did not open for the Super+T check"
+  fi
+  "$vm" keys meta_l-t
+  wait "$check" || status=$?
+  cat "$log"
+  if [ "$status" != 0 ]; then
+    if grep -Fxq 'Closing original tab' "$log"; then
+      die "Super+T in $app opened two tabs but closing the original failed"
+    elif grep -Fxq 'Closing duplicate tab' "$log"; then
+      die "Super+T in $app opened two tabs but closing the duplicate failed"
+    fi
+    die "Super+T in $app did not produce two matching tabs"
+  fi
+}
+
 start_call() {
   at "starting a call from search"
   # A new private workspace has no call card. The workspace action is still in search.
@@ -502,6 +532,7 @@ if [[ -n $focus ]]; then
   fi
   if [[ $focus == --browser-only ]]; then
     check_browser
+    new_tab_check Browser
   elif [[ $focus == --call-only ]]; then
     start_call
   elif [[ $focus == --flatpak-only ]]; then
@@ -582,35 +613,6 @@ start_call
 
 check_browser
 
-# Super+T duplicates the active window. A single window gains a two-tab strip.
-new_tab_check() {
-  local app=$1 log check status=0
-  at "Super+T in $app"
-  log="$TILO_RUN/new-tab-$app.log"
-  "$vm" test installed-atspi-apps.sh new-tab "$app" > "$log" 2>&1 &
-  check=$!
-  for _ in $(seq 1 180); do
-    grep -q '^READY' "$log" && break
-    kill -0 "$check" 2>/dev/null || break
-    sleep 1
-  done
-  if ! grep -q '^READY' "$log"; then
-    wait "$check" || true
-    cat "$log"
-    die "$app did not open for the Super+T check"
-  fi
-  "$vm" keys meta_l-t
-  wait "$check" || status=$?
-  cat "$log"
-  if [ "$status" != 0 ]; then
-    if grep -Fxq 'Closing original tab' "$log"; then
-      die "Super+T in $app opened two tabs but closing the original failed"
-    elif grep -Fxq 'Closing duplicate tab' "$log"; then
-      die "Super+T in $app opened two tabs but closing the duplicate failed"
-    fi
-    die "Super+T in $app did not produce two matching tabs"
-  fi
-}
 new_tab_check Files
 new_tab_check Browser
 at 'the desktop chrome'

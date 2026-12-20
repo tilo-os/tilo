@@ -91,7 +91,8 @@ class InstalledDesktopTabs(unittest.TestCase):
         # Exercise just the host's function with the client's actual output
         # and exit status. No guest, keyboard or session is involved.
         script = (ROOT / "os/dev/test-installed-desktop.sh").read_text()
-        function = script[script.index("new_tab_check() {"):script.index("new_tab_check Files")]
+        start = script.index("new_tab_check() {")
+        function = script[start:script.index("\n}", start) + 2]
         with tempfile.TemporaryDirectory() as work:
             result = subprocess.run(
                 ["bash", "-eu", "-c", function + """

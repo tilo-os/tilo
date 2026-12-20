@@ -519,6 +519,8 @@ dismiss search and lock with a newly connected keyboard. The check reads
 the protected password field and verifies the desktop returns after unlock.
 Use `--input tracks=browser` to type a local URL through the guest keyboard
 and check both the page request and the title a screen reader reads back.
+It also duplicates a Browser tab with Super+T, checks keyboard focus in
+the duplicate and closes each tab separately.
 Use `--input tracks=updates` to check packaged launches, an update from a
 test registry, rollback, the App Store and command help in Terminal.
 For changes to command history, start with
