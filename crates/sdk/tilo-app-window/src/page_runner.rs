@@ -435,7 +435,7 @@ pub(crate) fn ask_with_picker(
         }
         codec::Ask::Command(command) => {
             let _ = engine_of(page);
-            session_of(page, |session| session.command(command))?;
+            session_of(page, |session| session.try_command(command))??;
             Ok(Asked::Answered(codec::accepted()))
         }
         codec::Ask::Asks => {
@@ -1354,6 +1354,201 @@ mod tests {
             }),
             "the page was sent to the new place in its own document"
         );
+    }
+
+    #[test]
+    fn a_navigation_gesture_and_history_entry_protect_the_same_page_reads() {
+        use tilo_ui_base::{gesture::NavDirection, widget::Widget};
+        use tilo_webview::NavigationCommand;
+
+        let engine = TestEngine::new();
+        let page: Page = Rc::new(RefCell::new(Some(PageSession::new(engine.clone()))));
+        let mut view =
+            tilo_ui_model::widget::WebView::new(engine.clone()).with_page(Some(page.clone()));
+        for section in ["weather", "sports"] {
+            view.open_at(Some(format!("https://paper.example.test/{section}")));
+            assert!(answers(&page).is_empty());
+        }
+        engine.hold_navigation_outcomes();
+        let inspect = || {
+            let actor = tilo_webview::PageActor::listed("reader");
+            let Ok(Asked::Waiting(read)) = ask_with_picker(
+                &page,
+                r#"{"op":"outline"}"#,
+                None,
+                None,
+                actor,
+                false,
+                PageAccess::Inspect,
+            ) else {
+                panic!("the reader can ask for an outline")
+            };
+            let replies = answers(&page);
+            assert_eq!(replies.len(), 1);
+            assert_eq!(replies[0].0, read);
+            serde_json::from_str::<serde_json::Value>(&replies[0].1).unwrap()
+        };
+        assert!(view.on_nav_gesture(NavDirection::Back, &(), &()));
+        let settle = |expected, section: &str| {
+            let commands = engine.commands();
+            let Some(WebViewCommand::ScopedNavigation {
+                request_id,
+                command,
+            }) = commands.last()
+            else {
+                panic!("history needs its own outcome")
+            };
+            assert_eq!(command, &expected);
+            assert_eq!(inspect()["ok"], false);
+            engine.release_navigation(*request_id);
+            let fresh = inspect();
+            assert_eq!(fresh["ok"], true);
+            assert_eq!(
+                fresh["url"],
+                format!("https://paper.example.test/{section}")
+            );
+        };
+        settle(NavigationCommand::Back, "weather");
+        assert!(owner_asks(&page, r#"{"op":"history","direction":"forward"}"#, None).is_ok());
+        assert!(answers(&page).is_empty());
+        assert!(owner_asks(&page, r#"{"op":"history_entry","entry":2}"#, None).is_ok());
+        settle(
+            NavigationCommand::HistoryEntry {
+                history_request_id: 1,
+                id: 2,
+            },
+            "sports",
+        );
+        assert!(owner_asks(&page, r#"{"op":"history_entry","entry":0}"#, None).is_err());
+        assert_eq!(inspect()["ok"], true);
+
+        let replacement = TestEngine::new();
+        page.borrow_mut()
+            .replace(PageSession::new(replacement.clone()));
+        assert!(!view.on_nav_gesture(NavDirection::Forward, &(), &()));
+        assert!(replacement.commands().is_empty());
+    }
+
+    // Hold the view's command before dispatch. The old renderer can still answer.
+    struct QueuedView {
+        engine: std::sync::Arc<TestEngine>,
+        commands: std::sync::Mutex<Vec<WebViewCommand>>,
+    }
+    impl tilo_webview::WebViewEngine for QueuedView {
+        fn send(&self, command: WebViewCommand) {
+            if matches!(
+                command,
+                WebViewCommand::Navigate(_) | WebViewCommand::ScopedNavigation { .. }
+            ) {
+                self.commands.lock().unwrap().push(command);
+            } else {
+                self.engine.send(command);
+            }
+        }
+        fn navigate_owned(
+            &self,
+            request_id: u32,
+            command: tilo_webview::NavigationCommand,
+        ) -> Result<(), String> {
+            self.send(WebViewCommand::ScopedNavigation {
+                request_id,
+                command,
+            });
+            Ok(())
+        }
+        fn frames(&self) -> tilo_webview::FrameSlot {
+            self.engine.frames()
+        }
+        fn drain_events(&self) -> Vec<WebViewEvent> {
+            self.engine.drain_events()
+        }
+    }
+
+    #[test]
+    fn view_navigation_waits_for_its_own_destination_before_inspection() {
+        use std::sync::{Arc, Mutex};
+        use tilo_webview::{NavigationCommand, WebViewEngine};
+
+        let engine = TestEngine::new();
+        let queued = Arc::new(QueuedView {
+            engine: engine.clone(),
+            commands: Mutex::default(),
+        });
+        let page: Page = Rc::new(RefCell::new(Some(PageSession::new(queued.clone()))));
+        let attach =
+            || tilo_ui_model::widget::WebView::new(queued.clone()).with_page(Some(page.clone()));
+        let mut view = attach();
+        let local = "https://paper.example.test/local";
+        let sports = "https://paper.example.test/sports";
+        let final_url = "https://paper.example.test/results";
+        let inspect = || {
+            let Ok(Asked::Waiting(read)) = ask_with_picker(
+                &page,
+                r#"{"op":"outline"}"#,
+                None,
+                None,
+                tilo_webview::PageActor::listed("reader"),
+                false,
+                PageAccess::Inspect,
+            ) else {
+                panic!("the reader can ask for an outline")
+            };
+            let replies = answers(&page);
+            assert_eq!(replies.len(), 1);
+            assert_eq!(replies[0].0, read);
+            serde_json::from_str::<serde_json::Value>(&replies[0].1).unwrap()
+        };
+        engine.send(WebViewCommand::Navigate(local.into()));
+        assert_eq!(inspect()["url"], local);
+        let before = engine.commands().len();
+        view.open_at(Some(sports.into()));
+        let early = inspect();
+        assert_eq!(
+            early["ok"], false,
+            "the view still read the previous article: {early}"
+        );
+        assert_eq!(engine.commands().len(), before);
+        let id = match queued.commands.lock().unwrap().as_slice() {
+            [
+                WebViewCommand::ScopedNavigation {
+                    request_id,
+                    command: NavigationCommand::Navigate { url },
+                },
+            ] if url == sports => *request_id,
+            _ => panic!("the view needs a single owned navigation"),
+        };
+        let finish = |request_id, uri: &str| {
+            engine.push_event(WebViewEvent::NavigationOutcome {
+                request_id,
+                uri: uri.into(),
+                error: None,
+            });
+        };
+        engine.send(WebViewCommand::Navigate(sports.into()));
+        finish(id + 100, sports);
+        assert_eq!(inspect()["ok"], false);
+        engine.send(WebViewCommand::Navigate(final_url.into()));
+        assert_eq!(inspect()["ok"], false);
+        finish(id, final_url);
+        assert_eq!(inspect()["url"], final_url);
+        drop(view);
+        let mut again = attach();
+        again.open_at(Some(final_url.into()));
+        assert_eq!(queued.commands.lock().unwrap().len(), 1);
+        assert_eq!(inspect()["url"], final_url);
+
+        // A link followed within the page has no view command to acknowledge.
+        // Deliver its address before its load finishes, across a new attachment.
+        engine.send(WebViewCommand::Navigate(local.into()));
+        let events = engine.drain_events();
+        assert!(matches!(events.first(), Some(WebViewEvent::UriChanged(uri)) if uri == local));
+        engine.push_event(WebViewEvent::UriChanged(local.into()));
+        let mut linked = attach();
+        linked.open_at(Some(local.into()));
+        assert_eq!(queued.commands.lock().unwrap().len(), 1);
+        assert_eq!(inspect()["ok"], false);
+        engine.push_event(WebViewEvent::LoadFinishedAt { uri: local.into() });
+        assert_eq!(inspect()["url"], local);
     }
 
     #[test]

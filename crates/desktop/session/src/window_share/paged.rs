@@ -249,6 +249,25 @@ impl WindowShares {
         }
     }
 
+    /// Input arrives before this turn's share commands and page offers are settled.
+    /// A previous picture seat cannot act in the page taking that picture's place.
+    pub(super) fn still_picture_input(
+        &mut self,
+        tree: &Layout,
+        pages: &PageTracks,
+        tab: TabId,
+        app: &str,
+    ) -> bool {
+        self.drawn(tree, pages, tab, app) == Drawn::Pictures
+            && !self.commands.iter().any(|command| {
+                matches!(command,
+                    super::ShareCommand::Stop { tab: stopped }
+                    | super::ShareCommand::Close { tab: stopped }
+                    | super::ShareCommand::AllowInput { tab: stopped, on: None | Some(false) }
+                    if *stopped == tab)
+            })
+    }
+
     /// Settle which shares are their window's page, before any share starts this pass.
     ///
     /// A window shared as pictures whose app is now known to draw its page stops going out as

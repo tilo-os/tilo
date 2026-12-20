@@ -386,6 +386,22 @@ impl WebView {
         }
     }
 
+    /// A history gesture on the window's page uses the same navigation
+    /// ownership as its toolbar. A detached view cannot steer a replacement.
+    fn navigate_history(&self, direction: NavDirection) -> bool {
+        let command = match direction {
+            NavDirection::Back => WebViewCommand::GoBack,
+            NavDirection::Forward => WebViewCommand::GoForward,
+        };
+        if let Some(page) = &self.session {
+            return page.borrow_mut().as_mut().is_some_and(|session| {
+                Arc::ptr_eq(session.engine(), &self.engine) && session.try_command(command).is_ok()
+            });
+        }
+        self.engine.send(command);
+        true
+    }
+
     /// The session can switch to an isolated profile or take an account's engine while
     /// its view stays mounted. Retire the old page and its input together. The address
     /// the replacement shows is its own, never replay the last page's navigation.
@@ -1599,13 +1615,13 @@ impl Widget for WebView {
                     }
                     winit::event::MouseButton::Back => {
                         if down {
-                            self.engine.send(WebViewCommand::GoBack);
+                            self.navigate_history(NavDirection::Back);
                             *ctx.handled = true;
                         }
                     }
                     winit::event::MouseButton::Forward => {
                         if down {
-                            self.engine.send(WebViewCommand::GoForward);
+                            self.navigate_history(NavDirection::Forward);
                             *ctx.handled = true;
                         }
                     }
@@ -1735,11 +1751,7 @@ impl Widget for WebView {
         if self.awaiting_paint {
             return false;
         }
-        self.engine.send(match dir {
-            NavDirection::Back => WebViewCommand::GoBack,
-            NavDirection::Forward => WebViewCommand::GoForward,
-        });
-        true
+        self.navigate_history(dir)
     }
 
     fn is_focusable(&self) -> bool {

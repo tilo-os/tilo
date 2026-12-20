@@ -77,6 +77,15 @@ struct Drawing {
     paused: Option<tilo_webview::Frame>,
 }
 
+/// After the view requests a new document, neither a visual event nor a
+/// failed load proves that the old renderer has been replaced.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ViewLoad {
+    Idle,
+    Waiting(u32),
+    Interrupted,
+}
+
 /// One app window's page: its engine, the actions waiting for an answer, and the events its
 /// view shows.
 pub struct PageSession {
@@ -93,9 +102,12 @@ pub struct PageSession {
     next: u32,
     /// The actions whose answers have not come.
     waiting: BTreeSet<u32>,
-    /// The navigations whose answers have not come, by the address each goes to: a load's
-    /// failure names its address, never the action that asked for it.
+    /// Named callers' reads of this document, until handed back to the window.
+    document_reads: BTreeSet<u32>,
+    /// Every admitted navigation until its own terminal outcome. Only app actions
+    /// also have a waiting caller. History and reload have no target address yet.
     navigating: HashMap<u32, String>,
+    view_load: ViewLoad,
     /// The address the page showed last: a navigation within the document it is on commits
     /// no new document, so it has nothing to wait for.
     shown: String,
@@ -180,7 +192,9 @@ impl PageSession {
             history_snapshot: 1,
             next: 0,
             waiting: BTreeSet::new(),
+            document_reads: BTreeSet::new(),
             navigating: HashMap::new(),
+            view_load: ViewLoad::Idle,
             shown: String::new(),
             view_address: None,
             available: false,
@@ -306,14 +320,20 @@ impl PageSession {
         if address.is_empty() || self.view_address.as_ref() == Some(&address) {
             return;
         }
+        // A link followed inside the document may already have changed the
+        // address. Reattaching its view must not send it there a second time.
+        if self.ordinary_page() {
+            self.poll();
+        }
         if !self.arriving()
             && !self.shows_address(&address)
             && !self.navigating.values().any(|target| target == &address)
+            && let Err(error) = self.try_command(WebViewCommand::Navigate(address.clone()))
         {
-            self.drawn = None;
-            self.reset_logins();
-            self.available = false;
-            self.engine.send(WebViewCommand::Navigate(address.clone()));
+            self.events.push_back(WebViewEvent::LoadFailed {
+                uri: address.clone(),
+                error,
+            });
         }
         self.view_address = Some(address);
     }
@@ -329,6 +349,7 @@ impl PageSession {
             && self.account.is_none()
             && self.panel.is_none()
             && self.navigating.is_empty()
+            && self.view_load == ViewLoad::Idle
             && !self.shown.is_empty())
         .then_some(self.shown.as_str())
     }
@@ -385,6 +406,25 @@ impl PageSession {
         true
     }
 
+    /// A pending read and a reply already in this batch can both describe the
+    /// retired document, including on a reload of the very same address.
+    fn retire_drawing(&mut self) {
+        self.drawn = None;
+        if self.document_reads.is_empty() {
+            return;
+        }
+        let stale = || PageFailure::new("refused", "The page changed before the read finished");
+        for (id, answer) in &mut self.answers {
+            if self.document_reads.remove(id) && answer.is_ok() {
+                *answer = Err(stale());
+            }
+        }
+        for id in std::mem::take(&mut self.document_reads) {
+            self.cancel(id);
+            self.answers.push((id, Err(stale())));
+        }
+    }
+
     /// The main view calls this for a fitting picture drawn into its scene,
     /// never for a proposed frame or a measurement.
     pub fn painted(&mut self, frame: &tilo_webview::Frame) {
@@ -433,7 +473,21 @@ impl PageSession {
 
     /// Send a command admitted by the window that answers the app immediately.
     /// Later replies naming an earlier binding cannot run actions in this one.
-    pub fn command(&mut self, mut command: WebViewCommand) {
+    pub fn command(&mut self, command: WebViewCommand) {
+        if let Err(error) = self.try_command(command) {
+            self.events.push_back(WebViewEvent::LoadFailed {
+                uri: self.shown.clone(),
+                error,
+            });
+        }
+    }
+
+    /// An immediate command can still fail admission. Once queued, ordinary
+    /// history and reload must fence reads even before the first engine event.
+    ///
+    /// # Errors
+    /// The engine could not reserve the navigation or enqueue its command.
+    pub fn try_command(&mut self, mut command: WebViewCommand) -> Result<(), String> {
         match &mut command {
             WebViewCommand::PrintToPdf { request_id }
             | WebViewCommand::ExtensionList { request_id }
@@ -448,17 +502,62 @@ impl PageSession {
                 *request_id = self.binding;
             }
             WebViewCommand::NavigateToHistoryEntry { request_id, .. } => {
-                self.drawn = None;
                 *request_id = self.history_snapshot;
-                self.reset_logins();
-            }
-            WebViewCommand::Reload | WebViewCommand::GoBack | WebViewCommand::GoForward => {
-                self.drawn = None;
-                self.reset_logins();
             }
             _ => {}
         }
-        self.engine.send(command);
+        let navigation = match &command {
+            WebViewCommand::Navigate(url) => {
+                self.available = false;
+                if self.ordinary_page() {
+                    self.view_load = ViewLoad::Interrupted;
+                }
+                NavigationCommand::Navigate { url: url.clone() }
+            }
+            WebViewCommand::NavigateToHistoryEntry { request_id, id } => {
+                NavigationCommand::HistoryEntry {
+                    history_request_id: *request_id,
+                    id: *id,
+                }
+            }
+            WebViewCommand::GoBack => NavigationCommand::Back,
+            WebViewCommand::GoForward => NavigationCommand::Forward,
+            WebViewCommand::Reload => NavigationCommand::Reload,
+            _ => {
+                self.engine.send(command);
+                return Ok(());
+            }
+        };
+        self.retire_drawing();
+        self.reset_logins();
+        // Keep the wider visual URL range. A visual-only load has no
+        // receipt, so it cannot reopen inspection by itself.
+        if !self.ordinary_page()
+            || matches!(&navigation, NavigationCommand::Navigate { url }
+                if url.len() > NavigationCommand::MAX_URL_BYTES)
+        {
+            self.engine.send(command);
+            return Ok(());
+        }
+        self.next = self.next.wrapping_add(1);
+        self.start_navigation(self.next, navigation)
+    }
+
+    fn start_navigation(&mut self, id: u32, navigation: NavigationCommand) -> Result<(), String> {
+        let address = match &navigation {
+            NavigationCommand::Navigate { url } => url.clone(),
+            _ => String::new(),
+        };
+        self.engine.navigate_owned(id, navigation)?;
+        if self.view_load != ViewLoad::Idle {
+            self.view_load = ViewLoad::Waiting(id);
+        }
+        self.navigating.insert(id, address);
+        Ok(())
+    }
+
+    fn ordinary_page(&self) -> bool {
+        !self.is_private() && !self.arriving() && self.account.is_none()
     }
 
     /// Every incoming engine action, including a navigation, has its own
@@ -479,10 +578,41 @@ impl PageSession {
     /// Ask the page to do something as `actor` (`None` for the one unnamed actor a window has
     /// always had), and answer its id: the answer comes in [`Self::poll`] and [`Self::answers`].
     pub fn ask(&mut self, actor: Option<PageActor>, request: PageRequest) -> u32 {
+        // Tab logs and waits can span navigations. An operation can itself
+        // navigate, and its caller still needs the original outcome.
+        let document_read = actor.is_some()
+            && self.ordinary_page()
+            && request.only_observes()
+            && !matches!(
+                request,
+                PageRequest::Log { .. }
+                    | PageRequest::Network { .. }
+                    | PageRequest::Console { .. }
+                    | PageRequest::Settle { .. }
+            );
+        if document_read {
+            // Consume changes preceding this read before giving it an id.
+            self.poll();
+        }
         if !self.start_page_call(actor.as_ref()) {
             return self.next;
         }
         let request_id = self.next;
+        if document_read {
+            if !self.navigating.is_empty() || self.view_load != ViewLoad::Idle || self.asks.loading
+            {
+                self.waiting.remove(&request_id);
+                let why = if self.view_load == ViewLoad::Interrupted {
+                    "The window could not confirm the new page"
+                } else {
+                    "The page is still navigating"
+                };
+                self.answers
+                    .push((request_id, Err(PageFailure::new("refused", why))));
+                return request_id;
+            }
+            self.document_reads.insert(request_id);
+        }
         self.engine.send(WebViewCommand::Page {
             request_id,
             actor,
@@ -494,11 +624,17 @@ impl PageSession {
     /// Stop waiting for `action`: whoever asked gave up, and the page must not hold the next
     /// action behind this one.
     pub fn cancel(&mut self, action: u32) {
+        if self.document_reads.remove(&action) {
+            self.answers.retain(|(id, _)| *id != action);
+        }
         if self.cancel_login(action) {
             return;
         }
         if self.waiting.remove(&action) {
             if self.navigating.remove(&action).is_some() {
+                if self.view_load == ViewLoad::Waiting(action) {
+                    self.view_load = ViewLoad::Interrupted;
+                }
                 self.engine
                     .send(WebViewCommand::CancelScopedNavigation { request_id: action });
             } else {
@@ -519,30 +655,38 @@ impl PageSession {
     /// Navigate for the caller the window admitted, under the same profile
     /// check as a read or an operation in the document.
     pub fn navigate_for(&mut self, actor: Option<&PageActor>, url: String) -> u32 {
+        // A site may have moved since the last frame. Decide whether only
+        // the fragment changes against the latest address the engine sent.
+        if self.ordinary_page() {
+            self.poll();
+        }
         if !self.start_page_call(actor) {
             return self.next;
         }
         let request_id = self.next;
-        self.drawn = None;
+        self.retire_drawing();
         // A navigation to another place in the document the page is on commits nothing: there
         // is no load to wait for, and a read after it reads that same document.
-        if self.shown != url && without_fragment(&self.shown) == without_fragment(&url) {
+        if self.shown != url
+            && (!self.ordinary_page()
+                || (self.available
+                    && self.navigating.is_empty()
+                    && self.view_load == ViewLoad::Idle))
+            && without_fragment(&self.shown) == without_fragment(&url)
+        {
             self.engine.send(WebViewCommand::Navigate(url.clone()));
             self.waiting.remove(&request_id);
             self.answers.push((request_id, Ok(navigation_reply(url))));
             return request_id;
         }
         self.reset_logins();
-        self.navigating.insert(request_id, url.clone());
-        if let Err(why) = self
-            .engine
-            .navigate_owned(request_id, NavigationCommand::Navigate { url: url.clone() })
+        if let Err(why) =
+            self.start_navigation(request_id, NavigationCommand::Navigate { url: url.clone() })
         {
             // The engine refused the navigation outright: answer now, so nobody waits on a
             // navigation that never started, and say it where the page would be, as a failed
             // unowned navigation does.
             self.waiting.remove(&request_id);
-            self.navigating.remove(&request_id);
             self.events.push_back(WebViewEvent::LoadFailed {
                 uri: url,
                 error: why.clone(),
@@ -555,10 +699,19 @@ impl PageSession {
 
     /// Answer the navigation `request_id` as it ended, when the app still waits on it.
     fn navigation_answered(&mut self, request_id: u32, uri: String, error: Option<&String>) {
+        if self.navigating.remove(&request_id).is_none() {
+            return;
+        }
+        if self.view_load == ViewLoad::Waiting(request_id) {
+            self.view_load = if error.is_some() {
+                ViewLoad::Interrupted
+            } else {
+                ViewLoad::Idle
+            };
+        }
         if !self.waiting.remove(&request_id) {
             return;
         }
-        self.navigating.remove(&request_id);
         let answer = match error {
             None => Ok(navigation_reply(uri)),
             Some(why) => Err(PageFailure::new("refused", why.clone())),
@@ -593,7 +746,7 @@ impl PageSession {
                 // A document finished loading: what video it shows is asked for once it is
                 // there, so the app can offer to float it and the window has it to hand.
                 WebViewEvent::LoadFinished | WebViewEvent::LoadFinishedAt { .. } => {
-                    self.drawn = None;
+                    self.retire_drawing();
                     if matches!(&event, WebViewEvent::LoadFinishedAt { uri } if uri == &self.shown)
                     {
                         self.available = true;
@@ -609,7 +762,8 @@ impl PageSession {
                     }
                     // An answer to an action cancelled meanwhile is dropped: nobody waits for
                     // it, and the page settled it as asked.
-                    if self.waiting.remove(request_id) {
+                    if !self.navigating.contains_key(request_id) && self.waiting.remove(request_id)
+                    {
                         self.answers.push((*request_id, result.clone()));
                     }
                     continue;
@@ -826,31 +980,26 @@ impl PageSession {
                 } => {
                     self.navigation_answered(*request_id, uri.clone(), error.as_ref());
                 }
-                // A load the engine could not start names its address, never the action that
-                // asked for it: the one navigation waiting on that address ends as it did.
-                WebViewEvent::LoadFailed { uri, error } => {
-                    self.drawn = None;
+                // A visual failure has no owner. It can belong to an earlier
+                // load at the same URL, even while a retry is queued.
+                WebViewEvent::LoadFailed { .. } => {
+                    self.retire_drawing();
                     self.available = false;
-                    let failed = self
-                        .navigating
-                        .iter()
-                        .find(|(_, address)| address.as_str() == uri.as_str())
-                        .map(|(request_id, _)| *request_id);
-                    if let Some(request_id) = failed {
-                        self.navigation_answered(request_id, uri.clone(), Some(error));
-                    }
                 }
                 // The address the page shows: a navigation to another place in this document
                 // has nothing to commit, and is answered without waiting for a load.
                 WebViewEvent::UriChanged(uri) => {
-                    self.drawn = None;
+                    self.retire_drawing();
                     self.shown.clone_from(uri);
                     self.available = true;
                 }
                 WebViewEvent::RendererTerminated
                 | WebViewEvent::TabClosed
                 | WebViewEvent::TabDetached => {
-                    self.drawn = None;
+                    self.retire_drawing();
+                    if self.ordinary_page() {
+                        self.view_load = ViewLoad::Interrupted;
+                    }
                     self.available = false;
                     self.asks.loading = false;
                 }
@@ -1118,6 +1267,9 @@ impl PageSession {
 
     /// The answers that came since the last call, oldest first.
     pub fn answers(&mut self) -> Vec<(u32, Result<PageReply, PageFailure>)> {
+        for (id, _) in &self.answers {
+            self.document_reads.remove(id);
+        }
         std::mem::take(&mut self.answers)
     }
 
@@ -2919,7 +3071,407 @@ mod tests {
         assert!(session.panel_engine().is_some());
     }
 
-    /// An action nobody waits for any more is dropped, and the page is told to stop it.
+    /// Like a busy host, accept the command but leave the first article in the
+    /// renderer until the test dispatches the queued navigation.
+    #[test]
+    fn document_reads_cannot_overtake_queued_history_or_reload() {
+        use tilo_webview::WebViewEngine;
+        struct Busy {
+            engine: Arc<TestEngine>,
+            queued: std::sync::Mutex<Option<WebViewCommand>>,
+        }
+        impl WebViewEngine for Busy {
+            fn send(&self, command: WebViewCommand) {
+                match command {
+                    WebViewCommand::GoBack
+                    | WebViewCommand::GoForward
+                    | WebViewCommand::Reload
+                    | WebViewCommand::ScopedNavigation { .. } => {
+                        assert!(self.queued.lock().unwrap().replace(command).is_none());
+                    }
+                    _ => self.engine.send(command),
+                }
+            }
+            fn navigate_owned(
+                &self,
+                request_id: u32,
+                command: NavigationCommand,
+            ) -> Result<(), String> {
+                self.send(WebViewCommand::ScopedNavigation {
+                    request_id,
+                    command,
+                });
+                Ok(())
+            }
+            fn frames(&self) -> tilo_webview::FrameSlot {
+                self.engine.frames()
+            }
+            fn drain_events(&self) -> Vec<WebViewEvent> {
+                self.engine.drain_events()
+            }
+        }
+        let engine = TestEngine::new();
+        let busy = Arc::new(Busy {
+            engine: engine.clone(),
+            queued: std::sync::Mutex::new(None),
+        });
+        let mut page = PageSession::new(busy.clone());
+        let local = "https://paper.example.test/local";
+        let sports = "https://paper.example.test/sports";
+        for url in [local, sports] {
+            engine.send(WebViewCommand::Navigate(url.into()));
+            page.poll();
+        }
+        let reader = PageActor::listed("reader");
+        let outline = || PageRequest::Outline {
+            from: None,
+            frame: None,
+        };
+        for (command, destination) in [
+            (WebViewCommand::GoBack, local),
+            (WebViewCommand::GoForward, sports),
+            (WebViewCommand::Reload, sports),
+        ] {
+            page.command(command);
+            let read = page.ask(reader.clone(), outline());
+            let log = page.ask(reader.clone(), PageRequest::Log { since: 0 });
+            page.poll();
+            let results = page.answers();
+            assert!(
+                matches!(results.as_slice(), [(id, Err(why)), (other, Ok(_))]
+                if *id == read && why.code == "refused" && *other == log),
+                "read overtook navigation: {results:?}"
+            );
+            assert!(!engine.commands().iter().any(
+                |cmd| matches!(cmd, WebViewCommand::Page { request_id, .. } if *request_id == read)
+            ));
+            engine.send(busy.queued.lock().unwrap().take().unwrap());
+            page.poll();
+            let fresh = page.ask(reader.clone(), outline());
+            page.poll();
+            assert!(matches!(page.answers().as_slice(), [(id, Ok(answer))]
+                if *id == fresh && answer.url == destination));
+        }
+    }
+
+    #[test]
+    fn document_reads_require_a_new_receipt_after_an_interrupted_view_load() {
+        let engine = TestEngine::new();
+        engine.hold_navigation_outcomes();
+        let mut page = PageSession::new(engine.clone());
+        let article = "https://paper.example.test/weather";
+        let read = |page: &mut PageSession| {
+            let id = page.ask(
+                PageActor::listed("reader"),
+                PageRequest::Fields { frame: None },
+            );
+            page.poll();
+            let mut answers = page.answers();
+            assert_eq!(answers.len(), 1);
+            let (answered, result) = answers.pop().unwrap();
+            assert_eq!(answered, id);
+            result
+        };
+        page.open_at(article.into());
+        let first = match engine.commands().as_slice() {
+            [WebViewCommand::ScopedNavigation { request_id, .. }] => *request_id,
+            _ => panic!("a view load needs an owner"),
+        };
+        let replacement = page.navigate(article.into());
+        page.cancel(replacement);
+        engine.release_navigation(replacement);
+        engine.release_navigation(first);
+        assert_eq!(read(&mut page).unwrap_err().code, "refused");
+        assert!(!page.can_resume(article));
+
+        let retry = page.navigate(article.into());
+        // Chromium retires the renderer before it fails the owner.
+        engine.push_event(WebViewEvent::RendererTerminated);
+        engine.push_event(WebViewEvent::NavigationOutcome {
+            request_id: retry,
+            uri: article.into(),
+            error: Some("Renderer terminated".into()),
+        });
+        engine.release_navigation(retry);
+        page.poll();
+        assert!(matches!(page.answers().as_slice(), [(id, Err(why))]
+            if *id == retry && why.message == "Renderer terminated"));
+        assert_eq!(read(&mut page).unwrap_err().code, "refused");
+
+        let fresh = page.navigate(article.into());
+        engine.release_navigation(fresh);
+        page.poll();
+        assert!(matches!(page.answers().as_slice(), [(id, Ok(_))] if *id == fresh));
+        assert_eq!(read(&mut page).unwrap().url, article);
+    }
+
+    #[test]
+    fn document_reads_cannot_follow_an_unconfirmed_visual_only_address() {
+        let engine = TestEngine::new();
+        let mut page = PageSession::new(engine.clone());
+        let long = format!(
+            "https://paper.example.test/{}",
+            "x".repeat(NavigationCommand::MAX_URL_BYTES)
+        );
+        page.open_at(long.clone());
+        assert_eq!(engine.current_uri(), Some(long));
+        let reader = PageActor::listed("reader");
+        let read = page.ask(reader.clone(), PageRequest::Fields { frame: None });
+        page.poll();
+        assert!(
+            matches!(page.answers().as_slice(), [(id, Err(why))] if *id == read && why.code == "refused")
+        );
+        let gone = "https://paper.example.test/gone";
+        engine.fail_address(gone, "Article unavailable");
+        page.open_at(gone.into());
+        let failed = page.ask(reader.clone(), PageRequest::Fields { frame: None });
+        page.poll();
+        assert!(matches!(page.answers().as_slice(), [(id, Err(_))] if *id == failed));
+        assert!(std::iter::from_fn(|| page.next_event()).any(|event|
+            matches!(event, WebViewEvent::LoadFailed { uri, error } if uri == gone && error == "Article unavailable")));
+        let local = "https://paper.example.test/local";
+        page.open_at(local.into());
+        let fresh = page.ask(reader, PageRequest::Fields { frame: None });
+        page.poll();
+        assert!(
+            matches!(page.answers().as_slice(), [(id, Ok(reply))] if *id == fresh && reply.url == local)
+        );
+    }
+
+    #[test]
+    fn document_reads_ignore_unowned_failures_and_recycled_outcomes() {
+        let engine = TestEngine::new();
+        let mut page = PageSession::new(engine.clone());
+        let url = "https://paper.example.test/local";
+        engine.hold_navigation_outcomes();
+        let nav = page.navigate(url.into());
+        engine.push_event(WebViewEvent::LoadFailed {
+            uri: url.into(),
+            error: "older load".into(),
+        });
+        engine.push_event(WebViewEvent::PageResult {
+            request_id: nav,
+            result: Ok(navigation_reply("https://paper.example.test/old".into())),
+        });
+        page.poll();
+        assert!(
+            page.waiting_for(nav),
+            "an unowned failure ended the new navigation"
+        );
+        engine.release_navigation(nav);
+        page.poll();
+        assert!(matches!(page.answers().as_slice(), [(id, Ok(_))] if *id == nav));
+        let reader = PageActor::listed("reader");
+        let cancelled = page.ask(reader.clone(), PageRequest::Fields { frame: None });
+        page.cancel(cancelled);
+        let read = page.ask(reader, PageRequest::Fields { frame: None });
+        engine.push_event(WebViewEvent::PageResult {
+            request_id: cancelled,
+            result: Ok(navigation_reply("https://paper.example.test/old".into())),
+        });
+        engine.push_event(WebViewEvent::NavigationOutcome {
+            request_id: nav,
+            uri: url.into(),
+            error: Some("late".into()),
+        });
+        page.poll();
+        assert!(matches!(page.answers().as_slice(), [(id, Ok(_))] if *id == read));
+    }
+
+    #[test]
+    fn document_reads_distinguish_a_fragment_from_returning_to_a_previous_article() {
+        let engine = TestEngine::new();
+        let mut page = PageSession::new(engine.clone());
+        let article = "https://paper.example.test/weather";
+        page.open_at(article.into());
+        page.poll();
+        let reader = PageActor::listed("reader");
+        let read =
+            |page: &mut PageSession| page.ask(reader.clone(), PageRequest::Fields { frame: None });
+        let previous = read(&mut page);
+        let fragment = page.navigate(format!("{article}#today"));
+        page.poll();
+        assert!(
+            matches!(page.answers().as_slice(), [(id, Err(why)), (nav, Ok(_))]
+            if *id == previous && why.code == "refused" && *nav == fragment)
+        );
+        let current = read(&mut page);
+        page.poll();
+        assert!(matches!(page.answers().as_slice(), [(id, Ok(_))] if *id == current));
+
+        // A site-initiated change was reported since the window last polled.
+        // Going back to weather is now a full navigation, even with a fragment.
+        engine.push_event(WebViewEvent::UriChanged(
+            "https://paper.example.test/sports".into(),
+        ));
+        engine.hold_navigation_outcomes();
+        let back = page.navigate(format!("{article}#tomorrow"));
+        let early = read(&mut page);
+        page.poll();
+        assert!(page.waiting_for(back));
+        assert!(matches!(page.answers().as_slice(), [(id, Err(why))]
+            if *id == early && why.code == "refused"));
+        engine.release_navigation(back);
+        page.poll();
+        assert!(matches!(page.answers().as_slice(), [(id, Ok(_))] if *id == back));
+    }
+
+    #[test]
+    fn document_reads_after_stop_wait_for_the_matching_outcome() {
+        let engine = TestEngine::new();
+        let mut page = PageSession::new(engine.clone());
+        let url = "https://paper.example.test/local";
+        page.open_at(url.into());
+        page.poll();
+        engine.hold_navigation_outcomes();
+        page.command(WebViewCommand::Reload);
+        let reload = engine
+            .commands()
+            .into_iter()
+            .find_map(|command| match command {
+                WebViewCommand::ScopedNavigation {
+                    request_id,
+                    command: NavigationCommand::Reload,
+                } => Some(request_id),
+                _ => None,
+            })
+            .unwrap();
+        page.command(WebViewCommand::StopLoading);
+        assert!(engine.commands().contains(&WebViewCommand::StopLoading));
+        let fields = |page: &mut PageSession| {
+            page.ask(
+                PageActor::listed("reader"),
+                PageRequest::Fields { frame: None },
+            )
+        };
+        let blocked = fields(&mut page);
+        page.poll();
+        assert!(
+            matches!(page.answers().as_slice(), [(id, Err(why))] if *id == blocked && why.code == "refused")
+        );
+        engine.push_event(WebViewEvent::NavigationOutcome {
+            request_id: reload,
+            uri: url.into(),
+            error: Some("Navigation was stopped".into()),
+        });
+        let retry = fields(&mut page);
+        page.poll();
+        assert!(
+            matches!(page.answers().as_slice(), [(id, Ok(reply))] if *id == retry && reply.url == url)
+        );
+
+        let nav = page.navigate("https://paper.example.test/sports".into());
+        page.cancel(nav);
+        assert!(
+            engine
+                .commands()
+                .contains(&WebViewCommand::CancelScopedNavigation { request_id: nav })
+        );
+        engine.release_navigation(nav);
+        page.poll();
+        assert!(page.answers().is_empty());
+        assert!(!page.waiting_for(nav));
+    }
+
+    #[test]
+    fn document_reads_wait_for_a_committed_navigation() {
+        let engine = TestEngine::new();
+        engine.hold_navigation_outcomes();
+        let mut page = PageSession::new(engine.clone());
+        let article = "https://paper.example.test/weather";
+        let nav = page.navigate(article.into());
+        let read = || PageRequest::Outline {
+            from: None,
+            frame: None,
+        };
+        let actor = PageActor::listed("reader");
+        let early = page.ask(actor.clone(), read());
+        page.poll();
+        assert!(matches!(page.answers().as_slice(), [(id, Err(failure))]
+            if *id == early && failure.code == "refused"));
+        assert!(
+            !engine
+                .commands()
+                .iter()
+                .any(|cmd| matches!(cmd, WebViewCommand::Page { .. }))
+        );
+        assert!(page.waiting_for(nav));
+        engine.release_navigation(nav);
+        page.poll();
+        assert!(matches!(page.answers().as_slice(), [(id, Ok(_))] if *id == nav));
+        let fresh = page.ask(actor, read());
+        page.poll();
+        assert!(matches!(page.answers().as_slice(), [(id, Ok(reply))]
+            if *id == fresh && reply.url == article));
+    }
+
+    #[test]
+    fn document_reads_retire_even_when_a_reload_keeps_the_address() {
+        let engine = TestEngine::new();
+        let mut page = PageSession::new(engine);
+        let article = "https://paper.example.test/local";
+        let reader = PageActor::listed("reader");
+        let outline = || PageRequest::Outline {
+            from: None,
+            frame: None,
+        };
+        page.open_at(article.into());
+        let first = page.ask(reader.clone(), outline());
+        page.poll();
+        assert!(matches!(page.answers().as_slice(), [(id, Ok(reply))]
+            if *id == first && reply.url == article));
+
+        // An already buffered answer and one still in the engine's queue.
+        let fields = page.ask(reader.clone(), PageRequest::Fields { frame: None });
+        page.poll();
+        let read = page.ask(reader.clone(), outline());
+        page.command(WebViewCommand::Reload);
+        page.poll();
+        let answers = page.answers();
+        assert_eq!(answers.len(), 2);
+        for ((id, result), expected) in answers.into_iter().zip([fields, read]) {
+            assert_eq!(id, expected);
+            assert_eq!(result.unwrap_err().code, "refused");
+        }
+        assert!(!page.waiting_for(read));
+        let fresh = page.ask(reader, outline());
+        page.poll();
+        assert!(matches!(page.answers().as_slice(), [(id, Ok(reply))]
+            if *id == fresh && reply.url == article));
+    }
+
+    #[test]
+    fn document_reads_drop_old_results_without_rewriting_other_outcomes() {
+        let engine = TestEngine::new();
+        let mut page = PageSession::new(engine.clone());
+        let reader = PageActor::listed("reader");
+        let fields = || PageRequest::Fields { frame: None };
+        let cancelled = page.ask(reader.clone(), fields());
+        page.cancel(cancelled);
+        let buffered = page.ask(reader.clone(), fields());
+        page.poll();
+        page.cancel(buffered);
+        engine.push_page_reply(Err(PageFailure::new("denied", "Reading was declined")));
+        let refused = page.ask(reader.clone(), fields());
+        let read = page.ask(reader.clone(), fields());
+        let log = page.ask(reader.clone(), PageRequest::Log { since: 0 });
+        // The engine reports a different document after answering, in the same batch.
+        engine.push_event(WebViewEvent::UriChanged(
+            "https://paper.example.test/sport".into(),
+        ));
+        page.poll();
+        assert!(matches!(page.answers().as_slice(),
+            [(a, Err(denied)), (b, Err(stale)), (c, Ok(_))]
+            if *a == refused && denied.code == "denied" && *b == read
+                && stale.code == "refused" && *c == log));
+        let last = page.ask(reader, fields());
+        engine.push_event(WebViewEvent::RendererTerminated);
+        page.poll();
+        assert!(matches!(page.answers().as_slice(), [(id, Err(_))] if *id == last));
+        page.poll();
+        assert!(page.answers().is_empty());
+    }
+
     #[test]
     fn a_cancelled_action_holds_neither_the_page_nor_an_answer() {
         let engine: SharedEngine = TestEngine::new();

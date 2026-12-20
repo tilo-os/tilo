@@ -1165,13 +1165,10 @@ impl AppBrokerState {
     /// published, so a call still naming it on that app's records reaches the app rather than a
     /// connection that takes nothing.
     pub(super) fn note_closed_connection(&self, peer_id: u64) {
-        let published = self.publishers.surfaces.lock().ok().and_then(|surfaces| {
-            surfaces
-                .get(&peer_id)
-                .map(|surface| (surface.route.cluster_id.clone(), surface.app_id.clone()))
-        });
-        if let Some((workspace, app)) = published {
-            self.launchable.note_closed(peer_id, &workspace, &app);
+        if let Ok(surfaces) = self.publishers.surfaces.lock()
+            && let Some(surface) = surfaces.get(&peer_id)
+        {
+            self.launchable.note_closed(surface);
         }
     }
 

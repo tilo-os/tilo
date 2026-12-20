@@ -10331,6 +10331,61 @@ mod recovering_pages {
 }
 
 #[test]
+fn a_page_reader_sees_the_owners_committed_navigation_without_receiving_control() {
+    use serde_json::json;
+    use tilo_webview::{PageRequest, WebViewCommand, test_engine::TestEngine};
+
+    let (mut app, mut window) = window();
+    let engine = TestEngine::new();
+    window
+        .page
+        .borrow_mut()
+        .replace(tilo_page_engine::PageSession::new(engine.clone()));
+    let mut reader = page_agent("reader", None);
+    reader.access = wire::PageAccess::Inspect;
+    let article = "https://paper.example.test/metro";
+    let navigate = json!({"op":"navigate", "url":article});
+    let opened = page_answer(&mut app, &mut window, 1, Some(page_owner()), &navigate);
+    assert_eq!(opened["ok"], true);
+    assert_eq!(opened["url"], article);
+    let denied = page_answer(
+        &mut app,
+        &mut window,
+        2,
+        Some(reader.clone()),
+        &json!({"op":"navigate", "url":"https://paper.example.test/sport"}),
+    );
+    assert_eq!(denied["ok"], false);
+    let read = page_answer(
+        &mut app,
+        &mut window,
+        3,
+        Some(reader),
+        &json!({"op":"outline"}),
+    );
+    assert_eq!(read["ok"], true);
+    assert_eq!(read["url"], article);
+    assert!(
+        read["outline"]
+            .as_str()
+            .is_some_and(|text| text.contains(article))
+    );
+    let commands = engine.commands();
+    assert!(matches!(
+        commands.as_slice(),
+        [
+            WebViewCommand::ScopedNavigation { .. },
+            WebViewCommand::RequestMediaElement { .. },
+            WebViewCommand::Page {
+                actor: Some(_),
+                request: PageRequest::Outline { .. },
+                ..
+            }
+        ]
+    ));
+}
+
+#[test]
 fn a_page_reader_can_only_inspect_the_outline_changes_fields_and_log() {
     use serde_json::json;
     let (mut app, mut window) = window();

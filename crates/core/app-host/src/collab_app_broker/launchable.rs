@@ -8,7 +8,7 @@
 //! invoking one launches the app and admits the invocation against the
 //! surface the app publishes fresh, never against the retained copy.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -303,7 +303,48 @@ pub(super) struct LaunchableCatalogue {
     /// The workspace and app each connection that ended published, by peer id: the row a caller
     /// still holds from while it ran names that app, which a launcher starts in the connection's
     /// place.
-    closed: Mutex<BTreeMap<u64, (String, String)>>,
+    closed: Mutex<BTreeMap<u64, ClosedConnection>>,
+}
+
+struct ClosedConnection {
+    workspace: String,
+    app: String,
+    /// A page publisher can also offer ordinary app actions. Only those
+    /// exact offers may outlive the connection. Never retain a page's reads
+    /// or operations here, even if another window serves the same address.
+    relaunchable: Option<HashSet<tilo_actions::ActionAddress>>,
+}
+
+impl ClosedConnection {
+    fn from_surface(surface: &PublishedSurface) -> Self {
+        let page_app = tilo_desktop_model::window_share::page_window(&surface.app_id);
+        let page_bound = |action: &ActionDescriptor| {
+            action.contract.uses_window_page()
+                // Older page publishers lack the tag. Opening an item is
+                // still an ordinary request to show it in a window.
+                || (page_app
+                    && action.address.action != collab_types::app_actions::OPEN
+                    && super::app_asks::on_this_device(&surface.app_id, &action.resource_kind))
+        };
+        let relaunchable = (page_app || surface.actions.iter().any(page_bound)).then(|| {
+            surface
+                .actions
+                .iter()
+                .filter(|action| !page_bound(action))
+                .map(|action| {
+                    tilo_actions::ActionAddress::new(
+                        tilo_actions::selection::logical_resource_id(&action.address.resource),
+                        &action.address.action,
+                    )
+                })
+                .collect()
+        });
+        Self {
+            workspace: surface.route.cluster_id.clone(),
+            app: surface.app_id.clone(),
+            relaunchable,
+        }
+    }
 }
 
 /// How many of the most recently ended connections their app is kept for: a row listed before an
@@ -333,14 +374,13 @@ impl LaunchableCatalogue {
         }
     }
 
-    /// What `peer_id` published — `app`, in `workspace` — ended: a call still naming it, on
-    /// that app's own records there, reaches that app — which the launcher starts — rather than
-    /// a connection that takes nothing. Any other call naming it is refused as it was.
-    pub(super) fn note_closed(&self, peer_id: u64, workspace: &str, app: &str) {
+    /// Remember which calls can still reach the app once this receiver has gone.
+    pub(super) fn note_closed(&self, surface: &PublishedSurface) {
+        let connection = ClosedConnection::from_surface(surface);
         let Ok(mut closed) = self.closed.lock() else {
             return;
         };
-        closed.insert(peer_id, (workspace.to_owned(), app.to_owned()));
+        closed.insert(surface.peer_id, connection);
         while closed.len() > CLOSED_CONNECTIONS_KEPT {
             let Some(oldest) = closed.keys().next().copied() else {
                 break;
@@ -349,9 +389,24 @@ impl LaunchableCatalogue {
         }
     }
 
-    /// The workspace and app the ended connection `peer_id` published.
-    pub(super) fn closed_connection(&self, peer_id: u64) -> Option<(String, String)> {
-        self.closed.lock().ok()?.get(&peer_id).cloned()
+    /// The workspace and app a stale row can still reach through ordinary app dispatch.
+    pub(super) fn closed_connection(
+        &self,
+        peer_id: u64,
+        address: &tilo_actions::ActionAddress,
+    ) -> Option<(String, String)> {
+        let closed = self.closed.lock().ok()?;
+        let connection = closed.get(&peer_id)?;
+        if connection
+            .relaunchable
+            .as_ref()
+            .is_some_and(|rows| !rows.contains(address))
+        {
+            return None;
+        }
+        let target = (connection.workspace.clone(), connection.app.clone());
+        drop(closed);
+        Some(target)
     }
 
     /// The actions the installed package `app` offers with no record in hand, from the compiled
@@ -1425,6 +1480,135 @@ mod tests {
         assert_eq!(*launches.lock().expect("launches"), [APP]);
         let mut stream = streams.try_recv().expect("the app came up");
         assert_eq!(stream.try_recv().expect("delivered").action, "show-week");
+    }
+
+    #[test]
+    fn a_closed_page_provider_cannot_redirect_a_read_to_its_replacement() {
+        let (state, workspace) = broker(&workspace());
+        let owner = Caller::local_person("owner").in_workspace(&workspace);
+        let app = tilo_app_id::apps::BROWSER;
+        let mut read = action("read_page", tilo_actions::ConfirmationPolicy::None);
+        read.address.resource = format!("tl:{app}:page-seven");
+        read.resource_kind = format!("tl.{app}.Page");
+        read.contract.kind = tilo_actions::ActionKind::Read;
+        read.contract
+            .tags
+            .push(tilo_actions::WINDOW_PAGE_TAG.into());
+        let window = |peer_id| PublishedSurface {
+            peer_id,
+            app_id: app.into(),
+            route: CrdtRoute::app(app, &workspace),
+            actions: vec![read.clone()],
+            live: true,
+        };
+        let ask = |provider| {
+            invoke_with(
+                &state,
+                &owner,
+                provider,
+                &read.address,
+                InvokeArgument::None,
+                None,
+            )
+        };
+        let mut original = serve(&state, window(7));
+        let admitted = ask("7").expect("the selected window serves its page");
+        assert_eq!(
+            admitted.status,
+            tilo_actions::remote::ReceiptStatus::Accepted
+        );
+        assert_eq!(original.try_recv().unwrap().action, "read_page");
+        drop(original);
+        state.withdraw_route_hold(7);
+        let mut replacement = serve(&state, window(8));
+        let launches = app_comes_up_later(&state);
+        let ended = state
+            .action_observe(&owner, &admitted.invocation)
+            .expect("original receipt");
+        assert!(matches!(
+            ended.update,
+            tilo_actions::InvocationUpdate::Failed { .. }
+        ));
+        assert!(
+            replacement.try_recv().is_err(),
+            "a lost answer must not cause another delivery"
+        );
+        let retired = ask("7");
+        assert!(
+            replacement.try_recv().is_err(),
+            "the stale read reached the replacement"
+        );
+        assert!(retired.is_err(), "a retired window cannot admit a new read");
+        assert!(launches.lock().unwrap().is_empty());
+        ask("8").expect("a fresh selection reaches the new provider");
+        assert_eq!(replacement.try_recv().unwrap().action, "read_page");
+
+        // The same live connection now offers a different Page. Only an
+        // explicit selection of its current address can reach that engine.
+        let mut next = window(8);
+        let mut changed = read.address.clone();
+        changed.resource = format!("tl:{app}:page-eight");
+        next.actions[0].address.clone_from(&changed);
+        state.publish_surface_for_test(next);
+        assert!(ask("8").is_err());
+        assert!(replacement.try_recv().is_err());
+        invoke_with(&state, &owner, "8", &changed, InvokeArgument::None, None)
+            .expect("the newly selected page");
+        assert_eq!(replacement.try_recv().unwrap().resource, changed.resource);
+        assert!(launches.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_closed_page_provider_keeps_ordinary_actions_separate_from_untagged_reads() {
+        let (state, workspace) = broker(&workspace());
+        let owner = Caller::local_person("owner").in_workspace(&workspace);
+        let app = tilo_app_id::apps::BROWSER;
+        let mut read = action("read_page", tilo_actions::ConfirmationPolicy::None);
+        read.address.resource = format!("tl:{app}:page-one");
+        read.resource_kind = format!("tl.{app}.Page");
+        read.contract.kind = tilo_actions::ActionKind::Read;
+        let mut ordinary = action("show_bookmarks", tilo_actions::ConfirmationPolicy::None);
+        ordinary.address.resource = format!("tl:{app}:library");
+        ordinary.resource_kind = format!("tl.{app}.Library");
+        ordinary.kind = tilo_actions::OperationKind::View;
+        let mut open = read.clone();
+        open.address.action = collab_types::app_actions::OPEN.into();
+        open.kind = tilo_actions::OperationKind::View;
+        let window = |peer_id| PublishedSurface {
+            peer_id,
+            app_id: app.into(),
+            route: CrdtRoute::app(app, &workspace),
+            actions: vec![read.clone(), ordinary.clone(), open.clone()],
+            live: true,
+        };
+        let ask = |action: &ActionDescriptor| {
+            invoke_with(
+                &state,
+                &owner,
+                "7",
+                &action.address,
+                InvokeArgument::None,
+                None,
+            )
+        };
+        let original = serve(&state, window(7));
+        drop(original);
+        state.note_closed_connection(7);
+        let mut replacement = serve(&state, window(8));
+        let launches = app_comes_up_later(&state);
+        assert!(ask(&read).is_err());
+        assert!(replacement.try_recv().is_err());
+        state.withdraw_route_hold(7);
+        assert!(ask(&read).is_err());
+        assert!(replacement.try_recv().is_err());
+        for offered in [&ordinary, &open] {
+            ask(offered).expect("ordinary app calls may still reach the running app");
+            assert_eq!(
+                replacement.try_recv().unwrap().action,
+                offered.address.action
+            );
+        }
+        assert!(launches.lock().unwrap().is_empty());
     }
 
     /// The connection a row names is no way into an app that did not publish it: a call naming

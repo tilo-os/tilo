@@ -1907,14 +1907,26 @@ impl WindowShares {
                     );
                 }
                 Control::Input { tab, event } => {
-                    if self
-                        .hosted
-                        .get(&tab)
-                        .is_some_and(|host| host.workspace == workspace)
-                        && session.read(|tree| {
-                            allowed_on_device(tree, sync, view, &workspace, publisher, may_publish)
-                        })
-                    {
+                    let Some(host) = self.hosted.get(&tab).filter(|h| h.workspace == workspace)
+                    else {
+                        continue;
+                    };
+                    let app = host.app_id.clone();
+                    if self.asked.get(&(tab, from)).is_some_and(|asked| {
+                        asked.device == publisher && asked.at.elapsed() <= self.view.expiry
+                    }) && session.read(|tree| {
+                        !withheld(session, tree, tab, &app)
+                            && self.can_publish(tree, &workspace)
+                            && self.still_picture_input(tree, &pages.borrow(), tab, &app)
+                            && allowed_on_device(
+                                tree,
+                                sync,
+                                view,
+                                &workspace,
+                                publisher,
+                                may_publish,
+                            )
+                    }) {
                         self.apply_input(compositor, from, publisher, tab, &event);
                     }
                 }
@@ -3605,6 +3617,38 @@ mod window_tracks {
             },
         );
         watching
+    }
+
+    #[test]
+    fn picture_input_stops_before_the_next_share_pass() {
+        let mut shares = WindowShares::default();
+        let tree = Layout::default();
+        let mut pages = crate::page_track::PageTracks::default();
+        let app = "test.viewer";
+        assert!(shares.still_picture_input(&tree, &pages, TAB, app));
+        assert!(!shares.still_picture_input(&tree, &pages, TAB, "so.tilo.browser"));
+        pages.capable(TAB, WORKSPACE);
+        assert!(!shares.still_picture_input(&tree, &pages, TAB, app));
+        pages.closed(TAB);
+        assert!(shares.still_picture_input(&tree, &pages, TAB, app));
+        pages.engine_of(app);
+        assert!(!shares.still_picture_input(&tree, &pages, TAB, app));
+
+        let other = "test.other";
+        for command in [
+            ShareCommand::Stop { tab: TAB },
+            ShareCommand::Close { tab: TAB },
+            ShareCommand::AllowInput {
+                tab: TAB,
+                on: Some(false),
+            },
+            ShareCommand::AllowInput { tab: TAB, on: None },
+        ] {
+            let mut shares = WindowShares::default();
+            shares.queue(command);
+            assert!(!shares.still_picture_input(&tree, &pages, TAB, other));
+            assert!(shares.still_picture_input(&tree, &pages, TAB + 1, other));
+        }
     }
 
     #[test]

@@ -3438,7 +3438,9 @@ impl AppBrokerState {
         request: &InvokeRequest,
     ) -> Option<(String, String)> {
         let peer_id = request.target.provider.parse::<u64>().ok()?;
-        let (closed_in, app) = self.launchable.closed_connection(peer_id)?;
+        let (closed_in, app) = self
+            .launchable
+            .closed_connection(peer_id, &request.target.address)?;
         let workspace = caller.workspace()?;
         if closed_in != workspace {
             return None;

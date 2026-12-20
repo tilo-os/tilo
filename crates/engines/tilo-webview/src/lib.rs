@@ -390,9 +390,12 @@ pub enum NavigationCommand {
 }
 
 impl NavigationCommand {
+    /// Byte limit on the URL of a scoped navigation in the Chromium host.
+    pub const MAX_URL_BYTES: usize = 8192;
+
     pub(crate) fn valid(&self) -> bool {
         match self {
-            Self::Navigate { url } => !url.is_empty() && url.len() <= 8192,
+            Self::Navigate { url } => !url.is_empty() && url.len() <= Self::MAX_URL_BYTES,
             Self::HistoryEntry {
                 history_request_id,
                 id,
