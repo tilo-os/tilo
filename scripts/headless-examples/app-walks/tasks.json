@@ -258,7 +258,8 @@
       "ops": [
         {
           "must": [
-            "Call the landlord"
+            "Call the landlord",
+            "Priority, High"
           ]
         }
       ]
@@ -268,11 +269,9 @@
       "said": "Break the landlord call into a subtask",
       "ops": [
         {
-          "press": "Call the landlord"
-        },
-        {
           "must": {
             "see": [
+              "Call the landlord",
               "Add a subtask"
             ],
             "within": 20
@@ -447,6 +446,28 @@
             }
           ]
         }
+      ]
+    },
+    {
+      "id": "plan-inbox",
+      "said": "Complete one undated task and schedule another from the Today preview",
+      "ops": [
+        {"select_row": "Today"},
+        {"act": ["tl:so.tilo.tasks", "new_task", {"title": "Collect the prints"}]},
+        {"act": ["tl:so.tilo.tasks", "new_task", {"title": "Return the books"}]},
+        {"must": ["Open inbox", "Collect the prints", "Return the books"]},
+        {"press": "Mark Return the books done"},
+        {"must_not": ["Return the books"]},
+        {"press": "Due today"},
+        {"must": ["Collect the prints"]},
+        {"must_not": ["Nothing planned for today"]},
+        {"select_row": "Inbox"},
+        {"must_not": ["Collect the prints", "Return the books"]},
+        {"select_row": "Done"},
+        {"must": ["Return the books"]},
+        {"select_row": "Today"},
+        {"must": ["Collect the prints"]},
+        {"holds": ["Collect the prints", "Return the books"]}
       ]
     },
     {
