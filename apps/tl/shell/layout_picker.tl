@@ -601,6 +601,11 @@ view dock_contents(s: Shell) {
             ui.Toggle(shown: s.dock_launcher, label: "Launcher entry") {
                 on check(on): set_dock_launcher(s, on)
             }
+            if taskbar_status_available(s) {
+                ui.Toggle(shown: s.dock_status, label: "Device controls") {
+                    on check(on): set_dock_status(s, on)
+                }
+            }
         }
         section("Pinned items") {
             ui.DragRun(axis: .vertical, align: .stretch) {

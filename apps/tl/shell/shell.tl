@@ -330,17 +330,21 @@ template view band(content: View) {
         // screen.
         over_band {
             layers(fill, transition: .cross_fade) {
-                if resting {
+                // Keep the same places under a utility panel, including
+                // the focused editor and the scroll position of its text.
+                if resting
+                    or device.overlays.here == "quick-settings"
+                    or device.overlays.here == "centre" {
                     content
+                    if not resting {
+                        if device.overlays.here == "centre" {
+                            notices(fill)
+                        } else if device.overlays.place == .none {
+                            quick_settings(fill)
+                        }
+                    }
                 } else if device.overlays.here == "switcher" {
                     surface(fill)
-                } else if device.overlays.here == "quick-settings" {
-                    // Beside a caret, the panel is drawn over the whole shell, at the
-                    // point the stack settled (below the bar too). Left at its own place
-                    // it keeps the band under the bar's trailing end.
-                    if device.overlays.place == .none {
-                        quick_settings(fill)
-                    }
                 } else if device.overlays.here == "launcher" {
                     // The launcher is a page over the places, which stay laid out under it: each
                     // window keeps its well, and with it its place on the display, while the person
@@ -351,8 +355,8 @@ template view band(content: View) {
                             surface(fill)
                         }
                     }
-                } else if device.overlays.here == "centre" or device.overlays.here == "history" {
-                    // The centre and the history are panels at an edge: the band's own
+                } else if device.overlays.here == "history" {
+                    // History is a panel at an edge: the band's own
                     // height reaches them and their bodies scroll what does not fit. A
                     // scroll around a panel would grow it to its content instead, past the
                     // band it stands in.

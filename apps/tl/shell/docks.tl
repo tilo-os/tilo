@@ -290,6 +290,37 @@ template view dock_groups(edge: Edge, single: Bool, tight: Bool, tiles: Bool, co
     }
 }
 
+fn taskbar_status_available(s: Shell) -> Bool {
+    s.dock_fit == .full
+        and (s.dock_edge == .bottom or s.dock_edge == .top)
+        and (not s.bar_shown or s.bar_showing != .always)
+}
+
+/// One press opens the same settings even on a device with no readings.
+/// A narrow display keeps that action in the clock or profile menu.
+view taskbar_status(expanded: Bool) {
+    if expanded
+        and (device.sound.volume != .none or device.network.link != .none or device.battery.present) {
+        network_status()
+        volume_status()
+        battery_status(false)
+    } else {
+        ui.Button("Quick settings", icon: .sliders_horizontal, icon_only: true, role: .bar) {
+            on press: device.show_surface(device.overlays, surface: "quick-settings")
+        }
+    }
+}
+
+/// Anchor utility panels at the clock that opens them. The session
+/// places a panel opened beside a caret separately.
+fn tray_at_foot() -> Bool {
+    if bar_shows(shell) {
+        shell.bar_edge == .bottom
+    } else {
+        shell.dock_edge == .bottom and shell.dock_fit == .full and dock_shows(shell)
+    }
+}
+
 /// The dock's items in a run the person rearranges by dragging one onto another place.
 /// Letting go runs `place_item`, the one action the gesture commits; a press on an item opens
 /// what it stands for. A floating dock is one compact group centred on its edge; a dock that
@@ -373,6 +404,14 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         // plus the clock label and gaps, even with a precise pointer attached.
         // The clock grows with text size even when the touch targets stay fixed.
         let tray_room = reserve + (5.0 * space.rem).max(72.0)
+        // Count both halves of the tray for a centred run. Budget the
+        // largest status group even when a device disconnects, so pins
+        // stay still as readings arrive. Never remove a grip mid-drag.
+        let divider = not fitting and s.editing == "" and loose > 0 and tiles > loose
+        let lane = tiles.to_float() * (54.0 * s.dock_scale).max(52.0)
+            + if divider { 20.0 } else { 0.0 }
+        let spare = (span - lane) / if centered { 2.0 } else { 1.0 } - tray_room
+        let controls = tray and s.dock_status and not fitting and spare >= 48.0
         row(fill, gap: if fitting or centered { .none } else { .sibling }, align: .center) {
             // Balance the move and resize controls against the tray. Opening
             // the inspector must not move a centred app under the pointer.
@@ -447,6 +486,9 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                             }
                         }
                     }
+                    if divider {
+                        dock_grip(s, preview)
+                    }
                     dock_running_tiles(s, running, front, preview: shown)
                     if compact_width == 0.0 and not held.is_empty() {
                         minimized_windows(held, shown)
@@ -461,7 +503,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                 fill: if centered { 1 } else { 0 },
             ) {
                 if not space.compact {
-                    ui.Button("Edit desktop", icon: .settings, icon_only: true, role: .plain) {
+                    ui.Button("Edit desktop", icon: .pencil, icon_only: true, role: .plain) {
                         on press: edit_desktop(s, "dock")
                     }
                 }
@@ -470,6 +512,9 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                 }
                 if recording {
                     capture_status(true)
+                }
+                if controls {
+                    taskbar_status(spare >= 144.0 + 3.0 * space.rem)
                 }
                 clock_or_news(fitting, bar_is_narrow(space.width), true, tight_tray: tight or pack)
             }

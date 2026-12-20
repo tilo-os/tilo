@@ -42,10 +42,13 @@ view notice_list() {
     let all = device.notifications.notices
     let shown = all.matching(query)
     let compact = space.compact
-    row(fill, align: .start, distribute: .end, padding: .related) {
-        // A phone's band is shorter than the centre's list: there the panel takes the room it is
-        // given and its body scrolls inside it.
-        ui.FloatingPanel(width: if not compact { 360.0 }, fill: compact, fill_height: compact) {
+    row(
+        fill,
+        align: if tray_at_foot() { .end } else { .start },
+        distribute: .end,
+        padding: .related,
+    ) {
+        ui.FloatingPanel(width: if not compact { 360.0 }, fill: compact, label: "Notifications") {
             header: {
                 row(gap: .related, align: .center, wrap: true) {
                     ui.Text("Notifications", role: .heading)
@@ -55,9 +58,12 @@ view notice_list() {
                     ui.Text(unread_line(), role: .caption, secondary: true, live: .polite)
                     spacer
                     if not all.is_empty() {
-                        ui.Button("Clear all", icon: .trash, size: .small, role: .destructive) {
+                        ui.Button("Clear all", size: .small, role: .plain) {
                             on press: device.clear(device.notifications)
                         }
+                    }
+                    ui.Button("Close", icon: .x, icon_only: true, role: .plain) {
+                        on press: device.close_surface(device.overlays, part: "centre")
                     }
                 }
             }
@@ -108,7 +114,12 @@ view notice_list() {
 /// Nothing here changes the notice: reading it is not opening, dismissing or answering it.
 view reading_page(n: device.Notice) {
     let compact = space.compact
-    row(fill, distribute: .end, padding: .related) {
+    row(
+        fill,
+        align: if tray_at_foot() { .end } else { .start },
+        distribute: .end,
+        padding: .related,
+    ) {
         ui.FloatingPanel(width: if not compact { 360.0 }, fill: compact, fill_height: compact) {
             header: {
                 row(gap: .related, align: .center, wrap: true) {

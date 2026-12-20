@@ -179,6 +179,8 @@ type Shell (title: name, untitled: "Desktop") {
     cards_corner: CardCorner = .bottom_trailing
     /// The dock shows the apps running even when nobody pinned them.
     dock_running: Bool = true
+    /// Keep device controls beside the clock when the taskbar replaces the top bar.
+    dock_status: Bool = true
     /// The dock has a launcher entry.
     dock_launcher: Bool = true
     /// A click on the dock's icons magnifies the item under the pointer, as macOS's Dock
@@ -406,6 +408,7 @@ action apply(s: Shell, layout: ChromePreset) (icon: .layout_grid, label: "Use th
     s.based_on = layout
     s.tuned = false
     s.dock_auto_fit = true
+    s.dock_status = true
     s.dock_scale = if layout == .macos {
         1.45
     } else if layout == .windows {
@@ -660,6 +663,14 @@ action set_dock_running(s: Shell, on: Bool (label: "In the dock")) (
     group: "Dock",
 ) {
     s.dock_running = on
+    s.tuned = true
+}
+
+action set_dock_status(s: Shell, on: Bool (label: "In the dock")) (
+    label: "Device controls",
+    group: "Dock",
+) {
+    s.dock_status = on
     s.tuned = true
 }
 

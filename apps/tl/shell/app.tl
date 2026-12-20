@@ -879,6 +879,16 @@ view person_menu(tray: Bool) {
                 on choose: device.show_surface(device.overlays, surface: "centre")
             }
         }
+        if taskbar_status_available(shell) {
+            ui.MenuItem("Quick settings", icon: .sliders_horizontal) {
+                on choose: device.show_surface(device.overlays, surface: "quick-settings")
+            }
+            if space.compact {
+                ui.MenuItem("Edit desktop", icon: .pencil) {
+                    on choose: edit_desktop(shell, "dock")
+                }
+            }
+        }
         workspace_view_menu()
         ui.MenuItem("Settings for {style_title()}", icon: .settings) {
             on choose: open_style_settings(shell)

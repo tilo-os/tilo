@@ -11302,6 +11302,68 @@ test('a dialog keeps key entry reachable above the keyboard and returns to the c
   assert.equal(await tab.evaluate("document.querySelector('.w-modal-body').scrollTop"), 0);
 });
 
+test('a utility panel opens above its trigger and dismisses without touching the window underneath', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() {}
+    let open = false;
+    function page() {
+      const panel = '<div class="w-row" style="align-items:flex-end;justify-content:flex-end;padding:10px;width:100%">' +
+        '<div class="w-panel" data-k="settings" data-panel-dismiss data-sized data-fill="1" style="--panel-width:360px" aria-label="Settings">' +
+        '<div class="w-panel-head"><button>Sound</button></div>' +
+        '<div class="w-panel-body"><div style="height:940px;flex:none">Devices</div></div></div></div>';
+      return JSON.stringify({ok:true,handle:1,body:'<div class="w-root"><div class="w-layer" style="width:720px;height:480px">' +
+        '<main><button data-ev="press" data-k="note">Note</button></main>' + (open ? panel : '') +
+        '</div><button data-ev="press" data-k="tray">Volume</button></div>'});
+    }
+    export function web_open_app() { return page(); }
+    export function web_act(_,raw) {
+      const {key,event}=JSON.parse(raw);
+      window.calls.push([key,event]);
+      open=key==='tray';
+      return page();
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    window.calls=[];
+    document.head.appendChild(document.createElement('style')).textContent=${JSON.stringify(css)} +
+      '.w-layer{position:relative}.w-row{box-sizing:border-box}.w-layer>.w-row{position:absolute}.w-panel{box-sizing:border-box}';
+    await new Promise(onReady=>window.pane=mountTilolangApp({container:document.body,
+      appDir:'apps/tl/shell',appId:'so.tilo.shell',client:{onChanges(){return ()=>{}}},onReady}));
+    window.tray=pane.surface.querySelector('[data-k="tray"]');
+    window.note=pane.surface.querySelector('[data-k="note"]');
+  })()`);
+  for (const reduce of [false,true]) {
+    await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:reduce?'reduce':'no-preference'}]});
+    const pose=await tab.evaluate(`(async()=>{
+      tray.focus();tray.click();
+      const panel=pane.surface.querySelector('.w-panel');
+      const motion=panel.getAnimations().filter(a=>a.transitionProperty==='translate');
+      await Promise.all(motion.map(a=>a.finished));
+      const box=panel.getBoundingClientRect(), band=panel.closest('.w-layer').getBoundingClientRect();
+      const body=panel.querySelector('.w-panel-body');
+      body.scrollTop=120;
+      return [box.width,band.bottom-box.bottom,band.right-box.right,body.scrollTop,motion.length,
+        document.activeElement===panel,note.closest('main').inert];
+    })()`);
+    assert.deepEqual(pose,[360,10,10,120,reduce?0:1,true,true]);
+    await tab.send('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+    assert.equal(await tab.evaluate('document.activeElement.textContent'),'Sound');
+    if (reduce) {
+      await tab.send('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+    } else {
+      for (const type of ['mousePressed','mouseReleased']) {
+        await tab.send('Input.dispatchMouseEvent',{type,x:28,y:24,button:'left',clickCount:1});
+      }
+    }
+    assert.deepEqual(await tab.evaluate('[calls.at(-1),document.activeElement===tray,!note.closest("main").inert]'),
+      [['settings','dismiss'],true,true]);
+  }
+  await tab.evaluate('pane.dispose()');
+});
+
 test('a modal takes Tab in both directions and returns focus to its own opener', async t => {
   const main = '<main><button data-k="help" data-ev="press">Keyboard shortcuts</button>' +
     '<button data-k="sync" data-ev="press">Sync calendars</button>' +

@@ -4486,7 +4486,30 @@ button.w-change-mark {
 .w-panel[data-sized] {
   width: var(--panel-width); max-width: min(100%, var(--panel-width)); flex: 0 1 auto;
 }
-.w-panel[data-fill] { width: 100%; max-width: 100%; }
+.w-panel[data-fill]:not([data-sized]) { width: 100%; max-width: 100%; }
+/* This row already pads the panel from the edge. Cover the band
+   exactly once and let the body, never the frame, take the overflow. */
+.w-layer > .w-row[data-panel-layer]:not([data-at]):has(> .w-panel) {
+  inset: 0;
+  height: 100%;
+  pointer-events: auto;
+  & > .w-panel {
+    max-height: 100%;
+    min-height: 0;
+    flex: 0 1 auto;
+    & > .w-panel-head > .w-row { width: 100%; }
+    & > .w-panel-body { overscroll-behavior: contain; }
+    & > .w-panel-body > .w-scroll { flex: 1 1 auto; overscroll-behavior: contain; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    &[data-panel-layer="bottom"] { --panel-entry: 10px; }
+    & > .w-panel {
+      transition: translate var(--tilo-move, 190ms) var(--tilo-settle, ease-out),
+                  opacity var(--tilo-fade, 130ms) ease-out;
+      @starting-style { translate: 0 var(--panel-entry, -10px); opacity: 0; }
+    }
+  }
+}
 .w-panel[data-fill-height] { height: 100%; max-height: 100%; min-height: 0; }
 .w-panel-head {
   padding: 12px 14px;

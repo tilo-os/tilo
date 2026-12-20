@@ -107,6 +107,7 @@ d-cejnvssb-filter-dock_size = Größe des Docks
 d-cejnvssb-filter-dock_auto_fit = Automatische Größenanpassung des Docks
 
 d-cejnvssb-filter-dock_running = Laufende im Dock
+d-cejnvssb-filter-dock_status = Gerätesteuerung im Dock
 
 d-cejnvssb-filter-dock_launcher = Launcher im Dock
 
@@ -724,6 +725,16 @@ d-ojscef66 = Dock
     .w-dock-2 = Dock
     .w-dock = dock
 
+d-fv7e7jio = Dock-Status
+    .doc = Gerätesteuerung neben der Uhr anzeigen, wenn die Taskleiste die obere Leiste ersetzt.
+
+d-azp7sflx = Gerätesteuerung
+
+d-azp7sflx-on = Im Dock
+
+d-z4k5wonp = Status der Taskleiste
+    .w-quick-settings = Schnelleinstellungen
+
 d-lwre5gd7 = Dock-Lauf
     .w-dock = Dock
     .w-dock-2 = Dock
@@ -814,6 +825,7 @@ d-rhvkse4d = Verhalten des Docks
     .w-magnification = Vergrößerung
 
 d-pnctuol4 = Dockinhalt
+    .w-device-controls = Gerätesteuerung
     .w-running-apps = Laufende Apps
     .w-launcher-entry = Launcher-Eintrag
     .w-pinned-items = Angeheftete Einträge
@@ -821,6 +833,7 @@ d-pnctuol4 = Dockinhalt
 d-clgbrhsn = Hinweise
 
 d-gjg6noug = Hinweisliste
+    .w-close = Schließen
     .w-notifications = Benachrichtigungen
     .w-clear-all = Alle löschen
     .w-nothing-to-catch-up-on = Nichts aufzuholen
@@ -1394,6 +1407,8 @@ d-ukun4zmh = Auf der Fläche gefragt
     .doc = Die Person hat auf der Fläche gefragt: der Hinweis, den die leere Fläche bis dahin sagt, ist gesagt (`Shell.canvas_asked`) und bleibt von nun an fort.
 
 d-dgtjjxex = Menü der Person
+    .w-quick-settings = Schnelleinstellungen
+    .w-edit-desktop = Schreibtisch bearbeiten
     .w-notifications = Benachrichtigungen
     .w-style-and-workspaces = { $me }: Stil und Arbeitsbereiche
     .w-settings-for = Einstellungen für { $style_title }
@@ -2151,6 +2166,7 @@ d-agpwsfhm = Telefon
     .w-no-apps-yet = Noch keine Apps
 
 d-iworlvwt = Schnelleinstellungen
+    .w-close = Schließen
     .w-quick-settings = Schnelleinstellungen
     .w-bluetooth-accessory = Bluetooth-Zubehör
     .w-back-to-quick-settings = Zurück zu den Schnelleinstellungen

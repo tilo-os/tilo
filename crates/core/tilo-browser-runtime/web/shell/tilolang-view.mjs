@@ -6211,7 +6211,7 @@ export function settingSwitches(surface, current, notify) {
 // response. A full scan per absent widget is costly for large collections.
 // These are hints only. The adapters still check the actual controls.
 const pageMarkers = new RegExp([
-  'data-inspector-requested', 'data-dialogue', 'data-reorder', 'data-follow-end', 'w-modal-backdrop', 'data-flight-to', 'data-landing',
+  'data-panel-dismiss', 'data-inspector-requested', 'data-dialogue', 'data-reorder', 'data-follow-end', 'w-modal-backdrop', 'data-flight-to', 'data-landing',
   'w-path-lines', 'w-magnify', 'w-block-editor', 'w-nav-head', 'w-view-tabs', 'w-toolbar-spacer', 'w-toolbar',
   'w-seg-group', 'data-opens-item', 'w-history-jump', 'w-timeline-month', 'w-autocomplete',
   'data-tree-toggle', 'w-tree-node', 'aria-checked="mixed"', 'w-board', 'w-map canvas',
@@ -8889,9 +8889,21 @@ export function mountTilolangApp({
   const origins = new WeakMap();
   const stepChoices = new WeakMap();
   const blocked = [];
+  // A dismissible utility panel in a layer over another view owns
+  // that layer until dismissed. Inline panels and banners stay in flow.
+  function preparePanelLayers(root) {
+    for (const panel of root.querySelectorAll('.w-layer > .w-row:not([data-at]):nth-child(n+2 of :not([hidden])) > .w-panel[data-panel-dismiss]:only-child')) {
+      const host = panel.parentElement;
+      host.dataset.panelLayer = host.style.alignItems === 'flex-end' ? 'bottom' : 'top';
+      panel.setAttribute('role', 'dialog');
+      panel.setAttribute('aria-modal', 'true');
+      panel.tabIndex = -1;
+    }
+  }
+
   function visibleModal() {
-    return [...surface.querySelectorAll('.w-modal-backdrop > .w-modal')]
-      .findLast(panel => panel.getClientRects().length) ?? null;
+    const visible = selector => [...surface.querySelectorAll(selector)].findLast(panel => panel.getClientRects().length);
+    return visible('.w-modal-backdrop > .w-modal') ?? visible('[data-panel-layer] > .w-panel') ?? null;
   }
 
   function modalStops() {
@@ -8969,7 +8981,10 @@ export function mountTilolangApp({
         const body = steps.closest('.w-modal-body');
         if (body) body.scrollTop = 0;
       }
-      const title = modal.querySelector('.w-swapped') && modal.querySelector('.w-modal-title');
+      // A utility panel's first action can clear notifications or open
+      // another page. Enter must not run it on arrival.
+      const title = modal.hasAttribute('data-panel-dismiss') ? modal :
+        modal.querySelector('.w-swapped') && modal.querySelector('.w-modal-title');
       if (title) title.tabIndex = -1;
       const cancel = stops.find(el => el.matches('.w-modal-actions > button.secondary'));
       const first = stops.find(el => el.hasAttribute('autofocus')) ?? title ??
@@ -9210,7 +9225,7 @@ export function mountTilolangApp({
     activity?.refresh();
     if (!force && !submitted && !cancelledAddress && html === lastRenderedHtml && surface.childNodes.length > 0) {
       // A pane first painted while hidden can become visible with the same markup.
-      if (!modal && html.includes('w-modal-backdrop')) beforeModalPaint(doc.activeElement, gesture)();
+      if (!modal && (html.includes('w-modal-backdrop') || html.includes('data-panel-dismiss'))) beforeModalPaint(doc.activeElement, gesture)();
       positionOpenMenus();
       reportDocument();
       return;
@@ -9231,7 +9246,7 @@ export function mountTilolangApp({
     lastRenderedHtml = html;
     const active = doc.activeElement;
     const finishTree = drawer && gesture && beforeTreeChoice(gesture);
-    const finishModal = modal || features.has('w-modal-backdrop')
+    const finishModal = modal || features.has('w-modal-backdrop') || features.has('data-panel-dismiss')
       ? beforeModalPaint(active, gesture) : null;
     if (!flights && (features.has('data-flight-to') || features.has('data-landing') || features.has('w-magnify'))) {
       flights = windowFlights(surface, sendWebCmd);
@@ -9239,6 +9254,7 @@ export function mountTilolangApp({
     const template = wasEmpty && !isBrowser() ? null : doc.createElement('template');
     (template ?? surface).innerHTML = html;
     const incoming = template?.content ?? surface;
+    if (features.has('data-panel-dismiss')) preparePanelLayers(incoming);
     if (features.has('w-block-editor')) prepareProse(incoming);
     if (isBrowser()) prepareBrowserPage(surface, incoming, submitted, windowBar?.ownsPage);
     if (reorder) prepareRuns(incoming);
@@ -9589,6 +9605,12 @@ export function mountTilolangApp({
   }
 
   function dismissModalBackdrop(backdrop) {
+    if (backdrop.hasAttribute('data-panel-layer')) {
+      const panel = backdrop.querySelector(':scope > .w-panel[data-panel-dismiss][data-k]');
+      if (!panel || panel !== modal) return false;
+      sendWebCmd({kind:'fire', key:panel.dataset.k, event:'dismiss'});
+      return true;
+    }
     const form = backdrop.querySelector('form.w-modal[data-form-id], form[data-a="form_submit"][data-form-id]');
     if (form) {
       sendWebCmd({kind: 'form_cancel', form: Number(form.dataset.formId)});
@@ -9759,7 +9781,7 @@ export function mountTilolangApp({
     }
 
     // Backdrop click outside `.w-modal` dismisses the modal cleanly
-    if (ev.target?.classList?.contains?.('w-modal-backdrop')) {
+    if (ev.target?.classList?.contains?.('w-modal-backdrop') || ev.target?.hasAttribute?.('data-panel-layer')) {
       ev.preventDefault();
       dismissModalBackdrop(ev.target);
       return;
@@ -10121,6 +10143,11 @@ export function mountTilolangApp({
   let activeDrag = null;
   surface.addEventListener('pointerdown', ev => {
     if (ev.button !== 0) return;
+    if (ev.target.hasAttribute?.('data-panel-layer')) {
+      // Keep focus in the panel until dismissal returns it to its opener.
+      ev.preventDefault();
+      return;
+    }
 
     const toggle = ev.target.closest?.('.w-secret-toggle');
     if (toggle) {

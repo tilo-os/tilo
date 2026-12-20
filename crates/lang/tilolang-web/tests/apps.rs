@@ -3159,6 +3159,8 @@ fn taskbar_highlights_only_the_front_app() {
     assert!(notes.split_once('>').unwrap().0.contains("data-fixed"));
     assert!(notes.split_once("</button>").unwrap().0.contains("Notes"));
     assert!(active.next().is_none());
+    assert!(body.contains(r#"aria-label="Volume, 62%""#));
+    assert!(body.contains(r#"aria-label="76%""#));
     // A small tablet keeps the editor shortcut and folds quiet status
     // controls into the clock menu before they crowd out the apps.
     for (width, packed) in [(420, true), (1280, false)] {
@@ -3173,8 +3175,27 @@ fn taskbar_highlights_only_the_front_app() {
         assert!(dock.contains(r#"aria-label="Edit desktop""#) && dock.contains("4:28 PM"));
         assert_eq!(dock.contains(r#"aria-label="Notifications""#), !packed);
         assert!(dock.contains(r#"aria-label="Tasks""#));
+        assert_eq!(dock.contains(r#"aria-label="Volume, 62%""#), !packed);
     }
     assert!(tilolang_web::app_close(handle(&desktop)));
+}
+
+#[test]
+fn quick_settings_keeps_the_note_under_the_panel() {
+    let page = open(
+        &files_json(&app_files()),
+        "apps/tl/shell",
+        r#"{"scenario":"quick settings above the taskbar","root":"layout","width":1280,"height":800}"#,
+    );
+    let body = page["body"].as_str().expect("desktop");
+    assert!(body.contains("Q3 plan"));
+    let panel = body
+        .split_once("data-panel-dismiss")
+        .expect("utility panel")
+        .1;
+    assert!(panel.contains(r#"aria-label="Quick settings""#));
+    assert!(panel.contains("62%"));
+    assert!(tilolang_web::app_close(handle(&page)));
 }
 
 #[test]
@@ -3328,6 +3349,7 @@ fn minimize_and_restore(width: u32, height: u32) {
 
 #[test]
 fn dock_resize_previews_cancels_and_commits_in_shell() {
+    check_dock_resize("the windows preset", |travel| [0.5, 0.75 - travel]);
     check_dock_resize("the macos preset", |travel| [0.5, 0.75 - travel]);
     check_dock_resize("a side dock on its own", |travel| [0.25 + travel, 0.5]);
 }

@@ -1625,6 +1625,9 @@ impl WebRender for DeclaredPanel {
         }
         out.push_str("<div class=\"w-panel\"");
         ctx.write_key_attr(out);
+        if ctx.has_event("dismiss") {
+            out.push_str(" data-panel-dismiss");
+        }
         if props.fill {
             out.push_str(" data-fill");
         } else if let Some(width) = props.width {
