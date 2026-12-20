@@ -582,6 +582,42 @@ template view window_menu_items(a: Layout, s: LayoutStrip, p: LayoutPlace) {
     }
 }
 
+template view window_view_commands(window: Option<device.Window>) {
+    if let w = window {
+        if let bar = w.bar {
+            if bar.back {
+                ui.MenuItem("Back", icon: .arrow_left) {
+                    on choose: session.bar_back(tab: w.key)
+                }
+            }
+            if bar.forward {
+                ui.MenuItem("Forward", icon: .arrow_right) {
+                    on choose: session.bar_forward(tab: w.key)
+                }
+            }
+            if bar.sidebar {
+                ui.MenuItem("Sidebar", icon: .panel_left, checked: bar.sidebar_on) {
+                    on choose: session.bar_sidebar(tab: w.key)
+                }
+            }
+            if let v = bar.views {
+                for c in v.choices {
+                    ui.MenuItem(c.label, checked: c.id == v.chosen, group: v.name) {
+                        on choose: session.bar_action(tab: w.key, id: c.id)
+                    }
+                }
+            }
+        }
+        ui.MenuItem("History of this window", icon: .history) {
+            on choose: show_window_history(w)
+        }
+        ui.MenuItem("Full screen", icon: .monitor, checked: w.fullscreen) {
+            on choose: session.fullscreen(group: w.group_key, on: not w.fullscreen)
+        }
+        ui.MenuSeparator()
+    }
+}
+
 /// A resource target supplies a whole menu. Keep the shell commands
 /// in a separate button so they also work on a foreign surface.
 view compact_desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace) {
@@ -609,6 +645,7 @@ view compact_desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace) {
         edit_commands(p)
         window_menu_items(a, s, p)
         ui.MenuSeparator()
+        window_view_commands(shown_window_of(.some(p)))
         ui.MenuItem("Close window", icon: .x) {
             on choose: session.close(place: the_place(p.key))
         }
@@ -617,7 +654,7 @@ view compact_desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace) {
 
 /// The foreground app owns its resource commands. The shell owns navigation,
 /// layout and window management and resolves all of them from the same place.
-view desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace, room: BarRoom) {
+view desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace) {
     let window = shown_window_of(.some(p))
     let program = if let held = window {
         held.origin_app
@@ -684,52 +721,18 @@ view desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace, room: BarRoom) {
             }
         }
     }
-    if room == .roomy {
-        ui.MenuButton(
-            "View",
-            role: .bar,
-            size: if shell.bar_size == .small {
-                .small
-            } else if shell.bar_size == .large { .large } else { .regular },
-        ) {
-            if let w = window {
-                if let bar = w.bar {
-                    if bar.back {
-                        ui.MenuItem("Back", icon: .arrow_left) {
-                            on choose: session.bar_back(tab: w.key)
-                        }
-                    }
-                    if bar.forward {
-                        ui.MenuItem("Forward", icon: .arrow_right) {
-                            on choose: session.bar_forward(tab: w.key)
-                        }
-                    }
-                    if bar.sidebar {
-                        ui.MenuItem("Sidebar", icon: .panel_left, checked: bar.sidebar_on) {
-                            on choose: session.bar_sidebar(tab: w.key)
-                        }
-                    }
-                    if let v = bar.views {
-                        for c in v.choices {
-                            ui.MenuItem(c.label, checked: c.id == v.chosen, group: v.name) {
-                                on choose: session.bar_action(tab: w.key, id: c.id)
-                            }
-                        }
-                    }
-                }
-                ui.MenuItem("History of this window", icon: .history) {
-                    on choose: show_window_history(w)
-                }
-                ui.MenuItem("Full screen", icon: .monitor, checked: w.fullscreen) {
-                    on choose: session.fullscreen(group: w.group_key, on: not w.fullscreen)
-                }
-                ui.MenuSeparator()
-            }
-            workspace_view_menu()
-            ui.MenuSeparator()
-            ui.MenuItem("Edit desktop", icon: .settings) {
-                on choose: edit_desktop(shell, "dock")
-            }
+    ui.MenuButton(
+        "View",
+        role: .bar,
+        size: if shell.bar_size == .small {
+            .small
+        } else if shell.bar_size == .large { .large } else { .regular },
+    ) {
+        window_view_commands(window)
+        workspace_view_menu()
+        ui.MenuSeparator()
+        ui.MenuItem("Edit desktop", icon: .settings) {
+            on choose: edit_desktop(shell, "dock")
         }
     }
     if let w = window, bar = w.bar {
@@ -802,7 +805,7 @@ view traditional_bar() {
                         if room == .one {
                             compact_desktop_menus(a, held, p)
                         } else {
-                            desktop_menus(a, held, p, room)
+                            desktop_menus(a, held, p)
                         }
                     } else if not minimized_here(a).is_empty() {
                         ui.MenuButton(

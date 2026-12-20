@@ -3333,6 +3333,11 @@ d-puodzwmd = Kompakte Schreibtischmenüs
     .w-minimize = Minimieren
     .w-restore = Wiederherstellen
     .w-maximize = Maximieren
+    .w-back = Zurück
+    .w-forward = Vorwärts
+    .w-sidebar = Seitenleiste
+    .w-history-of-this-window = Verlauf dieses Fensters
+    .w-full-screen = Vollbild
     .w-close-window = Fenster schließen
 
 d-nfewxw6e = Schreibtischmenüs

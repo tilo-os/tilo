@@ -2337,7 +2337,7 @@ fn desktop_and_calculator_keep_their_specialized_controls_on_the_page() {
     let desktop = open(
         &files,
         "apps/tl/shell",
-        r#"{"scenario":"the macos preset","width":1280,"height":800}"#,
+        r#"{"scenario":"the macos preset","width":960,"height":800}"#,
     );
     assert_eq!(desktop["ok"], true, "{}", desktop["message"]);
     let body = desktop["body"].as_str().expect("a body");
@@ -2354,17 +2354,23 @@ fn desktop_and_calculator_keep_their_specialized_controls_on_the_page() {
     let dock = body.split_once("w-drag-run").expect("a dock").1;
     assert!(dock.matches("w-magnify tiled").count() >= 4);
     assert!(dock.matches("tile-mark").count() >= 4);
-    let file = body
-        .split("<button ")
-        .filter_map(|tag| tag.split_once("</button>").map(|(button, _)| button))
-        .find(|tag| tag.contains(">File<"))
-        .and_then(|tag| tag.split_once(r#"data-k=""#))
-        .and_then(|(_, key)| key.split('"').next())
-        .expect("File menu");
-    let cmd = serde_json::json!({"kind":"menu_toggle","key":file});
-    let opened: Json =
+    let open_menu = |name: &str| -> Json {
+        let label = format!(">{name}<");
+        let key = body
+            .split("<button ")
+            .filter_map(|tag| tag.split_once("</button>").map(|(button, _)| button))
+            .find(|tag| tag.contains(&label))
+            .and_then(|tag| tag.split_once(r#"data-k=""#))
+            .and_then(|(_, key)| key.split('"').next())
+            .unwrap_or_else(|| panic!("missing {name} menu"));
+        let cmd = serde_json::json!({"kind":"menu_toggle","key":key});
         serde_json::from_str(&tilolang_web::web_act(handle(&desktop), &cmd.to_string()))
-            .expect("open File");
+            .expect("open menu")
+    };
+    let view = open_menu("View");
+    let menu = view["body"].as_str().expect("View menu");
+    assert!(menu.contains(">History of this window<") && menu.contains(">Full screen<"));
+    let opened = open_menu("File");
     let make = opened["body"]
         .as_str()
         .and_then(|body| body.split_once(">Make</span></summary>"))
@@ -2791,6 +2797,7 @@ fn minimize_and_restore(width: u32, height: u32) {
             .expect("open Window");
         let menu = body(&opened);
         assert!(menu.contains(">Paste<") && menu.contains(">Select all<"));
+        assert!(menu.contains(">History of this window<") && menu.contains(">Full screen<"));
         let command = menu
             .split("<button ")
             .find(|tag| tag.contains(">Minimize<") && tag.contains(r#"data-ev="choose""#))
