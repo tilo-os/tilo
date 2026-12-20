@@ -1024,6 +1024,14 @@ impl WebRender for DateField {
             .or(props.at)
             .unwrap_or_else(|| props.value.state.get());
         let date_part = val.split('T').next().unwrap_or(&val);
+        let paired = ctx.has_part("time");
+        if paired {
+            out.push_str(r#"<div class="w-date-time" role="group""#);
+            if let Some(label) = props.label.as_deref() {
+                let _ = write!(out, r#" aria-label="{}""#, escape(label));
+            }
+            out.push('>');
+        }
         out.push_str("<input type=\"date\" class=\"w-input\" data-a=\"edit\"");
         ctx.write_key_attr(out);
         let _ = write!(out, " value=\"{}\"", escape(date_part));
@@ -1031,6 +1039,10 @@ impl WebRender for DateField {
             let _ = write!(out, " aria-label=\"{}\"", escape(l));
         }
         out.push('>');
+        if paired {
+            ctx.render_part("time", out);
+            out.push_str("</div>");
+        }
     }
 }
 

@@ -13937,13 +13937,13 @@ test('a refused paragraph stays available to copy without replaying it on the ne
   ], ['failed','succeeded'], 'River bank']);
 });
 
-async function taskDate(t, initial = '') {
+async function taskDate(t, initial = '', kind = 'date') {
   const tab = await fixture(t, `
     export default function init() {}
     export function web_open_app() {
       window.saved = [];
       return JSON.stringify({ok:true, handle:1, body:
-        '<input aria-label="Due" value="${initial}" type="date" class="w-input" data-k="due" data-a="edit"><button>Next</button>'});
+        '<input aria-label="Due" value="${initial}" type="${kind}" class="w-input" data-k="due" data-a="edit"><button>Next</button>'});
     }
     export function web_act(handle, raw) {
       const cmd = JSON.parse(raw);
@@ -13962,7 +13962,7 @@ async function taskDate(t, initial = '') {
     window.owner = {workspace:'garden', onChanges(){return () => {};}};
     await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
       appDir:'apps/tl/tasks', appId:'so.tilo.tasks', client:owner, onReady}));
-    window.date = pane.surface.querySelector('input[type=date]');
+    window.date = pane.surface.querySelector('input');
     window.paint = html => pane.setReading('fixture', {html});
     window.original = date.outerHTML;
     date.focus();
@@ -13976,6 +13976,18 @@ async function taskDate(t, initial = '') {
   };
   return {tab, key, type};
 }
+
+test('a time field cancels a draft and commits a keyboard step once', async t => {
+  const {tab, key, type} = await taskDate(t, '14:00', 'time');
+  await type('04');
+  assert.deepEqual(await tab.evaluate('[saved, date.value]'), [[], '16:00']);
+  await key('Escape', 'Escape', 27);
+  assert.deepEqual(await tab.evaluate('[saved, date.value]'), [[], '14:00']);
+  await tab.evaluate('date.blur(); date.focus()');
+  await key('ArrowUp', 'ArrowUp', 38);
+  await tab.evaluate('date.blur()');
+  assert.deepEqual(await tab.evaluate('saved'), ['15:00']);
+});
 
 test('a task stays editable until its date is committed', async t => {
   const {tab, key, type} = await taskDate(t);

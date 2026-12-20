@@ -1467,6 +1467,21 @@ action change_day(e: Event, at: Time) uses time (group: "Days") {
     move_to_day(e, at.day())
 }
 
+/// The picker edits the clock printed beside the day. Resolve those digits
+/// on the current event day in the zone named above the two fields.
+fn picked_clock(e: Event, at: Time, ending: Bool) -> Option<Time> {
+    let day = if ending { e.end_day } else { e.day }
+    let wall = wall_moved(at.wall("floating") ?? "", day)
+    Time.from_wall(zone_of(e), wall)
+}
+
+action change_clock(e: Event, at: Time, ending: Bool) uses time (group: "Days") {
+    require picked_clock(e, at, ending) != .none "That time does not exist in this time zone"
+    if let picked = picked_clock(e, at, ending) {
+        if ending { change_end(e, picked) } else { change_start(e, picked) }
+    }
+}
+
 /// Sets the time of day an event starts, its end keeping how long it lasts. A day the moment
 /// names is the day it moves to.
 action change_start(e: Event, at: Time) uses time (group: "Days") {
@@ -3965,8 +3980,8 @@ template view event_body(e: Event) {
     state times: Text = ""
     state category: Text = ""
     state organiser: Text = ""
-    state at_time: Option<Time> = .some(starts(e))
-    state to_time: Option<Time> = .some(ends(e))
+    state at_time: Option<Time> = Time.from_wall("floating", e.start)
+    state to_time: Option<Time> = Time.from_wall("floating", e.end)
     stack(gap: .group) {
         stack(gap: .related) {
             ui.TextInput(bind: e.title, placeholder: std.say("Event title"), title: true)
@@ -4027,7 +4042,7 @@ template view event_body(e: Event) {
                                     on change(at): change_day(e, at)
                                     time: {
                                         ui.TimeField(bind: at_time) {
-                                            on change(at): change_start(e, at)
+                                            on change(at): change_clock(e, at, false)
                                         }
                                     }
                                 }
@@ -4049,7 +4064,7 @@ template view event_body(e: Event) {
                                     on change(at): move_end_day(e, at)
                                     time: {
                                         ui.TimeField(bind: to_time) {
-                                            on change(at): change_end(e, at)
+                                            on change(at): change_clock(e, at, true)
                                         }
                                     }
                                 }

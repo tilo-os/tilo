@@ -717,6 +717,15 @@ d-ifyhqlkq = Change day
 
 d-ifyhqlkq-at = K
 
+d-7yt2jfuf = Uhrzeit ändern
+    .w-that-time-does-not-exist-in = Diese Uhrzeit gibt es an diesem Tag in dieser Zeitzone nicht.
+
+d-7yt2jfuf-at = Uhrzeit
+
+d-7yt2jfuf-ending = Endzeit ändern
+
+d-ruanlk5d = Uhrzeit ändern
+
 d-e7aimj6j = Change start
     .doc = Sets the time of day an event starts, its end keeping how long it lasts.
     .w-this-calendar-is-connected-for-reading = Dieser Kalender ist nur zum Lesen verbunden, darin wird nichts geändert

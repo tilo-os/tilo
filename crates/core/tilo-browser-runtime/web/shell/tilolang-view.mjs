@@ -9372,11 +9372,11 @@ export function mountTilolangApp({
   });
   // A native date can emit both input and change for each valid prefix of
   // the year. Keep the edit on its focused binding until the person finishes.
-  const dateField = 'input[type=date][data-a=edit][data-k]';
+  const dateField = 'input:is([type=date],[type=time])[data-a=edit][data-k]';
   let dateEdit = null;
   function dateBinding(el) {
     const {k, lvl, field, record} = el.dataset;
-    return JSON.stringify([k, lvl, field, record, el.parentElement?.closest('[data-record]')?.dataset.record]);
+    return JSON.stringify([el.type, k, lvl, field, record, el.parentElement?.closest('[data-record]')?.dataset.record]);
   }
   function liveDate(edit) {
     const {el, peer} = edit;

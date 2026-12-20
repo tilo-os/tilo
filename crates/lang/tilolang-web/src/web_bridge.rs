@@ -1214,6 +1214,26 @@ impl WebUiPage {
             .or_else(|| cmd.get("value"))
             .or_else(|| cmd.get("text"))
             .or_else(|| cmd.get("answer"));
+        // A picker with a change handler owns its edit. Writing the
+        // binding first would lose the old interval before rescheduling.
+        let picked;
+        let (action, ev, val_json) = if action == "edit"
+            && let Some((level, node)) = self.window.find_node(key)
+            && matches!(node.kind.as_str(), "ui.DateField" | "ui.TimeField")
+            && let Some(text) = val_json.and_then(Json::as_str)
+        {
+            let Some(value) = self.window.picker_value(level, node, text) else {
+                return Ok(self.render());
+            };
+            picked = Json::String(value);
+            if node.events.contains_key("change") {
+                ("fire", "change", Some(&picked))
+            } else {
+                (action, ev, Some(&picked))
+            }
+        } else {
+            (action, ev, val_json)
+        };
         let val = val_json.and_then(Json::as_str);
 
         match action {

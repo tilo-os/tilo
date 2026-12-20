@@ -221,6 +221,30 @@ impl WebWindow {
         self.bound.get(&(level, key.to_owned()))
     }
 
+    /// Native HTML pickers return only the edited part. A change handler
+    /// takes an instant, while a plain date binding takes the civil day.
+    #[must_use]
+    pub fn picker_value(&self, level: Level, node: &Node, text: &str) -> Option<String> {
+        match node.kind.as_str() {
+            "ui.DateField" if node.events.contains_key("change") => {
+                let day = jiff::civil::Date::strptime("%Y-%m-%d", text).ok()?;
+                tilo_ui_base::clock::instant_of(day.to_datetime(jiff::civil::Time::MIN))
+                    .map(|at| format!("{at:.0}"))
+            }
+            "ui.TimeField" => {
+                let time = jiff::civil::Time::strptime("%H:%M", text).ok()?;
+                let held = self
+                    .bound_value(level, &node.key)
+                    .map(wire_display)
+                    .unwrap_or_default();
+                let value = ui::widget::date_field::with_time(&held, Some(time));
+                // A skipped hour must never turn a time edit into a date.
+                ui::widget::date_field::time_in(Some(&value)).map(|_| value)
+            }
+            _ => Some(text.to_owned()),
+        }
+    }
+
     /// Update a bound value locally (e.g. while typing in a form or input).
     pub fn set_bound_local(&mut self, level: Level, key: String, value: WireVal) {
         self.bound.insert((level, key), value);

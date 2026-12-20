@@ -386,9 +386,17 @@ impl WebRender for TimeField {
         let val = ctx
             .binding_text()
             .unwrap_or_else(|| props.value.state.get());
-        out.push_str("<input type=\"time\" class=\"w-input\" data-a=\"edit\"");
+        let time = tilo_ui::widget::date_field::time_in(Some(&val));
+        let shown = tilo_ui::widget::date_field::with_time("", time);
+        let name = tilo_ui_base::i18n::widget_format("time-field-name", &[]);
+        out.push_str(r#"<input type="time" class="w-input" data-a="edit""#);
         ctx.write_key_attr(out);
-        let _ = write!(out, " value=\"{}\">", escape(&val));
+        let _ = write!(
+            out,
+            r#" aria-label="{}" value="{}">"#,
+            escape(&name),
+            escape(&shown)
+        );
     }
 }
 

@@ -359,6 +359,88 @@ fn compact_calendar_toolbar_carries_the_selected_day_into_the_event() {
 }
 
 #[test]
+fn calendar_pickers_schedule_in_the_event_zone_across_midnight() {
+    let mut files = app_files();
+    let scenario = files
+        .get_mut("apps/tl/calendar/0006-a-new-event.scenario.tl")
+        .expect("new event");
+    *scenario = scenario.replace("Event(", r#"Event(timezone: "Europe/Berlin","#);
+    let files = files_json(&files);
+    let mut answer = open(
+        &files,
+        "apps/tl/calendar",
+        r#"{"scenario":"a new event","width":360,"height":740}"#,
+    );
+    let page = handle(&answer);
+    for (index, input, action, expected) in [
+        (
+            0,
+            "2026-07-04",
+            "change_day",
+            ["2026-07-04", "14:00", "2026-07-04", "15:00"],
+        ),
+        (
+            1,
+            "23:30",
+            "change_clock",
+            ["2026-07-04", "23:30", "2026-07-05", "00:30"],
+        ),
+        (
+            3,
+            "02:15",
+            "change_clock",
+            ["2026-07-04", "23:30", "2026-07-05", "02:15"],
+        ),
+    ] {
+        let fields = |body: &str| {
+            body.split(r#"class="w-date-time""#)
+                .skip(1)
+                .flat_map(|group| {
+                    group
+                        .split("</div>")
+                        .next()
+                        .expect("group")
+                        .split("<input ")
+                        .skip(1)
+                })
+                .map(|tag| {
+                    let attr = |name: &str| {
+                        tag.split_once(&format!("{name}=\""))
+                            .expect("attribute")
+                            .1
+                            .split('"')
+                            .next()
+                            .expect("value")
+                            .to_owned()
+                    };
+                    (attr("data-k"), attr("value"))
+                })
+                .collect::<Vec<_>>()
+        };
+        let controls = fields(answer["body"].as_str().expect("editor"));
+        let (key, _) = controls.get(index).expect("picker");
+        let cmd = serde_json::json!({"kind":"edit","key":key,"text":input});
+        answer =
+            serde_json::from_str(&tilolang_web::web_act(page, &cmd.to_string())).expect("response");
+        assert_eq!(answer["pressed"][0]["action"], action);
+        let values: Vec<_> = fields(answer["body"].as_str().expect("editor"))
+            .into_iter()
+            .map(|(_, value)| value)
+            .collect();
+        assert_eq!(values, expected);
+    }
+    tilolang_web::app_close(page);
+    let all_day = open(&files, "apps/tl/calendar", r#"{"scenario":"an event"}"#);
+    assert!(
+        !all_day["body"]
+            .as_str()
+            .expect("editor")
+            .contains(r#"type="time""#)
+    );
+    tilolang_web::app_close(handle(&all_day));
+}
+
+#[test]
 fn calendar_midnight_stays_on_the_selected_date_across_new_year() {
     let mut files = app_files();
     files.insert(

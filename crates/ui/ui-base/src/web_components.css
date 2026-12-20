@@ -1712,6 +1712,24 @@ html, body {
 /* A fixed-size native date editor needs space for all three segments
    and the calendar even in a row with wrapping selects. */
 .w-row > input.w-input[type="date"] { flex: 0 1 auto; width: auto; min-width: min(100%, 11em); }
+/* The calendar and clock are one appointment. Wrap the pair as a unit
+   below the label, then the clock below the day in a narrow split. */
+.w-date-time {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  & > input.w-input {
+    width: auto;
+    min-width: 0;
+    max-width: 100%;
+    flex: 1 0 auto;
+    font-variant-numeric: tabular-nums;
+    @media (pointer: coarse) { min-height: 44px; font-size: 16px; }
+  }
+}
 input.w-input.title:not(:focus) { text-overflow: ellipsis; }
 textarea.w-input.title[data-single-line] {
   min-width: 0;
