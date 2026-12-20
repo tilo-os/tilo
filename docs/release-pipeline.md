@@ -502,8 +502,16 @@ History action until a change has controls a screen reader can use.
 Use `--input tracks=input` to plug in a keyboard, type into search by touch,
 dismiss search and lock with a newly connected keyboard. The check reads
 the protected password field and verifies the desktop returns after unlock.
+Use `--input tracks=browser` to type a local URL through the guest keyboard
+and check both the page request and the title a screen reader reads back.
 Use `--input tracks=updates` to check packaged launches, an update from a
-test registry, rollback and the App Store. Use `--input tracks=flatpak` to
+test registry, rollback, the App Store and command help in Terminal.
+For changes to command history, start with
+`t cargo test --locked -p tilolang-tilo --test it_more terminal::cases::a_finished_run`.
+It checks that the actions which recorded a command and its history entry
+are declared as their producers in the package a peer receives. The installed
+check also exercises the shell service and the workspace's write permissions.
+Use `--input tracks=flatpak` to
 find a Flathub app in Search, review it in the Store, install it, open it
 and remove it while keeping its data. This needs network access to Flathub.
 On ARM it also checks that the Store explains why an x86-only app cannot run.

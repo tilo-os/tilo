@@ -222,15 +222,22 @@ terminal_help() {
       sleep 1
     done
   fi
-  on "timeout 60 tilo do terminal#run 'command=app --help && store --help && tilo --help && system --help' --json" |
+  # Ask separately so an alias cannot pass on another command's output.
+  # The workspace shell shows examples under Usage and store aliases app.
+  local name answer
+  for name in app store tilo system; do
+    answer=$(on "timeout 60 tilo do terminal#run 'command=$name --help' --json") || return 1
     python3 -c 'import json, sys
+name = sys.argv[1]
 answer = json.load(sys.stdin)
 run = answer.get("result") or {}
 if answer.get("status") != "ok" or run.get("exit") != 0:
-    sys.exit("Terminal did not run the help commands successfully")
-for name in ("app", "store", "tilo", "system"):
-    if "Usage: " + name + " " not in run.get("output", ""):
-        sys.exit("Terminal did not print usage for " + name)'
+    sys.exit(f"Terminal could not run {name} --help")
+usage = " ".join(run.get("output", "").split())
+program = "app" if name == "store" else name
+if f"Usage: {program} " not in usage:
+    sys.exit(f"Terminal did not show usage for {name}: {usage[:160]}")' "$name" <<<"$answer" || return 1
+  done
 }
 
 if terminal_help; then
