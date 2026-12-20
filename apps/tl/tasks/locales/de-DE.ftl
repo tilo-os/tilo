@@ -1439,7 +1439,7 @@ d-mikudv5u = Board
     .w-projects = Projekte
     .w-labels = Etiketten
     .w-upcoming-shows-open-tasks-due-after = Anstehend zeigt offene Aufgaben ab morgen. Offene Aufgaben ohne Datum und ohne Projekt stehen im Eingang.
-    .w-new-task = Neue Aufgabe
+    .w-new-task-in = Neue Aufgabe in „{ $name }“
 
 d-oepagzoi = Gespräche
     .w-no-projects-or-areas-yet = Noch keine Projekte oder Bereiche.
@@ -1463,7 +1463,7 @@ d-7froalwb = Projektliste
     .w-no-tasks-yet = Noch keine Aufgaben
 
 d-gu3twlv2 = Projektboard
-    .w-new-task = Neue Aufgabe
+    .w-new-task-in = Neue Aufgabe in „{ $name }“
 
 d-hc5ndp4x = Aufgabenkarte
     .w-move-to = Verschieben nach { $label }

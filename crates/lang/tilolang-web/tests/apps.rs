@@ -4413,6 +4413,64 @@ fn a_task_marks_the_first_unread_comment_on_the_page() {
 }
 
 #[test]
+fn compact_tasks_names_each_board_entry() {
+    let files = files_json(&app_files());
+    for (locale, width) in [
+        ("de-DE", 355),
+        ("en-US", 355),
+        ("de-DE", 390),
+        ("en-US", 390),
+    ] {
+        let list = open(
+            &files,
+            "apps/tl/tasks",
+            &serde_json::json!({"scenario":"a busy week","width":width,"height":740,"locale":locale}).to_string(),
+        );
+        let h = handle(&list);
+        let tab = button_with_label(list["body"].as_str().expect("task list"), ">Board</span>");
+        let board = fire(h, tab);
+        let columns = board["body"]
+            .as_str()
+            .expect("board")
+            .split(r#"<section class="w-board-col""#)
+            .skip(1);
+        let mut names = std::collections::BTreeSet::new();
+        for column in columns {
+            let title = column
+                .split_once(r#"class="w-board-col-head"><span>"#)
+                .expect("column heading")
+                .1
+                .split_once("</span>")
+                .expect("heading text")
+                .0;
+            let entry = column
+                .split_once(r#"class="w-board-col-foot""#)
+                .expect("column footer")
+                .1
+                .split_once("<input ")
+                .expect("entry")
+                .1
+                .split_once('>')
+                .expect("input tag")
+                .0;
+            let label = if locale == "de-DE" {
+                format!("Neue Aufgabe in „{title}“")
+            } else {
+                format!("New task in “{title}”")
+            };
+            assert!(
+                entry.contains(&format!(r#"aria-label="{label}""#)),
+                "{label}: {entry}"
+            );
+            assert!(entry.contains("data-submit"));
+            names.insert(title);
+        }
+        assert_eq!(names.len(), 6);
+        tilolang_web::web_close_app(h);
+    }
+}
+
+#[test]
 fn tasks_checks_a_subtask_in_place_and_updates_progress() {
     let files = files_json(&app_files());
     let first = open(

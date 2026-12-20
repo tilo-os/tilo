@@ -3020,11 +3020,12 @@ view board(t: Tasks) {
                             // A step under a task of the same place stands with it, never
                             // as a card of its own.
                             let cards = found.filter(x -> x.status == s and x.parent == .none)
-                            ui.BoardList(title: s.label(), count: cards.counted()) {
+                            let name = s.label()
+                            ui.BoardList(title: name, count: cards.counted()) {
                                 on drop(moved: Task, at: Int): set_status(moved, s, at)
                                 foot: {
                                     std.add_entry(
-                                        "New task",
+                                        "New task in “{name}”",
                                         new_task(
                                             t,
                                             p: project,
@@ -3271,10 +3272,11 @@ view project_board(p: Project) {
             ui.Board(name: p.name) {
                 for s in cases(Status) {
                     let cards = column(.some(p), s)
-                    ui.BoardList(title: s.label(), count: cards.counted()) {
+                    let name = s.label()
+                    ui.BoardList(title: name, count: cards.counted()) {
                         on drop(moved: Task, at: Int): set_status(moved, s, at)
                         foot: {
-                            std.add_entry("New task", add_to(p, status: .some(s)))
+                            std.add_entry("New task in “{name}”", add_to(p, status: .some(s)))
                         }
                         for x in cards {
                             task_card(x, .some(p))
