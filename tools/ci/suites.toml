@@ -499,8 +499,8 @@ suites = ["os/tests/test_project_kernel_crate.py"]
 
 [[group]]
 name = "imager-packaging"
-inputs = ["apps/imager/packaging/", "tools/ci/linux-imager/", "tools/ci/imager-release/", "os/scripts/build-thin-apps.sh", "dist/apps/app-collections.toml", "apps/imager/desktop-catalog.json", "os/dev/probe-release-signer.py", "dist/session/vm-e2e/run.py"]
-suites = ["apps/imager/packaging/test_build_desktop_catalog.py", "apps/imager/packaging/test_desktop_catalog_release.py", "apps/imager/packaging/test_product_display_name.py", "apps/imager/packaging/test_target_policy.py"]
+inputs = ["apps/imager/packaging/", "os/dev/internal-bundle.py", "os/tests/fixtures/internal-bundle-v2.json", "tools/ci/linux-imager/", "tools/ci/imager-release/", "os/scripts/build-thin-apps.sh", "dist/apps/app-collections.toml", "apps/imager/desktop-catalog.json", "os/dev/probe-release-signer.py", "dist/session/vm-e2e/run.py"]
+suites = ["os/tests/internal_bundle_catalog.sh", "apps/imager/packaging/test_build_desktop_catalog.py", "apps/imager/packaging/test_desktop_catalog_release.py", "apps/imager/packaging/test_product_display_name.py", "apps/imager/packaging/test_target_policy.py"]
 
 [[group]]
 name = "dist"

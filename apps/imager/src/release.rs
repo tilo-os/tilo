@@ -237,6 +237,24 @@ impl InternalRelease {
         self.metadata.manifest_size
     }
 
+    /// The build copies each manifest beside its catalog. Always authenticate
+    /// these bytes against the selected release before using them.
+    #[cfg(feature = "installation")]
+    pub(crate) fn embedded_manifest(&self) -> Option<&'static [u8]> {
+        let bytes: &[u8] = match self.architecture() {
+            "aarch64" => include_bytes!(concat!(
+                env!("OUT_DIR"),
+                "/tilo-internal-installer-aarch64.json"
+            )),
+            "x86_64" => include_bytes!(concat!(
+                env!("OUT_DIR"),
+                "/tilo-internal-installer-x86_64.json"
+            )),
+            _ => return None,
+        };
+        (!bytes.is_empty()).then_some(bytes)
+    }
+
     pub fn verify_manifest(
         &self,
         bytes: &[u8],

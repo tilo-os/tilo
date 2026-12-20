@@ -42,10 +42,10 @@ trap 'rm -f "$catalog"' EXIT
 # byte, and that manifest must be a valid schema-2 bundle for this release.
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 for fragment in ${internal[@]+"${internal[@]}"}; do
-  python3 - "$fragment" "$internal_prefix" "$GITHUB_REF_NAME" "$repo/os/dev/internal-bundle.py" <<'PY'
+  python3 - "$fragment" "$internal_prefix" "$GITHUB_REF_NAME" "$repo/os/dev/internal-bundle.py" "$out" <<'PY'
 import hashlib, importlib.util, json, sys
 from pathlib import Path
-fragment, prefix, tag, exporter = sys.argv[1:]
+fragment, prefix, tag, exporter, out = sys.argv[1:]
 entry = json.loads(Path(fragment).read_text(encoding='utf-8'))
 expected = {'purpose', 'layout', 'release_id', 'arch', 'manifest_url', 'manifest_sha256', 'manifest_size'}
 if not isinstance(entry, dict) or set(entry) != expected:
@@ -66,6 +66,9 @@ spec.loader.exec_module(bundle)
 manifest = bundle.parse_manifest(raw)
 if (manifest['release_id'], manifest['architecture']) != (tag, entry['arch']):
     raise SystemExit(f'{fragment}: manifest identity does not match the catalog entry')
+# The host can plan disk space before any network access. Preserve the exact
+# bytes the catalog authenticates, including whitespace.
+(Path(out) / name).write_bytes(raw)
 PY
 done
 

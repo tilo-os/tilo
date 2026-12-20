@@ -34,7 +34,8 @@ pub(crate) struct ReviewedFullOs {
     pub deferred: bool,
 }
 
-pub(super) use super::staging::{PROVISIONAL_STAGING_ESP_BYTES, PROVISIONAL_STAGING_ROOT_BYTES};
+#[cfg(all(test, unix))]
+use super::staging::{PROVISIONAL_STAGING_ESP_BYTES, PROVISIONAL_STAGING_ROOT_BYTES};
 
 #[must_use]
 pub(super) fn install_allowed(build: Option<&str>, runtime: Option<&str>) -> bool {
@@ -278,10 +279,9 @@ fn stage_request(
             "The verified download needs more installer space than the reviewed plan holds.",
         ));
     }
-    // Review ran before the manifest was known, on provisional sizes. The
-    // helper accepts only the planner's exact result for the bundle's sizes,
-    // so replan now; the replanned layout is used only when it keeps the
-    // same Tilo size and shrinks the system volume no further than reviewed.
+    // A download-only catalog can still start from a provisional review.
+    // Only accept a replan that preserves the chosen Tilo size and takes
+    // no more space from the existing system than the person approved.
     let (plan, plan_sha256) = if esp_bytes == aligned(esp_min) && root_bytes == aligned(root_min) {
         (reviewed, intent.plan_sha256)
     } else {
@@ -536,10 +536,9 @@ impl InternalInstall {
     }
 
     fn requirements(&self, target_bytes: u64) -> Requirements {
-        let (esp, root) = self.link.lock().requirements.unwrap_or((
-            PROVISIONAL_STAGING_ESP_BYTES,
-            PROVISIONAL_STAGING_ROOT_BYTES,
-        ));
+        let Some((esp, root)) = self.link.lock().requirements else {
+            return super::staging::planning_requirements(target_bytes);
+        };
         Requirements {
             staging_esp_bytes: esp,
             staging_root_bytes: root,

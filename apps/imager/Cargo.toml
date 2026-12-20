@@ -186,6 +186,11 @@ blake3 = { workspace = true, features = ["no_neon"] }
 # process's keychain backend, and no line of this crate calls the store itself.
 ignored = ["blake3", "jiff", "tilo-secrets"]
 
+[build-dependencies]
+hex.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
 [dev-dependencies]
 url.workspace = true
 test-http = { package = "tilo-test-http", path = "../../tools/test-http" }

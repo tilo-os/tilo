@@ -290,12 +290,10 @@ configuration; none lives in the repository or on a build machine:
 
 ## Internal installer bundle
 
-Full Tilo without a USB stick (design spec
-`docs/architecture/usb-free-install.md` §3) downloads a
-schema-2 internal installer bundle: a manifest plus two raw component images
-the Imager writes to staging partitions on the internal disk. Each architecture's
-`medium/imager-{arch}` t check derives it from the live disk that has
-just been built and checksummed:
+For [USB-free installation](architecture/usb-free-install.md), Imager
+uses the manifest embedded for the host architecture to plan disk space
+offline. It downloads the two raw images when the user proceeds. Each
+`medium/imager-{arch}` check derives the bundle from its live disk.
 
 1. **Test** (`export` or `publish`): installs `btrfs-progs`/`dosfstools`/
    `qemu-img`, runs `os/tests/internal_bundle_test.py`,
@@ -311,19 +309,21 @@ just been built and checksummed:
    `tilo-internal-installer-ARCH{.json,-esp.img,-root.img}` plus the catalog
    entry `internal-catalog-ARCH.json`. Tag builds record the tag as
    `release_id`; rehearsals record `rehearsal-<sha>`.
-3. **Publish** (tag only): t's `publish-internal-bundle-{arch}` check runs
+3. **Catalog** (tag only). In `release-catalog/imager`, `build-release-catalog.sh`
+   checks every entry against the exact manifest bytes beside it, parses the
+   manifest with the exporter's own validator, requires the package URL
+   from step 4, and with `TILO_REQUIRE_INTERNAL_BUNDLE=1` requires both
+   architectures. The entries appear as `CatalogRelease::Internal`
+   (`purpose: tilo-internal-installer`, `layout: internal-bundle-v2`). The
+   build needs `tilo-installer-catalog-v2.json` and each referenced
+   `tilo-internal-installer-ARCH.json` in the same directory. Preserve their
+   exact bytes. The build rejects a missing manifest or a digest or size
+   mismatch. The GitHub and Forgejo release publishers skip these catalog inputs.
+4. **Publish** (tag only): t's `publish-internal-bundle-{arch}` check runs
    `publish-internal-bundle.sh`, which uploads components first and the manifest last to the Forgejo generic package
    `https://code.tilo.so/api/packages/OWNER/generic/tilo-internal-installer/TAG/`,
    then downloads each file anonymously and compares digests. Existing files
    are never replaced; a rerun only verifies them.
-4. **Catalog** (`publish`, tags only): the job uploads only the manifest and
-   its entry (artifact `tilo-internal-catalog-ARCH`). `build-release-catalog.sh`
-   checks every entry against the exact manifest bytes beside it, parses the
-   manifest with the exporter's own validator, requires the package URL
-   above, and with `TILO_REQUIRE_INTERNAL_BUNDLE=1` requires both
-   architectures. The entries appear as `CatalogRelease::Internal`
-   (`purpose: tilo-internal-installer`, `layout: internal-bundle-v2`). The
-   GitHub and Forgejo release publishers skip these catalog inputs.
 
    A release that wants source-host TPM preparation also publishes a small
    target policy bundle: `target-policy-catalog-<ARCH>.json` plus the exact

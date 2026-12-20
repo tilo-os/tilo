@@ -73,6 +73,10 @@ jq -e --arg prefix "$internal_prefix/" '
     and (has("hardware_profile") | not)) and
   ([.releases[] | select(.purpose != "tilo-internal-installer") | .hardware_profile] == ["generic","generic"])
 ' "$work/out/tilo-installer-catalog-v2.json" >/dev/null || fail 'internal catalog entries have the wrong shape'
+for arch in x86_64 aarch64; do
+  name=tilo-internal-installer-$arch.json
+  cmp "$work/assets/internal/$arch/bundle/$name" "$work/out/$name" || fail "changed $arch planning manifest"
+done
 printf 'ok    valid internal bundles become catalog entries\n'
 
 for problem in bytes url tag schema-1 duplicate extra-field; do

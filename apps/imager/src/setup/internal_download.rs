@@ -106,6 +106,9 @@ impl InternalTransport {
         cancel: &AtomicBool,
     ) -> Result<SelectedManifest, String> {
         cancelled(cancel)?;
+        if let Some(bytes) = release.embedded_manifest() {
+            return SelectedManifest::checked(release, bytes.to_vec(), &self.origin);
+        }
         let url = asset_url(release.manifest_url(), &self.origin)?;
         let expected = release.manifest_size();
         if expected == 0 || expected > MAX_MANIFEST_BYTES as u64 {

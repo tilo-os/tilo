@@ -1,7 +1,7 @@
 //! Read-only host inspection and the existing staging planner. No helper writes.
 use std::sync::mpsc::{self, Receiver};
 
-use super::super::staging::{self, probe};
+use super::super::staging::{self, planning_requirements as requirements, probe};
 use crate::backend::plan;
 
 pub(super) struct Storage {
@@ -189,14 +189,6 @@ impl Storage {
             bitlocker_protected: false,
             blockers: Vec::new(),
         });
-    }
-}
-
-pub(super) fn requirements(target_bytes: u64) -> plan::Requirements {
-    plan::Requirements {
-        staging_esp_bytes: staging::PROVISIONAL_STAGING_ESP_BYTES,
-        staging_root_bytes: staging::PROVISIONAL_STAGING_ROOT_BYTES,
-        target_bytes,
     }
 }
 

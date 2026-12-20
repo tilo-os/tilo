@@ -30,8 +30,8 @@ Design decisions:
 
 ```
 Imager (Windows or Linux, unprivileged)
-  choose Full Tilo → probe host → review plan (shrink, sizes, blockers)
-  → download + verify internal bundle (existing worker)
+  choose Full Tilo → probe host → verify embedded manifest for this architecture
+  → review plan (shrink, sizes, blockers) → download and verify both component images
   → consume: launch elevated staging helper with a request file
 Elevated staging helper (same Imager binary, --tilo-staging-helper)
   revalidate probe facts → [reviewed NTFS or Btrfs shrink] → create staging ESP + staging root
@@ -48,7 +48,13 @@ Installed Tilo, first boot
   the staging partitions, grow the adjacent Tilo root into them
 ```
 
-Nothing before the "consume" step writes to disk or firmware. Every privileged
+Space limits and review use each component’s `minimum_partition_bytes`.
+A compact download can expand into a much larger staging partition. The
+installer checks the manifest against the catalog again at handoff. A
+different layout cannot increase the approved shrink or change the chosen
+Tilo size.
+
+Nothing before the "consume" step changes partitions or firmware. Every privileged
 mutation is recorded in the host transaction record *before* it is attempted and
 marked done *after* it is read back.
 
