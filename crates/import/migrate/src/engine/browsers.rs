@@ -240,8 +240,7 @@ fn session_only_said(profile: &BrowserProfile, cookies: &[Cookie]) -> Option<Str
 pub const ACCOUNT_TO_CONNECT: &str = "account-to-connect";
 
 /// The accounts `profile`, listed under `key`, was signed in to (`{key}/account/google`): each
-/// titled by its provider, its note the address a password the profile saved for its sign-in
-/// page names.
+/// titled by its provider, with a mailbox hint only when the profile suggests a single address.
 fn accounts_to_connect(key: &str, profile: &BrowserProfile, held: &Read) -> Vec<Item> {
     let mut accounts = match &held.sign_ins {
         Ok(cookies) => browsers::sign_ins::accounts(cookies),

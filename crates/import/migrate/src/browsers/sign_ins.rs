@@ -181,13 +181,12 @@ impl Account {
         }
     }
 
-    /// The sign-in pages a saved password for the account is kept for.
-    fn sign_in_hosts(self) -> &'static [&'static str] {
+    /// Only mail connections ask the person to review an address.
+    fn mail_hosts(self) -> &'static [&'static str] {
         match self {
             Self::Google => &["accounts.google.com"],
             Self::Microsoft => &["login.live.com", "login.microsoftonline.com"],
-            Self::Spotify => &["accounts.spotify.com"],
-            Self::Discord => &["discord.com"],
+            Self::Spotify | Self::Discord => &[],
         }
     }
 }
@@ -207,27 +206,35 @@ pub fn accounts(cookies: &[Cookie]) -> Vec<Account> {
         .collect()
 }
 
-/// The address `account` was signed in with, as a password the profile saved for its sign-in
-/// page names it: the one that reads as an address, where several do.
+/// A hint for the mail form. A session identifies the provider, but cannot
+/// tell us which of several saved mailboxes the person wants to connect.
 #[must_use]
 pub fn address_of(account: Account, logins: &[crate::thunderbird::SavedLogin]) -> Option<String> {
-    let names: Vec<&str> = logins
-        .iter()
-        .filter(|login| {
-            url::Url::parse(&login.origin).is_ok_and(|origin| {
-                origin
-                    .host_str()
-                    .is_some_and(|host| account.sign_in_hosts().contains(&host))
-            })
-        })
-        .map(|login| login.username.trim())
-        .filter(|name| !name.is_empty())
-        .collect();
-    names
-        .iter()
-        .find(|name| name.contains('@'))
-        .or_else(|| names.first())
-        .map(|name| (*name).to_owned())
+    let hosts = account.mail_hosts();
+    if hosts.is_empty() {
+        return None;
+    }
+    let mut addresses = logins.iter().filter_map(|login| {
+        let name = login.username.trim();
+        let (local, domain) = name.split_once('@')?;
+        if local.is_empty()
+            || domain.is_empty()
+            || domain.contains('@')
+            || name.contains(char::is_whitespace)
+            || name.contains(char::is_control)
+        {
+            return None;
+        }
+        let origin = url::Url::parse(&login.origin).ok()?;
+        (origin.scheme() == "https"
+            && origin.port().is_none()
+            && hosts.contains(&origin.host_str()?))
+        .then_some(name)
+    });
+    let first = addresses.next()?;
+    addresses
+        .all(|other| other.eq_ignore_ascii_case(first))
+        .then(|| first.to_owned())
 }
 
 /// Where Discord's page keeps its sign-in token, as the key its storage names it by: a

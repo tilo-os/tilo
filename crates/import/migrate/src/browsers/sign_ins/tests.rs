@@ -377,10 +377,10 @@ pub(crate) fn firefox_signed_in(home: &Path, now: i64, cookies: &[(&str, &str)])
 }
 
 /// The accounts a profile was signed in to are those whose sign-in left its own cookie: a visit
-/// signed out (Google's `NID`, Microsoft's page without its session) names none, and the address
-/// comes from a password saved for the account's own sign-in page alone.
+/// signed out (Google's `NID`, Microsoft's page without its session) names none, even when the browser
+/// remembers the site.
 #[test]
-fn a_profile_names_the_accounts_it_was_signed_in_to_and_their_addresses() {
+fn a_profile_names_the_accounts_it_was_signed_in_to() {
     let home = tempfile::tempdir().unwrap();
     firefox_home(home.path(), NOW);
     firefox_signed_in(
@@ -407,17 +407,26 @@ fn a_profile_names_the_accounts_it_was_signed_in_to_and_their_addresses() {
         accounts(&cookies),
         [Account::Google, Account::Microsoft, Account::Spotify]
     );
+}
 
-    let login = |origin: &str, username: &str| crate::thunderbird::SavedLogin {
+fn saved(origin: &str, username: &str) -> crate::thunderbird::SavedLogin {
+    crate::thunderbird::SavedLogin {
         origin: origin.into(),
         username: username.into(),
         password: Zeroizing::new("secret".into()),
-    };
+    }
+}
+
+#[test]
+fn mail_suggestions_use_only_the_providers_sign_in_page() {
     let logins = [
-        login("https://mail.google.com", "elsewhere@gmail.com"),
-        login("https://accounts.google.com", "Ada"),
-        login("https://accounts.google.com", "ada@gmail.com"),
-        login("https://login.live.com", "ada@outlook.com"),
+        saved("https://mail.google.com", "elsewhere@gmail.com"),
+        saved("http://accounts.google.com", "other@gmail.com"),
+        saved("https://accounts.google.com:8443", "other@gmail.com"),
+        saved("https://accounts.google.com", "Ada"),
+        saved("https://accounts.spotify.com", "ada@example.com"),
+        saved("https://accounts.google.com", "ada@gmail.com"),
+        saved("https://login.live.com", "ada@outlook.com"),
     ];
     assert_eq!(
         address_of(Account::Google, &logins).as_deref(),
@@ -428,6 +437,32 @@ fn a_profile_names_the_accounts_it_was_signed_in_to_and_their_addresses() {
         Some("ada@outlook.com")
     );
     assert_eq!(address_of(Account::Spotify, &logins), None);
+}
+
+#[test]
+fn more_than_one_saved_mailbox_leaves_the_choice_to_the_person() {
+    let mut logins = vec![
+        saved("https://login.live.com", "Ada"),
+        saved("https://login.live.com", "ada@"),
+        saved("https://login.live.com", "Ada <ada@example.com>"),
+    ];
+    assert_eq!(address_of(Account::Microsoft, &logins), None);
+    logins.push(saved("https://login.live.com", "ada@example.com"));
+    logins.push(saved(
+        "https://login.microsoftonline.com",
+        " ADA@example.com ",
+    ));
+    assert_eq!(
+        address_of(Account::Microsoft, &logins).as_deref(),
+        Some("ada@example.com")
+    );
+    logins.push(saved(
+        "https://login.microsoftonline.com",
+        "ada@work.example",
+    ));
+    assert_eq!(address_of(Account::Microsoft, &logins), None);
+    logins.reverse();
+    assert_eq!(address_of(Account::Microsoft, &logins), None);
 }
 
 /// A profile is signed in to Discord when Discord's page kept its token in the profile's own

@@ -222,8 +222,10 @@ opens Tilo’s browser, where you can find your imported bookmarks.
 **Import details** shows the source and any recorded runs you can undo.
 
 You can stop there. A browser sign-in doesn’t grant access to mail.
-To add mail under **Continue in Tilo**, select a suggested mailbox, check the address
-and workspace, and sign in on the provider’s page. Granting access lets the
+Under **Continue in Tilo**, choose **Add Google mail** or **Add Microsoft mail**
+if offered. If the browser saved several addresses for that provider, enter the
+one you want to use. Check the address and workspace before signing in on
+the provider’s page. Granting access lets the
 workspace read, send and delete mail. You can cancel a pending sign-in or add
 accounts later in **Settings → Accounts**.
 
