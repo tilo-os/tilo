@@ -997,6 +997,15 @@ d-fykojijd = Teilaufgabe hinzufügen
 
 d-fykojijd-title = Titel
 
+d-7kxquewr = Schritt einfügen
+    .doc = Erstellt eine nummerierte Teilaufgabe in der Liste der übergeordneten Aufgabe.
+    .did = fügte eine Teilaufgabe hinzu
+    .w-the-parent-task-is-no-longer = Die übergeordnete Aufgabe ist nicht mehr in dieser Liste
+
+d-7kxquewr-parent = Übergeordnete Aufgabe
+
+d-7kxquewr-title = Titel
+
 d-w2qapnpp = Leeren Schritt entfernen
     .doc = Nimmt den Teilschritt weg, den das Feld leer ließ: ein Feld, das einen begann und leer blieb, ist kein Schritt der Arbeit, also steht nichts Leeres unter der Aufgabe.
     .did = einen leeren Schritt entfernt
@@ -1293,6 +1302,8 @@ d-yh6k4jjp = ändert den Status
 d-2vvqvs5e = setzt den Status mehrerer
 
 d-qwizihx4 = Abhaken~present
+
+d-xtf56gtf = Schritt einfügen~present
 
 d-mdzqe3gc = Heute fällig~present
 

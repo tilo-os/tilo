@@ -1733,15 +1733,29 @@ action add_subtask(t: Task, title: Text) -> Task uses time (
     did: "added a subtask",
     key: "Ctrl+Shift+N",
 ) {
+    insert_step(tasks, t, title)
+}
+
+/// Creates a numbered subtask in the list that owns its parent.
+agents action insert_step(tasks: Tasks, parent: Task, title: Text) -> Task uses time (
+    did: "added a subtask",
+) {
+    require tasks.items.contains(parent) "The parent task is no longer in this list"
     tasks.numbers += 1
     // A step is work still to do: under a finished task it is a step to do, and the task opens.
-    let status = if closed(t.status) { Status.todo } else { t.status }
+    let status = if closed(parent.status) { Status.todo } else { parent.status }
     let made = tasks.items.insert(
-        Task(number: tasks.numbers, title: title, parent: t, project: t.project, status: status),
+        Task(
+            number: tasks.numbers,
+            title: title,
+            parent: parent,
+            project: parent.project,
+            status: status,
+        ),
     )
-    let last = tasks.items.filter(x -> x.parent == t and x != made).last() ?? t
+    let last = tasks.items.filter(x -> x.parent == parent and x != made).last() ?? parent
     tasks.items.move(made, after: last)
-    if closed(t.status) { set_status(t, .todo) }
+    if closed(parent.status) { set_status(parent, .todo) }
     made
 }
 
