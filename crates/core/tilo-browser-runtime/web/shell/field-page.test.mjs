@@ -9419,6 +9419,13 @@ test('conversation history keeps the reading position and offers unread and late
       await wait();
       const focus = document.activeElement.dataset.jump;
       const reached = visible(row(70)) && jump() === 'latest';
+      const divider = pane.querySelector('[data-unread]');
+      pane.scrollTop += offset(divider) + box(divider).height / 2;
+      await wait();
+      if (jump() !== 'unread latest') throw Error('Lost the jump with half the divider clipped');
+      unread.click();
+      await wait();
+      if (Math.abs(offset(divider) - 12) > 1 || jump() !== 'latest') throw Error('Unread divider stayed clipped');
       const anchor = row(60);
       pane.scrollTop += offset(anchor);
       await wait();
