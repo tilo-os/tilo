@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -35,6 +37,32 @@ class ProductDisplayNameTests(unittest.TestCase):
         desktop = configparser.ConfigParser(interpolation=None)
         desktop.read(PACKAGING / "linux/tilo-imager.desktop")
         self.assertEqual(desktop["Desktop Entry"]["Name"], "Tilo Installer")
+
+    def test_linux_double_click_and_desktop_actions(self):
+        with tempfile.TemporaryDirectory(prefix="Tilo Installer ") as temp:
+            root = Path(temp)
+            binary = root / "usr/bin"
+            binary.mkdir(parents=True)
+            launcher = binary / "tilo-imager"
+            shutil.copy(PACKAGING / "linux/tilo-imager", launcher)
+            shutil.copy(PACKAGING / "linux/AppRun", root)
+            # Record argv at the Rust entry point, without opening a window.
+            recorder = binary / "tilo-imager-bin"
+            recorder.write_text('#!/bin/sh\nfor arg do echo "$arg"; done\n')
+            recorder.chmod(0o755)
+
+            def launch(*args):
+                return subprocess.check_output(args, text=True).splitlines()
+
+            desktop = configparser.ConfigParser(interpolation=None)
+            desktop.read(PACKAGING / "linux/tilo-imager.desktop")
+            for section, expected in (("Desktop Entry", ["--setup"]), ("Desktop Action WriteMedia", [])):
+                command, *args = shlex.split(desktop[section]["Exec"])
+                self.assertEqual(launch(binary / command, *args), expected)
+            self.assertEqual(launch(launcher), ["--setup"])
+            self.assertEqual(launch(root / "AppRun"), ["--setup"])
+            self.assertEqual(launch(root / "AppRun", "--hardware-report", "My laptop.json"),
+                             ["--hardware-report", "My laptop.json"])
 
     def test_macos_names_preserve_bundle_and_executable_identity(self):
         with (PACKAGING / "macos/Info.plist").open("rb") as stream:

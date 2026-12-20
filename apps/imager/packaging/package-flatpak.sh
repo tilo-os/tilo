@@ -76,6 +76,7 @@ binary="${TILO_IMAGER_BINARY:-$target/release/imager}"
 stage="$work/manifest"
 mkdir -p "$stage" "$out"
 cp "$repo/apps/imager/packaging/flatpak/org.tilo.Imager.yml" "$stage/"
+cp "$repo/apps/imager/packaging/linux/tilo-imager" "$stage/tilo-imager"
 cp "$binary" "$stage/tilo-imager-bin"
 sed 's/^Icon=tilo-imager$/Icon=org.tilo.Imager/' \
   "$repo/apps/imager/packaging/linux/tilo-imager.desktop" \

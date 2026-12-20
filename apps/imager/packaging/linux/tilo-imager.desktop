@@ -10,4 +10,4 @@ Actions=WriteMedia;
 
 [Desktop Action WriteMedia]
 Name=Write a disk image
-Exec=tilo-imager
+Exec=tilo-imager --write-media

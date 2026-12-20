@@ -4,7 +4,14 @@ here="$(cd "$(dirname "$0")" && pwd)"
 # Customization, downloads and device review never need elevated rights. The
 # binary asks polkit to authenticate only its short-lived writer helper after
 # the user has typed the exact target name.
-if [ -n "${APPIMAGE:-}" ]; then
+if [ -n "${APPIMAGE:-}" ] && [ -z "${TILO_IMAGER_FLATPAK:-}" ]; then
   export TILO_IMAGER_APPIMAGE="$APPIMAGE"
+fi
+# A double-click should open the same setup as the desktop entry. The
+# binary's empty command line still opens the standalone image writer.
+if (( $# == 0 )); then
+  set -- --setup
+elif [[ $1 == --write-media ]]; then
+  shift
 fi
 exec "$here/tilo-imager-bin" "$@"

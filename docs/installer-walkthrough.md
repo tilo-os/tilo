@@ -98,7 +98,11 @@ macOS are release checks performed with protected release credentials. An
 `imager-v*` tag fails rather than producing a release artifact if any required
 credential is absent; see `apps/imager/packaging/README.md`.
 
-- Linux: launch the signed application bundle and authorize its polkit prompt.
+- On Linux, open the AppImage or run `./tilo-imager` from the extracted
+  archive to start guided setup. To write an image directly, choose **Write
+  a disk image** in the desktop menu or run `./tilo-imager --write-media`.
+  Flatpak can prepare a removable drive. Use the AppImage or archive for
+  installation alongside Linux when the release and computer support it.
 - Windows: launch Tilo Imager and accept the Administrator prompt. The app uses
   `Get-Disk`, takes only the chosen physical disk offline during the write, and
   brings it online afterwards.
