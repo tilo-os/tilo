@@ -85,6 +85,37 @@ class InstallerRelease(unittest.TestCase):
                 self.assertIn(proof, gates)
                 self.assertIn(proof, found["publish-github-release"]["needs"])
 
+    def test_linux_release_needs_a_completed_rehearsal_of_this_bundle(self):
+        found = checks()
+        verify = ROOT / "tools/ci/linux-imager/verify-rehearsal.py"
+        tag = "imager-v1.2.3"
+        for arch in ARCHES:
+            rehearsal = f"release/internal-rehearsal-{arch}"
+            self.assertIn(rehearsal, found[f"release/linux-{arch}"]["needs"])
+            self.assertIn(f"medium/imager-{arch}", found[rehearsal]["needs"])
+            self.assertNotIn("secrets", found[rehearsal])
+            with self.subTest(arch=arch), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                catalog = root / "catalog.json"
+                entry = dict(arch=arch, purpose="tilo-internal-installer", release_id=tag, manifest_sha256="a" * 64)
+                catalog.write_text(json.dumps(dict(tag=tag, releases=[entry])))
+                inputs = dict(architecture=arch, release_tag=tag, scenario="round-trip", manifest_sha256="a" * 64)
+                verdict = dict(phase="done", scenario="round-trip", exit_status=0)
+
+                def check(bundle, outcome):
+                    (root / "01-inputs.json").write_text(json.dumps(bundle))
+                    (root / "verdict.json").write_text(json.dumps(outcome))
+                    return subprocess.run(["python3", "-I", verify, arch, tag, catalog, root],
+                                          capture_output=True, text=True)
+
+                result = check(inputs, verdict)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                for change in (dict(architecture="other"), dict(release_tag="imager-v1.2.2"),
+                               dict(manifest_sha256="b" * 64), dict(scenario="remove")):
+                    self.assertNotEqual(check(inputs | change, verdict).returncode, 0)
+                for change in (dict(phase="installer"), dict(exit_status=1), dict(scenario="remove")):
+                    self.assertNotEqual(check(inputs, verdict | change).returncode, 0)
+
     def test_tagged_cycle_passes_the_packaged_executable_to_every_scenario(self):
         for arch in ARCHES:
             with self.subTest(arch=arch), tempfile.TemporaryDirectory() as directory:
@@ -100,6 +131,7 @@ from pathlib import Path
 import sys
 args = sys.argv[1:]
 assert "--install-proof" not in args
+assert "--require-guided" in args
 assert args[args.index("--prepared-dir") + 1] == "retained"
 print(args[args.index("--scenario") + 1], Path(args[args.index("--imager") + 1]).read_text())
 """)

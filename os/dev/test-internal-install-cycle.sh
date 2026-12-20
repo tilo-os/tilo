@@ -5,7 +5,7 @@
 #       (--fedora-image PATH | --fedora-url URL | --prepared-dir DIR) \
 #       (--bundle-dir EXPORT_DIR | --installer-disk DISK) [--imager PATH] \
 #       [--release-tag imager-vX.Y.Z] [--scenario NAME] [--graphics gl|software] \
-#       [--install-proof] [--out DIRECTORY]
+#       [--install-proof | --require-guided] [--out DIRECTORY]
 #
 # One virtual disk carries a real retained Fedora (Fedora Cloud Base, UEFI,
 # pinned by SHA-256) followed by >=120 GiB of unallocated space. The retained
@@ -54,6 +54,7 @@ prepared="" fedora_image="" fedora_url="" fedora_sha256="" bundle_dir="" install
 release_tag="${TILO_INTERNAL_CYCLE_RELEASE_TAG:-imager-v0.0.0}"
 scenario=round-trip graphics=gl out=""
 proof=()
+require_guided=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --prepared-dir) prepared="${2:-}"; shift 2 ;;
@@ -66,12 +67,14 @@ while [ "$#" -gt 0 ]; do
     --release-tag) release_tag="${2:-}"; shift 2 ;;
     --scenario) scenario="${2:-}"; shift 2 ;;
     --install-proof) proof=(--install-proof); shift ;;
+    --require-guided) require_guided=1; shift ;;
     --graphics) graphics="${2:-}"; shift 2 ;;
     --out) out="${2:-}"; shift 2 ;;
     -h|--help) usage ;;
     *) printf 'unknown option: %s\n' "$1" >&2; usage ;;
   esac
 done
+(( !require_guided || ${#proof[@]} == 0 )) || die "the packaged installer cannot use a development proof port"
 case "$scenario" in round-trip|interrupt-resume|remove|boot-next-busy) ;; *) die "unknown scenario: $scenario" ;; esac
 case "$graphics" in gl) display_arg=--gl ;; software) display_arg=--2d ;; *) die "graphics must be gl or software" ;; esac
 [[ "$fedora_sha256" =~ ^[0-9a-f]{64}$ ]] || die "--fedora-sha256 must pin the Fedora Cloud Base image"
@@ -373,6 +376,10 @@ request() {
     --component staging-root=bundle/tilo-internal-installer-$arch-root.img \
     --target-bytes $target_bytes --profile-json profile.json --out $name.json" \
     > "$evidence/$name-summary.json" || rc=$?
+  if (( require_guided && rc == 0 )); then
+    jq -e '.guided_install == true' "$evidence/$name-summary.json" >/dev/null \
+      || die "the packaged installer does not offer guided installation for this bundle"
+  fi
   record_step "$name" "exit-$rc" "evidence/$name-summary.json"
   return "$rc"
 }

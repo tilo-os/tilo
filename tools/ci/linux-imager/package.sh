@@ -47,18 +47,25 @@ export APPIMAGE_EXTRACT_AND_RUN=1
 export NO_STRIP=1
 export TILO_REQUIRE_NATIVE_PACKAGES=1
 
+# Only the native host binary can launch its privileged helper. Do not pass
+# the switch through to the sandboxed Flatpak or inherit it from a builder.
+unset TILO_IMAGER_INTERNAL_INSTALL
+guided=0
 case "${T_REF:-}" in
   tag:imager-v*)
     # The installer offers the media this tag built: release-catalog/imager's catalogue.
     export TILO_RELEASE_CATALOG=/target/imager-release/catalog/tilo-installer-catalog-v2.json
     [ -s "$TILO_RELEASE_CATALOG" ] \
       || { printf 'missing %s: a release tag builds the installer with its own media catalogue\n' "$TILO_RELEASE_CATALOG" >&2; exit 1; }
+    python3 -I tools/ci/linux-imager/verify-rehearsal.py "$arch" "${T_REF#tag:}" \
+      "$TILO_RELEASE_CATALOG" "/target/internal-rehearsal/$arch/evidence"
+    guided=1
     export TILO_VERSION="${T_REF#tag:imager-v}"
     ;;
 esac
 
 rm -rf "$out" && mkdir -p "$out"
-apps/imager/packaging/package-host.sh "$out"
+TILO_IMAGER_INTERNAL_INSTALL="$guided" apps/imager/packaging/package-host.sh "$out"
 apps/imager/packaging/package-flatpak.sh "$out"
 # The staging trees the packagers leave beside the artifacts are not shipped.
 rm -rf "$out/Tilo_Imager.AppDir" "$out/tilo-imager-linux-$arch"

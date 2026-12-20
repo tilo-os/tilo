@@ -128,6 +128,21 @@ enum Failure {
     Other(String),
 }
 
+/// The request builder also runs in development builds. Report separately
+/// whether this exact bundle is offered by the packaged Linux installer.
+#[cfg(feature = "installation")]
+fn guided_install(manifest: &[u8]) -> bool {
+    use crate::setup::internal_install_flow::{BUILD_ALLOW, install_allowed};
+    if !cfg!(target_os = "linux") || !install_allowed(BUILD_ALLOW, None) {
+        return false;
+    }
+    let Ok(releases) = crate::release::bundled_internal_releases() else {
+        return false;
+    };
+    matches!(releases.as_slice(), [release]
+        if release.embedded_manifest() == Some(manifest) && release.verify_manifest(manifest).is_ok())
+}
+
 fn build(args: &Args) -> Result<(Request, serde_json::Value), Failure> {
     let other = Failure::Other;
     let action = args.action.unwrap_or(Action::Stage);
@@ -256,8 +271,13 @@ fn build(args: &Args) -> Result<(Request, serde_json::Value), Failure> {
         medium_layers,
     };
     helper::validate_request(&request).map_err(|r| other(r.to_string()))?;
+    #[cfg(feature = "installation")]
+    let guided = guided_install(&manifest);
+    #[cfg(not(feature = "installation"))]
+    let guided = false;
     let summary = json!({
         "ok": true,
+        "guided_install": guided,
         "action": action,
         "operation_id": request.operation_id,
         "plan_sha256": request.plan_sha256,

@@ -6497,7 +6497,7 @@ arch = ["x86_64", "aarch64"]
 name = "release/linux-{arch}"
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/linux-imager/package.sh {arch} /target/linux/{arch}/release"
-needs = ["os-assets-appimage-{arch}", "release-catalog/imager"]
+needs = ["os-assets-appimage-{arch}", "release-catalog/imager", "release/internal-rehearsal-{arch}"]
 requires = ["arch={arch}"]
 outputs = ["/target/linux/{arch}/release/*"]
 secrets = ["TILO_CAPTURE_RUNTIME_IDENTITY_KEY", "TILO_CAPTURE_SERVICE_IDENTITY_KEY", "TILO_CAPTURE_QUALIFIER_BASE", "TILO_CAPTURE_SOURCE_ASSETS"]
@@ -7549,6 +7549,55 @@ timeout_secs = 14400
 heavy = true
 default = false
 on = ["dispatch"]
+
+# Exercise the release bundle before enabling the guided install in the Linux
+# host packages. This rehearsal needs neither the signing keys nor a proof port.
+[[check]]
+name = "release/rehearsal-imager-{arch}"
+egress = { to = ["code.tilo.so:443"], pinned = true }
+run = """
+set -eu
+cargo build --locked --release -p imager --bin imager --features host-media-writer
+install -Dm755 "$CARGO_TARGET_DIR/release/imager" /target/rehearsal-imager/{arch}/imager
+"""
+needs = ["release-catalog/imager"]
+env = { TILO_RELEASE_CATALOG = "/target/imager-release/catalog/tilo-installer-catalog-v2.json", CARGO_PROFILE_RELEASE_LTO = "off", CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16" }
+requires = ["arch={arch}"]
+outputs = ["/target/rehearsal-imager/{arch}/imager"]
+timeout_secs = 7200
+on = ["tag:imager-v*"]
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
+[[check]]
+name = "release/internal-rehearsal-{arch}"
+run = """
+set -eu
+source os/dev/fedora-cloud-base.sh
+work=$(mktemp -d /var/tmp/ic.XXXXXXXX)
+trap 'rm -rf -- "$work"' EXIT
+export XDG_RUNTIME_DIR="$work" TILO_INTERNAL_CYCLE_STORAGE="$work/storage"
+bash os/dev/test-internal-install-cycle.sh --scenario round-trip --graphics software \
+    --release-tag "${T_REF#tag:}" --fedora-sha256 "$default_fedora_sha256" \
+    --prepared-dir /target/server-plan-retained --imager /target/rehearsal-imager/{arch}/imager \
+    --bundle-dir /target/imager-medium/{arch} --out /target/internal-rehearsal/{arch}
+"""
+needs = ["medium/imager-{arch}", "release/rehearsal-imager-{arch}", "{retained}", "tilo-vm-tool-{arch}"]
+image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
+env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm", TILO_VM_ARCH = "{arch}", TILO_DISTROBOX = "", TILO_ACCEL = "kvm", TILO_INTERNAL_CYCLE_MAX_INSTALL_SECONDS = "3600" }
+requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
+isolation = "nested"
+outputs = ["/target/internal-rehearsal/{arch}/evidence/01-inputs.json", "/target/internal-rehearsal/{arch}/evidence/verdict.json"]
+evidence = ["/target/internal-rehearsal/{arch}/**"]
+cache = false
+timeout_secs = 7200
+heavy = true
+on = ["tag:imager-v*"]
+[check.matrix]
+arch = [
+    { arch = "x86_64", retained = "server-plan-retained" },
+    { arch = "aarch64", retained = "server-plan-retained-aarch64" },
+]
 
 # Prove the packaged binary can stage the exact bundle that will be published.
 # This check has no signing keys or publishing credentials.

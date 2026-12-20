@@ -386,11 +386,23 @@ travel through workflow artifacts. Configure Forgejo accordingly:
   `write:package` for that owner only, after the usual protected-tag OIDC
   validation.
 
+On an installer tag, `release/internal-rehearsal-{arch}` first stages that
+architecture’s exported bundle with a build of the host installer that embeds
+the tag’s catalog. It installs Tilo, boots the retained Fedora system and
+checks the space reclaimed on a second Tilo boot. It needs no signing keys.
+The Linux packager compares the rehearsal’s `evidence/01-inputs.json` and
+`evidence/verdict.json` with the catalog before enabling USB-free setup in
+the tarball and AppImage. A failed rehearsal, a different manifest or a
+different release stops that package build. Flatpak keeps its removable
+drive writer.
+
 Both `release/internal-cycle-x86_64` and `release/internal-cycle-aarch64`
 must pass before either internal bundle or the downloads can go live.
 Each runs on native hardware with a prepared Fedora guest. It extracts the
 executable from that architecture’s signed Linux tarball and stages the exact
-bundle queued for publication. Each check covers refusal when
+bundle queued for publication. In `evidence/04-request-summary.json`,
+`guided_install` must be true for the packaged executable and the guest’s
+native bundle without a developer override. Each check covers refusal when
 another system has scheduled a boot, removal, interruption and resume, and a
 full install followed by a cold boot of the retained Fedora system. Compare
 `package.sha256` and each scenario’s `evidence/01-inputs.json` with the
@@ -434,10 +446,9 @@ Use `medium/internal-cycle-x86_64` to rehearse the distribution medium with a
 test executable. Only the tagged check tests the packaged Imager. None of
 these VM checks qualifies Windows or a physical ARM device.
 
-Publishing a bundle does not enable Full Tilo. Builds offer it only when
-compiled with `TILO_IMAGER_INTERNAL_INSTALL=1` after the VM round trip
-passes. What export proves offline, and what remains for that round trip, is
-listed in the header of `os/dev/internal-bundle.py`.
+The installer still checks the actual computer and the proposed disk
+layout before it offers installation. See `os/dev/internal-bundle.py` for
+the checks that can run offline during export.
 
 ## Kernel buildroot snapshot credentials
 

@@ -545,5 +545,9 @@ that reads and writes firmware state is `tilo-default-start`, started as root by
 The product check in `setup/journey/native.rs` enables Full Tilo only when all of the
 following hold: the probe passes, the catalog contains an internal release for
 the host architecture, and the build was produced with `TILO_IMAGER_INTERNAL_INSTALL=1`,
-which is set only by release jobs whose round trip passed. Development builds can
-opt in with the environment variable `TILO_IMAGER_ALLOW_INTERNAL_INSTALL=1`.
+which the Linux release job sets for the native tarball and AppImage after
+`release/internal-rehearsal-{arch}` completes on that release’s exact bundle.
+The signed package must then demonstrate the compiled offer and pass the full
+cycle before publication. The Flatpak, Windows and macOS packages do not
+receive this switch. Development builds can opt in with the environment
+variable `TILO_IMAGER_ALLOW_INTERNAL_INSTALL=1`.
