@@ -230,9 +230,9 @@ impl Kept {
         self.records.iter_mut().find(|record| record.at == *at)
     }
 
-    /// Wake every listing that waits for a change, and forget the oldest answered records
+    /// Detach the listings waiting for this change and forget the oldest answered records
     /// beyond [`ANSWERED_KEPT`].
-    fn moved(&mut self) {
+    fn moved(&mut self) -> Vec<Completer<()>> {
         let answered = self
             .records
             .iter()
@@ -247,9 +247,14 @@ impl Kept {
                 true
             }
         });
-        for waiter in self.changed.drain(..) {
-            waiter.complete(());
-        }
+        std::mem::take(&mut self.changed)
+    }
+}
+
+/// A wake can synchronously register the next watch. Only notify after dropping the store lock.
+fn notify_listings(waiting: Vec<Completer<()>>) {
+    for waiter in waiting {
+        waiter.complete(());
     }
 }
 
@@ -382,8 +387,9 @@ impl AskedStore {
                 digest: None,
             });
         }
-        kept.moved();
+        let waiting = kept.moved();
         drop(kept);
+        notify_listings(waiting);
         Ok(())
     }
 
@@ -558,8 +564,9 @@ impl AskedStore {
             self.keep(&ask, KeptParts::ASKED);
         }
         kept.records.push(record);
-        kept.moved();
+        let waiting = kept.moved();
         drop(kept);
+        notify_listings(waiting);
         Ok(at)
     }
 
@@ -783,8 +790,9 @@ impl AskedStore {
                 None => Admitted::Approved(caller, Box::new(request), (dispatch, context)),
             }
         };
-        kept.moved();
+        let waiting = kept.moved();
         drop(kept);
+        notify_listings(waiting);
         Ok(admitted)
     }
 
@@ -837,8 +845,9 @@ impl AskedStore {
             record.dispatch.clone(),
             record.local,
         );
-        kept.moved();
+        let waiting = kept.moved();
         drop(kept);
+        notify_listings(waiting);
         if !local {
             self.forget(at);
         }
@@ -995,10 +1004,9 @@ impl AskedStore {
             });
             moved = true;
         }
-        if moved {
-            kept.moved();
-        }
+        let waiting = if moved { kept.moved() } else { Vec::new() };
         drop(kept);
+        notify_listings(waiting);
         for invocation in gone {
             self.settle_for(invocation, secret_gone(invocation));
         }
@@ -1069,7 +1077,9 @@ impl AskedStore {
         self.keep(&ask, KeptParts::ENDED);
         let mut kept = self.kept.lock_recover();
         kept.records.retain(|record| record.at != ask.at);
-        kept.moved();
+        let waiting = kept.moved();
+        drop(kept);
+        notify_listings(waiting);
     }
 
     /// The record `at` as it is kept here.
@@ -1109,8 +1119,9 @@ impl AskedStore {
     pub fn settled(&self, at: &RecordRef) {
         let mut kept = self.kept.lock_recover();
         kept.records.retain(|record| record.at != *at);
-        kept.moved();
+        let waiting = kept.moved();
         drop(kept);
+        notify_listings(waiting);
         self.forget(at);
     }
 
@@ -1132,8 +1143,9 @@ impl AskedStore {
             record.status = Status::Asked;
             record.edited = None;
             let ask = record.kept();
-            kept.moved();
+            let waiting = kept.moved();
             drop(kept);
+            notify_listings(waiting);
             if let Some(ask) = ask {
                 self.keep(&ask, KeptParts::ANSWERED);
             }
@@ -1717,4 +1729,81 @@ mod answer_name_tests {
         assert_eq!(answer_name(&verb, "power-off"), "power off");
         assert_eq!(answer_name(&AskedFacts::default(), "issue"), "issue");
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_listing_can_subscribe_again_inside_its_wake() {
+    use tilo_actions::remote::ResourceWake;
+
+    let store = Arc::new(AskedStore::default());
+    let (wake, woken) = ResourceWake::new();
+    store.changed().then(move |_| wake.wake());
+    let reader = Arc::clone(&store);
+    let (sent, heard) = std::sync::mpsc::channel();
+    woken.then(move |answer| {
+        // The listing re-registers before reading. Probe its lock without hanging the runner.
+        let available = reader.kept.try_lock().is_ok();
+        assert!(sent.send((answer.is_some(), available)).is_ok());
+    });
+
+    // An empty store, with neither a question nor a backing service.
+    store.settled(&RecordRef {
+        workspace: "fictional".into(),
+        record: "absent".into(),
+        device: None,
+    });
+    assert_eq!(
+        heard.try_recv(),
+        Ok((true, true)),
+        "listing wake and lock availability"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn listing_wakes_belong_to_one_change_and_end_with_the_store() {
+    let store = Arc::new(AskedStore::default());
+    let at = RecordRef {
+        workspace: "fictional".into(),
+        record: "absent".into(),
+        device: None,
+    };
+    let (sent, heard) = std::sync::mpsc::channel();
+    let listener = sent.clone();
+    let reader = Arc::downgrade(&store);
+    store.changed().then(move |first| {
+        assert!(listener.send((1, first)).is_ok());
+        if let Some(reader) = reader.upgrade() {
+            assert!(reader.kept.try_lock().is_ok());
+            reader.changed().then(move |next| {
+                assert!(listener.send((3, next)).is_ok());
+            });
+        }
+    });
+    drop(store.changed());
+    let listener = sent.clone();
+    store.changed().then(move |second| {
+        assert!(listener.send((2, second)).is_ok());
+    });
+
+    store.settled(&at);
+    assert_eq!(
+        heard.try_iter().collect::<Vec<_>>(),
+        [(1, Some(())), (2, Some(()))]
+    );
+    store.take_in(Vec::new());
+    assert!(heard.try_recv().is_err());
+    store.settled(&at);
+    assert_eq!(heard.try_iter().collect::<Vec<_>>(), [(3, Some(()))]);
+
+    store.changed().then(move |last| {
+        assert!(sent.send((4, last)).is_ok());
+    });
+    drop(store);
+    assert_eq!(heard.try_recv(), Ok((4, None)));
+    assert_eq!(
+        heard.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected)
+    );
 }
