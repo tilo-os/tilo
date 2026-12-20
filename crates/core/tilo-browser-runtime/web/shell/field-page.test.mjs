@@ -6317,6 +6317,27 @@ test('fixed desktop drags stop at the work area and commit the visible geometry'
   assert.deepEqual(await tab.evaluate('frameRect()'), [40,30,460,300]);
   await mouse('mouseReleased', 500, 350);
   assert.deepEqual(await tab.evaluate('commands.at(-1).value'), ['note',[420,270]]);
+  // Touch adjustment can favour a field directly behind the lower edge.
+  // Even then, the grip in front must own the drag.
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:'reduce'}]});
+  const point = await tab.evaluate(`(() => {
+    const pin = document.querySelector('.canvas-pin');
+    const field = document.createElement('input');
+    field.style.cssText = 'position:absolute;pointer-events:auto;left:40px;top:135px;width:150px;height:44px';
+    pin.before(field);
+    const r = pin.querySelector('[data-axis=y]').getBoundingClientRect();
+    return {x:r.x+r.width/2, y:r.y+r.height/2};
+  })()`);
+  const touch = (type, dy) => tab.send('Input.dispatchTouchEvent', {
+    type, touchPoints:type === 'touchEnd' ? [] : [{x:point.x,y:point.y+dy,id:0}],
+  });
+  await touch('touchStart', 0);
+  await touch('touchMove', 48);
+  assert.deepEqual(await tab.evaluate('frameRect()'), [40,30,190,188]);
+  await touch('touchEnd');
+  assert.deepEqual(await tab.evaluate('commands.at(-1).value'), ['note',[150,158]]);
+  assert.equal(await tab.evaluate("document.querySelector('.w-pin-size')"), null);
 });
 
 test('canvas names follow the view and their header stays outside the resized resource', async t => {

@@ -5313,6 +5313,9 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-map[data-fixed] > .w-map-pins > .canvas-pin > .w-pin-grip:not([data-axis]) { bottom: 0; right: 0; }
 .w-pin-grip[data-axis="x"] { top: 0; bottom: 0; height: auto; width: calc(3px + var(--reach)); cursor: ew-resize; }
 .w-pin-grip[data-axis="y"] { left: 0; right: 0; width: auto; height: calc(3px + var(--reach)); cursor: ns-resize; }
+/* A pressed grip owns its edge. An explicit active state also lets touch
+   hit testing prefer it over a nearby field in a window underneath. */
+.w-pin-grip:active { z-index: 1; }
 .w-map.canvas[data-resizing="x"] { cursor: ew-resize; }
 .w-map.canvas[data-resizing="y"] { cursor: ns-resize; }
 .w-map.canvas[data-resizing="xy"] { cursor: nwse-resize; }
