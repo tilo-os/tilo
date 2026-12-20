@@ -3,10 +3,13 @@
 //! names. Everything works on the raw text, so a formula keeps its spelling through every
 //! rewrite.
 
+use std::collections::BTreeMap;
 #[cfg(test)]
 use std::collections::HashMap;
 
-use crate::model::{Addr, GridEdit, a1_to_addr, addr_to_a1};
+use crate::model::{Addr, GridEdit};
+#[cfg(test)]
+use crate::model::{a1_to_addr, addr_to_a1};
 
 /// A bounds-checked cursor over a formula's characters: every read goes through it, so a
 /// malformed formula ends the scan instead of reading past the end. `Copy`, so a caller can
@@ -59,6 +62,7 @@ impl<'a> Scan<'a> {
 }
 
 /// A cell or range reference inside a formula body, tinted in the text and outlined on the grid.
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct RefSpan {
     pub start: usize,
@@ -73,6 +77,7 @@ pub struct RefSpan {
 /// Every cell and range reference in a formula body, with its span and rectangle. String
 /// literals are skipped, a name followed by `(` is a function, `1e3` is an exponent, and a
 /// reference to another sheet is not returned.
+#[cfg(test)]
 pub fn references(body: &str) -> Vec<RefSpan> {
     let chars: Vec<char> = body.chars().collect();
     let mut scan = Scan::new(&chars);
@@ -347,6 +352,8 @@ pub(crate) enum Moved {
     Kept,
     /// Written anew, after the sheet it names.
     To(String),
+    /// Replace the entire reference, including the sheet prefix.
+    Whole(String),
     /// `#REF!` in its place and in the place of the sheet it names.
     Gone,
 }
@@ -396,6 +403,7 @@ pub(crate) fn rewrite_refs(
                 out.push_str(prefix.as_deref().unwrap_or_default());
                 out.push_str(&text);
             }
+            Moved::Whole(text) => out.push_str(&text),
             Moved::Gone => out.push_str("#REF!"),
         }
     }
@@ -448,7 +456,7 @@ fn sheet_prefix(scan: &mut Scan<'_>) -> Option<String> {
     let start = scan.pos();
     let mut ahead = *scan;
     if ahead.peek() == Some('\'') {
-        quoted_sheet(&mut ahead)?;
+        quoted_sheet(&mut ahead, '!')?;
     } else {
         // A name after a digit is an exponent, not a sheet.
         if ahead
@@ -466,6 +474,7 @@ fn sheet_prefix(scan: &mut Scan<'_>) -> Option<String> {
     Some(scan.text_from(start))
 }
 
+#[cfg(test)]
 fn skip_reference(scan: &mut Scan<'_>) {
     scan.skip_while(|c| c == '$' || c.is_ascii_alphanumeric());
     let mut ahead = *scan;
@@ -483,8 +492,8 @@ fn is_name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '$' || c == '_' || c == '.'
 }
 
-/// A quoted sheet name and the `!` after it, a doubled quote for one.
-fn quoted_sheet(scan: &mut Scan<'_>) -> Option<String> {
+/// A quoted sheet name and its separator, a doubled quote for one.
+fn quoted_sheet(scan: &mut Scan<'_>, separator: char) -> Option<String> {
     scan.bump();
     let mut name = String::new();
     loop {
@@ -497,7 +506,148 @@ fn quoted_sheet(scan: &mut Scan<'_>) -> Option<String> {
             c => name.push(c),
         }
     }
-    (scan.bump() == Some('!')).then_some(name)
+    (scan.bump() == Some(separator)).then_some(name)
+}
+
+/// A dot separates the sheet and address in `OpenFormula`. Quote names
+/// that would make that boundary ambiguous in either notation.
+pub(crate) fn formula_sheet_name(name: &str) -> String {
+    if name
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+    {
+        ironcalc_base::expressions::utils::quote_name(name)
+    } else {
+        format!("'{}'", name.replace('\'', "''"))
+    }
+}
+
+/// Translate `OpenFormula` bracket references, leaving quoted text intact.
+/// A malformed target must never become an address on the current sheet.
+pub(crate) fn from_ods(body: &str, names: &BTreeMap<String, Option<String>>) -> String {
+    let chars: Vec<char> = body.chars().collect();
+    let mut scan = Scan::new(&chars);
+    let mut out = String::with_capacity(body.len());
+    let mut previous = None;
+    let mut literal = false;
+    while let Some(ch) = scan.bump() {
+        if ch == '"' {
+            // A doubled quote within a string toggles twice.
+            literal = !literal;
+        }
+        if !literal && ch == '[' {
+            // Brackets separate tokens in the input. Removing them must
+            // never glue a neighbour to the address (e.g. [.A1]2 -> A12).
+            if previous.is_some_and(|c| !ods_operator(c) && !matches!(c, '(' | '{')) {
+                return "#REF!".into();
+            }
+            let Some(reference) = ods_reference(&mut scan, names) else {
+                return "#REF!".into();
+            };
+            let mut after = scan;
+            after.skip_while(char::is_whitespace);
+            if after
+                .peek()
+                .is_some_and(|c| !ods_operator(c) && !matches!(c, ')' | '}' | '%'))
+            {
+                return "#REF!".into();
+            }
+            out.push_str(&reference);
+            previous = Some(']');
+        } else {
+            if !literal && ch == ']' {
+                return "#REF!".into();
+            }
+            if !ch.is_whitespace() {
+                previous = Some(ch);
+            }
+            out.push(ch);
+        }
+    }
+    if literal {
+        return "#REF!".into();
+    }
+    out
+}
+
+// Binary operators and argument separators can occur on either side.
+// Range separators belong inside a single validated reference.
+fn ods_operator(ch: char) -> bool {
+    matches!(
+        ch,
+        '+' | '-' | '*' | '/' | '^' | '&' | '=' | '<' | '>' | ';' | ',' | '|'
+    )
+}
+
+fn ods_reference(scan: &mut Scan<'_>, names: &BTreeMap<String, Option<String>>) -> Option<String> {
+    let (sheet, first) = ods_endpoint(scan)?;
+    let mut target = first;
+    if scan.peek() == Some(':') {
+        scan.bump();
+        let (end_sheet, last) = ods_endpoint(scan)?;
+        // A missing second qualifier inherits the first. Sheets cannot
+        // represent a range running across two different tabs.
+        if let Some(end) = end_sheet
+            && sheet
+                .as_ref()
+                .is_none_or(|start| start.to_lowercase() != end.to_lowercase())
+        {
+            return (scan.bump() == Some(']')).then(|| "#REF!".into());
+        }
+        target.push(':');
+        target.push_str(&last);
+    }
+    if scan.bump() != Some(']') {
+        return None;
+    }
+    Some(match sheet {
+        Some(name) => {
+            // The calculator needs the exact spelling. Keep missing names
+            // explicit, and never choose between case-colliding tabs.
+            let written = match names.get(&name.to_lowercase()) {
+                Some(Some(actual)) => actual,
+                Some(None) => return Some("#REF!".into()),
+                None => &name,
+            };
+            format!("{}!{target}", formula_sheet_name(written))
+        }
+        None => target,
+    })
+}
+
+fn ods_endpoint(scan: &mut Scan<'_>) -> Option<(Option<String>, String)> {
+    scan.skip_while(char::is_whitespace);
+    let sheet = if scan.peek() == Some('.') {
+        scan.bump();
+        None
+    } else {
+        // Sheets stores the named target, with no separate bit for an
+        // absolute sheet prefix. A1 column and row anchors stay on the token.
+        if scan.peek() == Some('$') {
+            scan.bump();
+        }
+        let name = if scan.peek() == Some('\'') {
+            quoted_sheet(scan, '.')?
+        } else {
+            let start = scan.pos();
+            scan.skip_while(|c| c.is_alphanumeric() || c == '_');
+            let name = scan.text_from(start);
+            if scan.bump() != Some('.') {
+                return None;
+            }
+            name
+        };
+        if name.is_empty() {
+            return None;
+        }
+        Some(name)
+    };
+    let start = scan.pos();
+    scan.skip_while(|c| c == '$' || c.is_ascii_alphanumeric());
+    let token = scan.text_from(start);
+    RefToken::parse(&token)?;
+    scan.skip_while(char::is_whitespace);
+    Some((sheet, token))
 }
 
 /// One end of a whole-row or whole-column range, remembering its `$`.

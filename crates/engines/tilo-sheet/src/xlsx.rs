@@ -162,7 +162,7 @@ pub fn parse_xlsx(bytes: &[u8]) -> anyhow::Result<Vec<SheetTable>> {
         .get("xl/styles.xml")
         .map(|styles| style_formats(styles))
         .unwrap_or_default();
-    tables_from_parsed(parsed.sheets, &formats)
+    tables_from_parsed(parsed.sheets, &formats, &from_xlsx_formula)
 }
 
 fn style_formats(styles: &[u8]) -> BTreeMap<String, CellFormat> {
@@ -218,6 +218,7 @@ fn format_of_code(code: &str) -> Option<CellFormat> {
 pub(crate) fn tables_from_parsed(
     sheets: Vec<ParsedSheet>,
     style_formats: &BTreeMap<String, CellFormat>,
+    read_formula: &dyn Fn(&str) -> String,
 ) -> anyhow::Result<Vec<SheetTable>> {
     sheets
         .into_iter()
@@ -227,7 +228,7 @@ pub(crate) fn tables_from_parsed(
                 let Some((col, row)) = parse_ref(&reference) else {
                     continue;
                 };
-                match imported_cell(input, style_formats) {
+                match imported_cell(input, style_formats, read_formula) {
                     Some(cell) => placed.insert((row, col), cell),
                     None => placed.remove(&(row, col)),
                 };
@@ -273,6 +274,7 @@ pub(crate) fn tables_from_parsed(
 fn imported_cell(
     input: CellInput,
     style_formats: &BTreeMap<String, CellFormat>,
+    read_formula: &dyn Fn(&str) -> String,
 ) -> Option<ImportedCell> {
     let styled = input
         .style
@@ -285,7 +287,7 @@ fn imported_cell(
             raw: input.value,
             cell_type: input.cell_type,
             format: styled.unwrap_or_default(),
-            formula: Some(normalize_read_formula(formula)),
+            formula: Some(read_formula(formula)),
             bold: false,
         });
     }
@@ -307,64 +309,11 @@ fn imported_cell(
     Some(ImportedCell::value(input.value, format))
 }
 
-/// Normalize a formula string as stored in the file into our A1 form
-/// (`=SUM(A1:A3)`):
-///   * XLSX `<f>` bodies arrive without the leading `=` and use A1 refs, so we
-///     just prepend `=`.
-///   * ODF `table:formula` arrives as `of:=SUM([.A1:.A3])`: strip the
-///     namespace prefix and rewrite the bracketed `[.A1]` references to bare
-///     A1 notation.
-fn normalize_read_formula(reported: &str) -> String {
-    let mut s = reported.trim();
-    for pref in ["of:", "oooc:", "msoxl:"] {
-        if let Some(rest) = s.strip_prefix(pref) {
-            s = rest;
-            break;
-        }
-    }
-    let body = s.strip_prefix('=').unwrap_or(s);
-    format!("={}", strip_ods_bracket_refs(body))
-}
-
-/// Rewrite ODF bracketed cell references — `[.A1]`, `[.A1:.B3]`, or a
-/// cross-table `[Sheet2.A1]` — into bare A1 notation (`A1`, `A1:B3`, `A1`).
-/// Input without brackets (an Excel formula) passes through unchanged.
-#[allow(
-    clippy::arithmetic_side_effects,
-    reason = "row and column numbers stay inside the sheet's limits"
-)]
-fn strip_ods_bracket_refs(body: &str) -> String {
-    let chars: Vec<char> = body.chars().collect();
-    let mut out = String::new();
-    let mut i = 0;
-    while let Some(&c) = chars.get(i) {
-        if c == '[' {
-            let mut inner = String::new();
-            let mut j = i + 1;
-            while let Some(&ch) = chars.get(j) {
-                if ch == ']' {
-                    break;
-                }
-                inner.push(ch);
-                j += 1;
-            }
-            // A range endpoint is `[.<sheet>.]A1`: keep only the part after the
-            // final `.` (dropping the current-table dot or a sheet qualifier).
-            let rewritten: Vec<String> = inner
-                .split(':')
-                .map(|part| match part.rfind('.') {
-                    Some(dot) => part.get(dot + 1..).unwrap_or(part).to_string(),
-                    None => part.to_string(),
-                })
-                .collect();
-            out.push_str(&rewritten.join(":"));
-            i = j + 1; // skip the closing ']' (or run to the end if unmatched)
-        } else {
-            out.push(c);
-            i += 1;
-        }
-    }
-    out
+/// Excel formulas are already in A1 notation. Brackets may belong to
+/// structured references, even if the producer included the leading '='.
+fn from_xlsx_formula(reported: &str) -> String {
+    let formula = reported.trim();
+    format!("={}", formula.strip_prefix('=').unwrap_or(formula))
 }
 
 /// How an exported cell is written, shared by both package formats: the
@@ -498,10 +447,57 @@ mod tests {
     #[test]
     fn a_malformed_numeric_cell_cannot_become_a_formula() {
         let input = CellInput::number("=1+2");
-        let parsed = imported_cell(input, &BTreeMap::new()).unwrap();
+        let parsed = imported_cell(input, &BTreeMap::new(), &from_xlsx_formula).unwrap();
         assert_eq!(parsed.raw, "=1+2");
         assert_eq!(parsed.format, CellFormat::Text);
         assert!(parsed.formula.is_none());
+    }
+
+    #[test]
+    fn excel_brackets_are_preserved_without_odf_conversion() {
+        let formulas = [
+            "SUM(Stock[Qty])",
+            "=SUM(Stock[Qty])",
+            "A1+2",
+            "Inventory!$A$1",
+            "SUM(A:A)",
+        ];
+        let table = SheetTable {
+            name: "Budget".into(),
+            hidden: false,
+            rows: vec![
+                formulas
+                    .iter()
+                    .map(|formula| {
+                        Some(ImportedCell {
+                            formula: Some((*formula).into()),
+                            ..ImportedCell::value("11".into(), CellFormat::General)
+                        })
+                    })
+                    .collect(),
+            ],
+        };
+        // Keep the exact stored Excel bodies, including a producer's optional '='.
+        let snap = snapshot_of(&[table], |_| None, str::to_owned);
+        let bytes = XlsxCodec::export_snapshot(&snap, &BTreeMap::new()).unwrap();
+        let tables = parse_xlsx(&bytes).unwrap();
+        let back = parse_xlsx(&xlsx_bytes(&tables).unwrap()).unwrap();
+        for state in [&tables, &back] {
+            let raw = state[0].rows[0]
+                .iter()
+                .map(|cell| cell.as_ref().unwrap().formula.as_deref().unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                raw,
+                [
+                    "=SUM(Stock[Qty])",
+                    "=SUM(Stock[Qty])",
+                    "=A1+2",
+                    "=Inventory!$A$1",
+                    "=SUM(A:A)"
+                ]
+            );
+        }
     }
 
     #[test]
@@ -639,10 +635,7 @@ mod tests {
         }
 
         {
-            assert_eq!(normalize_read_formula("SUM(A1:A3)"), "=SUM(A1:A3)");
-            assert_eq!(normalize_read_formula("of:=SUM([.A1:.A3])"), "=SUM(A1:A3)");
-            assert_eq!(normalize_read_formula("of:=[.B2]+[.C2]"), "=B2+C2");
-            assert_eq!(normalize_read_formula("of:=[.$A$1]"), "=$A$1");
+            assert_eq!(from_xlsx_formula("SUM(A1:A3)"), "=SUM(A1:A3)");
         }
     }
 }

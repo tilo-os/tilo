@@ -369,11 +369,12 @@ pub fn import(
 /// export one sheet.
 ///
 /// # Errors
-/// The workbook cannot be written as that kind, which is never for the formats an app offers.
+/// The workbook cannot be written in the requested format. ODS export rejects
+/// bracketed Excel references and whole-row or whole-column ranges.
 pub fn export(book: &Book, format: Format) -> Result<Vec<u8>, String> {
     match format {
         Format::Xlsx => xlsx::xlsx_bytes(&tables(book)).map_err(|error| error.to_string()),
-        Format::Ods => ods::ods_bytes(&tables(book)).map_err(|error| error.to_string()),
+        Format::Ods => ods::export_ods(book).map_err(|error| error.to_string()),
         Format::Csv | Format::Tsv => {
             let separator = if format == Format::Tsv { '\t' } else { ',' };
             Ok(csv_of(book, separator).into_bytes())
