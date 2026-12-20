@@ -240,6 +240,83 @@ fn the_notebooks_file_menu_opens_from_its_sidebar_header() {
     );
 }
 
+/// A single note's export is clear in a narrow window, in either language. Choosing it
+/// still saves the same Markdown file.
+#[test]
+fn a_single_note_exports_from_a_narrow_menu_in_both_languages() {
+    use crate::common::{ExportDevice, instance_call_as};
+    use tilo_ui_base::i18n::I18nManager;
+    use tilolang::messages::{module_catalogue, source_catalogue};
+    use tilolang_runtime::Value;
+
+    let german = module_catalogue(include_str!("../../../../apps/tl/notes/locales/de-DE.ftl"));
+    for (locale, label, help, plain) in [
+        ("en-US", "Markdown, 1 note", "notebook ZIP", "plain text"),
+        (
+            "de-DE",
+            "Markdown, 1 Notiz",
+            "ZIP-Datei des Notizbuchs",
+            "als Text",
+        ),
+    ] {
+        let (mut instance, far, device) =
+            ExportDevice::open_window(NOTES, &[DISCUSSION, (SOURCE, IDS)]);
+        let host = instance.host().unwrap();
+        let package = host.package(NOTES).unwrap();
+        let english = module_catalogue(&source_catalogue(&package.meta));
+        I18nManager::install("en-US", locale, &[("en-US", &english), ("de-DE", &german)]).unwrap();
+        host.set_words(crate::common::ToolkitWords);
+        let word = |key| tilo_app_window::i18n::word(key, &[], "");
+        assert_eq!(word("d-2e5dloct.export"), label);
+        assert!(word("d-2e5dloct.doc").contains(help));
+        assert!(word("d-xptsjaii.doc").contains(plain));
+
+        let window = AppWindow::new(Box::new(far), Vec::new());
+        let mut theme = tilo_ui_base::Theme::light();
+        theme.reduce_motion = true;
+        let mut driver = Driver::new_with_theme(ui::State::new(), Box::new(window), NARROW, theme);
+        driver.send(&ui::winit::event::WindowEvent::Focused(true));
+        exchange(&mut instance, &mut driver);
+        let notebook = Value::resource(&host.root_of(NOTES).unwrap());
+        let _ = instance_call_as(
+            &instance,
+            NOTES,
+            "ada",
+            "new_note",
+            vec![
+                notebook,
+                Value::text("Orchid"),
+                Value::text("Water weekly."),
+            ],
+        );
+        exchange(&mut instance, &mut driver);
+        if driver.window_sidebar_shown().is_ok_and(|s| !s.frame)
+            && driver.shows_window_sidebar_button()
+        {
+            driver.click_window_sidebar_button().unwrap();
+            exchange(&mut instance, &mut driver);
+        }
+        let (left, top, right, bottom) = drawn(&driver, "Orchid").expect("the note's row");
+        driver.right_click_at(left.midpoint(right), top.midpoint(bottom));
+        exchange(&mut instance, &mut driver);
+
+        // A long menu also publishes rows below the viewport. Bring the command into view.
+        if drawn(&driver, label).expect("the localized export").3 > f64::from(NARROW.1) {
+            driver.scroll(0.0, -8.0);
+            exchange(&mut instance, &mut driver);
+        }
+        let (left, top, right, bottom) = drawn(&driver, label).unwrap();
+        assert!(left >= 0.0 && right <= f64::from(NARROW.0));
+        assert!(top >= 0.0 && bottom <= f64::from(NARROW.1));
+        assert!(press(&mut instance, &mut driver, label));
+        let saved = device.saved.borrow();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].name, "Orchid.md");
+        assert_eq!(saved[0].media, "text/markdown");
+        assert_eq!(saved[0].content, "# Orchid\n\nWater weekly.");
+    }
+}
+
 /// The shape of the app's own view tree as the host received it.
 fn view_shape(instance: &Instance) -> String {
     let Some(tree) = instance.root_tree() else {

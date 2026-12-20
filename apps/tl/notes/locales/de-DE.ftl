@@ -126,11 +126,11 @@ d-4s5iqnfo = Bild einfügen
     .did = fügte ein Bild hinzu
 
 d-xptsjaii = Markdown exportieren
-    .doc = Eine Notiz als Markdown: ihr Titel, dann ihr Text, jedes Bild, das sie zeigt, daneben als `<note>/images/<name>`, ein Pfad, dem ein anderer Leser der Datei folgt und den diese App wieder als Adresse der Bilddaten liest.
+    .doc = Links zu anderen Notizen erscheinen im Markdown als Text.
 
 d-2e5dloct = Notiz exportieren
-    .export = Markdown
-    .doc = Eine Notiz als Datei: ihr Markdown, und die Bilder, die sie zeigt, daneben.
+    .export = Markdown, 1 Notiz
+    .doc = Notizlinks erscheinen hier als Text. Die ZIP-Datei des Notizbuchs erhält Links zwischen den exportierten Notizen.
 
 d-cdjz7d5y = Notizbuch exportieren
     .export = Zip aus Markdown-Dateien

@@ -484,18 +484,16 @@ action dismiss_notice(nb: Notebook) (icon: .x, label: "Dismiss") {
     nb.notice = ""
 }
 
-/// A note as Markdown: its title, then its body, each picture it shows written beside it as
-/// `<note>/images/<name>`, a path another reader of the file follows and this app reads again
-/// as the address of the picture's bytes.
+/// Returns Markdown with links to other notes as plain text. Picture paths such as
+/// `<note>/images/<name>` refer to files included when you export the note as a file.
 action export_markdown(n: Note) -> Text (icon: .download) {
     note_markdown(n, file_name(n), "", Map<Text>())
 }
 
-/// A note as a file: its Markdown, and the pictures it shows beside it. A note that shows a
-/// picture is one zip — `Q3 plan.md` and `Q3 plan/images/fox.png` — because Markdown reaches a
-/// picture by a path and by nothing else; a note of words alone is that Markdown itself. The
-/// system's one Export… saves it where the person says.
-action export_note(n: Note) -> File (icon: .download, export: "Markdown") {
+/// Note links become plain text here, so use the notebook ZIP to keep links between exported
+/// notes. A single note saves as a Markdown file. If it has pictures, you get a ZIP with the
+/// Markdown file and the pictures. Other linked files are not included.
+action export_note(n: Note) -> File (icon: .download, export: "Markdown, 1 note") {
     if n.images.keys().is_empty() {
         File.of_text("{file_name(n)}.md", export_markdown(n))
     } else {

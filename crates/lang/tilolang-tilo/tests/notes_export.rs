@@ -1,5 +1,5 @@
 //! Export is the system's, on every resource's menu: an app publishes each format it writes as
-//! an export action (`export: "Markdown"`), the one Export… folds them into a submenu, and
+//! an export action with a localized label, the one Export… folds them into a submenu, and
 //! choosing a format saves the file the action answers where the person says. Notes publishes
 //! the note's Markdown and the notebook's zip and one Markdown document, and keeps no export
 //! menu of its own.
@@ -150,12 +150,12 @@ fn a_notes_window_exports_each_format_its_app_publishes() {
             .filter(|(_, group, _)| group == "Export…")
             .map(|(label, _, _)| label.clone())
             .collect::<Vec<_>>(),
-        ["Markdown"],
+        ["Markdown, 1 note"],
         "the note's menu lists the format Notes publishes for it: {rows:?}"
     );
     let key = rows
         .iter()
-        .find(|(label, group, _)| label == "Markdown" && group == "Export…")
+        .find(|(label, group, _)| label == "Markdown, 1 note" && group == "Export…")
         .map(|(_, _, key)| key.clone())
         .expect("the note's Markdown row");
 
