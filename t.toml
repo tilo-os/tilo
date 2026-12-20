@@ -6450,6 +6450,9 @@ default = false
 
 [[check]]
 name = "{lane}/windows-x86_64-install"
+# Wine creates thousands of small files. Keep its disposable prefix on the
+# guest's private ext4 scratch disk, off the shared output mount.
+env = { TILO_WINE_ROOT = "/var/tmp/tilo-wine" }
 # Fetches from mirrors, registries and release hosts no fixed list names.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/windows/wine-test.sh install /target/windows/x86_64/{directory}"
