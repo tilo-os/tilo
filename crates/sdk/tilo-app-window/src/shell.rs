@@ -648,6 +648,16 @@ fn offer_state(
     }
 }
 
+fn show_playing_track(node: &mut UiNode) {
+    if node.kind == "ui.MediaTransport" {
+        node.props.remove("controls_only");
+    } else {
+        for child in &mut node.children {
+            show_playing_track(child);
+        }
+    }
+}
+
 fn at_window(root: &UiNode, detail: Option<&UiNode>) -> UiNode {
     let overview = has_overview(root);
     let mut shell = root.clone();
@@ -718,6 +728,15 @@ fn at_window(root: &UiNode, detail: Option<&UiNode>) -> UiNode {
                 shell.props.remove(*name);
             }
         }
+    }
+    // A player can omit its track while the content presents the cover and
+    // title. The band stays mounted when we replace that content, so it must
+    // identify what is playing again, even on an unrelated detail page.
+    if let Some(band) = shell.children.iter_mut().find(|child| {
+        child.kind == PART
+            && matches!(child.props.get("name"), Some(Value::Text(name)) if name == "band")
+    }) {
+        show_playing_track(band);
     }
     let shell = bring_places(shell, detail, page || (!overview && !chooses));
     let mut actions: Vec<UiNode> = part_children(detail, "actions").to_vec();
@@ -1140,6 +1159,46 @@ mod tests {
             actions,
             ["detail~search-p", "detail~add", "detail~views"],
             "the project's own bar, its switch with it"
+        );
+    }
+
+    #[test]
+    fn a_player_names_the_song_while_its_cover_page_is_away() {
+        let mut stack = UiNode::empty("stack", "player");
+        stack.children.push(node(
+            "MediaTransport",
+            "transport",
+            &[
+                ("controls_only", Value::Bool(true)),
+                ("title", Value::text("First Light")),
+            ],
+        ));
+        let home = shell(
+            "home",
+            vec![
+                ("band", vec![stack]),
+                ("content", vec![node("Image", "cover", &[])]),
+            ],
+            &[],
+        );
+        let songs = shell(
+            "songs",
+            vec![("content", vec![node("VirtualList", "tracks", &[])])],
+            &[],
+        );
+        let open = compose(&home, Some(&songs));
+        assert!(find(&open, "cover").is_none());
+        let player = find(&open, "transport").expect("the player stays mounted");
+        assert_eq!(player.props.get("title"), Some(&Value::text("First Light")));
+        assert!(!player.props.contains_key("controls_only"));
+        let back = compose(&home, None);
+        assert!(find(&back, "cover").is_some());
+        assert_eq!(
+            find(&back, "transport")
+                .expect("the player stays mounted")
+                .props
+                .get("controls_only"),
+            Some(&Value::Bool(true))
         );
     }
 
