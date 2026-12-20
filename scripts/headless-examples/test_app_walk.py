@@ -4319,6 +4319,28 @@ class AskingOnlyForTheControlsAStepNames(unittest.TestCase):
         self.assertEqual(len(session.asks), 1)
         self.assertEqual(sorted(session.asks[0]["names"]), ["Close", "Save"])
 
+    def test_today_waits_for_both_open_tasks_before_checking_the_completed_one(self):
+        spec = json.loads((HERE / "app-walks" / "tasks.json").read_text())
+        ops = next(step["ops"] for step in spec["steps"] if step["id"] == "complete")
+        start = ops.index({"select_row": "Today"}) + 1
+        ready, gone = ops[start:start + 2]
+        first = {"name": "Call the landlord", "rect": [10, 20, 180, 32]}
+        second = {"name": "Ship the release", "rect": [10, 52, 180, 32]}
+        closed = {"name": "Buy milk", "rect": [10, 84, 180, 32]}
+        with mock.patch.object(walk, "patience", return_value=0):
+            self.walked(self.Session([])).op(gone)
+            for rows in ([], [first], [second], [first, dict(second, shown=None)],
+                         [first, dict(second, name="Ship the release later")]):
+                with self.subTest(rows=rows), self.assertRaises(walk.Failed):
+                    self.walked(self.Session(rows)).op(ready)
+            session = self.Session([first, second])
+            driver = self.walked(session)
+            driver.op(ready)
+            self.assertEqual([ask["names"] for ask in session.asks], [[first["name"], second["name"]]])
+            driver.op(gone)
+            with self.assertRaises(walk.Failed):
+                self.walked(self.Session([first, second, closed])).op(gone)
+
     def test_an_identity_asks_for_that_identity(self):
         session = self.Session([{"name": "Typed", "identity": "root\x1fedit",
                                  "rect": [0, 0, 10, 10]}])

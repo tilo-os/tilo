@@ -115,6 +115,12 @@
           "select_row": "Today"
         },
         {
+          "must": [
+            "Call the landlord",
+            "Ship the release"
+          ]
+        },
+        {
           "must_not": [
             "Buy milk"
           ]
