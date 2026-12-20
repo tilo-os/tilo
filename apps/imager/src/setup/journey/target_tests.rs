@@ -641,7 +641,10 @@ tilo_test_env::scenario! {
             "xunlong,orangepi-5-plus",
             "xunlong,orangepi-5-max",
             "xunlong,orangepi-5-ultra",
+            "radxa,rock-5a",
             "radxa,rock-5b",
+            "radxa,rock-5c",
+            "radxa,rock-5-itx",
         ] {
             let mut scan = report(Some("aarch64"), vec![supported_graphics()]);
             scan.identity.board = Some(board.into());

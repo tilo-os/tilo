@@ -168,7 +168,10 @@ fn identify_platform(identity: &mut RawIdentity, compatible: &[u8]) {
             "xunlong,orangepi-5-plus" => ("Orange Pi", "5 Plus"),
             "xunlong,orangepi-5-max" => ("Orange Pi", "5 Max"),
             "xunlong,orangepi-5-ultra" => ("Orange Pi", "5 Ultra"),
+            "radxa,rock-5a" => ("Radxa", "ROCK 5A"),
             "radxa,rock-5b" => ("Radxa", "ROCK 5B"),
+            "radxa,rock-5c" => ("Radxa", "ROCK 5C"),
+            "radxa,rock-5-itx" => ("Radxa", "ROCK 5 ITX"),
             _ => return,
         }
     };

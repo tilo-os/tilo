@@ -297,7 +297,10 @@ tilo_test_env::scenario! {
             ("xunlong,orangepi-5-plus", "rk3588", "Orange Pi 5 Plus"),
             ("xunlong,orangepi-5-max", "rk3588", "Orange Pi 5 Max"),
             ("xunlong,orangepi-5-ultra", "rk3588", "Orange Pi 5 Ultra"),
+            ("radxa,rock-5a", "rk3588s", "Radxa ROCK 5A"),
             ("radxa,rock-5b", "rk3588", "Radxa ROCK 5B"),
+            ("radxa,rock-5c", "rk3588s", "Radxa ROCK 5C"),
+            ("radxa,rock-5-itx", "rk3588", "Radxa ROCK 5 ITX"),
         ] {
             write(root.path(), path, &format!("{board}\0rockchip,{soc}\0"));
             let bytes = linux::probe_root(root.path()).to_json().unwrap();
