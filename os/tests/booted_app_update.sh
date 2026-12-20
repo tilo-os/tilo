@@ -284,7 +284,6 @@ rollback_update
 # The Store must see the repository added once through the CLI above.
 opened="$(open_app "$STORE_NAME" so.tilo.store)" || die "the App Store did not open"
 store_bus="${opened% *}"
-on "$ATSPI click '$store_bus' 'Updates' --timeout 30" || die "could not browse updates"
 # A new Store window has no authority to read a member's app list on
 # its own. Wait for the initial read to settle before pressing Refresh.
 deadline=$((SECONDS + 60))
@@ -299,6 +298,8 @@ while :; do
   [ "$SECONDS" -lt "$deadline" ] || die "the Store did not finish reading"
   sleep 1
 done
+# The catalogue can expose its filters only after the first successful read.
+on "$ATSPI click '$store_bus' 'Updates' --timeout 30" || die "could not browse updates"
 deadline=$((SECONDS + 60))
 until on "$ATSPI names '$store_bus'" | tr -d '\r' | grep -Fx "$APP_NAME" >/dev/null; do
   [ "$SECONDS" -lt "$deadline" ] || die "the App Store did not offer an update for $APP_NAME"
