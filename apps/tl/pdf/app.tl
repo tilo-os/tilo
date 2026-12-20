@@ -261,6 +261,12 @@ action open_source(lib: Library, address: Text, name: Text = "Document.pdf") -> 
         Document(source: address, source_name: if name == "" { "Document.pdf" } else { name }),
     )
     lay_out(made)
+    // Supply the opening sheet with the file handoff, even before a reader window
+    // exists to request a draw. Keep the rest of the document off the open path.
+    if let first = made.pages.first() {
+        show_page(made, first, width_for(made))
+        read_page(made, first)
+    }
     made
 }
 

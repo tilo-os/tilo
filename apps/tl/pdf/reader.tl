@@ -392,7 +392,11 @@ fn at_page_row(d: Document, at: Int) -> Option<Text> {
 
 /// Remembers that the reader turned to the page at `at`.
 action turn_to(d: Document, at: Int, zoom: Float) (label: "Turn to a page") {
-    if let p = d.pages.at(at) { remember_reading(d, p, 0.0, zoom) }
+    if let p = d.pages.at(at) {
+        remember_reading(d, p, 0.0, zoom)
+        show_page(d, p, width_for(d))
+        read_page(d, p)
+    }
 }
 
 /// Puts the page at `index` where the rail dropped it: after the page at `at`.
@@ -438,7 +442,7 @@ view page_sheet(
     let width = p.width * point() * (scale / 100.0) * 1dp
     let at = d.pages.index_of(p) ?? 0
     stack(gap: .related) {
-        layers(aspect: p.width / p.height) {
+        layers(aspect: p.width / p.height, max: width) {
             if shown == "" {
                 ui.Skeleton(.block, fill: true, max: width)
             } else {
@@ -531,7 +535,9 @@ view page_sheet(
             }
             // The fields and signatures the file places, standing over the picture where it puts
             // them rather than in a column under it.
-            page_placements(d, p)
+            if d.fields.any(f -> f.page == p.source_page) or d.signatures.any(s -> s.page == p) {
+                page_placements(d, p)
+            }
         }
         row(gap: .related, align: .center) {
             ui.Text("Page {at + 1} of {d.pages.len()}", role: .caption, secondary: true)

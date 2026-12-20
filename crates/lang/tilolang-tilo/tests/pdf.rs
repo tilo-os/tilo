@@ -668,14 +668,6 @@ mod cases {
             let reader = Reader::with_pdf(LatePage(Cell::new(false)));
             let doc = reader.open();
             let first = reader.page(&doc, 0);
-            reader.call(
-                "show_page",
-                vec![
-                    Value::resource(&doc),
-                    Value::resource(&first),
-                    Value::Int(900),
-                ],
-            );
             assert_eq!(
                 reader.text(&doc, "trouble"),
                 "the document has no page 1",
@@ -756,18 +748,19 @@ mod cases {
             );
         }
 
-        phase turning_before_the_first_draw_prioritises_the_page_on_screen;
+        phase opening_draws_only_the_first_page_then_turning_draws_the_next;
         {
             let reader = Reader::new();
             let doc = reader.open();
             let mut window = reader.window("reader", vec![Value::resource(&doc)]);
             window.set_lazy_rows(false).unwrap();
-            press(&mut window, "Next");
-            let timer = of_kind(window.tree(), "ui.Timer")[0].key.clone();
-            window.fire(&timer, "tick").unwrap();
-            window.poll_patches().unwrap();
             assert_eq!(reader.count(&doc, "pictures"), 1);
-            assert_eq!(reader.text(&reader.page(&doc, 0), "words"), "");
+            assert!(reader.text(&reader.page(&doc, 0), "words").starts_with("Hello"));
+            assert_eq!(reader.text(&reader.page(&doc, 1), "words"), "");
+            assert!(of_kind(window.tree(), "ui.Timer").is_empty());
+            press(&mut window, "Next");
+            assert_eq!(of_kind(window.tree(), "ui.Stage").len(), 1, "only the first page has fields");
+            assert_eq!(reader.count(&doc, "pictures"), 2);
             assert!(of_kind(window.tree(), "ui.Image").iter().any(|image| {
                 image.props.get("alt") == Some(&Value::text("Second"))
             }));
