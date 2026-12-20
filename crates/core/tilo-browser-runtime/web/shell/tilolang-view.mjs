@@ -5776,6 +5776,18 @@ export function settingSwitches(surface, current, notify) {
   return {activate, range, finish, reading, paint, live, owns, preview, dispose, write: call => writes.get(call)};
 }
 
+// Find the controls that need a browser adapter in one pass over the
+// response. A full scan per absent widget is costly for large collections.
+// These are hints only. The adapters still check the actual controls.
+const pageMarkers = new RegExp([
+  'data-reorder', 'data-follow-end', 'w-modal-backdrop', 'data-flight-to', 'data-landing',
+  'w-magnify', 'w-block-editor', 'w-nav-head', 'w-view-tabs', 'w-toolbar-spacer', 'w-toolbar',
+  'w-seg-group', 'data-opens-item', 'w-history-jump', 'w-timeline-month', 'w-autocomplete',
+  'data-tree-toggle', 'w-tree-node', 'aria-checked="mixed"', 'data-board-move', 'w-map canvas',
+  'data-window-picture', 'w-drawing', 'data-in-view', 'data-drop-ev', 'w-drag-source',
+  'data-guide-for', 'data-medium', 'w-card-body', 'data-swap="choose"',
+].join('|'), 'g');
+
 /**
  * Mount a real `.tl` app (e.g. `apps/tl/assistant`, `apps/tl/files`, `apps/tl/notes`,
  * `apps/tl/word-processor`, `apps/tl/chat`, or any of the 60+ apps in `apps/tl/*`)
@@ -8469,49 +8481,45 @@ export function mountTilolangApp({
     }
     runs?.reset();
     boards?.reset();
-    const reorder = html.includes('data-reorder');
+    const features = new Set(html.match(pageMarkers));
+    if (features.has('w-toolbar-spacer')) features.add('w-toolbar');
+    const reorder = features.has('data-reorder');
     const wasEmpty = surface.childNodes.length === 0;
     // Only measure on the transition from suggestions to a transcript.
     // Streaming updates and typing keep their usual layout-free path.
-    const firstDraft = html.includes('data-follow-end') && !lastRenderedHtml.includes('data-follow-end')
+    const firstDraft = features.has('data-follow-end') && !lastRenderedHtml.includes('data-follow-end')
       && lastRenderedHtml.includes('w-empty inline')
       && surface.querySelector('.w-docked-content:has(.w-empty.inline) + .w-docked-foot');
     const start = firstDraft && doc.defaultView.matchMedia('(prefers-reduced-motion: no-preference)').matches
       ? draftPanel(firstDraft).getBoundingClientRect() : null;
     lastRenderedHtml = html;
     const active = doc.activeElement;
-    const finishModal = modal || html.includes('w-modal-backdrop')
+    const finishModal = modal || features.has('w-modal-backdrop')
       ? beforeModalPaint(active, gesture) : null;
-    if (!flights && (html.includes('data-flight-to') || html.includes('data-landing') || html.includes('w-magnify'))) {
+    if (!flights && (features.has('data-flight-to') || features.has('data-landing') || features.has('w-magnify'))) {
       flights = windowFlights(surface, sendWebCmd);
     }
-    if (wasEmpty && !isBrowser()) {
-      surface.innerHTML = html;
-      if (html.includes('w-block-editor')) prepareProse(surface);
-      if (reorder) prepareRuns(surface);
-      if (html.includes('w-nav-head') || html.includes('w-view-tabs') || html.includes('w-toolbar-spacer')) composePageHeaders(surface);
-      if (html.includes('w-seg-group')) prepareSegments(surface);
-      if (html.includes('data-opens-item')) composeOverview(surface);
-      if (html.includes('w-history-jump')) composeHistory(surface, resolvedAppId === 'so.tilo.assistant');
-      if (resolvedAppId === 'so.tilo.calendar' && html.includes('w-timeline-month')) prepareMonth(surface);
-    } else {
-      const tpl = doc.createElement('template');
-      tpl.innerHTML = html;
-      if (html.includes('w-block-editor')) prepareProse(tpl.content);
-      if (isBrowser()) prepareBrowserPage(surface, tpl.content, submitted, windowBar?.ownsPage);
-      if (reorder) prepareRuns(tpl.content);
-      if (html.includes('w-nav-head') || html.includes('w-view-tabs') || html.includes('w-toolbar-spacer')) composePageHeaders(tpl.content);
-      if (html.includes('w-seg-group')) prepareSegments(tpl.content);
-      if (html.includes('data-opens-item')) composeOverview(tpl.content);
-      if (html.includes('w-history-jump')) composeHistory(tpl.content, resolvedAppId === 'so.tilo.assistant');
-      if (resolvedAppId === 'so.tilo.calendar' && html.includes('w-timeline-month')) prepareMonth(tpl.content);
+    const template = wasEmpty && !isBrowser() ? null : doc.createElement('template');
+    (template ?? surface).innerHTML = html;
+    const incoming = template?.content ?? surface;
+    if (features.has('w-block-editor')) prepareProse(incoming);
+    if (isBrowser()) prepareBrowserPage(surface, incoming, submitted, windowBar?.ownsPage);
+    if (reorder) prepareRuns(incoming);
+    if (features.has('w-nav-head') || features.has('w-view-tabs') || features.has('w-toolbar-spacer')) {
+      composePageHeaders(incoming);
+    }
+    if (features.has('w-seg-group')) prepareSegments(incoming);
+    if (features.has('data-opens-item')) composeOverview(incoming);
+    if (features.has('w-history-jump')) composeHistory(incoming, resolvedAppId === 'so.tilo.assistant');
+    if (resolvedAppId === 'so.tilo.calendar' && features.has('w-timeline-month')) prepareMonth(incoming);
+    if (template) {
       if (resolvedAppId === 'so.tilo.notes' && !noteDraft && active?.matches?.(noteEditor)
           && surface.contains(active)) {
-        const next = tpl.content.querySelector(noteEditor);
+        const next = incoming.querySelector(noteEditor);
         if (next && !next.hidden && next.dataset.record === active.dataset.record && next.dataset.field === active.dataset.field
             && next.dataset.k === active.dataset.k) refreshParagraphs(active, next.value);
       }
-      flights?.before(tpl.content);
+      flights?.before(incoming);
       // Removing a focused field can itself fire focusout while the engine
       // already addresses a different record. Never submit during that swap.
       const editing = dateEdit;
@@ -8521,7 +8529,7 @@ export function mountTilolangApp({
       dateEdit = null;
       // Only a cancelled address accepts its value from this response while
       // focused. Blurring first would lose the keyboard position on Escape.
-      morphChildren(surface, tpl.content, active === cancelledAddress ? null : active, preserveInputValue);
+      morphChildren(surface, incoming, active === cancelledAddress ? null : active, preserveInputValue);
       if (editing && surface.contains(editing.el)) {
         const {el} = editing;
         const saved = el._tiloAppVal ?? el.defaultValue;
@@ -8546,12 +8554,12 @@ export function mountTilolangApp({
         } else noteDraft = null;
       }
     }
-    if (html.includes('w-autocomplete')) syncCompletions(surface);
+    if (features.has('w-autocomplete')) syncCompletions(surface);
     switches.paint();
-    if (html.includes('data-tree-toggle')) {
+    if (features.has('data-tree-toggle')) {
       for (const toggle of surface.querySelectorAll('[data-tree-toggle]')) navBranch(toggle);
     }
-    if (html.includes('w-tree-node')) {
+    if (features.has('w-tree-node')) {
       for (const tree of surface.querySelectorAll('.w-tree')) {
         const closed = folds.get(tree);
         if (closed) showBranches(tree, closed);
@@ -8559,16 +8567,16 @@ export function mountTilolangApp({
     }
     // HTML has no mixed attribute. Set the native property too, so a
     // forced-colors checkbox and its keyboard action reflect the same state.
-    if (html.includes('aria-checked="mixed"')) {
+    if (features.has('aria-checked="mixed"')) {
       for (const input of surface.querySelectorAll('.w-checkbox > input[aria-checked="mixed"]')) {
         input.indeterminate = true;
       }
     }
-    if (!tools && html.includes('w-toolbar') && surface.querySelector('.w-tool-page')) tools = documentTools(surface);
+    if (!tools && features.has('w-toolbar') && surface.querySelector('.w-tool-page')) tools = documentTools(surface);
     tools?.refresh();
-    if (!dock && html.includes('w-magnify')) dock = dockMotion(surface, flights.followDock);
-    dock?.refresh(html.includes('data-flight-to'));
-    if (html.includes('data-board-move')) {
+    if (!dock && features.has('w-magnify')) dock = dockMotion(surface, flights.followDock);
+    dock?.refresh(features.has('data-flight-to'));
+    if (features.has('data-board-move')) {
       boards ??= boardGestures(surface, sendWebCmd);
     } else if (boards) {
       boards.dispose();
@@ -8581,39 +8589,39 @@ export function mountTilolangApp({
       runs.dispose();
       runs = null;
     }
-    if (!canvases && html.includes('w-map canvas')) canvases = canvasMotion(surface, sendWebCmd);
+    if (!canvases && features.has('w-map canvas')) canvases = canvasMotion(surface, sendWebCmd);
     canvases?.refresh();
     emojiPicker?.refresh();
     flights?.refresh();
-    if (windowSource && resolvedAppId === 'so.tilo.shell' && html.includes('data-window-picture')) {
+    if (windowSource && resolvedAppId === 'so.tilo.shell' && features.has('data-window-picture')) {
       pictures ??= windowPictures(surface, pictureSource);
     }
     pictures?.refresh();
-    if (!drawings && html.includes('w-drawing')) drawings = drawingGestures(surface, sendWebCmd, grip => dock?.resizeGrip(grip));
+    if (!drawings && features.has('w-drawing')) drawings = drawingGestures(surface, sendWebCmd, grip => dock?.resizeGrip(grip));
     drawings?.refresh();
-    if (!inView && html.includes('data-in-view')) inView = inViewReports(surface, sendWebCmd);
+    if (!inView && features.has('data-in-view')) inView = inViewReports(surface, sendWebCmd);
     inView?.refresh();
-    if (html.includes('data-drop-ev') || html.includes('w-drag-source')) {
+    if (features.has('data-drop-ev') || features.has('w-drag-source')) {
       disposeDrops ??= resourceDrops(surface, sendWebCmd, dragPane, handle);
     } else if (disposeDrops) {
       disposeDrops();
       disposeDrops = null;
     }
-    if (html.includes('data-guide-for')) {
+    if (features.has('data-guide-for')) {
       edges ??= edgeGestures(surface, sendWebCmd);
       edges.refresh();
     } else if (edges) {
       edges.dispose();
       edges = null;
     }
-    if (!audio && html.includes('data-medium') && engine?.mod.web_media) {
+    if (!audio && features.has('data-medium') && engine?.mod.web_media) {
       audio = packageAudio(surface, key => engine.mod.web_media(handle, key), sendWebCmd, onToast);
     }
     audio?.refresh();
     tickLiveWidgets();
     enableEditableBlocks();
-    if (resolvedAppId === 'so.tilo.assistant' && html.includes('w-card-body')) void labelFirstSend();
-    if (resolvedAppId === 'so.tilo.assistant' && html.includes('data-swap="choose"')) {
+    if (resolvedAppId === 'so.tilo.assistant' && features.has('w-card-body')) void labelFirstSend();
+    if (resolvedAppId === 'so.tilo.assistant' && features.has('data-swap="choose"')) {
       const choices = surface.querySelector('.w-swapped[data-swap="choose"]');
       if (choices) void offerModelComputer(choices);
     }
