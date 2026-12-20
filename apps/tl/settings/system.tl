@@ -211,11 +211,20 @@ view devices_pane() {
         }
         ui.Section("Your devices") {
             ui.Text(
-                "Use the same Tilo identity on another device to open your workspaces there.",
+                if me.backed_up == .some(true) {
+                    "Backed up. Add a device or save another copy of your identity."
+                } else {
+                    "Add a device now or save an encrypted backup of your identity for later."
+                },
                 secondary: true,
             )
-            ui.Button("Add a device", icon: .monitor_smartphone, role: .primary) {
-                on press: set(show_code, false).then(add_device())
+            row(gap: .related, align: .center, wrap: true) {
+                ui.Button("Add a device", icon: .monitor_smartphone, role: .primary) {
+                    on press: set(show_code, false).then(add_device())
+                }
+                ui.Button("Back up", icon: .archive) {
+                    on press: device.back_up_identity(listed)
+                }
             }
         }
         read_pane(of: device.invite, what: "The device code") {
@@ -390,28 +399,12 @@ view devices_pane() {
         ) {
             ui.TextInput(bind: me.colour, placeholder: "From your name")
         }
-        if listed.signed_in {
-            ui.ListRow(
-                "Back up your identity",
-                secondary: if me.backed_up == .some(true) {
-                    "Backed up. Make another to carry it to a new computer"
-                } else {
-                    "Carry it to another computer, sealed with a passphrase you choose"
-                },
+        if listed.signed_in and me.backed_up != .some(true) {
+            setting(
+                "Remind me to back up",
+                "A notice every few days, until your identity is backed up",
             ) {
-                trailing: {
-                    ui.Button("Back up", icon: .archive, size: .small) {
-                        on press: device.back_up_identity(listed)
-                    }
-                }
-            }
-            if me.backed_up != .some(true) {
-                setting(
-                    "Remind me to back up",
-                    "A notice every few days, until your identity is backed up",
-                ) {
-                    ui.Toggle(bind: me.backup_reminders)
-                }
+                ui.Toggle(bind: me.backup_reminders)
             }
         }
     }
