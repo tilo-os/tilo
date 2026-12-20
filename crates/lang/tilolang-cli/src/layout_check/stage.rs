@@ -823,6 +823,47 @@ fn refs_in(value: &RuntimeValue) -> Vec<RuntimeRef> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn task_property_words_de() {
+        task_property_words("de-DE", "Niemand", "Priorität, Keine Priorität");
+    }
+
+    #[test]
+    fn task_property_words_en() {
+        task_property_words("en-US", "No one", "Priority, No priority");
+    }
+
+    fn task_property_words(locale: &str, empty: &str, priority: &str) {
+        crate::layout_check::stage_person_locale(locale).unwrap();
+        tilo_app_window::i18n::ensure();
+        let (packages, mut staged) = staged_over("tasks", "an open inbox", (1280, 800));
+        let meta = &packages.compiled.last().unwrap().meta;
+        let ty = meta.types.iter().find(|t| t.name == "Task").unwrap();
+        let page = meta.views.iter().find(|v| v.name == "task_page").unwrap();
+        let task = staged
+            .resources()
+            .into_iter()
+            .find(|r| r.ty == ty.id)
+            .unwrap();
+        for _ in 0..2 {
+            staged.open_with(&task, &page.id);
+            staged.freshen().unwrap();
+            let tree = staged.harness().inspection();
+            let names: Vec<_> = tree
+                .root
+                .nodes()
+                .into_iter()
+                .filter_map(|n| n.semantics.as_ref())
+                .flat_map(|a| [a.name.as_deref(), a.value.as_deref(), a.title.as_deref()])
+                .flatten()
+                .collect();
+            for label in [empty, priority, "Status, Backlog"] {
+                assert!(names.contains(&label), "missing {label}");
+            }
+            staged.window.instance.close_detail();
+            staged.answer().unwrap();
+        }
+    }
     use super::*;
     use std::path::Path;
     use tilo_render_protocol::patch::ToUi;

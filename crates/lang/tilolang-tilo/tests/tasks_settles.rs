@@ -259,3 +259,78 @@ fn agent_work_lists_the_tasks_agents_are_given() {
         "nothing waits on an agent"
     );
 }
+
+#[test]
+fn task_choices_follow_the_language_without_changing_the_pick() {
+    use tilo_ui_base::i18n::I18nManager;
+    let german = tilolang::messages::module_catalogue(include_str!(
+        "../../../../apps/tl/tasks/locales/de-DE.ftl"
+    ));
+    I18nManager::install("en-US", "en-US", &[("en-US", ""), ("de-DE", &german)]).unwrap();
+    let (ada, task, _) = a_task_with_a_step();
+    ada.host.set_words(crate::common::ToolkitWords);
+    let mut page = task_page(&ada, &task);
+    let priority = chip(&ada, &page, "priority");
+    let status = chip(&ada, &page, "status");
+    for locale in ["en-US", "de-DE", "en-US"] {
+        I18nManager::set_locale(locale);
+        page.person_moved();
+        page.poll_patches().unwrap();
+        let labels = |key: &str| {
+            page.tree()
+                .find(key)
+                .unwrap()
+                .children
+                .iter()
+                .filter(|node| node.kind == "ui.EnumOption")
+                .map(|node| match node.props.get("label") {
+                    Some(Value::Text(label)) => label.as_str(),
+                    _ => panic!("missing option label"),
+                })
+                .collect::<Vec<_>>()
+        };
+        if locale == "de-DE" {
+            assert_eq!(
+                labels(&priority),
+                ["Keine Priorität", "Niedrig", "Mittel", "Hoch", "Dringend"]
+            );
+            assert_eq!(
+                labels(&status),
+                [
+                    "Backlog",
+                    "Todo",
+                    "In Arbeit",
+                    "In Prüfung",
+                    "Erledigt",
+                    "Abgebrochen"
+                ]
+            );
+            page.edit(&priority, &Value::text("high")).unwrap();
+            ada.commit();
+            page.poll_patches().unwrap();
+            page.edit(&status, &Value::text("in_progress")).unwrap();
+            ada.commit();
+        } else {
+            assert_eq!(
+                labels(&priority),
+                ["No priority", "Low", "Medium", "High", "Urgent"]
+            );
+            assert_eq!(
+                labels(&status),
+                [
+                    "Backlog",
+                    "Todo",
+                    "In progress",
+                    "In review",
+                    "Done",
+                    "Cancelled"
+                ]
+            );
+        }
+    }
+    assert_eq!(status_of(&ada, &task), "in_progress");
+    assert_eq!(
+        page.bound_value(&priority),
+        Some(read(&ada, &task, "priority"))
+    );
+}

@@ -253,20 +253,42 @@ impl WebRender for PersonField {
         out.push_str("<select class=\"w-select\" data-a=\"edit\"");
         ctx.write_key_attr(out);
         out.push_str(" aria-label=\"Person\">");
-        out.push_str("<option value=\"\">Unassigned</option>");
-        if let Some(people) = props.people.as_ref() {
-            for person in people {
-                let id = person.identity.to_string();
-                let sel = if id == current { " selected" } else { "" };
-                let _ = write!(
-                    out,
-                    "<option value=\"{}\"{sel}>{}</option>",
-                    escape(&id),
-                    escape(&person.name)
-                );
-            }
-        }
+        person_options(&props, &current, out);
         out.push_str("</select>");
+    }
+}
+
+fn person_options(props: &PersonFieldProps, current: &str, out: &mut String) {
+    let none = tilo_ui_base::i18n::widget_format("person-field-none", &[]);
+    let _ = write!(out, r#"<option value="">{}</option>"#, escape(&none));
+    if let Some(people) = props.people.as_ref() {
+        for person in people {
+            let id = person.identity.to_string();
+            let sel = if id == current { " selected" } else { "" };
+            let _ = write!(
+                out,
+                "<option value=\"{}\"{sel}>{}</option>",
+                escape(&id),
+                escape(&person.name)
+            );
+        }
+    }
+}
+
+#[test]
+fn the_empty_person_option_follows_the_language_and_still_clears() {
+    use tilo_ui_base::i18n::I18nManager;
+    I18nManager::install("en-US", "en-US", &[("en-US", ""), ("de-DE", "")]).unwrap();
+    let props = PersonFieldProps::default();
+    for (locale, label) in [
+        ("en-US", "No one"),
+        ("de-DE", "Niemand"),
+        ("en-US", "No one"),
+    ] {
+        I18nManager::set_locale(locale);
+        let mut html = String::new();
+        person_options(&props, "", &mut html);
+        assert_eq!(html, format!(r#"<option value="">{label}</option>"#));
     }
 }
 

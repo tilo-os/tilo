@@ -1421,13 +1421,7 @@ impl Checker<'_> {
             .label
             .clone()
             .unwrap_or_else(|| crate::resolve::sentence_case(&field.name));
-        let message = crate::messages::key_of(&field.id);
-        let args = self.text_pairs(Vec::new());
-        let translated = Ex::host(
-            Imp::Word,
-            vec![Ex::str(&message), args, Ex::str(&label)],
-            Ty::Text,
-        );
+        let translated = self.declared_label(&field.id, &label);
         self.prop(view.clone(), "label", translated, span);
         // The date in a row's facts is its due date. Keep the editor in
         // agreement with that trailing fact when the day has passed.
@@ -1500,13 +1494,14 @@ impl Checker<'_> {
         );
         let view = Ex::local(n, Ty::View);
         // The chip names what it chooses from, for whoever reads it without seeing it.
+        let label = field
+            .label
+            .clone()
+            .unwrap_or_else(|| crate::resolve::variant_label(&field.name, &field.doc));
+        let translated = self.declared_label(&field.id, &label);
         self.emit(host(
             Imp::UiPropH,
-            vec![
-                view.clone(),
-                Ex::str("label"),
-                Ex::str(&crate::resolve::variant_label(&field.name, &field.doc)),
-            ],
+            vec![view.clone(), Ex::str("label"), translated],
         ));
         self.emit(host(
             Imp::UiBind,
@@ -1522,6 +1517,16 @@ impl Checker<'_> {
             &info,
         );
         Some(view)
+    }
+
+    fn declared_label(&mut self, id: &str, label: &str) -> Ex {
+        let message = crate::messages::key_of(id);
+        let args = self.text_pairs(Vec::new());
+        Ex::host(
+            Imp::Word,
+            vec![Ex::str(&message), args, Ex::str(label)],
+            Ty::Text,
+        )
     }
 
     /// The cases of the enum `info` as the options of the case field `view`, keyed under `key`:
@@ -1541,7 +1546,11 @@ impl Checker<'_> {
                 )
             };
             self.emit(prop("name", &case.id));
-            self.emit(prop("label", &case.label));
+            let label = self.declared_label(&case.id, &case.label);
+            self.emit(host(
+                Imp::UiPropH,
+                vec![option.clone(), Ex::str("label"), label],
+            ));
             if let Some(icon) = &case.icon {
                 self.emit(prop("icon", icon));
             }
