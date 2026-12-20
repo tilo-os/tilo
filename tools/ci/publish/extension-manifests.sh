@@ -46,22 +46,30 @@ case ${1:-} in
         || die 'qualification requires one immutable image and a reviewed content hash'
     fi
     mkdir -p "$out"
+    scratch=$(mktemp -d)
+    trap 'rm -rf "$scratch"' EXIT
     jobs=0
     for image in "${images[@]}"; do
       [[ $image =~ ^(registry\.tilo\.so/tilo/tilo(-ci|-vm)?)(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[0-9a-f]{64})$ ]] \
         || die "not a published OS image: $image"
       repository=${BASH_REMATCH[1]}
-      if ! raw=$(skopeo inspect --raw "docker://$image" 2>/dev/null); then
-        [[ $explicit == false ]] || die "$image does not exist"
-        echo "$image is not published; skipping it"
-        continue
+      # Only an absent default tag is optional. Keep registry failures visible even
+      # if another channel resolves, so we don't silently drop a published base.
+      raw=$scratch/manifest.json
+      if ! skopeo inspect --retry-times 3 --raw "docker://$image" >"$raw" 2>"$scratch/inspect-error"; then
+        if [[ $explicit == false ]] && grep -Eqi 'manifest unknown|name unknown' "$scratch/inspect-error"; then
+          echo "$image is not published; skipping it"
+          continue
+        fi
+        cat "$scratch/inspect-error" >&2
+        die "could not inspect $image"
       fi
       # This architecture's child: of an index, or the image itself.
-      if jq -e .manifests <<< "$raw" >/dev/null; then
-        digest=$(jq -r --arg p "$platform" '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $p)][0].digest // empty' <<< "$raw")
+      if jq -e .manifests "$raw" >/dev/null; then
+        digest=$(jq -r --arg p "$platform" '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $p)][0].digest // empty' "$raw")
       else
-        digest=sha256:$(printf '%s' "$raw" | sha256sum | cut -d' ' -f1)
-        [[ $(skopeo inspect "docker://$repository@$digest" | jq -r .Architecture) == "$platform" ]] || digest=
+        digest=sha256:$(sha256sum "$raw" | cut -d' ' -f1)
+        [[ $(skopeo inspect --retry-times 3 "docker://$repository@$digest" | jq -r .Architecture) == "$platform" ]] || digest=
       fi
       [[ -n $digest ]] || { echo "$image has no $arch child"; continue; }
       child=$repository@$digest
@@ -114,6 +122,7 @@ case ${1:-} in
       podman rmi -f "$child" >/dev/null 2>&1 || true
       jobs=$((jobs + 1))
     done
+    ((jobs > 0)) || die "no published image matched $arch among ${images[*]}"
     echo "resolved $jobs $arch image(s)"
     ;;
   publish)

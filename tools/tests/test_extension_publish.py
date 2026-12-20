@@ -337,6 +337,32 @@ class CertifiedPublish(Publish):
         self.assertEqual(requests, [])
 
 
+class ImageDiscovery(unittest.TestCase):
+    def test_only_missing_default_tags_are_optional(self):
+        arch = os.uname().machine
+        script = REPO / "tools/ci/publish/extension-manifests.sh"
+        pinned = "registry.tilo.so/tilo/tilo-vm@sha256:" + "ab" * 32
+        for images, failure, diagnostic in [
+            ("", "manifest unknown", f"no published image matched {arch}"),
+            (pinned, "manifest unknown", f"could not inspect {pinned}"),
+            ("", "connection reset by peer", "connection reset by peer"),
+        ]:
+            with self.subTest(images=images, failure=failure), tempfile.TemporaryDirectory() as root:
+                for tool, body in [("dnf", "exit 0"), ("skopeo", 'echo "$FAILURE" >&2\nexit 1')]:
+                    fake = Path(root) / tool
+                    fake.write_text(f"#!/bin/sh\n{body}\n")
+                    fake.chmod(0o755)
+                result = subprocess.run(
+                    ["bash", str(script), "resolve", arch, str(Path(root) / "out")],
+                    capture_output=True, text=True,
+                    env={**os.environ, "PATH": f"{root}:{os.environ['PATH']}", "TMPDIR": root,
+                         "FAILURE": failure, "T_INPUT_IMAGES": images,
+                         "T_INPUT_EXPECTED_CONTENT_SHA256": "", "T_INPUT_PUBLISH": "true"},
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(diagnostic, result.stderr)
+
+
 class SigningAuthority(unittest.TestCase):
     """The extension-manifest role trusts tilo/tilo main with one OIDC audience;
     AWS cannot tell checks apart, so only the manifest publisher may request it."""
