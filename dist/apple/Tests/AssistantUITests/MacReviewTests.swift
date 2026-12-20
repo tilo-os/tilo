@@ -55,6 +55,78 @@ final class MacReviewTests: XCTestCase {
         XCTAssertTrue(source.calls.isEmpty)
     }
 
+    func testLegacyReviewDetailsRespectTheCurrentOffer() async throws {
+        let cases: [(String, AssistantWords)] = [
+            ("I couldn't reach the model to check this update.", .macUpdateMissing),
+            ("Analysis could not reach the model — you can continue or retry anytime.", .macPlanMissing),
+            ("Analysis returned an unreadable response — you can continue or retry anytime.", .macPlanUnreadable),
+            ("Could not save analysis — you can continue or retry anytime.", .macSaveFailed),
+        ]
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            for mode in [MacContextPanel.Mode.onboarding, .supervision] {
+                let source = Recording(MemorySource(Drawing.content()))
+                let model = AssistantModel(source: source, snapshots: cacheOfTheCheck())
+                model.macContext = MacContextState(isSupported: true, enabledSources: [], distillationPending: true,
+                    distillationStage: "failed")
+                let window = HeldWindow.make(NSRect(x: 0, y: 0, width: 355, height: 410), [.borderless])
+                defer { window.contentView = nil; window.close() }
+                window.appearance = NSAppearance(named: appearance)
+                window.contentView = NSHostingView(rootView: AssistantRoot(model: model) {
+                    MacProgressCard(mode: mode)
+                })
+                let drive = Drive(window), retry = AssistantWords.tryAgain.said
+                for (old, replacement) in cases {
+                    model.macContext.reviewRetry = nil
+                    model.macContext.distillationDetail = old
+                    var active = model.macContext
+                    active.distillationStage = "review"
+                    XCTAssertEqual(MacAnalysis.detail(active), old)
+                    XCTAssertNil(MacAnalysis.now(model.macContext))
+                    for offered in [false, true] {
+                        if offered {
+                            model.macContext.reviewRetry = MacReviewRetry(id: "fixture", session: UUID())
+                        }
+                        await drive.until("stopped review, retry offered: \(offered)") {
+                            drive.shows(replacement.said) && drive.shows(AssistantWords.macFailedTitle.said)
+                                && drive.has(retry, role: "AXButton") == offered
+                        }
+                        await drive.settle()
+                        XCTAssertTrue(drive.shows(replacement.said))
+                        XCTAssertTrue(drive.shows(AssistantWords.macFailedTitle.said))
+                        XCTAssertFalse(drive.shows(old))
+                        XCTAssertFalse(drive.tree().contains { $0.value == AssistantWords.atWork.said })
+                        XCTAssertFalse(drive.shows(AssistantWords.atWork.said))
+                        XCTAssertFalse(drive.shows(AssistantWords.macAnalyzingNote.said))
+                        XCTAssertFalse(drive.shows(AssistantWords.macStageQueued.said))
+                        for step in MacAnalysis.allCases {
+                            XCTAssertFalse(drive.shows(step.named.said))
+                        }
+                        let checks = drive.nodes(AssistantWords.checkAssistant.said, role: "AXButton")
+                        XCTAssertEqual(checks.count, 1)
+                        XCTAssertTrue(try XCTUnwrap(checks.first).isEnabled)
+                        let retries = drive.nodes(retry, role: "AXButton")
+                        XCTAssertEqual(retries.count, offered ? 1 : 0)
+                        if offered { XCTAssertTrue(try XCTUnwrap(retries.first).isEnabled) }
+                        XCTAssertFalse(drive.has(AssistantWords.setupMacContinue.said, role: "AXButton"))
+                    }
+                }
+                for other in [
+                    "I couldn't get a model response to check this update.",
+                    "I couldn't get a model response to prepare your plan.",
+                    "I couldn't use the model's answer to prepare your plan.",
+                    "I couldn't finish saving the analysis.",
+                    "Unrecognized review detail.",
+                    "I couldn't read the model's answer to this update.",
+                    cases[0].0 + " A charge may apply.",
+                ] {
+                    model.macContext.distillationDetail = other
+                    XCTAssertEqual(MacAnalysis.detail(model.macContext), other)
+                }
+                XCTAssertTrue(source.calls.isEmpty)
+            }
+        }
+    }
+
     func testFailedPendingReviewNeedsAnExplicitPressForEachAttempt() async throws {
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             let first = MacReviewRetry(id: "fixture-A", session: UUID())

@@ -26,7 +26,21 @@ enum MacAnalysis: Int, CaseIterable, Identifiable {
     }
     static func waits(_ s: MacContextState) -> Bool { !s.isScanning && s.isAnalyzing && (s.distillationStage == nil || s.distillationStage == "queued") }
     static func stopped(_ s: MacContextState) -> Bool { !s.isScanning && s.analysisFailed }
-    static func detail(_ s: MacContextState) -> String? { let t = s.distillationDetail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""; return t.isEmpty ? nil : t }
+    static func detail(_ s: MacContextState) -> String? {
+        guard let detail = s.distillationDetail else { return nil }
+        // Older responders described recovery actions independently of the actual offer.
+        if s.analysisFailed {
+            switch detail {
+            case "I couldn't reach the model to check this update.": return AssistantWords.macUpdateMissing.said
+            case "Analysis could not reach the model — you can continue or retry anytime.": return AssistantWords.macPlanMissing.said
+            case "Analysis returned an unreadable response — you can continue or retry anytime.": return AssistantWords.macPlanUnreadable.said
+            case "Could not save analysis — you can continue or retry anytime.": return AssistantWords.macSaveFailed.said
+            default: break
+            }
+        }
+        let text = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
 }
 
 struct LiveReach {

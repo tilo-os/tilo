@@ -518,6 +518,10 @@
 "mac-ready-title" = "Your briefing is ready";
 "mac-ready-body" = "Your assistant wrote down who you are, what you do, how you work and what your goals are.";
 "mac-analyzing-note" = "You can connect accounts below while this runs.";
+"mac-update-missing" = "I couldn't get a model response to check this update.";
+"mac-plan-missing" = "I couldn't get a model response to prepare your plan.";
+"mac-plan-unreadable" = "I couldn't use the model's answer to prepare your plan.";
+"mac-save-failed" = "I couldn't finish saving the analysis.";
 "mac-failed-title" = "The analysis stopped";
 "mac-checking" = "Checking your analysis…";
 "mac-unavailable" = "Couldn’t verify the status of your analysis";
