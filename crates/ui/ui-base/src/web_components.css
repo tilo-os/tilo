@@ -109,6 +109,7 @@ html, body {
 
 /* ── Focus-visible & Reduced Motion ── */
 .w-btn:focus-visible,
+.w-link:focus-visible,
 .w-nav-item:focus-visible,
 .w-list-row:focus-visible,
 .w-card:focus-visible,
@@ -934,10 +935,11 @@ html, body {
   .w-nav-pane-head .w-view-tabs .w-seg { padding-inline: 6px; }
 }
 @container (width < 380px) {
-  .w-nav-pane-head:has(.w-view-tabs) {
+  .w-nav-pane-head:has(.w-view-tabs),
+  .w-nav-pane-head:has(> .w-nav-pane-actions > :nth-child(4)) {
     padding-inline: 8px;
     gap: 6px;
-    & .w-btn.primary:has(> .tilo-glyph) {
+    & > .w-nav-pane-actions > .w-btn.primary:has(> .tilo-glyph) {
       width: 36px;
       padding: 0;
       & > span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
@@ -1984,6 +1986,18 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   background-repeat: no-repeat;
 }
 .w-select.fill { width: 100%; }
+/* A field can contain read-only text, several controls or one editor.
+   Switch to a stacked label when the pane itself gets narrow. */
+.w-form { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.w-form-field { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; min-width: 0; }
+.w-field-label {
+  flex: 0 1 8rem; min-width: 0; overflow-wrap: anywhere;
+  font-size: var(--tilo-label-size, 13px); font-weight: 500; color: var(--tilo-text-dim);
+}
+.w-field-content {
+  display: flex; flex-direction: column; gap: 6px; flex: 1 1 15rem; min-width: 0;
+  & > .w-field-msg { padding-inline: 0; }
+}
 .w-field-wrap { display: flex; flex-direction: column; gap: 4px; width: 100%; min-width: 0; }
 .w-field-msg {
   display: flex; align-items: flex-start; gap: 5px; min-height: 18px;
@@ -2219,18 +2233,28 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-chip-rm:hover { opacity: 1; background: var(--tilo-hover); }
 
 .w-avatar, .w-face {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: var(--face-side, 28px); height: var(--face-side, 28px);
   border-radius: 50%;
-  background: var(--tilo-accent);
-  color: var(--tilo-on-accent);
-  font-size: 11px;
+  background: var(--face-fill, var(--tilo-accent));
+  color: var(--face-ink, var(--tilo-on-accent));
+  font-size: calc(var(--face-side, 28px) * .4);
   font-weight: 600;
   flex-shrink: 0;
 }
+@media (pointer: coarse) {
+  /* Give the portrait and its actions the same room as the native page.
+     Keep compact faces in lists and toolbars at their requested size. */
+  .w-page[data-layout-page] .w-col:has(> .w-avatar + .w-col > .role-title) {
+    & > .w-avatar {
+      width: calc(1.5 * var(--face-side)); height: calc(1.5 * var(--face-side));
+      font-size: calc(.6 * var(--face-side));
+    }
+    & > .w-row > .w-btn { min-height: 48px; min-width: 48px; }
+  }
+}
+.w-avatar[data-placeholder] { visibility: hidden; }
+.w-avatar > .tilo-glyph { width: 54%; height: 54%; }
 .w-avatar.small, .w-face { width: 22px; height: 22px; font-size: 10px; }
 .w-avatar.square { border-radius: 6px; }
 .w-faces { display: inline-flex; align-items: center; }
@@ -4884,8 +4908,23 @@ button.w-change-mark {
   .w-tab-strip.w-seg-group { padding-block: 0; }
   .w-tab-strip > .w-tab { min-height: 42px; }
 }
-.w-link { color: var(--tilo-accent-ink, var(--tilo-accent)); text-decoration: none; }
-.w-link:hover { text-decoration: underline; }
+.w-link { overflow-wrap: anywhere; width: fit-content; min-width: 0; max-width: 100%; }
+button.w-link {
+  font: inherit; text-align: start; border: none; padding: 0; background: none; cursor: pointer;
+}
+:is(a, button).w-link {
+  color: var(--tilo-accent-ink, var(--tilo-accent));
+  text-decoration: underline; text-underline-offset: .2em;
+  text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
+  border-radius: var(--tilo-item-radius, 6px);
+  transition: text-decoration-color var(--tilo-fade) ease, background-color var(--tilo-fade) ease;
+  &:is(:hover, :focus-visible) { text-decoration-color: currentColor; }
+  &:active { background-color: var(--tilo-hover); }
+  @media (any-pointer: coarse) {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 48px; min-height: 48px;
+  }
+}
 .w-ring { position: relative; display: inline-flex; align-items: center; justify-content: center; }
 .w-ring-center { position: absolute; display: flex; flex-direction: column; align-items: center; text-align: center; }
 .w-ring-val { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }

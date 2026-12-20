@@ -249,6 +249,34 @@ fn a_song_playing_plays_the_tone_the_package_ships() {
 }
 
 #[test]
+fn contacts_offers_real_call_text_and_email_destinations_on_the_web() {
+    let answer = open(
+        &files_json(&app_files()),
+        "apps/tl/contacts",
+        r#"{"scenario":"a contact","width":390,"height":844}"#,
+    );
+    let page = handle(&answer);
+    let body = answer["body"].as_str().expect("contact card");
+    for (address, label) in [
+        ("tel:+442079460018", "Call"),
+        ("sms:+442079460018", "Text"),
+        ("mailto:ada@example.org", "ada@example.org"),
+    ] {
+        assert!(
+            body.split("<a ").any(|part| {
+                part.split_once("</a>").is_some_and(|(link, _)| {
+                    link.contains(&format!(r#"href="{address}""#))
+                        && link.ends_with(&format!(">{label}"))
+                        && !link.contains("target=")
+                })
+            }),
+            "{label} should open {address}"
+        );
+    }
+    assert!(tilolang_web::app_close(page));
+}
+
+#[test]
 fn calendar_shortcuts_open_and_close_locally_with_their_key_legends() {
     let answer = open(
         &files_json(&app_files()),

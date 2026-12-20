@@ -172,22 +172,61 @@ impl WebRender for EnumField {
     }
 }
 
+// A contact shortcut may name one recipient. Leave message contents,
+// additional headers and service codes to the handler's own UI.
+fn contact_destination(url: &str) -> bool {
+    if let Some(address) = url.strip_prefix("mailto:") {
+        return address.split_once('@').is_some_and(|(name, domain)| {
+            !name.is_empty()
+                && !domain.is_empty()
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-._~+!".contains(&b))
+                && domain
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-.".contains(&b))
+        });
+    }
+    url.strip_prefix("tel:")
+        .or_else(|| url.strip_prefix("sms:"))
+        .is_some_and(|number| {
+            let number = number.strip_prefix('+').unwrap_or(number);
+            number.bytes().any(|b| b.is_ascii_digit())
+                && number
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || b"().-".contains(&b))
+        })
+}
+
 impl WebRender for Link {
     fn render_web(props: LinkProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let label = props.label.as_deref().unwrap_or(&props.url);
-        let safe_href = if props.url.starts_with("https://") || props.url.starts_with("http://") {
-            props.url.as_str()
+        // An app command owns the activation, including Enter and Space.
+        // A simultaneous href would navigate away before the app replies.
+        let command = ctx.has_event("activate");
+        let tag = if command {
+            out.push_str(r#"<button class="w-link" type="button""#);
+            "button"
+        } else if props.url.starts_with("https://") || props.url.starts_with("http://") {
+            let _ = write!(
+                out,
+                r#"<a class="w-link" href="{}" target="_blank" rel="noopener noreferrer""#,
+                escape(&props.url)
+            );
+            "a"
+        } else if contact_destination(&props.url) {
+            let _ = write!(out, r#"<a class="w-link" href="{}""#, escape(&props.url));
+            "a"
         } else {
-            "#"
+            out.push_str(r#"<span class="w-link""#);
+            "span"
         };
-        let _ = write!(out, "<a class=\"w-link\" href=\"{}\"", escape(safe_href));
-        ctx.write_key_attr(out);
-        if ctx.has_event("activate") {
+        if command {
             ctx.write_event_attrs("activate", out);
-        } else if safe_href != "#" {
-            out.push_str(" target=\"_blank\" rel=\"noopener noreferrer\"");
+        } else {
+            ctx.write_key_attr(out);
         }
-        let _ = write!(out, ">{}</a>", escape(label));
+        let _ = write!(out, ">{}</{tag}>", escape(label));
     }
 }
 

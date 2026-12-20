@@ -918,6 +918,45 @@ impl WebWindow {
                     self.render_node(level, child, out);
                 }
             }
+            "form" => {
+                out.push_str(r#"<div class="w-form""#);
+                write_node_key(node, out);
+                out.push('>');
+                for child in &node.children {
+                    self.render_node(level, child, out);
+                }
+                out.push_str("</div>");
+            }
+            "field" => {
+                // A field may hold several controls (for example a date and
+                // a time) or a read-only value. Name the group once.
+                let label = crate::date::shown(node, "label").unwrap_or_default();
+                out.push_str(r#"<div class="w-form-field""#);
+                write_node_key(node, out);
+                if label.is_empty() {
+                    out.push('>');
+                } else {
+                    let label = escape(&label);
+                    let _ = write!(
+                        out,
+                        r#" role="group" aria-label="{label}"><span class="w-field-label" aria-hidden="true">{label}</span>"#
+                    );
+                }
+                out.push_str(r#"<div class="w-field-content">"#);
+                for child in &node.children {
+                    self.render_node(level, child, out);
+                }
+                for (key, tone) in [("help", ""), ("error", " tone-danger")] {
+                    if let Some(words) = crate::date::shown(node, key).filter(|s| !s.is_empty()) {
+                        let _ = write!(
+                            out,
+                            r#"<span class="w-field-msg{tone}">{}</span>"#,
+                            escape(&words)
+                        );
+                    }
+                }
+                out.push_str("</div></div>");
+            }
             "layer" | "layers" | "overlay" | "zstack" => {
                 out.push_str("<div class=\"w-layer\"");
                 write_node_key(node, out);
@@ -3706,6 +3745,55 @@ fn render_ask_overlay(ask: &Ask, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_field_names_its_controls_and_only_follows_an_explicit_destination() {
+        use tilo_render_protocol::patch::Event;
+        crate::i18n::ensure();
+        let window = WebWindow::new((320, 568), Theme::dark());
+        let mut field = Node::empty("field", "contact");
+        field
+            .props
+            .insert("label".into(), WireVal::text("Work & home"));
+        field
+            .props
+            .insert("help".into(), WireVal::text("Choose an address"));
+        field
+            .props
+            .insert("error".into(), WireVal::text("Missing <recipient>"));
+        let mut command = Node::empty("ui.Link", "accounts");
+        command
+            .props
+            .insert("url".into(), WireVal::text("https://example.org"));
+        command.events.insert("activate".into(), Event::default());
+        field.children.push(command);
+        for address in [
+            "tel:*123#",
+            "sms:100?body=hello",
+            "mailto:a@example.org?bcc=b@example.org",
+            "javascript:void(0)",
+        ] {
+            let mut link = Node::empty("ui.Link", address);
+            link.props.insert("url".into(), WireVal::text(address));
+            link.props
+                .insert("label".into(), WireVal::text("Read only"));
+            field.children.push(link);
+        }
+        let mut html = String::new();
+        window.render_node(Level::Root, &field, &mut html);
+        for text in [
+            r#"aria-label="Work &amp; home""#,
+            ">Work &amp; home</span>",
+            "Choose an address",
+            "Missing &lt;recipient&gt;",
+            "<button ",
+            r#"data-ev="activate""#,
+        ] {
+            assert!(html.contains(text), "{html}");
+        }
+        assert_eq!(html.matches("Read only").count(), 4);
+        assert!(!html.contains("href="), "{html}");
+    }
 
     #[test]
     fn a_single_trailing_switch_uses_the_visible_row_title_unless_named() {

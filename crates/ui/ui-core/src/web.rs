@@ -1280,27 +1280,61 @@ impl WebRender for Banner {
 
 impl WebRender for Avatar {
     fn render_web(props: AvatarProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
-        let name = props
-            .name
+        use crate::widget::color_swatch::swatch_css_color;
+        use tilo_ui_base::widget::avatar_face::{AvatarFace, initial_ink};
+        let (name, identity) = props.name_and_identity();
+        let mut face = match &props.who {
+            Some(who) => AvatarFace::of(who),
+            None => AvatarFace::new(&name, &identity),
+        };
+        if let Some(colour) = props
+            .colour
             .as_deref()
-            .or_else(|| props.who.as_ref().map(|p| p.name.as_str()))
-            .unwrap_or("");
-        let sq = if props.square { " square" } else { "" };
-        let _ = write!(out, "<span class=\"w-avatar{sq}\"");
+            .and_then(crate::widget::avatar::colour_of)
+        {
+            face = face.presence(colour);
+        }
+        if let Some(glyph) = props.glyph {
+            face = face.glyph(glyph).neutral();
+        }
+        let theme = ctx.theme();
+        let side = props.size.side(theme);
+        let fill = face.colour(theme);
+        let ink = initial_ink(fill, theme);
+        let sq = if props.square || props.glyph.is_some() {
+            " square"
+        } else {
+            ""
+        };
+        let _ = write!(
+            out,
+            r#"<span class="w-avatar{sq}" style="--face-side:{side}px;--face-fill:{};--face-ink:{}""#,
+            swatch_css_color(fill),
+            swatch_css_color(ink)
+        );
         ctx.write_key_attr(out);
+        if props.placeholder {
+            out.push_str(r#" aria-hidden="true" data-placeholder></span>"#);
+            return;
+        }
         if !name.is_empty() {
             let _ = write!(
                 out,
                 " title=\"{}\" aria-label=\"{}\"",
-                escape(name),
-                escape(name)
+                escape(&name),
+                escape(&name)
             );
         }
         out.push('>');
         if let Some(icon) = props.glyph {
             out.push_str(&ctx.icon_svg(icon));
         } else {
-            out.push_str(&escape(&initials(name)));
+            let letters = face.initials();
+            if letters.is_empty() {
+                out.push_str(&ctx.icon_svg(tilo_ui_base::icons::Icon::User));
+            } else {
+                out.push_str(&escape(&letters));
+            }
         }
         out.push_str("</span>");
     }
