@@ -2906,14 +2906,33 @@ view home(t: Tasks) {
                                         icon: .calendar,
                                         inline: true,
                                     )
-                                    ui.Card(title: "Inbox", icon: .inbox) {
+                                    ui.Card(
+                                        title: "Inbox",
+                                        icon: .inbox,
+                                        count: inbox.count(),
+                                        compact: true,
+                                    ) {
                                         for x in inbox.sort_by(.number, desc).take(3) {
                                             ui.ListRow(
                                                 x.title,
                                                 item: x,
-                                                secondary: row_facts(x, .none, false),
-                                                disclosure: true,
+                                                wrap_title: true,
+                                                bind: x.done,
+                                                secondary: row_facts(x, .none, true),
+                                                motion: .brisk,
                                             ) {
+                                                on check: check(x)
+                                                trailing: {
+                                                    ui.Button(
+                                                        "Today",
+                                                        icon: .calendar_plus,
+                                                        icon_only: space.width < 28.0,
+                                                        role: .plain,
+                                                        description: "Make this task due today",
+                                                    ) {
+                                                        on press: due_today(x)
+                                                    }
+                                                }
                                                 on activate: set(chosen, "inbox")
                                                     .then(
                                                         set(opened, .some(x)),

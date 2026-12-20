@@ -1939,6 +1939,35 @@ fn assistant_setup_has_one_window_header_and_one_set_of_commands() {
 }
 
 #[test]
+fn tasks_today_can_complete_and_schedule_inbox_items_without_opening_detail() {
+    let home = open(
+        &files_json(&app_files()),
+        "apps/tl/tasks",
+        r#"{"scenario":"an open inbox","width":320,"height":568}"#,
+    );
+    let h = handle(&home);
+    let body = home["body"].as_str().unwrap();
+    let check = body
+        .split("<input ")
+        .find(|tag| {
+            let attrs = tag.split('>').next().unwrap();
+            attrs.contains(r#"aria-label="Pick up the prints""#)
+                && attrs.contains(r#"data-ev="check""#)
+        })
+        .unwrap();
+    let checked = fire(h, check);
+    let preview = checked["body"].as_str().unwrap();
+    assert!(!preview.contains("Pick up the prints"));
+    assert!(preview.contains("Return the library books"));
+    let planned = fire(h, button_with_label(preview, "Make this task due today"));
+    let today = planned["body"].as_str().unwrap();
+    assert!(!today.contains("Nothing planned for today"));
+    assert!(today.contains("w-vlist") && today.contains("Return the library books"));
+    assert!(!today.contains("w-list-back"));
+    assert!(tilolang_web::web_close_app(h));
+}
+
+#[test]
 fn tasks_opens_the_latest_undated_task_directly_from_today() {
     let first = open(
         &files_json(&app_files()),
