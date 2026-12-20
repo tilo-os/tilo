@@ -396,4 +396,170 @@ mod cases {
         }
         found
     }
+
+    /// Press the actual chooser, leaving the result and page routing to the instance.
+    fn choose(
+        instance: &mut Instance,
+        far: &mut End,
+        files: &Files,
+        level: Level,
+        error: bool,
+    ) -> Vec<String> {
+        let view = instance.view(level).expect("the page is open");
+        let key = {
+            let view = view.borrow();
+            let buttons: Vec<_> = of_kind(view.tree(), "ui.Button")
+                .into_iter()
+                .filter(|n| n.props.get("label") == Some(&Value::text("Open video")))
+                .collect();
+            assert_eq!(buttons.len(), 1);
+            buttons[0].key.clone()
+        };
+        let before = files.asked().len();
+        crate::window_reads::tell(
+            instance,
+            far,
+            patch::ToApp::Fire {
+                level,
+                key,
+                event: "press".into(),
+                value: None,
+                gesture: None,
+            },
+        );
+        instance.update();
+        instance.sync();
+        assert_eq!(files.asked().len(), before.checked_add(1).unwrap());
+        let messages = sent(far);
+        let errors = messages
+            .iter()
+            .filter(|m| {
+                matches!(
+                    m,
+                    ToUi::Notice {
+                        kind: patch::NoticeKind::Error,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(errors, usize::from(error));
+        messages
+            .into_iter()
+            .filter_map(|m| match m {
+                ToUi::Open {
+                    level: Level::Detail,
+                    target,
+                    ..
+                } => Some(target.id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn chooser_opens_clip_detail() {
+        let (mut instance, mut far) = window();
+        let host = instance.host().unwrap();
+        let files = Files::default();
+        host.runtime().set_blobs(files.clone());
+        let dispatch = Dispatch::new();
+        host.runtime().set_foreign_invoker(dispatch.clone());
+        let shelf = Shelf {
+            lib: host.root_of(APP).unwrap(),
+            host,
+            dispatch,
+        };
+        sent(&mut far);
+        let title = "Sunset Timelapse.mp4";
+        let first = files.keeping(title, "video/mp4", b"first clip");
+        let second = files.keeping(title, "video/mp4", b"second clip");
+        let mut first_id = None;
+        for (level, file, count, already_open) in [
+            (Level::Root, &first, 1, false),
+            (Level::Detail, &second, 2, false),
+            (Level::Detail, &first, 2, false),
+            (Level::Detail, &first, 2, true),
+        ] {
+            files.pick(vec![file.clone()]);
+            let opened = choose(&mut instance, &mut far, &files, level, false);
+            let clips = shelf.listed(&shelf.lib, "Library", "clips");
+            assert_eq!(clips.len(), count);
+            let clip = clips
+                .iter()
+                .find(|c| shelf.read(c, "Clip", "source") == Value::text(file.url()))
+                .unwrap();
+            let playback = shelf.playing();
+            assert_eq!(
+                shelf.session_field(&playback, "track"),
+                Value::text(clip.id_string())
+            );
+            assert!(
+                matches!(shelf.session_field(&playback, "state"), Value::Enum(case)
+                    if case.variant == shelf.variant("PlaybackState", "playing"))
+            );
+            assert!(
+                matches!(shelf.session_field(&playback, "queue"), Value::List(items) if items.len() == count)
+            );
+            let original = first_id.get_or_insert_with(|| clip.id_string());
+            assert_eq!(clip.id_string() == *original, file.url() == first.url());
+            if already_open {
+                assert!(opened.is_empty(), "the same clip is already shown");
+            } else {
+                assert_eq!(opened, [clip.id_string()], "one detail for the chosen clip");
+            }
+            let tree = instance.detail_tree().expect("clip detail");
+            let players = of_kind(&tree, "ui.VideoPlayer");
+            assert_eq!(players.len(), 1);
+            let props = &players[0].props;
+            assert_eq!(props.get("playing"), Some(&Value::Bool(true)));
+            assert_eq!(props.get("title"), Some(&Value::text(title)));
+            assert_eq!(props.get("source"), Some(&Value::text(file.url())));
+            files.pick(Vec::new());
+            assert!(choose(&mut instance, &mut far, &files, Level::Detail, false).is_empty());
+            assert_eq!(
+                shelf.session_field(&playback, "track"),
+                Value::text(clip.id_string())
+            );
+            let after_cancel = instance.detail_tree().expect("previous clip remains open");
+            let remaining = of_kind(&after_cancel, "ui.VideoPlayer");
+            assert_eq!(remaining.len(), 1);
+            assert_eq!(
+                remaining[0].props.get("source"),
+                Some(&Value::text(file.url()))
+            );
+        }
+    }
+
+    #[test]
+    fn an_unanswered_or_invalid_video_choice_leaves_the_library_alone() {
+        let (mut instance, mut far) = window();
+        let host = instance.host().unwrap();
+        let lib = host.root_of(APP).unwrap();
+        let files = Files::default();
+        host.runtime().set_blobs(files.clone());
+        sent(&mut far);
+        let clip = files.keeping("A.mp4", "video/mp4", b"one");
+        let other = files.keeping("B.mp4", "video/mp4", b"two");
+        let text = files.keeping("A.txt", "text/plain", b"text");
+        for (picked, refusal, error) in [
+            (vec![], None, false),
+            (vec![clip.clone()], Some("chooser unavailable"), true),
+            (vec![text], None, true),
+            (vec![clip, other], None, true),
+        ] {
+            files.pick(picked);
+            files.refusing_chooser(refusal);
+            assert!(choose(&mut instance, &mut far, &files, Level::Root, error).is_empty());
+            assert!(instance.detail_tree().is_none());
+            let meta = host.package(APP).unwrap().meta;
+            let read = |field| {
+                host.runtime()
+                    .read(&lib, &field_id(&meta, "Library", field))
+                    .unwrap()
+            };
+            assert!(matches!(read("clips"), Value::List(items) if items.is_empty()));
+            assert!(matches!(read("playing"), Value::Opt(None)));
+        }
+    }
 }

@@ -387,6 +387,7 @@ action restart_clip(lib: Library, c: Clip) uses time (
 /// The window with no video open: what to do, and nothing else. What the person watched is the
 /// system's history, not a second list the app keeps.
 view library(lib: Library) {
+    on show(clip: Clip): open(clip)
     std.page(lib) {
         stack(gap: .related, padding: .related, fill) {
             if lib.clips.is_empty() {
