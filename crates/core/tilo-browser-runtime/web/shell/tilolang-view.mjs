@@ -5061,7 +5061,7 @@ function dockMotion(surface, followDock) {
   const waves = new Map();
   let active = null;
   function createWave(run) {
-    let pointer, frame, pressed, fixed = false;
+    let pointer, frame, pressed, fixedSlot, fixed = false;
     let geometry, lastTime, axis, strength = 0, velocity = 0, leaving = false;
     // The wave transforms the children. The resting layers never move with it.
     // Remeasure only when layout or a shell update changes their anchors.
@@ -5072,8 +5072,9 @@ function dockMotion(surface, followDock) {
       frame = win.requestAnimationFrame(paint);
     }
     function invalidate() {
+      fixedSlot = null;
       if (geometry) geometry.stale = true;
-      if (pointer && !fixed) schedule();
+      if (pointer && (!fixed || pointer.tile)) schedule();
     }
     // Scrolling the strip translates all resting slots equally. Read one
     // anchor in viewport pixels so zoom, RTL and fractional scroll offsets
@@ -5106,6 +5107,7 @@ function dockMotion(surface, followDock) {
         }
         followDock(run);
       }
+      fixedSlot = null;
       strength = velocity = 0;
       leaving = false;
       axis = lastTime = geometry = frame = null;
@@ -5266,16 +5268,37 @@ function dockMotion(surface, followDock) {
           item.lastLift = lift;
         }
         if (trackLight && lift > 0) {
-          const position = Math.max(-.5, Math.min(.5, (axis - center - shift) / (extent * (1 + lift))));
-          layer.style.setProperty('--dock-light', vertical
-            ? '16% ' + (38 + 56 * position).toFixed(1) + '%'
-            : (50 + 68 * position).toFixed(1) + '% 0%');
+          light(layer, vertical, (axis - center - shift) / (extent * (1 + lift)));
         }
       }
+    }
+    function light(layer, vertical, delta) {
+      const position = Math.max(-.5, Math.min(.5, delta));
+      layer.style.setProperty('--dock-light', vertical
+        ? '16% ' + (38 + 56 * position).toFixed(1) + '%'
+        : (50 + 68 * position).toFixed(1) + '% 0%');
+    }
+    // Fixed taskbars only need the slot under the pointer. Keep the last
+    // highlight in place as the face settles, just like a returning wave.
+    function lightFixed() {
+      const tile = pointer?.tile;
+      if (!tile || !run.contains(tile)) return;
+      if (fixedSlot?.tile !== tile) {
+        fixedSlot = {tile, rect:tile.getBoundingClientRect(), vertical:tile.classList.contains('vertical')};
+      }
+      const {rect, vertical} = fixedSlot;
+      const extent = vertical ? rect.height : rect.width;
+      if (!extent) return;
+      const along = vertical ? pointer.y - rect.top : pointer.x - rect.left;
+      const delta = pointer.layer ? 0 : along / extent - .5;
+      if (fixedSlot.delta === delta) return;
+      fixedSlot.delta = delta;
+      light(tile.parentElement, vertical, delta);
     }
     function paint(now) {
       frame = null;
       if (!surface.contains(run) || reduced.matches) return stop();
+      if (fixed) return lightFixed();
       if (!geometry || geometry.stale) geometry = measure();
       else if (geometry.scrolled) followStrip();
       if (!geometry) return stop();
@@ -5435,13 +5458,13 @@ function dockMotion(surface, followDock) {
       if (nowFixed && leaving) return stop();
       if (nowFixed && !fixed) resetWave();
       fixed = nowFixed;
+      observer.observe(run);
+      observer.observe(surface);
       if (!fixed) {
         if (geometry?.wave && (!pointer || pressed != null)) applyWave(true);
-        observer.observe(run);
-        observer.observe(surface);
         if (run.firstElementChild) observer.observe(run.firstElementChild);
-        invalidate();
       }
+      invalidate();
     }
     function scroll(node) {
       if (node === run && geometry && !geometry.stale) {
@@ -5495,7 +5518,10 @@ function dockMotion(surface, followDock) {
         : {id:event.pointerId, x:event.clientX, y:event.clientY, handoff:pointer?.handoff, bias:jumpBias(event)};
       leaving = false;
       if (fresh) refreshLane();
-      else if (!fixed) schedule();
+      if (fixed) {
+        pointer.tile = event.target.closest?.('.w-magnify.tiled[data-fixed]:not([data-landing])');
+        if (pointer.tile) schedule();
+      } else if (!fresh) schedule();
     }
     // The next frame can move a different icon under a stationary pointer.
     // Hold the entire lane where it was hit. Keep native click cancellation
@@ -5550,8 +5576,7 @@ function dockMotion(surface, followDock) {
     }
     if (sizing && target && !hintFrame) renderHint();
     else if (hint.isConnected) hintFrame ??= win.requestAnimationFrame(showHint);
-    // Recheck after a live editor change. Fixed taskbars need no geometry
-    // reads or animation frame on pointer moves.
+    // Recheck the slot positions after a live editor change.
     for (const wave of waves.values()) wave.refreshLane();
   }
   function move(event) {

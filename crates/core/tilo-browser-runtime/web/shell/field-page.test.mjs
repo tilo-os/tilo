@@ -4728,6 +4728,47 @@ test('fixed taskbar lights and lifts one face on focus and hover without moving 
   assert.deepEqual(await tab.evaluate('lift()'), [0,0,0]);
 });
 
+test('fixed dock light follows a sweep without remeasuring the shortcut or moving its target', async t => {
+  const tab = await dockFixture(t, undefined, {
+    args: ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'],
+  });
+  await tab.evaluate(`for (const tile of document.querySelectorAll('.w-magnify')) {
+    tile.dataset.fixed = '';
+    tile.style.setProperty('--grow', 0);
+  }`);
+  for (const vertical of [false, true]) {
+    const center = await tab.evaluate(`(() => {
+      const tile = document.querySelectorAll('.w-drag-run')[+${vertical}].querySelectorAll('.w-magnify')[2];
+      const button = tile.querySelector('button');
+      const rect = tile.getBoundingClientRect.bind(tile);
+      const box = button.getBoundingClientRect();
+      window.reads = 0;
+      tile.getBoundingClientRect = () => { reads++; return rect(); };
+      window.sample = async () => {
+        await new Promise(requestAnimationFrame);
+        const art = getComputedStyle(tile, '::before').backgroundImage;
+        const position = art.split(' at ')[1]?.split(',')[0].split(' ')[+${vertical}];
+        const hit = button.getBoundingClientRect();
+        return [position ? parseFloat(position) : null, reads,
+          hit.x === box.x && hit.y === box.y && hit.width === box.width && hit.height === box.height];
+      };
+      return {x:box.x+box.width/2,y:box.y+box.height/2};
+    })()`);
+    const sweep = async delta => {
+      await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved',
+        x:center.x + (vertical ? 0 : delta), y:center.y + (vertical ? delta : 0)});
+      return tab.evaluate('sample()');
+    };
+    await sweep(-12);
+    const [start, reads, still] = await sweep(-9);
+    const [end, after, stable] = await sweep(9);
+    assert.ok(end > start + 10 && still && stable, JSON.stringify({start,end,still,stable}));
+    assert.equal(after, reads);
+  }
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  assert.equal((await tab.evaluate('sample()'))[0], null);
+});
+
 test('dock activation lifts only the artwork toward the workspace on each edge', async t => {
   const tab = await dockFixture(t);
   for (const edge of ['bottom', 'top', 'leading', 'trailing']) {
