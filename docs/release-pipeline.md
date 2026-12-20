@@ -307,12 +307,17 @@ checks the embedded device tree against the ARM64 kernel build and exports
 the compressed disk with its checksums. [Booting the matching board](../os/hardware/README.md#development-sd-images)
 is still necessary to check display, input and networking.
 
-For Lenovo 83ED and Orange Pi 3B v2.1, the development publisher takes
-the QCOW2 and its USB or SD export from one installation. Two installations
+The `development_boards` list in [layers.toml](../os/image/layers.toml)
+selects each model’s USB or SD export. The Lenovo 83ED and Orange Pi 3B v2.1
+channels refresh on idle workers. Other listed development builds run on
+demand with `publish-os-board-<board>` on main.
+
+The development publisher takes the QCOW2 and its USB or SD export from
+one installation. Two installations
 of the same commit can have different filesystem IDs. Before moving any
 tags, the publisher checks the source disk hash, board, revision, OCI digest
-and export checksums. The package includes the Orange Pi bootloader sources
-and license where applicable. It uploads `revision` last. While that file is
+and export checksums. Rockchip packages include the bootloader sources and firmware
+license. Raspberry Pi packages include the U-Boot source RPM and licenses. It uploads `revision` last. While that file is
 missing, the package is incomplete.
 
 The development signature covers the OCI image. The downloadable disk

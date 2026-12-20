@@ -8541,7 +8541,7 @@ requires = ["arch=x86_64"]
 outputs = ["/target/publish/os-board-size/{board}/**"]
 default = false
 [check.matrix]
-board = ["lenovo-83ed", "lenovo-21n1-lcd", "lenovo-21n1-oled", "dell-xps13-9345", "orangepi-3b-v1-1", "orangepi-3b-v2-1", "orangepi-5", "orangepi-5-plus", "orangepi-5-max", "orangepi-5-ultra", "rock-5b", "raspberry-pi-4b", "raspberry-pi-400", "raspberry-pi-cm4-io", "raspberry-pi-5", "raspberry-pi-5-d0"]
+board = { from_toml = "os/image/layers.toml", key = "development_boards" }
 
 # An SD card holds the installed development system, not a live installer.
 # External development systems only. Verify the installed UKI against the
@@ -8584,24 +8584,30 @@ default = false
 outputs = ["/target/publish/os-board/{board}/payload.json", "/target/publish/os-board/{board}/signature", "/target/publish/os-board/{board}/dry-run.pub"]
 id_token = ["tilo-dev-signing"]
 [check.matrix]
-board = ["lenovo-83ed", "orangepi-3b-v2-1"]
+board = { from_toml = "os/image/layers.toml", key = "development_boards" }
 
 [[check]]
 name = "publish-os-board-{board}"
 # Takes an identity token from t (at its deployment's own address) to registries and AWS STS/KMS: no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/publish/os-board-publish.sh {board} /target/publish/os-board/{board} /target/publish/os-board-{medium}/{board}"
-needs = ["os-board-{board}", "os-board-{medium}-{board}", "os-dev-check-aarch64", "sign-dev-os-board-{board}", "signing-tools"]
+run = "bash tools/ci/publish/os-board-publish.sh {board} /target/publish/os-board/{board} /target/publish/os-board-{board.medium}/{board}"
+needs = ["os-board-{board}", "os-board-{board.medium}-{board}", "os-dev-check-aarch64", "sign-dev-os-board-{board}", "signing-tools"]
 image = "registry.tilo.so/tilo/skopeo@sha256:7e735527d9d64c7456fc82d7f954c380b4a5dd1a8173115ce2ed7b3442ef36e0"
 outputs = ["/target/publish/os-board/{board}/receipt.json"]
-on = ["idle:240m", "dispatch"]
+on = ["dispatch"]
 secrets = ["TILO_PACKAGES_TOKEN"]
 id_token = ["registry.tilo.so"]
 [check.matrix]
-board = [
-  { board = "lenovo-83ed", medium = "usb" },
-  { board = "orangepi-3b-v2-1", medium = "sd" },
-]
+board = { from_toml = "os/image/layers.toml", key = "development_boards" }
+
+# Keep the two recurring builds. The remaining boards build on demand.
+[[check.matrix.set]]
+when = { board = "lenovo-83ed" }
+on = ["idle:240m", "dispatch"]
+
+[[check.matrix.set]]
+when = { board = "orangepi-3b-v2-1" }
+on = ["idle:240m", "dispatch"]
 
 [[check]]
 name = "os-assets"
