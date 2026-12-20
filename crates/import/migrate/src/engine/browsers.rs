@@ -10,7 +10,7 @@
 //! they are signed in to those sites in Tilo, and Slack and Discord open signed in, each in a
 //! window of its own.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use anyhow::{Result, anyhow};
@@ -121,6 +121,37 @@ fn key_of(profile: &BrowserProfile) -> String {
         // A browser of one profile (Safari) is listed by its name alone.
         None => browser,
     }
+}
+
+/// A native browser and its Flatpak often have identically named profiles. Match
+/// the case folding of `Review::choose`, and never number profiles by discovery order.
+/// Keep unambiguous keys unchanged for existing journals and command-line choices.
+fn profiles_by_key(home: &Path, config: &Path) -> BTreeMap<String, BrowserProfile> {
+    let mut groups = BTreeMap::<String, Vec<BrowserProfile>>::new();
+    for profile in browsers::profiles(home, config) {
+        groups
+            .entry(key_of(&profile).to_ascii_lowercase())
+            .or_default()
+            .push(profile);
+    }
+    let mut profiles = BTreeMap::new();
+    for group in groups.into_values() {
+        let shared = group.len() > 1;
+        for mut profile in group {
+            let mut key = key_of(&profile);
+            if shared {
+                let path = profile
+                    .directory
+                    .strip_prefix(home)
+                    .unwrap_or(&profile.directory);
+                let id = blake3::hash(path.as_os_str().as_encoded_bytes());
+                key = format!("@{id}/{key}");
+                profile.label = format!("{} ({})", profile.label, path.display());
+            }
+            profiles.insert(key, profile);
+        }
+    }
+    profiles
 }
 
 fn read(profile: &BrowserProfile) -> Read {
@@ -295,8 +326,7 @@ pub fn review(home: &Path, config: &Path) -> Review {
     let mut items = Vec::new();
     let mut unreadable = Vec::new();
     let mut live = Vec::new();
-    for profile in browsers::profiles(home, config) {
-        let key = key_of(&profile);
+    for (key, profile) in profiles_by_key(home, config) {
         let held = read(&profile);
         let mut parts = Vec::new();
         if let Some(bundle) = &held.bookmarks {
@@ -509,17 +539,22 @@ fn for_browser(piece: &ImportBundle, part: &str, folders: &BTreeMap<String, Stri
 /// Bring the chosen parts of each chosen profile over, each a step of the lander's invocation.
 ///
 /// # Errors
-/// The migration was stopped, or the workspace refused.
+/// A selected profile changed, the migration was stopped, or the workspace refused.
 pub fn land(home: &Path, config: &Path, review: &Review, lander: &mut Lander<'_>) -> Result<()> {
-    let chosen: Vec<String> = review
-        .chosen()
-        .iter()
-        .filter(|item| item.within.is_some())
-        .map(|item| item.key.clone())
-        .collect();
-    for profile in browsers::profiles(home, config) {
-        let key = key_of(&profile);
-        let wants = |part: &str| chosen.contains(&format!("{key}/{part}"));
+    let profiles = profiles_by_key(home, config);
+    let mut chosen = BTreeSet::new();
+    for item in review.chosen() {
+        let Some(parent) = &item.within else { continue };
+        if !profiles.contains_key(parent) {
+            anyhow::bail!(
+                "The browser profiles changed. Review them again before importing {}.",
+                item.title
+            );
+        }
+        chosen.insert(item.key.as_str());
+    }
+    for (key, profile) in profiles {
+        let wants = |part: &str| chosen.contains(format!("{key}/{part}").as_str());
         if !PARTS.iter().any(|part| wants(part)) {
             continue;
         }
@@ -736,6 +771,82 @@ mod tests {
         };
         assert_eq!(folder_of("https://example.org/top"), Value::Null);
         assert_eq!(folder_of("https://example.org/deep"), "Work/Reading");
+    }
+
+    #[test]
+    fn same_named_firefox_profiles_only_bring_the_selected_sign_ins() {
+        use crate::browsers::sign_ins::tests::{firefox_home, firefox_signed_in};
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let config = home.join(".config");
+        let flatpak = home.join(".var/app/org.mozilla.firefox");
+        firefox_home(&home, now());
+        firefox_home(&flatpak, now());
+        firefox_signed_in(&flatpak, now(), &[("session", ".example.org")]);
+
+        let mut scan = review(&home, &config);
+        let sites: Vec<_> = scan
+            .items
+            .iter()
+            .filter(|item| item.kind == "sign-ins")
+            .collect();
+        assert_eq!(sites.len(), 2);
+        assert_ne!(sites[0].title, sites[1].title);
+        let picked = sites
+            .iter()
+            .find(|item| item.title.contains("org.mozilla.firefox"))
+            .unwrap();
+        let key = picked.key.clone();
+        scan.choose(&[key], true, true).unwrap();
+        assert_eq!(
+            scan.chosen()
+                .iter()
+                .filter(|item| item.kind == "sign-ins")
+                .count(),
+            1
+        );
+
+        let run = |state: &str, workspace: &mut Recorded| {
+            let place = Place::at(&dir.path().join(state));
+            place.keep_review(&scan).unwrap();
+            let invocation = Invocation {
+                id: state.into(),
+                title: summary(&scan),
+            };
+            land_as(
+                &place,
+                "browsers",
+                &invocation,
+                workspace,
+                &mut Told::default(),
+                |lander| land(&home, &config, &scan, lander),
+            )
+        };
+        let mut workspace = Recorded::default();
+        run("selected", &mut workspace).unwrap();
+        assert_eq!(
+            workspace.websites.len(),
+            2,
+            "only one Slack and one web session"
+        );
+        assert!(
+            workspace
+                .websites
+                .iter()
+                .any(|session| { session["cookies"].as_str().unwrap().contains("example.org") })
+        );
+
+        // The other Firefox must never be substituted when the selected one disappears.
+        std::fs::rename(&flatpak, dir.path().join("unmounted")).unwrap();
+        let mut empty = Recorded::default();
+        assert!(
+            run("missing", &mut empty)
+                .unwrap_err()
+                .to_string()
+                .contains("Review")
+        );
+        assert!(empty.websites.is_empty());
     }
 
     /// A Firefox profile signed in to Slack and GitHub, reviewed and its sign-ins chosen, lands

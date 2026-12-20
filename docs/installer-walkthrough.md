@@ -462,6 +462,28 @@ If you unplug the drive, reconnect it before resuming. Use **Choose another
 profile** to start a separate review. Verify the files in the destination
 workspace before erasing the old drive.
 
+### Bring over browser data
+
+On a development disk with a shared login, use a disposable browser profile
+and test accounts only. Keep personal data and real sign-ins off these disks.
+
+Check **People and access** before reviewing a browser. The workspace can
+see profile names and suggested accounts in the review. If two profiles have
+the same name, use the folder beside each name to tell them apart. For
+example, the Firefox installed through Flatpak uses a folder under
+`.var/app/org.mozilla.firefox`. If a profile disappears, reconnect the
+drive and use **Look again** to review your choices.
+
+Select just **bookmarks** to bring over saved pages without bringing over
+history, passwords or signed-in sessions. Selecting the entire profile
+includes all available categories. Passwords go into the workspace vault.
+Sign-ins can open sites without asking for a password, and some services
+such as Slack can become workspace accounts.
+
+After import, you can connect a suggested Google or Microsoft mailbox.
+Check the address and workspace first. Mail requires a separate sign-in
+on the provider’s page. You can skip it and use **Settings → Accounts** later.
+
 ### When you set up Tilo through an agent in a browser
 
 Keep the tab you used for setup open when you start the agent. Pairing the
