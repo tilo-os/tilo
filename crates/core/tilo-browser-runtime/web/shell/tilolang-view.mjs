@@ -6527,6 +6527,24 @@ export function mountTilolangApp({
         pane.contains(target) && target.ariaSelected === 'true' && target.dataset.resource === resource);
       return;
     }
+    // The picker can wrap while its content pane shrinks. Follow only the
+    // original focused choice, independently of which colour is selected.
+    if (target.matches?.('.w-color-picker[role=group] > button.w-swatch[data-k][data-val]')) {
+      const picker = target.parentElement;
+      const owner = '.w-nav-content, .w-scroll, .w-nav-pane-body, .w-docked-content';
+      const pane = picker.closest(owner);
+      if (!pane?.matches('.w-nav-main > .w-nav-content')) return;
+      const current = viewportOwner(), epoch = navEpoch;
+      const {k, val} = target.dataset;
+      const {record, field, k:group} = picker.dataset;
+      releaseFocus?.();
+      releaseFocus = followPaneFocus(target, pane, () =>
+        current() && epoch === navEpoch && surface.contains(pane) && picker.closest(owner) === pane &&
+        target.parentElement === picker && picker.dataset.k === group && picker.dataset.record === record &&
+        picker.dataset.field === field && target.dataset.k === k && target.dataset.val === val &&
+        !target.matches(':disabled') && !target.closest('[aria-disabled=true]'));
+      return;
+    }
     const field = boundEditor(target);
     if (!field?.matches?.(noteEditor) || (field !== target && !target.isContentEditable)) return;
     const pane = target.closest('.w-scroll');

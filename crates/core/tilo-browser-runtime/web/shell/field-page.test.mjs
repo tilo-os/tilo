@@ -14992,6 +14992,64 @@ test('a refused title stays copyable without replay after more input or a record
   assert.deepEqual(await tab.evaluate('[calls.length,warnings.length,titleField().value]'), [1,1,'Map']);
 });
 
+test('a shrinking content pane follows only its original visible colour choice', async t => {
+  const html = '<div class="w-nav-main"><div class="w-nav-content" style="height:420px;overflow:auto">' +
+    '<div style="height:300px"></div><div class="w-color-picker" role="group" data-k="accent">' +
+    '<button class="w-swatch" data-k="accent" data-val="0" aria-pressed="true">Red</button>' +
+    '<button class="w-swatch" data-k="accent" data-val="1" aria-pressed="false">Blue</button>' +
+    '</div><div style="height:600px"></div></div></div>';
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, body:${JSON.stringify(html)}});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    window.paint = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))));
+    window.start = async () => {
+      window.page?.dispose();
+      window.selected = true;
+      window.retired = new AbortController();
+      const peer = {workspace:'studio',userPublicKey:'reader',actions:{retired:retired.signal},
+        resourceScope:{workspace:'studio',origin:location.origin,hostDevice:'desk'}};
+      const client = {peer, workspace:peer.workspace, onChanges(){}, async read(){return null;}};
+      await new Promise(onReady => window.page = mountTilolangApp({container:document.body,
+        appDir:'apps/tl/settings',appId:'so.tilo.settings',client,windowBar:{selected:()=>window.selected},onReady}));
+      window.pane = page.surface.querySelector('.w-nav-content');
+      window.picker = pane.querySelector('.w-color-picker');
+      window.choice = picker.lastElementChild;
+      choice.focus();
+      await paint();
+      return document.activeElement === choice && !pane.scrollTop &&
+        choice.getBoundingClientRect().bottom <= pane.getBoundingClientRect().bottom;
+    };
+  })()`);
+  for (const mode of ['visible', 'manual', 'inactive', 'retired', 'replacement', 'rebound', 'different', 'blur']) {
+    assert.ok(await tab.evaluate('start()'), mode);
+    if (mode === 'manual') await tab.evaluate('pane.scrollTop=400;paint()');
+    if (mode === 'inactive') await tab.evaluate('window.selected=false');
+    if (mode === 'retired') await tab.evaluate('retired.abort()');
+    if (mode === 'replacement') await tab.evaluate('picker.replaceWith(picker.cloneNode(true))');
+    if (mode === 'rebound') await tab.evaluate('picker.dataset.k="other"');
+    if (mode === 'different') await tab.evaluate('choice.dataset.val="2"');
+    if (mode === 'blur') await tab.evaluate('choice.blur()');
+    const result = await tab.evaluate(`(async () => {
+      const before = pane.scrollTop;
+      pane.style.height = '170px';
+      await paint();
+      const row = pane.querySelector('button:last-child').getBoundingClientRect(), box = pane.getBoundingClientRect();
+      return [document.activeElement === choice, document.activeElement === document.body,
+        pane.scrollTop !== before, row.top >= box.top && row.bottom <= box.bottom, before,
+        ...Array.from(pane.querySelectorAll('button'), b => b.ariaPressed)];
+    })()`);
+    const blurred = mode === 'replacement' || mode === 'blur';
+    assert.deepEqual(result, [!blurred, blurred, mode === 'visible', mode === 'visible',
+      mode === 'manual' ? 400 : 0, 'true', 'false'], mode);
+  }
+});
+
 test('bound Settings slider keeps keyboard and drag previews until a current reading', async t => {
   const tab = await fixture(t, `
     export default function init() {}
