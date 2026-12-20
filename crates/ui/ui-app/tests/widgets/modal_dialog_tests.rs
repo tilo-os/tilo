@@ -1034,6 +1034,43 @@ fn a_touch_presses_each_footer_action_within_its_target() {
 }
 
 #[test]
+fn a_phone_sheet_keeps_a_single_exit_beside_a_short_title_and_clear_of_the_grip() {
+    use tilo_ui_app::app::driver::Framed;
+    let _settled = tilo_ui_base::motion::testing::settled();
+    for (title, beside) in [
+        ("Connect a model", true),
+        ("Choose how to connect a model to the workspace", false),
+    ] {
+        let (closed, close) = counter();
+        let dialog = ModalDialog::new(title, Text::new("Choose an account"))
+            .with_foot_sheet()
+            .secondary_action("Close", close)
+            .open(true);
+        let mut phone = Framed::new(
+            tilo_ui_app::State::new(),
+            dialog,
+            (320, 568),
+            Theme::light(),
+        );
+        let touch = InteractionEnvironment::TOUCH;
+        Framed::harness_mut(&mut phone).set_interaction_environment(touch);
+        let layout = phone.test_layout().expect("open sheet");
+        assert!(layout.foot);
+        let exit = phone.secondary_rect();
+        let side = f64::from(touch.minimum_target());
+        assert!(exit.width() >= side && exit.height() >= side, "{exit:?}");
+        assert!(exit.y0 >= layout.card.y0 + side);
+        if beside {
+            assert!(exit.x0 > layout.title.x1 && exit.y1 <= layout.body.y0);
+        } else {
+            assert!(exit.y0 >= layout.body.y1);
+        }
+        Framed::harness_mut(&mut phone).tap_at(exit.center().x, exit.y0 + 2.0);
+        assert_eq!(closed.get(), 1, "{title}");
+    }
+}
+
+#[test]
 fn pulling_a_phone_sheet_reveals_the_page_and_cancelling_restores_it() {
     use tilo_ui_app::app::driver::Framed;
     let (dismissed, dismiss) = counter();

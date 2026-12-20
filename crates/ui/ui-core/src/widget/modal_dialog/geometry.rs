@@ -212,6 +212,48 @@ pub(super) fn onto_device_pixels(layout: &mut super::ModalLayout) {
     }
 }
 
+/// A short sheet with just a way out can keep it beside its title.
+/// Preserve the same action slot for focus, touch and accessibility.
+pub(super) fn raise_sheet(
+    layout: &mut ModalLayout,
+    spec: &ModalSpec<'_>,
+    grip: f64,
+    text: &mut TextRenderer,
+    theme: &Theme,
+) {
+    if layout.card != layout.scrim {
+        return;
+    }
+    if let [action] = spec.actions
+        && action.emphasis == ModalEmphasis::Secondary
+        && !spec.title.is_empty()
+        && !spec.title.contains('\n')
+        && !spec.closable
+    {
+        let inset = f64::from(theme.tokens.spacing.s3);
+        let (label, _) =
+            text.measure_style(action.label, None, &ControlSize::Regular.label_style(theme));
+        let width = (f64::from(label).ceil() + inset * 2.0).max(grip);
+        let right = layout.body.x1 + inset;
+        let title_end = right - width - inset;
+        let (title, _) = text.measure_style(spec.title, None, &theme.text(TextRole::Title));
+        if layout.title.x0 + f64::from(title).ceil() <= title_end {
+            let bottom = layout.body.y1;
+            layout.body.y1 = layout.card.y1 - pad(theme);
+            if rise_from_foot(layout, spec.body_height, grip) {
+                let row = layout.title;
+                layout.actions[0] = Rect::new(right - width, row.y0, right, row.y1);
+                layout.title.x1 = title_end;
+                // The touch target can be taller than the title's ink row.
+                layout.title.y0 += (row.height() - title_row_height(theme)).max(0.0) / 2.0;
+                return;
+            }
+            layout.body.y1 = bottom;
+        }
+    }
+    rise_from_foot(layout, spec.body_height, grip);
+}
+
 /// Raise `layout`, a compact window's full-window page, as a sheet from the
 /// window's foot that is as tall as what it holds: `content_h` of body, the
 /// title above it, the footer below it and a grip `grip` tall along its top.

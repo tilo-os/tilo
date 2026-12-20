@@ -493,7 +493,9 @@ pub fn paint_actions(
         let face = ButtonFace::new(rect, a.label);
         let face = match a.emphasis {
             ModalEmphasis::Primary => face.role(ButtonRole::Primary),
-            ModalEmphasis::Secondary | ModalEmphasis::Alternate if a.quiet => {
+            ModalEmphasis::Secondary | ModalEmphasis::Alternate
+                if a.quiet || (layout.foot && rect.y1 <= layout.body.y0) =>
+            {
                 face.role(ButtonRole::Plain)
             }
             ModalEmphasis::Secondary | ModalEmphasis::Alternate => face.role(ButtonRole::Secondary),
@@ -1540,17 +1542,19 @@ impl ModalDialog<dyn Widget> {
             .dismiss_on_scrim(self.dismiss_on_scrim)
             .anchor(self.anchor);
         let mut layout = layout_for(self.window, &spec, text_renderer, theme, self.environment);
-        drop(actions);
         if self.foot.is_some()
             && self.dismiss_on_scrim
             && (self.dismiss.is_some() || self.secondary_action.is_some())
         {
-            rise_from_foot(
+            geometry::raise_sheet(
                 &mut layout,
-                self.content_size.1,
+                &spec,
                 target(theme, self.environment),
+                text_renderer,
+                theme,
             );
         }
+        drop(actions);
         if layout.body_overflows && self.trim > 0.0 {
             shorten(&mut layout, self.trim);
         }
