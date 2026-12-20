@@ -3389,10 +3389,12 @@ mod ported {
     }
 
     /// Ctrl+/ opens the system's keyboard reference: the command runs the session's `shortcut`
-    /// with the reference's own id, so the sheet is the desktop's own, listing the keys as the
+    /// with the session's wire name, so the sheet is the desktop's own, listing the keys as the
     /// person's settings give them, rather than a second sheet of this app's.
     #[test]
     fn ctrl_slash_opens_the_systems_keyboard_reference() {
+        use ui::shortcut_table::ShortcutAction;
+
         /// What the window sends on, kept as it goes: a host runs each and answers.
         #[derive(Clone, Default)]
         struct Sends(std::rc::Rc<std::cell::RefCell<Vec<Invocation>>>);
@@ -3438,11 +3440,21 @@ mod ported {
             panic!("the shortcut is an action of the session");
         };
         assert_eq!(name, "shortcut", "the session's shortcut verb");
+        assert_eq!(sends.0.borrow().len(), 1);
+        let [(key, Value::Text(id))] = args.as_slice() else {
+            panic!("one shortcut argument");
+        };
+        assert_eq!(key, "action");
+        let decode = |value: &str| {
+            serde_json::from_value::<ShortcutAction>(serde_json::Value::String(value.to_owned()))
+        };
+        assert!(decode("unknown_shortcut").is_err());
+        assert!(decode("shortcut-help").is_err());
         assert_eq!(
-            args,
-            vec![("action".to_owned(), Value::text("shortcut-help"))],
-            "the reference's own id"
+            decode("shortcut_help").unwrap(),
+            ShortcutAction::ShortcutHelp
         );
+        assert_eq!(decode(id).unwrap(), ShortcutAction::ShortcutHelp);
     }
     /// A note's link is copied as the `[[note]]` another note writes, the app says which note it
     /// copied, and the person may close that line.

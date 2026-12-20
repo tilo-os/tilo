@@ -294,7 +294,7 @@ action keyboard_shortcuts(nb: Notebook) (
     label: "Keyboard shortcuts",
     key: "Ctrl+/",
 ) {
-    session.shortcut(action: "shortcut-help")
+    session.shortcut(action: "shortcut_help")
 }
 
 /// Deletes a note and every note under it, as one change a person takes back at once.
