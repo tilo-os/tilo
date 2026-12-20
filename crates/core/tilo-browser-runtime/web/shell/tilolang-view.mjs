@@ -3933,11 +3933,13 @@ function dockMotion(surface, followDock) {
   const shortcut = '.w-magnify > button.icon-only[aria-label]';
   const laneOf = node => node?.closest?.('.w-chrome-body .w-scroll:has(.w-magnify)')
     ?? node?.closest?.('.w-drag-run') ?? null;
-  let target, delay, restoreTitle, hintFrame, metrics, keyboard, crossing;
+  let target, delay, restoreTitle, hintFrame, metrics, keyboard, crossing, discoverAt;
   let resumeHover = false;
   const discover = 190;
+  const gutterGrace = 90;
   function releaseTarget() {
     win.clearTimeout(delay);
+    discoverAt = null;
     if (target && restoreTitle && !target.hasAttribute('title')) target.title = restoreTitle;
     target = null;
   }
@@ -4122,8 +4124,11 @@ function dockMotion(surface, followDock) {
       if (hint.isConnected) win.clearTimeout(delay);
       return;
     }
+    const now = win.performance.now();
+    const pass = crossing && crossing.until > now && crossing.lane === laneOf(button) &&
+      (crossing.due == null || button.matches(shortcut)) ? crossing : null;
     const warm = (hint.isConnected && laneOf(target) === laneOf(button)) ||
-      (crossing && crossing.until > win.performance.now() && crossing.lane === laneOf(button));
+      (pass && (pass.due == null || pass.due <= now));
     crossing = null;
     if (warm) releaseTarget();
     else hideHint();
@@ -4133,7 +4138,10 @@ function dockMotion(surface, followDock) {
     if (restoreTitle) button.removeAttribute('title');
     if (warm && button.matches(dockGrip)) delay = win.setTimeout(showHint, gripDwell);
     else if (warm || focus) hintFrame ??= win.requestAnimationFrame(showHint);
-    else delay = win.setTimeout(showHint, discover);
+    else {
+      discoverAt = pass?.due ?? now + discover;
+      delay = win.setTimeout(showHint, discoverAt - now);
+    }
   }
   function crossGutter(lane) {
     win.clearTimeout(delay);
@@ -4149,7 +4157,7 @@ function dockMotion(surface, followDock) {
       // A slow pass across the divider can outlast the label. Drop the
       // old name but don't charge another discovery delay for the next app.
       crossing = {lane, until:win.performance.now() + discover};
-    }, 90);
+    }, gutterGrace);
   }
   function exitHint(event) {
     if (sizing) return;
@@ -4158,7 +4166,14 @@ function dockMotion(surface, followDock) {
     if (event.type === 'pointerout' && keyboard) return;
     if (hint.hasAttribute('data-leaving')) return;
     const lane = laneOf(target);
-    if (hint.isConnected && lane && lane.contains(event.relatedTarget)) {
+    if (!hint.isConnected && discoverAt != null && lane?.contains(event.relatedTarget) &&
+        event.type === 'pointerout' && target.matches(shortcut)) {
+      // Discover the dock once during a sweep. Cancel the old app's
+      // timer in the gap, but carry its deadline to the next face.
+      const due = discoverAt;
+      hideHint();
+      crossing = {lane, due, until:win.performance.now() + gutterGrace};
+    } else if (hint.isConnected && lane && lane.contains(event.relatedTarget)) {
       crossGutter(lane);
     } else if (hint.isConnected && event.type === 'pointerout' && event.relatedTarget && !reduced.matches) {
       // Keep following the receding face. A quick return reverses the

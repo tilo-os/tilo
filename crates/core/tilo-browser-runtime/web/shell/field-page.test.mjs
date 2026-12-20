@@ -4851,6 +4851,47 @@ test('dock captions track the next window while focus stays on its app', async t
   }
 });
 
+test('a first sweep discovers the dock once and never names an app left behind', async t => {
+  const tab = await dockFixture(t);
+  const labels = await tab.evaluate(`(() => {
+    const lane = document.querySelector('.w-drag-run');
+    const buttons = lane.querySelectorAll('button');
+    const timers = new Map();
+    let now = performance.now(), id = 0, from = document.body;
+    performance.now = () => now;
+    window.setTimeout = (fn, ms) => { timers.set(++id, {fn, due:now + ms}); return id; };
+    window.clearTimeout = key => timers.delete(key);
+    const sample = ms => {
+      now += ms;
+      for (const [key, timer] of timers) {
+        if (timer.due > now) continue;
+        timers.delete(key);
+        timer.fn();
+      }
+      return document.querySelector('.w-dock-label')?.textContent ?? null;
+    };
+    function move(to) {
+      const event = relatedTarget => ({bubbles:true, pointerType:'mouse', relatedTarget});
+      from.dispatchEvent(new PointerEvent('pointerout', event(to)));
+      to.dispatchEvent(new PointerEvent('pointerover', event(from)));
+      from = to;
+    }
+    move(buttons[0]);
+    sample(100);
+    move(document.body);
+    const departed = sample(120);
+    move(buttons[0]);
+    sample(80);
+    move(lane);
+    sample(20);
+    move(buttons[1]);
+    const early = sample(50);
+    move(buttons[2]);
+    return [departed, early, sample(70), sample(250), buttons[1].title];
+  })()`);
+  assert.deepEqual(labels, [null, null, 'App 2', 'App 2', 'Launch']);
+});
+
 test('a brief departure reverses the dock caption in place and a full exit releases it', async t => {
   const tab = await dockFixture(t);
   const point = await tab.evaluate(`(() => {
