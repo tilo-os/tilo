@@ -8448,7 +8448,8 @@ when = { boot = "rockchip" }
 needs = ["image-rpms-aarch64", "rpm-snapshot-aarch64", "os-board-base-aarch64", "os-assets-boards", "signing-tools", "os-rockchip-loader-{board}"]
 env = { TILO_ROCKCHIP_LOADER = "/target/os/aarch64/loaders/{board}" }
 
-# Unsigned development disks only. Keep these out of the publication matrix.
+# External development media for a Mac with a paired bootloader. These
+# need their own 16 KiB base and use the same board publisher as the SBCs.
 [[check]]
 name = "os-apple-layers-aarch64"
 run = "bash os/image/apple-development.sh"
@@ -8499,36 +8500,71 @@ default = false
 
 [[check]]
 name = "os-apple-{model}"
-run = "bash tools/ci/publish/os-image.sh board-disk apple-{model} /target/os/aarch64/apple-base /target/os/aarch64/apple-disks/{model}"
+run = "bash tools/ci/publish/os-image.sh board apple-{model} /target/os/aarch64/apple-base /target/os/aarch64/apple-disks/{model}"
 needs = ["kernel-apple-16k-boot", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-apple-base-aarch64", "os-assets-boards", "signing-tools"]
 egress = { to = ["0.0.0.0/0", "::/0"] }
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 requires = ["arch=aarch64", "disk-100g"]
 isolation = "vm"
-outputs = ["/target/os/aarch64/apple-disks/{model}/disk/**", "/target/os/aarch64/apple-disks/{model}/board", "/target/os/aarch64/apple-disks/{model}/digest", "/target/os/aarch64/apple-disks/{model}/revision"]
+outputs = ["/target/os/aarch64/apple-disks/{model}/oci/**", "/target/os/aarch64/apple-disks/{model}/disk/**", "/target/os/aarch64/apple-disks/{model}/board", "/target/os/aarch64/apple-disks/{model}/digest", "/target/os/aarch64/apple-disks/{model}/revision"]
 git = true
 timeout_secs = 10800
 default = false
 [check.matrix]
-model = [
-  "j274", "j293", "j313", "j456", "j457", "j314s", "j316s", "j314c", "j316c", "j375c", "j375d",
-  "j413", "j415", "j473", "j493", "j414s", "j416s", "j474s", "j414c", "j416c", "j475c", "j180d", "j475d",
-]
+model = { from_toml = "os/hardware/apple-usb.toml", key = "apple_usb_models" }
 
 [[check]]
 name = "os-apple-usb-{model}"
 run = "bash tools/ci/publish/board-media.sh usb apple-{model} /target/os/aarch64/apple-disks/{model} /target/os/aarch64/apple-usb/{model} /target/kernel-apple-16k"
-needs = ["os-apple-{model}", "kernel-apple-16k-build"]
+needs = ["os-apple-{model}", "os-apple-size-{model}", "kernel-apple-16k-build"]
 image = { check = "image-os-vm-x86_64", path = "/target/publish/os-vm/x86_64/image.oci.tar" }
 requires = ["arch=x86_64", "disk-100g"]
 outputs = ["/target/os/aarch64/apple-usb/{model}/**"]
 timeout_secs = 1800
 default = false
 [check.matrix]
-model = [
-  "j274", "j293", "j313", "j456", "j457", "j314s", "j316s", "j314c", "j316c", "j375c", "j375d",
-  "j413", "j415", "j473", "j493", "j414s", "j416s", "j474s", "j414c", "j416c", "j475c", "j180d", "j475d",
-]
+model = { from_toml = "os/hardware/apple-usb.toml", key = "apple_usb_models" }
+
+[[check]]
+name = "os-apple-size-{model}"
+# Fetches from mirrors, registries and release hosts no fixed list names.
+egress = { to = ["0.0.0.0/0", "::/0"] }
+run = "bash tools/ci/os/image-size.sh board-apple /target/os/aarch64/apple-disks/{model}/oci /target/publish/os-board-size/apple-{model}"
+needs = ["os-apple-{model}"]
+image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
+requires = ["arch=x86_64"]
+outputs = ["/target/publish/os-board-size/apple-{model}/**"]
+default = false
+[check.matrix]
+model = { from_toml = "os/hardware/apple-usb.toml", key = "apple_usb_models" }
+
+[[check]]
+name = "sign-dev-os-board-apple-{model}"
+# Takes an identity token from t (at its deployment's own address) to registries and AWS STS/KMS: no fixed host list.
+egress = { to = ["0.0.0.0/0", "::/0"] }
+run = "bash tools/ci/publish/oci-sign.sh registry.tilo.so/tilo/tilo-vm /target/os/aarch64/apple-disks/{model}"
+needs = ["os-apple-{model}", "signing-tools"]
+image = "registry.tilo.so/tilo/skopeo@sha256:7e735527d9d64c7456fc82d7f954c380b4a5dd1a8173115ce2ed7b3442ef36e0"
+env = { COSIGN_KEY_REF = "awskms:///arn:aws:kms:us-east-1:125650147312:alias/tilo-dev-signing", AWS_SIGNING_ROLE_ARN = "arn:aws:iam::125650147312:role/TiloTDevSigner", TILO_SIGNING_AUDIENCE = "tilo-dev-signing", TILO_DEV_SIGNING = "1" }
+default = false
+outputs = ["/target/os/aarch64/apple-disks/{model}/payload.json", "/target/os/aarch64/apple-disks/{model}/signature", "/target/os/aarch64/apple-disks/{model}/dry-run.pub"]
+id_token = ["tilo-dev-signing"]
+[check.matrix]
+model = { from_toml = "os/hardware/apple-usb.toml", key = "apple_usb_models" }
+
+[[check]]
+name = "publish-os-board-apple-{model}"
+# Takes an identity token from t (at its deployment's own address) to registries and AWS STS/KMS: no fixed host list.
+egress = { to = ["0.0.0.0/0", "::/0"] }
+run = "bash tools/ci/publish/os-board-publish.sh apple-{model} /target/os/aarch64/apple-disks/{model} /target/os/aarch64/apple-usb/{model}"
+needs = ["os-apple-{model}", "os-apple-usb-{model}", "os-dev-check-aarch64", "sign-dev-os-board-apple-{model}", "signing-tools"]
+image = "registry.tilo.so/tilo/skopeo@sha256:7e735527d9d64c7456fc82d7f954c380b4a5dd1a8173115ce2ed7b3442ef36e0"
+outputs = ["/target/os/aarch64/apple-disks/{model}/receipt.json"]
+on = ["dispatch"]
+secrets = ["TILO_PACKAGES_TOKEN"]
+id_token = ["registry.tilo.so"]
+[check.matrix]
+model = { from_toml = "os/hardware/apple-usb.toml", key = "apple_usb_models" }
 
 [[check]]
 name = "os-board-size-{board}"

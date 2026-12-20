@@ -42,6 +42,10 @@ usr_bytes = 9_000_000_000
 [flavour.production-aarch64]
 usr_bytes = 9_000_000_000
 
+# All paired Mac profiles use the same 16 KiB base and the ARM board ceiling.
+[flavour.board-apple]
+usr_bytes = 8_800_000_000
+
 [flavour.board-lenovo-83ed]
 usr_bytes = 8_800_000_000
 

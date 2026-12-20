@@ -107,6 +107,14 @@ unencrypted and have a shared development account. They require an
 existing paired boot environment on the Mac. They cannot prepare a Mac from
 macOS or replace its recovery system.
 
+For a model with a published development disk, follow
+[Download a development disk](#download-a-development-disk) using
+the exact board ID from the table. For example, the M1 Mac
+mini uses `board=apple-j274`. A missing download means that channel has
+no complete build available. Never substitute a different Mac's disk.
+
+### Build a Mac disk with t
+
 Set `model` to the board ID above. This example uses an M1 Mac mini.
 
 ```sh
@@ -190,6 +198,12 @@ and recovery are unverified. The disks are **unsigned and unencrypted**,
 with a shared test account. Use an isolated network and disposable data.
 Keep your working system and recovery media intact.
 
+**Apple silicon Macs** need a boot environment already paired to this
+Mac with m1n1 and U-Boot, a spare external SSD of at least 128 GB, and
+external USB input. Match the [Model Identifier](#apple-silicon-development)
+before choosing a disk. Only use a channel that has been published for
+that exact model. If you only have macOS, stop here.
+
 **Snapdragon X Elite laptops** need a spare external USB SSD of at least
 128 GB for a 64 GiB disk. Check the exact model before you download.
 
@@ -250,7 +264,10 @@ In your disk writer select the expanded `.img` and verify the destination
 by model and capacity. **Writing erases the whole drive.** Never select
 the internal drive. The `.qcow2` file is for virtual disk tools.
 
-- **Laptop** — Use the one-time boot menu to select the SSD. If firmware
+- **Mac** — Start the paired environment with the external drive connected.
+  Keep recovery and the internal disk intact. Return to macOS with the
+  external drive disconnected.
+- **Snapdragon laptop** — Use the one-time boot menu to select the SSD. If firmware
   refuses it, keep the security settings in place and return to Windows.
 - **Single-board computer** — Power off before swapping cards. Keep the original card
   for recovery. The development session signs in automatically.

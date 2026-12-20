@@ -312,6 +312,17 @@ selects each model’s USB or SD export. The Lenovo 83ED and Orange Pi 3B v2.1
 channels refresh on idle workers. Other listed development builds run on
 demand with `publish-os-board-<board>` on main.
 
+Paired Macs take a separate path through the 16 KiB kernel and
+`os-apple-base-aarch64`. The [Mac development list](../os/hardware/apple-usb.toml)
+feeds the same disk exporter and development publisher. For an M1 Mac mini,
+`t test os-apple-usb-j274` checks the kernel, filesystem size, external boot
+entry and disk. On main, `t dispatch --repo tilo --ref main publish-os-board-apple-j274`
+publishes that model on demand. Use the exact board ID from the
+[Mac table](../os/hardware/README.md#apple-silicon-development).
+The disk relies on the paired bootloader to supply the device tree. It
+cannot prepare the Mac from macOS. Physical startup and recovery still
+need to be tested on each model.
+
 The development publisher takes the QCOW2 and its USB or SD export from
 one installation. Two installations
 of the same commit can have different filesystem IDs. Before moving any

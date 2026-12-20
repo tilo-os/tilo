@@ -3,6 +3,7 @@
 from pathlib import Path
 import subprocess
 import sys
+import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "dev"))
 from hardware_profile import APPLE_USB_MODELS  # noqa: E402
@@ -40,7 +41,15 @@ def check_tree(tree: Path, board: str, soc: str) -> None:
 
 
 if __name__ == "__main__":
+    # Every disk offered by the development publisher must be covered by
+    # the reference-tree and early-driver checks for this exact kernel.
+    inventory = Path(__file__).resolve().parents[2] / "hardware/apple-usb.toml"
+    models = tomllib.loads(inventory.read_text())["apple_usb_models"]
+    unchecked = {model["name"] for model in models}
     for soc, boards in APPLE_USB_MODELS.items():
         for board in boards:
             check_tree(Path(sys.argv[1]) / f"{soc}-{board}.dtb", board, soc)
+            unchecked.discard(board)
             print(f"apple-{board}")
+    if unchecked:
+        raise SystemExit(f"Macs without a checked kernel profile: {sorted(unchecked)}")
