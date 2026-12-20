@@ -370,7 +370,20 @@ action tag(n: Note, tag: Text) (icon: .tag, group: "Tags") {
 /// Takes the tag `tag` off a note. The notebook keeps listing it, so a person finds it again
 /// for another note; deleting it from the notebook takes it off every note.
 action untag(n: Note, tag: Text) (label: "Untag", group: "Tags") {
-    n.tags.remove(tag.trim())
+    require tag.trim() != "" "A tag needs a name"
+    // A chip names its own exact spelling. For a different spelling, the one
+    // name on this note must agree with the one listed in the notebook.
+    require n.tags.contains(tag.trim())
+        or not n.tags.any(x -> x.lower() == tag.trim().lower())
+        or n.tags.count(x -> x.lower() == tag.trim().lower()) == 1
+            and n.tags.filter(x -> x.lower() == tag.trim().lower())
+                == (root Notebook).tags
+                    .filter(t -> t.name.lower() == tag.trim().lower())
+                    .map(t -> t.name) "Use the exact tag name"
+    let name = tag.trim()
+    if n.tags.contains(name) {
+        n.tags.remove(name)
+    } else if let carried = n.tags.find(x -> x.lower() == name.lower()) { n.tags.remove(carried) }
 }
 
 /// Names a tag of the notebook: every note that carries the old name carries the new one.

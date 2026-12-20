@@ -100,6 +100,8 @@ d-7ow26bju = Verschlagworten
 
 d-3u3bevec = Schlagwort entfernen
     .doc = Nimmt ein Schlagwort von einer Notiz.
+    .w-a-tag-needs-a-name = Ein Schlagwort braucht einen Namen
+    .w-use-the-exact-tag-name = Verwende den genauen Namen des Schlagworts
 
 d-ja7xx6nf = Umbenennen
     .doc = Benennt ein Schlagwort des Notizbuchs um: jede Notiz, die den alten Namen trägt, trägt den neuen.
@@ -159,6 +161,8 @@ d-7in2x6ql = Danach verschieben~present
 d-ureyllbi = Neues Schlagwort~present
 
 d-mapbyngl = Schlagwort~present
+
+d-p7bjjzzz = Schlagwort entfernen~present
 
 d-2f5tmgbl = Schlagwort umbenennen~present
 

@@ -663,6 +663,245 @@ fn tags_of(ada: &Replica, note: &ResourceRef) -> Vec<String> {
 }
 
 #[test]
+fn untag_uses_the_listed_spelling_without_guessing_between_tags() {
+    let (ada, notebook) = workspace();
+    let order = note(&ada, &notebook, "Inspect package");
+    let other = note(&ada, &notebook, "Restock shelves");
+    let apply = |action: &str, item: &ResourceRef, name: &str| {
+        ada.call(
+            NOTES_APP,
+            action,
+            vec![Value::resource(item), Value::text(name)],
+        );
+        ada.commit();
+    };
+    let rename = |old: &str, new: &str| {
+        let tag = listed_tag(&ada, &notebook, old);
+        ada.call(
+            NOTES_APP,
+            "rename_tag",
+            vec![
+                Value::resource(&notebook),
+                Value::resource(&tag),
+                Value::text(new),
+            ],
+        );
+        ada.commit();
+    };
+    apply("tag", &other, "Returns");
+    apply("tag", &order, " returns ");
+    apply("tag", &order, "Packing");
+    rename("Returns", "Equipment log");
+    let before = tags_of(&ada, &order);
+    assert_eq!(tag_count(&ada, "Equipment log").as_deref(), Some("2"));
+    apply("untag", &order, "Returns");
+    assert_eq!(tags_of(&ada, &order), before);
+    apply("untag", &order, " equipment log ");
+    assert_eq!(tags_of(&ada, &order), ["Packing"]);
+    assert_eq!(tag_count(&ada, "Equipment log").as_deref(), Some("1"));
+    assert_eq!(tags_of(&ada, &other), ["Equipment log"]);
+    assert!(ada.undo_last());
+    ada.commit();
+    assert_eq!(tags_of(&ada, &order), before);
+    assert_eq!(tag_count(&ada, "Equipment log").as_deref(), Some("2"));
+
+    // Rename permits distinct spellings. Even a note carrying only one of them
+    // must not lose it when the person may mean the other one.
+    apply("tag", &order, "Spare");
+    rename("Spare", "EQUIPMENT LOG");
+    let meta = ada.host.package(NOTES_APP).unwrap().meta;
+    let id = crate::fixtures::action_id(&meta, "untag");
+    for (item, name, reason) in [
+        (&order, "  ", "A tag needs a name"),
+        (&order, "equipment log", "Use the exact tag name"),
+        (&other, "equipment log", "Use the exact tag name"),
+    ] {
+        let held = tags_of(&ada, item);
+        let result = ada.host.runtime().invoke_action(
+            &Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada")),
+            (id.as_str(), vec![Value::resource(item), Value::text(name)]),
+        );
+        assert!(format!("{result:?}").contains(reason), "{result:?}");
+        assert_eq!(tags_of(&ada, item), held);
+    }
+    apply("untag", &order, "Equipment log");
+    let remaining = tags_of(&ada, &order);
+    assert_eq!(remaining.len(), 2);
+    assert!(remaining.iter().any(|name| name == "EQUIPMENT LOG"));
+    assert!(remaining.iter().any(|name| name == "Packing"));
+    assert_eq!(tags_of(&ada, &other), ["Equipment log"]);
+}
+
+#[test]
+fn untag_needs_the_chip_spelling_if_a_rename_raced_its_attachment() {
+    let (ada, notebook) = workspace();
+    let item = note(&ada, &notebook, "Check the canoe");
+    let listed = target(&ada.call(
+        NOTES_APP,
+        "new_tag",
+        vec![Value::resource(&notebook), Value::text("Equipment log")],
+    ));
+    ada.commit();
+    let ben = ada.fork("ben", &[DISCUSSION, NOTES]);
+    ada.call(
+        NOTES_APP,
+        "rename_tag",
+        vec![
+            Value::resource(&notebook),
+            Value::resource(&listed),
+            Value::text("EQUIPMENT LOG"),
+        ],
+    );
+    ada.commit();
+    ben.call(
+        NOTES_APP,
+        "tag",
+        vec![Value::resource(&item), Value::text("Equipment log")],
+    );
+    ben.commit();
+    ada.sync_with(&ben);
+    assert_eq!(listed_tag(&ada, &notebook, "EQUIPMENT LOG"), listed);
+    assert_eq!(tags_of(&ada, &item), ["Equipment log"]);
+    assert_eq!(tags_of(&ben, &item), ["Equipment log"]);
+
+    let meta = ada.host.package(NOTES_APP).unwrap().meta;
+    let id = crate::fixtures::action_id(&meta, "untag");
+    let args = |name: &str| vec![Value::resource(&item), Value::text(name)];
+    let error = ada
+        .host
+        .runtime()
+        .invoke_action(ada.host.viewer(), (id.as_str(), args("equipment log")))
+        .unwrap_err();
+    assert!(error.to_string().contains("Use the exact tag name"));
+    assert_eq!(ada.commit(), 0);
+    assert_eq!(tags_of(&ada, &item), ["Equipment log"]);
+
+    ada.call(NOTES_APP, "untag", args("Equipment log"));
+    assert!(ada.commit() > 0);
+    assert!(tags_of(&ada, &item).is_empty());
+    assert_eq!(listed_tag(&ada, &notebook, "EQUIPMENT LOG"), listed);
+    assert!(ada.undo_last());
+    ada.commit();
+    assert_eq!(tags_of(&ada, &item), ["Equipment log"]);
+}
+
+#[test]
+fn untag_by_name_undoes_only_the_requested_notes_change() {
+    let (ada, notebook) = workspace();
+    let left = note(&ada, &notebook, "Seed tray");
+    let right = note(&ada, &notebook, "Seed tray");
+    assert_ne!(left, right);
+    for item in [&left, &right] {
+        ada.call(
+            NOTES_APP,
+            "tag",
+            vec![Value::resource(item), Value::text("Frühbeet")],
+        );
+    }
+    ada.commit();
+    let listed = listed_tag(&ada, &notebook, "Frühbeet");
+    let id = left.id_string();
+    let untag = ada
+        .host
+        .published_action(&format!("tl:{NOTES_APP}:{id}"), "untag")
+        .unwrap();
+    let remove = |name: &str| {
+        ada.carry(
+            NOTES_APP,
+            "tl.so.tilo.notes.Note",
+            &untag.id,
+            Some(&id),
+            serde_json::json!({"tag": name}).as_object().unwrap(),
+            None,
+            None,
+        )
+        .unwrap();
+    };
+
+    let before = ada.versions(&left).len();
+    remove("  FRÜHbeet ");
+    assert!(tags_of(&ada, &left).is_empty());
+    assert!(ada.commit() > 0);
+    assert_eq!(tags_of(&ada, &right), ["Frühbeet"]);
+    let after = ada.versions(&left);
+    assert_eq!(after.len(), before + 1);
+    let change = after.last().unwrap().invocation.as_deref().unwrap();
+
+    // A retry and a name nobody has used must leave nothing new to undo.
+    remove("Frühbeet");
+    remove("Unlisted");
+    assert_eq!(ada.commit(), 0);
+    assert_eq!(ada.versions(&left).len(), after.len());
+    ada.call(
+        NOTES_APP,
+        "untag",
+        vec![Value::resource(&right), Value::text("Frühbeet")],
+    );
+    assert!(ada.commit() > 0);
+    assert!(tags_of(&ada, &right).is_empty());
+
+    let undo = || ada.host.store().undo_own(change, ada.host.viewer());
+    undo().unwrap();
+    assert!(ada.commit() > 0);
+    assert_eq!(tags_of(&ada, &left), ["Frühbeet"]);
+    assert!(tags_of(&ada, &right).is_empty());
+    assert_eq!(listed_tag(&ada, &notebook, "Frühbeet"), listed);
+    assert!(undo().is_err());
+    assert_eq!(ada.commit(), 0);
+}
+
+#[test]
+fn untag_does_not_guess_between_concurrently_listed_equal_names() {
+    let (ada, notebook) = workspace();
+    let east = note(&ada, &notebook, "East bench");
+    let west = note(&ada, &notebook, "West bench");
+    let ben = ada.fork("ben", &[DISCUSSION, NOTES]);
+    let attach = |owner: &Replica, item: &ResourceRef| {
+        owner.call(
+            NOTES_APP,
+            "tag",
+            vec![Value::resource(item), Value::text("Linen")],
+        );
+        owner.commit();
+        listed_tag(owner, &notebook, "Linen")
+    };
+    let first = attach(&ada, &east);
+    let second = attach(&ben, &west);
+    assert_ne!(first, second);
+    ada.sync_with(&ben);
+
+    let listed = || {
+        let Value::List(entries) = ada.host.runtime().read(&notebook, "tags").unwrap() else {
+            panic!("the notebook must list its tags");
+        };
+        entries.iter().map(target).collect::<Vec<_>>()
+    };
+    let both = listed();
+    assert_eq!(both.len(), 2);
+    assert!(both.contains(&first) && both.contains(&second));
+    let meta = ada.host.package(NOTES_APP).unwrap().meta;
+    let id = crate::fixtures::action_id(&meta, "untag");
+    let args = |name: &str| vec![Value::resource(&east), Value::text(name)];
+    let error = ada
+        .host
+        .runtime()
+        .invoke_action(ada.host.viewer(), (id.as_str(), args("linen")))
+        .unwrap_err();
+    assert!(error.to_string().contains("Use the exact tag name"));
+    assert_eq!(ada.commit(), 0);
+    assert_eq!(tags_of(&ada, &east), ["Linen"]);
+    assert_eq!(tags_of(&ada, &west), ["Linen"]);
+    assert_eq!(listed(), both);
+
+    // The note carries one exact text label. Removing it edits neither catalogue record.
+    ada.call(NOTES_APP, "untag", args("Linen"));
+    assert!(ada.commit() > 0);
+    assert!(tags_of(&ada, &east).is_empty());
+    assert_eq!(tags_of(&ada, &west), ["Linen"]);
+    assert_eq!(listed(), both);
+}
+
+#[test]
 fn first_tag_on_a_parent_leaves_its_child_untagged() {
     let (ada, notebook) = workspace();
     let trip = note(&ada, &notebook, "Trip to Lisbon");
