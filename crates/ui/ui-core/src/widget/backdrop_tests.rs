@@ -107,6 +107,37 @@ fn the_backdrop_paints_the_shells_wallpaper_under_everything() {
     }
 }
 
+#[test]
+fn fallback_wallpaper_follows_the_accent_unless_contrast_takes_precedence() {
+    wallpaper::install(None);
+    let rect = Rect::new(40.0, 40.0, 200.0, 160.0);
+    let web_ground = |theme: &Theme| {
+        let css = tilo_ui_base::page_css::theme_css(theme);
+        css.split_once("--tilo-wallpaper:")
+            .and_then(|(_, value)| value.split_once(';'))
+            .expect("the theme supplies the desktop background")
+            .0
+            .to_owned()
+    };
+    for mut theme in [Theme::light(), Theme::dark(), Theme::high_contrast()] {
+        theme.tokens.colors.intent.accent = Color::from_rgb8(200, 40, 40);
+        let warm = rendered(&theme, rect);
+        let web_warm = web_ground(&theme);
+        theme.tokens.colors.intent.accent = Color::from_rgb8(40, 40, 200);
+        let cool = rendered(&theme, rect);
+        let web_cool = web_ground(&theme);
+        if theme.tokens.colors.palette.high_contrast {
+            assert_eq!(sample(&warm, 120, 120), sample(&cool, 120, 120));
+            assert_eq!(web_warm, web_cool);
+        } else {
+            let (red, _, blue, _) = sample(&warm, 120, 120);
+            let (other_red, _, other_blue, _) = sample(&cool, 120, 120);
+            assert!(red > other_red && blue < other_blue, "{}", theme.name);
+            assert_ne!(web_warm, web_cool);
+        }
+    }
+}
+
 /// A light theme's ground stays light from corner to corner, and the ramp is dithered: a whole
 /// screen's gradient steps by a level every few rows, and without the grain those steps band.
 #[test]

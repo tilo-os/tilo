@@ -197,21 +197,40 @@ impl Widget for Backdrop {
             paint_picture(scene, transform, self.rect, &picture);
             return;
         }
-        // No picture: the shell's own gradient stands corner to corner, as it does under the
-        // surfaces that frost it: the theme's ground, falling away to the far corner.
-        let stops = source
-            .as_ref()
-            .and_then(tilo_ui_base::part_paint::wallpaper::Source::gradient)
-            .unwrap_or_else(|| tilo_ui_base::part_paint::wallpaper::ground_stops(theme));
-        let gradient =
-            Gradient::new_linear(self.rect.origin(), Point::new(self.rect.x1, self.rect.y1))
-                .with_extend(Extend::Pad)
-                .with_stops([stops.0, stops.1].as_slice());
+        // Respect a host gradient just as we respect its picture. Only
+        // the theme fallback shares the web renderer's curved bands.
+        use tilo_ui_base::part_paint::wallpaper::{GroundLight, Source, ground_stops};
+        let custom = source.as_ref().and_then(Source::gradient);
+        let (gradient, brush_transform) = if custom.is_none()
+            && let Some(light) = GroundLight::for_theme(theme)
+        {
+            let center = self.rect.origin()
+                + vello::kurbo::Vec2::new(
+                    self.rect.width() * light.center.0,
+                    self.rect.height() * light.center.1,
+                );
+            let ellipse = Affine::translate(center.to_vec2())
+                * Affine::scale_non_uniform(
+                    self.rect.width() * light.radii.0,
+                    self.rect.height() * light.radii.1,
+                );
+            (
+                Gradient::new_radial((0.0, 0.0), 1.0).with_stops(light.stops.as_slice()),
+                Some(ellipse),
+            )
+        } else {
+            let stops = custom.unwrap_or_else(|| ground_stops(theme));
+            (
+                Gradient::new_linear(self.rect.origin(), Point::new(self.rect.x1, self.rect.y1))
+                    .with_stops([stops.0, stops.1].as_slice()),
+                None,
+            )
+        };
         scene.fill(
             Fill::NonZero,
             transform,
-            &Brush::Gradient(gradient),
-            None,
+            &Brush::Gradient(gradient.with_extend(Extend::Pad)),
+            brush_transform,
             &self.rect,
         );
         // Grain over the ramp: a whole screen's gradient steps by a level every few rows, and the

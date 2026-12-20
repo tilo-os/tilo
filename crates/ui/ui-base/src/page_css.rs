@@ -17,6 +17,30 @@ fn rgba(color: Color) -> String {
     format!("rgba({r},{g},{b},{:.3})", f32::from(a) / 255.0)
 }
 
+fn wallpaper_css(theme: &Theme) -> String {
+    use crate::part_paint::wallpaper::{GroundLight, ground_stops};
+    let Some(light) = GroundLight::for_theme(theme) else {
+        let (near, far) = ground_stops(theme);
+        return format!(
+            "linear-gradient(to bottom right,{},{})",
+            rgba(near),
+            rgba(far)
+        );
+    };
+    let mut css = format!(
+        "radial-gradient(ellipse {}% {}% at {}% {}%",
+        light.radii.0 * 100.0,
+        light.radii.1 * 100.0,
+        light.center.0 * 100.0,
+        light.center.1 * 100.0,
+    );
+    for (position, color) in light.stops {
+        let _ = write!(css, ",{} {:.2}%", rgba(color), position * 100.0);
+    }
+    css.push(')');
+    css
+}
+
 fn shadows(layers: &[crate::tokens::Shadow]) -> String {
     layers
         .iter()
@@ -357,7 +381,7 @@ pub fn theme_css(theme: &Theme) -> String {
     }
     let lift = shadows(&crate::surface::floating_lift(theme));
     let window = shadows(&[tokens.elevation.window]);
-    let (near, far) = crate::part_paint::wallpaper::ground_stops(theme);
+    let wallpaper = wallpaper_css(theme);
     let glass = theme.chrome_material(crate::tokens::ChromeMaterial::Glass);
     // CSS blur cannot limit the luminance of the sampled wallpaper as
     // the native compositor does. Keep at least the theme's material tint.
@@ -379,9 +403,7 @@ pub fn theme_css(theme: &Theme) -> String {
         },
     );
     let desktop = format!(
-        "--tilo-wallpaper:linear-gradient(to bottom right,{},{});--tilo-window-radius:{}px;--tilo-window-lift:{window};--tilo-window-edge:{};--tilo-window-focus:{};--tilo-scrim:{};--tilo-glass:{};--tilo-glass-filter:{glass_filter};{shelf}",
-        rgba(near),
-        rgba(far),
+        "--tilo-wallpaper:{wallpaper};--tilo-window-radius:{}px;--tilo-window-lift:{window};--tilo-window-edge:{};--tilo-window-focus:{};--tilo-scrim:{};--tilo-glass:{};--tilo-glass-filter:{glass_filter};{shelf}",
         tokens.radii.tile,
         rgba(theme.window_edge()),
         rgba(theme.window_focus_on_content()),

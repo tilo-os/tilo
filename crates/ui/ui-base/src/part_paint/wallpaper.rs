@@ -58,6 +58,57 @@ pub fn ground_stops(theme: &Theme) -> (Color, Color) {
     }
 }
 
+/// Two arcs of the workspace accent, drawn as a single static gradient.
+/// The centre and radii are fractions of the viewport so a phone and a
+/// wide desktop show the same composition without a decoded image.
+pub struct GroundLight {
+    pub center: (f64, f64),
+    pub radii: (f64, f64),
+    pub stops: [(f32, Color); 15],
+}
+
+impl GroundLight {
+    /// Only the fallback ground carries the accent. Keep the plain ramp
+    /// when contrast or forced colours take precedence over decoration.
+    #[must_use]
+    pub fn for_theme(theme: &Theme) -> Option<Self> {
+        let colors = &theme.tokens.colors;
+        if theme.colors_are_forced() || colors.palette.high_contrast {
+            return None;
+        }
+        let (base, _) = ground_stops(theme);
+        let tint = |position, light, dark| {
+            let amount = if colors.palette.dark { dark } else { light };
+            (
+                position,
+                crate::tokens::colors::mix8(base, colors.intent.accent, amount),
+            )
+        };
+        // Each band catches a thin highlight, then falls back into shade.
+        Some(Self {
+            center: (-0.18, -0.16),
+            radii: (1.875, 1.575),
+            stops: [
+                tint(0.0, 0.03, 0.02),
+                tint(0.248, 0.06, 0.09),
+                tint(0.44, 0.11, 0.16),
+                tint(0.512, 0.17, 0.26),
+                tint(0.54, 0.205, 0.35),
+                tint(0.544, 0.16, 0.40),
+                tint(0.547, 0.115, 0.15),
+                tint(0.60, 0.10, 0.12),
+                tint(0.672, 0.18, 0.23),
+                tint(0.716, 0.33, 0.44),
+                tint(0.72, 0.28, 0.50),
+                tint(0.723, 0.16, 0.13),
+                tint(0.80, 0.21, 0.17),
+                tint(0.92, 0.35, 0.33),
+                tint(1.0, 0.40, 0.41),
+            ],
+        })
+    }
+}
+
 /// `color` eased `amount` of the way to its own luminance, leaving its alpha as it was.
 #[expect(
     clippy::cast_possible_truncation,
