@@ -4467,6 +4467,14 @@ button.w-change-mark {
 }
 @keyframes w-spin { to { transform: rotate(360deg); } }
 .w-skeleton { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.w-skeleton-page {
+  box-sizing: border-box;
+  max-inline-size: 42.5rem;
+  margin-inline: auto;
+  padding: 1.25rem min(10%, 1.25rem);
+  overflow: hidden;
+}
+.w-skeleton-page > .w-skeleton-line { flex: none; }
 .w-skeleton-line { height: 12px; border-radius: 6px; background: var(--tilo-raised); }
 .w-section-divider { display: flex; align-items: center; gap: 10px; color: var(--tilo-text-dim); font-size: 12px; margin: 10px 0; }
 .w-section-divider:has(> span:empty) { gap: 0; }

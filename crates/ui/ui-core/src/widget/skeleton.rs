@@ -28,6 +28,9 @@ use tilo_ui_base::{
 mod component;
 pub use component::{SkeletonForm, SkeletonProps};
 
+// One heading and two paragraphs. Leave a line of breathing room above
+// and below the page, even when a well fills a much taller window.
+pub(crate) const PAGE_WIDTHS: [u8; 10] = [43, 0, 96, 100, 89, 57, 0, 92, 98, 66];
 const PAGE_LINES: u8 = 12;
 
 #[derive(Clone, Copy, Debug)]
@@ -97,13 +100,17 @@ impl SkeletonFace {
             SkeletonShape::Ground => {}
             SkeletonShape::Text { lines } => TextLines::new(lines).paint(ctx, rect),
             SkeletonShape::Page => {
-                #[allow(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_sign_loss,
-                    reason = "a page holds a few hundred lines at most, never negative"
-                )]
-                let count = (rect.height() / body.max(1.0)).floor() as usize;
-                TextLines::paint_count(ctx, rect, count.max(1));
+                let inset = body.min(rect.width() / 10.0);
+                let width = (rect.width() - 2.0 * inset).min(32.0 * body);
+                let left = rect.x0 + (rect.width() - width) / 2.0;
+                let mut top = rect.y0 + body.min((rect.height() - body).max(0.0) / 2.0);
+                for share in PAGE_WIDTHS {
+                    if top + body > rect.y1 {
+                        break;
+                    }
+                    paint_bar(ctx, left, top, width * f64::from(share) / 100.0, body);
+                    top += body;
+                }
             }
             SkeletonShape::Row(row) => row.face().paint_skeleton(ctx, rect),
             SkeletonShape::Media(aspect) => {

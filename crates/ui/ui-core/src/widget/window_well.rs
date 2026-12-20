@@ -868,6 +868,13 @@ mod tests {
             painted(&mut well) > 0,
             "a window that has not mapped shows the skeleton of what is coming"
         );
+        // Expanding a loading window past a page of content should leave
+        // quiet space below it, without encoding more bars on every frame.
+        well.rect.y1 = 800.0;
+        let page = painted(&mut well);
+        well.rect.y1 = 2400.0;
+        assert_eq!(painted(&mut well), page);
+        well.rect.y1 = 200.0;
         wells.note_mapped("place");
         assert!(
             painted(&mut well) > 0,

@@ -1273,6 +1273,19 @@ impl WebRender for Image {
 
 impl WebRender for Skeleton {
     fn render_web(props: SkeletonProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        if matches!(props.shape, Some(crate::widget::SkeletonForm::Page)) {
+            out.push_str("<div class=\"w-skeleton w-skeleton-page\" aria-hidden=\"true\"");
+            ctx.write_key_attr(out);
+            out.push('>');
+            for width in crate::widget::skeleton::PAGE_WIDTHS {
+                let _ = write!(
+                    out,
+                    "<div class=\"w-skeleton-line\" style=\"width:{width}%\"></div>"
+                );
+            }
+            out.push_str("</div>");
+            return;
+        }
         let lines = props.lines.unwrap_or(1).clamp(1, 10);
         out.push_str("<div class=\"w-skeleton\" aria-hidden=\"true\"");
         ctx.write_key_attr(out);
