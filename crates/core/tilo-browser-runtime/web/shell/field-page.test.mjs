@@ -3711,7 +3711,7 @@ test('window controls share a reveal within one window and remain legible on tou
   })`));
 });
 
-async function dockFixture(t, grip = '<div class="w-drawing" data-drag-start style="flex:none;width:16px;height:16px"></div>') {
+async function dockFixture(t, grip = '<div class="w-drawing" data-drag-start style="flex:none;width:16px;height:16px"></div>', options = {}) {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const run = vertical => '<div class="w-chrome-body rounded" data-edge="' + (vertical ? 'leading' : 'bottom') + '">' +
     '<div class="w-scroll strip' + (vertical ? '' : ' across') + '"><div class="w-drag-run">' +
@@ -3752,7 +3752,7 @@ async function dockFixture(t, grip = '<div class="w-drawing" data-drag-start sty
       return '{"ok":true}';
     }
     export function web_close_app() {}
-  `);
+  `, {}, options);
   // The vertical lane below the horizontal one needs room to grow at
   // both ends, including on a headless browser with a short default page.
   await tab.send('Emulation.setDeviceMetricsOverride', {width:800,height:640,deviceScaleFactor:1,mobile:false});
@@ -4274,6 +4274,35 @@ test('crossing the gap above the shelf keeps the next raised app reachable', asy
     assert.equal(new Set(rest).size, 1, 'leaving the raised row releases every icon');
   }
   await tab.evaluate('pane.dispose()');
+});
+
+test('fixed taskbar lights and lifts one face on focus and hover without moving the button', async t => {
+  const tab = await dockFixture(t, undefined, {
+    args: ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'],
+  });
+  const point = await tab.evaluate(`(() => {
+    const tile = document.querySelector('.w-magnify');
+    tile.dataset.fixed = '';
+    tile.style.setProperty('--grow', 0);
+    const button = tile.querySelector('button');
+    button.innerHTML = '<span class="tile-mark">M</span><span class="w-badge">3</span>';
+    const box = button.getBoundingClientRect();
+    const parts = [button, ...button.children];
+    const rest = parts.map(el => el.getBoundingClientRect().top);
+    window.lift = async () => {
+      await Promise.all(tile.getAnimations({subtree:true}).map(a => a.finished));
+      return parts.map((el,i) => el.getBoundingClientRect().top - rest[i]);
+    };
+    button.focus();
+    return {x:box.x+box.width/2,y:box.y+box.height/2};
+  })()`);
+  assert.deepEqual(await tab.evaluate('lift()'), [0,-2,-2]);
+  await tab.evaluate('document.activeElement.blur(); lift()');
+  await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
+  assert.deepEqual(await tab.evaluate('lift()'), [0,-2,-2]);
+  assert.equal(await tab.evaluate("getComputedStyle(document.querySelector('.w-magnify button')).backgroundColor"), 'rgba(0, 0, 0, 0)');
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  assert.deepEqual(await tab.evaluate('lift()'), [0,0,0]);
 });
 
 test('dock activation lifts only the artwork toward the workspace on each edge', async t => {

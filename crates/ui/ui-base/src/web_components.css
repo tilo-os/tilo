@@ -6317,7 +6317,10 @@ dialog.w-emoji-pane {
   }
 }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .w-magnify.tiled[data-fixed]:not([data-landing]):hover:not(:active)::before { --dock-shine: .65; }
+  .w-magnify.tiled[data-fixed]:not([data-landing]):hover:not(:active) {
+    --tile-offset: var(--tile-rise, 0 -2px);
+    &::before { --dock-shine: .65; }
+  }
 }
 /* The plate stays on the shelf while the tile lifts. Keep the inner button
    and the outward running indicator in their original hit boxes. */
@@ -6340,12 +6343,18 @@ dialog.w-emoji-pane {
     box-shadow: var(--plate-rim, inset 0 0 0 1px transparent), inset 0 0 0 100px color-mix(in srgb, var(--tilo-text) 7%, transparent);
   }
 }
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+@media (prefers-reduced-motion: no-preference) {
   .w-chrome-body[data-edge="top"] { --tile-rise: 0 2px; }
   .w-chrome-body[data-edge="leading"] { --tile-rise: 2px 0; }
   .w-chrome-body[data-edge="trailing"] { --tile-rise: -2px 0; }
-  .w-magnify.tiled[data-fixed]:not([data-landing]):hover:not(:active) {
-    --tile-offset: var(--tile-rise, 0 -2px);
+  .w-magnify.tiled[data-fixed]:not([data-landing]) {
+    &:has(> .w-btn.tile:focus-visible:enabled):not(:active) {
+      --tile-offset: var(--tile-rise, 0 -2px);
+      &::before { --dock-shine: .65; }
+    }
+    /* The plate already highlights the slot. A second wash on the
+       stationary button would show behind the lifted or pressed face. */
+    & > .w-btn.tile:is(:hover,:active):enabled { background: transparent; }
   }
   .w-magnify.tiled[data-fixed]::before,
   .w-magnify.tiled[data-fixed] > .w-btn.tile > * { translate: var(--tile-offset, 0 0); }
