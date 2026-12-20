@@ -663,6 +663,7 @@ function updateBadge(button, before, after) {
 // A bottom sheet can cover the message it acts on. Quote only the opening
 // line of its reading, never nested results, tool activity or controls.
 function identifyMessage(tools) {
+  if (tools.closest('[data-dialogue]')) tools.setAttribute('aria-orientation', 'vertical');
   const row = tools.parentElement;
   const stamp = row?.querySelector(':scope > .w-msg-head > time, :scope > time.grouped-time');
   const when = stamp?.title || stamp?.textContent;
@@ -1952,6 +1953,20 @@ function overviewKey(event) {
   event.preventDefault();
   const target = key === 'Home' ? 0 : key === 'End' ? stops.length - 1 : i + (key === 'ArrowUp' ? -1 : 1);
   if (stops[target]) focusOverviewRow(stops[target]);
+}
+
+// Keep a conversation traversable with Tab. Only group the direct message
+// actions, leaving embedded views and the menus they open to own their keys.
+const messageActions = '[data-dialogue] > .w-msg > :is(.w-hover-toolbar, .w-row:has(> button[data-icon="reply"]))';
+const actionButtons = ':scope > button.icon-only:not([hidden])';
+function messageStop(row) {
+  const buttons = [...row.querySelectorAll(actionButtons)].filter(b => b.matches(':enabled'));
+  const current = buttons.find(b => b === row.ownerDocument.activeElement) ??
+    buttons.find(b => b.tabIndex === 0) ?? buttons[0];
+  for (const button of buttons) {
+    const index = button === current ? 0 : -1;
+    if (button.tabIndex !== index) button.tabIndex = index;
+  }
 }
 
 // Move focus in visual order without taking the modified keys used to reorder items.
@@ -6098,7 +6113,7 @@ export function settingSwitches(surface, current, notify) {
 // response. A full scan per absent widget is costly for large collections.
 // These are hints only. The adapters still check the actual controls.
 const pageMarkers = new RegExp([
-  'data-reorder', 'data-follow-end', 'w-modal-backdrop', 'data-flight-to', 'data-landing',
+  'data-dialogue', 'data-reorder', 'data-follow-end', 'w-modal-backdrop', 'data-flight-to', 'data-landing',
   'w-path-lines', 'w-magnify', 'w-block-editor', 'w-nav-head', 'w-view-tabs', 'w-toolbar-spacer', 'w-toolbar',
   'w-seg-group', 'data-opens-item', 'w-history-jump', 'w-timeline-month', 'w-autocomplete',
   'data-tree-toggle', 'w-tree-node', 'aria-checked="mixed"', 'w-board', 'w-map canvas',
@@ -9127,6 +9142,12 @@ export function mountTilolangApp({
         } else noteDraft = null;
       }
     }
+    if (features.has('data-dialogue')) {
+      for (const row of surface.querySelectorAll(messageActions)) {
+        row.setAttribute('role', 'toolbar');
+        messageStop(row);
+      }
+    }
     if (features.has('w-autocomplete')) syncCompletions(surface);
     switches.paint();
     if (features.has('data-tree-toggle')) {
@@ -9434,6 +9455,7 @@ export function mountTilolangApp({
     }
     if (!tools.matches('.w-msg > .w-hover-toolbar[popover]')) return;
     // Restore normal hover behavior if the primary input device changes.
+    tools.removeAttribute('aria-orientation');
     delete tools.dataset.excerpt;
     delete tools.dataset.stamp;
     tools.removeAttribute('popover');
@@ -10520,6 +10542,9 @@ export function mountTilolangApp({
   // Tab can land below a pinned heading. The browser still considers
   // the whole control visible, so account for the heading ourselves.
   surface.addEventListener('focusin', ({target}) => {
+    if (target.matches?.('button.icon-only') && target.parentElement?.matches(messageActions)) {
+      messageStop(target.parentElement);
+    }
     if (paragraphSelection && !target.closest?.('.w-toolbar')) paragraphSelection = null;
     if (target.matches?.('.w-list-group :is(.w-open-item, .w-row-check):focus-visible')) revealOverviewRow(target);
   });
@@ -10527,6 +10552,11 @@ export function mountTilolangApp({
     // The IME owns Enter and Escape while a candidate is being chosen.
     // Some browsers finish composition before dispatching the final keydown.
     if (ev.isComposing || ev.keyCode === 229 || ev.defaultPrevented) return;
+    const actions = ev.target.parentElement;
+    if (actions?.matches(messageActions)) {
+      navigateStrip(ev, actions, actionButtons, actions.matches(':popover-open'));
+      if (ev.defaultPrevented) return;
+    }
     // Web search only supports plain Enter. A focused option is a button,
     // so cancel its native click as well as the field’s accept event.
     if (resolvedAppId === 'so.tilo.shell' && ev.key === 'Enter' &&

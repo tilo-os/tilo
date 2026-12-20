@@ -8333,6 +8333,48 @@ test('the emoji picker targets one live message and never fires on dismissal', a
   await tab.evaluate('app.dispose()');
 });
 
+test('Tab visits each dialogue action row once and arrows move without activating an action', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const actions = ['copy','reply','pin','trash'].map(icon =>
+    `<button class="w-btn icon-only" data-icon="${icon}" ${icon === 'pin' ? 'disabled' : ''}>${icon}</button>`).join('');
+  const body = `<button id="before">Before</button><div data-dialogue class="w-vlist" data-page-column>
+    <div class="w-msg w-list-item" data-mine="1"><article class="w-reading">Question</article>
+      <div class="w-hover-toolbar">${actions}</div></div>
+    <div class="w-msg w-list-item" data-agent="1"><article class="w-reading">Answer</article>
+      <div class="w-row" dir="rtl">${actions}</div></div></div><button id="after">After</button>`;
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app(){return JSON.stringify({ok:true,handle:1,body:${JSON.stringify(body)}})}
+    export function web_close_app(){}
+  `, {}, {args:['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4']});
+  await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    await new Promise(onReady=>mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    window.clicks = 0;
+    document.addEventListener('click',()=>window.clicks++);
+    document.querySelector('#before').focus();
+  })()`);
+  const press = async (key, windowsVirtualKeyCode, modifiers = 0) => {
+    for (const type of ['keyDown','keyUp']) {
+      await tab.send('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode,modifiers});
+    }
+    return tab.evaluate(`(()=>{
+      const b = document.activeElement, row = b.closest('[role="toolbar"]');
+      return row ? [row.className,b.dataset.icon,getComputedStyle(row).opacity] : b.id;
+    })()`);
+  };
+  assert.deepEqual(await press('Tab',9), ['w-hover-toolbar','copy','1']);
+  assert.deepEqual(await press('ArrowRight',39), ['w-hover-toolbar','reply','1']);
+  assert.deepEqual(await press('ArrowRight',39), ['w-hover-toolbar','trash','1']);
+  assert.deepEqual(await press('Tab',9), ['w-row','copy','1']);
+  assert.deepEqual(await press('ArrowLeft',37), ['w-row','reply','1']);
+  assert.equal(await press('Tab',9), 'after');
+  assert.deepEqual(await press('Tab',9,8), ['w-row','reply','1']);
+  assert.equal(await tab.evaluate('window.clicks'), 0);
+});
+
 test('own prompts keep actions beside the text on touch and below it on desktop', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const more = '<button class="w-btn icon-only w-msg-more">More</button>';

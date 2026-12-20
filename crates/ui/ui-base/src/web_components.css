@@ -3213,6 +3213,8 @@ button.w-change-mark {
     }
   }
   .w-msg:is(:hover, :focus-within) > .w-hover-toolbar:not(:popover-open) { translate: none; }
+  .w-msg > .w-hover-toolbar:not(:popover-open):focus-within { transition: none; }
+  .w-msg > .w-hover-toolbar:not(:popover-open) > .w-btn.icon-only:focus-visible { outline-offset: -2px; }
 }
 .w-msg-head {
   display: flex;
