@@ -3226,12 +3226,15 @@ fn dock_resize_previews_cancels_and_commits_in_shell() {
 }
 
 fn check_dock_resize(scenario: &str, position: fn(f64) -> [f64; 2]) {
+    fn markup(page: &Json) -> &str {
+        page.get("body").and_then(Json::as_str).expect("shell page")
+    }
+
     let files = files_json(&app_files());
     let options = serde_json::json!({"scenario":scenario, "width":1280, "height":800});
     let initial = open(&files, "apps/tl/shell", &options.to_string());
     let shell = handle(&initial);
-    let body = initial["body"].as_str().expect("shell page");
-    let grip = body
+    let grip = markup(&initial)
         .split('<')
         .find(|tag| tag.contains("data-drag-start") && tag.contains("Resize dock"))
         .expect("dock handle");
@@ -3243,9 +3246,7 @@ fn check_dock_resize(scenario: &str, position: fn(f64) -> [f64; 2]) {
         .next()
         .expect("key value");
     let scale = |answer: &Json| {
-        answer["body"]
-            .as_str()
-            .expect("shell page")
+        markup(answer)
             .split_once("w-magnify tiled")
             .expect("app tile")
             .1
@@ -3258,45 +3259,40 @@ fn check_dock_resize(scenario: &str, position: fn(f64) -> [f64; 2]) {
             .parse::<f64>()
             .expect("numeric scale")
     };
-    let gesture = |event: &str, travel: Option<f64>| {
-        let cmd = serde_json::json!({"kind":"fire","key":key,"event":event,"value": travel.map(position)});
-        let answer: Json =
-            serde_json::from_str(&tilolang_web::web_act(shell, &cmd.to_string())).expect("gesture");
+    let send = |event: &str, value: Json| {
+        let cmd = serde_json::json!({"kind":"fire","key":key,"event":event,"value":value});
+        let answer: Json = serde_json::from_str(&tilolang_web::web_act(shell, &cmd.to_string()))
+            .expect("dock event response");
         assert_eq!(
-            answer["ok"], true,
-            "gesture {event} failed: {:?}",
-            answer["error"]
+            answer.get("ok").and_then(Json::as_bool),
+            Some(true),
+            "dock {event} failed in {scenario}: {:?}",
+            answer.get("message").or_else(|| answer.get("error"))
         );
+        answer
+    };
+    let gesture = |event: &str, travel: Option<f64>| {
+        let answer = send(event, serde_json::json!(travel.map(position)));
         let shown = scale(&answer);
         if event == "drag" {
             let percent = (shown * 100.0).round();
-            assert!(
-                answer["body"]
-                    .as_str()
-                    .unwrap()
-                    .contains(&format!(r#"aria-label="{percent}%""#))
-            );
+            assert!(markup(&answer).contains(&format!(r#"aria-label="{percent}%""#)));
         }
         shown
     };
     assert!(grip.contains("data-hover"));
     let hover = |index: Option<i64>| {
-        let cmd = serde_json::json!({"kind":"fire","key":key,"event":"hover","value":index});
-        let answer: Json =
-            serde_json::from_str(&tilolang_web::web_act(shell, &cmd.to_string())).unwrap();
-        assert_eq!(answer["ok"], true, "{}", answer["message"]);
-        assert_eq!(answer["pressed"], serde_json::json!([]));
+        let answer = send("hover", serde_json::json!(index));
+        assert_eq!(answer.get("pressed"), Some(&serde_json::json!([])));
         answer
     };
     let rails = |page: &Json| {
-        page["body"]
-            .as_str()
-            .unwrap()
+        markup(page)
             .split_once("Resize dock")
-            .unwrap()
+            .expect("resize handle")
             .1
             .split_once("</svg>")
-            .unwrap()
+            .expect("handle artwork")
             .0
             .to_owned()
     };
