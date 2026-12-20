@@ -18,6 +18,8 @@ pub struct FlexLayout {
     direction: Direction,
     full_width: bool,
     full_height: bool,
+    stretch_content: bool,
+    single: bool,
     /// The row's `align` was said, not taken by default: it then places every part across the
     /// row, a filled one too, which otherwise stretches to the row's height.
     align_said: bool,
@@ -29,6 +31,10 @@ impl Layout for FlexLayout {
             Axis::Block => "Stack",
             Axis::Inline => "Row",
         }
+    }
+
+    fn items(&mut self, count: usize) {
+        self.single = count == 1;
     }
 
     fn container(&self, resolved: &Resolved, lead: f32) -> Style {
@@ -92,6 +98,16 @@ impl Layout for FlexLayout {
     fn part(&self, index: usize, part: &Part, resolved: &Resolved) -> Style {
         let mut style = wrapper_style();
         part.fit.apply(&mut style, self.axis, resolved.rem);
+        if self.stretch_content
+            && self.single
+            && !self.full_height
+            && part.fit.height == super::units::Sizing::hug()
+            && part.fit.aspect.is_none()
+        {
+            // Keep the auto basis. A zero basis would lose a wrapped caption
+            // when the grid first measures the row's natural height.
+            style.flex_grow = 1.0;
+        }
         // A `fill` in a row is a share of the row's width: where the row says how its parts
         // stand across it, a filled part stands that way too, rather than stretching to the
         // row's height with what it holds at its top.
@@ -170,6 +186,8 @@ impl Arranged<FlexLayout> {
             direction: Direction::Ltr,
             full_width: false,
             full_height: false,
+            stretch_content: false,
+            single: false,
             align_said: false,
         })
     }
@@ -186,8 +204,18 @@ impl Arranged<FlexLayout> {
             direction: Direction::Ltr,
             full_width: false,
             full_height: false,
+            stretch_content: false,
+            single: false,
             align_said: false,
         })
+    }
+
+    /// A transparent wrapper passes extra height to its sole child.
+    /// A fixed-height drop lane or centred grip keeps its own placement.
+    #[must_use]
+    pub(crate) const fn stretch_content(mut self) -> Self {
+        self.layout.stretch_content = true;
+        self
     }
 
     #[must_use]

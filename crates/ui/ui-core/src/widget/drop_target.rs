@@ -147,7 +147,10 @@ impl DropTarget {
     }
 
     fn built(key: impl Into<String>, child: Element, drop: Event, filling: bool) -> Self {
-        let mut column = Stack::stack().fill_width().gap(Rhythm::None);
+        let mut column = Stack::stack()
+            .stretch_content()
+            .fill_width()
+            .gap(Rhythm::None);
         if filling {
             // The room the part gives it is the target's: a gap between windows takes the row's
             // whole height, so a tab carried into it at any height lands, where the bare content

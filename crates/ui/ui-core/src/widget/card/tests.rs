@@ -277,3 +277,62 @@ fn an_icon_card_keeps_the_row_inside_the_trailing_edge() {
         assert!((body.x1 - header.x1).abs() <= 1.0, "{body:?}, {header:?}");
     }
 }
+
+#[test]
+fn a_draggable_tile_keeps_its_details_on_the_row_baseline() {
+    use crate::widget::arrange::{Fit, Grid, Stack};
+    use crate::widget::{DragSource, DropTarget};
+    use tilo_ui_base::component::{Described as _, Event};
+
+    fn details(widget: &dyn Widget, rows: &mut Vec<Rect>) {
+        if widget.test_id() == Some("details") {
+            rows.push(widget.get_rect());
+        }
+        widget.for_each_child(&mut |child| details(child, rows));
+    }
+
+    let tile = |name: &str, folder: bool| -> Element {
+        let mut body: Element = Box::new(
+            Stack::stack()
+                .push_fit(
+                    Box::new(Text::new(name).with_lines(Some(2)).with_truncate(true)),
+                    Fit::fill(1.0),
+                )
+                .push(Box::new(
+                    Text::new(if folder { "Folder" } else { "46 kB" }).with_id("details"),
+                )),
+        );
+        if folder {
+            body = Box::new(DropTarget::new("target", body, Event::None));
+        }
+        Box::new(Card::from_props(
+            name,
+            CardProps {
+                body: vec![Box::new(DragSource::new("source", body, name, name))],
+                tools: vec![Box::new(Button::new("pick", "Select"))],
+                ..CardProps::default()
+            },
+        ))
+    };
+    let mut grid = Grid::columns(3)
+        .push(tile("Originals", true))
+        .push(tile("Draft.pdf", false))
+        .push(tile("Budget for the November field workshop.csv", false));
+    let mut heights = Vec::new();
+    for width in [540.0, 1620.0, 540.0] {
+        crate::test_support::host_solve(&mut grid, width, 600.0);
+        let mut rows = Vec::new();
+        details(&grid, &mut rows);
+        assert_eq!(rows.len(), 3);
+        assert!(
+            rows.iter()
+                .all(|r| r.height() > 0.0 && (r.y0 - rows[0].y0).abs() <= 1.0),
+            "{rows:?}"
+        );
+        heights.push(rows[0].y0);
+    }
+    assert!(
+        heights[0] > heights[1] && heights[0] == heights[2],
+        "{heights:?}"
+    );
+}

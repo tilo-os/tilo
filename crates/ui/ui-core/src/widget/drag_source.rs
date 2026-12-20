@@ -99,6 +99,7 @@ impl DragSource {
     ) -> Self {
         Self {
             column: Stack::stack()
+                .stretch_content()
                 .fill_width()
                 .gap(Rhythm::None)
                 .push_part(Part::new(child)),

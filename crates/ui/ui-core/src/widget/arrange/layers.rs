@@ -74,6 +74,9 @@ impl Layout for LayersLayout {
             style.justify_content = Some(taffy::JustifyContent::Center);
         }
         if self.toolbar {
+            if part.at.is_none() && self.straddling.is_empty() {
+                style.flex_grow = 1.0;
+            }
             if part.at.is_some() {
                 style.position = taffy::Position::Absolute;
                 style.inset.top = length(0.0_f32);

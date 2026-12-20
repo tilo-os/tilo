@@ -4630,7 +4630,12 @@ view entry_grid(f: Files, s: Session, entries: List<Entry>, chosen: List<Text>) 
                                     on choose: trash_row(f, e.path)
                                 }
                             }
-                            ui.DragSource("", files: row_paths(chosen, e.path), title: e.name) {
+                            ui.DragSource(
+                                "",
+                                files: row_paths(chosen, e.path),
+                                title: e.name,
+                                fill,
+                            ) {
                                 if e.folder {
                                     ui.DropTarget {
                                         on drop_files(paths: List<Text>): drop_into(
@@ -4763,7 +4768,7 @@ view entry_art(e: Entry, compact: Bool) {
 view entry_card(s: Session, e: Entry) {
     let picture = picture_url(s, e)
     let height = if s.zoom == 0 { 3rem } else if s.zoom == 2 { 8rem } else { 5rem }
-    stack(gap: .tight) {
+    stack(fill, gap: .tight) {
         row(height: height, align: .center, distribute: .center) {
             if picture != "" {
                 ui.Image(src: picture, alt: e.name, fit: .contain, fill)
@@ -4771,7 +4776,7 @@ view entry_card(s: Session, e: Entry) {
                 entry_art(e, s.zoom == 0)
             }
         }
-        ui.Text(e.name, path: true, role: .label, lines: 2, truncate)
+        ui.Text(e.name, path: true, role: .label, lines: 2, truncate, fill)
         row(gap: .related, align: .center) {
             let ext = extension(e.name)
             ui.Text(
