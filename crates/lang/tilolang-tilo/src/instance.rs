@@ -165,8 +165,120 @@ struct Asked {
     lent: bool,
 }
 
+/// A failed gesture remains visible. The next gesture starts there, but the
+/// shared merge still starts where this local run first diverged.
+enum LocalEdit {
+    Text {
+        base: String,
+        visible: String,
+        seq: u64,
+        unread: Option<Unread>,
+    },
+    Rich(ui::rich::RichEdits),
+}
+
+// Only the first mandatory read failed, before edit_at could offer a write.
+struct Unread {
+    call: Option<String>,
+}
+
+impl Unread {
+    // continue_draft already matched the serving signer. A new signed press
+    // carries its own invocation, never the one belonging to the failed read.
+    fn fresh(&self, store: &ResourceStore) -> bool {
+        match (&self.call, store.serving()) {
+            (None, None) => true,
+            (Some(old), Some(new)) => old != &new && store.serving_signer().is_some(),
+            _ => false,
+        }
+    }
+}
+
+struct Draft {
+    destination: Destination,
+    owner: PersonId,
+    signer: Option<String>,
+    generation: u64,
+    event: LocalEdit,
+    gestures: u64,
+}
+
+/// Only combine a retained draft with independent changes. A replaced
+/// field is not an insertion point at the end of the replacement.
+fn independent(base: &str, current: &str, wanted: &str) -> bool {
+    let Some(other) = tilo_actions::splice_between(base, current) else {
+        return true;
+    };
+    // A shared prefix or suffix does not establish continuity across a
+    // replacement. At the same seam even two identical insertions may
+    // belong to different writers, or one may have lost its receipt.
+    if base.is_empty() || other.delete != 0 {
+        return false;
+    }
+    tilo_actions::splice_between(base, wanted).is_none_or(|ours| {
+        ours.at.saturating_add(ours.delete) < other.at
+            || other.at.saturating_add(other.delete) < ours.at
+    })
+}
+
+/// A pending paragraph has no stable coordinates across a structural
+/// replacement. Leave conflicting drafts visible rather than overwrite marks.
+fn independent_rich(edits: &ui::rich::RichEdits, current: &ui::rich::RichText) -> bool {
+    let base = &edits.base.blocks;
+    if *base == current.blocks {
+        return true;
+    }
+    base.len() == current.blocks.len()
+        && base.len() == edits.now.blocks.len()
+        && base.iter().zip(&current.blocks).zip(&edits.now.blocks).all(
+            |((before, held), wanted)| {
+                before == held
+                    || before == wanted
+                    || (before.kind == held.kind
+                        && before.attrs == held.attrs
+                        && before.marks.is_empty()
+                        && held.marks.is_empty()
+                        && wanted.marks.is_empty()
+                        && independent(&before.text, &held.text, &wanted.text))
+            },
+        )
+}
+
+impl Instance {
+    fn continue_draft(&self, level: Level, key: &str) -> Result<Option<&Draft>, Words> {
+        let Some(draft) = self.level(level).and_then(|view| view.drafts.get(key)) else {
+            return Ok(None);
+        };
+        if self.retry_destination.as_ref() != Some(&draft.destination)
+            || self.me != draft.owner
+            || self.generation != draft.generation
+            || self.store.serving_signer() != draft.signer
+        {
+            return Err(Words::phrase("tilolang-retry-stale"));
+        }
+        Ok(Some(draft))
+    }
+
+    fn keep_draft(&mut self, level: Level, key: &str, event: LocalEdit) {
+        let Some(destination @ Destination::Field(..)) = self.retry_destination.clone() else {
+            return;
+        };
+        let draft = Draft {
+            destination,
+            owner: self.me.clone(),
+            signer: self.store.serving_signer(),
+            generation: self.generation,
+            event,
+            gestures: self.taking,
+        };
+        if let Some(view) = self.level_mut(level) {
+            view.drafts.insert(key.to_owned(), draft);
+        }
+    }
+}
+
 /// A control key alone can mean another record, selection or draft by the next frame.
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Destination {
     Action(ActionRef),
     Field(ResourceRef, String),
@@ -422,6 +534,7 @@ struct Shown {
     bound: HashMap<String, ui::Value>,
     /// The last splice of each bound control taken, by key.
     acked: HashMap<String, u64>,
+    drafts: HashMap<String, Draft>,
     /// The view calls that read the space layout gives them, as last sent: the window measures
     /// these and no others.
     spaces: Option<Vec<String>>,
@@ -444,6 +557,7 @@ impl Shown {
             lists: BTreeMap::new(),
             bound: HashMap::new(),
             acked: HashMap::new(),
+            drafts: HashMap::new(),
             spaces: None,
             holds: HashMap::new(),
         }
@@ -745,6 +859,7 @@ pub struct Instance {
     refused: Option<Box<Retry>>,
     /// The act of the message being carried out, which a refusal keeps in [`Self::refused`].
     retry_act: Option<ToApp>,
+    retrying: bool,
     retry_destination: Option<Destination>,
     /// Runs suspended waiting on a foreign call (`Invoked::Pending(call_id)`), keyed by `call_id`.
     waiting_calls: std::collections::BTreeMap<String, crate::runtime::ids::RunId>,
@@ -888,6 +1003,7 @@ impl Instance {
             save_live: None,
             save_written: 0,
             refused: None,
+            retrying: false,
             retry_act: None,
             retry_destination: None,
             waiting_calls: std::collections::BTreeMap::new(),
@@ -2930,7 +3046,9 @@ impl Instance {
             && retry.view.ptr_eq(&Rc::downgrade(&view))
             && self.destination(&retry.event).as_ref() == Some(&retry.destination)
         {
+            self.retrying = true;
             self.event(retry.event);
+            self.retrying = false;
         } else if self.save_failed.is_some() {
             self.notice(Words::phrase("tilolang-retry-stale"), ui::NoticeKind::Error);
         }
@@ -4085,22 +4203,86 @@ impl Instance {
         typed_at: Option<u64>,
     ) -> Result<(), Words> {
         let place = self.edited(level, target, key)?;
-        // A missing base is not an empty field. A later read in edit_at
-        // cannot restore text already discarded while rebasing the splice.
-        let current = wire::runtime_resource(target)
-            .and_then(|at| place.view().borrow().text_shown(key, &at))
-            .ok_or_else(|| Words::phrase("close-save-failed"))?;
         let typed = spliced(before, at as usize, delete as usize, insert);
-        let text = tilo_actions::merged(before, &current, &typed);
-        self.edit_at(
-            level,
-            target,
-            place,
-            key,
-            &Edited::Value(Value::Text(text), Some(seq)),
-            None,
-            typed_at,
-        )
+        let pending = self.continue_draft(level, key)?;
+        let mut restated = false;
+        let base = match pending.map(|draft| &draft.event) {
+            None => std::borrow::Cow::Borrowed(before),
+            Some(LocalEdit::Text {
+                base,
+                visible,
+                seq: last,
+                ..
+            }) if (self.retrying && seq == *last && typed == *visible)
+                || (!self.retrying && last.checked_add(1) == Some(seq) && before == visible) =>
+            {
+                std::borrow::Cow::Owned(base.clone())
+            }
+            // A direct client can still show the saved base. Accept only a new
+            // gesture spelling the complete intent, never replay the old act.
+            Some(LocalEdit::Text {
+                base,
+                visible,
+                seq: last,
+                unread: Some(read),
+            }) if !self.retrying
+                && last.checked_add(1) == Some(seq)
+                && before == base
+                && typed == *visible
+                && read.fresh(&self.store) =>
+            {
+                restated = true;
+                std::borrow::Cow::Owned(base.clone())
+            }
+            _ => return Err(Words::phrase("tilolang-retry-stale")),
+        };
+        let continuing = pending.is_some();
+        let mut unread = None;
+        let outcome = (|| {
+            // A missing base is not an empty field. Retain the draft even if
+            // the read itself fails, without manufacturing a retryable write.
+            let current = wire::runtime_resource(target)
+                .and_then(|at| place.view().borrow().text_shown(key, &at))
+                .ok_or_else(|| {
+                    if !continuing && !self.retrying {
+                        unread = Some(Unread {
+                            call: self.store.serving(),
+                        });
+                    }
+                    Words::phrase("close-save-failed")
+                })?;
+            if restated && current != before {
+                return Err(Words::phrase("tilolang-retry-stale"));
+            }
+            if continuing
+                && (!independent(&base, &current, before) || !independent(&base, &current, &typed))
+            {
+                return Err(Words::phrase("tilolang-retry-stale"));
+            }
+            let text = tilo_actions::merged(&base, &current, &typed);
+            self.edit_at(
+                level,
+                target,
+                place,
+                key,
+                &Edited::Value(Value::Text(text), Some(seq)),
+                None,
+                typed_at,
+            )
+        })();
+        if outcome.is_err() {
+            self.keep_draft(
+                level,
+                key,
+                LocalEdit::Text {
+                    base: base.into_owned(),
+                    visible: typed,
+                    seq,
+                    unread,
+                },
+            );
+        }
+        outcome
     }
 
     /// Apply an edit of the bound control `key` of the view of `target` in `level`.
@@ -4137,15 +4319,51 @@ impl Instance {
         typed_at: Option<u64>,
     ) -> Result<(), Words> {
         let place = self.edited(level, target, key)?;
-        self.edit_at(
-            level,
-            target,
-            place,
-            key,
-            &Edited::Rich(edits),
-            gesture,
-            typed_at,
-        )
+        let mut edits = edits;
+        let taking = self.taking;
+        if let Some(draft) = self.continue_draft(level, key)? {
+            let LocalEdit::Rich(previous) = &draft.event else {
+                return Err(Words::phrase("tilolang-retry-stale"));
+            };
+            if (previous.record, previous.accepted) != (edits.record, edits.accepted)
+                || if self.retrying {
+                    edits.now != previous.now
+                } else {
+                    edits.base != previous.now
+                }
+            {
+                return Err(Words::phrase("tilolang-retry-stale"));
+            }
+            edits.base = previous.base.clone();
+            let check = match place.view().borrow().bound_value(key) {
+                Some(Value::Rich(current)) => {
+                    let current = tilolang_runtime::rich::wire_of(&current);
+                    (independent_rich(previous, &current) && independent_rich(&edits, &current))
+                        .then_some(())
+                        .ok_or_else(|| Words::phrase("tilolang-retry-stale"))
+                }
+                _ => Err(Words::phrase("close-save-failed")),
+            };
+            self.taking = if self.retrying {
+                draft.gestures
+            } else {
+                draft.gestures.saturating_add(taking)
+            };
+            if let Err(reason) = check {
+                self.keep_draft(level, key, LocalEdit::Rich(edits));
+                self.taking = taking;
+                return Err(reason);
+            }
+        }
+        let edited = Edited::Rich(edits);
+        let outcome = self.edit_at(level, target, place, key, &edited, gesture, typed_at);
+        if outcome.is_err()
+            && let Edited::Rich(edits) = edited
+        {
+            self.keep_draft(level, key, LocalEdit::Rich(edits));
+        }
+        self.taking = taking;
+        outcome
     }
 
     /// Apply the edit of the bound control `key` made in the view of `target` in `level`, where
@@ -4239,6 +4457,9 @@ impl Instance {
         let Some(held) = self.level_mut(level) else {
             return;
         };
+        if matches!(edited, Edited::Rich(_) | Edited::Value(_, Some(_))) {
+            held.drafts.remove(key);
+        }
         match edited {
             Edited::Value(_, Some(seq)) => {
                 let acked = held.acked.entry(key.to_owned()).or_default();

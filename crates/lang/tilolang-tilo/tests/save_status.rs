@@ -924,3 +924,1097 @@ fn retry_priority_keeps_the_normalized_argument() {
         assert!(instance.take_pressed().is_empty());
     }
 }
+
+// Observe the real Writer, window and device boundary independently.
+mod writer_confirmation {
+    use super::*;
+    use std::cell::RefCell;
+    use tilo_app_window::{AppWindow, Value as Display, reconcile::UiEvent};
+    use tilo_render_protocol::{
+        WireError,
+        patch::{self as wire, Transport, rich},
+    };
+    use tilo_resource_store::{LocalPort, Port};
+
+    #[derive(Default)]
+    struct Trace {
+        inbound: RefCell<Vec<ToUi>>,
+        sent: RefCell<Vec<ToApp>>,
+        states: RefCell<Vec<String>>,
+        last_bound: RefCell<Option<Vec<u8>>>,
+        duplicate: Cell<bool>,
+    }
+
+    struct Client(End, Rc<Trace>);
+    impl Transport for Client {
+        fn send(&mut self, batch: Vec<u8>) -> Result<(), WireError> {
+            self.1
+                .sent
+                .borrow_mut()
+                .extend(wire::decode_batch::<ToApp>(&batch).unwrap());
+            self.0.send(batch)
+        }
+        fn recv(&mut self) -> Result<Option<Vec<u8>>, WireError> {
+            if self.1.duplicate.replace(false) {
+                return Ok(self.1.last_bound.borrow().clone());
+            }
+            let result = self.0.recv()?;
+            if let Some(bytes) = &result {
+                if wire::decode_batch::<ToUi>(bytes)
+                    .unwrap()
+                    .iter()
+                    .any(|m| matches!(m, ToUi::Bound { acked: 2, .. }))
+                {
+                    self.1.last_bound.replace(Some(bytes.clone()));
+                }
+                self.1
+                    .inbound
+                    .borrow_mut()
+                    .extend(wire::decode_batch::<ToUi>(bytes).unwrap());
+            }
+            Ok(result)
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Field {
+        Title,
+        Body,
+    }
+
+    struct Device {
+        local: LocalPort,
+        observe: bool,
+        interrupt: Cell<Option<Field>>,
+        refuse: Cell<bool>,
+        offers: Cell<usize>,
+        completed: Cell<usize>,
+        lose_reply: Cell<bool>,
+        document: RefCell<Option<(String, String)>>,
+    }
+
+    impl Port for Device {
+        fn observe_rich(&self) -> bool {
+            self.observe
+        }
+        fn command(&self, cmd: Command) -> Result<Reply, String> {
+            let read = match &cmd {
+                Command::Get { kind, id } if kind.ends_with(".Document") => {
+                    self.document.replace(Some((kind.clone(), id.clone())));
+                    Some(Field::Title)
+                }
+                Command::ObserveRich { kind, .. } | Command::Content { kind, .. }
+                    if kind.ends_with(".Document") =>
+                {
+                    Some(Field::Body)
+                }
+                _ => None,
+            };
+            if read.is_some() && self.interrupt.get() == read {
+                self.interrupt.set(None);
+                return Err("document read interrupted".into());
+            }
+            let writing = cmd.writes();
+            if writing {
+                self.offers.set(self.offers.get().checked_add(1).unwrap());
+                if self.refuse.get() {
+                    return Err(refused_on_the_wire());
+                }
+            }
+            let result = self.local.command(cmd);
+            if writing && result.is_ok() {
+                self.completed
+                    .set(self.completed.get().checked_add(1).unwrap());
+                if self.lose_reply.replace(false) {
+                    return Err("connection closed before reply".into());
+                }
+            }
+            result
+        }
+    }
+
+    // Go directly to the independent in-memory device, bypassing the view cache.
+    impl Device {
+        fn record(&self) -> (String, String) {
+            let (kind, id) = self
+                .document
+                .borrow()
+                .clone()
+                .expect("Writer read its Document");
+            let Reply::Resource(Some(row)) = self
+                .local
+                .command(Command::Get {
+                    kind: kind.clone(),
+                    id: id.clone(),
+                })
+                .unwrap()
+            else {
+                panic!("missing document");
+            };
+            let Reply::Content(content) =
+                self.local.command(Command::Content { kind, id }).unwrap()
+            else {
+                panic!("unexpected content");
+            };
+            let content = content.unwrap_or_default();
+            let title = match row.scalar("title") {
+                collab_types::store::Value::Text(s) => s,
+                _ => content["title"].as_str().unwrap_or_default().to_owned(),
+            };
+            let body = content["body"]["blocks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|b| b["text"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+                .join("\n");
+            (title, body)
+        }
+    }
+
+    struct Pair {
+        app: Instance,
+        pane: AppWindow,
+        trace: Rc<Trace>,
+        device: Rc<Device>,
+        title: String,
+        body: String,
+    }
+    impl Pair {
+        fn open(observe: bool) -> Self {
+            let (app, client) = pair();
+            let trace = Rc::new(Trace::default());
+            let device = Rc::new(Device {
+                local: LocalPort::in_memory(),
+                observe,
+                interrupt: Cell::new(None),
+                refuse: Cell::new(false),
+                offers: Cell::new(0),
+                completed: Cell::new(0),
+                lose_reply: Cell::new(false),
+                document: RefCell::new(None),
+            });
+            let mut app = Instance::new(
+                Config {
+                    app: "so.tilo.word-processor".into(),
+                    me: "ada".into(),
+                    mode: Mode::Live,
+                    device: None,
+                    store: ResourceStore::new(device.clone()),
+                    root: RootView::default(),
+                    sink: Some(Box::new(tilolang_tilo::runtime::MemorySink::new())),
+                    link_home: None,
+                },
+                Rc::new(crate::common::StaticPlatform::with_loader(|host| {
+                    let (src, ids) = crate::common::DISCUSSION_PKG;
+                    let discussion = host.load_builtin(src, ids).unwrap();
+                    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../../apps/tl/word-processor");
+                    let src = tilolang::PackageSource::read_dir(&folder).unwrap();
+                    let lock = tilolang::IdsLock::parse(include_str!(
+                        "../../../../apps/tl/word-processor/app.ids"
+                    ))
+                    .unwrap();
+                    let mut imports =
+                        tilolang_tilo::platform::named_platform_packages_of(&src).unwrap();
+                    imports.push(discussion.meta);
+                    let compiled = tilolang::compile_package_source(&src, &lock, &imports).unwrap();
+                    host.load_compiled(&compiled).unwrap();
+                    0
+                })),
+                Rc::new(Alone),
+                Box::new(app),
+            );
+            app.sync();
+            let mut pane = AppWindow::new(Box::new(Client(client, trace.clone())), Vec::new());
+            let seen = trace.clone();
+            pane.report_saves_to(Rc::new(move |s| {
+                seen.states.borrow_mut().push(format!("{s:?}"));
+            }));
+            for _ in 0..4 {
+                pane.receive();
+                pane.flush();
+                app.update();
+            }
+            pane.receive();
+            let tree = pane.root_tree().expect("Writer opened");
+            let title = tree.of_kind("ui.TextInput")[0].key.clone();
+            let body = tree.of_kind("ui.BlockEditor")[0].key.clone();
+            let mut view = Self {
+                app,
+                pane,
+                trace,
+                device,
+                title,
+                body,
+            };
+            let host = view.app.host().unwrap();
+            let target = view
+                .app
+                .view(Level::Root)
+                .unwrap()
+                .borrow()
+                .bound_field_target(&view.body)
+                .unwrap();
+            host.store().moved();
+            let _ = host.runtime().read(&target, "title").unwrap();
+            view.send_edit(Field::Title, "Orchard");
+            view.finish();
+            view.send_edit(Field::Body, "Garden");
+            view.finish();
+            assert_eq!(
+                view.device.record(),
+                ("Orchard".into(), "Garden".into()),
+                "{}",
+                view.report()
+            );
+            assert_eq!(view.visible(Field::Title), "Orchard");
+            assert_eq!(view.visible(Field::Body), "Garden");
+            assert_eq!(view.state(), "Saved", "{}", view.report());
+            assert_eq!((view.acked(Field::Title), view.acked(Field::Body)), (1, 1));
+            view
+        }
+
+        fn key(&self, f: Field) -> &str {
+            if f == Field::Title {
+                &self.title
+            } else {
+                &self.body
+            }
+        }
+        fn visible(&self, f: Field) -> String {
+            match self
+                .pane
+                .bound_value(self.key(f))
+                .expect("bound Writer control")
+            {
+                Display::Text(s) => s,
+                Display::Rich(doc) => doc
+                    .blocks
+                    .into_iter()
+                    .map(|b| b.text)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                _ => panic!("unexpected bound value"),
+            }
+        }
+        fn state(&self) -> String {
+            self.trace
+                .states
+                .borrow()
+                .last()
+                .cloned()
+                .unwrap_or_default()
+        }
+        fn acked(&self, f: Field) -> u64 {
+            self.trace
+                .inbound
+                .borrow()
+                .iter()
+                .rev()
+                .find_map(|m| match m {
+                    ToUi::Bound { key, acked, .. } if key == self.key(f) => Some(*acked),
+                    _ => None,
+                })
+                .unwrap_or_default()
+        }
+        fn report(&self) -> String {
+            let requests: Vec<_> = self
+                .trace
+                .sent
+                .borrow()
+                .iter()
+                .filter_map(|m| match m {
+                    ToApp::Splice { seq, .. } => Some(format!("text-{seq}")),
+                    ToApp::EditRich { .. } => Some("rich".to_string()),
+                    ToApp::SpliceRich { .. } => Some("rich-splice".to_string()),
+                    ToApp::SaveAgain => Some("retry".to_string()),
+                    _ => None,
+                })
+                .collect();
+            let received: Vec<_> = self
+                .trace
+                .inbound
+                .borrow()
+                .iter()
+                .filter_map(|m| match m {
+                    ToUi::Bound { key, acked, .. } if key == &self.title => {
+                        Some(format!("title-{acked}"))
+                    }
+                    ToUi::Bound { key, acked, .. } if key == &self.body => {
+                        Some(format!("body-{acked}"))
+                    }
+                    ToUi::Save(s) => Some(format!("{s:?}")),
+                    ToUi::Notice { .. } => Some("notice".to_string()),
+                    _ => None,
+                })
+                .collect();
+            format!(
+                "sent={requests:?} received={received:?} reported={:?} device={:?} visible={:?} writes={}/{}",
+                self.trace.states.borrow(),
+                self.device.record(),
+                (self.visible(Field::Title), self.visible(Field::Body)),
+                self.device.completed.get(),
+                self.device.offers.get()
+            )
+        }
+        fn history(&self) -> usize {
+            let item = self
+                .app
+                .view(Level::Root)
+                .unwrap()
+                .borrow()
+                .bound_field_target(&self.body)
+                .unwrap();
+            self.app
+                .host()
+                .unwrap()
+                .runtime()
+                .history(&item.doc)
+                .unwrap()
+                .len()
+        }
+        fn send_edit(&mut self, f: Field, text: &str) {
+            let event = if f == Field::Title {
+                UiEvent::Edit(self.title.clone(), text.into())
+            } else {
+                let Display::Rich(base) = self.pane.bound_value(&self.body).unwrap() else {
+                    panic!("body")
+                };
+                let mut now = base.clone();
+                if now.blocks.is_empty() {
+                    now.blocks.push(rich::Block {
+                        kind: "paragraph".into(),
+                        ..Default::default()
+                    });
+                }
+                now.blocks[0].text = text.into();
+                UiEvent::EditRich(
+                    self.body.clone(),
+                    rich::RichEdits {
+                        base,
+                        now,
+                        record: false,
+                        accepted: false,
+                    },
+                    None,
+                )
+            };
+            self.pane.act(event);
+            self.pane.flush();
+        }
+        fn finish(&mut self) {
+            for _ in 0..4 {
+                self.app.update();
+                self.pane.receive();
+                self.pane.flush();
+            }
+        }
+        fn request_retry(&mut self) {
+            self.pane.save_again();
+            self.pane.flush();
+            self.finish();
+        }
+        fn refused(&mut self, f: Field, read: bool) {
+            self.pending(f, read, "Pear");
+        }
+        fn pending(&mut self, f: Field, read: bool, draft: &str) {
+            let old = self.device.record();
+            let offered = self.device.offers.get();
+            let committed = self.device.completed.get();
+            let hist = self.history();
+            if read {
+                self.app.host().unwrap().store().moved();
+                self.device.interrupt.set(Some(f));
+            } else {
+                self.device.refuse.set(true);
+            }
+            let mark = self.trace.states.borrow().len();
+            self.send_edit(f, draft);
+            assert_eq!(self.state(), "Saving", "{}", self.report());
+            assert_eq!(self.device.record(), old);
+            assert_eq!(self.acked(f), 1);
+            self.finish();
+            assert_eq!(self.device.interrupt.get(), None, "{}", self.report());
+            assert_eq!(self.device.record(), old, "{}", self.report());
+            assert_eq!(self.history(), hist);
+            assert_eq!(
+                self.device.offers.get(),
+                offered.checked_add(usize::from(!read)).unwrap(),
+                "{}",
+                self.report()
+            );
+            assert_eq!(self.device.completed.get(), committed);
+            assert_eq!(self.acked(f), 1, "{}", self.report());
+            assert_eq!(self.visible(f), draft, "{}", self.report());
+            assert!(
+                !self.trace.states.borrow()[mark..]
+                    .iter()
+                    .any(|s| s == "Saved"),
+                "{}",
+                self.report()
+            );
+            if !read {
+                assert!(self.state().starts_with("Failed"), "{}", self.report());
+            }
+            self.device.refuse.set(false);
+        }
+        fn expect_saved(&self, f: Field, v: &str, ack: u64) {
+            let saved = self.device.record();
+            assert_eq!(
+                if f == Field::Title { saved.0 } else { saved.1 },
+                v,
+                "{}",
+                self.report()
+            );
+            assert_eq!(self.visible(f), v, "{}", self.report());
+            assert_eq!(self.acked(f), ack, "{}", self.report());
+            assert_eq!(self.state(), "Saved", "{}", self.report());
+        }
+    }
+
+    fn acknowledged(f: Field) {
+        let mut p = Pair::open(true);
+        let before = p.device.record();
+        p.send_edit(f, "Pear");
+        assert_eq!(p.state(), "Saving");
+        assert_eq!(p.device.record(), before);
+        p.app.update();
+        assert_ne!(p.device.record(), before, "{}", p.report());
+        assert_eq!(p.acked(f), 1);
+        assert_eq!(p.state(), "Saving", "no reply received yet");
+        p.pane.receive();
+        p.finish();
+        p.expect_saved(f, "Pear", 2);
+        p.send_edit(f, "Pear!");
+        p.finish();
+        p.expect_saved(f, "Pear!", 3);
+    }
+    fn retry(f: Field, observe: bool) {
+        let mut p = Pair::open(observe);
+        p.refused(f, false);
+        let previous = p.device.completed.get();
+        p.request_retry();
+        p.expect_saved(f, "Pear", 2);
+        assert_eq!(p.device.completed.get(), previous.checked_add(1).unwrap());
+        p.request_retry();
+        assert_eq!(p.device.completed.get(), previous.checked_add(1).unwrap());
+        p.send_edit(f, "Pear!");
+        p.finish();
+        p.expect_saved(f, "Pear!", 3);
+    }
+    fn interrupted(f: Field, observe: bool) {
+        let mut p = Pair::open(observe);
+        p.refused(f, true);
+        let previous = p.device.completed.get();
+        assert!(
+            p.trace
+                .inbound
+                .borrow()
+                .iter()
+                .any(|m| matches!(m, ToUi::Notice { .. }))
+        );
+        assert!(!p.state().starts_with("Failed"));
+        // A read error offers no Retry. Even a stale command cannot create a write.
+        p.request_retry();
+        assert_eq!(p.device.completed.get(), previous);
+        assert_eq!(p.acked(f), 1);
+        assert_eq!(p.visible(f), "Pear");
+        p.send_edit(f, "Pear!");
+        p.finish();
+        p.expect_saved(f, "Pear!", 3);
+        assert_eq!(p.device.completed.get(), previous.checked_add(1).unwrap());
+    }
+    fn newer_field(f: Field, observe: bool) {
+        let mut p = Pair::open(observe);
+        p.refused(f, false);
+        let other = if f == Field::Title {
+            Field::Body
+        } else {
+            Field::Title
+        };
+        let previous = p.device.completed.get();
+        let mark = p.trace.states.borrow().len();
+        p.send_edit(other, "Plum");
+        p.finish();
+        let wanted = if other == Field::Title {
+            ("Plum".to_owned(), "Garden".to_owned())
+        } else {
+            ("Orchard".to_owned(), "Plum".to_owned())
+        };
+        assert_eq!(p.device.record(), wanted, "{}", p.report());
+        assert_eq!(p.acked(other), 2);
+        assert_eq!(p.acked(f), 1);
+        assert_eq!(p.visible(f), "Pear");
+        p.request_retry();
+        assert_eq!(p.device.record(), wanted, "{}", p.report());
+        assert_eq!(p.device.completed.get(), previous.checked_add(1).unwrap());
+        assert_eq!(p.acked(f), 1);
+        assert!(
+            !p.trace.states.borrow()[mark..].iter().any(|s| s == "Saved"),
+            "{}",
+            p.report()
+        );
+    }
+    fn replace_after_refusal(f: Field, observe: bool, read: bool) {
+        let mut p = Pair::open(observe);
+        p.refused(f, read);
+        let before = p.device.completed.get();
+        p.send_edit(f, "Plum");
+        p.finish();
+        let snapshot = p.device.record();
+        let latest = p.acked(f);
+        let observed = p.report();
+        p.request_retry();
+        assert_eq!(p.device.record(), snapshot, "{}", p.report());
+        assert_eq!(p.acked(f), latest);
+        assert_eq!(
+            p.device.completed.get(),
+            before.checked_add(1).unwrap(),
+            "{observed}"
+        );
+        p.expect_saved(f, "Plum", 3);
+    }
+    #[test]
+    fn title_waits_for_device() {
+        acknowledged(Field::Title);
+    }
+    #[test]
+    fn body_waits_for_device() {
+        acknowledged(Field::Body);
+    }
+    #[test]
+    fn title_retry_original() {
+        retry(Field::Title, false);
+    }
+    #[test]
+    fn body_retry_original() {
+        retry(Field::Body, false);
+    }
+    #[test]
+    fn observed_body_retry_original() {
+        retry(Field::Body, true);
+    }
+    #[test]
+    fn interrupted_title_retry() {
+        interrupted(Field::Title, false);
+    }
+    #[test]
+    fn interrupted_body_retry() {
+        interrupted(Field::Body, false);
+    }
+    #[test]
+    fn interrupted_observed_body_retry() {
+        interrupted(Field::Body, true);
+    }
+    #[test]
+    fn refused_body_then_title() {
+        newer_field(Field::Body, false);
+    }
+    #[test]
+    fn refused_observed_body_then_title() {
+        newer_field(Field::Body, true);
+    }
+    #[test]
+    fn refused_title_then_body() {
+        newer_field(Field::Title, false);
+    }
+    #[test]
+    fn refused_body_then_new_body() {
+        replace_after_refusal(Field::Body, false, false);
+    }
+    #[test]
+    fn refused_observed_body_then_new_body() {
+        replace_after_refusal(Field::Body, true, false);
+    }
+    #[test]
+    fn refused_title_then_new_title() {
+        replace_after_refusal(Field::Title, false, false);
+    }
+    #[test]
+    fn interrupted_title_then_new_title() {
+        replace_after_refusal(Field::Title, false, true);
+    }
+    #[test]
+    fn interrupted_body_then_new_body() {
+        replace_after_refusal(Field::Body, false, true);
+    }
+    #[test]
+    fn interrupted_observed_body_then_new_body() {
+        replace_after_refusal(Field::Body, true, true);
+    }
+
+    #[test]
+    fn another_writer_changes_the_prefix_while_the_suffix_is_pending() {
+        let mut p = Pair::open(true);
+        p.device.refuse.set(true);
+        p.send_edit(Field::Title, "Orchard?");
+        p.finish();
+        assert_eq!(p.visible(Field::Title), "Orchard?");
+        assert_eq!(p.device.record().0, "Orchard");
+        p.device.refuse.set(false);
+        let view = p.app.view(Level::Root).unwrap();
+        assert_eq!(
+            view.borrow()
+                .edit(&p.title, &tilolang_runtime::Value::text("Old Orchard"))
+                .unwrap(),
+            tilolang_runtime::EditOutcome::Applied
+        );
+        p.finish();
+        p.request_retry();
+        assert_eq!(p.device.record().0, "Old Orchard");
+        assert_eq!(p.visible(Field::Title), "Orchard?");
+        p.send_edit(Field::Title, "Orchard?!");
+        p.finish();
+        p.expect_saved(Field::Title, "Old Orchard?!", 3);
+    }
+
+    #[test]
+    fn retiring_the_document_invalidates_its_retry() {
+        let mut p = Pair::open(true);
+        p.refused(Field::Body, false);
+        let target = p
+            .app
+            .view(Level::Root)
+            .unwrap()
+            .borrow()
+            .bound_field_target(&p.body)
+            .unwrap();
+        let original = p.device.record();
+        p.app.mark_resources_gone(&[target.id_string()], &[]);
+        p.app.sync();
+        p.finish();
+        assert!(p.app.view(Level::Root).is_none());
+        assert_eq!(p.device.record(), original);
+        let offers = p.device.offers.get();
+        p.request_retry();
+        assert_eq!(p.device.offers.get(), offers);
+        assert_eq!(p.device.record().1, "Garden");
+    }
+
+    #[test]
+    fn rich_formatting_survives_a_refusal_and_later_typing() {
+        let mut p = Pair::open(true);
+        let Display::Rich(base) = p.pane.bound_value(&p.body).unwrap() else {
+            panic!("body")
+        };
+        let mut now = base.clone();
+        let block = now.blocks.first_mut().unwrap();
+        block.text.push('?');
+        block.marks.push(rich::Mark {
+            name: "bold".into(),
+            value: rich::Attr::Bool(true),
+            start: 0,
+            end: 3,
+        });
+        p.device.refuse.set(true);
+        p.pane.act(UiEvent::EditRich(
+            p.body.clone(),
+            rich::RichEdits {
+                base,
+                now,
+                record: false,
+                accepted: false,
+            },
+            None,
+        ));
+        p.pane.flush();
+        p.finish();
+        assert_eq!(p.visible(Field::Body), "Garden?");
+        assert_eq!(p.device.record().1, "Garden");
+        p.device.refuse.set(false);
+        p.send_edit(Field::Body, "Garden?!");
+        p.finish();
+        p.expect_saved(Field::Body, "Garden?!", 3);
+        let Display::Rich(saved) = p.pane.bound_value(&p.body).unwrap() else {
+            panic!("body")
+        };
+        assert!(saved.blocks.first().unwrap().marks.iter().any(|m| {
+            m.name == "bold" && m.value == rich::Attr::Bool(true) && (m.start, m.end) == (0, 3)
+        }));
+    }
+
+    #[test]
+    fn a_replacement_is_not_the_base_of_the_failed_title() {
+        let mut p = Pair::open(true);
+        p.refused(Field::Title, false);
+        let view = p.app.view(Level::Root).unwrap();
+        view.borrow()
+            .edit(&p.title, &tilolang_runtime::Value::text("Forest"))
+            .unwrap();
+        p.finish();
+        let offers = p.device.offers.get();
+        p.send_edit(Field::Title, "Plum");
+        p.finish();
+        p.request_retry();
+        assert_eq!(p.device.offers.get(), offers);
+        assert_eq!(p.device.record().0, "Forest");
+        assert_eq!(p.visible(Field::Title), "Plum");
+        assert_eq!(p.acked(Field::Title), 1);
+        assert_ne!(p.state(), "Saved");
+    }
+
+    #[test]
+    fn another_exclamation_in_the_editor_is_not_a_restatement() {
+        let mut p = Pair::open(true);
+        p.pending(Field::Title, true, "Orchard!");
+        p.send_edit(Field::Title, "Orchard!!");
+        p.finish();
+        p.expect_saved(Field::Title, "Orchard!!", 3);
+    }
+
+    #[test]
+    fn saved_base_cannot_replay_or_change_an_unresolved_edit() {
+        for case in [
+            "refusal",
+            "unknown",
+            "different",
+            "moved",
+            "gap",
+            "read_again",
+        ] {
+            let mut p = Pair::open(true);
+            if case == "unknown" {
+                p.device.lose_reply.set(true);
+                p.send_edit(Field::Title, "Orchard!");
+                p.finish();
+            } else {
+                p.pending(Field::Title, case != "refusal", "Orchard!");
+            }
+            if case == "moved" {
+                let view = p.app.view(Level::Root).unwrap();
+                view.borrow()
+                    .edit(&p.title, &tilolang_runtime::Value::text("New Orchard"))
+                    .unwrap();
+                p.finish();
+            }
+            let old = p.device.record();
+            let offers = p.device.offers.get();
+            let target = p.pane.root_target().unwrap().clone();
+            let first = if case == "gap" { 4 } else { 3 };
+            let last = if case == "read_again" { 4 } else { first };
+            for seq in first..=last {
+                if case == "read_again" && seq == 3 {
+                    p.app.host().unwrap().store().moved();
+                    p.device.interrupt.set(Some(Field::Title));
+                }
+                p.pane.tell(ToApp::Splice {
+                    level: Level::Root,
+                    target: target.clone(),
+                    key: p.title.clone(),
+                    seq,
+                    at: 7,
+                    delete: 0,
+                    insert: if case == "different" { "?" } else { "!" }.into(),
+                    shown: "Orchard".into(),
+                    taken_at: None,
+                });
+                p.pane.flush();
+                p.finish();
+                assert_eq!(p.device.interrupt.get(), None);
+                assert_eq!(p.device.record(), old, "{case}");
+                assert_eq!(p.device.offers.get(), offers, "{case}");
+                assert_eq!(p.acked(Field::Title), 1, "{case}");
+                assert_ne!(p.state(), "Saved", "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn append_continues_the_visible_draft_once() {
+        for (field, observe, seed) in [
+            (Field::Title, false, "Orchard"),
+            (Field::Body, false, "Garden"),
+            (Field::Body, true, "Garden"),
+        ] {
+            for read in [false, true] {
+                let mut p = Pair::open(observe);
+                p.pending(field, read, &format!("{seed}?"));
+                let offers = p.device.offers.get();
+                let wanted = format!("{}!", p.visible(field));
+                assert_eq!(wanted, format!("{seed}?!"));
+                p.send_edit(field, &wanted);
+                p.finish();
+                p.expect_saved(field, &wanted, 3);
+                p.request_retry();
+                assert_eq!(p.device.offers.get(), offers.checked_add(1).unwrap());
+                p.expect_saved(field, &wanted, 3);
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_continuation_retries_the_whole_visible_gesture_once() {
+        let mut p = Pair::open(true);
+        p.refused(Field::Body, false);
+        p.device.refuse.set(true);
+        p.send_edit(Field::Body, "Plum");
+        p.finish();
+        assert_eq!(p.device.record().1, "Garden");
+        assert_eq!(p.acked(Field::Body), 1);
+        assert_eq!(p.visible(Field::Body), "Plum");
+        assert!(p.state().starts_with("Failed"));
+        p.device.refuse.set(false);
+        let offers = p.device.offers.get();
+        p.request_retry();
+        p.expect_saved(Field::Body, "Plum", 3);
+        p.request_retry();
+        assert_eq!(p.device.offers.get(), offers.checked_add(1).unwrap());
+    }
+    mod recovery {
+        use super::*;
+
+        fn unknown(f: Field, seed: &str, retry: bool) {
+            let mut p = Pair::open(true);
+            let first = format!("{seed}?");
+            p.device.lose_reply.set(true);
+            p.send_edit(f, &first);
+            p.finish();
+            let record = p.device.record();
+            assert_eq!(
+                if f == Field::Title {
+                    &record.0
+                } else {
+                    &record.1
+                },
+                &first
+            );
+            assert_eq!(p.visible(f), first);
+            assert_eq!(p.acked(f), 1);
+            assert_ne!(p.state(), "Saved");
+            let count = p.device.completed.get();
+            let offers = p.device.offers.get();
+            let mark = p.trace.inbound.borrow().len();
+            if retry {
+                p.request_retry();
+            } else {
+                let next = format!("{}!", p.visible(f));
+                p.send_edit(f, &next);
+                p.finish();
+                assert_eq!(p.visible(f), next, "{}", p.report());
+            }
+            assert_eq!(p.device.record(), record, "{}", p.report());
+            assert_eq!(p.device.completed.get(), count);
+            assert_eq!(p.device.offers.get(), offers);
+            assert_ne!(p.state(), "Saved");
+            assert_eq!(p.acked(f), 1);
+            assert!(
+                p.trace.inbound.borrow()[mark..]
+                    .iter()
+                    .any(|m| matches!(m, ToUi::Notice { .. }))
+            );
+        }
+
+        #[test]
+        fn unknown_title_retry() {
+            unknown(Field::Title, "Orchard", true);
+        }
+        #[test]
+        fn unknown_body_retry() {
+            unknown(Field::Body, "Garden", true);
+        }
+        #[test]
+        fn unknown_title_append() {
+            unknown(Field::Title, "Orchard", false);
+        }
+        #[test]
+        fn unknown_body_append() {
+            unknown(Field::Body, "Garden", false);
+        }
+
+        #[test]
+        fn a_delayed_success_does_not_displace_a_grapheme_edit() {
+            for field in [Field::Title, Field::Body] {
+                let mut p = Pair::open(true);
+                p.send_edit(field, "Cafe\u{301}🦊");
+                p.finish();
+                p.expect_saved(field, "Cafe\u{301}🦊", 2);
+                assert!(p.trace.last_bound.borrow().is_some());
+                let before = p.device.record();
+                p.send_edit(field, "Cafe\u{301}🍐");
+                p.trace.duplicate.set(true);
+                p.pane.receive();
+                assert_eq!(p.visible(field), "Cafe\u{301}🍐");
+                assert_eq!(p.device.record(), before);
+                assert_eq!(p.state(), "Saving");
+                p.finish();
+                p.expect_saved(field, "Cafe\u{301}🍐", 3);
+                p.trace.duplicate.set(true);
+                p.pane.receive();
+                p.expect_saved(field, "Cafe\u{301}🍐", 3);
+            }
+        }
+
+        #[test]
+        fn continuing_denial_keeps_the_draft_and_the_old_record() {
+            let mut p = Pair::open(true);
+            p.refused(Field::Title, false);
+            p.device.refuse.set(true);
+            let count = p.device.completed.get();
+            p.request_retry();
+            p.send_edit(Field::Title, "Plum");
+            p.finish();
+            assert_eq!(p.device.completed.get(), count);
+            assert_eq!(p.device.record().0, "Orchard");
+            assert_eq!(p.visible(Field::Title), "Plum");
+            assert_eq!(p.acked(Field::Title), 1);
+            assert!(p.state().starts_with("Failed"));
+        }
+
+        #[test]
+        fn undo_after_recovery_takes_back_one_accepted_change() {
+            let mut p = Pair::open(true);
+            p.refused(Field::Title, false);
+            p.send_edit(Field::Title, "Plum");
+            p.finish();
+            p.expect_saved(Field::Title, "Plum", 3);
+            p.pane.tell(ToApp::Undo);
+            p.pane.flush();
+            p.app.update();
+            assert!(matches!(
+                p.app.take_history(),
+                Some(tilolang_tilo::instance::HistoryAsk::Undo)
+            ));
+            let host = p.app.host().unwrap();
+            assert_eq!(
+                host.store()
+                    .undo_steps(1, Some(&crate::common::ada()))
+                    .unwrap(),
+                1
+            );
+            p.app.asked_ran();
+            p.app.sync();
+            p.finish();
+            p.request_retry();
+            assert_eq!(p.device.record().0, "Orchard", "{}", p.report());
+            assert_eq!(p.visible(Field::Title), "Orchard");
+        }
+
+        fn competing(field: Field, seed: &str, incoming: &str) {
+            let mut p = Pair::open(true);
+            p.pending(field, false, &format!("{seed}?"));
+            let view = p.app.view(Level::Root).unwrap();
+            let applied = match field {
+                Field::Title => view
+                    .borrow()
+                    .edit(&p.title, &tilolang_runtime::Value::text(incoming)),
+                Field::Body => {
+                    let Some(tilolang_runtime::Value::Rich(value)) =
+                        view.borrow().bound_value(&p.body)
+                    else {
+                        panic!("missing document body")
+                    };
+                    let base = tilolang_runtime::rich::wire_of(&value);
+                    let mut now = base.clone();
+                    now.blocks.first_mut().unwrap().text = incoming.into();
+                    view.borrow().edit_rich(
+                        &p.body,
+                        &rich::RichEdits {
+                            base,
+                            now,
+                            record: false,
+                            accepted: false,
+                        },
+                    )
+                }
+            };
+            assert_eq!(applied.unwrap(), tilolang_runtime::EditOutcome::Applied);
+            p.finish();
+            let before = p.device.record();
+            assert_eq!(
+                if field == Field::Title {
+                    &before.0
+                } else {
+                    &before.1
+                },
+                incoming
+            );
+            let offers = p.device.offers.get();
+            let next = format!("{}!", p.visible(field));
+            assert_eq!(next, format!("{seed}?!"));
+            p.send_edit(field, &next);
+            p.finish();
+            p.request_retry();
+            assert_eq!(p.device.record(), before, "{}", p.report());
+            assert_eq!(p.device.offers.get(), offers);
+            assert_eq!(p.visible(field), next);
+            assert_eq!(p.acked(field), 1);
+            assert_ne!(p.state(), "Saved");
+        }
+
+        #[test]
+        fn matching_insertion() {
+            competing(Field::Title, "Orchard", "Orchard?");
+            competing(Field::Body, "Garden", "Garden?");
+        }
+
+        #[test]
+        fn replacement_title() {
+            competing(Field::Title, "Orchard", "Courtyard");
+        }
+
+        #[test]
+        fn replacement_body() {
+            competing(Field::Body, "Garden", "Gable");
+        }
+
+        #[test]
+        fn a_reused_detail_key_cannot_replay_the_first_document() {
+            let mut p = Pair::open(true);
+            let host = p.app.host().unwrap();
+            let ty = p
+                .app
+                .view(Level::Root)
+                .unwrap()
+                .borrow()
+                .bound_field_target(&p.title)
+                .unwrap()
+                .ty;
+            let a = host.runtime().create(&ty).unwrap();
+            let b = host.runtime().create(&ty).unwrap();
+            let original = host.runtime().read(&a, "title").unwrap();
+            let mut key = None;
+            for (target, text) in [(&a, "First draft"), (&b, "Second title")] {
+                let resource = tilolang_tilo::instance::wire::resource(target);
+                p.pane.tell(ToApp::Open {
+                    resource: resource.clone(),
+                });
+                p.pane.flush();
+                p.finish();
+                assert_eq!(p.pane.detail_target(), Some(&resource));
+                let tree = p.pane.detail_tree().unwrap();
+                let title = format!("{}{}", wire::DETAIL, tree.of_kind("ui.TextInput")[0].key);
+                if let Some(first) = &key {
+                    assert_eq!(first, &title);
+                    let offers = p.device.offers.get();
+                    p.request_retry();
+                    assert_eq!(p.device.offers.get(), offers);
+                    assert!(
+                        !matches!(p.pane.bound_value(&title), Some(Display::Text(s)) if s == "First draft")
+                    );
+                }
+                p.device.refuse.set(target == &a);
+                p.pane.act(UiEvent::Edit(title.clone(), text.into()));
+                p.pane.flush();
+                p.finish();
+                p.device.refuse.set(false);
+                assert!(matches!(p.pane.bound_value(&title), Some(Display::Text(s)) if s == text));
+                if target == &a {
+                    assert!(p.state().starts_with("Failed"));
+                    p.pane.tell(ToApp::Back);
+                    p.pane.flush();
+                    p.finish();
+                    assert!(p.pane.detail_target().is_none());
+                    assert!(p.state().starts_with("Failed"), "{}", p.report());
+                }
+                key = Some(title);
+            }
+            host.store().moved();
+            assert_eq!(host.runtime().read(&a, "title").unwrap(), original);
+            assert_eq!(
+                host.runtime().read(&b, "title").unwrap(),
+                tilolang_runtime::Value::text("Second title")
+            );
+        }
+    }
+}
