@@ -167,3 +167,60 @@ tilo_test_env::scenario! {
         );
     }
 }
+
+#[test]
+fn web_launcher_only_offers_supported_keys() {
+    use tilo_ui_base::i18n::I18nManager;
+    I18nManager::install("en-US", "en-US", &[("en-US", "")]).unwrap();
+    let (host, called) =
+        crate::shell_staged::staged_with_host("the launcher, mail typed", |host| {
+            host.set_words(crate::common::ToolkitWords);
+        });
+    let hints = |style: &str| {
+        set_reading(&host, "tilo.styles", &json!({"current":style,"offered":[]}));
+        let view = desktop(&host);
+        let _ = field(&view);
+        view.tree()
+            .of_kind("ui.KeyHint")
+            .into_iter()
+            .filter_map(|hint| match given(hint.props.get("label")) {
+                Some(Value::Text(label)) => Some(label.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    for (locale, open, more, beside, tab) in [
+        (
+            "en-US",
+            "Open",
+            "More actions",
+            "Open beside",
+            "Open as a tab",
+        ),
+        (
+            "de-DE",
+            "Öffnen",
+            "Weitere Aktionen",
+            "Daneben öffnen",
+            "Als Tab öffnen",
+        ),
+    ] {
+        I18nManager::set_locale(locale);
+        let native = hints("so.tilo.shell:strips");
+        let web = hints("so.tilo.shell:web");
+        assert!(web.iter().any(|label| label == open));
+        for action in [more, beside, tab] {
+            assert!(native.iter().any(|label| label == action));
+            assert!(!web.iter().any(|label| label == action));
+        }
+        let view = desktop(&host);
+        let _ = called.take();
+        view.fire(&field(&view).key, "cancel").unwrap();
+        assert_eq!(called.names().len(), 1);
+        assert_eq!(called.called().1, "show-surface");
+        assert_eq!(
+            given(Some(&called.argument("surface"))),
+            Some(&Value::Text("none".into()))
+        );
+    }
+}

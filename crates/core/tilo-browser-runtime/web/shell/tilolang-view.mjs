@@ -10171,6 +10171,14 @@ export function mountTilolangApp({
     // The IME owns Enter and Escape while a candidate is being chosen.
     // Some browsers finish composition before dispatching the final keydown.
     if (ev.isComposing || ev.keyCode === 229 || ev.defaultPrevented) return;
+    // Web search only supports plain Enter. A focused option is a button,
+    // so cancel its native click as well as the field’s accept event.
+    if (resolvedAppId === 'so.tilo.shell' && ev.key === 'Enter' &&
+        (ev.altKey || ev.ctrlKey || ev.shiftKey || ev.metaKey) &&
+        ev.target?.closest?.('.w-autocomplete')) {
+      ev.preventDefault();
+      return;
+    }
     if (ev.key === 'Escape' && revealed) {
       maskSecret();
       ev.preventDefault();

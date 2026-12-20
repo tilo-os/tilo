@@ -9,9 +9,11 @@ view key_hints_launcher() {
         ui.KeyHint(["Up", "Down"], "Choose")
         ui.KeyHint(["Tab"], "Next group")
         ui.KeyHint(["Enter"], "Open")
-        ui.KeyHint(["Shift", "Enter"], "Open as a tab")
-        ui.KeyHint(["Ctrl", "Enter"], "Open beside")
-        ui.KeyHint(["Alt", "Enter"], "More actions")
+        if shown_style() != "so.tilo.shell:web" {
+            ui.KeyHint(["Shift", "Enter"], "Open as a tab")
+            ui.KeyHint(["Ctrl", "Enter"], "Open beside")
+            ui.KeyHint(["Alt", "Enter"], "More actions")
+        }
         ui.KeyHint(["Esc"], "Close")
     }
 }

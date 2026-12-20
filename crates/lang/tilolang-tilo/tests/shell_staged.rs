@@ -76,7 +76,12 @@ fn built() -> &'static (Vec<tilolang::Compiled>, Vec<tilolang::PackageMeta>) {
 /// The shell over a host that runs it, the packages its scenarios stage loaded beside it, staged
 /// as its scenario `scenario`; what its views call is told to the [`Called`].
 pub(crate) fn staged(scenario: &str) -> (Host, Called) {
+    staged_with_host(scenario, |_| {})
+}
+
+pub(crate) fn staged_with_host(scenario: &str, setup: impl FnOnce(&Host)) -> (Host, Called) {
     let host = Host::new(ada(), || None).unwrap();
+    setup(&host);
     let called = Called::default();
     load(&host, &called);
     host.root_of(SHELL).unwrap();

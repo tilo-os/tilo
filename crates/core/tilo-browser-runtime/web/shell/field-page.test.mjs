@@ -1711,7 +1711,8 @@ test('launcher navigation returns to its rail button and exposes only live searc
     }
     export function web_act(_, raw) {
       const cmd = JSON.parse(raw);
-      if (cmd.event === 'change') return JSON.stringify({ok:true, body:search(!!cmd.value)});
+      if (window.recordLauncher && cmd.kind === "fire") window.recordLauncher.push([cmd.event, cmd.value]);
+      if (cmd.event === "change") return JSON.stringify({ok:true, body:search(!!cmd.value)});
       const call = cmd.event === 'accept'
         ? {app:'so.tilo.session', action:'open-app', argument:{app:'so.tilo.' + cmd.value}}
         : {app:'so.tilo.device', action:'show-surface', argument:{surface:cmd.key === 'grid' ? 'apps' : 'launcher'}};
@@ -1763,8 +1764,29 @@ test('launcher navigation returns to its rail button and exposes only live searc
     combo().dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true, ...ime}));
   }`);
   assert.equal(await tab.evaluate('document.activeElement === combo()'), true);
+  await tab.evaluate("window.recordLauncher = []");
+  const modifiedEnter = async () => {
+    for (const [key, code, modifiers] of [
+      ["Alt", "AltLeft", 1], ["Control", "ControlLeft", 2],
+      ["Meta", "MetaLeft", 4], ["Shift", "ShiftLeft", 8],
+    ]) {
+      await tab.send("Input.dispatchKeyEvent", {type:"rawKeyDown", key, code, modifiers});
+      await tab.send("Input.dispatchKeyEvent", {type:"rawKeyDown", key:"Enter", code:"Enter", modifiers});
+      await tab.send("Input.dispatchKeyEvent", {type:"keyUp", key:"Enter", code:"Enter", modifiers});
+      await tab.send("Input.dispatchKeyEvent", {type:"keyUp", key, code, modifiers:0});
+      assert.deepEqual(await tab.evaluate("window.recordLauncher"), []);
+    }
+  };
+  await tab.evaluate(`for (const ime of [{isComposing:true}, {keyCode:229}]) {
+    combo().dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", bubbles:true, ...ime}));
+  }`);
+  assert.deepEqual(await tab.evaluate("window.recordLauncher"), []);
+  await modifiedEnter();
+  assert.equal(await tab.evaluate("combo()?.checkVisibility() && document.activeElement === combo()"), true);
   await press('ArrowDown');
   assert.equal(await tab.evaluate('document.activeElement.getAttribute("role")'), 'option');
+  await modifiedEnter();
+  assert.equal(await tab.evaluate("document.activeElement.matches('.w-ac-item:focus')"), true);
   await press('Escape');
   assert.equal(await tab.evaluate('document.activeElement.dataset.k'), 'grid');
   await tab.evaluate('hit("find")');
@@ -1774,6 +1796,9 @@ test('launcher navigation returns to its rail button and exposes only live searc
   assert.deepEqual(await tab.evaluate(`[combo().value, combo().getAttribute('aria-expanded'),
     combo().hasAttribute('aria-controls'), combo().hasAttribute('aria-activedescendant')]`),
     ['xyz', 'false', false, false]);
+  await tab.evaluate("window.recordLauncher = []");
+  await modifiedEnter();
+  assert.equal(await tab.evaluate("document.activeElement === combo()"), true);
   await tab.evaluate('rail.click()');
   assert.equal(await tab.evaluate('document.activeElement.dataset.k'), 'find');
   await tab.evaluate('hit("find")');
@@ -1783,9 +1808,11 @@ test('launcher navigation returns to its rail button and exposes only live searc
   assert.equal(await tab.evaluate('!combo() && document.activeElement === other'), true);
   await tab.evaluate('hit("find")');
   await tab.waitFor('combo() && document.activeElement === combo()', {timeout:3000});
+  await tab.evaluate("window.recordLauncher = []");
   await press('Enter');
   await tab.waitFor('!combo() && document.title.startsWith("Notes")', {timeout:3000});
   assert.equal(await tab.evaluate('document.activeElement.matches(".w-split-primary textarea")'), true);
+  assert.deepEqual(await tab.evaluate("window.recordLauncher"), [["accept", "notes"]]);
   await tab.evaluate('shell.dispose()');
 });
 
