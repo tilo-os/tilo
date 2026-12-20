@@ -525,6 +525,55 @@ fn card_hover_settles_without_moving_the_target() {
 }
 
 #[test]
+fn a_row_with_tools_frames_its_content_and_keeps_keyboard_focus_visible() {
+    for theme in [Theme::light(), Theme::dark(), Theme::high_contrast()] {
+        let task = ListRow::new("task", "Book the van")
+            .card()
+            .action(Icon::Check, "Complete", || {})
+            .on_activate(|| {});
+        let open = ListRow::new("open", "Open project")
+            .card()
+            .on_activate(|| {});
+        let mut driver = Driver::new_with_theme(
+            tilo_ui_app::State::new(),
+            Box::new(Container::new().with_child(Box::new(
+                Column::new().push(Box::new(task)).push(Box::new(open)),
+            ))),
+            (400, 300),
+            theme.clone(),
+        );
+        let tree = driver.inspection();
+        let task = rect(find(&tree.root, "task"));
+        let open = rect(find(&tree.root, "open"));
+        let pixels = driver.render_rgba();
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "pixel coordinates inside the rendered frame"
+        )]
+        let offset = |r: Rect| (r.center().y as usize * 400 + r.x0.round() as usize) * 4;
+        let edge = |r| &pixels[offset(r)..offset(r) + 3];
+        assert_eq!(
+            edge(task) == edge(open),
+            theme.colors_are_forced(),
+            "{}",
+            theme.name
+        );
+        assert!(driver.tab(false).is_some());
+        driver.relayout();
+        assert_eq!(rect(find(&driver.inspection().root, "task")), task);
+        // The ring sits just outside the row, away from its revealed action.
+        let ring = offset(task) - 8..offset(task);
+        assert_ne!(
+            driver.render_rgba()[ring.clone()],
+            pixels[ring],
+            "{}",
+            theme.name
+        );
+    }
+}
+
+#[test]
 fn row_card_hover_enters_and_leaves_without_moving_content() {
     for reduced in [false, true] {
         let row = ListRow::new("open", "Release notes")

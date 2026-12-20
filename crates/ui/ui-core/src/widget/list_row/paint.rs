@@ -165,7 +165,10 @@ impl ListRowFace<'_> {
                 self.interaction,
                 under,
                 self.selected,
-                true,
+                // Like a card with tools, a row with its own controls frames
+                // content. Keep this independent of which actions are visible.
+                self.actions.is_empty()
+                    && !matches!(self.leading, Some(RowLeading::Checkbox { .. })),
             );
             (colors.surfaces.raised, under)
         } else {
