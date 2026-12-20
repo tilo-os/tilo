@@ -1,6 +1,7 @@
 """Run the installed desktop's tab check against a scripted AT-SPI window list."""
 import contextlib
 import io
+import json
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,40 @@ with patch.object(sys, "path", [str(ROOT / "tools"), *sys.path]):
 
 
 class InstalledDesktopTabs(unittest.TestCase):
+    def test_search_opening_during_launcher_lookup_is_left_open(self):
+        shell = client.AtspiClient("fixture", "session")
+        launcher = {"/dock": ("Launcher", ["org.a11y.atspi.Action"])}
+        visible = {**launcher, "/query": (client.APP_QUERY, ["org.a11y.atspi.EditableText"])}
+        with (
+            patch.object(client, "window_nodes", side_effect=[launcher, visible]),
+            patch.object(client, "wait_for_shell_node", return_value="/dock"),
+            patch.object(shell, "call") as press,
+        ):
+            self.assertEqual(client.open_search_field(shell), "/query")
+        press.assert_not_called()
+
+    def test_page_must_appear_in_the_requested_window_in_one_frame(self):
+        store = client.AtspiClient("fixture", "session@/store")
+
+        def frame(*labels):
+            items = [
+                [["session", path], None, ["session", parent], 0, 0, [], name]
+                for path, parent, name in labels
+            ]
+            return json.dumps({"data": [items]})
+
+        page = ("/store", "/", "App Store")
+        steam = ("/steam", "/store", "Steam")
+        warning = ("/warning", "/store", "Only built for x86_64")
+        frames = [
+            frame(page, steam, ("/other", "/", warning[2])),
+            frame(page, warning),
+            frame(page, steam, warning),
+        ]
+        with patch.object(client, "command", side_effect=frames) as bus:
+            client.check_launch(store, 0, "App Store", ("Steam", "Only built for x86_64"))
+        self.assertEqual(bus.call_count, 3)
+
     def test_editor_failure_survives_a_blocked_close(self):
         with (
             patch.object(client, "package_id_for", return_value="so.tilo.notes"),

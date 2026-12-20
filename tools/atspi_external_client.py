@@ -924,15 +924,16 @@ def close_app(pid: int) -> None:
 
 
 def wait_for_tree(client: AtspiClient, names: tuple[str, ...], subject: str) -> dict[str, str]:
+    """Match all names in one frame of this window, including a page opened by Search."""
     deadline = time.monotonic() + START_TIMEOUT_SECONDS
     latest: dict[str, str] = {}
     while time.monotonic() < deadline:
         try:
-            latest = client.tree()
+            latest = app_labels(client)
         except CheckError:
             time.sleep(POLL_SECONDS)
             continue
-        if all(client.named(latest, expected) for expected in names):
+        if all(name in latest.values() for name in names):
             return latest
         time.sleep(POLL_SECONDS)
     observed = "\n".join(sorted(set(latest.values())))
@@ -1659,13 +1660,15 @@ def search_field(shell: AtspiClient) -> str | None:
     return None
 
 
-def wait_for_search_field(shell: AtspiClient) -> str:
+def wait_for_search_field(shell: AtspiClient, *, activated: bool = False) -> str:
     deadline = time.monotonic() + LAUNCH_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
         if field := search_field(shell):
             return field
         time.sleep(POLL_SECONDS * 4)
-    raise CheckError(f"the session exposed no editable {APP_QUERY!r} over AT-SPI")
+    if activated:
+        raise CheckError(f"{OPEN_APP_ACTION!r} accepted the press but never exposed {APP_QUERY!r}")
+    raise CheckError("Search disappeared while waiting for results")
 
 
 def open_search_field(shell: AtspiClient) -> str:
@@ -1673,10 +1676,14 @@ def open_search_field(shell: AtspiClient) -> str:
     if field := search_field(shell):
         return field
     opener = wait_for_shell_node(shell, OPEN_APP_ACTION)
+    # The live walk can span several frames while the previous window closes.
+    # If Search appeared in the meantime the same press would dismiss it.
+    if field := search_field(shell):
+        return field
     result = shell.call(opener, "org.a11y.atspi.Action.DoAction", "0")
     if "true" not in result:
         raise CheckError(f"AT-SPI {OPEN_APP_ACTION!r} was rejected: {result.strip()}")
-    return wait_for_search_field(shell)
+    return wait_for_search_field(shell, activated=True)
 
 
 def osk_search(address: str, fifo: Path) -> None:
@@ -1711,7 +1718,7 @@ def osk_search(address: str, fifo: Path) -> None:
         tree = wait_for_tree(shell, ("On-screen keyboard", *word), "on-screen keyboard")
         targets = []
         for letter in word:
-            keys = shell.clickable(tree, letter)
+            keys = [path for path, name in tree.items() if name == letter and shell.offers_click(path)]
             if len(keys) != 1:
                 raise CheckError(f"expected one {letter!r} key, found {len(keys)}")
             rect = extents_reply(
