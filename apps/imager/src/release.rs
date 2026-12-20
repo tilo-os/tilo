@@ -1,7 +1,7 @@
 //! The trusted Tilo release catalogue, and downloading a medium whose bytes it verified.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use tilo_net::http::fetch;
 
 use crate::model::{Source, TiloRelease};
-use crate::verified_cache::{Cache, message as cache_message};
+use crate::verified_cache::{Cache, Staging, message as cache_message};
 
 const BUNDLED_CATALOG: &str = include_str!(concat!(env!("OUT_DIR"), "/release-catalog.json"));
 
@@ -770,53 +770,8 @@ pub fn verified_image_observed(
 
     let compressed = File::open(&archive_part)
         .map_err(|error| format!("Could not open the verified installer: {error}"))?;
-    let mut decoder = ZstdFrames::new(BufReader::new(compressed));
-    let mut staging = cache
-        .staging()
-        .map_err(|error| cache_message("Tilo installer", error))?;
-    let expanded = &mut staging.file;
-    let mut expanded_size = 0_u64;
-    let mut buffer = vec![0_u8; 1024 * 1024].into_boxed_slice();
-    while expanded_size <= release.size {
-        if control.is_cancelled() {
-            return Err("Tilo installer download cancelled.".into());
-        }
-        let allowed = release
-            .size
-            .saturating_add(1)
-            .saturating_sub(expanded_size)
-            .min(buffer.len() as u64) as usize;
-        if allowed == 0 {
-            break;
-        }
-        let writable = buffer
-            .get_mut(..allowed)
-            .ok_or_else(|| "Could not bound the expanded Tilo installer.".to_string())?;
-        let read = decoder
-            .read(writable)
-            .map_err(|error| format!("Could not unpack the Tilo installer: {error}"))?;
-        if read == 0 {
-            break;
-        }
-        let chunk = buffer
-            .get(..read)
-            .ok_or_else(|| "Could not bound the expanded Tilo installer.".to_string())?;
-        expanded
-            .write_all(chunk)
-            .map_err(|error| format!("Could not unpack the Tilo installer: {error}"))?;
-        expanded_size = expanded_size.saturating_add(read as u64);
-        notify(DownloadEvent::Expanding {
-            written: expanded_size,
-            total: release.size,
-        });
-    }
-    expanded
-        .flush()
-        .map_err(|error| format!("Could not save the expanded installer: {error}"))?;
+    let staging = unpack_image(&cache, compressed, release.size, control, notify)?;
     notify(DownloadEvent::Verifying);
-    if expanded_size != release.size {
-        return Err("The expanded Tilo installer did not match its signed catalog.".into());
-    }
     let image = cache
         .publish(
             staging,
@@ -833,6 +788,87 @@ pub fn verified_image_observed(
         })?;
     let _ = fs::remove_file(&archive_part);
     source_for(release, &image)
+}
+
+/// Only fresh cache files can skip zeroes. The drive writer must still
+/// overwrite old data, including the empty regions of the image.
+fn unpack_image(
+    cache: &Cache,
+    compressed: impl Read,
+    size: u64,
+    control: &DownloadControl,
+    notify: &mut dyn FnMut(DownloadEvent),
+) -> Result<Staging, String> {
+    let mut staging = cache
+        .staging()
+        .map_err(|error| cache_message("Tilo installer", error))?;
+    let expanded = &mut staging.file;
+    let sparse = enable_sparse(expanded);
+    let mut decoder = ZstdFrames::new(BufReader::new(compressed)).take(size.saturating_add(1));
+    let mut buffer = vec![0_u8; 1024 * 1024].into_boxed_slice();
+    let mut written = 0_u64;
+    let mismatch = "The expanded Tilo installer did not match its signed catalog.";
+    let unpack_error = |error| format!("Could not unpack the Tilo installer: {error}");
+    loop {
+        if control.is_cancelled() {
+            return Err("Tilo installer download cancelled.".into());
+        }
+        let read = decoder.read(&mut buffer).map_err(unpack_error)?;
+        if read == 0 {
+            break;
+        }
+        let chunk = buffer.get(..read).ok_or(mismatch)?;
+        written = written
+            .checked_add(read as u64)
+            .filter(|&n| n <= size)
+            .ok_or(mismatch)?;
+        if sparse && chunk.iter().all(|&byte| byte == 0) {
+            expanded
+                .seek(SeekFrom::Start(written))
+                .map_err(unpack_error)?;
+        } else {
+            expanded.write_all(chunk).map_err(unpack_error)?;
+        }
+        notify(DownloadEvent::Expanding {
+            written,
+            total: size,
+        });
+    }
+    if written != size {
+        return Err(mismatch.into());
+    }
+    // A seek through the final zeroes alone does not extend the file.
+    expanded.set_len(size).map_err(unpack_error)?;
+    Ok(staging)
+}
+
+#[cfg(not(windows))]
+fn enable_sparse(_: &File) -> bool {
+    // Seeking past EOF leaves holes where the filesystem supports them.
+    true
+}
+
+#[cfg(windows)]
+fn enable_sparse(file: &File) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use std::ptr;
+    use windows_sys::Win32::System::{IO::DeviceIoControl, Ioctl::FSCTL_SET_SPARSE};
+
+    let mut returned = 0;
+    // SAFETY: the borrowed file stays open for the synchronous call. This
+    // control needs no buffers. Unsupported volumes use ordinary writes.
+    unsafe {
+        DeviceIoControl(
+            file.as_raw_handle(),
+            FSCTL_SET_SPARSE,
+            ptr::null(),
+            0,
+            ptr::null_mut(),
+            0,
+            &raw mut returned,
+            ptr::null_mut(),
+        ) != 0
+    }
 }
 
 fn source_for(release: &TiloRelease, image: &Path) -> Result<Source, String> {
@@ -1554,6 +1590,36 @@ mod internal_catalog_tests {
                     assert!(parse_catalog(&changed).is_err());
                 }
             }
+        }
+
+        phase empty_regions_survive_unpacking_and_cache_verification;
+        {
+            use ruzstd::encoding::{CompressionLevel, compress_to_vec};
+            let dir = tempfile::tempdir().unwrap();
+            let cache = Cache::open(dir.path()).unwrap();
+            let zeros = vec![0_u8; 2 * 1024 * 1024 + 17];
+            let image = [zeros.as_slice(), b"boot files", zeros.as_slice()].concat();
+            let size = image.len() as u64;
+            let digest = hex::encode(Sha256::digest(&image));
+            let archive = compress_to_vec(image.as_slice(), CompressionLevel::Fastest);
+            let control = DownloadControl::default();
+            let unpack = |size, notify: &mut dyn FnMut(DownloadEvent)| {
+                unpack_image(&cache, archive.as_slice(), size, &control, notify)
+            };
+            for wrong_size in [size - 1, size + 1] {
+                assert!(unpack(wrong_size, &mut |_| {}).is_err());
+            }
+            let mut progress = 0;
+            let staging = unpack(size, &mut |event| {
+                if let DownloadEvent::Expanding { written, .. } = event {
+                    progress = written;
+                }
+            }).unwrap();
+            assert_eq!(progress, size);
+            let path = cache.publish(staging, "test.img", size, &digest, &control.0).unwrap();
+            assert_eq!(fs::read(path).unwrap(), image);
+            assert!(unpack(size, &mut |_| control.cancel()).is_err());
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
         }
 
         phase zstd_frames_decode_back_to_back_frames_in_small_reads;
