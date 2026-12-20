@@ -296,6 +296,7 @@ check runs on a native KVM worker.
 | Editing and saving | `t test os-acceptance-lean-aarch64 --input tracks=notes` | Type and save text, nest a paragraph and paste a picture in Notes |
 | History and startup | `t test os-acceptance-lean-aarch64 --input tracks=history` | Reopen a long note, inspect its history and measure startup |
 | Keyboard and touch | `t test os-acceptance-lean-aarch64 --input tracks=input` | Hot-plug a keyboard, type by touch, lock and unlock |
+| Browser | `t test os-acceptance-lean-aarch64 --input tracks=browser` | Open Browser, type a local URL and verify the guest served the page and Browser displayed its title |
 | App updates and Store | `t test os-acceptance-lean-aarch64 --input tracks=updates` | Update and roll back Notes, check runtime compatibility and run the management commands’ help in Terminal |
 | Flathub | `t test os-acceptance-lean-aarch64 --input tracks=flatpak` | Review processor compatibility, install and open an app, then uninstall it and check its data |
 | Installed desktop | `t test os-acceptance-lean-aarch64 --input tracks=desktop` | Check the boot entries and run the desktop journeys in one session, including the browser, App Store and Flatpak |

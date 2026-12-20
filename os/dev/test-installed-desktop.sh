@@ -9,11 +9,12 @@
 # test-only minting or bypass enters the image.
 #
 # Usage: os/dev/test-installed-desktop.sh DISK_QCOW2 [--out DIR] [--display gl|2d]
-#                                         [--base-digest sha256:...] [--admin-only|--call-only|--flatpak-only|--notes-only|--history-only|--input-only|--updates-only]
+#                                         [--base-digest sha256:...] [--admin-only|--browser-only|--call-only|--flatpak-only|--notes-only|--history-only|--input-only|--updates-only]
 # --admin-only stops after first use and the device admin actions.
 # --flatpak-only installs, opens and removes a Flathub app.
 # --call-only starts a call from search in the new workspace.
 # --notes-only also creates a note and checks saving, nesting and pasting an image.
+# --browser-only opens Browser and loads a page served in the guest.
 # --updates-only exercises packaged launches, updates and rollback.
 # --input-only checks hot-plug, touch typing, lock and unlock.
 # --history-only exercises sustained typing, reopening and History.
@@ -34,7 +35,7 @@ base_digest=""
 focus=
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --admin-only|--call-only|--flatpak-only|--notes-only|--history-only|--input-only|--updates-only) focus=$1; shift ;;
+    --admin-only|--browser-only|--call-only|--flatpak-only|--notes-only|--history-only|--input-only|--updates-only) focus=$1; shift ;;
     --out) out="${2:?--out needs a directory}"; shift 2 ;;
     --display) display="${2:?--display needs gl or 2d}"; shift 2 ;;
     --base-digest) base_digest="${2:?--base-digest needs a digest}"; shift 2 ;;
@@ -456,6 +457,38 @@ check_flatpak() {
   VM_KEYS="$vm" RUNNER="$vm ssh" "$repo/os/tests/booted_flatpak_lifecycle.sh"
 }
 
+check_browser() {
+  local page_log page_check page_url
+  # Browser renders a page through its Chromium engine runtime: it opens through
+  # the app palette's action, the page comes from a server in the guest, the
+  # address arrives on the real keyboard, and the loaded page's title is read
+  # back over AT-SPI.
+  page_log="$TILO_RUN/browser-page.log"
+  at "Browser's page"
+  "$vm" test installed-atspi-apps.sh page > "$page_log" 2>&1 &
+  page_check=$!
+  page_url=""
+  for _ in $(seq 1 240); do
+    page_url="$(sed -n 's/^ready //p' "$page_log")"
+    [ -n "$page_url" ] && break
+    kill -0 "$page_check" 2>/dev/null || break
+    sleep 1
+  done
+  if [ -z "$page_url" ]; then
+    cat "$page_log"
+    die "Browser never offered its address field"
+  fi
+  "$vm" keys ctrl-l
+  "$vm" type "$page_url"
+  "$vm" keys ret
+  if ! wait "$page_check"; then
+    cat "$page_log"
+    session_journal
+    die "Browser did not render the guest's page"
+  fi
+  cat "$page_log"
+}
+
 start_call() {
   at "starting a call from search"
   # A new private workspace has no call card. The workspace action is still in search.
@@ -467,7 +500,9 @@ if [[ -n $focus ]]; then
   if [[ $focus == --notes-only || $focus == --history-only ]]; then
     "$vm" test native-atspi-smoke.sh auth
   fi
-  if [[ $focus == --call-only ]]; then
+  if [[ $focus == --browser-only ]]; then
+    check_browser
+  elif [[ $focus == --call-only ]]; then
     start_call
   elif [[ $focus == --flatpak-only ]]; then
     check_flatpak
@@ -545,34 +580,7 @@ at 'the installed apps'
 "$vm" test installed-atspi-apps.sh 'card "Connect an agent" Console --expect "Set up your agent"'
 start_call
 
-# Browser renders a page through its Chromium engine runtime: it opens through
-# the app palette's action, the page comes from a server in the guest, the
-# address arrives on the real keyboard, and the loaded page's title is read
-# back over AT-SPI.
-page_log="$TILO_RUN/browser-page.log"
-at "Browser's page"
-"$vm" test installed-atspi-apps.sh page > "$page_log" 2>&1 &
-page_check=$!
-page_url=""
-for _ in $(seq 1 240); do
-  page_url="$(sed -n 's/^ready //p' "$page_log")"
-  [ -n "$page_url" ] && break
-  kill -0 "$page_check" 2>/dev/null || break
-  sleep 1
-done
-if [ -z "$page_url" ]; then
-  cat "$page_log"
-  die "Browser never offered its address field"
-fi
-"$vm" keys ctrl-l
-"$vm" type "$page_url"
-"$vm" keys ret
-if ! wait "$page_check"; then
-  cat "$page_log"
-  session_journal
-  die "Browser did not render the guest's page"
-fi
-cat "$page_log"
+check_browser
 
 # Super+T duplicates the active window. A single window gains a two-tab strip.
 new_tab_check() {
