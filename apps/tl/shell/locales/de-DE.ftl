@@ -3464,3 +3464,15 @@ d-tuuyyhf4 = Name der Vorlage
 d-s2sudn6v = Fensterschaltflächen
     .w-window-buttons = Fensterschaltflächen
     .w-window-buttons-2 = Fensterschaltflächen: { $label }
+
+d-3agf2qxz = Dockname
+    .w-left-dock = Linkes Dock
+    .w-right-dock = Rechtes Dock
+    .w-top-dock = Oberes Dock
+    .w-bottom-dock = Unteres Dock
+
+d-ilmjwkmf = Ziel der Verknüpfung
+    .w-to-left-dock = Ins linke Dock
+    .w-to-right-dock = Ins rechte Dock
+    .w-to-top-dock = Ins obere Dock
+    .w-to-bottom-dock = Ins untere Dock

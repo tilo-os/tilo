@@ -494,6 +494,27 @@ view shortcut_row(s: Shell, item: DockItem, extra: Option<ExtraDock>) {
     }
 }
 
+fn dock_name(edge: Edge) -> Text {
+    if edge == .left {
+        std.say("Left dock")
+    } else if edge == .right {
+        std.say("Right dock")
+    } else if edge == .top { std.say("Top dock") } else { std.say("Bottom dock") }
+}
+
+view shortcut_destination(s: Shell, item: DockItem, extra: Option<ExtraDock>) {
+    let edge = extra?.edge ?? s.dock_edge
+    let destination = if let d = extra { d.id() } else { "dock" }
+    let label = if edge == .left {
+        std.say("To left dock")
+    } else if edge == .right {
+        std.say("To right dock")
+    } else if edge == .top { std.say("To top dock") } else { std.say("To bottom dock") }
+    ui.Button(label, icon: edge.icon()) {
+        on press: transfer_shortcut(s, s.editing, destination, item.key)
+    }
+}
+
 // Move only a saved shortcut. Resolve both docks again at activation, so
 // a menu left open across a removal cannot discard the original shortcut.
 action transfer_shortcut(s: Shell, source: Text, destination: Text, key: Text) (
@@ -591,15 +612,19 @@ view shortcut_tools(s: Shell, item: DockItem, extra: Option<ExtraDock>, keys: Li
         )
         let main = extra != .none and s.dock_shown and not s.dock_items.any(i -> i.key == item.key)
         if item.key != "launcher" and (main or not others.is_empty()) {
-            ui.MenuButton("Move to dock", icon: .arrow_up_down) {
-                if main {
-                    ui.MenuItem(s.dock_edge.label()) {
-                        on choose: transfer_shortcut(s, s.editing, "dock", item.key)
+            if main and others.is_empty() or not main and others.count() == 1 {
+                shortcut_destination(s, item, others.first())
+            } else {
+                ui.MenuButton("Move to dock", icon: .arrow_up_down) {
+                    if main {
+                        ui.MenuItem(dock_name(s.dock_edge), icon: s.dock_edge.icon()) {
+                            on choose: transfer_shortcut(s, s.editing, "dock", item.key)
+                        }
                     }
-                }
-                for other in others {
-                    ui.MenuItem(other.edge.label()) {
-                        on choose: transfer_shortcut(s, s.editing, other.id(), item.key)
+                    for other in others {
+                        ui.MenuItem(dock_name(other.edge), icon: other.edge.icon()) {
+                            on choose: transfer_shortcut(s, s.editing, other.id(), item.key)
+                        }
                     }
                 }
             }
@@ -888,7 +913,11 @@ view edit_panel(
                         } else if s.editing == "bar" {
                             std.say("Top bar")
                         } else {
-                            if let extra = selected { extra.edge.label() } else { std.say("Dock") }
+                            if not compact and not s.docks.is_empty() {
+                                dock_name(selected?.edge ?? s.dock_edge)
+                            } else if let extra = selected {
+                                extra.edge.label()
+                            } else { std.say("Dock") }
                         }
                         // Move the selected element from the inspector on small screens.
                         // The dock keeps its real size and every shortcut stays reachable.
@@ -910,11 +939,21 @@ view edit_panel(
                             ui.MenuItem("Top bar", checked: s.editing == "bar") {
                                 on choose: edit_desktop(s, "bar")
                             }
-                            ui.MenuItem("Dock", checked: s.editing == "dock") {
+                            ui.MenuItem(
+                                if s.docks.is_empty() {
+                                    std.say("Dock")
+                                } else { dock_name(s.dock_edge) },
+                                icon: s.dock_edge.icon(),
+                                checked: s.editing == "dock",
+                            ) {
                                 on choose: edit_desktop(s, "dock")
                             }
                             for d in s.docks {
-                                ui.MenuItem(d.edge.label(), checked: s.editing == d.id()) {
+                                ui.MenuItem(
+                                    dock_name(d.edge),
+                                    icon: d.edge.icon(),
+                                    checked: s.editing == d.id(),
+                                ) {
                                     on choose: edit_desktop(s, d.id())
                                 }
                             }
@@ -925,7 +964,11 @@ view edit_panel(
                             }
                             if not inline_add {
                                 for edge in free {
-                                    ui.MenuItem(edge.label(), group: "Add dock", icon: .plus) {
+                                    ui.MenuItem(
+                                        dock_name(edge),
+                                        group: "Add dock",
+                                        icon: edge.icon(),
+                                    ) {
                                         on choose: add_dock(s, edge)
                                     }
                                 }
@@ -940,7 +983,7 @@ view edit_panel(
                         if inline_add and not free.is_empty() {
                             ui.MenuButton("Add dock", icon: .plus, icon_only: true) {
                                 for edge in free {
-                                    ui.MenuItem(edge.label()) {
+                                    ui.MenuItem(dock_name(edge), icon: edge.icon()) {
                                         on choose: add_dock(s, edge)
                                     }
                                 }
@@ -1004,13 +1047,7 @@ view edit_panel(
                                                         ui.Segment(
                                                             edge.label(),
                                                             icon: if compact and width < 272.0 {
-                                                                if edge == .top {
-                                                                    .panel_top
-                                                                } else if edge == .bottom {
-                                                                    .panel_bottom
-                                                                } else if edge == .left {
-                                                                    .panel_left
-                                                                } else { .panel_right }
+                                                                edge.icon()
                                                             },
                                                             chosen: (selected?.edge ?? s.dock_edge)
                                                                 == edge,

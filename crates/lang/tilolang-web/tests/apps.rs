@@ -3520,6 +3520,45 @@ fn check_dock_resize(scenario: &str, position: fn(f64) -> [f64; 2]) {
 }
 
 #[test]
+fn desktop_editor_moves_the_selected_shortcut_and_badge_between_docks() {
+    let page = open(
+        &files_json(&app_files()),
+        "apps/tl/shell",
+        r#"{"scenario":"editing a dock shortcut","width":1280,"height":800}"#,
+    );
+    let shell = handle(&page);
+    let body = page["body"].as_str().unwrap();
+    let moved = fire(shell, button_with_label(body, ">To bottom dock</span>"));
+    let body = moved["body"].as_str().unwrap();
+    let (left, bottom) = body.split_once(r#"data-title="Dock""#).unwrap();
+    assert!(!left.contains(r#"data-title="Mail""#));
+    assert!(
+        bottom
+            .split_once(r#"data-title="Mail""#)
+            .unwrap()
+            .1
+            .split("</button>")
+            .next()
+            .unwrap()
+            .contains(">12</span>")
+    );
+    let back = fire(shell, button_with_label(body, ">To left dock</span>"));
+    let body = back["body"].as_str().unwrap();
+    let (left, bottom) = body.split_once(r#"data-title="Dock""#).unwrap();
+    assert!(
+        left.split_once(r#"data-title="Mail""#)
+            .unwrap()
+            .1
+            .split("</button>")
+            .next()
+            .unwrap()
+            .contains(">12</span>")
+    );
+    assert!(!bottom.contains(r#"data-title="Mail""#));
+    assert!(tilolang_web::app_close(shell));
+}
+
+#[test]
 fn moving_shortcuts_in_the_inspector_and_on_the_dock_changes_one_order() {
     fn run(body: &str, index: usize) -> (&str, Vec<&str>, Vec<&str>) {
         let part = body.split("class=\"w-drag-run\"").nth(index).unwrap();

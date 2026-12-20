@@ -9,13 +9,13 @@
 /// The edge of the screen a part rides.
 enum Edge {
     /// Top
-    top
+    top (icon: .panel_top)
     /// Bottom
-    bottom
+    bottom (icon: .panel_bottom)
     /// Left
-    left
+    left (icon: .panel_left)
     /// Right
-    right
+    right (icon: .panel_right)
 }
 
 /// The corner of the display the cards of what is live dock in.
