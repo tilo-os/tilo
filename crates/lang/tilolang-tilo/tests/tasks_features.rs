@@ -1437,11 +1437,10 @@ fn a_task_page_shows_its_number_and_its_status() {
     assert!(shown.contains("#1"), "and its number: {shown}");
 }
 
-/// A project's title stands on a line that wraps: beside it the window's views and the "…" it
-/// keeps its commands behind share that line, and wrap onto the next one of a narrow page rather
-/// than standing over each other.
+/// The shared window bar carries the project name and actions across views.
+/// A second title row would take space from the description on a narrow page.
 #[test]
-fn the_line_beside_a_project_pages_title_wraps() {
+fn a_project_page_keeps_rename_and_view_switching_in_one_bar() {
     let (ada, root) = workspace();
     let made = plan(&ada, &root, "Launch");
     ada.commit();
@@ -1450,8 +1449,6 @@ fn the_line_beside_a_project_pages_title_wraps() {
     };
     let mut view = ada.host.open_resource(&at.target, None).unwrap();
     view.poll_patches().unwrap();
-    // The window switches the project's views from the bar: find the page among them, which is
-    // the one whose title input holds what the work goes towards.
     let tabs = key_of(&view, "ui.ViewTabs", &|_| true);
     let pages = view.tree().of_kind("ui.Segment").len();
     let mut found = None;
@@ -1467,7 +1464,7 @@ fn the_line_beside_a_project_pages_title_wraps() {
             .tree()
             .of_kind("ui.TextInput")
             .iter()
-            .any(|input| input.props.get("placeholder") == Some(&Value::text("Enter name")));
+            .any(|input| input.props.get("placeholder") == Some(&Value::text("Add someone")));
         if page {
             found = Some(index);
             break;
@@ -1477,35 +1474,21 @@ fn the_line_beside_a_project_pages_title_wraps() {
         found.is_some(),
         "the project's page among the window's {pages} views"
     );
-    // A project's page is one of the views that share its title's line, and its own actions
-    // stand behind the line's "…".
-    let line = view
-        .tree()
-        .of_kind("row")
-        .into_iter()
-        .find(|row| row.key.ends_with("~line"))
-        .unwrap_or_else(|| panic!("the title's line: {:#?}", view.tree()));
-    // The title spans the line and wraps its own words, so the views and the "…" beside it stay
-    // at the line's end at every width: the line itself never wraps under them.
-    let title = line
-        .of_kind("ui.TextInput")
-        .into_iter()
-        .find(|input| input.props.get("title") == Some(&Value::Bool(true)))
-        .unwrap_or_else(|| panic!("the title's own field on its line: {line:#?}"));
-    assert_eq!(
-        title.props.get("fill"),
-        Some(&Value::Float(1.0)),
-        "the title spans its line: {title:#?}"
+    let tree = view.tree();
+    assert_eq!(tree.of_kind("ui.ViewTabs").len(), 1);
+    assert!(
+        tree.of_kind("ui.TextInput")
+            .iter()
+            .all(|input| input.props.get("title") != Some(&Value::Bool(true))),
+        "the page does not repeat the window title"
     );
-    assert_ne!(
-        line.props.get("wrap"),
-        Some(&Value::Bool(true)),
-        "the line does not wrap, so what stands beside the title keeps to its end: {line:#?}"
-    );
-    for kind in ["ui.ViewTabs", "ui.MenuButton"] {
+    for label in ["Rename…", "Delete project"] {
         assert!(
-            line.children.iter().any(|child| child.kind == kind),
-            "the {kind} shares the title's line: {line:#?}"
+            tree.of_kind("ui.Button").iter().any(|item| {
+                item.props.get("label") == Some(&Value::text(label))
+                    && item.props.get("in_menu") == Some(&Value::Bool(true))
+            }),
+            "the window menu offers {label}"
         );
     }
 }

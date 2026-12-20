@@ -1326,8 +1326,8 @@ fn showing_a_file_opens_the_folder_that_holds_it_with_the_file_chosen() {
         "the inspector says where it stands: {words:?}"
     );
     assert!(
-        words.iter().any(|text| text.contains("# Plan")),
-        "the inspector reads its first words: {words:?}"
+        words.iter().any(|text| text == "Plan"),
+        "the inspector renders the Markdown heading: {words:?}"
     );
 }
 
