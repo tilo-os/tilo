@@ -1502,7 +1502,6 @@ d-mtmufg3w = Aufgabenseite
     .w-waiting-for-2 = Wartet auf { $what }
 
 d-fxb6wc2q = Projektseite
-    .w-enter-name = Namen eingeben
     .w-tasks-documents-and-people-for-as = Aufgaben, Dokumente und Personen, solange es weitergeht.
     .w-tasks-documents-and-people-until-it = Aufgaben, Dokumente und Personen, bis es erledigt ist.
     .w-add-description = Beschreibung hinzufügen

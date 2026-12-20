@@ -2783,6 +2783,10 @@ view home(t: Tasks) {
     state opened: Option<Task> = .none
     // What the bar's search holds: it narrows the chosen place's tasks.
     state searched: Text = ""
+    // Keep the project selected in the window's sidebar when opened directly.
+    on show(p: Project): set(chosen, "project:{p.name}")
+        .then(set(opened, .none))
+        .then(open(p, view: project_list))
     // A task the chosen place already lists opens where it stands, so a row chosen there does
     // not move the window; one the place does not list moves the window to the place that does.
     on show(x: Task): if chosen_items(root Tasks, chosen).contains(x) {
@@ -3668,18 +3672,9 @@ view project_page(p: Project) {
     state whom: Text
     state doing: Text
     let working = project_items(tasks, p)
-    std.document(p) {
-        stack(gap: .group) {
+    std.page(p) {
+        content: {
             stack(gap: .related) {
-                // The page's title is the input the window's own bar names it by, alone on its
-                // line: what the window puts beside a title stands there.
-                ui.TextInput(
-                    bind: p.name,
-                    placeholder: "Enter name",
-                    title: true,
-                    min: 4rem,
-                    fill: 1.0,
-                )
                 // Whether it is a project or an area is the field's own chip, and what the one
                 // the project is says of the work it holds.
                 facts(p)
@@ -3709,15 +3704,21 @@ view project_page(p: Project) {
                 }
                 // Someone is involved by name and by what they do there: the role is read as it
                 // stands when they are added, and both fields clear for the next person.
-                row(gap: .related) {
-                    ui.TextInput(bind: whom, placeholder: "Add someone", fill: 1.0) {
+                row(gap: .related, wrap: true) {
+                    ui.TextInput(bind: whom, placeholder: "Add someone", fill, min: 12rem) {
                         on submit: involve(p, whom, doing).then(set(whom, "")).then(set(doing, ""))
                     }
-                    ui.TextInput(bind: doing, placeholder: "Enter role", fill: 1.0) {
-                        on submit: involve(p, whom, doing).then(set(whom, "")).then(set(doing, ""))
-                    }
-                    ui.Button("Add", icon: .plus) {
-                        on press: involve(p, whom, doing).then(set(whom, "")).then(set(doing, ""))
+                    row(fill, min: 12rem, gap: .related) {
+                        ui.TextInput(bind: doing, placeholder: "Enter role", fill: 1.0) {
+                            on submit: involve(p, whom, doing)
+                                .then(set(whom, ""))
+                                .then(set(doing, ""))
+                        }
+                        ui.Button("Add", icon: .plus) {
+                            on press: involve(p, whom, doing)
+                                .then(set(whom, ""))
+                                .then(set(doing, ""))
+                        }
                     }
                 }
             }
