@@ -2375,8 +2375,8 @@ mod task_detail_input {
             .expect("status");
         assert!(select.contains("selected>Backlog</option>"));
         let option = select
-            .split_once(">Todo</option>")
-            .expect("Todo")
+            .split_once(">To do</option>")
+            .expect("To do")
             .0
             .rsplit_once("<option ")
             .expect("option")
@@ -2397,8 +2397,8 @@ mod task_detail_input {
         let shown = written["body"].as_str().expect("detail");
         assert!(shown.contains(text));
         let moved = todo(h, shown);
-        let shown = moved["body"].as_str().expect("Todo");
-        assert!(shown.contains("selected>Todo</option>"));
+        let shown = moved["body"].as_str().expect("To do");
+        assert!(shown.contains("selected>To do</option>"));
         assert!(shown.contains(">Check the Aster shelter</textarea>"));
         assert!(shown.contains(text));
         let call = &moved["pressed"][0];

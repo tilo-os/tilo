@@ -576,7 +576,7 @@ tilo_test_env::scenario! {
             lists(&view),
             [
                 (Some("Backlog".to_owned()), Some(2), ids(&[&boxes, &tape])),
-                (Some("Todo".to_owned()), Some(0), vec![]),
+                (Some("To do".to_owned()), Some(0), vec![]),
                 (Some("In progress".to_owned()), Some(1), ids(&[&kitchen])),
                 (Some("In review".to_owned()), Some(0), vec![]),
                 (Some("Done".to_owned()), Some(1), ids(&[&books])),
@@ -1015,7 +1015,7 @@ fn on_a_projects_board_a_dropped_task_lands_in_its_column_where_it_was_dropped()
                 Some(4),
                 ids(&[&boxes, &van, &books, &bedworkspace])
             ),
-            (Some("Todo".to_owned()), Some(0), vec![]),
+            (Some("To do".to_owned()), Some(0), vec![]),
             (Some("In progress".to_owned()), Some(0), vec![]),
             (Some("In review".to_owned()), Some(0), vec![]),
             (Some("Done".to_owned()), Some(0), vec![]),
@@ -1044,7 +1044,7 @@ fn on_a_projects_board_a_dropped_task_lands_in_its_column_where_it_was_dropped()
         lists(&view),
         [
             (Some("Backlog".to_owned()), Some(1), ids(&[&bedworkspace])),
-            (Some("Todo".to_owned()), Some(0), vec![]),
+            (Some("To do".to_owned()), Some(0), vec![]),
             (
                 Some("In progress".to_owned()),
                 Some(3),

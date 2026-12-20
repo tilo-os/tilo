@@ -33,7 +33,7 @@ enum Priority {
 enum Status {
     /// Backlog
     backlog
-    /// Todo
+    /// To do
     todo (icon: .circle)
     /// In progress
     in_progress (icon: .circle_dot, tone: .info)
@@ -3053,7 +3053,7 @@ view board(t: Tasks) {
                             // A step under a task of the same place stands with it, never
                             // as a card of its own.
                             let cards = found.filter(x -> x.status == s and x.parent == .none)
-                            let name = status_word(s)
+                            let name = s.label()
                             ui.BoardList(title: name, count: cards.counted()) {
                                 on drop(moved: Task, at: Int): set_status(moved, s, at)
                                 foot: {
@@ -3305,7 +3305,7 @@ view project_board(p: Project) {
             ui.Board(name: p.name) {
                 for s in cases(Status) {
                     let cards = column(.some(p), s)
-                    let name = status_word(s)
+                    let name = s.label()
                     ui.BoardList(title: name, count: cards.counted()) {
                         on drop(moved: Task, at: Int): set_status(moved, s, at)
                         foot: {
@@ -3347,7 +3347,7 @@ view task_card(t: Task, p: Option<Project>) {
         menu: {
             for s in cases(Status) {
                 if t.status != s {
-                    ui.MenuItem("Move to {status_word(s)}", icon: .arrow_right) {
+                    ui.MenuItem("Move to “{s.label()}”", icon: .arrow_right) {
                         on choose: set_status(t, s, 0)
                     }
                 }
@@ -3355,17 +3355,6 @@ view task_card(t: Task, p: Option<Project>) {
         }
         task_row(t, p, false, .none, true, false)
     }
-}
-
-/// Where a task stands in its work, in the word a row says it in.
-fn status_word(s: Status) -> Text {
-    if s == .backlog {
-        "Backlog"
-    } else if s == .todo {
-        "To do"
-    } else if s == .in_progress {
-        "In progress"
-    } else if s == .in_review { "In review" } else if s == .done { "Done" } else { "Cancelled" }
 }
 
 /// Clearing the day leaves a preferred time for rescheduling. Only dated tasks show it.
@@ -3423,9 +3412,7 @@ view task_row_body(
     let due: Option<Date> = if day { .none } else { own_due(t, under) }
     let standing = if card {
         subtask_count(t) ?? ""
-    } else if t.status == .backlog or history and t.status == .done {
-        ""
-    } else { status_word(t.status) }
+    } else if t.status == .backlog or history and t.status == .done { "" } else { t.status.label() }
     // A row says its task's number, but never beside the page that says it too: `#12` stands
     // once, in the page while the page is open and in the row while it is not.
     let value = if beside {
@@ -3784,7 +3771,7 @@ view project_page(p: Project) {
                             ui.ListRow(
                                 x.title,
                                 item: x,
-                                secondary: status_word(x.status),
+                                secondary: x.status.label(),
                                 value: "#{x.number}",
                             )
                         }

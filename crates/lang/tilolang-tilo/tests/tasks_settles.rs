@@ -298,7 +298,7 @@ fn task_choices_follow_the_language_without_changing_the_pick() {
                 labels(&status),
                 [
                     "Backlog",
-                    "Todo",
+                    "Zu tun",
                     "In Arbeit",
                     "In Prüfung",
                     "Erledigt",
@@ -319,7 +319,7 @@ fn task_choices_follow_the_language_without_changing_the_pick() {
                 labels(&status),
                 [
                     "Backlog",
-                    "Todo",
+                    "To do",
                     "In progress",
                     "In review",
                     "Done",

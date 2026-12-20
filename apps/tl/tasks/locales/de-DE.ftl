@@ -577,7 +577,7 @@ d-lst5n5qw = Status
 
 d-gifhllm2 = Backlog
 
-d-ecladcck = Todo
+d-ecladcck = Zu tun
 
 d-743ubdnw = In Arbeit
 
@@ -1357,14 +1357,6 @@ d-tpvjqy5m = Erledigte löschen~present
 
 d-r4h2vkz7 = Anhalten~present
 
-d-m4774i4j = Statuswort
-    .w-backlog = Backlog
-    .w-to-do = Zu tun
-    .w-in-progress = In Arbeit
-    .w-in-review = In Prüfung
-    .w-done = Erledigt
-    .w-cancelled = Verworfen
-
 d-plfyddic = entscheidet über einen Vorschlag
 
 d-k37u66va = erteilt einen Auftrag
@@ -1479,7 +1471,7 @@ d-gu3twlv2 = Projektboard
     .w-new-task-in = Neue Aufgabe in „{ $name }“
 
 d-hc5ndp4x = Aufgabenkarte
-    .w-move-to = Verschieben nach { $status_word }
+    .w-move-to = Verschieben nach „{ $label }“
 
 d-w63ba6ad = Aufgabenzeile
 d-baznzvvc = Inhalt der Aufgabenzeile

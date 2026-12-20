@@ -736,8 +736,8 @@ fn a_sidebar_place_a_menu_command_and_a_row_are_pressed_by_their_keys_in_another
     );
 }
 
-/// The commands of a card's menu that run one action with another argument — Move to Todo,
-/// Move to Done — say apart what they do by that argument, and say the same after the window is
+/// The commands of a card's menu that run one action with another argument — Move to “To do”,
+/// Move to “Done” — say apart what they do by that argument, and say the same after the window is
 /// opened again on the same workspace: what tells them apart is the status each moves to, never
 /// something of the session's. The card's menu opens by a right-click first, and by the card's
 /// identity after the restart.
@@ -787,8 +787,8 @@ fn commands_of_one_action_say_apart_their_arguments_and_keep_them_after_a_restar
             session.settle();
         }
         (
-            session.identity_starting("Move to Todo"),
-            session.identity_starting("Move to Done"),
+            session.identity_starting("Move to “To do”"),
+            session.identity_starting("Move to “Done”"),
         )
     };
     let first = {
@@ -804,9 +804,9 @@ fn commands_of_one_action_say_apart_their_arguments_and_keep_them_after_a_restar
         session.settle();
         moves(&mut session)
     };
-    let (backlog, done) = &first;
-    assert_ne!(backlog, done, "each command says what it moves the task to");
-    for said in [backlog, done] {
+    let (todo, done) = &first;
+    assert_ne!(todo, done, "each command says what it moves the task to");
+    for said in [todo, done] {
         assert!(
             said.ends_with("\u{1f}set_status"),
             "each still ends at the action it runs: {said:?}"
