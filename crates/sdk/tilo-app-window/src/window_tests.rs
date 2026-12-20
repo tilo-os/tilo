@@ -8587,6 +8587,53 @@ fn open_page(app: &mut local::End, harness: &mut ui::headless::Driver, page: &[T
     harness.relayout();
 }
 
+#[test]
+fn a_begun_entry_clears_only_after_its_blur_and_save_land() {
+    for refused in [false, true] {
+        let mut page = drafting_page(Level::Root, note("a"));
+        let ToUi::Open { tree, .. } = &mut page[0] else {
+            panic!("drafting_page must open the entry")
+        };
+        for event in ["begin", "blur"] {
+            tree.children[0]
+                .events
+                .insert(event.to_owned(), wire::Event::default());
+        }
+        let (mut app, mut harness) = drawn(&page);
+        type_into(&mut harness, "entry", "Call");
+        open_page(
+            &mut app,
+            &mut harness,
+            &[
+                ToUi::Save(wire::SaveStatus::Saving),
+                ToUi::Took { fired: 1 },
+            ],
+        );
+        harness.click_named("form~tags").unwrap();
+        drawn_window(&mut harness).flush();
+        open_page(&mut app, &mut harness, &[ToUi::Took { fired: 2 }]);
+        assert_eq!(
+            shown_value(&harness, "Add a subtask").as_deref(),
+            Some("Call")
+        );
+        let status = if refused {
+            wire::SaveStatus::Failed("Out of space".into())
+        } else {
+            wire::SaveStatus::Saved
+        };
+        open_page(&mut app, &mut harness, &[ToUi::Save(status)]);
+        assert_eq!(
+            shown_value(&harness, "Add a subtask").unwrap_or_default(),
+            if refused { "Call" } else { "" }
+        );
+        assert!(
+            sent(&mut app)
+                .iter()
+                .any(|m| matches!(m, ToApp::Fire { event, .. } if event == "blur"))
+        );
+    }
+}
+
 /// A page that opens on another resource starts its entry empty: the letter typed into the
 /// "Add a subtask" of the task before it is no part of the one now shown, though both pages draw
 /// the entry under the same key.

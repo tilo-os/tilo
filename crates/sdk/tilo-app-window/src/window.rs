@@ -432,6 +432,9 @@ pub struct AppWindow {
     /// types into one is that record's text as a whole, never a splice against text the app has
     /// not sent back.
     began: HashSet<String>,
+    /// Entries that lost focus after creating an item. Keep their local text until
+    /// the app has taken the blur and confirmed the save.
+    ended_entries: HashSet<String>,
     /// The resource each level last showed: an unbound field's draft (a task's "Add a subtask")
     /// is what the person typed for it, and a level that opens another resource starts its fields
     /// empty, while one that opens the same resource again keeps them.
@@ -909,6 +912,7 @@ impl AppWindow {
             bound: Rc::default(),
             texts: HashMap::new(),
             began: HashSet::new(),
+            ended_entries: HashSet::new(),
             drafted_for: HashMap::new(),
             begun: None,
             seqs: HashMap::new(),
@@ -1860,6 +1864,17 @@ impl AppWindow {
         }
         if self.fired <= self.took {
             self.opened = None;
+            if self.app_saved && !self.ended_entries.is_empty() {
+                // Reset only the local draft. An empty edit here would erase the
+                // title of the item the person just made.
+                self.reconciler
+                    .borrow_mut()
+                    .clear_texts(|key| self.ended_entries.contains(key));
+                for key in self.ended_entries.drain() {
+                    self.texts.remove(&key);
+                    self.bound.borrow_mut().remove(&key);
+                }
+            }
         }
         if let Some(front) = front {
             self.show_content(match front {
@@ -2175,6 +2190,7 @@ impl AppWindow {
         });
         self.bound.borrow_mut().retain(|key, _| !ours(key));
         self.texts.retain(|key, _| !ours(key));
+        self.ended_entries.retain(|key| !ours(key));
         self.seqs.retain(|key, _| !ours(key));
         let waiting = !self.awaiting_edits.is_empty();
         self.persisting.retain(|key| !ours(key));
@@ -2318,6 +2334,9 @@ impl AppWindow {
     /// nothing until it stalls, one the store took says nothing a person waited for, and one it
     /// refused stands with "Try again" until a save lands.
     fn saved(&mut self, status: wire::SaveStatus) {
+        if matches!(status, wire::SaveStatus::Failed(_)) {
+            self.ended_entries.clear();
+        }
         self.saving = matches!(status, wire::SaveStatus::Saving);
         if matches!(status, wire::SaveStatus::Saved) {
             self.persisting.clear();
@@ -3847,8 +3866,18 @@ impl AppWindow {
             && name.as_str() == "begin"
         {
             self.texts.insert(key.clone(), text.clone());
+            self.ended_entries.remove(key);
             self.began.insert(key.clone());
             self.begun = Some((level_of(key).0, text.clone(), self.pointed_after));
+        }
+    }
+
+    /// All typing before this blur has gone to the record. The next edit
+    /// starts a new entry, even when it arrives before the app replies.
+    fn finish_entry(&mut self, key: &str, event: &str) {
+        if event == "blur" && self.began.remove(key) {
+            self.ended_entries.insert(key.to_owned());
+            self.begun = None;
         }
     }
 
@@ -3944,6 +3973,7 @@ impl AppWindow {
                 }
             }
             UiEvent::Fire(key, event, value, gesture) => {
+                self.finish_entry(&key, &event);
                 let (level, key) = level_of(&key);
                 ToApp::Fire {
                     level,
@@ -3986,6 +4016,7 @@ impl AppWindow {
     /// The bound control `composed` now holds `text`: a splice of what it showed when it edits
     /// text, the new text when it edits another value (a number, a date).
     fn edit(&mut self, composed: &str, text: String) -> Option<ToApp> {
+        self.ended_entries.remove(composed);
         if self.page_binding.draft.as_deref() == Some(composed) {
             self.page_binding.draft = None;
         }
