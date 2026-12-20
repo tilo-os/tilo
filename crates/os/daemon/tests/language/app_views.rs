@@ -635,3 +635,33 @@ fn a_person_watching_a_note_distinguishes_task_invocations() {
         );
     });
 }
+
+/// Browser needs an additional bundle made after the shared runtimes leave staging.
+#[cfg(target_os = "linux")]
+#[test]
+fn browser_runtime_reuses_the_published_font_directory() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    let _installed =
+        test_server::apps::install(&root.join("app"), &root.join("data"), &["browser"]);
+    let libs = &test_server::dev_apps::runtimes().libs;
+    assert!(
+        libs.iter()
+            .any(|lib| lib.ends_with("fonts") && lib.is_dir())
+    );
+
+    // Relocation must not make a genuinely missing input optional.
+    let missing = root.join("absent.so");
+    let built = runtime_bundle::build_bundle_with(
+        &root.join("missing"),
+        "thin-1",
+        &runtime_bundle::BuildOptions {
+            extra_libs: std::slice::from_ref(&missing),
+            ..runtime_bundle::BuildOptions::default()
+        },
+    );
+    assert!(matches!(
+        built,
+        Err(runtime_bundle::BundleError::IncludeMissing { path }) if path == missing
+    ));
+}

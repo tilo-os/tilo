@@ -919,10 +919,10 @@ pub fn runtimes() -> &'static Runtimes {
             trusted: root.join("trusted-publishers.txt"),
             publisher: root.join(PUBLISHER),
             libs: std::fs::read_to_string(root.join(LIBRARIES))
-                .unwrap_or_default()
+                .expect("the completed runtime lists its libraries")
                 .lines()
                 .filter(|line| !line.is_empty())
-                .map(PathBuf::from)
+                .map(|path| root.join(path))
                 .collect(),
         }
     })
@@ -942,7 +942,7 @@ const LIBRARIES: &str = "libraries";
 fn runtimes_revision() -> String {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     // What this builder writes, so a cache an earlier one made is never read as this one's.
-    "runtimes-v1".hash(&mut hasher);
+    "runtimes-v2".hash(&mut hasher);
     for (name, binary) in [
         ("tilolang-process", "tilolang-process"),
         ("launcher", "tilo-launcher"),
@@ -1048,6 +1048,8 @@ fn build_runtimes(root: &Path) {
         .expect("the Tilo runtime");
         let mut listed = String::new();
         for library in &libraries {
+            // The staging directory moves. Keep its font link relative and loader paths absolute.
+            let library = library.strip_prefix(root).unwrap_or(library);
             writeln!(listed, "{}", library.display()).expect("writing a path into a string");
         }
         std::fs::write(root.join(LIBRARIES), listed).expect("the libraries the runtime carries");
