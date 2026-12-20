@@ -5,6 +5,7 @@ tilolang-home-heading = Apps
 tilolang-home-empty = No apps are installed.
 tilolang-open-failed = This app could not be opened.
 tilolang-open-write-refused = This workspace blocked a change the app needs to start.
+tilolang-save-write-refused = This workspace blocked the change.
 tilolang-disconnected = This app stopped responding
 tilolang-reopen = Close this window and open the app again.
 tilolang-view-failed = This couldn't be shown

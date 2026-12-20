@@ -106,9 +106,9 @@ fn a_refused_change_says_so_and_keeps_the_bar_and_the_page() {
     session.window.type_text("Q3 Planning");
     session.settle();
     let said = ui::window_toolbar::notice().expect("the bar says the change was refused");
-    assert!(
-        said.text.starts_with("Save failed"),
-        "the bar says the save failed: {said:?}"
+    assert_eq!(
+        said.text, "Save failed: This workspace blocked the change.",
+        "admission details stay out of the toolbar"
     );
     assert_eq!(
         stands(&mut session),

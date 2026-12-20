@@ -2885,7 +2885,7 @@ impl Instance {
         }
         match self.store.take_refusal() {
             Some(why) => {
-                let said = refusal_words(&why);
+                let said = refusal_words(self.platform.as_ref(), &why);
                 self.refused = self.failed_act();
                 self.save_live = None;
                 self.tell_save(ui::SaveStatus::Failed(said.clone()));
@@ -5326,8 +5326,18 @@ pub fn cases(host: &Host, id: &str) -> Vec<wire::Case> {
 /// workspace's own words when it refused the write, which are written for the person. Any other
 /// failure (a lost connection, a store error) is plumbing: it goes to the log, and the empty text
 /// has the window say only that the change is not stored yet.
-fn refusal_words(why: &str) -> String {
-    if let Some(said) = why.strip_prefix("refused: ") {
+fn refusal_words(platform: &dyn Platform, why: &str) -> String {
+    let refused = why.strip_prefix("refused: ");
+    // Both the local store and a remote refusal can carry a diagnostic
+    // with serialized actors and a signing device. Keep it out of the bar.
+    if refused
+        .unwrap_or(why)
+        .starts_with("document change forbidden:")
+    {
+        tracing::warn!(why, "the workspace refused a document change");
+        return platform.phrase("tilolang-save-write-refused", &[]);
+    }
+    if let Some(said) = refused {
         return said.to_owned();
     }
     tracing::warn!(why, "a write did not reach the workspace");
