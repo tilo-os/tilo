@@ -144,6 +144,39 @@ fn submit_provider(open: &mut ViewInstance, sent: &Sent, enter: bool) {
 }
 
 #[test]
+fn leaving_model_setup_keeps_the_first_question_in_the_same_composer() {
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    models(&ada, false);
+    agents(&ada, false);
+    let mut open = window(&ada);
+    let sent = provider_host(&ada);
+    let input = key_of(&open, "ui.RichInput");
+    let question = "Which meetings moved this week?";
+    open.edit(&input, &Value::Rich(RichValue::from_text(question)))
+        .unwrap();
+    open.poll_patches().unwrap();
+    for exit in ["act_secondary", "dismiss"] {
+        let choose = button_in(&mut open, "Choose a model");
+        open.fire(&choose, "press").unwrap();
+        open.poll_patches().unwrap();
+        choose_provider(&mut open, "Claude");
+        let key = key_of(&open, "ui.TextInput");
+        assert_eq!(open.bound_value(&key), Some(Value::text("")));
+        open.edit(&key, &Value::text("discarded")).unwrap();
+        open.poll_patches().unwrap();
+        let dialog = key_of(&open, "ui.ModalDialog");
+        open.fire(&dialog, exit).unwrap();
+        open.poll_patches().unwrap();
+        assert!(open.tree().first_of_kind("ui.ModalDialog").is_none());
+        assert_eq!(key_of(&open, "ui.RichInput"), input);
+        assert!(
+            matches!(open.bound_value(&input), Some(Value::Rich(r)) if r.written_text() == question)
+        );
+        assert!(sent.calls().is_empty());
+    }
+}
+
+#[test]
 fn choosing_an_api_key_adds_the_matching_provider_only_on_submit() {
     for (title, preset) in [("Claude", "anthropic"), ("Gemini", "gemini")] {
         let ada = workspace(Arc::new(AtomicBool::new(false)));
