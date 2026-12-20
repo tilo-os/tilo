@@ -6449,15 +6449,21 @@ requires = ["os=windows"]
 default = false
 
 [[check]]
-name = "wine/windows-x86_64-install"
+name = "{lane}/windows-x86_64-install"
 # Fetches from mirrors, registries and release hosts no fixed list names.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/windows/wine-test.sh install /target/windows/x86_64/package"
-needs = ["package/windows-x86_64"]
+run = "bash tools/ci/windows/wine-test.sh install /target/windows/x86_64/{directory}"
+needs = ["{producer}/windows-x86_64"]
 # The 32-bit Inno Setup tools need WoW64 in a guest kernel.
 isolation = "vm"
 requires = ["arch=x86_64"]
 default = false
+on = ["{trigger}"]
+[check.matrix]
+lane = [
+    { lane = "wine", producer = "package", directory = "package", trigger = "dispatch" },
+    { lane = "release", producer = "sign", directory = "signed", trigger = "tag:imager-v*" },
+]
 
 # ---- The standalone Linux installer
 # The AppImage tools package/linux-{arch} runs: pinned in os/external-assets/github-assets.tsv.
@@ -6510,18 +6516,22 @@ arch = ["x86_64", "aarch64"]
 
 # Each Linux download installed and started on a machine that did not build it.
 [[check]]
-name = "install/linux-{arch}"
+name = "{lane}/linux-{arch}"
 # Fetches the Flatpak runtime from Flathub: no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/linux-imager/install.sh {arch} /target/linux/{arch}/package"
-needs = ["package/linux-{arch}"]
+run = "bash tools/ci/linux-imager/install.sh {arch} /target/linux/{arch}/{directory}"
+needs = ["{producer}/linux-{arch}"]
 # Use the same clean Fedora base on ARM64 and x86-64. ci-fast is x86-64 only.
 image = "registry.fedoraproject.org/fedora:44@sha256:55159f5c92b7baf5f1c1ca1d727c95e77a4cb77c0829b2c11740a700ff4ea02b"
 requires = ["arch={arch}"]
 isolation = "vm"
-on = ["idle:120m"]
+on = ["{trigger}"]
 [check.matrix]
 arch = ["x86_64", "aarch64"]
+lane = [
+    { lane = "install", producer = "package", directory = "package", trigger = "idle:120m" },
+    { lane = "release/install", producer = "sign", directory = "signed", trigger = "tag:imager-v*" },
+]
 
 [[check]]
 name = "package/windows-winget"
@@ -6610,7 +6620,8 @@ outputs = ["/target/imager-release/assets/**"]
 on = ["idle:120m"]
 
 # A tag's release: the signed set of every platform and the signed media, gathered and checked the
-# same way, then published once every download has been installed and started.
+# same way. The install jobs consume the signed files. sign/macos itself
+# mounts the signed, notarized DMG and opens the installer before returning.
 [[check]]
 name = "publish-github-release"
 # Publishes with a stored token, to hosts no fixed list names.
@@ -6621,7 +6632,7 @@ bash tools/ci/imager-release/assets.sh gather /target/imager-release/published "
 apps/imager/packaging/publish-github-release.sh /target/imager-release/published
 """
 outputs = ["/target/imager-release/published/**"]
-needs = ["release/internal-cycle-x86_64", "release/internal-cycle-aarch64", "publish-internal-bundle-x86_64", "publish-internal-bundle-aarch64", "sign/linux-x86_64", "sign/linux-aarch64", "sign/windows-x86_64", "sign/windows-aarch64", "sign/macos-x86_64", "sign/macos-aarch64", "sign/medium-x86_64", "sign/medium-aarch64", "install/linux-x86_64", "install/linux-aarch64", "wine/windows-x86_64-install", "install/macos-x86_64", "install/macos-aarch64"]
+needs = ["release/internal-cycle-x86_64", "release/internal-cycle-aarch64", "publish-internal-bundle-x86_64", "publish-internal-bundle-aarch64", "sign/linux-x86_64", "sign/linux-aarch64", "sign/windows-x86_64", "sign/windows-aarch64", "sign/macos-x86_64", "sign/macos-aarch64", "sign/medium-x86_64", "sign/medium-aarch64", "release/install/linux-x86_64", "release/install/linux-aarch64", "release/windows-x86_64-install"]
 image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
 env = { TILO_RELEASE_REPOSITORY = "tilo-os/releases" }
 requires = ["arch=x86_64"]

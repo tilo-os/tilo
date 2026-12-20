@@ -2,6 +2,7 @@
 installed before anything is published, and the real release check refuses an
 incomplete, corrupt or (on a tag) unsigned set."""
 import hashlib
+import itertools
 import json
 import os
 from pathlib import Path
@@ -20,9 +21,9 @@ def checks():
     """Every check of t.toml by name, its matrix expanded."""
     found = {}
     for check in tomllib.loads((ROOT / "t.toml").read_text())["check"]:
-        arches = check.get("matrix", {}).get("arch", [None])
-        for row in arches:
-            values = row if isinstance(row, dict) else {"arch": row}
+        matrix = check.get("matrix", {})
+        for row, lane in itertools.product(matrix.get("arch", [None]), matrix.get("lane", [{}])):
+            values = dict(row if isinstance(row, dict) else {"arch": row}, **lane)
 
             def expand(text):
                 for key, value in values.items():
@@ -30,7 +31,12 @@ def checks():
                         text = text.replace("{" + key + "}", value)
                 return text
 
-            found[expand(check["name"])] = {**check, "needs": [expand(need) for need in check.get("needs", [])]}
+            found[expand(check["name"])] = {
+                **check,
+                "needs": [expand(need) for need in check.get("needs", [])],
+                "on": [expand(trigger) for trigger in check.get("on", [])],
+                "run": expand(check.get("run", "")),
+            }
     return found
 
 
@@ -219,10 +225,17 @@ print(args[args.index("--scenario") + 1], Path(args[args.index("--imager") + 1])
         publish = found["publish-github-release"]
         self.assertEqual(["tag:imager-v*"], publish["on"])
         for arch in ARCHES:
-            for gate in (f"install/linux-{arch}", f"install/macos-{arch}", f"sign/linux-{arch}",
+            for gate in (f"release/install/linux-{arch}", f"sign/linux-{arch}",
                          f"sign/windows-{arch}", f"sign/macos-{arch}", f"sign/medium-{arch}"):
                 self.assertIn(gate, publish["needs"])
-        self.assertIn("wine/windows-x86_64-install", publish["needs"])
+            install = found[f"release/install/linux-{arch}"]
+            self.assertEqual([f"sign/linux-{arch}"], install["needs"])
+            self.assertIn(f"/target/linux/{arch}/signed", install["run"])
+            self.assertEqual(["tag:imager-v*"], install["on"])
+        self.assertIn("release/windows-x86_64-install", publish["needs"])
+        windows = found["release/windows-x86_64-install"]
+        self.assertEqual(["sign/windows-x86_64"], windows["needs"])
+        self.assertIn("/target/windows/x86_64/signed", windows["run"])
         # The dry run never waits on a tag's signing; the tag gathers the signed set itself.
         self.assertTrue(idle(found["release-assets/imager"]["on"]), found["release-assets/imager"]["on"])
         for surface in ("publish-winget", "publish-homebrew-tap"):

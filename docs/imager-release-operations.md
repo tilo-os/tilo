@@ -5,10 +5,10 @@ filenames and tag prefixes keep `Imager` for compatibility.
 
 ## What every head of main gets
 
-The table shows which builds have a separate installation check. Windows
-package startup under Wine covers x86-64 only.
+Wine checks the x86-64 Windows installation, shortcut and removal.
+Launch the installed app on Windows to check its interface.
 
-| Platform | Built and packaged | Installed and started |
+| Platform | Built and packaged | Installation check |
 |---|---|---|
 | Linux x86-64, ARM64 | `package/linux-{arch}`: tarball, AppImage, Flatpak (`tools/ci/linux-imager/package.sh`) | `install/linux-{arch}`: each one in a clean image (`tools/ci/linux-imager/install.sh`) |
 | Windows x86-64, ARM64 | `build/windows-{arch}`, `package/windows-{arch}`: portable `.exe`, `.zip`, setup `.exe` | `wine/windows-x86_64-install` |
@@ -249,8 +249,9 @@ testing is possible. The release catalogue refuses these builds before signing.
    if offered extra media formats, **Not now**. On the welcome screen,
    **Take a tour** walks through four pages. **Continue to desktop** skips
    the tour. The VM exercises the tour and checks the installed desktop.
-   Publication of either internal bundle requires both cycles and the x86-64
-   internal install test. These VM tests do not qualify any physical model.
+   Publication of either internal bundle requires both medium cycles and
+   both signed Linux USB-free installation cycles. These VM tests do not
+   qualify any physical model.
    Verify boot, recovery and device support on each model before listing it.
 
 ## Publishing a release
@@ -262,12 +263,15 @@ tag, then:
    its public half and fingerprint; `sign/medium-{arch}` signs the installer
    medium with the same key; `sign/windows-{arch}` Authenticode-signs the
    Windows packages; the macOS checks sign and notarize theirs.
-2. `release-assets/imager` takes the signed outputs and requires every
-   signature.
+2. `release/install/linux-{arch}` installs and starts each signed Linux
+   download in a clean guest. `release/windows-x86_64-install` runs the signed
+   setup under Wine and compares the installed program with the signed EXE.
+   `sign/macos-{arch}` verifies Gatekeeper acceptance and starts the app
+   directly from the notarized DMG. Windows ARM64 still needs a native test.
 3. `publish-github-release` creates the immutable GitHub release in
    `tilo-os/releases` (`apps/imager/packaging/publish-github-release.sh`), after
    `verify-linux-release.sh` authenticates the Linux trust bundle. It needs every
-   install check above to have passed.
+   release installation check to have passed.
 4. `publish-winget`, `publish-homebrew-tap` with the `homebrew-{formula,cask}-{arch}`
    install tests, and `publish-site-downloads` follow it.
 
