@@ -9,6 +9,7 @@ app so.tilo.calendar "Calendar" (
 use so.tilo.mail as mail
 use so.tilo.contacts as contacts
 use so.tilo.settings as settings
+use so.tilo.session as session
 use tilo.accounts as accounts
 use tilo.workspace as workspace
 
@@ -2962,7 +2963,7 @@ view window(c: Calendars) {
                             on select: set(place, "tasks")
                         }
                         if place == "tasks" {
-                            ui.NavSection(std.say("Task lists")) {
+                            ui.NavSection(std.say("Calendar tasks")) {
                                 ui.NavItem(
                                     "inbox",
                                     std.say("Inbox"),
@@ -3828,7 +3829,13 @@ view tasks(c: Calendars, smart: Text, project: Option<Project>, searched: Text) 
     let placeholder = if let p = project { "New task in {p.name}" } else { "New task" }
     stack(gap: .none, fill: true) {
         stack(padding: .section, gap: .related) {
-            ui.Text(title, role: .title)
+            row(gap: .related, align: .center, wrap: true) {
+                ui.Text(std.say("{title} in Calendar"), role: .title)
+                spacer()
+                ui.Button(std.say("Open Tasks app"), icon: .external_link, role: .plain) {
+                    on press: session.open_app(app: "so.tilo.tasks")
+                }
+            }
             std.add_entry(
                 placeholder,
                 new_task(c, p: project, due: if project == .none and smart == "today" { today }),
@@ -3836,7 +3843,7 @@ view tasks(c: Calendars, smart: Text, project: Option<Project>, searched: Text) 
         }
         ui.Docked(fill: 1.0) {
             if listed.is_empty() {
-                ui.EmptyState(std.say("Nothing in {title}"), icon: .list_checks)
+                ui.EmptyState(std.say("No Calendar tasks shown"), icon: .list_checks)
             } else {
                 // The steps stand nested under the task they belong to, and a task's row says
                 // how many of them are done.

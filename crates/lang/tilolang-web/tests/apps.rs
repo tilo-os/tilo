@@ -479,6 +479,110 @@ fn calendar_midnight_stays_on_the_selected_date_across_new_year() {
 }
 
 #[test]
+fn calendar_tasks_name_their_source_and_open_tasks_only_on_request() {
+    let files = app_files();
+    let tree = tilolang_web::files::Tree::read(files.clone()).expect("app sources");
+    let (built, _) = tree.compile("apps/tl/calendar").expect("Calendar");
+    let (app, imports) = built.split_last().expect("compiled app");
+    let surface =
+        tilolang_tilo::bundle::Bundle::new(&app.compiled, imports.iter().map(|p| &p.compiled))
+            .surface()
+            .expect("Calendar surface");
+    let fleet: Json =
+        serde_json::from_str(include_str!("../../../../apps/tl/calendar/fleet.json")).unwrap();
+    assert_eq!(fleet["surface"].as_str().unwrap().as_bytes(), surface);
+
+    // Calendar also opens on its own when the Tasks package is absent from the page.
+    let mut without_tasks = files;
+    without_tasks.retain(|name, _| !name.starts_with("apps/tl/tasks/"));
+    let files = files_json(&without_tasks);
+    for (locale, width, today, inbox, empty, launch) in [
+        (
+            "en-US",
+            1280,
+            "Today in Calendar",
+            "Inbox in Calendar",
+            "No Calendar tasks shown",
+            "Open Tasks app",
+        ),
+        (
+            "de-DE",
+            360,
+            "Heute im Kalender",
+            "Eingang im Kalender",
+            "Keine Kalenderaufgaben angezeigt",
+            "Aufgaben-App öffnen",
+        ),
+    ] {
+        let options = serde_json::json!({"scenario":"","locale":locale,"width":width,"height":720});
+        let calendar = open(&files, "apps/tl/calendar", &options.to_string());
+        let page = handle(&calendar);
+        let select = |from: &Json, key: &str| {
+            let button = button_with_label(
+                from["body"].as_str().unwrap(),
+                &format!(r#"data-nav-key="{key}""#),
+            );
+            let shown = fire(page, button);
+            assert_eq!(shown["pressed"], serde_json::json!([]));
+            shown
+        };
+        let first = select(&calendar, "tasks");
+        let second = select(&first, "inbox");
+        let third = select(&second, "today");
+        for (shown, heading) in [(&first, today), (&second, inbox), (&third, today)] {
+            let body = shown["body"].as_str().unwrap();
+            assert!(body.contains(heading), "missing {heading}");
+            assert!(body.contains(empty), "missing {empty}");
+            assert!(!body.contains("Nothing in "));
+            let links = body
+                .split("<button ")
+                .filter_map(|s| s.split_once("</button>"))
+                .filter(|(b, _)| b.contains(launch));
+            assert_eq!(links.count(), 1, "one {launch}");
+        }
+        let button = button_with_label(third["body"].as_str().unwrap(), launch);
+        let opened = fire(page, button);
+        let calls = opened["pressed"].as_array().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["app"], "so.tilo.session");
+        assert_eq!(calls[0]["provider"], "so.tilo.session");
+        assert_eq!(calls[0]["resource"], "desktop:chrome");
+        assert_eq!(calls[0]["action"], "open-app");
+        assert_eq!(calls[0]["argument"]["app"], "so.tilo.tasks");
+        assert!(tilolang_web::web_close_app(page));
+    }
+
+    let calendar = open(
+        &files,
+        "apps/tl/calendar",
+        r#"{"scenario":"a task","locale":"en-US","width":1280,"height":840}"#,
+    );
+    let page = handle(&calendar);
+    // The scenario opens the task document over Calendar's navigation.
+    let detail = calendar["body"].as_str().unwrap();
+    assert!(detail.contains("Draft the release notes"));
+    assert!(detail.contains("Book the room"));
+    let calendar: Json =
+        serde_json::from_str(&tilolang_web::web_act(page, r#"{"kind":"back"}"#)).unwrap();
+    assert!(calendar["ok"] == true && calendar["pressed"] == serde_json::json!([]));
+    let nav = button_with_label(
+        calendar["body"].as_str().unwrap(),
+        r#"data-nav-key="tasks""#,
+    );
+    let task_list = fire(page, nav);
+    assert_eq!(task_list["pressed"], serde_json::json!([]));
+    let project = button_with_label(task_list["body"].as_str().unwrap(), "Website");
+    let project = fire(page, project);
+    assert_eq!(project["pressed"], serde_json::json!([]));
+    let body = project["body"].as_str().unwrap();
+    assert!(body.contains("Website in Calendar"));
+    assert!(body.contains("Draft the release notes"));
+    assert!(body.contains("Book the room"));
+    assert!(!body.contains("No Calendar tasks shown"));
+    assert!(tilolang_web::web_close_app(page));
+}
+
+#[test]
 fn compact_calendar_keeps_a_visible_title_when_switching_to_day() {
     let files = files_json(&app_files());
     let answer = open(

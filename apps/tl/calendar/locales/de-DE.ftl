@@ -926,11 +926,11 @@ d-vlba7mdp = Weekday name
     .w-saturday = Samstag
     .w-sunday = Sonntag
 
-d-i2lmojqn = Task list name
-    .w-inbox = Inbox
-    .w-upcoming = Upcoming
-    .w-done = Done
-    .w-today = Today
+d-i2lmojqn = Aufgabenliste
+    .w-inbox = Eingang
+    .w-upcoming = Demnächst
+    .w-done = Erledigt
+    .w-today = Heute
 
 d-7zcpw62t = Fälligkeit leeren
 
@@ -1037,7 +1037,7 @@ d-nd2mftjh = Window
     .w-agenda = Agenda
     .w-day = Tag
     .w-tasks = Aufgaben
-    .w-task-lists = Aufgabenlisten
+    .w-calendar-tasks = Kalenderaufgaben
     .w-inbox = Eingang
     .w-upcoming = Demnächst
     .w-done = Erledigt
@@ -1253,10 +1253,12 @@ d-afxicbuq = Anstehende Aufgaben
 
 d-ld4l5oag = Erledigte Aufgaben
 
-d-nx5lspqo = Tasks
-    .w-new-task-in = New task in { $name }
-    .w-new-task = New task
-    .w-nothing-in = Nothing in { $title }
+d-nx5lspqo = Aufgaben
+    .w-new-task-in = Neue Aufgabe in { $name }
+    .w-new-task = Neue Aufgabe
+    .w-in-calendar = { $title } im Kalender
+    .w-open-tasks-app = Aufgaben-App öffnen
+    .w-no-calendar-tasks-shown = Keine Kalenderaufgaben angezeigt
     .w-what-to-do = What to do
     .w-anything-worth-remembering-about-it = Alles, was dazu zu merken ist.
     .w-inbox = Eingang
