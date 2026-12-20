@@ -3221,12 +3221,14 @@ fn minimize_and_restore(width: u32, height: u32) {
 
 #[test]
 fn dock_resize_previews_cancels_and_commits_in_shell() {
+    check_dock_resize("the macos preset", |travel| [0.5, 0.75 - travel]);
+    check_dock_resize("a side dock on its own", |travel| [0.25 + travel, 0.5]);
+}
+
+fn check_dock_resize(scenario: &str, position: fn(f64) -> [f64; 2]) {
     let files = files_json(&app_files());
-    let initial = open(
-        &files,
-        "apps/tl/shell",
-        r#"{"scenario":"the macos preset","width":1280,"height":800}"#,
-    );
+    let options = serde_json::json!({"scenario":scenario, "width":1280, "height":800});
+    let initial = open(&files, "apps/tl/shell", &options.to_string());
     let shell = handle(&initial);
     let body = initial["body"].as_str().expect("shell page");
     let grip = body
@@ -3244,7 +3246,10 @@ fn dock_resize_previews_cancels_and_commits_in_shell() {
         answer["body"]
             .as_str()
             .expect("shell page")
-            .split_once("w-magnify tiled\" style=\"zoom:")
+            .split_once("w-magnify tiled")
+            .expect("app tile")
+            .1
+            .split_once("style=\"zoom:")
             .expect("app tile")
             .1
             .split(';')
@@ -3253,9 +3258,8 @@ fn dock_resize_previews_cancels_and_commits_in_shell() {
             .parse::<f64>()
             .expect("numeric scale")
     };
-    let gesture = |event: &str, y: Option<f64>| {
-        let cmd =
-            serde_json::json!({"kind":"fire","key":key,"event":event,"value": y.map(|v|[0.5,v])});
+    let gesture = |event: &str, travel: Option<f64>| {
+        let cmd = serde_json::json!({"kind":"fire","key":key,"event":event,"value": travel.map(position)});
         let answer: Json =
             serde_json::from_str(&tilolang_web::web_act(shell, &cmd.to_string())).expect("gesture");
         assert_eq!(
@@ -3301,18 +3305,18 @@ fn dock_resize_previews_cancels_and_commits_in_shell() {
     assert_ne!(rails(&aimed), rails(&initial));
     assert!((scale(&aimed) - saved).abs() < 0.001);
     assert_eq!(rails(&hover(None)), rails(&initial));
-    gesture("drag_start", Some(0.75));
-    assert!((gesture("drag", Some(0.74)) - saved).abs() < 0.001);
-    assert!((gesture("drag_end", Some(0.74)) - saved).abs() < 0.001);
-    gesture("drag_start", Some(0.75));
-    let preview = gesture("drag", Some(0.5));
+    gesture("drag_start", Some(0.0));
+    assert!((gesture("drag", Some(0.01)) - saved).abs() < 0.001);
+    assert!((gesture("drag_end", Some(0.01)) - saved).abs() < 0.001);
+    gesture("drag_start", Some(0.0));
+    let preview = gesture("drag", Some(0.25));
     assert!(
         (preview - saved - 0.25).abs() < 0.001,
         "{preview} from {saved}"
     );
     assert!((gesture("drag_cancel", None) - saved).abs() < 0.001);
-    gesture("drag_start", Some(0.75));
-    assert!((gesture("drag_end", Some(0.5)) - preview).abs() < 0.001);
+    gesture("drag_start", Some(0.0));
+    assert!((gesture("drag_end", Some(0.25)) - preview).abs() < 0.001);
     assert!(tilolang_web::app_close(shell));
 }
 

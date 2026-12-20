@@ -837,7 +837,11 @@ view extra_run(s: Shell, d: ExtraDock, compact_width: Float) {
         compact_shelf_scale(compact_width, saved.len(), d.scale)
     }
     let front = dock_focus(s)
-    if s.editing != "" and not compact {
+    let caps = not compact and s.editing == "" and not saved.is_empty()
+    let solo = saved.len() == 1
+    if caps {
+        dock_grip(s, preview, d, cap: true, solo: solo)
+    } else if s.editing != "" and not compact {
         editor_handle(s, d.id(), d.id(), d.edge.label())
     }
     if saved.is_empty() {
@@ -871,8 +875,8 @@ view extra_run(s: Shell, d: ExtraDock, compact_width: Float) {
             }
         }
     }
-    if s.editing != "" and not compact {
-        dock_grip(s, preview, d)
+    if caps or s.editing != "" and not compact {
+        dock_grip(s, preview, d, cap: caps, solo: solo)
     }
 }
 
