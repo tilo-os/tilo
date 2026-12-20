@@ -499,3 +499,116 @@ fn a_call_that_asks_first_waits_for_the_persons_own_answer() {
         std::fs::remove_file(&desktop.path).expect("the socket goes");
     }
 }
+
+#[test]
+fn batch_outcomes_keep_unfinished_steps_visible() {
+    use serde_json::json;
+
+    let id = InvocationId::new();
+    let done = json!({"status":"ok","args":"private","result":"private","read":"private"});
+    let pending = json!({"status":"pending","invocation_id":id,"args":"private"});
+    let follow = format!("pending (invocation {id})");
+    let hint = "To follow an invocation, use Tilo’s `invocations` command with its ID and `--wait` in the original workspace. Reuse the same `--workspace` or `-w` option if you supplied one.";
+    let batch = |steps: Value| json!({"status":"ok","steps":steps});
+    for (answer, expected) in [
+        (batch(json!([done, done])), "ok".to_owned()),
+        (
+            batch(json!([pending, done])),
+            format!("Step 1: {follow}\nStep 2: ok\n{hint}"),
+        ),
+        (
+            batch(json!([done, pending])),
+            format!("Step 1: ok\nStep 2: {follow}\n{hint}"),
+        ),
+        (
+            batch(json!([done,{"status":"failed","error":"private"}])),
+            "Step 1: ok\nStep 2: failed".into(),
+        ),
+        (
+            json!({"status":"failed","steps":[done,{"status":"failed"}],"stopped_at":1}),
+            "Batch failed\nStep 1: ok\nStep 2: failed".into(),
+        ),
+        (
+            batch(json!([{"status":"asked","invocation":id}])),
+            format!("Step 1: asked (invocation {id})\n{hint}"),
+        ),
+        (
+            batch(
+                json!([{"status":"pending"},{"status":"pending","invocation_id":"private","id":id}]),
+            ),
+            "Step 1: pending\nStep 2: pending".into(),
+        ),
+        (
+            batch(json!([done,{},{"status":"private"}])),
+            "Step 1: ok\nStep 2: status unknown\nStep 3: status unknown".into(),
+        ),
+        (batch(json!([])), "Batch status unknown".into()),
+        (batch(Value::Null), "Batch status unknown".into()),
+        (
+            json!({"steps":[done]}),
+            "Batch status unknown\nStep 1: ok".into(),
+        ),
+        (
+            json!({"status":"pending","steps":[done]}),
+            "Batch pending\nStep 1: ok".into(),
+        ),
+        (
+            json!({"status":"ok","links":["notes/test"],"steps":[pending]}),
+            format!("notes/test\nStep 1: {follow}\n{hint}"),
+        ),
+        (
+            json!({"status":"ok","result":{"steps":"legacy"}}),
+            "ok\nsteps: legacy".into(),
+        ),
+        (
+            json!({"status":"pending","invocation":id}),
+            format!("pending {id}: still going"),
+        ),
+        (json!({"status":"failed"}), "failed".into()),
+        (json!({"status":"unavailable"}), "unavailable".into()),
+    ] {
+        let human = ran(|io| say(Ok(answer.clone()), false, io));
+        assert!(human.code == 0 && human.err.is_empty());
+        assert_eq!(human.out, format!("{expected}\n"));
+        let machine = ran(|io| say(Ok(answer.clone()), true, io));
+        assert!(machine.code == 0 && machine.err.is_empty());
+        assert_eq!(
+            serde_json::from_str::<Value>(&machine.out).ok().as_ref(),
+            Some(&answer)
+        );
+    }
+    for json in [false, true] {
+        let refused = ran(|io| say(Err("Service refused".into()), json, io));
+        assert!(refused.code == 1 && refused.out.is_empty() && refused.err == "Service refused\n");
+    }
+}
+
+#[test]
+fn batch_outcomes_do_not_guess_the_workspace() {
+    use serde_json::json;
+
+    let id = InvocationId::new();
+    let mut answer = json!({"status":"ok","path":"notes","links":["notes/one"],
+        "steps":[{"status":"ok"},{"status":"pending","invocation_id":format!("  {id}\n")}],
+        "result":{"count":1},"resources":["notes/two"]});
+    let default = ran(|io| say(Ok(answer.clone()), false, io));
+    assert!(
+        default
+            .out
+            .starts_with("notes/one\nStep 1: ok\nStep 2: pending")
+    );
+    assert!(default.out.contains(&id.to_string()) && !default.out.contains("tilo invocations"));
+    assert!(default.out.contains("--workspace") && default.out.contains("-w` option"));
+    assert!(default.out.ends_with("\nnotes\ncount: 1\n-> notes/two\n"));
+    // Even an echoed workspace is not an authoritative command-line selection.
+    answer["workspace"] = json!("untrusted;\nprivate");
+    let explicit = ran(|io| say(Ok(answer.clone()), false, io));
+    assert!(explicit.out == default.out && explicit.code == default.code);
+    answer["steps"][1]["invocation_id"] = json!(format!("{id}\nprivate"));
+    let invalid = answer_text(&answer);
+    assert!(
+        invalid.contains("Step 2: pending")
+            && !invalid.contains("private")
+            && !invalid.contains("--wait")
+    );
+}

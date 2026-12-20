@@ -448,6 +448,50 @@ fn said(answered: Result<(), String>, io: &mut Io<'_>) -> u8 {
     }
 }
 
+/// A batch can be answered before its actions finish. Show only the reported
+/// outcomes and public follow-up handles, never the steps' arguments or reads.
+fn batch_text(answer: &Value, steps: &Value) -> String {
+    use std::fmt::Write as _;
+
+    let steps = steps.as_array().map_or(&[][..], Vec::as_slice);
+    if answer["status"] == "ok"
+        && !steps.is_empty()
+        && steps.iter().all(|step| step["status"] == "ok")
+    {
+        return "ok".into();
+    }
+    let mut summary = match answer["status"].as_str() {
+        Some("ok") if !steps.is_empty() => String::new(),
+        Some("failed") => "Batch failed".to_owned(),
+        Some("pending" | "asked") => "Batch pending".to_owned(),
+        _ => "Batch status unknown".to_owned(),
+    };
+    let mut follow = false;
+    for (index, step) in steps.iter().enumerate() {
+        if !summary.is_empty() {
+            summary.push('\n');
+        }
+        let status = step["status"]
+            .as_str()
+            .filter(|s| matches!(*s, "ok" | "failed" | "pending" | "asked"))
+            .unwrap_or("status unknown");
+        let _ = write!(summary, "Step {}: {status}", index.saturating_add(1));
+        if matches!(status, "pending" | "asked")
+            && let Some(value) = step.get("invocation_id").or_else(|| step.get("invocation"))
+            && let Some(raw) = value.as_str()
+            && let Ok(id) = raw.parse::<InvocationId>()
+        {
+            // The answer does not carry the caller's workspace selection.
+            let _ = write!(summary, " (invocation {id})");
+            follow = true;
+        }
+    }
+    if follow {
+        summary.push_str("\nTo follow an invocation, use Tilo’s `invocations` command with its ID and `--wait` in the original workspace. Reuse the same `--workspace` or `-w` option if you supplied one.");
+    }
+    summary
+}
+
 /// An action's answer, as Tilo's API gives it, in the lines a person reads:
 /// the links it answered first, how it stands and the resource it acted on, what it answered
 /// (each list of records a table, each other field a `name: value` line, in the order it gave
@@ -478,22 +522,30 @@ pub fn answer_text(answer: &Value) -> String {
     lines.extend(links_of(result));
     // An action names the resource it resolved to; one that names none says
     // its status alone.
-    let mut said = match text("status") {
-        "pending" => {
-            let mut said = format!("pending {}", text("invocation"));
-            match answer.pointer("/ask/url").and_then(Value::as_str) {
-                Some(url) => {
-                    let _ = write!(said, ": it waits for you, at {url}");
-                }
-                None => said.push_str(": still going"),
-            }
-            if !path.is_empty() {
-                let _ = write!(said, " ({path})");
-            }
-            said
+    let mut said = if let Some(steps) = answer.get("steps") {
+        let mut summary = batch_text(answer, steps);
+        if !path.is_empty() {
+            let _ = write!(summary, "\n{path}");
         }
-        status if path.is_empty() => status.to_owned(),
-        status => format!("{status} {path}"),
+        summary
+    } else {
+        match text("status") {
+            "pending" => {
+                let mut said = format!("pending {}", text("invocation"));
+                match answer.pointer("/ask/url").and_then(Value::as_str) {
+                    Some(url) => {
+                        let _ = write!(said, ": it waits for you, at {url}");
+                    }
+                    None => said.push_str(": still going"),
+                }
+                if !path.is_empty() {
+                    let _ = write!(said, " ({path})");
+                }
+                said
+            }
+            status if path.is_empty() => status.to_owned(),
+            status => format!("{status} {path}"),
+        }
     };
     match result {
         None => {}
