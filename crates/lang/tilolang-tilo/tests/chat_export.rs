@@ -468,7 +468,7 @@ fn a_notes_menu_exports_its_body() {
         ],
     ));
     instance.update();
-    let (file, _menu) = export_format(&mut instance, &mut far, &device, &note, "Markdown");
+    let (file, _menu) = export_format(&mut instance, &mut far, &device, &note, "Markdown, 1 note");
     assert_eq!(file.name, "Plan.md");
     assert_eq!(file.media, "text/markdown");
     assert!(
