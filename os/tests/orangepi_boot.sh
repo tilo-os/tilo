@@ -45,7 +45,7 @@ stage_loader() {
 
 # Same SoC, different wiring. Reject a mismatched image before installation
 # and a mismatched loader at export.
-boards=(orangepi-5-plus orangepi-5 orangepi-5-max orangepi-5-ultra rock-5a rock-5b rock-5c rock-5-itx orangepi-3b-v1-1 orangepi-3b-v2-1)
+boards=(orangepi-5-plus orangepi-5 orangepi-5-max orangepi-5-ultra nanopi-r6c nanopi-r6s nanopc-t6 nanopc-t6-lts odroid-m2 armsom-sige7 rock-5a rock-5b rock-5c rock-5-itx orangepi-3b-v1-1 orangepi-3b-v2-1)
 board=${boards[0]}
 esp="$raw@@16777216"
 python3 -I os/tests/board_boot_fixture.py "$work" "$esp" "${boards[@]}"
@@ -74,6 +74,17 @@ for board in "${boards[@]}"; do
       exit 1
     fi
     grep -Fq 'wrong loader' "$work/log"
+  fi
+  if [[ $board == nanopc-t6-lts ]]; then
+    # T6 and LTS share U-Boot. Only the UKI distinguishes the Linux sides.
+    mcopy -o -i "$esp" "$work/nanopc-t6.efi" "::$uki"
+    stage_loader "$board"
+    if export_disk "$work/wrong-t6" 2>"$work/log"; then
+      echo "accepted a NanoPC-T6 kernel tree on the T6 LTS" >&2
+      exit 1
+    fi
+    grep -Fq 'rk3588-nanopc-t6-lts.dtb' "$work/log" || { cat "$work/log" >&2; exit 1; }
+    mcopy -o -i "$esp" "$work/$board.efi" "::$uki"
   fi
   stage_loader "$board"
   out=$work/export-$board

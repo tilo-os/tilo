@@ -22,6 +22,12 @@ suffix changes which boot files you need.
 | Orange Pi 5 Plus | `t outputs os-board-sd-orangepi-5-plus --to ./orange-5-plus` |
 | Orange Pi 5 Max | `t outputs os-board-sd-orangepi-5-max --to ./orange-5-max` |
 | Orange Pi 5 Ultra | `t outputs os-board-sd-orangepi-5-ultra --to ./orange-5-ultra` |
+| FriendlyELEC NanoPi R6C | `t outputs os-board-sd-nanopi-r6c --to ./nanopi-r6c` |
+| FriendlyELEC NanoPi R6S | `t outputs os-board-sd-nanopi-r6s --to ./nanopi-r6s` |
+| FriendlyELEC NanoPC-T6 | `t outputs os-board-sd-nanopc-t6 --to ./nanopc-t6` |
+| FriendlyELEC NanoPC-T6 LTS | `t outputs os-board-sd-nanopc-t6-lts --to ./nanopc-t6-lts` |
+| Hardkernel ODROID-M2 | `t outputs os-board-sd-odroid-m2 --to ./odroid-m2` |
+| ArmSoM Sige7 | `t outputs os-board-sd-armsom-sige7 --to ./armsom-sige7` |
 | Radxa ROCK 5A | `t outputs os-board-sd-rock-5a --to ./rock-5a` |
 | Radxa ROCK 5B | `t outputs os-board-sd-rock-5b --to ./rock-5b` |
 | Radxa ROCK 5C | `t outputs os-board-sd-rock-5c --to ./rock-5c` |

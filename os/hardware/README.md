@@ -224,7 +224,7 @@ a 16 GiB disk. Set `board` to the profile in the matching table.
   with at least 4 GB of RAM. On Pi 5, confirm the processor revision first.
   On CM4, use the official IO Board and a Lite module without eMMC.
 - [Orange Pi 3B](#orange-pi-3b). Check the v1.1 or v2.1 marking on the board.
-- [Orange Pi 5, Plus, Max, Ultra or Radxa ROCK 5A, 5B, 5C or 5 ITX](#orange-pi-5-and-radxa-rock-5-families).
+- [Orange Pi 5, Radxa ROCK 5, NanoPi R6C and R6S, NanoPC-T6, ODROID-M2 and ArmSoM Sige7](#rockchip-rk3588-family).
   Match the suffix exactly. The Orange Pi 5B and ROCK 5B+ are different boards.
 
 In a new empty directory on Linux, set `board` to the matching profile.
@@ -845,7 +845,7 @@ recovery with the original card. On v2.1 also verify Wi-Fi. Before using this di
 work, qualify cold boot and an authenticated update and rollback on the
 board, checking that the hardware profile, identity and data survive.
 
-## Orange Pi 5 and Radxa ROCK 5 families
+## Rockchip RK3588 family
 
 Read the model printed on the board before downloading a disk. If the
 suffix differs, stop. For example, the ROCK 5B+ needs different boot
@@ -858,10 +858,33 @@ qualification or production update channel.
 | Orange Pi 5 Plus | `orangepi-5-plus` | RK3588 | `rk3588-orangepi-5-plus.dtb` |
 | Orange Pi 5 Max | `orangepi-5-max` | RK3588 | `rk3588-orangepi-5-max.dtb` |
 | Orange Pi 5 Ultra | `orangepi-5-ultra` | RK3588 | `rk3588-orangepi-5-ultra.dtb` |
+| FriendlyELEC NanoPi R6C | `nanopi-r6c` | RK3588S | `rk3588s-nanopi-r6c.dtb` |
+| FriendlyELEC NanoPi R6S | `nanopi-r6s` | RK3588S | `rk3588s-nanopi-r6s.dtb` |
+| FriendlyELEC NanoPC-T6 | `nanopc-t6` | RK3588 | `rk3588-nanopc-t6.dtb` |
+| FriendlyELEC NanoPC-T6 LTS | `nanopc-t6-lts` | RK3588 | `rk3588-nanopc-t6-lts.dtb` |
+| Hardkernel ODROID-M2 | `odroid-m2` | RK3588S2 | `rk3588s-odroid-m2.dtb` |
+| ArmSoM Sige7 | `armsom-sige7` | RK3588 | `rk3588-armsom-sige7.dtb` |
 | Radxa ROCK 5A | `rock-5a` | RK3588S | `rk3588s-rock-5a.dtb` |
 | Radxa ROCK 5B | `rock-5b` | RK3588 | `rk3588-rock-5b.dtb` |
 | Radxa ROCK 5C | `rock-5c` | RK3588S2 | `rk3588s-rock-5c.dtb` |
 | Radxa ROCK 5 ITX | `rock-5-itx` | RK3588 | `rk3588-rock-5-itx.dtb` |
+
+The [NanoPi R6C](https://wiki.friendlyelec.com/wiki/index.php/NanoPi_R6C)
+has two Ethernet ports. The [R6S](https://wiki.friendlyelec.com/wiki/index.php/NanoPi_R6S)
+has three. Check the printed model as well. Test each Ethernet port separately
+and leave the board disconnected from your primary network during setup.
+
+For the [NanoPC-T6](https://wiki.friendlyelec.com/wiki/index.php/NanoPC-T6),
+check for **LTS** on the board. Both disks use the same
+[U-Boot hardware ID check](https://github.com/u-boot/u-boot/blob/v2026.07/board/friendlyelec/nanopc-t6-rk3588/nanopc-t6-rk3588.c).
+Each disk still carries a different Linux device tree. Use an HDMI output,
+not the HDMI input.
+
+On the [ODROID-M2](https://www.hardkernel.com/shop/odroid-m2-with-4gbyte-ram/),
+note the boot priority switch position before changing it. With power off,
+select microSD. Restore the switch position after testing. On the
+[ArmSoM Sige7](https://docs.armsom.org/armsom-sige7), use the TF slot and
+leave eMMC intact. Neither disk is an eMMC installer.
 
 The [ROCK 5A](https://dl.radxa.com/rock5/5a/docs/radxa_rock5a_product_brief.pdf#page=5)
 and [ROCK 5C](https://docs.radxa.com/en/rock5/rock5c/getting-started/introduction)
@@ -896,9 +919,9 @@ and U-Boot on ARM64 and reads the boot configurations from the resulting
 image without waiting for the desktop build. Use `t test os-orangepi-boot`
 to check disk layout and rejection of mismatched images and loaders.
 
-Each model uses a separate U-Boot configuration. Before installing the
-loader, Tilo checks both the image profile and the board identifier in
-U-Boot’s default FIT configuration. SD export verifies the configuration
+Before installing the loader, Tilo checks the image profile and U-Boot’s
+default FIT board identifier. The shared NanoPC loader must contain both T6
+identifiers. SD export verifies the configuration
 and reads back both stages from the finished disk.
 
 ## Lenovo wireless verification
@@ -1210,7 +1233,7 @@ line makes a stuck CPU panic.
 
 Choose the exact profile from the Raspberry Pi table above, the
 [Orange Pi 3B table](#orange-pi-3b) or the
-[Orange Pi 5 and ROCK 5 table](#orange-pi-5-and-radxa-rock-5-families).
+[RK3588 table](#rockchip-rk3588-family).
 Use a spare card of at least
 32 GB for the 16 GiB disk. **Writing the image erases the card.** This is a
 development system that runs from the card. It has no production update channel.

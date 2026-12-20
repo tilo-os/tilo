@@ -27,14 +27,31 @@ case "$config" in
   *) echo "no Rockchip loader for $board" >&2; exit 1 ;;
 esac
 
-# The RK3588 boards each boot a single model. Check the default configuration
-# in the actual FIT, including on cache hits, before installing it on a disk.
+# Check the actual FIT, including on cache hits, before installing it on a disk.
 check_fit() {
   local fit=$1 selected compatible expected_board
   case "$board" in
     orangepi-5*) expected_board=xunlong,$board ;;
     rock-5a|rock-5b|rock-5c|rock-5-itx) expected_board=radxa,$board ;;
-    *) return 0 ;; # Both 3B revisions share a loader.
+    nanopi-r6c|nanopi-r6s) expected_board=friendlyarm,$board ;;
+    odroid-m2) expected_board=hardkernel,odroid-m2 ;;
+    armsom-sige7) expected_board=armsom,sige7 ;;
+    nanopc-t6|nanopc-t6-lts)
+      # SPL chooses between these two configurations using the hardware ID.
+      local node models
+      models=$(
+        fdtget -l "$fit" /configurations | while read -r node; do
+          compatible=$(fdtget -t s "$fit" "/configurations/$node" compatible) || exit 1
+          printf '%s\n' "${compatible%% *}"
+        done | LC_ALL=C sort
+      )
+      if [[ $models != $'friendlyarm,nanopc-t6\nfriendlyarm,nanopc-t6-lts' ]]; then
+        printf 'Expected both NanoPC-T6 models in %s, found %s\n' "$fit" "$models" >&2
+        return 1
+      fi
+      return 0 ;;
+    orangepi-3b-v*) return 0 ;; # Both 3B revisions share a loader.
+    *) echo "No FIT identity for $board" >&2; return 1 ;;
   esac
   selected=$(fdtget -t s "$fit" /configurations default)
   compatible=$(fdtget -t s "$fit" "/configurations/$selected" compatible)

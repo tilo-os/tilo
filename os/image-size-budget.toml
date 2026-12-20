@@ -76,6 +76,24 @@ usr_bytes = 8_800_000_000
 [flavour.board-orangepi-5-ultra]
 usr_bytes = 8_800_000_000
 
+[flavour.board-nanopi-r6c]
+usr_bytes = 8_800_000_000
+
+[flavour.board-nanopi-r6s]
+usr_bytes = 8_800_000_000
+
+[flavour.board-nanopc-t6]
+usr_bytes = 8_800_000_000
+
+[flavour.board-nanopc-t6-lts]
+usr_bytes = 8_800_000_000
+
+[flavour.board-odroid-m2]
+usr_bytes = 8_800_000_000
+
+[flavour.board-armsom-sige7]
+usr_bytes = 8_800_000_000
+
 [flavour.board-rock-5a]
 usr_bytes = 8_800_000_000
 
