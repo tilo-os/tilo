@@ -1219,7 +1219,6 @@ d-nd2mftjh = Window
     .w-previous-or-next-day = Vorheriger oder nächster Tag
     .w-up-down = Hoch, Runter
     .w-previous-or-next-week = Vorherige oder nächste Woche
-    .w-ctrl-n = Ctrl+N
     .w-n = N
     .w-shift-n = Shift+N
     .w-delete = Löschen

@@ -2797,7 +2797,7 @@ view window(c: Calendars) {
     state smart: Text = "today"
     state task_project: Option<Project> = .none
     // The day the sidebar's own calendar shows ringed, which is where the window goes.
-    state picked: Option<Date> = .none
+    state picked: Option<Date> = .some(c.anchor_at.day())
     // Whether the keyboard reference is open.
     state help: Bool = false
     // A window asked to show an event shows the week it stands on and opens it.
@@ -2828,6 +2828,17 @@ view window(c: Calendars) {
         .then(set(task_project, .none))
     let day = c.anchor_at.day()
     let hidden = hidden_ids(c)
+    // The navigator covers six weeks, including days in the adjacent months.
+    let grid_start = first_of_month(day).start_of_week()
+    let grid_end = grid_start + 41d
+    let marked_days = between(c, chosen, grid_start, grid_end, hidden)
+        .filter(e -> named(e, searched))
+        .map(e -> e.day.iso())
+        + repeating_in(c, chosen, hidden)
+            .filter(e -> not e.cancelled and named(e, searched))
+            .flat_map(
+                e -> meets(e, grid_start, grid_end).map(at -> day_of(e, at).iso()),
+            )
     let week_start = day.start_of_week()
     let period = if place == "month" {
         let first = first_of_month(day)
@@ -2866,10 +2877,7 @@ view window(c: Calendars) {
         }
         actions: {
             if place == "month" or place == "day" {
-                dated_event_button(
-                    c,
-                    if month_schedule(place, space.width * space.rem) { "Ctrl+N" } else { "N" },
-                )
+                dated_event_button(c)
             } else {
                 ui.Button(
                     "New event",
@@ -2932,7 +2940,7 @@ view window(c: Calendars) {
                             bind: picked,
                             label: std.say("Mini month"),
                             navigator: true,
-                            marked: c.events.filter(e -> not e.cancelled).map(e -> e.day.iso()),
+                            marked: marked_days,
                         ) {
                             on change(at): go_to_day(c, at)
                         }
@@ -3380,13 +3388,14 @@ template view period_bar(c: Calendars, place: State<Text>, picked: State<Option<
 
 /// The selected day belongs to this view. Send it with the press so the workspace
 /// need not have followed the window's navigation. A day alone would mean all day.
-template view dated_event_button(c: Calendars, shortcut: Text) {
+template view dated_event_button(c: Calendars) {
     let anchor = c.anchor_at
     ui.Button(
         "New event",
         icon: .calendar_plus,
         icon_only: space.compact,
-        key: shortcut,
+        key: "N",
+        keys: ["Ctrl+N"],
         role: .primary,
     ) {
         on press: if anchor == Time("1970-01-01T00:00:00Z") {
@@ -3402,10 +3411,7 @@ template view timeline_controls(c: Calendars, place: State<Text>, picked: State<
     // beside quick entry on wide windows, with a full line each on phones.
     row(gap: .related, padding: .related, align: .center, wrap: true) {
         period_bar(c, place, picked)
-        if month_schedule(place, space.width * space.rem) {
-            spacer()
-            dated_event_button(c, "N")
-        } else {
+        if not month_schedule(place, space.width * space.rem) {
             stack(fill, min: 14rem) {
                 std.add_entry(
                     std.say("New event, such as Lunch with Sam Friday at 1pm"),

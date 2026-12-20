@@ -1709,6 +1709,81 @@ html, body {
   border-color: transparent;
   padding: 4px 0;
 }
+.w-mini-month {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  align-items: center;
+  width: 100%;
+  max-width: 320px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  & > span {
+    color: var(--tilo-text-dim);
+    text-align: center;
+    font-size: 11px;
+    line-height: 26px;
+    overflow: hidden;
+  }
+  & button {
+    position: relative;
+    display: grid;
+    place-items: center;
+    border: none;
+    padding: 0;
+    height: 31px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    border-radius: 8px;
+    &:focus-visible { outline: 2px solid var(--tilo-accent); outline-offset: -1px; }
+    @media (pointer: coarse) { height: 38px; }
+  }
+  & .w-mini-heading {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    & strong { flex: 1; padding-inline-start: 6px; font-size: 14px; }
+    & button { width: 32px; }
+    & svg { width: 16px; height: 16px; }
+    &:dir(rtl) svg { scale: -1 1; }
+  }
+  & time {
+    display: grid;
+    place-items: center;
+    width: min(100%, 28px);
+    aspect-ratio: 1;
+    border-radius: 50%;
+  }
+  & [data-outside] { color: var(--tilo-text-dim); }
+  & [aria-current] time { box-shadow: inset 0 0 0 1px var(--tilo-accent); }
+  & [aria-pressed="true"] time {
+    color: var(--tilo-on-accent);
+    background: var(--tilo-accent);
+    font-weight: 600;
+  }
+  & [data-marked] time::after {
+    content: "";
+    position: absolute;
+    inset-block-start: calc(50% + 8px);
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--tilo-accent);
+  }
+  & [data-marked][aria-pressed="true"] time::after { background: currentColor; }
+  @media (hover: hover) {
+    & .w-mini-heading button:hover, & [aria-pressed="false"]:hover time { background: var(--tilo-selected); }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    & time, & .w-mini-heading button {
+      transition: background-color var(--tilo-fade) ease, color var(--tilo-fade) ease, scale var(--tilo-fade) ease;
+    }
+    & button:active time, & .w-mini-heading button:active { scale: .9; }
+  }
+}
+
 /* A fixed-size native date editor needs space for all three segments
    and the calendar even in a row with wrapping selects. */
 .w-row > input.w-input[type="date"] { flex: 0 1 auto; width: auto; min-width: min(100%, 11em); }
@@ -5513,6 +5588,16 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   &::before {
     content: ""; position: absolute; inset-inline-start: -3px; top: -3px;
     width: 8px; height: 8px; background: inherit; border-radius: 50%;
+  }
+}
+/* Let full-page months use spare height without stretching the weekday
+   labels or pushing an agenda below the fold in a split view. */
+.w-scroll.fill > .w-timeline.mode-month:only-child {
+  height: 100%;
+  & > .w-timeline-month {
+    flex-shrink: 0;
+    min-height: 100%;
+    grid-template-rows: max-content;
   }
 }
 .w-timeline-month {

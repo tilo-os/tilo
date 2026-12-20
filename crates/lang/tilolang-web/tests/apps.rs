@@ -331,7 +331,8 @@ fn compact_calendar_toolbar_carries_the_selected_day_into_the_event() {
         .as_str()
         .expect("selected month");
     assert!(body.contains(&format!(r#"w-timeline-cell selected"><{cell}"#)));
-    // The first button is the window action, separate from the period bar.
+    // The period bar should not duplicate the window's primary action.
+    assert_eq!(body.matches(r#"title="New event ("#).count(), 1);
     let opened = fire(page, button(&selected, r#"title="New event ("#));
     let calls = opened
         .get("pressed")
@@ -574,6 +575,58 @@ fn check_calendar_entry(page: u32, html: &str) {
         assert_eq!(argument.get("line").expect("quick add line"), line);
         assert!(entry(body(&sent)).contains(r#"value="""#));
     }
+}
+
+#[test]
+fn calendar_mini_month_tracks_the_timeline_and_marks_later_occurrences() {
+    let answer = open(
+        &files_json(&app_files()),
+        "apps/tl/calendar",
+        r#"{"scenario":"a week of work","width":1050,"height":760}"#,
+    );
+    let page = handle(&answer);
+    let body = answer["body"].as_str().expect("calendar");
+    let key = body
+        .split_once(r#"class="w-mini-month""#)
+        .expect("navigator")
+        .1
+        .split_once("data-k=\"")
+        .expect("picker key")
+        .1
+        .split('"')
+        .next()
+        .expect("key");
+    let pick = |date: &str| -> Json {
+        let command = serde_json::json!({"kind":"edit","key":key,"text":date});
+        serde_json::from_str(&tilolang_web::web_act(page, &command.to_string()))
+            .expect("day change")
+    };
+    // The original standup was in June. This week contains only repeats.
+    let july = pick("2026-07-15");
+    assert_eq!(july["pressed"][0]["action"], "go_to_day");
+    let html = july["body"].as_str().expect("July");
+    let day = |date: &str| {
+        html.split('<')
+            .find(|tag| tag.contains("w-mini-day") && tag.contains(date))
+            .expect("day")
+    };
+    assert!(day("2026-07-15").contains("data-marked"));
+    assert!(!day("2026-07-18").contains("data-marked"));
+    for (date, next) in [("2026-07-15", july), ("2026-08-01", pick("2026-08-01"))] {
+        let html = next["body"].as_str().expect("calendar");
+        assert!(html.split('<').any(|tag| tag.contains("w-mini-day")
+            && tag.contains(date)
+            && tag.contains(r#"aria-pressed="true""#)));
+        let selected = html
+            .split_once("w-timeline-cell selected")
+            .expect("selected day")
+            .1
+            .split("</time>")
+            .next()
+            .expect("time");
+        assert!(selected.contains(date));
+    }
+    tilolang_web::app_close(page);
 }
 
 #[test]

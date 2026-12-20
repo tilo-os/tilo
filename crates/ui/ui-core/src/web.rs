@@ -1046,11 +1046,101 @@ impl WebRender for DateField {
     }
 }
 
+/// A navigator follows the app's day, including when a shortcut or an
+/// action elsewhere moves it. Its arrows keep the day when possible.
+fn month_navigator(
+    props: &DatePickerProps,
+    selected: Option<jiff::civil::Date>,
+    ctx: &mut WebRenderCtx<'_>,
+    out: &mut String,
+) {
+    use tilo_ui_base::{format, icons::Icon};
+    let today = tilo_ui_base::clock::today();
+    let anchor = selected.unwrap_or(today);
+    let first = anchor.first_of_month();
+    let week = format::week();
+    let offset = i64::from(first.weekday().since(format::first_weekday()));
+    let start = first.saturating_sub(jiff::Span::new().days(offset));
+    let end = first.saturating_add(jiff::Span::new().days(41 - offset));
+    let marked: std::collections::BTreeSet<_> = props
+        .marked
+        .iter()
+        .filter_map(|s| tilo_ui_base::component::moment_day(s))
+        .filter(|day| *day >= start && *day <= end)
+        .collect();
+    out.push_str(r#"<div class="w-mini-month" role="group""#);
+    if let Some(label) = &props.label {
+        let _ = write!(out, r#" aria-label="{}""#, escape(label));
+    }
+    let _ = write!(
+        out,
+        r#"><div class="w-mini-heading"><strong aria-live="polite">{}</strong>"#,
+        escape(&format::month_heading(first))
+    );
+    for (delta, icon) in [(-1, Icon::ChevronLeft), (1, Icon::ChevronRight)] {
+        out.push_str(r#"<button type="button" data-a="edit""#);
+        ctx.write_key_attr(out);
+        if let Ok(target) = anchor.checked_add(jiff::Span::new().months(delta)) {
+            let _ = write!(
+                out,
+                r#" data-val="{target}" aria-label="{}""#,
+                escape(&format::month_heading(target))
+            );
+        } else {
+            out.push_str(" disabled");
+        }
+        let _ = write!(out, ">{}</button>", ctx.icon_svg(icon));
+    }
+    out.push_str("</div>");
+    for weekday in week {
+        let _ = write!(
+            out,
+            r#"<span aria-hidden="true">{}</span>"#,
+            escape(&format::weekday_short(weekday))
+        );
+    }
+    for index in 0..42_i64 {
+        let shift = index - offset;
+        let Ok(day) = first.checked_add(jiff::Span::new().days(shift)) else {
+            out.push_str("<span></span>");
+            continue;
+        };
+        out.push_str(r#"<button type="button" class="w-mini-day" data-a="edit""#);
+        ctx.write_key_attr(out);
+        let tab = if day == anchor { 0 } else { -1 };
+        let _ = write!(
+            out,
+            r#" data-val="{day}" tabindex="{tab}" aria-label="{}" aria-pressed="{}""#,
+            escape(&format::day_heading(day, true)),
+            selected == Some(day)
+        );
+        if day.month() != first.month() {
+            out.push_str(" data-outside");
+        }
+        if day == today {
+            out.push_str(r#" aria-current="date""#);
+        }
+        if marked.contains(&day) {
+            out.push_str(" data-marked");
+        }
+        let _ = write!(
+            out,
+            "><time datetime=\"{day}\">{}</time></button>",
+            day.day()
+        );
+    }
+    out.push_str("</div>");
+}
+
 impl WebRender for DatePicker {
     fn render_web(props: DatePickerProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let val = ctx
             .binding_text()
             .unwrap_or_else(|| props.value.state.get());
+        if props.navigator {
+            month_navigator(&props, tilo_ui_base::component::moment_day(&val), ctx, out);
+            return;
+        }
         let date_part = val.split('T').next().unwrap_or(&val);
         out.push_str("<input type=\"date\" class=\"w-input w-date-picker\" data-a=\"edit\"");
         ctx.write_key_attr(out);

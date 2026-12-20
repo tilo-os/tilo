@@ -373,7 +373,7 @@ function formatDraft(field, command) {
 // focus when another group arrives or the selection changes.
 function controlKey(node) {
   const key = node.tagName + ':' + node.dataset.k;
-  return node.dataset.val !== undefined && node.matches('.w-seg, .w-ac-item, .w-chip, .w-reaction')
+  return node.dataset.val !== undefined && node.matches('.w-seg, .w-ac-item, .w-chip, .w-reaction, .w-mini-day')
     ? key + ':' + node.dataset.val : key;
 }
 
@@ -1269,8 +1269,8 @@ function prepareMonth(root) {
 
 function moveMonthFocus(ev) {
   if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
-  const month = ev.target.closest('.w-timeline-month');
-  const dates = Array.from(month.querySelectorAll('.w-month-date'));
+  const month = ev.target.closest('.w-timeline-month, .w-mini-month');
+  const dates = Array.from(month.querySelectorAll('.w-month-date, .w-mini-day'));
   const index = dates.indexOf(ev.target);
   const forward = month.matches(':dir(rtl)') ? -1 : 1;
   const step = {ArrowLeft:-forward, ArrowRight:forward, ArrowUp:-7, ArrowDown:7,
@@ -9601,7 +9601,7 @@ export function mountTilolangApp({
       ev.stopPropagation();
       return;
     }
-    if (ev.target.matches?.('.has-agenda > .w-month-date')) moveMonthFocus(ev);
+    if (ev.target.matches?.('.has-agenda > .w-month-date, .w-mini-day')) moveMonthFocus(ev);
     if (ev.defaultPrevented) return;
     treeKey(ev);
     if (ev.defaultPrevented) return;

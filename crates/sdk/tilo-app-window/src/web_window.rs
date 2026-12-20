@@ -226,7 +226,7 @@ impl WebWindow {
     #[must_use]
     pub fn picker_value(&self, level: Level, node: &Node, text: &str) -> Option<String> {
         match node.kind.as_str() {
-            "ui.DateField" if node.events.contains_key("change") => {
+            "ui.DateField" | "ui.DatePicker" if node.events.contains_key("change") => {
                 let day = jiff::civil::Date::strptime("%Y-%m-%d", text).ok()?;
                 tilo_ui_base::clock::instant_of(day.to_datetime(jiff::civil::Time::MIN))
                     .map(|at| format!("{at:.0}"))

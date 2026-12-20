@@ -9581,6 +9581,35 @@ test('Calendar quick entry cancels just its draft and submits separate lines', a
   assert.deepEqual(await tab.evaluate('lines'), ['Lighting Friday 3pm', 'Doors Friday 6pm']);
 });
 
+test('a mini month keeps keyboard focus in its own week and fits the sidebar', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/calendar',
+      appId:'so.tilo.calendar',client:{onChanges(){return ()=>{};}},onReady}));
+    try {
+      const dates = Array.from({length:42},(_,i)=>'<button class="w-mini-day" data-k="day" data-a="edit" data-val="'+i+
+        '" tabindex="'+(i===8?0:-1)+'"><time>'+i+'</time></button>').join('');
+      app.setReading('thread','<div class="w-mini-month" style="width:210px">'+dates+'</div>');
+      const month = app.surface.querySelector('.w-mini-month');
+      const days = [...month.querySelectorAll('.w-mini-day')];
+      days[8].focus();
+      const move = key => {
+        document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+        return days.indexOf(document.activeElement);
+      };
+      const path = ['ArrowDown','Home','End'].map(move);
+      month.dir = 'rtl';
+      path.push(move('ArrowRight'));
+      return {path, fits:month.scrollWidth===month.clientWidth && days[7].offsetTop>days[0].offsetTop,
+        stops:days.filter(day=>day.tabIndex===0).map(day=>day.dataset.val)};
+    } finally { app.dispose(); }
+  })()`);
+  assert.deepEqual(result,{path:[15,14,20,19],fits:true,stops:['19']});
+});
+
 test('Calendar keeps busy weeks level and lets the keyboard explore dates before opening a day', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   const result = await tab.evaluate(`(async()=>{

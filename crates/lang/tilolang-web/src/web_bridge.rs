@@ -1219,7 +1219,10 @@ impl WebUiPage {
         let picked;
         let (action, ev, val_json) = if action == "edit"
             && let Some((level, node)) = self.window.find_node(key)
-            && matches!(node.kind.as_str(), "ui.DateField" | "ui.TimeField")
+            && matches!(
+                node.kind.as_str(),
+                "ui.DateField" | "ui.DatePicker" | "ui.TimeField"
+            )
             && let Some(text) = val_json.and_then(Json::as_str)
         {
             let Some(value) = self.window.picker_value(level, node, text) else {
