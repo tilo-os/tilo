@@ -1230,23 +1230,16 @@ view window_bar_parts(w: device.Window, bar: device.Bar) {
             }
         }
     }
-    // What the window says to the person: its tone as a mark, and its words in a sentence's room
-    // at most, elided past it and read whole by a screen reader. A long refusal in the
-    // workspace's own words never widens the window, which would carry the app's toolbar and
-    // its page past the screen.
+    // Routine status stays in the toolbar. Warnings that require attention
+    // belong beside the content even when this toolbar folds away.
     if let n = bar.notice {
-        ui.Badge(
-            dot: true,
-            tone: if n.tone == "success" {
-                .success
-            } else if n.tone == "warning" {
-                .warning
-            } else if n.tone == "error" { .danger } else { .info },
-        )
-        ui.Text(n.text, role: .caption, lines: 1, truncate, max: 24rem)
-        for a in n.actions {
-            ui.Button(a.name, icon: a.icon, role: .plain, size: .small) {
-                on press: session.bar_action(tab: w.key, id: a.id)
+        if n.tone != "error" and n.tone != "warning" {
+            ui.Badge(dot: true, tone: if n.tone == "success" { .success } else { .info })
+            ui.Text(n.text, role: .caption, lines: 1, truncate, max: 24rem)
+            for a in n.actions {
+                ui.Button(a.name, icon: a.icon, role: .plain, size: .small) {
+                    on press: session.bar_action(tab: w.key, id: a.id)
+                }
             }
         }
     }
@@ -1961,7 +1954,33 @@ view place_shown(p: LayoutPlace) {
                 asked_over(w)
             }
         } else {
-            place_body(p)
+            // Keep the editor mounted as the notice arrives and clears. Leave room
+            // for the app's recovery action even on a narrow card.
+            stack(gap: .none, fill) {
+                if let bar = w.bar, n = bar.notice {
+                    if n.tone == "error" or n.tone == "warning" {
+                        row(padding: .related, gap: .related, align: .center) {
+                            ui.Icon(
+                                .triangle_alert,
+                                tone: if n.tone == "error" { .danger } else { .warning },
+                            )
+                            ui.Text(n.text, role: .caption, lines: 2, truncate, fill)
+                            for a in n.actions {
+                                ui.Button(
+                                    a.name,
+                                    icon: a.icon,
+                                    size: .small,
+                                    enabled: a.enabled,
+                                    description: n.text,
+                                ) {
+                                    on press: session.bar_action(tab: w.key, id: a.id)
+                                }
+                            }
+                        }
+                    }
+                }
+                place_body(p, fill)
+            }
         }
     } else {
         place_body(p)
