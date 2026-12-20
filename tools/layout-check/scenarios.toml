@@ -1743,6 +1743,12 @@ file = "apps/tl/shell/0147-a-side-dock-on-its-own.scenario.tl"
 title = "a side dock on its own"
 
 [[scenario]]
+name = "shell/quick-settings-above-the-taskbar"
+app = "shell"
+file = "apps/tl/shell/0148-quick-settings-above-the-taskbar.scenario.tl"
+title = "quick settings above the taskbar"
+
+[[scenario]]
 name = "shortcuts/a-shortcut-being-written"
 app = "shortcuts"
 file = "apps/tl/shortcuts/0001-a-shortcut-being-written.scenario.tl"
