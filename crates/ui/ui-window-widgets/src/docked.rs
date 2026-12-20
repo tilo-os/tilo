@@ -1,6 +1,6 @@
 //! Content above a bar docked at the foot of its column, as a described component.
 
-use tilo_ui::widget::arrange::{Fit, Page, Part, Stack};
+use tilo_ui::widget::arrange::{Distribute, Fit, Page, Part, Sizing, Stack};
 use tilo_ui_base::widget::Length;
 use tilo_ui_base::{component::Component, component::Described, component::PartViews};
 use tilo_ui_base::{widget::Decorator, widget::Element, widget::Widget};
@@ -10,6 +10,8 @@ use tilo_ui_base::{widget::Decorator, widget::Element, widget::Widget};
 #[derive(Component, Default)]
 #[component(name = "Docked", role = "Group")]
 pub struct DockedProps {
+    /// Centre short content and its bar together, as for a conversation before the first message.
+    pub centre: bool,
     /// What fills the column; it scrolls itself.
     #[component(part(default))]
     pub content: Option<Element>,
@@ -24,6 +26,15 @@ pub struct Docked {
     stack: Stack,
     /// The part a host is changing: its place in the stack.
     editing: usize,
+}
+
+fn content_fit(centre: bool) -> Fit {
+    if centre {
+        // Let the introduction yield to a growing draft on a short screen.
+        Fit::hug().height(Sizing::hug().min(Length::Dp(0.0)))
+    } else {
+        Fit::fill(1.0)
+    }
 }
 
 fn part(element: Element, fit: Fit) -> Part {
@@ -43,7 +54,11 @@ impl Described for Docked {
     type Props = DockedProps;
 
     fn from_props(_key: &str, props: DockedProps) -> Self {
-        let DockedProps { content, foot } = props;
+        let DockedProps {
+            centre,
+            content,
+            foot,
+        } = props;
         let empty = || {
             Box::new(tilo_ui_base::widget::Spacer::token(
                 tilo_ui_base::tokens::SpacingStep::S0,
@@ -56,7 +71,8 @@ impl Described for Docked {
         let mut stack = Stack::stack()
             .fill_width()
             .fill_height()
-            .push_part(part(content, Fit::fill(1.0)));
+            .distribute(Distribute::Center)
+            .push_part(part(content, content_fit(centre)));
         // A dock with nothing at its foot draws no bar: an empty page would paint its band over
         // the content for no words at all.
         if let Some(foot) = foot {
@@ -70,8 +86,13 @@ impl Described for Docked {
         Self { stack, editing: 0 }
     }
 
-    /// It takes nothing but its parts, which change in place.
-    fn set_props(&mut self, _props: DockedProps) -> bool {
+    fn set_props(&mut self, props: DockedProps) -> bool {
+        let fit = content_fit(props.centre);
+        if self.stack.part(0).is_some_and(|part| part.fit != fit) {
+            // The same input keeps focus while its bar moves to the foot.
+            self.stack.note_change();
+            self.stack.set_placement(0, fit, 1, None);
+        }
         true
     }
 

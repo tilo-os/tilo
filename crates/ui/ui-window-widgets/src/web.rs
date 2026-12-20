@@ -89,8 +89,11 @@ impl WebRender for DisclosureBand {
 }
 
 impl WebRender for Docked {
-    fn render_web(_props: DockedProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+    fn render_web(props: DockedProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         out.push_str("<div class=\"w-docked\"");
+        if props.centre {
+            out.push_str(" data-centre");
+        }
         ctx.write_key_attr(out);
         out.push('>');
         out.push_str("<div class=\"w-docked-content\">");

@@ -170,6 +170,12 @@ html, body {
   display: flex;
   flex-direction: column;
 }
+.w-docked[data-centre] {
+  justify-content: safe center;
+  & > .w-docked-content { flex: 0 1 auto; }
+  /* A size container needs a definite share of the available height. */
+  & > .w-docked-content:has(.w-empty.inline + .w-col > .w-btn[data-fill]) { flex: 1 1 0%; }
+}
 .w-nav-main .w-docked-content > :is(.w-col, .w-vlist[data-page-column]) {
   width: 100%;
   max-width: 760px;

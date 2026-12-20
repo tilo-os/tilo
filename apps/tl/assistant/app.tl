@@ -2243,7 +2243,11 @@ view conversation(
     let stop: Option<Action> = if let t = turn {
         .some(host.cancel(t.record).then(set(pending_scope, "")))
     } else { .none }
-    ui.Docked {
+    let opening = said.is_empty()
+        and not archived_view
+        and ag.state != .paused
+        and renaming_thread == .none
+    ui.Docked(centre: opening) {
         foot: {
             if archived_view {
                 if let t = thread {
@@ -3263,9 +3267,14 @@ view welcome(
     can_send: Bool,
     sent: Action,
 ) {
-    stack(gap: .group, padding: .group, align: .center, fill) {
-        spacer()
-        ui.EmptyState("What can I do for you?", icon: .sparkles, inline: true)
+    let roomy = space.height >= 30.0
+    stack(gap: .related, align: .center, fill) {
+        ui.EmptyState(
+            "What can I do for you?",
+            icon: .sparkles,
+            inline: not roomy,
+            introduction: roomy,
+        )
         stack(gap: .related, align: .stretch, max: 28rem) {
             let decisions = live_jobs.filter(s -> s.sub?.stands == .some(.needs_person)).take(2)
             for s in decisions {
@@ -3308,7 +3317,6 @@ view welcome(
                 ideas(a, thread, sent)
             }
         }
-        spacer()
     }
 }
 

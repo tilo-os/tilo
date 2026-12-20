@@ -116,6 +116,7 @@ tilo_test_env::scenario! {
                 DockedProps {
                     content: Some(content),
                     foot: Some(Box::new(tilo_ui_app::widget::Text::new("Add a note"))),
+                    ..DockedProps::default()
                 },
             );
             let mut harness = tilo_ui_app::app::driver::Driver::for_root(
@@ -178,6 +179,7 @@ tilo_test_env::scenario! {
             DockedProps {
                 content: None,
                 foot: Some(Box::new(tilo_ui_app::widget::Text::new("Add a note"))),
+                ..DockedProps::default()
             },
         );
         let content = Box::new(
@@ -265,5 +267,31 @@ tilo_test_env::scenario! {
         let mut found = 0;
         pages(&harness.inspection().root, &mut found);
         assert_eq!(found, 1, "the bar stands at the column's foot: {found} pages");
+    }
+
+    phase the_first_reply_moves_the_bar_without_replacing_the_draft;
+    {
+        let dock = Docked::from_props("chat", DockedProps {
+            centre: true,
+            content: Some(Box::new(tilo_ui_app::widget::Text::new("Welcome"))),
+            foot: Some(Box::new(tilo_ui_app::widget::TextInput::new(Vec::new()).with_id("draft"))),
+        });
+        let mut harness = Driver::for_root(tilo_ui_app::State::new(), dock, (390, 800), Theme::dark());
+        harness.relayout();
+        harness.click_named("draft").unwrap();
+        harness.type_text("Keep");
+        {
+            let mut dock = harness.root_mut::<Docked>();
+            let input = Described::part_views(&mut *dock, "foot").unwrap().view_mut(0).unwrap();
+            assert!((350.0..450.0).contains(&input.get_rect().center().y));
+            dock.set_props(DockedProps::default());
+        }
+        harness.relayout();
+        harness.type_text(" typing");
+        let mut dock = harness.root_mut::<Docked>();
+        let input = Described::part_views(&mut *dock, "foot").unwrap().view_mut(0).unwrap();
+        assert!(input.get_rect().center().y > 700.0);
+        assert!(input.is_focused());
+        assert_eq!(input.as_any().unwrap().downcast_ref::<tilo_ui_app::widget::TextInput>().unwrap().value(), "Keep typing");
     }
 }

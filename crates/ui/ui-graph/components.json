@@ -11736,6 +11736,13 @@
     {
       "name": "Docked",
       "doc": "Content that fills its column above a bar that stays at the column's foot: a conversation above its composer.",
+      "props": [
+        {
+          "name": "centre",
+          "doc": "Centre short content and its bar together, as for a conversation before the first message.",
+          "type": "bool"
+        }
+      ],
       "parts": [
         {
           "name": "content",

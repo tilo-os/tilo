@@ -9873,11 +9873,11 @@ test('a new Assistant chat keeps the first question together as the keyboard ope
       appDir:'apps/tl/assistant',appId:'so.tilo.assistant',client:{onChanges(){}},onReady}));
     window.show = (menu, sent) => app.setReading('thread', '<main class="w-nav-main" style="flex:none;width:' +
       (menu ? '320px;height:620px' : '610px;height:340px;transform-origin:top left;transform:scale(.8)') + '">' +
-      '<div class="w-docked"><div class="w-docked-content">' +
+      '<div class="w-docked"' + (sent ? '' : ' data-centre') + '><div class="w-docked-content">' +
       (sent ? '<div class="w-vlist" data-follow-end><div class="w-msg">Answer</div></div><div class="w-history-jump"></div>' :
       '<div class="w-col"><div class="w-col">' +
-      '<div class="w-spacer"></div><div class="w-empty inline"><div class="w-empty-icon"><svg class="tilo-glyph"></svg></div>' +
-      '<div class="w-empty-title">What can I do for you?</div></div><div class="w-col"></div><div class="w-spacer"></div>' +
+      '<div class="w-empty inline introduction"><div class="w-empty-icon"><svg class="tilo-glyph"></svg></div>' +
+      '<div class="w-empty-title">What can I do for you?</div></div><div class="w-col"></div>' +
       '</div></div>') + '</div><div class="w-docked-foot"><div class="w-col"><div class="w-row">' +
       '<textarea class="w-input w-rich-input" data-submit data-k="question" rows="1">First question</textarea>' +
       '<button class="w-btn icon-only">Send</button></div><div class="w-row"><div class="w-menu-wrap ' +
@@ -9970,13 +9970,13 @@ test('Assistant keeps the first draft focused as it settles below the reply', as
         });
       });
       const show = body => app.setReading('thread', '<div class="w-nav-main" style="width:768px;height:680px;flex:none">' +
-        '<div class="w-docked"><div class="w-docked-content">' + body +
+        '<div class="w-docked"' + (!body.includes('w-empty') ? '' : ' data-centre') + '><div class="w-docked-content">' + body +
         '</div><div class="w-docked-foot"><div class="w-row">' +
         '<div class="w-col" style="width:100%;max-width:40rem"><div class="w-col" style="gap:6px"><div class="w-row">' +
         '<textarea rows="1" class="w-input w-rich-input" data-submit data-k="draft">Draft</textarea>' +
         '<button class="w-btn icon-only">Send</button></div><div class="w-row">Attach</div></div></div></div></div></div></div>');
       try {
-        show('<div class="w-col"><div class="w-col"><div class="w-empty inline">Welcome</div>' +
+        show('<div class="w-col"><div class="w-col"><div class="w-empty inline introduction">Welcome</div>' +
           '<div class="w-col"><button class="w-btn" data-fill>Catch up</button></div></div></div>');
         const field = app.surface.querySelector('textarea');
         const foot = field.closest('.w-docked-foot');
