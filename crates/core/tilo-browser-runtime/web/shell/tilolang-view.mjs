@@ -2277,7 +2277,10 @@ function documentTools(surface, current) {
 function composePageHeaders(root) {
   for (const bar of root.querySelectorAll('.w-window-bar:has(> .w-window-title + .w-row:last-child, > .w-row:first-child + .w-window-title:last-child)')) {
     const body = bar.parentElement?.querySelector(':scope > .w-window-body');
-    const shell = body?.querySelector(':scope > .w-layer > .w-nav-shell, :scope > .w-swapped > .w-layer > .w-layer > .w-nav-shell');
+    // A window may reserve a row below its content for a save warning.
+    // Only merge the page against the top edge, never a nested editor.
+    const layer = body?.querySelector(':scope > .w-layer, :scope > .w-swapped > .w-layer > .w-layer');
+    const shell = layer?.querySelector(':scope > .w-nav-shell, :scope > .w-col > .w-nav-shell:first-child');
     if (!shell) continue;
     if (!shell.matches('.has-sidebar, .has-overview')) {
       const docHead = shell.querySelector(':scope > .w-nav-columns > .w-nav-main > .w-nav-head');

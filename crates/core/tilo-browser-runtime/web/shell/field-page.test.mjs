@@ -7442,7 +7442,9 @@ test('a merged document header moves its window from the free space beside the t
     const body = ${JSON.stringify(body)};
     export function web_open_app() {
       window.commands = [];
-      return JSON.stringify({ok:true, handle:1, body, css:${JSON.stringify(css)}});
+      const withNotice = body.replace('<div class="w-nav-shell">','<div class="w-col" style="flex:1;gap:0"><div class="w-nav-shell">')
+        .replace('</main></div></div>', '</main></div></div><div class="w-row"><button>Try again</button></div></div>');
+      return JSON.stringify({ok:true, handle:1, body:withNotice, css:${JSON.stringify(css)}});
     }
     export function web_act(handle, raw) {
       window.commands.push(JSON.parse(raw));
@@ -7455,6 +7457,13 @@ test('a merged document header moves its window from the free space beside the t
     await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
       appDir:'apps/tl/shell', appId:'so.tilo.shell', client:{onChanges(){return ()=>{};}}, onReady}));
   })()`);
+  assert.ok(await tab.evaluate(`(() => {
+    const tools = document.querySelector('.w-toolbar').getBoundingClientRect();
+    const bar = document.querySelector('.w-window-bar').getBoundingClientRect();
+    const retry = document.querySelector('.w-col > .w-row > button').getBoundingClientRect();
+    return tools.top < bar.bottom && retry.top > bar.bottom &&
+      document.elementFromPoint(retry.x+8, retry.y+8)?.textContent === 'Try again';
+  })()`));
   for (const leading of [false,true]) {
     const {x,y,width,height,clear} = await tab.evaluate(`(() => {
       const frame = document.querySelector('.w-window-frame');

@@ -1954,9 +1954,10 @@ view place_shown(p: LayoutPlace) {
                 asked_over(w)
             }
         } else {
-            // Keep the editor mounted as the notice arrives and clears. Leave room
-            // for the app's recovery action even on a narrow card.
+            // Keep the editor mounted and its toolbar against the window
+            // controls. Recovery actions stay at the foot of this document.
             stack(gap: .none, fill) {
+                place_body(p, fill)
                 if let bar = w.bar, n = bar.notice {
                     if n.tone == "error" or n.tone == "warning" {
                         row(padding: .related, gap: .related, align: .center) {
@@ -1979,7 +1980,6 @@ view place_shown(p: LayoutPlace) {
                         }
                     }
                 }
-                place_body(p, fill)
             }
         }
     } else {
