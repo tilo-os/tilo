@@ -3360,7 +3360,8 @@ test('a short editor leaves room for the live dock as its size changes', async t
     '<div class="w-chrome-body" data-edge="top"></div></div></div></div>' +
     '<div class="w-col" data-at="center"><div class="w-col">' +
     '<div class="w-panel" data-sized style="height:360px"><div class="w-panel-head">Dock</div>' +
-    '<div class="w-panel-body">Style</div></div></div></div></div>';
+    '<div class="w-panel-body">Style<div class="w-card"><div class="w-chrome-body rounded" data-edge="bottom">' +
+    'Dock preview</div></div></div></div></div></div></div>';
   const tab = await fixture(t, `
     export default function init() {}
     export function web_open_app() {

@@ -2923,7 +2923,10 @@ function edgeGestures(surface, send) {
     layer = lane?.closest('.w-layer');
     inspector = layer?.querySelector(':scope > [data-at] .w-panel[data-sized]');
     if (!inspector) return;
+    // The style cards render real chrome at miniature scale. Measuring
+    // them as screen edges would feed the panel's size back into itself.
     rows = [...layer.querySelectorAll('.w-chrome-body:is([data-edge="top"],[data-edge="bottom"])')]
+      .filter(body => !inspector.contains(body))
       .map(body => ({row:body.parentElement, edge:body.dataset.edge}));
     layout.observe(layer);
     layout.observe(inspector);
@@ -3210,7 +3213,7 @@ function edgeGestures(surface, send) {
       held.docks = [...surface.querySelectorAll('.w-chrome-body:has(.w-magnify)')];
       held.dock = dockFor(held);
       held.bounds = surface.getBoundingClientRect();
-      const bar = surface.querySelector('.w-chrome-body[data-edge="top"]:not(:has(.w-magnify))');
+      const bar = surface.querySelector('.w-chrome-body[data-edge="top"]:not(.w-panel *, :has(.w-magnify))');
       held.belowBar = bar ? bar.getBoundingClientRect().bottom : held.bounds.top;
       held.source.setAttribute('data-moving','');
       for (const {lane} of held.targets) lane.setAttribute('data-available','');

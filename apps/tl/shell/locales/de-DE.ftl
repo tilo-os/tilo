@@ -3429,6 +3429,8 @@ d-ronccz6j = Dock-Stile
     .w-dock-style = Dock-Stil
 
 d-4frhv5qh = Dock-Vorschau
+d-edlwmsov = Beispielfenster
+d-ko5qzifk = Beispiel-Dock
 
 d-lqfeunu3 = Beispielsymbole
 

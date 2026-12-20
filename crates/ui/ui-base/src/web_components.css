@@ -7007,7 +7007,7 @@ dialog.w-emoji-pane {
     /* Reserve the same space across dock tabs. The measured clearance
        between live docks caps this on landscape phones. */
     & > .w-view-tabs + .w-col:has(> .w-swapped) {
-      height: 350px !important;
+      height: 440px !important;
       @media (pointer: coarse) { height: 414px !important; }
     }
     & > .w-col > .w-swapped[data-fill] {

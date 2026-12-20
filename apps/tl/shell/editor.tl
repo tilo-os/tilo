@@ -189,7 +189,14 @@ view dock_styles(s: Shell, extra: Option<ExtraDock>, width: Float, height: Float
                         on activate: dock_look(s, s.editing, look)
                         body: {
                             stack(gap: .tight, align: .center) {
-                                dock_sample(items, look, edge, roomy)
+                                dock_sample(
+                                    items,
+                                    look,
+                                    edge,
+                                    roomy,
+                                    extra?.finish ?? s.dock_finish,
+                                    extra == .none and s.dock_fit == .full,
+                                )
                                 ui.Text(look.label(), role: .label, lines: 1, truncate)
                             }
                         }
@@ -200,24 +207,73 @@ view dock_styles(s: Shell, extra: Option<ExtraDock>, width: Float, height: Float
     }
 }
 
-view dock_sample(items: List<DockItem>, look: DockLook, edge: Edge, roomy: Bool) {
-    if roomy and (edge == .left or edge == .right) {
-        stack(height: 84dp, align: .center, gap: .none) {
-            spacer()
-            stack(align: .center, gap: if look == .plain { .related } else { .tight }) {
-                sample_icons(items, look)
-            }
-            spacer()
+/// Use the same window silhouettes as the layout picker. A change of
+/// edge moves the shelf in all three samples without moving their labels.
+view dock_sample(
+    items: List<DockItem>,
+    look: DockLook,
+    edge: Edge,
+    roomy: Bool,
+    finish: Finish,
+    full: Bool,
+) {
+    let side = edge == .left or edge == .right
+    let icons = items.take(if look == .compact { 3 } else { 2 })
+    if not roomy {
+        row(height: 28dp, align: .center, distribute: .center, gap: .tight) {
+            sample_icons(icons, look)
         }
     } else {
-        row(
-            height: if roomy { 84dp } else { 28dp },
-            align: .center,
-            distribute: .center,
-            gap: if look == .plain { .related } else { .tight },
-        ) {
-            // Three compact glyphs fit in the space of two full-size ones.
-            sample_icons(items.take(if look == .compact { 3 } else { 2 }), look)
+        stack(height: 84dp, min: 70dp, max: 70dp, gap: .none) {
+            ui.Swapped(shown: edge.label(), motion: .brisk) {
+                if side {
+                    row(align: .center, distribute: .center, gap: .tight) {
+                        if edge == .right {
+                            sample_windows(side)
+                        }
+                        sample_shelf(icons, look, side, finish, full)
+                        if edge == .left {
+                            sample_windows(side)
+                        }
+                    }
+                } else {
+                    stack(align: .center, gap: .tight) {
+                        if edge == .bottom {
+                            sample_windows(side)
+                        }
+                        sample_shelf(icons, look, side, finish, full)
+                        if edge == .top {
+                            sample_windows(side)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+view sample_windows(side: Bool) {
+    ui.Drawing(
+        preview_sheet(0.23, 0.04, 0.74, 0.72, false) + preview_sheet(0.03, 0.24, 0.74, 0.72, true),
+        meaning: .decoration,
+        width: .some(if side { 26.0 } else { 64.0 }),
+        height: .some(if side { 26.0 } else { 36.0 }),
+    )
+}
+
+view sample_shelf(items: List<DockItem>, look: DockLook, side: Bool, finish: Finish, full: Bool) {
+    ui.Chrome(
+        shape: if full { .square } else { .rounded },
+        material: if finish == .translucent { .glass } else { .calm },
+    ) {
+        if side {
+            stack(align: .center, gap: .tight) {
+                sample_icons(items, look)
+            }
+        } else {
+            row(fill: 0, align: .center, distribute: .center, gap: .tight) {
+                sample_icons(items, look)
+            }
         }
     }
 }
@@ -629,8 +685,10 @@ view desktop_editor(
     // Keep the live workspace usable. Stay clear of a bottom bar or a short window.
     let low = s.editing == "" and height_px >= 440.0 and not (s.bar_shown and s.bar_edge == .bottom)
     let side = if compact { side_face(s, room) } else { 0.0 }
-    // A touch target plus its rail and clearance on each side.
-    let between = room - 2.0 * (side + 24.0)
+    // At large text sizes the grip and menu need the last four points
+    // of clearance on each side to keep the full touch targets.
+    let clearance = if space.rem > 16.0 { 20.0 } else { 24.0 }
+    let between = room - 2.0 * (side + clearance)
     if compact and has_left and has_right and between >= 176.0 {
         stack(at: if low { .bottom } else { .center }) {
             edit_panel(
