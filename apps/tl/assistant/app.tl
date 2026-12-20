@@ -2361,18 +2361,6 @@ view conversation(
                     edit_scope,
                     revised,
                 )
-                if not archived_view
-                    and ag.state != .paused
-                    and turn == .none
-                    and pending_scope != scope {
-                    let prev_label = last_assistant_model_label(said)
-                    let next_label = active_model_display(ag)
-                    if prev_label != "" and next_label != "" and prev_label != next_label {
-                        ui.SectionDivider(
-                            std.say("Ready to hand over from {prev_label} to {next_label}"),
-                        )
-                    }
-                }
                 working_hint(
                     ag,
                     said.last(),
@@ -2859,13 +2847,16 @@ view answer(
             // infer the answering model from the current picker selection.
             if let t = attribution {
                 if t.state == "ended" and t.calls.is_empty() and t.output == "" {
-                    let model = t.model.trim()
+                    let model = friendly_model_name(t.provider, t.model)
                     let usage = turn_tokens(t)
                     if model != "" or usage > 0 or t.cost > 0.0 or t.duration_ms > 0 {
-                        row(gap: .tight, align: .center, wrap: true) {
+                        row(gap: .tight, align: .center) {
                             if model != "" {
                                 ui.Text(
                                     std.say("Answered by {model}"),
+                                    fill,
+                                    lines: 1,
+                                    truncate,
                                     role: .caption,
                                     secondary: true,
                                 )
@@ -2875,18 +2866,26 @@ view answer(
                                     if model != "" {
                                         "· {chat.format_duration(t.duration_ms)}"
                                     } else { chat.format_duration(t.duration_ms) },
+                                    numeric: true,
                                     role: .caption,
                                     secondary: true,
                                 )
                             }
-                            if usage > 0 or t.cost > 0.0 {
+                            if model != "" or usage > 0 or t.cost > 0.0 {
                                 ui.PopoverButton(
-                                    "Usage",
+                                    if usage > 0 or t.cost > 0.0 {
+                                        std.say("Usage")
+                                    } else { std.say("Model") },
                                     icon: .info,
                                     icon_only: true,
                                     side: .above,
                                 ) {
-                                    usage_facts(usage, t.input_tokens, t.output_tokens, t.cost)
+                                    if model != "" {
+                                        ui.Text(t.model.trim(), role: .caption)
+                                    }
+                                    if usage > 0 or t.cost > 0.0 {
+                                        usage_facts(usage, t.input_tokens, t.output_tokens, t.cost)
+                                    }
                                 }
                             }
                         }
@@ -3702,26 +3701,6 @@ fn previous_assistant_model(said: List<chat.Message>, m: chat.Message, idx: Int)
                         let key = turn_model_key(t)
                         if key != "" {
                             return key
-                        }
-                    }
-                }
-            }
-        }
-    }
-    ""
-}
-
-/// Friendly model label of the most recent assistant turn in `said` (O(1) bounded tail scan).
-fn last_assistant_model_label(said: List<chat.Message>) -> Text {
-    let n = said.len()
-    for offset in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] {
-        if n >= offset {
-            if let m = said.at(n - offset) {
-                if m.turn != "" {
-                    if let t = invoked(m.turn) {
-                        let label = friendly_model_name(t.provider, t.model)
-                        if label != "" {
-                            return label
                         }
                     }
                 }

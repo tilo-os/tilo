@@ -10911,11 +10911,28 @@ test('reply details stay inside a narrow transcript above or below their button'
       input.offsetTop > total.offsetTop && panel.scrollWidth === panel.clientWidth;
     cost.remove();
     const noPrice = total.offsetTop < input.offsetTop && input.offsetTop === output.offsetTop;
+    const row = panel.parentElement.parentElement;
+    panel.parentElement.classList.remove('open');
+    panel.remove();
+    row.firstChild.remove();
+    const model = document.createElement('span');
+    model.className = 'w-text role-caption truncate fill';
+    model.style.setProperty('--text-fill', '1');
+    const duration = document.createElement('span');
+    duration.className = 'w-text role-caption numeric';
+    duration.textContent = '· 12m 39s';
+    row.prepend(model, duration);
+    model.textContent = 'Answered by GPT-5';
+    const compact = duration.offsetLeft - model.offsetLeft - model.offsetWidth <= 8;
+    const height = duration.offsetHeight;
+    model.textContent = 'Answered by ' + 'extended-model-'.repeat(8);
+    const together = model.scrollWidth > model.clientWidth && duration.offsetHeight === height &&
+      row.scrollWidth === row.clientWidth;
     app.dispose();
-    return {result, grouped, noPrice};
+    return {result, grouped, noPrice, compact, together};
   })()`);
   const above = [true,true,false,true], below = [true,true,true,false];
-  assert.deepEqual(placements, {result:[above,below,below,above,above], grouped:true, noPrice:true});
+  assert.deepEqual(placements, {result:[above,below,below,above,above], grouped:true, noPrice:true, compact:true, together:true});
 });
 
 test('a compact thread preview wraps beneath its reply button and keeps the date in view', async t => {

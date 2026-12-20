@@ -277,7 +277,6 @@ d-k3y3wvcj = Fenster
     .w-chat-title = Titel des Chats
     .w-what-can-i-do-for-you = Was kann ich für dich tun?
     .w-review = „{ $task }“ prüfen
-    .w-ready-to-hand-over-from-to = Bereit für die Übergabe von { $prev_label } an { $next_label }
     .w-up-next = Als Nächstes
     .w-agents = Agenten
     .w-sub-agent = Unterassistent

@@ -2679,15 +2679,21 @@ fn model_picker_effort_picker_model_switches_live_reasoning_and_no_plain_reply_s
     runtime.set_invoked("turn-plain", Some(&reply));
     open.poll_patches().unwrap();
     assert_shows(&mut open, "Hello! How can I help?");
-    assert_shows(&mut open, "Answered by gpt-5");
+    assert_shows(&mut open, "Answered by GPT-5");
     assert_shows(&mut open, "Usage");
     assert_shows(&mut open, "350 ms");
     let reply = rows(&mut open)
         .iter()
         .map(crate::fixtures::text_words)
-        .find(|words| words.iter().any(|word| word == "Answered by gpt-5"))
+        .find(|words| words.iter().any(|word| word == "Answered by GPT-5"))
         .expect("the answer carries its receipt");
-    for fact in ["1.5k tokens", "1.2k input", "300 output", "$0.0123"] {
+    for fact in [
+        "gpt-5",
+        "1.5k tokens",
+        "1.2k input",
+        "300 output",
+        "$0.0123",
+    ] {
         assert!(reply.iter().any(|word| word == fact), "{fact}: {reply:?}");
     }
     assert!(
@@ -2723,7 +2729,7 @@ fn model_picker_effort_picker_model_switches_live_reasoning_and_no_plain_reply_s
     let captions: Vec<_> = parts
         .iter()
         .enumerate()
-        .filter_map(|(i, words)| words.iter().any(|s| s == "Answered by gpt-5").then_some(i))
+        .filter_map(|(i, words)| words.iter().any(|s| s == "Answered by GPT-5").then_some(i))
         .collect();
     assert_eq!(
         captions,
@@ -2856,8 +2862,8 @@ fn model_picker_effort_picker_model_switches_live_reasoning_and_no_plain_reply_s
     );
     open.poll_patches().unwrap();
     assert_shows(&mut open, "You are free after 3pm.");
-    assert_shows(&mut open, "Answered by gpt-5");
-    assert_shows(&mut open, "Answered by claude-sonnet-4");
+    assert_shows(&mut open, "Answered by GPT-5");
+    assert_shows(&mut open, "Answered by Claude Sonnet 4");
     let folded_reasoning = drawn_all(&mut open)
         .iter()
         .flat_map(|t| t.of_kind("ui.DisclosureRow"))
