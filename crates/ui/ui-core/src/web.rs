@@ -888,6 +888,14 @@ impl WebRender for Slider {
 impl WebRender for ToggleGroup {
     fn render_web(props: ToggleGroupProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let fill = if props.fill { " fill" } else { "" };
+        let caption = props.caption.as_deref().filter(|text| !text.is_empty());
+        if let Some(text) = caption {
+            let _ = write!(
+                out,
+                r#"<div class="w-seg-field{fill}"><span class="w-text role-caption secondary">{}</span>"#,
+                escape(text)
+            );
+        }
         let _ = write!(
             out,
             "<div class=\"w-seg-group w-toggle-group{fill}\" role=\"radiogroup\""
@@ -936,6 +944,9 @@ impl WebRender for ToggleGroup {
                 let _ = write!(out, "<span>{}</span>", escape(&opt.label));
             }
             out.push_str("</button>");
+        }
+        if caption.is_some() {
+            out.push_str("</div>");
         }
         out.push_str("</div>");
     }

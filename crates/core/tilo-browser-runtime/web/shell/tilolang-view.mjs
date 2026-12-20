@@ -521,7 +521,14 @@ function moveSelection(group, previous) {
 function childKey(node) {
   if (node.nodeType !== 1) return null;
   if (node.dataset?.k) return controlKey(node);
-  if (node.tagName !== 'DIV' || !node.classList?.contains('w-input-hint')) return null;
+  // A caption travels with its radio group when adjacent settings
+  // appear or disappear. Preserve focus and the moving selection.
+  if (node.tagName !== 'DIV') return null;
+  if (node.classList.contains('w-seg-field')) {
+    const group = node.lastElementChild;
+    return group?.dataset.k ? 'field:' + controlKey(group) : null;
+  }
+  if (!node.classList.contains('w-input-hint')) return null;
   const input = node.firstElementChild;
   if (input?.tagName !== 'INPUT' || input.type !== 'text' || !input.classList.contains('entry')) return null;
   const {k, lvl, workspace, record, field, a, entryCancel} = input.dataset;

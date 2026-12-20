@@ -2208,6 +2208,16 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-slider-label { font-size: 13px; color: var(--tilo-text-dim); white-space: nowrap; }
 
 /* ── Segmented Controls & ViewTabs ── */
+.w-seg-field {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  gap: 4px;
+  &.fill { display: flex; width: 100%; }
+  & > .role-caption { overflow-wrap: anywhere; }
+  & > .w-seg-group { max-width: 100%; }
+}
 .w-seg-group {
   position: relative; isolation: isolate;
   display: inline-flex;
@@ -7646,8 +7656,10 @@ dialog.w-emoji-pane {
     /* Reserve the same space across dock tabs. The measured clearance
        between live docks caps this on landscape phones. */
     & > .w-view-tabs + .w-col:has(> .w-swapped) {
-      height: 440px !important;
-      @media (pointer: coarse) { height: 414px !important; }
+      height: 452px !important;
+      /* Touch controls occupy more vertical space. Use the measured
+         space above the dock before scrolling the inspector. */
+      @media (pointer: coarse) { height: var(--inspector-page, 520px) !important; }
     }
     & > .w-col > .w-swapped[data-fill] {
       display: flex; flex-direction: column; min-height: 0;
@@ -7658,11 +7670,16 @@ dialog.w-emoji-pane {
   & .w-seg { padding-inline: 4px; min-width: min-content; overflow-wrap: break-word; }
   & .w-toggle-group.fill > .w-seg { flex: 1 1 auto; }
   & .w-panel {
-    max-height: min(560px, var(--editor-room, 66dvh));
+    max-height: min(580px, var(--editor-room, 66dvh));
+    @media (pointer: coarse) {
+      max-height: min(680px, var(--editor-room, 66dvh));
+    }
     position: relative; top: var(--editor-offset, 0px);
   }
   & .w-panel-body { container: inspector / inline-size; }
   @container inspector (width < 270px) {
+    & .w-panel-body > .w-col { --inspector-page: 456px; }
+    & .w-grid > .w-card[data-compact] { padding-inline: 5px; }
     & .w-toggle-group.fill:has(> .w-seg:nth-child(4)) > .w-seg:has(> .tilo-glyph) {
       flex-direction: column; gap: 3px; padding-inline: 2px;
     }
@@ -7670,7 +7687,27 @@ dialog.w-emoji-pane {
   @media (pointer: coarse) {
     & .w-seg, & .w-panel-body .w-btn { min-height: 44px; }
   }
-  & .w-view-tabs .w-seg { flex: 1; }
+  /* The page switcher navigates the inspector. Keep the inset tracks
+     for the actual settings and align their switches on the far edge. */
+  & .w-panel-body .w-view-tabs {
+    background: transparent;
+    border: 0;
+    padding: 0;
+    & .w-seg { flex: 1; min-height: 30px; }
+    & .w-seg.active { font-weight: 600; }
+    & .w-seg.active::before { background: color-mix(in srgb, var(--tilo-text) 9%, transparent); }
+    @media (pointer: coarse) { & .w-seg { min-height: 44px; } }
+  }
+  & .w-panel-body .w-toggle:has(> .w-toggle-label) {
+    width: 100%;
+    justify-content: space-between;
+    & > .w-toggle-label { order: -1; }
+    & > .w-toggle-track { margin-inline: 0 4px; }
+  }
+  & .w-seg-field > .w-seg-group > .w-seg.active::before {
+    background: light-dark(var(--tilo-floating-ground), var(--tilo-value-track));
+    box-shadow: inset 0 0 0 1px var(--tilo-field-edge), 0 1px 2px rgb(0 0 0 / 8%);
+  }
 }
 .w-chrome-body .w-drag-source[data-edge-handle] { translate: var(--handle-shift, 0px) 0; }
 .w-chrome-body:is([data-edge="leading"],[data-edge="trailing"]) .w-drag-source[data-edge-handle] {

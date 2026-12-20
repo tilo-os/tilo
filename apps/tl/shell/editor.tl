@@ -708,7 +708,10 @@ view desktop_editor(
     state dock_page: Int = 0
     state preview_shortcut: Text = ""
     let wide = not compact and room >= 1060.0
-    let viewport = (height_px - if compact { 304.0 } else { 350.0 }).max(100.0).min(480.0)
+    // Tall tablets use touch-sized controls. Allow the last visibility
+    // setting to fit without scrolling, keeping the same dock clearance.
+    let limit = if not compact and not wide { 520.0 } else { 480.0 }
+    let viewport = (height_px - if compact { 304.0 } else { 350.0 }).max(100.0).min(limit)
     let element = if s.editing != "" { s.editing } else { previewing }
     let selected = s.docks.find(d -> d.id() == element)
     let current = if element == "bar" { s.bar_edge } else { selected?.edge ?? s.dock_edge }

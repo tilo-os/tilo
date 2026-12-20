@@ -3918,6 +3918,34 @@ test('switching resource views keeps the header, replaces the editor and restore
   await tab.evaluate('app.dispose()');
 });
 
+test('captioned settings keep focus and animate when another setting appears above', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const result = await tab.evaluate(`(async () => {
+    const {morphChildren} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const field = (name, active) => '<div class="w-seg-field fill"><span class="w-text role-caption secondary">' + name +
+      '</span><div class="w-seg-group w-toggle-group fill" role="radiogroup" data-k="' + name + '">' +
+      ['Floating','Full'].map((label,i) => '<button class="w-seg' + (i === active ? ' active' : '') +
+        '" role="radio" data-k="' + name + '" data-val="' + i + '">' + label + '</button>').join('') + '</div></div>';
+    const panel = document.body.appendChild(document.createElement('div'));
+    panel.style.width = '232px';
+    panel.innerHTML = field('Dock fit', 0);
+    const full = panel.querySelector('button:last-child');
+    full.focus();
+    const next = document.createElement('div');
+    next.innerHTML = field('Bar fit', 0) + field('Dock fit', 1);
+    morphChildren(panel, next, full);
+    const group = full.parentElement;
+    const caption = group.closest('.w-seg-field').querySelector('.role-caption');
+    return [document.activeElement === full, caption.textContent,
+      caption.getBoundingClientRect().bottom < group.getBoundingClientRect().top,
+      panel.scrollWidth === panel.clientWidth,
+      full.getAnimations({subtree:true}).some(a => a.effect.pseudoElement === '::before')];
+  })()`);
+  assert.deepEqual(result, [true, 'Dock fit', true, true, true]);
+});
+
 test('view tabs keep focus and reverse the moving highlight without shifting the buttons', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `

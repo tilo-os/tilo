@@ -3795,6 +3795,14 @@ fn desktop_editor_shows_and_changes_the_actual_dock_fit() {
         r#"{"scenario":"editing the desktop","width":1280,"height":800}"#,
     );
     let shell = handle(&initial);
+    let editor = initial["body"].as_str().expect("dock editor");
+    for caption in ["Dock edge", "Dock fit", "Dock material"] {
+        assert!(
+            editor.contains(&format!(">{caption}</span>")),
+            "visible {caption}"
+        );
+        assert!(editor.contains(&format!(r#"aria-label="{caption}""#)));
+    }
     let choices = fit_buttons(&initial);
     assert!(choices[0].contains("aria-checked=\"true\""));
     assert!(choices[1].contains("data-ev=\"press\""), "{}", choices[1]);
