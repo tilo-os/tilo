@@ -1,9 +1,10 @@
 //! `Tooltip` primitive — a small label revealed after a short hover delay.
 use taffy::{NodeId, Size, Style, TaffyTree};
 use tilo_process_services::time::{Duration, Instant};
+use tilo_ui_base::motion::{ControlChange, MotionValue, frame_now};
 use tilo_ui_base::num::f32_of_f64;
 use vello::Scene;
-use vello::kurbo::{Affine, BezPath, Point, Rect, Stroke};
+use vello::kurbo::{Affine, BezPath, Point, Rect, Stroke, Vec2};
 use winit::event::WindowEvent;
 
 use tilo_ui_base::tokens::TextRole;
@@ -269,7 +270,7 @@ fn draw_chip_marked(
     theme: &Theme,
     rect: Rect,
     (label, mark): (&str, Option<vello::peniko::Color>),
-    dock: Option<Rect>,
+    dock: Option<(Rect, Vec2)>,
 ) {
     let radius = f64::from(theme.tokens.radii.control);
 
@@ -294,7 +295,7 @@ fn draw_chip_marked(
     tilo_ui_base::surface::panel(scene, transform, snapped, radius, theme);
     let on_panel = theme.on_ground(tilo_ui_base::chrome::panel_ground(theme));
 
-    let m = if let Some(anchor) = dock {
+    let m = if let Some((anchor, _)) = dock {
         dock_tip(scene, transform, snapped, anchor, theme);
         ChipMetrics::dock(theme)
     } else {
@@ -325,6 +326,9 @@ fn draw_chip_marked(
     if content.width() <= 0.0 || content.height() <= 0.0 {
         return;
     }
+    // Move the text and its clip together inside the padding. The panel
+    // and its pointer stay exactly anchored to the current face.
+    let transform = dock.map_or(transform, |(_, offset)| transform.pre_translate(offset));
     let content_width = f32_of_f64(content.width());
     let (_, label_h) = text_renderer.measure_style(label, Some(content_width), &text_style);
     scene.push_layer(
@@ -391,7 +395,7 @@ pub fn draw_hover_tooltip_on(
         theme,
         rect,
         (label, None),
-        anchor.1.is_dock().then_some(anchor.0),
+        anchor.1.is_dock().then_some((anchor.0, Vec2::ZERO)),
     );
 }
 
@@ -807,6 +811,8 @@ pub struct TooltipHost {
     /// opened as soon as the pointer twitches.
     acted_on: Option<Rect>,
     crossing: Option<(Rect, Instant)>,
+    painted_dock: Option<(Rect, TooltipSide)>,
+    caption_offset: MotionValue<Vec2>,
 }
 
 impl Default for TooltipHost {
@@ -835,6 +841,8 @@ impl TooltipHost {
             appear: tilo_ui_base::motion::Appearing::closed(),
             acted_on: None,
             crossing: None,
+            painted_dock: None,
+            caption_offset: MotionValue::new(Vec2::ZERO),
         }
     }
 
@@ -960,8 +968,48 @@ impl TooltipHost {
     /// Hidden at once: a tooltip leaves because the pointer moved on or the
     /// person acted, and a fading chip would only be in the way.
     fn hide(&mut self) {
+        self.painted_dock = None;
+        self.caption_offset.snap(Vec2::ZERO);
         self.visible = false;
         self.appear.snap(false);
+    }
+
+    fn dock_caption(
+        &mut self,
+        anchor: Rect,
+        side: TooltipSide,
+        theme: &Theme,
+    ) -> Option<(Rect, Vec2)> {
+        if !side.is_dock() {
+            if self.painted_dock.take().is_some() {
+                self.caption_offset.snap(Vec2::ZERO);
+            }
+            return None;
+        }
+        let previous = self.painted_dock.replace((anchor, side));
+        let now = frame_now();
+        if let Some((old, edge)) = previous
+            && side == edge
+            && !theme.motion().reduced()
+        {
+            if !same_control(old, anchor) {
+                let from = old.center() - anchor.center();
+                let padding = ChipMetrics::dock(theme);
+                let offset = if !neighbouring(old, anchor) {
+                    Vec2::ZERO
+                } else if side.beside() {
+                    Vec2::new(0., from.y.signum() * padding.pad_y / 3.)
+                } else {
+                    Vec2::new(from.x.signum() * padding.pad_x * 0.4, 0.)
+                };
+                self.caption_offset.snap(offset);
+                self.caption_offset
+                    .set(Vec2::ZERO, ControlChange::magnify(theme.motion()), now);
+            }
+        } else {
+            self.caption_offset.snap(Vec2::ZERO);
+        }
+        Some((anchor, self.caption_offset.get(now)))
     }
 
     pub fn pose(
@@ -1017,6 +1065,7 @@ impl TooltipHost {
         let (label, anchor) = self.visible()?;
         let text = tilo_ui_base::i18n::I18nManager::lookup(label, None);
         let chip = hover_chip_rect_on(text_renderer, theme, (anchor, side), &text, viewport);
+        let dock = self.dock_caption(anchor, side, theme);
         let pose = self.pose(chip, theme.motion());
         let mut bounds = chip_paint_bounds(chip, theme);
         if side.is_dock() {
@@ -1031,7 +1080,7 @@ impl TooltipHost {
                 theme,
                 chip,
                 (&text, None),
-                side.is_dock().then_some(anchor),
+                dock,
             );
         });
         let shown = pose.is_visible();
@@ -1054,7 +1103,7 @@ impl TooltipHost {
     }
 
     pub fn is_moving(&self) -> bool {
-        self.appear.is_moving()
+        self.appear.is_moving() || self.caption_offset.is_moving(frame_now())
     }
 
     pub fn tick(&mut self, now: Instant) -> bool {
@@ -1121,6 +1170,37 @@ mod host_tests {
                 assert!(chip.intersect(anchor.inflate(6., 6.)).area() == 0., "{side:?}: {chip:?}");
                 assert_eq!(bounds.intersect(chip), chip);
             }
+        }
+
+        phase crossing_the_dock_moves_only_the_caption_inside_its_chip;
+        {
+            let mut host = TooltipHost::new().with_dwell(Duration::ZERO);
+            let mut text = TextRenderer::new();
+            let mut theme = Theme::light();
+            let viewport = Rect::new(0., 0., 600., 400.);
+            let notes = Rect::new(120., 320., 180., 380.);
+            let mail = Rect::new(184., 320., 244., 380.);
+            let now = tilo_process_services::time::now();
+            let _frame = tilo_ui_base::motion::pin_frame_at(now);
+            let mut hover = |host: &mut TooltipHost, anchor: Rect, name: &str, theme: &Theme| {
+                host.on_dock_pointer(anchor, name.into(), frame_now());
+                let (label, chip, _, _) = host.paint_shown(
+                    Some((anchor, name.into(), TooltipSide::DockAbove)), &mut text, theme,
+                    &mut Scene::new(), Affine::IDENTITY, viewport,
+                ).expect("the next name appears on the same frame");
+                assert_eq!(name, label);
+                assert!((chip.center().x - anchor.center().x).abs() < 1.);
+                host.caption_offset.get(frame_now())
+            };
+            assert_eq!(hover(&mut host, notes, "Notes", &theme), Vec2::ZERO);
+            let entering = hover(&mut host, mail, "Mail", &theme);
+            assert!(entering.x < 0. && entering.y == 0.);
+            let _next = tilo_ui_base::motion::pin_frame_at(now + Duration::from_millis(50));
+            assert!(hover(&mut host, mail, "Mail, 3 new", &theme).x.abs() < entering.x.abs());
+            assert!(hover(&mut host, notes, "Notes", &theme).x > 0.);
+            theme.reduce_motion = true;
+            assert_eq!(hover(&mut host, notes, "Notes", &theme), Vec2::ZERO);
+            assert_eq!(hover(&mut host, mail, "Mail", &theme), Vec2::ZERO);
         }
 
         phase a_shown_tooltip_reads_its_region_again;
