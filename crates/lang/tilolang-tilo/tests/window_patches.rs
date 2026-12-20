@@ -47,7 +47,10 @@ view draft_form(f: Form) {
     let key = instance.root_tree().unwrap().of_kind("ui.TextInput")[0]
         .key
         .clone();
-    for (seq, shown, insert, expected) in [(1, "", "A", "A"), (2, "A", "B", "AB")] {
+    // An edit that leaves the text unchanged still advances the sequence.
+    for (seq, shown, insert, expected) in
+        [(1, "", "A", "A"), (2, "A", "B", "AB"), (3, "AB", "", "AB")]
+    {
         tell(
             &mut instance,
             &mut window,

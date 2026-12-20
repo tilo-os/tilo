@@ -442,6 +442,10 @@ pub struct AppWindow {
     /// The edits of each bound control sent, by key in the composed tree, as the app counts what
     /// it took: a splice and a rich text's value are counted alike.
     seqs: HashMap<String, u64>,
+    /// Visible fields whose latest splice or rich edit the app has not taken.
+    /// Its last Saved only covers the value it acknowledged.
+    awaiting_edits: HashSet<String>,
+    app_saved: bool,
     /// The value each rich-text field was left at by the last gesture the window sent the app of
     /// it, by the level, the resource and the field it was sent for: the app holds the same, so a
     /// gesture that goes on from it goes as the words it spliced ([`ToApp::SpliceRich`]).
@@ -901,6 +905,8 @@ impl AppWindow {
             drafted_for: HashMap::new(),
             begun: None,
             seqs: HashMap::new(),
+            awaiting_edits: HashSet::new(),
+            app_saved: false,
             rich_sent: HashMap::new(),
             body: Box::new(body),
             answers: Rc::default(),
@@ -2110,6 +2116,13 @@ impl AppWindow {
         self.bound.borrow_mut().retain(|key, _| !ours(key));
         self.texts.retain(|key, _| !ours(key));
         self.seqs.retain(|key, _| !ours(key));
+        let waiting = !self.awaiting_edits.is_empty();
+        self.awaiting_edits.retain(|key| !ours(key));
+        if waiting && self.awaiting_edits.is_empty() && self.app_saved {
+            // Leaving a page is no acknowledgement of its edits.
+            self.app_saved = false;
+            self.say_save(ui::SaveState::Idle);
+        }
         // The field a press opened for this level is gone with it: what was typed for it goes to the
         // resource it was typed into, wherever the level shows now.
         if self.landing.as_ref().is_some_and(ours) {
@@ -2192,6 +2205,13 @@ impl AppWindow {
         // as it was before some of the person's typing, which the app still applies after it.
         let sent = self.seqs.get(&key).copied().unwrap_or_default();
         let before_our_edits = sent > acked;
+        if !before_our_edits
+            && self.awaiting_edits.remove(&key)
+            && self.awaiting_edits.is_empty()
+            && self.app_saved
+        {
+            self.say_save(ui::SaveState::Saved);
+        }
         // A whole view can be sent again after a patch was refused. The
         // window forgot the old fields, but the app still counts their edits.
         // Continue from its acknowledgement so the next key is newer than
@@ -2237,7 +2257,9 @@ impl AppWindow {
     /// nothing until it stalls, one the store took says nothing a person waited for, and one it
     /// refused stands with "Try again" until a save lands.
     fn saved(&mut self, status: wire::SaveStatus) {
+        self.app_saved = matches!(status, wire::SaveStatus::Saved);
         let state = match status {
+            wire::SaveStatus::Saved if !self.awaiting_edits.is_empty() => ui::SaveState::Saving,
             wire::SaveStatus::Saving => ui::SaveState::Saving,
             wire::SaveStatus::Saved => ui::SaveState::Saved,
             wire::SaveStatus::Failed(why) if why.is_empty() => {
@@ -3978,7 +4000,7 @@ impl AppWindow {
                 accepted,
             } => {
                 let target = self.target(level)?;
-                self.counted(composed);
+                self.sent_edit(composed);
                 self.bound
                     .borrow_mut()
                     .insert(composed.to_owned(), Value::Rich(now.clone()));
@@ -4861,7 +4883,7 @@ impl AppWindow {
                 record,
                 accepted,
             } => {
-                self.counted(key);
+                self.sent_edit(key);
                 self.bound
                     .borrow_mut()
                     .insert(key.to_owned(), Value::Rich(now.clone()));
@@ -4882,7 +4904,7 @@ impl AppWindow {
                 match shown {
                     Value::Rich(before) => {
                         let rich = rich_spliced_at(before, show_at, delete, &insert);
-                        self.counted(key);
+                        self.sent_edit(key);
                         self.bound
                             .borrow_mut()
                             .insert(key.to_owned(), Value::Rich(rich.clone()));
@@ -5057,7 +5079,7 @@ impl AppWindow {
             return Some(self.whole_text(composed, level, key, target, text));
         }
         let (at, delete, insert) = splice_between(before, &text);
-        let seq = self.counted(composed);
+        let seq = self.sent_edit(composed);
         // What the field shows is what the person typed, whatever the window shows it again from
         // before the app takes it.
         self.bound
@@ -5132,6 +5154,15 @@ impl AppWindow {
         };
         self.rich_sent.insert(field, now);
         message
+    }
+
+    /// Only edits to fields still on screen receive a numbered Bound reply.
+    fn sent_edit(&mut self, composed: &str) -> u64 {
+        if self.awaiting_edits.is_empty() && self.app_saved {
+            self.say_save(ui::SaveState::Saving);
+        }
+        self.awaiting_edits.insert(composed.to_owned());
+        self.counted(composed)
     }
 
     /// The window's count of the edits it has sent of the bound control `composed`, given the

@@ -564,6 +564,35 @@ fn typing_is_sent_as_splices_and_what_the_app_sent_before_it_saw_them_is_not_sho
     assert_eq!(window.bound_value("title"), Some(Value::text("Q3 plans")));
 }
 
+#[test]
+fn saved_waits_for_the_edit_the_window_is_showing() {
+    let (mut app, mut window) = window();
+    send(&mut app, &titled_page());
+    send(&mut app, &[ToUi::Save(wire::SaveStatus::Saved)]);
+    window.receive();
+    let reply = |title: &str, acked| ToUi::Bound {
+        level: Level::Root,
+        key: "title".to_owned(),
+        value: Value::text(title),
+        acked,
+    };
+    for title in ["Q3 plan", "Q3 plans"] {
+        window.act(UiEvent::Edit("title".to_owned(), title.to_owned()));
+        window.flush();
+    }
+    assert_eq!(window.save.state(), Some(&ui::SaveState::Saving));
+    // The store saved the first edit while the second was on its way.
+    send(
+        &mut app,
+        &[reply("Q3 plan", 1), ToUi::Save(wire::SaveStatus::Saved)],
+    );
+    window.receive();
+    assert_eq!(window.save.state(), Some(&ui::SaveState::Saving));
+    send(&mut app, &[reply("Q3 plans", 2)]);
+    window.receive();
+    assert_eq!(window.save.state(), Some(&ui::SaveState::Saved));
+}
+
 /// A rich text's value is counted as a splice is: a value the app sent before it took the words
 /// the person typed after it does not become the base their next words are placed against, or
 /// the app would hold the tail of the burst twice.

@@ -1345,11 +1345,13 @@ impl Instance {
         let Some(view) = self.level_mut(level) else {
             return;
         };
-        if view.bound.get(key) == Some(&shown) {
+        // A burst can end back at its original value. The window still
+        // needs the new sequence number to know the app took its last edit.
+        let acked = view.acked.get(key).copied().unwrap_or(0);
+        if acked == 0 && view.bound.get(key) == Some(&shown) {
             return;
         }
         view.bound.insert(key.to_owned(), shown.clone());
-        let acked = view.acked.get(key).copied().unwrap_or(0);
         self.out.push(ToUi::Bound {
             level,
             key: key.to_owned(),
