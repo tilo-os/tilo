@@ -4568,6 +4568,7 @@ button.w-change-mark {
 }
 .w-board-col-foot { display: flex; flex-direction: column; gap: 6px; padding-inline: 4px; }
 .w-board-card {
+  --board-lift: 0 10px 26px #0003, 0 2px 6px #0002;
   flex: none; position: relative; min-width: 0; overflow-wrap: anywhere;
   background: var(--tilo-raised); border: 1px solid var(--tilo-content-edge, var(--tilo-border));
   border-radius: var(--tilo-radius, 10px);
@@ -4626,7 +4627,7 @@ button.w-change-mark {
 .w-board-card[data-ghost] {
   position: fixed; pointer-events: none; top: 0; left: 0; margin: 0;
   z-index: 1000; border-color: color-mix(in srgb, var(--tilo-focus) 54%, var(--tilo-border));
-  box-shadow: 0 10px 26px #0003, 0 2px 6px #0002;
+  box-shadow: var(--board-lift);
 }
 @media (prefers-reduced-motion: no-preference) {
   .w-board-card, .w-board-col { transition: background-color var(--tilo-fade, 120ms) ease, opacity var(--tilo-fade, 120ms) ease; }

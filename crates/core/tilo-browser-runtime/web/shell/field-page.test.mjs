@@ -3719,12 +3719,20 @@ test('board moves keep the source in place until release and respect touch, Esca
   const column = (name,items) => '<section class="w-board-col" data-board-drop data-k="'+name+'">' +
     '<header class="w-board-col-head"><span>'+name+'</span></header><div class="w-board-col-body">'+
     items.map(card).join('')+'</div></section>';
-  const board = '<div class="w-board" data-k="project" style="height:360px">'+
-    column('Next',['Read','Write'])+column('Active',['Review'])+column('Done',[])+'</div>';
+  const board = (next,active,done) => '<div class="w-board" data-k="project" style="height:360px">'+
+    column('Next',next)+column('Active',active)+column('Done',done)+'</div>';
   const tab = await fixture(t,`
     export default function init(){}
-    export function web_open_app(){return JSON.stringify({ok:true,handle:1,body:${JSON.stringify(board)}})}
-    export function web_act(_,raw){window.calls.push(JSON.parse(raw));return '{"ok":true}'}
+    export function web_open_app(){return JSON.stringify({ok:true,handle:1,body:${JSON.stringify(board(['Read','Write'],['Review'],[]))}})}
+    const replies = ${JSON.stringify([
+      board(['Write'],['Read','Review'],[]),
+      board(['Write'],['Review','Read'],[]),
+      board([],['Review','Read'],['Write']),
+    ])};
+    export function web_act(_,raw){
+      window.calls.push(JSON.parse(raw));
+      return JSON.stringify({ok:true,body:replies.shift()});
+    }
     export function web_close_app(){}
   `);
   await tab.send('Emulation.setDeviceMetricsOverride',{width:960,height:480,deviceScaleFactor:1,mobile:false});
@@ -3735,6 +3743,11 @@ test('board moves keep the source in place until release and respect touch, Esca
     await new Promise(onReady=>window.app=mountTilolangApp({container:document.body,appDir:'apps/tl/tasks',
       appId:'so.tilo.tasks',client:{onChanges(){return ()=>{}}},onReady}));
     await new Promise(requestAnimationFrame);
+    window.addEventListener('pointerup',()=>{
+      for (const a of document.getAnimations()) if (a.id==='card-settle') {
+        a.pause(); a.currentTime=20;
+      }
+    });
     window.point=(selector,y=.5)=>{
       const r=document.querySelector(selector).getBoundingClientRect();
       return {x:r.x+r.width/2,y:r.y+y*r.height};
@@ -3757,10 +3770,21 @@ test('board moves keep the source in place until release and respect touch, Esca
     assert.deepEqual(await tab.evaluate('calls.splice(0)'),cancel ? [] :
       [{kind:'fire',event:'drop',board:'project',key:'Active',source:'Read',slot:'Review'}]);
   }
-  await tab.evaluate("document.querySelector('[data-k=Read]').focus()");
+  // Stop at an early frame. The last source row still paints below its
+  // shortened list, and the lifted row stays in front as the gap opens.
+  assert.deepEqual(await tab.evaluate(`(()=>{
+    const get = key=>document.querySelector('[data-k="'+key+'"]');
+    const read = get('Read'), write = get('Write'), review = get('Review');
+    const moves = el=>parseFloat(getComputedStyle(el).translate.split(' ')[1]);
+    read.focus();
+    return [moves(write)>0,moves(review)<0,getComputedStyle(write.parentElement).overflowY,
+      Number(getComputedStyle(read).zIndex)>0];
+  })()`),[true,true,'visible',true]);
   await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowDown',modifiers:1});
   assert.deepEqual(await tab.evaluate('calls.splice(0)'),
-    [{kind:'fire',event:'drop',board:'project',key:'Next',source:'Read',slot:''}]);
+    [{kind:'fire',event:'drop',board:'project',key:'Active',source:'Read',slot:''}]);
+  assert.equal(await tab.evaluate('document.activeElement.dataset.k'),'Read');
+  await tab.evaluate("document.getAnimations().filter(a=>a.id==='card-settle').forEach(a=>a.finish())");
   await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
   await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
   const touch = (type,p) => tab.send('Input.dispatchTouchEvent',{type,touchPoints:p?[p]:[]});
@@ -3773,6 +3797,8 @@ test('board moves keep the source in place until release and respect touch, Esca
   await touch('touchEnd');
   assert.deepEqual(await tab.evaluate('calls.splice(0)'),
     [{kind:'fire',event:'drop',board:'project',key:'Done',source:'Write',slot:''}]);
+  assert.equal(await tab.evaluate("document.querySelector('[data-k=Done] .w-board-card').dataset.k"),'Write');
+  assert.equal(await tab.evaluate("document.getAnimations().some(a=>a.id==='card-settle')"),false);
   await tab.evaluate('app.dispose()');
 });
 

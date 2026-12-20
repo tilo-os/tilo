@@ -1682,14 +1682,30 @@ function updateCardGroups(pane, next, active, preserveInputValue) {
     const dy = Math.sign(distance) * Math.min(limit, Math.abs(distance));
     moves.push([card, dy, cross]);
   }
-  for (const [card, dy, cross] of moves) {
-    const motion = card.animate([{translate:'0 ' + dy + 'px', opacity:cross ? .55 : 1}, {translate:'0 0', opacity:1}],
-      {id:'card-settle', duration:190, easing:'cubic-bezier(.2,.8,.2,1)'});
-    cardMotions.set(card, motion);
-    motion.onfinish = motion.oncancel = () => {
-      if (cardMotions.get(card) === motion) cardMotions.delete(card);
-    };
+  for (const [card, dy, cross] of moves) settleCard(card, 0, dy, cross);
+}
+
+// Start an interrupted move at its painted position. Keep the action and
+// focus on the live control throughout the transition.
+const cardTiming = {id:'card-settle', duration:190, easing:'cubic-bezier(.2,.8,.2,1)'};
+function settleCard(card, dx, dy, fade, raised = false) {
+  const frames = [
+    {translate:dx+'px '+dy+'px', opacity:fade ? .55 : 1},
+    {translate:'0 0', opacity:1},
+  ];
+  if (raised) {
+    frames[0].zIndex = frames[1].zIndex = '1';
+    frames[0].boxShadow = 'var(--board-lift)';
+    frames[1].boxShadow = 'none';
   }
+  playCardMotion(card, frames);
+}
+function playCardMotion(card, frames) {
+  const motion = card.animate(frames, cardTiming);
+  cardMotions.set(card, motion);
+  motion.onfinish = motion.oncancel = () => {
+    if (cardMotions.get(card) === motion) cardMotions.delete(card);
+  };
 }
 
 // The editor and the overview can be visible together. A move between
@@ -2286,12 +2302,77 @@ function boardGestures(surface, send) {
     board.removeAttribute('data-moving');
     card.removeAttribute('data-picked');
   }
-  function drop(board,card,column,before) {
+  // Only the two affected lanes need layout. Find their visible rows by
+  // layout position (still ordered even when painted mid-transition).
+  function visible(lanes) {
+    const rows = new Map();
+    for (const lane of lanes) {
+      if (!surface.contains(lane)) continue;
+      const body = bodyOf(lane), items = body.children;
+      const top = body.offsetTop + body.scrollTop, bottom = top + body.clientHeight;
+      let lo = 0, hi = items.length;
+      while (lo < hi) {
+        const mid = (lo+hi) >>> 1;
+        if (items[mid].offsetTop + items[mid].offsetHeight <= top) lo = mid+1;
+        else hi = mid;
+      }
+      for (let i = lo; i < items.length && items[i].offsetTop < bottom; i++) {
+        const item = items[i], key = item.dataset.row;
+        if (key) rows.set(key, rows.has(key) ? null : item);
+      }
+      const foot = lane.querySelector(':scope > .w-board-col-foot');
+      if (foot) rows.set(lane,foot);
+    }
+    return rows;
+  }
+  const reduced = win.matchMedia('(prefers-reduced-motion: reduce)');
+  function placement(board, card, column, release) {
+    if (reduced.matches) return;
+    const lanes = new Set([card.closest('.w-board-col'),column]);
+    const old = visible(lanes);
+    const row = card.dataset.row;
+    const from = new Map();
+    for (const [key,item] of old) {
+      if (item) from.set(key,item.getBoundingClientRect());
+    }
+    if (release && row && old.get(row) === card) from.set(row,release);
+    for (const item of old.values()) cardMotions.get(item)?.cancel();
+    for (const lane of lanes) cardMotions.get(bodyOf(lane))?.cancel();
+    return () => {
+      const scale = board.getBoundingClientRect().width / board.offsetWidth;
+      if (!scale) return;
+      const moves = [];
+      const bodies = new Set();
+      for (const [key,item] of visible(lanes)) {
+        const start = from.get(key);
+        if (!item || !start) continue;
+        const end = item.getBoundingClientRect();
+        // Account for a keyboard reveal that scrolled the whole board.
+        const dx = key === row && release ? (start.left-end.left)/scale : 0;
+        const dy = (start.top-end.top)/scale;
+        const cross = key === row && !release && lanes.size > 1;
+        if (key !== row && Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
+        // Avoid flying across other columns or through a long scrolled list.
+        const limit = cross ? 12 : 128;
+        moves.push([item, Math.max(-48,Math.min(dx,48)), Math.max(-limit,Math.min(dy,limit)), cross, key === row]);
+        if (item.matches('.w-board-card')) bodies.add(item.parentElement);
+      }
+      // A short lane shrinks immediately. Let its last card paint in
+      // the vacated space without creating a transient scrollbar.
+      const short = [...bodies].filter(body => body.scrollHeight <= body.clientHeight);
+      for (const body of short) {
+        playCardMotion(body, [{overflow:'visible'}, {overflow:'visible'}]);
+      }
+      for (const move of moves) settleCard(...move);
+    };
+  }
+  function drop(board,card,column,before,release) {
     const target = before?.hasAttribute('data-board-drop') ? before : column;
     if (!target?.hasAttribute('data-board-drop') || !surface.contains(board) ||
         !board.contains(card) || !board.contains(target)) return;
     const row = card.dataset.row;
     const focused = doc.activeElement === card;
+    const settle = placement(board,card,column,release);
     send({kind:'fire',event:'drop',board:board.dataset.k,key:target.dataset.k,
       source:card.dataset.k,slot:before?.dataset.k ?? ''});
     if (focused && row && surface.contains(board)) {
@@ -2299,6 +2380,7 @@ function boardGestures(surface, send) {
       next?.focus({preventScroll:true});
       next?.scrollIntoView({block:'nearest',inline:'nearest'});
     }
+    if (surface.contains(board)) settle?.();
   }
   function scrollEdge(node, point, low, high, horizontal, elapsed) {
     const inset = Math.min(40, (high-low)/3);
@@ -2391,9 +2473,10 @@ function boardGestures(surface, send) {
     held.y = event.clientY;
     win.cancelAnimationFrame(frame);
     paint(win.performance.now(),true);
-    const {board,card,column,before} = held;
+    const {board,card,column,before,ghost} = held;
+    const release = column && !reduced.matches && ghost.getBoundingClientRect();
     reset();
-    if (column) drop(board,card,column,before);
+    if (column) drop(board,card,column,before,release);
   },true);
   on(surface,'click',event => {
     if (!event.detail || !suppress?.contains(event.target)) return;
