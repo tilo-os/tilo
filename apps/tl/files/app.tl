@@ -3355,31 +3355,7 @@ view selection_preview(f: Files) {
         let active = active_path(s, selected_rows(s, rows).map(e -> e.path))
         if let e = rows.find(row -> row.path == active) {
             stack(gap: .section, padding: .section, fill) {
-                row(gap: .related, align: .center) {
-                    ui.Icon(
-                        if e.folder { .folder } else { .file },
-                        file_name: if not e.folder { e.name },
-                        size: .large,
-                        accent: true,
-                    )
-                    stack(gap: .tight, fill) {
-                        ui.Text(e.name, path: true, role: .heading, lines: 1, truncate)
-                        row(gap: .related, align: .center) {
-                            ui.Text(kind_of(e), role: .caption, secondary: true, lines: 1, truncate)
-                            if not e.folder {
-                                ui.Text(std.size(e.size, .si), role: .caption, secondary: true)
-                            }
-                        }
-                    }
-                    ui.Button(
-                        "Open",
-                        icon: .external_link,
-                        role: .plain,
-                        icon_only: space.compact,
-                    ) {
-                        on press: if e.folder { go(f, e.path) } else { open_entry(f, e.path) }
-                    }
-                }
+                selected_file(f, e)
                 let thumbnail = picture_url(s, e)
                 ui.Swapped(shown: e.path, fill) {
                     if s.previewed == e.path and s.table != .none {
@@ -3391,7 +3367,11 @@ view selection_preview(f: Files) {
                             ui.Image(src: picture.url, alt: e.name, fit: .contain, fill)
                         }
                     } else if s.previewed == e.path and s.words != "" {
-                        text_excerpt(s, e, true)
+                        // The scroll area needs the card's full height. A
+                        // content-sized excerpt cannot size its own viewport.
+                        scroll(fill) {
+                            text_excerpt(s, e, .canvas)
+                        }
                     } else if thumbnail != "" {
                         ui.Image(src: thumbnail, alt: e.name, fit: .contain, fill)
                     } else {
@@ -3411,6 +3391,36 @@ view selection_preview(f: Files) {
         }
     } else {
         ui.EmptyState("Files is starting…", icon: .folder)
+    }
+}
+
+enum ExcerptPlacement {
+    canvas
+    below_list
+    beside_list
+}
+
+// The canvas and the preview under a short list share the file header.
+view selected_file(f: Files, e: Entry) {
+    row(gap: .related, align: .center) {
+        ui.Icon(
+            if e.folder { .folder } else { .file },
+            file_name: if not e.folder { e.name },
+            size: .large,
+            accent: true,
+        )
+        stack(gap: .tight, fill) {
+            ui.Text(e.name, path: true, role: .heading, lines: 1, truncate)
+            row(gap: .related, align: .center) {
+                ui.Text(kind_of(e), role: .caption, secondary: true, lines: 1, truncate)
+                if not e.folder {
+                    ui.Text(std.size(e.size, .si), role: .caption, secondary: true)
+                }
+            }
+        }
+        ui.Button("Open", icon: .external_link, role: .plain, icon_only: space.compact) {
+            on press: if e.folder { go(f, e.path) } else { open_entry(f, e.path) }
+        }
     }
 }
 
@@ -3689,6 +3699,47 @@ view files(f: Files) {
                         // fills the space between the path and the action bar.
                         if visible.is_empty() {
                             spacer()
+                        }
+                        // Budget 16rem for the preview, 20rem for the bars and
+                        // four per row. Keep the list still as the reading arrives.
+                        if space.width_class == .compact
+                            and space.height >= 36.0 + 4.0 * visible.len().to_float()
+                            and not s.grid
+                            and not s.columns {
+                            let editing = typing
+                                or naming != ""
+                                or s.opening != ""
+                                or s.running != ""
+                                or s.sharing != ""
+                                or not s.carrying.is_empty()
+                            let busy = s.notice != ""
+                                or s.cloud != .none
+                                or s.clash != .none
+                                or s.transfers.any(t -> t.shown or t.failed != "")
+                                or f.nearby.any(t -> t.state != "done" and t.state != "declined")
+                                or (cloud_here?.health ?? "in-sync") != "in-sync"
+                            if let e = picked {
+                                let read = s.previewed == e.path
+                                    and (s.words != "" or s.preview != .none or s.table != .none)
+                                if not editing
+                                    and not busy
+                                    and not e.folder
+                                    and (read or picture_url(s, e) != "") {
+                                    ui.DisclosureBand {
+                                        stack(gap: .none) {
+                                            divider()
+                                            layers(height: 16rem) {
+                                                stack(gap: .related, padding: .section, fill) {
+                                                    selected_file(f, e)
+                                                    ui.Swapped(shown: e.path, fill) {
+                                                        file_excerpt(s, e, .below_list)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                         selection_bar(f, s, chosen, naming, name)
                     }
@@ -5124,15 +5175,17 @@ view table_excerpt(sample: TableSample, e: Entry) {
 
 // Show only the excerpt already read for the current selection. Keep
 // source literal and selectable, even for markup and incomplete JSON.
-view text_excerpt(s: Session, e: Entry, canvas: Bool) {
+view text_excerpt(s: Session, e: Entry, placement: ExcerptPlacement) {
+    let canvas = placement == .canvas
+    let short = placement == .below_list
     let ext = extension(e.name)
     if ext == "txt" or ext == "md" {
         let words = s.words.replace("\r\n", "\n")
-        if canvas {
-            scroll(fill) {
+        if short {
+            scroll(height: 9rem) {
                 prose_excerpt(words, ext == "md")
             }
-        } else if words.len() > 240 or words.split("\n").len() > 8 {
+        } else if not canvas and (words.len() > 240 or words.split("\n").len() > 8) {
             scroll(height: 14rem) {
                 prose_excerpt(words, ext == "md")
             }
@@ -5150,7 +5203,7 @@ view text_excerpt(s: Session, e: Entry, canvas: Bool) {
             read_only: true,
             gutter: canvas,
             min_lines: 3,
-            max_lines: if canvas { 24 } else { 10 },
+            max_lines: if short { 5 } else if canvas { 24 } else { 10 },
         )
     }
 }
@@ -5180,22 +5233,34 @@ view prose_excerpt(words: Text, markdown: Bool) {
 
 /// The inspector and column browser show the same excerpt. A current
 /// thumbnail can stand in while the full preview is being read.
-view file_excerpt(s: Session, e: Entry) {
+view file_excerpt(s: Session, e: Entry, placement: ExcerptPlacement) {
+    let short = placement == .below_list
     let thumbnail = picture_url(s, e)
     if s.previewed == e.path and s.table != .none {
         if let sample = s.table {
-            layers(height: (sample.rows.to_float().min(8.0) * 28.0 + 16.0) * 1dp) {
+            layers(
+                height: if short {
+                    9.0 * space.rem * 1dp
+                } else {
+                    (sample.rows.to_float().min(8.0) * 28.0 + 16.0) * 1dp
+                },
+            ) {
                 table_excerpt(sample, e)
             }
         }
-    } else if s.previewed == e.path and s.preview != .none {
-        if let picture = s.preview {
-            ui.Image(src: picture.url, alt: e.name, fit: .contain, aspect: 3 / 2)
+    } else if s.previewed == e.path and s.preview == .none and s.words != "" {
+        text_excerpt(s, e, placement)
+    } else {
+        let url = if s.previewed == e.path { s.preview?.url ?? thumbnail } else { thumbnail }
+        if url != "" {
+            if short {
+                layers(height: 9rem) {
+                    ui.Image(src: url, alt: e.name, fit: .contain, fill)
+                }
+            } else {
+                ui.Image(src: url, alt: e.name, fit: .contain, aspect: 3 / 2)
+            }
         }
-    } else if s.previewed == e.path and s.words != "" {
-        text_excerpt(s, e, false)
-    } else if thumbnail != "" {
-        ui.Image(src: thumbnail, alt: e.name, fit: .contain, aspect: 3 / 2)
     }
 }
 
@@ -5311,7 +5376,7 @@ view entry_columns(
                             text(std.size(e.size, .si), role: .caption, secondary: true)
                         }
                         ui.Swapped(shown: e.path) {
-                            file_excerpt(s, e)
+                            file_excerpt(s, e, .beside_list)
                         }
                         ui.Button("Open", icon: .external_link, role: .primary, size: .small) {
                             on press: open_entry(f, e.path)
@@ -5429,7 +5494,7 @@ view inspected(
                         )
                         ui.Text(e.name, path: true, role: .title, fill, lines: 4)
                     }
-                    file_excerpt(s, e)
+                    file_excerpt(s, e, .beside_list)
                 }
             }
             row(gap: .tight, align: .center, wrap: true) {

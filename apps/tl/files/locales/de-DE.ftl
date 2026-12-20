@@ -1702,8 +1702,18 @@ d-fekajxtv = Ordnerinhalt
     .w-move-to-trash = In den Papierkorb
     .w-files-is-starting = Dateien startet…
 
-d-2iqjwbud = Vorschau der Auswahl
+d-pnwurixr = Position der Vorschau
+
+d-wohgrwjp = Leinwand
+
+d-lxmsok7f = Unter der Liste
+
+d-kv3rtqcz = Neben der Liste
+
+d-rvw5eitk = Ausgewählte Datei
     .w-open = Öffnen
+
+d-2iqjwbud = Vorschau der Auswahl
     .w-select-an-item = Eintrag auswählen
     .w-choose-a-file-or-folder-to = Wähle eine Datei oder einen Ordner für die Vorschau.
     .w-files-is-starting = Dateien startet…
