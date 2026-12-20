@@ -1173,9 +1173,15 @@ impl OwnedSwipe {
 
 const SWIPE_COMMIT: f64 = 0.4;
 
-/// The narrowest a row's text may get, in line boxes of its title, before
-/// its trailing control wraps under it.
-const MIN_TEXT_LINES: u8 = 8;
+impl ListRow {
+    /// A title allowed a second line can share a narrower band with a
+    /// trailing action. Use the same threshold when a wrapped control
+    /// reclaims its place beside the title after a resize.
+    fn minimum_text_band(&self, metrics: &RowMetrics) -> f64 {
+        let lines = if self.wrap_title { 6.0 } else { 8.0 };
+        lines * f64::from(metrics.title.line_height_px())
+    }
+}
 
 struct Changed {
     by: Person,
@@ -3038,7 +3044,7 @@ impl Widget for ListRow {
         let metrics = self.metrics(theme);
         let column_gap = metrics.column_gap;
         let pad_y = metrics.pad_y;
-        let min_text = f64::from(MIN_TEXT_LINES) * f64::from(metrics.title.line_height_px());
+        let min_text = self.minimum_text_band(&metrics);
         let after_trailing = self.with_face(|face| face.after_trailing(&metrics));
         self.metrics = Some(metrics);
         self.theme = Some(theme.clone());

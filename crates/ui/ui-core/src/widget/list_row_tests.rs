@@ -899,6 +899,44 @@ fn a_crowded_checklist_keeps_the_title_and_date_readable() {
 }
 
 #[test]
+fn a_wrapping_checklist_keeps_its_action_beside_the_title_when_it_fits() {
+    use tilo_ui_base::interaction::InteractionEnvironment;
+    use tilo_ui_controls::widget::Button;
+
+    let theme = Theme::light();
+    let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+    let mut row = ListRow::new("prints", "Pick up the prints")
+        .checkbox(false, |_| {})
+        .trailing(Box::new(Button::icon_only("plan", Icon::Calendar, "Today")));
+    row.wrap_title = true;
+    row.set_interaction_environment(InteractionEnvironment::TOUCH);
+    for (width, wrapped) in [(212, false), (154, true), (212, false)] {
+        row = laid_out(row, (width, 240), &theme);
+        let button = row.trailing.as_ref().unwrap().element.get_rect();
+        let band = row.text_band();
+        assert_eq!(
+            row.trailing_wrapped(),
+            wrapped,
+            "{width}: {band:?} {button:?}"
+        );
+        assert!(button.x1 <= row.get_rect().x1 + 0.5);
+        if wrapped {
+            assert!(button.y0 >= band.y1 - 0.5);
+        } else {
+            row.with_face(|face| {
+                let m = face.metrics(&theme);
+                let frame = face.text_frame(band, &m, &mut text, &theme);
+                assert_eq!(frame.lines.join(" "), "Pick up the prints");
+                for line in &frame.lines {
+                    let ink = text.measure_style(line, None, &face.title_style(&m)).0;
+                    assert!(frame.title_x + f64::from(ink) <= button.x0);
+                }
+            });
+        }
+    }
+}
+
+#[test]
 fn a_checklist_title_wraps_clear_of_the_touch_target_and_recovers_on_resize() {
     use taffy::prelude::TaffyMaxContent;
     use tilo_ui_base::interaction::InteractionEnvironment;

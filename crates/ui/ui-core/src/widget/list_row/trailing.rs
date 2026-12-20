@@ -1,7 +1,7 @@
 //! The persistent control a retained row holds at its trailing edge, and how it fills the
 //! row once it wraps under the text.
 
-use super::{ListRow, MIN_TEXT_LINES};
+use super::ListRow;
 use taffy::prelude::length;
 use taffy::{NodeId, TaffyTree};
 use tilo_ui_base::a11y::Role;
@@ -54,7 +54,7 @@ impl ListRow {
         let (Some(theme), Some(metrics)) = (self.theme.clone(), self.metrics.as_ref()) else {
             return false;
         };
-        let min_text = f64::from(MIN_TEXT_LINES) * f64::from(metrics.title.line_height_px());
+        let min_text = self.minimum_text_band(metrics);
         let bleed = metrics.bleed;
         let Some(trailing) = &self.trailing else {
             return false;
