@@ -6504,6 +6504,20 @@ export function mountTilolangApp({
 
   let releaseFocus;
   surface.addEventListener('focusin', ({target}) => {
+    // A sidebar can stay mounted as a drawer becomes a column. Follow
+    // the focused destination in its own scroll pane across that change.
+    if (target.matches?.('.w-nav-item[data-nav-key]')) {
+      const pane = target.closest('.w-scroll');
+      const sidebar = target.closest('.w-nav-sidebar');
+      if (!sidebar?.contains(pane) || pane.matches('.across')) return;
+      const current = viewportOwner(), epoch = navEpoch, key = target.dataset.navKey;
+      releaseFocus?.();
+      releaseFocus = followPaneFocus(target, pane, () =>
+        current() && epoch === navEpoch && surface.contains(sidebar) && sidebar.contains(pane) &&
+        target.closest('.w-scroll') === pane && target.dataset.navKey === key &&
+        !target.matches(':disabled,[aria-disabled=true]'));
+      return;
+    }
     if (drawer && target.matches?.('.w-tree-node[aria-selected=true][data-resource]')) {
       const opened = drawer, resource = target.dataset.resource;
       const pane = target.closest('.w-docked-content');

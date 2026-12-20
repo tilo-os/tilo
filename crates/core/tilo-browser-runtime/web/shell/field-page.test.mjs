@@ -10441,6 +10441,60 @@ test('stacked dialogs preserve existing inert state and never return to a repurp
   await tab.evaluate('pane.dispose()');
 });
 
+test('only the visible focused sidebar destination follows a shrinking scroll pane', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() { return web_set_reading(1, 'view', 'week'); }
+    export function web_set_reading(_, id, key) {
+      return JSON.stringify({ok:true, handle:1, body:
+        '<aside class="w-nav-sidebar"><div class="w-scroll" style="height:420px;overflow:auto">' +
+        '<div style="height:300px"></div><button class="w-nav-item" data-nav-key="' + key + '">View</button>' +
+        '<div style="height:600px"></div></div></aside>'});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    window.paint = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))));
+    window.start = async () => {
+      window.page?.dispose();
+      window.selected = true;
+      window.retired = new AbortController();
+      const peer = {workspace:'studio',userPublicKey:'reader',actions:{retired:retired.signal},
+        resourceScope:{workspace:'studio',origin:location.origin,hostDevice:'desk'}};
+      const client = {peer, workspace:peer.workspace, onChanges(){}, async read(){return null;}};
+      await new Promise(onReady => window.page = mountTilolangApp({container:document.body,
+        appDir:'apps/tl/calendar',appId:'so.tilo.calendar',client,windowBar:{selected:()=>window.selected},onReady}));
+      window.pane = page.surface.querySelector('.w-scroll');
+      window.item = pane.querySelector('button');
+      item.focus();
+      await paint();
+      return document.activeElement === item && !pane.scrollTop &&
+        item.getBoundingClientRect().bottom <= pane.getBoundingClientRect().bottom;
+    };
+  })()`);
+  for (const mode of ['visible', 'manual', 'blur', 'inactive', 'retired', 'replaced']) {
+    assert.ok(await tab.evaluate('start()'), mode);
+    if (mode === 'manual') await tab.evaluate('pane.scrollTop=400;paint()');
+    if (mode === 'blur') assert.ok(await tab.evaluate('item.blur();document.activeElement===document.body'));
+    if (mode === 'inactive') await tab.evaluate('window.selected=false');
+    if (mode === 'retired') await tab.evaluate('retired.abort()');
+    if (mode === 'replaced') {
+      assert.ok(await tab.evaluate('page.setReading("view","month")'));
+      assert.ok(await tab.evaluate('page.surface.querySelector("button").dataset.navKey==="month"'));
+    }
+    const result = await tab.evaluate(`(async () => {
+      const focus = document.activeElement, before = pane.scrollTop;
+      pane.style.height = '170px';
+      await paint();
+      const row = item.getBoundingClientRect(), box = pane.getBoundingClientRect();
+      return [focus === document.activeElement, pane.scrollTop !== before,
+        row.top >= box.top && row.bottom <= box.bottom, before];
+    })()`);
+    assert.deepEqual(result, [true, mode === 'visible', mode === 'visible', mode === 'manual' ? 400 : 0], mode);
+  }
+});
+
 test('a narrow pane opens its own sidebar, keeps focus inside and releases it on close', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const body = `<div class="w-nav-shell has-sidebar" style="width:390px;height:500px">
