@@ -406,6 +406,12 @@ fn row_facts(props: &ListRowProps, ctx: &WebRenderCtx<'_>, out: &mut String) {
     );
 }
 
+fn write_mark_ink(out: &mut String, icon: tilo_ui_base::icons::Icon) {
+    if let Some([r, g, b]) = icon.provider_ink() {
+        let _ = write!(out, r#" style="--provider-ink:rgb({r} {g} {b})""#);
+    }
+}
+
 impl WebRender for ListRow {
     fn render_web(props: ListRowProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let digits = props.column_digits();
@@ -476,13 +482,10 @@ impl WebRender for ListRow {
             if props.file_icon {
                 out.push_str(r#"<span class="w-row-icon file-preview">"#);
                 tilo_ui_base::icons::tile::preview::write_svg(out, icon);
-            } else if let Some([r, g, b]) = icon.provider_ink() {
-                let _ = write!(
-                    out,
-                    r#"<span class="w-row-icon" style="--provider-ink:rgb({r} {g} {b})">"#
-                );
             } else {
-                out.push_str(r#"<span class="w-row-icon">"#);
+                out.push_str(r#"<span class="w-row-icon""#);
+                write_mark_ink(out, icon);
+                out.push('>');
             }
             out.push_str(&ctx.icon_svg(icon));
             out.push_str("</span>");
@@ -1337,6 +1340,8 @@ impl WebRender for IconWidget {
                 let _ = write!(out, "color:var(--tilo-presence-{});", hue.slot());
             }
             out.push('"');
+        } else if tone.is_empty() && !preview && size != crate::widget::IconSize::Small {
+            write_mark_ink(out, icon);
         }
         ctx.write_key_attr(out);
         if let Some(desc) = props.description.as_deref().filter(|s| !s.is_empty()) {

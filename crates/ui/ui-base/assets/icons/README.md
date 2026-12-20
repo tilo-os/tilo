@@ -31,5 +31,5 @@ The Assistant provider picker uses the paths from GitHub’s
 [Claude](https://github.com/simple-icons/simple-icons/blob/develop/icons/claude.svg),
 [Gemini](https://github.com/simple-icons/simple-icons/blob/develop/icons/googlegemini.svg) and
 [OpenAI](https://github.com/simple-icons/simple-icons/blob/14.15.0/icons/openai.svg).
-Claude and Gemini use their own ink in provider rows. Compact controls,
+Claude and Gemini use their own ink in provider rows and headings. Compact controls,
 monochrome logos and high-contrast views inherit the surrounding ink.

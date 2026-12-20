@@ -8672,6 +8672,7 @@ export function mountTilolangApp({
   // WebWindow paints the app, then a form, then a confirmation, in that order.
   let modal = null;
   const origins = new WeakMap();
+  const stepChoices = new WeakMap();
   const blocked = [];
   function visibleModal() {
     return [...surface.querySelectorAll('.w-modal-backdrop > .w-modal')]
@@ -8698,6 +8699,12 @@ export function mountTilolangApp({
     const trigger = gesture ?? active;
     const opener = surface.contains(trigger)
       ? {trigger, key:openerKey(trigger)} : null;
+    // A choice can open another step inside the same dialog. Its row
+    // disappears during reconciliation, so keep only the action identity.
+    const steps = previous?.contains(trigger) ? trigger.closest('.w-swapped[data-swap]') : null;
+    const step = steps?.dataset.swap;
+    const choice = steps && trigger.closest('.w-list-row[role="button"][data-k]');
+    const choiceKey = choice && steps.contains(choice) && openerKey(choice);
     // Release only our own attributes before the renderer reconciles the next ones.
     for (const node of blocked) node.inert = false;
     blocked.length = 0;
@@ -8727,8 +8734,26 @@ export function mountTilolangApp({
           (summary ?? origin.trigger).focus({preventScroll:true});
         }
       }
-      if (!modal || modal.contains(doc.activeElement)) return;
+      if (!modal) return;
+      const changedStep = steps && previous === modal && modal.contains(steps) && steps.dataset.swap !== step;
+      if (modal.contains(doc.activeElement) && !(changedStep && gesture)) return;
       const stops = modalStops();
+      if (changedStep) {
+        const prior = stepChoices.get(steps);
+        if (prior?.step === steps.dataset.swap) {
+          stepChoices.delete(steps);
+          const row = stops.find(el => steps.contains(el) && openerKey(el) === prior.key);
+          if (row) {
+            row.focus({preventScroll:true});
+            row.scrollIntoView({block:'center', inline:'nearest', behavior:'instant', container:'nearest'});
+            return;
+          }
+        }
+        if (choiceKey) stepChoices.set(steps, {step, key:choiceKey});
+        // A tall outgoing step may have been scrolled to its final action.
+        const body = steps.closest('.w-modal-body');
+        if (body) body.scrollTop = 0;
+      }
       const title = modal.querySelector('.w-swapped') && modal.querySelector('.w-modal-title');
       if (title) title.tabIndex = -1;
       const cancel = stops.find(el => el.matches('.w-modal-actions > button.secondary'));

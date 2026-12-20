@@ -3371,9 +3371,9 @@ button.w-change-mark {
   justify-content: center;
   &:not([class*="tone-"]) { color: var(--tilo-text); }
   & > .tilo-glyph { width: 20px; height: 20px; flex: none; }
-  @media (forced-colors: none) and (prefers-contrast: no-preference) {
-    & > .tilo-glyph { color: var(--provider-ink, inherit); }
-  }
+}
+@media (forced-colors: none) and (prefers-contrast: no-preference) {
+  :is(.w-row-icon,.w-icon) > .tilo-glyph[fill="currentColor"] { color: var(--provider-ink, inherit); }
 }
 .w-row-icon.file-preview {
   width: 16px; height: 16px; align-items: center; justify-content: center;
@@ -4472,6 +4472,22 @@ button.w-change-mark {
   .w-modal-backdrop:has(.w-swapped) {
     transition: background-color var(--tilo-fade) ease;
     @starting-style { background-color: transparent; }
+  }
+}
+/* Keep the field and its actions together above a landscape keyboard.
+   Long labels can wrap, and longer forms still scroll inside the dialog. */
+.w-modal:has(.w-swapped .w-secret) {
+  & .w-secret { --peek: 44px; }
+  & :is(.w-secret > .w-input, .w-btn[data-fill]) { min-height: 44px; }
+}
+@media (max-height: 300px) and (min-width: 440px) {
+  .w-modal-backdrop:has(.w-swapped) { padding-block: 4px; }
+  .w-modal:has(.w-swapped) .w-col:has(> .w-secret + .w-btn.primary + .w-btn.plain:last-child) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    gap: 6px !important;
+    & > :not(.w-btn) { grid-column: 1 / -1; }
+    & > .w-btn { min-width: 0; height: auto; padding-inline: 8px; white-space: normal; overflow-wrap: anywhere; }
   }
 }
 /* A choice list has a single surface. Keep its controls in reach on short screens. */

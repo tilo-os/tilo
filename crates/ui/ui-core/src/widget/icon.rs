@@ -15,6 +15,17 @@ use tilo_ui_base::{icons::Icon, icons::LUCIDE_DEFAULT_STROKE_PX};
 mod component;
 pub use component::IconProps;
 
+/// Provider artwork stays the same from a choice row to its heading.
+pub(crate) fn mark_ink(icon: Icon, theme: &Theme) -> Color {
+    if let Some([r, g, b]) = icon.provider_ink()
+        && !theme.colors_are_forced()
+        && !theme.tokens.colors.palette.high_contrast
+    {
+        return Color::from_rgb8(r, g, b);
+    }
+    theme.text_primary
+}
+
 /// A status already applied to an item. Keep its silhouette the same when
 /// switching between the item's list row and media card.
 pub(crate) fn paint_status_mark(
@@ -161,6 +172,16 @@ impl IconWidget {
 
     fn resolve_color(&self, theme: &Theme) -> Color {
         match self.tint {
+            Tint::Primary
+                if !self.props.tile
+                    && self.props.file_name.is_none()
+                    && matches!(
+                        self.props.size.unwrap_or_default(),
+                        IconSize::Regular | IconSize::Large
+                    ) =>
+            {
+                mark_ink(self.props.icon, theme)
+            }
             Tint::Primary => theme.text_primary,
             Tint::Dim => theme.text_dim,
             Tint::Accent => theme.tokens.colors.intent.accent_ink,

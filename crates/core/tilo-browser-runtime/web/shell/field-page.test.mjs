@@ -10851,6 +10851,60 @@ test('an overview opens its own row in a narrow pane and restores focus on Back'
     actions:[['check','check',null],['tasks','opened','row'],['tasks','closed',null]]});
 });
 
+test('a dialog keeps key entry reachable above the keyboard and returns to the chosen row', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() {}
+    let editing = false, visits = 0;
+    function view() {
+      const choices = ['One','Two','Three','Four','Five','Six'];
+      if (visits) choices.unshift('New');
+      const rows = choices.map(name => '<div class="w-list-row interactive" role="button" tabindex="0" ' +
+        'data-ev="activate" data-k="' + name + '" data-record="' + (visits > 1 ? 'changed' : 'original') + '">' +
+        name + '</div>').join('');
+      const form = '<h3 style="margin:0">Five</h3><div class="w-secret w-input-hint">' +
+        '<input class="w-input" type="password" autofocus data-k="secret"></div>' +
+        '<button class="w-btn primary" data-fill disabled>Use this key</button>' +
+        '<button class="w-btn plain" data-fill data-ev="press" data-k="back">Choose another way</button>';
+      return JSON.stringify({ok:true,handle:1,css:${JSON.stringify(css)},body:
+        '<div class="w-modal-backdrop"><div class="w-modal" data-k="panel" role="dialog">' +
+        '<h2 class="w-modal-title">Connect</h2><div class="w-modal-body">' +
+        '<div class="w-swapped" data-k="steps" data-swap="' + (editing ? 'key' : 'providers') + '">' +
+        '<div class="w-col">' + (editing ? form : rows) + '</div></div></div>' +
+        '<div class="w-modal-actions"><button class="w-btn secondary">Close</button></div></div></div>'});
+    }
+    export function web_open_app() { return view(); }
+    export function web_act(_, raw) {
+      editing = JSON.parse(raw).key === 'Five';
+      if (!editing) visits++;
+      return view();
+    }
+    export function web_close_app() {}
+  `);
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:740,height:220,deviceScaleFactor:1,mobile:false});
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/assistant',appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    window.openStep = key => pane.surface.querySelector('[data-k="' + key + '"]').click();
+    window.visible = el => {
+      const bounds = el.getBoundingClientRect(), body = el.closest('.w-modal-body').getBoundingClientRect();
+      return bounds.height >= 44 && bounds.top >= body.top && bounds.bottom <= body.bottom;
+    };
+    openStep('Five');
+  })()`);
+  assert.equal(await tab.evaluate('document.activeElement.type'), 'password');
+  assert.equal(await tab.evaluate("[...document.querySelectorAll('.w-modal-body input,.w-modal-body button')].every(visible)"), true);
+  await tab.evaluate("openStep('back')");
+  assert.equal(await tab.evaluate("document.activeElement.dataset.k"), 'Five');
+  assert.equal(await tab.evaluate("visible(document.activeElement)"), true);
+  // The same widget key can now refer to a different resource.
+  await tab.evaluate("openStep('Five'); openStep('back')");
+  assert.equal(await tab.evaluate("document.activeElement.className"), 'w-modal-title');
+  assert.equal(await tab.evaluate("document.querySelector('.w-modal-body').scrollTop"), 0);
+});
+
 test('a modal takes Tab in both directions and returns focus to its own opener', async t => {
   const main = '<main><button data-k="help" data-ev="press">Keyboard shortcuts</button>' +
     '<button data-k="sync" data-ev="press">Sync calendars</button>' +
