@@ -3960,6 +3960,77 @@ test('removing a board card leaves surviving rows attached and reconciles live c
   assert.deepEqual(result,{removed:['gone'],focus:true,draft:'New draft',selection:[2,5],checked:[false,true]});
 });
 
+test('boards reveal more columns and let people browse past empty lanes without moving cards', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const column = (name,count) => '<section class="w-board-col"><header class="w-board-col-head"><span>'+name+'</span></header>'+
+    '<div class="w-board-col-body">'+Array.from({length:count},(_,i)=>
+      '<div role="button" tabindex="0" class="w-board-card" style="flex:none;height:60px">'+name+i+'</div>').join('')+'</div></section>';
+  const body = '<div class="w-scroll across" style="width:100%"><div class="w-board" style="height:300px">'+
+    column('Plan',2)+column('Next',2)+column('Review',0)+column('Done',14)+'</div></div>';
+  const tab = await fixture(t,`
+    export default function init() {window.actions=[]}
+    export function web_open_app(){return JSON.stringify({ok:true,handle:1,body:${JSON.stringify(body)},css:${JSON.stringify(css)}})}
+    export function web_act(_,raw){actions.push(raw);return '{"ok":true}'}
+    export function web_close_app(){}
+  `);
+  const resize = width => tab.send('Emulation.setDeviceMetricsOverride',{width,height:480,deviceScaleFactor:1,mobile:false});
+  await resize(320);
+  await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady=>window.app=mountTilolangApp({container:document.body,appDir:'apps/tl/tasks',appId:'so.tilo.tasks',onReady}));
+    window.board=document.querySelector('.w-board');
+    window.lanes=[...board.children];
+    window.rect=el=>el.getBoundingClientRect();
+    window.first=lanes[0].querySelector('.w-board-card');
+    window.wheel=(target,deltaY,deltaX=0)=>!target.dispatchEvent(new WheelEvent('wheel',{bubbles:true,cancelable:true,deltaY,deltaX}));
+  })()`);
+  for (const [width,n] of [[320,1],[390,1],[600,2],[820,3]]) {
+    await resize(width);
+    assert.ok(await tab.evaluate(`rect(board).right-rect(lanes[${n}]).left>=32 &&
+      rect(lanes[${n-1}]).right<rect(board).right`),'Preview at '+width);
+  }
+  await resize(390);
+  // Compositor scrolling does not produce DOM mutations.
+  const afterScroll = condition => tab.evaluate(`(async()=>{
+    for (let frame=0; frame<120; ++frame) {
+      await new Promise(requestAnimationFrame);
+      if (${condition}) return true;
+    }
+    throw Error('Board stopped at '+board.scrollLeft);
+  })()`);
+  assert.deepEqual(await tab.evaluate(`[wheel(first,-100),wheel(first,100,60),wheel(first,100),wheel(first,100),wheel(first,-100)]`),
+    [false,false,true,true,true]);
+  await afterScroll('Math.abs(rect(lanes[1]).left-rect(board).left-16)<1');
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  for (const rtl of [false,true]) {
+    const result = await tab.evaluate(`(()=>{
+      board.dir=${rtl}?'rtl':'ltr';
+      board.scrollLeft=0;
+      first.focus({preventScroll:true});
+      const right=${rtl}?'ArrowLeft':'ArrowRight';
+      const step=key=>{
+        document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+        const box=rect(document.activeElement);
+        if(box.left<rect(board).left || box.right>rect(board).right)throw Error('Focus outside board');
+        return document.activeElement.textContent;
+      };
+      const path=[step('ArrowDown'),step(right),step(right),step(right)];
+      const long=lanes[3].querySelector('.w-board-col-body');
+      return [path,wheel(long.firstElementChild,-100),step(${rtl}?'ArrowRight':'ArrowLeft'),actions];
+    })()`);
+    assert.deepEqual(result,[['Plan1','Next1','Review','Done0'],false,'Review',[]]);
+  }
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  await tab.evaluate("board.dir='ltr';board.scrollLeft=0;true");
+  const touch = (type,x) => tab.send('Input.dispatchTouchEvent',{type,touchPoints:x?[{x,y:80}]:[]});
+  await touch('touchStart',300);
+  for (const x of [260,190,120,50]) await touch('touchMove',x);
+  await touch('touchEnd');
+  await afterScroll('board.scrollLeft>120');
+  assert.deepEqual(await tab.evaluate('actions'),[]);
+  await tab.evaluate('app.dispose()');
+});
+
 test('board moves keep the source in place until release and respect touch, Escape and keyboard control', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const card = key => '<div class="w-list-item w-board-card" data-board-move data-k="'+key+'" data-row="'+key+

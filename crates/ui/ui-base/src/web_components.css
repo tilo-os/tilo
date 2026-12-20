@@ -4640,25 +4640,37 @@ button.w-change-mark {
 .w-board {
   display: flex; gap: 12px; overflow-x: auto; height: 100%; min-width: 0;
   padding: 12px 16px; scroll-padding-inline: 16px;
+  background: color-mix(in srgb, var(--tilo-sidebar) 72%, var(--tilo-ground));
   overscroll-behavior-inline: contain; scroll-snap-type: x proximity;
 }
 .w-board-col {
-  flex: 0 0 min(100%, 280px); min-width: 0; position: relative;
+  flex: 0 0 min(100% - var(--board-peek, 0px), 320px); min-width: 0; position: relative;
   display: flex; flex-direction: column; gap: 8px; scroll-snap-align: start;
   border-radius: var(--tilo-radius, 10px);
 }
-@container board-pane (width >= 528px) {
-  .w-board-col { flex-basis: min(320px, (100% - 12px) / 2); }
+/* Reserve a glimpse of another card only when more columns follow.
+   The 12px gap and the card inset use the board's trailing padding. */
+@container board-pane (width >= 288px) and (width < 528px) {
+  .w-board:has(> .w-board-col:nth-child(2)) { --board-peek: 40px; }
 }
-@container board-pane (width >= 780px) {
-  .w-board-col { flex-basis: min(320px, (100% - 24px) / 3); }
+@container board-pane (width >= 528px) and (width < 780px) {
+  .w-board:has(> .w-board-col:nth-child(3)) { --board-peek: 40px; }
+  .w-board-col { flex-basis: min(320px, (100% - 12px - var(--board-peek, 0px)) / 2); }
+}
+@container board-pane (width >= 780px) and (width < 1032px) {
+  .w-board:has(> .w-board-col:nth-child(4)) { --board-peek: 40px; }
+  .w-board-col { flex-basis: min(320px, (100% - 24px - var(--board-peek, 0px)) / 3); }
 }
 @container board-pane (width >= 1032px) {
-  .w-board-col { flex-basis: min(300px, (100% - 36px) / 4); }
+  .w-board:has(> .w-board-col:nth-child(5)) { --board-peek: 40px; }
+  .w-board-col { flex-basis: min(300px, (100% - 36px - var(--board-peek, 0px)) / 4); }
 }
 .w-board-col-head {
   display: flex; align-items: center; gap: 8px; font-weight: 600;
   font-size: 14px; padding: 2px 4px; min-height: 30px;
+}
+.w-board-col-head:focus-visible {
+  outline: 2px solid var(--tilo-focus); outline-offset: -2px; border-radius: var(--tilo-item-radius, 7px);
 }
 .w-board-col-head > span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .w-board-col-head > :last-child:not(span) { margin-inline-start: auto; }
@@ -4672,8 +4684,9 @@ button.w-change-mark {
 .w-board-col-foot { display: flex; flex-direction: column; gap: 6px; padding-inline: 4px; }
 .w-board-card {
   --board-lift: 0 10px 26px #0003, 0 2px 6px #0002;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--tilo-text) 6%, transparent);
   flex: none; position: relative; min-width: 0; overflow-wrap: anywhere;
-  background: var(--tilo-raised); border: 1px solid var(--tilo-content-edge, var(--tilo-border));
+  background: var(--tilo-floating-ground, var(--tilo-raised)); border: 1px solid var(--tilo-content-edge, var(--tilo-border));
   border-radius: var(--tilo-radius, 10px);
   &[data-board-move] { cursor: grab; user-select: none; }
   &[data-ev] { cursor: pointer; }
@@ -4690,7 +4703,10 @@ button.w-change-mark {
   }
 }
 @media (hover: hover) {
-  .w-board-card:not(.selected):hover { background: var(--tilo-hover); }
+  .w-board-card:not(.selected,[data-picked],[data-ghost]):hover {
+    border-color: color-mix(in srgb, var(--tilo-text) 22%, transparent);
+    box-shadow: 0 2px 4px #0001;
+  }
 }
 @media (any-pointer: coarse) {
   .w-board:has([data-board-drop]) .w-board-card[data-board-move] {
@@ -4733,7 +4749,10 @@ button.w-change-mark {
   box-shadow: var(--board-lift);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .w-board-card, .w-board-col { transition: background-color var(--tilo-fade, 120ms) ease, opacity var(--tilo-fade, 120ms) ease; }
+  .w-board-card, .w-board-col {
+    transition: background-color var(--tilo-fade, 120ms) ease, opacity var(--tilo-fade, 120ms) ease,
+      border-color var(--tilo-fade, 120ms) ease, box-shadow var(--tilo-fade, 120ms) ease;
+  }
   .w-board-card[data-ghost] {
     scale: 1.018; transition: scale var(--tilo-move, 160ms) var(--tilo-settle, ease-out);
     @starting-style { scale: 1; }
@@ -7033,6 +7052,7 @@ dialog.w-emoji-pane {
   }
 }
 @supports (animation-timeline: scroll(self inline)) {
+  .w-board:not([data-moving]),
   .document-tools:not([data-slots]) > .w-toolbar,
   .w-docked-foot .w-scroll.strip.across:has(.w-chip-rm),
   .w-chrome-body .w-scroll.strip:has(.w-magnify):not([data-wave-room],[data-sliding]) {
@@ -7042,12 +7062,12 @@ dialog.w-emoji-pane {
     animation: strip-start linear both, strip-end linear both;
     animation-timeline: scroll(self block);
     animation-range: 0px 24px, calc(100% - 24px) 100%;
-    &:is(.across, .w-toolbar) {
-      scroll-padding-inline: 24px;
+    &:is(.across, .w-toolbar, .w-board) {
+      &:not(.w-board) { scroll-padding-inline: 24px; }
       --run-direction: to right;
       animation-timeline: scroll(self inline);
     }
-    &:is(.across, .w-toolbar):dir(rtl) { --run-direction: to left; }
+    &:is(.across, .w-toolbar, .w-board):dir(rtl) { --run-direction: to left; }
   }
 }
 /* A fitting shelf has room outside its new bounds for the previous

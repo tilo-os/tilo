@@ -2035,6 +2035,28 @@ function pathLines(surface) {
   };
 }
 
+// Vertical trackpad deltas can be much smaller than a snap interval.
+// Keep their fractional progress while the browser snaps the visible strip.
+const stripWheels = new WeakMap();
+function scrollSnappedStrip(strip, delta, time, pitch = 0) {
+  const end = strip.scrollWidth - strip.clientWidth;
+  const at = Math.abs(strip.scrollLeft);
+  const wheel = stripWheels.get(strip);
+  const recent = wheel && time - wheel.time < 180;
+  // One mouse notch should reveal a whole lane, even if the browser
+  // would snap a short step straight back. Queue against the destination
+  // so rapid notches and reversals work before the first smooth frame.
+  const step = pitch && Math.abs(delta) >= 48;
+  const from = recent && (step && wheel.step || wheel.at === at) ? wheel.to : at;
+  const amount = step ? Math.sign(delta) * pitch : delta;
+  const to = Math.max(0, Math.min(end, from + amount));
+  if (to === from) return from !== at;
+  const smooth = step && !strip.ownerDocument.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  strip.scrollTo({left:(strip.matches(':dir(rtl)') ? -1 : 1) * to, behavior:smooth ? 'smooth' : 'instant'});
+  stripWheels.set(strip, {time, to, step, at:Math.abs(strip.scrollLeft)});
+  return true;
+}
+
 // Keep a single strip of real commands, including their selection state and menus.
 // Measure against the space without the arrows so widening a window always restores it.
 function documentTools(surface, current) {
@@ -2065,20 +2087,6 @@ function documentTools(surface, current) {
     const at = Math.abs(strip.scrollLeft);
     prev.toggleAttribute('disabled', at < 1);
     next.toggleAttribute('disabled', at >= strip.scrollWidth - strip.clientWidth - 1);
-  }
-  // Vertical trackpad deltas can be much smaller than a snap interval.
-  // Keep their fractional progress while the browser snaps the visible strip.
-  const wheels = new WeakMap();
-  function scrollTools(strip, delta, time) {
-    const end = strip.scrollWidth - strip.clientWidth;
-    const at = Math.abs(strip.scrollLeft);
-    const wheel = wheels.get(strip);
-    const from = wheel?.at === at && time - wheel.time < 180 ? wheel.to : at;
-    const to = Math.max(0, Math.min(end, from + delta));
-    if (to === from) return false;
-    strip.scrollLeft = (strip.matches(':dir(rtl)') ? -1 : 1) * to;
-    wheels.set(strip, {time, to, at:Math.abs(strip.scrollLeft)});
-    return true;
   }
   const observer = new win.ResizeObserver(entries => {
     // Observe the header. Showing the buttons changes the strip's own width.
@@ -2182,7 +2190,6 @@ function documentTools(surface, current) {
     if (strip) navigateStrip(event, strip, ':scope > button', false, false, turn);
   });
   return {
-    scrollTools,
     refresh() {
       observer.disconnect();
       for (const strip of surface.querySelectorAll(selector)) observer.observe(strip.parentElement);
@@ -2731,9 +2738,37 @@ function boardGestures(surface, send) {
   },true);
   on(surface,'keydown',e => {
     const card = e.target;
-    if (!e.altKey || e.shiftKey || e.metaKey || e.ctrlKey || held ||
-        !card.matches(movable) || !['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) return;
+    if (e.defaultPrevented || e.isComposing || e.shiftKey || e.metaKey || e.ctrlKey || held ||
+        !['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key) ||
+        !card.matches('.w-board-card[tabindex], .w-board-col-head')) return;
     const board = card.closest('.w-board'), column = card.closest('.w-board-col');
+    if (!board || !column) return;
+    const adjacent = () => {
+      const index = Array.prototype.indexOf.call(board.children, column);
+      const forward = (e.key === 'ArrowRight') !== board.matches(':dir(rtl)');
+      return board.children[index + (forward ? 1 : -1)];
+    };
+    if (!e.altKey) {
+      // Browse without firing a move. An empty lane still has a heading
+      // to land on, so the next key can continue across the board.
+      const across = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
+      const lane = across ? adjacent() : column;
+      if (!lane?.matches('.w-board-col')) return;
+      const index = Array.prototype.indexOf.call(cards(column), card);
+      const rows = cards(lane);
+      const row = across ? Math.min(Math.max(index, 0), rows.length-1) : index + (e.key === 'ArrowDown' ? 1 : -1);
+      const target = rows[row] ?? (across ? lane.querySelector('.w-board-col-head') : null);
+      if (!target) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
+      target.focus({preventScroll:true});
+      const reveal = {block:'nearest', inline:'nearest', container:'nearest', behavior:reduced.matches ? 'instant' : 'smooth'};
+      if (across) lane.scrollIntoView(reveal);
+      if (target !== lane.firstElementChild) target.scrollIntoView(reveal);
+      return;
+    }
+    if (!card.matches(movable)) return;
     if (!board.querySelector('[data-board-drop]')) return;
     e.preventDefault();
     e.stopPropagation();
@@ -2743,9 +2778,7 @@ function boardGestures(surface, send) {
       const step = e.key === 'ArrowUp' ? -1 : 1;
       if (rows[index+step]) drop(board,card,column,rows[step < 0 ? index-1 : index+2]);
     } else {
-      const index = Array.prototype.indexOf.call(board.children,column);
-      const forward = (e.key === 'ArrowRight') !== board.matches(':dir(rtl)');
-      const next = board.children[index + (forward ? 1 : -1)];
+      const next = adjacent();
       if (next?.matches('.w-board-col')) drop(board,card,next,null);
     }
   },true);
@@ -6022,7 +6055,7 @@ const pageMarkers = new RegExp([
   'data-reorder', 'data-follow-end', 'w-modal-backdrop', 'data-flight-to', 'data-landing',
   'w-path-lines', 'w-magnify', 'w-block-editor', 'w-nav-head', 'w-view-tabs', 'w-toolbar-spacer', 'w-toolbar',
   'w-seg-group', 'data-opens-item', 'w-history-jump', 'w-timeline-month', 'w-autocomplete',
-  'data-tree-toggle', 'w-tree-node', 'aria-checked="mixed"', 'data-board-move', 'w-map canvas',
+  'data-tree-toggle', 'w-tree-node', 'aria-checked="mixed"', 'w-board', 'w-map canvas',
   'data-window-picture', 'w-drawing', 'data-in-view', 'data-drop-ev', 'w-drag-source',
   'data-guide-for', 'data-medium', 'w-card-body', 'data-swap="choose"',
 ].join('|'), 'g');
@@ -9031,7 +9064,7 @@ export function mountTilolangApp({
     }
     if (!dock && features.has('w-magnify')) dock = dockMotion(surface, flights.followDock);
     dock?.refresh(features.has('data-flight-to'));
-    if (features.has('data-board-move')) {
+    if (features.has('w-board')) {
       boards ??= boardGestures(surface, sendWebCmd);
     } else if (boards) {
       boards.dispose();
@@ -9951,14 +9984,25 @@ export function mountTilolangApp({
   // horizontal gestures, zoom, and scrolling the surrounding page at a stop.
   surface.addEventListener('wheel', ev => {
     if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
-    const strip = ev.target.closest?.('.w-scroll, .document-tools > .w-toolbar');
+    const strip = ev.target.closest?.('.w-scroll, .document-tools > .w-toolbar, .w-board');
     if (dock && strip?.matches('.w-chrome-body .strip:has(.w-magnify)')) return dock.wheel(ev, strip);
     if (Math.abs(ev.deltaX) >= Math.abs(ev.deltaY)) return;
-    if (!strip?.matches('.strip.across, .w-toolbar') || strip.scrollWidth <= strip.clientWidth) return;
+    if (!strip?.matches('.strip.across, .w-toolbar, .w-board') || strip.scrollWidth <= strip.clientWidth) return;
     const before = strip.scrollLeft;
     const step = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? strip.clientWidth : 1;
+    if (strip.matches('.w-board')) {
+      // Keep native horizontal swipes and never turn a long column's
+      // vertical scroll into a sideways jump at its last card.
+      const body = ev.target.closest('.w-board-col-body');
+      if (ev.deltaX || strip.hasAttribute('data-moving') || (body && body.scrollHeight > body.clientHeight) ||
+          ev.target.closest('input,textarea,select,[contenteditable]')) return;
+      const [first, second] = strip.children;
+      const pitch = second ? Math.abs(second.offsetLeft - first.offsetLeft) : 0;
+      if (scrollSnappedStrip(strip, ev.deltaY * step, ev.timeStamp, pitch)) ev.preventDefault();
+      return;
+    }
     if (tools && strip.matches('.document-tools[data-slots] > .w-toolbar')) {
-      if (tools.scrollTools(strip, ev.deltaY * step, ev.timeStamp)) ev.preventDefault();
+      if (scrollSnappedStrip(strip, ev.deltaY * step, ev.timeStamp)) ev.preventDefault();
       return;
     }
     const direction = strip.matches(':dir(rtl)') ? -1 : 1;
