@@ -1033,6 +1033,40 @@ fn a_touch_presses_each_footer_action_within_its_target() {
     }
 }
 
+#[test]
+fn pulling_a_phone_sheet_reveals_the_page_and_cancelling_restores_it() {
+    use tilo_ui_app::app::driver::Framed;
+    let (dismissed, dismiss) = counter();
+    let dialog = ModalDialog::new("Connection", Text::new("Choose an account"))
+        .with_foot_sheet()
+        .secondary_action("Close", dismiss)
+        .open(true);
+    let mut phone = Framed::new(
+        tilo_ui_app::State::new(),
+        dialog,
+        (390, 844),
+        Theme::light().with_reduce_motion(false),
+    );
+    let card = phone.dialog_rect();
+    assert!(card.y0 > 100.0 && card.height() > 80.0, "{card:?}");
+    let driver = Framed::harness_mut(&mut phone);
+    let background = |host: &Driver| host.render_rgba()[4 * (390 * 90 + 150)];
+    let dim = background(driver);
+    let grip = card.y0 + 12.0;
+    driver.touch(7, TouchPhase::Started, 195.0, grip);
+    let mut previous = dim;
+    for fraction in [0.25, 0.5] {
+        driver.touch(7, TouchPhase::Moved, 195.0, grip + fraction * card.height());
+        let lighter = background(driver);
+        assert!(lighter > previous, "background {previous} to {lighter}");
+        previous = lighter;
+    }
+    driver.touch(7, TouchPhase::Cancelled, 195.0, grip + 0.5 * card.height());
+    assert!(driver.wait_until(Duration::from_secs(2), |host| host.next_frame().is_none()));
+    assert_eq!(background(driver), dim);
+    assert_eq!(dismissed.get(), 0);
+}
+
 /// A modal a view declares is the sheet the person reads: the input the window is reached with
 /// reaches the dialog, not only the content it holds, so its answer stands a finger high.
 #[test]

@@ -642,8 +642,8 @@ impl ModalSheet {
         {
             self.focus = None;
         }
-        // It arrives from its centre; the scrim fades with it, cut out where
-        // the sheet is drawn. A full-window page only fades.
+        // It arrives from its centre over a fading scrim. A full-window
+        // page only fades.
         self.appear.follow(true, theme.motion());
         let pose = layout.over_scrim(
             scene,
@@ -881,7 +881,7 @@ impl ModalLayout {
     }
 
     // Scale a floating panel about its centre. A page fades in place and
-    // a bottom sheet travels vertically. Cut the scrim at the drawn edge.
+    // a bottom sheet travels vertically over the dimmed page.
     fn over_scrim(
         &self,
         scene: &mut Scene,
@@ -899,19 +899,18 @@ impl ModalLayout {
         if self.card == self.scrim || self.foot {
             pose.transform = Affine::IDENTITY;
         }
-        let scrim = tilo_ui_base::motion::Pose {
-            opacity: pose.opacity,
-            transform: Affine::IDENTITY,
+        // The hand can take over from the opening spring. Dim in proportion
+        // to the height still visible through a pull, a snap back or a close.
+        // With travel disabled the appearance fade still drives the scrim.
+        let opacity = if self.foot && !theme.motion().reduced() && self.card.height() > 0.0 {
+            tilo_ui_base::motion::unit_opacity(1.0 - offset / self.card.height())
+        } else {
+            pose.opacity
         };
-        if let Some(at) = scrim.begin(scene, transform, self.scrim) {
-            paint_scrim(
-                scene,
-                at,
-                theme,
-                self,
-                pose.drawn_rect(self.card) + Vec2::new(0.0, offset),
-            );
-            scrim.end(scene);
+        // Soft light needs the actual page as its backdrop. An isolated
+        // opacity layer darkens the page just as the sheet starts to leave.
+        if self.card != self.scrim && !self.anchored {
+            tilo_ui_base::overlay::scrim::modal(scene, transform, self.scrim, opacity, theme);
         }
         pose
     }
@@ -2283,7 +2282,7 @@ impl Widget for ModalDialog<dyn Widget> {
             (&mut *output, placement)
         };
         if let Some(sheet) = self.foot.as_ref().filter(|_| layout.foot) {
-            sheet.paint(scene, transform, theme);
+            sheet.paint_in(scene, transform, theme, layout.scrim);
         }
         let transform = transform * Affine::translate((0.0, offset));
         paint_sheet(scene, transform, text_renderer, theme, &layout, &spec);

@@ -567,6 +567,18 @@ impl BottomSheet {
     }
 
     pub fn paint(&self, scene: &mut Scene, transform: Affine, theme: &Theme) -> Theme {
+        self.paint_in(scene, transform, theme, self.frame.area)
+    }
+
+    // A modal's travel ends at the top of the fully open card. Its
+    // shadow can still fall on the rest of the window above that edge.
+    pub(super) fn paint_in(
+        &self,
+        scene: &mut Scene,
+        transform: Affine,
+        theme: &Theme,
+        bounds: Rect,
+    ) -> Theme {
         let local = theme.on_ground(tilo_ui_base::chrome::panel_ground(theme));
         let panel = self.geometry.panel;
         if panel.height() <= 0.0 {
@@ -574,8 +586,7 @@ impl BottomSheet {
         }
         let radius = f64::from(theme.tokens.radii.panel);
         let shape = Rect::new(panel.x0, panel.y0, panel.x1, panel.y1 + radius);
-        let area = self.frame.area;
-        let clip = Rect::new(area.x0, area.y0, area.x1, panel.y1);
+        let clip = Rect::new(bounds.x0, bounds.y0, bounds.x1, panel.y1);
         scene.push_layer(
             vello::peniko::Fill::NonZero,
             vello::peniko::BlendMode::default(),
