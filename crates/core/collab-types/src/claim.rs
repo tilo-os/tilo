@@ -333,12 +333,16 @@ impl ClaimedAction {
     /// with an edit of the records it writes whole, whose kinds only the store that holds them
     /// names ([`name_record_kinds`]). A change is decided as the verb it was written under, so a
     /// grant on one verb alone (a visitor's leaving an address at the entry) admits that verb and
-    /// no other edit of the record. A verb the store keeps for itself (`$create`, `$put`) and a
+    /// no other edit of the record. A verb the store keeps for itself (`$put`) and a
     /// stamp naming none claim the edit alone, decided as an edit of the record.
     #[must_use]
     pub fn store_write(verb: &str) -> Self {
         let edit = Self::whole_resource_edit(String::new());
-        if verb.is_empty() || verb.starts_with('$') {
+        // The platform runs these published actions when it creates a resource,
+        // opens it or closes its window. Preserve their grants and write sets
+        // when a peer can read only the sealed change's claim.
+        let lifecycle = matches!(verb, tilo_actions::CREATE_ACTION | "$opened" | "$closed");
+        if verb.is_empty() || (verb.starts_with('$') && !lifecycle) {
             return edit;
         }
         Self::Group(vec![

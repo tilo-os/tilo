@@ -674,7 +674,10 @@ pub fn check_claims(
                     let direct = if unread {
                         store_verb == Some(tilo_actions::surface::TYPE_VERB)
                     } else {
-                        store_verb.is_some_and(tilo_actions::surface::direct_edit)
+                        // A creation stamp alone never authorizes changing a
+                        // protected field. Check the opened write as before.
+                        store_verb == Some(tilo_actions::CREATE_ACTION)
+                            || store_verb.is_some_and(tilo_actions::surface::direct_edit)
                     };
                     if direct && !edited {
                         return Err(ReceiptRefusal::NotPublished(format!(
@@ -701,6 +704,9 @@ pub fn check_claims(
             // An action grant alone must never let its holder overwrite an
             // existing result. Check the edit grant on that record as well.
             match (store_verb, member) {
+                // Creating a record requires its edit grant as well. Its
+                // units are already bounded by the published creation verb.
+                (Some(tilo_actions::CREATE_ACTION), ClaimedAction::Edit { .. }) => {}
                 (Some(verb), ClaimedAction::Edit { path, .. }) => {
                     if !path.is_empty()
                         || !admit_placement(

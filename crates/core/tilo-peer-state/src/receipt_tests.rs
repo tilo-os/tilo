@@ -3051,3 +3051,43 @@ fn a_text_edit_of_where_a_terminal_runs_or_its_shell_from_a_peer_is_refused() {
     });
     receive(&mut peer, &guest, typed).expect("the title offers an edit");
 }
+
+/// Opening Terminal writes its live shell. A store operation or an action
+/// the app did not publish cannot make the same change.
+#[test]
+fn opening_a_terminal_session_from_a_peer_uses_its_published_action() {
+    let session = terminal_session();
+    let shell = session.fields.iter().find(|f| f.title == "shell").unwrap();
+    let write_shell = |role, verb: &str| {
+        let (mut peer, key, guest) = workspace_keeping(role, &[]);
+        peer.set_surfaces(Surfaces::from_source(Arc::new(TerminalSession)));
+        let write = direct_write(&peer, &key, verb, 1, |doc| {
+            doc.put(ROOT, shell.path.as_str(), "session-1").unwrap();
+        });
+        receive(&mut peer, &guest, write)
+    };
+    write_shell(Role::Editor, "$opened").expect("opening a session records its shell");
+    write_shell(Role::Viewer, "$opened").expect_err("opening grants no write permission");
+    write_shell(Role::Editor, "$create").expect_err("creation cannot rewrite the shell");
+    write_shell(Role::Editor, "$put").expect_err("a store write cannot set the shell");
+    write_shell(Role::Editor, "$closed").expect_err("Terminal publishes no close action");
+}
+
+/// A device without the decryption key can check the declared creation verb
+/// and its grants. A whole-record write still cannot claim those rights.
+#[test]
+fn a_sealed_terminal_session_keeps_its_creation_grant() {
+    let create = |role, verb: &str| {
+        let (mut peer, key, guest) = workspace_keeping(role, &[]);
+        peer.set_surfaces(Surfaces::from_source(Arc::new(TerminalSession)));
+        let write = direct_write(&peer, &key, verb, 1, |doc| {
+            let record = doc.put_object(ROOT, "r:session", ObjType::Map).unwrap();
+            doc.put(&record, "k", "tl.so.tilo.terminal.Session")
+                .unwrap();
+        });
+        receive(&mut peer, &guest, sealed(write, &key, &[Vec::new()]))
+    };
+    create(Role::Editor, "$create").expect("the session can be made before its window opens");
+    create(Role::Viewer, "$create").expect_err("a viewer cannot create a session");
+    create(Role::Editor, "$put").expect_err("a sealed replacement could write the shell");
+}
