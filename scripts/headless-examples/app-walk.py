@@ -2360,16 +2360,16 @@ def theme_shown(shown: dict, said: bool) -> bool:
 def row_of(session: Session, window: dict | None, name: str) -> dict | None:
     """The row `name` in the app window's own sidebar: a control with those words
     drawn in the window's leading column, below its header — never the desktop's
-    tab of a window named by the same words, and never the heading of a group the
-    window shows (a `Today` heading over a list stands under the place of the same
-    name): the place stands above what the window shows."""
+    tab of a window named by the same words. Test the point we will press.
+    A wide group heading can start inside the leading strip and stand higher
+    than the sidebar row with the same name (Today in Tasks' Done list)."""
     if window is None or window.get("rect") is None:
         return None
     x, y, w, _h = window["rect"]
     places = [target for target in targets_of(session, [name])
               if target.get("name") == name and drawn(target)
               and target["rect"][1] > y + 30
-              and target["rect"][0] < x + min(320.0, w / 2)]
+              and x <= target["rect"][0] + target["rect"][2] / 2 <= x + min(320.0, w / 2)]
     return min(places, key=lambda target: target["rect"][1]) if places else None
 
 

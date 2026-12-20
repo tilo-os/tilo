@@ -2704,10 +2704,26 @@ class AnsweringCalls(unittest.TestCase):
         answer = self.driver.op_answer({"action": "so.tilo.music#play_song"})
         self.assertEqual(answer["question"], "play")
 
+    def test_favoriting_a_contact_inspects_questions_without_answering_them(self):
+        spec = walk.load_walk("contacts")[1]
+        step = next(step for step in spec["steps"] if step["id"] == "favorite")
+        ops = [(op, v) for variant, op, v in ops_of(step) if variant in (None, "tl")]
+        self.assertNotIn("answer", [op for op, _ in ops])
+        inspect, = (v for op, v in ops if op == "questions")
+        app = spec["tl"]["id"]
+        driver = walk.Walk(spec, "tl", Path("/nonexistent"), Path("/nonexistent"),
+                           session=self.session)
+        driver.step_epoch, driver.step_on = 4, None
+        self.assertEqual(driver.op({"questions": inspect})["questions"], [])
+        self.session.rows = [self.call("priority", f"{app}#publish_priority",
+                                       {"app": {"app": app}}), self.play]
+        pending = driver.op({"questions": inspect})["questions"]
+        self.assertEqual({row["handle"] for row in pending}, {"priority", "play"})
+        self.assertEqual(self.session.calls, [])
+
     def test_the_walks_answer_only_the_action_their_press_asks_about(self):
         for name, step_id, verb in [
                 ("calendar", "delete", "remove"), ("tasks", "delete", "remove"),
-                ("contacts", "favorite", "publish_priority"),
                 ("contacts", "merge-duplicate", "merge_into"),
                 ("video-player", "recent", "clear_recent")]:
             with self.subTest(walk=name, step=step_id):
@@ -3195,6 +3211,13 @@ class ThePlacesAWalkPicks(unittest.TestCase):
         place = {"name": "Today", "rect": [40, 232, 120, 28]}
         session = self.Session([group, place])
         self.assertEqual(walk.row_of(session, {"rect": [0, 0, 1280, 800]}, "Today"), place)
+
+    def test_the_higher_group_across_the_list_is_not_the_sidebar_row(self):
+        group = {"name": "Today", "rect": [280, 132, 984, 37]}
+        place = {"name": "Today", "rect": [0, 172, 280, 32]}
+        window = {"rect": [0, 52, 1280, 660]}
+        self.assertEqual(walk.row_of(self.Session([group, place]), window, "Today"), place)
+        self.assertIsNone(walk.row_of(self.Session([group]), window, "Today"))
 
     def test_a_row_outside_the_leading_column_is_no_place(self):
         elsewhere = {"name": "Today", "rect": [400, 232, 120, 28]}
