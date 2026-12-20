@@ -97,8 +97,8 @@ class ProductDisplayNameTests(unittest.TestCase):
         self.assertEqual(len(sections["Run"]), 1)
         self.assertIn('Description: "Launch Tilo Installer"', sections["Run"][0])
         for line in icons + sections["Run"]:
-            self.assertIn(r'Filename: "{sysnative}\WindowsPowerShell\v1.0\powershell.exe"', line)
-            self.assertIn(r'-File ""{app}\Start-Tilo-Imager.ps1""', line)
+            self.assertIn(r'Filename: "{app}\tilo-imager.exe"', line)
+            self.assertNotIn("Parameters:", line)
 
     def test_generated_winget_display_name_preserves_package_and_publisher(self):
         with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR", "/var/tmp")) as temporary:

@@ -27,7 +27,7 @@ New-Item -ItemType Directory -Path $Fixture | Out-Null
 Push-Location $Fixture
 try {
     New-Item -ItemType Directory -Force -Path "docs", "apps/imager/packaging/windows" | Out-Null
-    Set-Content docs/installer-walkthrough.md "package fixture"
+    Set-Content docs/installer-windows.md "package fixture"
     Set-Content apps/imager/packaging/windows/Start-Tilo-Imager.ps1 "# fixture"
     foreach ($Architecture in @("x86_64", "aarch64")) {
         $Machine = if ($Architecture -eq "aarch64") { 0xAA64 } else { 0x8664 }

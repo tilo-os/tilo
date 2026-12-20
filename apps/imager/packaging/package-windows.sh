@@ -61,7 +61,7 @@ bundle="$out/tilo-imager-windows-$arch"
 rm -rf -- "$bundle"
 mkdir -p "$bundle"
 install -m 0644 "$exe" "$bundle/tilo-imager.exe"
-install -m 0644 "$repo/docs/installer-walkthrough.md" "$bundle/README.md"
+install -m 0644 "$repo/docs/installer-windows.md" "$bundle/README.md"
 install -m 0644 "$repo/apps/imager/packaging/windows/Start-Tilo-Imager.ps1" "$bundle/Start-Tilo-Imager.ps1"
 [ -z "$sign" ] || $sign "$bundle/tilo-imager.exe"
 

@@ -75,7 +75,7 @@ $Out = (Resolve-Path -LiteralPath $Out).Path
 $Bundle = Join-Path $Out "tilo-imager-windows-$Architecture"
 New-Item -ItemType Directory -Force -Path $Bundle | Out-Null
 Copy-Item $BuiltExe (Join-Path $Bundle "tilo-imager.exe")
-Copy-Item "docs/installer-walkthrough.md" (Join-Path $Bundle "README.md")
+Copy-Item "docs/installer-windows.md" (Join-Path $Bundle "README.md")
 Copy-Item "apps/imager/packaging/windows/Start-Tilo-Imager.ps1" $Bundle
 $Exe = Join-Path $Bundle "tilo-imager.exe"
 Invoke-TiloCodeSign $Exe

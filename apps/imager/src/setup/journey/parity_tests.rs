@@ -705,8 +705,10 @@ pub(super) fn assert_writer_open(app: &mut TestHost) {
 fn the_windows_route_checks_the_usb_target_without_preparing_accounts() {
     let (_state, mut environment) = private_state();
     environment.set(crate::setup::internal_install_flow::RUNTIME_ALLOW_VAR, "0");
-    let mut app = TestHost::launched(&["--setup"]);
-    // Exercise the Windows route on every build.
+    // Exercise the packaged default on Windows. Other hosts simulate its
+    // destination choices without changing their own default launch.
+    let mut app = TestHost::launched(if cfg!(windows) { &[] } else { &["--setup"] });
+    #[cfg(not(windows))]
     app.with_widget::<InstallerPreview, _>(|preview| {
         preview.linux = false;
         preview.capabilities.prepared_installation = false;

@@ -12,6 +12,8 @@ pub(crate) const SHOT_VIEWPORT: (u32, u32) = (1180, 820);
 const FLAGS: &[&str] = &[
     #[cfg(feature = "installation")]
     "--setup",
+    #[cfg(all(windows, feature = "installation"))]
+    "--write-media",
     #[cfg(feature = "installation")]
     "--demo",
     #[cfg(feature = "destination")]
@@ -52,7 +54,12 @@ impl Flow {
         // macOS can prepare a USB drive for another computer. Its live
         // setup has no direct installation or identity handoff backend.
         #[cfg(feature = "installation")]
-        if has("--demo") || (has("--setup") && !cfg!(target_os = "macos")) {
+        if has("--demo")
+            || (has("--setup") && !cfg!(target_os = "macos"))
+            // Windows ships the executable itself as a portable installer.
+            // An explicit filename is handled before this choice.
+            || (cfg!(windows) && !has("--write-media"))
+        {
             return Self::Setup;
         }
         let _ = has;
