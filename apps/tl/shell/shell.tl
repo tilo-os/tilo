@@ -236,15 +236,9 @@ template view shell_around(
                 strips_list()
             }
         }
-        // What just happened, said over everything and gone in a moment: a close said with the
-        // Undo that reopens it, or why a press did nothing. It stands over the shell rather than
-        // in it, so what the person was looking at does not move under a passing word.
-        if device.said.text != "" {
-            // The notice is a card over the shell's foot: it keeps the page's gutter from the
-            // window's edges rather than painting them.
-            row(at: .bottom, fill, align: .center, distribute: .center, padding: .group) {
-                pass_notice()
-            }
+        // A sheet can replace the window band entirely. Keep its feedback above it.
+        if device.said.text != "" and device.overlays.here != "" and device.overlays.here != "none" {
+            pass_notice(at: .bottom)
         }
         // Which screen is which, on each screen, for the moment after Settings was asked.
         identify_card()
@@ -408,35 +402,43 @@ view side_dock(s: Shell, edge: Edge, compact_width: Float, span: Float) {
 /// notice action, so the shell, a script and an agent press the same one. Its glyph and colour say
 /// what kind it is: an ordinary word, a success, a warning or a failure.
 view pass_notice() {
-    ui.Card {
-        row(gap: .related, align: .center) {
-            ui.Icon(
-                if device.said.kind == "success" {
-                    .circle_check
-                } else if device.said.kind == "warning" {
-                    .triangle_alert
-                } else if device.said.kind == "error" { .circle_alert } else { .info },
-                tone: if device.said.kind == "success" {
-                    .success
-                } else if device.said.kind == "warning" {
-                    .warning
-                } else if device.said.kind == "error" { .danger } else { .info },
-            )
-            ui.Text(device.said.text, role: .label)
-            // A notice carries at most two buttons (Undo after a close, and one more): the same
-            // cap the session keeps, written out so a style copy of the shell compiles the same.
-            if let first = device.said.actions.first() {
-                ui.Button(first.name, icon: first.icon, role: .plain) {
-                    on press: device.press_notice(device.said, action: first.id)
+    stack(
+        max: 32rem,
+        fill: if space.compact { 1 } else { 0 },
+        padding: if space.compact { .related } else { .group },
+    ) {
+        ui.Card {
+            row(gap: .related, align: .center) {
+                ui.Icon(
+                    if device.said.kind == "success" {
+                        .circle_check
+                    } else if device.said.kind == "warning" {
+                        .triangle_alert
+                    } else if device.said.kind == "error" { .circle_alert } else { .info },
+                    tone: if device.said.kind == "success" {
+                        .success
+                    } else if device.said.kind == "warning" {
+                        .warning
+                    } else if device.said.kind == "error" { .danger } else { .info },
+                )
+                stack(fill) {
+                    ui.Text(device.said.text, role: .label, lines: 3, truncate)
                 }
-            }
-            if let second = device.said.actions.at(1) {
-                ui.Button(second.name, icon: second.icon, role: .plain) {
-                    on press: device.press_notice(device.said, action: second.id)
+                // A notice carries at most two buttons (Undo after a close, and one more): the same
+                // cap the session keeps, written out so a style copy of the shell compiles the same.
+                if let first = device.said.actions.first() {
+                    ui.Button(first.name, icon: first.icon, role: .plain) {
+                        on press: device.press_notice(device.said, action: first.id)
+                    }
                 }
-            }
-            ui.Button("Dismiss", icon: .x, icon_only: true, role: .plain) {
-                on press: device.hide(device.said)
+                if let second = device.said.actions.at(1) {
+                    ui.Button(second.name, icon: second.icon, role: .plain) {
+                        on press: device.press_notice(device.said, action: second.id)
+                    }
+                }
+                ui.Button("Dismiss", icon: .x, icon_only: true, role: .plain) {
+                    on press: device.hide(device.said)
+                }
             }
         }
     }
@@ -695,6 +697,14 @@ template view over_band(body: View) {
             kept_people()
         }
         banners_over(roomy: not (space.compact or space.width < 44.0))
+        // Keep Undo inside the space between the user's bars and docks. A revealed
+        // auto-hide dock shares this space, so use the opposite edge while it is up.
+        if device.said.text != "" and (device.overlays.here == "" or device.overlays.here == "none") {
+            let above = shell.dock_edge == .bottom
+                and dock_shows(shell)
+                and not dock_reserves_space(shell, space.compact)
+            pass_notice(at: if above { .top } else { .bottom })
+        }
     }
 }
 

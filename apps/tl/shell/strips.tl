@@ -370,7 +370,7 @@ view start_cards(short: Bool) {
                         row(gap: .related, align: .center) {
                             ui.Icon(
                                 if notes { .notebook } else { .list_checks },
-                                size: .preview,
+                                size: if short { .large } else { .preview },
                                 tile: true,
                             )
                             stack(gap: .tight, fill) {
