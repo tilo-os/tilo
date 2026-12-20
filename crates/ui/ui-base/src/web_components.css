@@ -5932,6 +5932,13 @@ dialog.w-emoji-pane {
 .ts-tl-host :is(.w-chrome-body, .w-drag-run):has(.w-magnify:not([data-fixed])) { --dock-follow: 0ms; }
 @media (prefers-reduced-motion: reduce) {
   .w-chrome-body, .w-drag-run { --dock-follow: 0ms; }
+  /* A live preference change measures the resting face on the next frame.
+     Even the root's short transition would still report the old transform. */
+  .w-root .w-layer > .w-magnify,
+  .w-root .w-layer > .w-magnify ~ [data-at],
+  .w-root .w-chrome-body.rounded:has(.w-magnify)::before {
+    transition-duration: 0s !important;
+  }
 }
 .w-drag-run:has(.w-magnify) { display: flex; justify-content: center; align-items: end; gap: 4px; }
 .w-chrome-body[data-edge="top"] .w-drag-run:has(.w-magnify) { align-items: start; }

@@ -3925,6 +3925,7 @@ function dockMotion(surface, followDock) {
   const bounds = new win.ResizeObserver(([entry]) => {
     surface.style.setProperty('--dock-width', entry.contentRect.width + 'px');
     surface.style.setProperty('--dock-height', entry.contentRect.height + 'px');
+    repositionHint();
   });
   bounds.observe(surface);
   const shortcut = '.w-magnify > button.icon-only[aria-label]';
@@ -4252,7 +4253,16 @@ function dockMotion(surface, followDock) {
     if (lane) navigateStrip(event, lane, shortcut, event.target.parentElement.classList.contains('vertical'));
   });
   win.addEventListener('blur', hideHint);
-  win.addEventListener('resize', hideHint);
+  // A split or a viewport resize can move a focused shortcut without
+  // another focus event. Keep the same label and recompute its clamping.
+  function repositionHint() {
+    if (!target || !hint.isConnected) return;
+    if (hint.hasAttribute('data-leaving')) return hideHint();
+    if (!keyboard && !sizing && !target.matches(':hover')) return hideHint();
+    metrics = null;
+    hintFrame ??= win.requestAnimationFrame(showHint);
+  }
+  win.addEventListener('resize', repositionHint);
   // Only the current dock owns input and the label. Keep a previous dock
   // alive just until its return settles so a fast crossing or reversal
   // never snaps the icons, divider or glass back to their resting sizes.
@@ -4821,6 +4831,14 @@ function dockMotion(surface, followDock) {
   // is no new pointerover. A preference event can follow that input.
   function suspend(event) {
     if (event.type === 'blur' || reduced.matches) stop();
+    if (event.type === 'change') {
+      // The resting face has a different edge. Restore a keyboard lift
+      // only while its label is still owned by the focused shortcut.
+      if (!reduced.matches && keyboard && !sizing && target && target === surface.ownerDocument.activeElement) {
+        move({type:'focusin', target});
+      }
+      repositionHint();
+    }
     resumeHover = !active;
   }
   surface.addEventListener('pointermove', event => {
@@ -4867,7 +4885,7 @@ function dockMotion(surface, followDock) {
       win.removeEventListener('pointerup', release, true);
       win.removeEventListener('pointercancel', cancel, true);
       win.removeEventListener('blur', hideHint);
-      win.removeEventListener('resize', hideHint);
+      win.removeEventListener('resize', repositionHint);
       reduced.removeEventListener('change', suspend);
       bounds.disconnect();
       reduced.removeEventListener('change', cancelLaunches);

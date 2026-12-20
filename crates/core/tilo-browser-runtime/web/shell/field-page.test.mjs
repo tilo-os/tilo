@@ -5314,6 +5314,51 @@ test('dock hover resumes inside the same icon after switching tabs or motion pre
   await tab.evaluate('pane.dispose()');
 });
 
+test('a focused dock caption stays attached across resize and live motion changes', async t => {
+  const tab = await dockFixture(t);
+  const resize = width => tab.send('Emulation.setDeviceMetricsOverride', {width,height:640,deviceScaleFactor:1,mobile:false});
+  const motion = value => tab.send('Emulation.setEmulatedMedia', {
+    features:[{name:'prefers-reduced-motion',value}],
+  });
+  const key = (key, code) => tab.send('Input.dispatchKeyEvent', {type:'keyDown',key,code:key,windowsVirtualKeyCode:code});
+  await tab.evaluate(`(() => {
+    const dock = document.querySelector('.w-chrome-body');
+    // Include the app root's reduced-motion rules, as in a mounted shell.
+    dock.parentElement.classList.add('w-root');
+    dock.style.marginInline = 'auto';
+    const buttons = dock.querySelectorAll('button');
+    const face = buttons[2];
+    const rest = face.getBoundingClientRect().width;
+    window.anchored = raised => {
+      const label = document.querySelector('.w-dock-label');
+      if (!label || label.textContent !== 'App 2' || document.activeElement !== face) return false;
+      const icon = face.getBoundingClientRect(), text = label.getBoundingClientRect();
+      return (raised ? icon.width > rest * 1.5 : Math.abs(icon.width-rest) < .1) &&
+        Math.abs(text.left + text.width/2 - icon.left - icon.width/2) < 1 &&
+        Math.abs(icon.top - text.bottom - 12) < 1;
+    };
+    buttons[1].focus();
+  })()`);
+  await key('ArrowRight',39);
+  await tab.waitFor('anchored(true)', {timeout:3000});
+  await tab.evaluate('window.originalLabel = document.querySelector(".w-dock-label"); true');
+  await resize(620);
+  await tab.waitFor('innerWidth === 620 && anchored(true)', {timeout:3000});
+  await motion('reduce');
+  await tab.waitFor('anchored(false)', {timeout:3000});
+  await resize(760);
+  await tab.waitFor('innerWidth === 760 && anchored(false)', {timeout:3000});
+  await motion('no-preference');
+  await tab.waitFor('anchored(true)', {timeout:3000});
+  assert.equal(await tab.evaluate('document.querySelector(".w-dock-label") === originalLabel'), true);
+  await key('Escape',27);
+  await motion('reduce');
+  await resize(640);
+  await settledDock(tab, false);
+  assert.equal(await tab.evaluate('!!document.querySelector(".w-dock-label")'), false);
+  await tab.evaluate('pane.dispose()');
+});
+
 test('dock focus lifts the chosen icon under a stationary pointer and hands back on motion', async t => {
   const tab = await dockFixture(t);
   const key = (key, code) => tab.send('Input.dispatchKeyEvent', {type:'keyDown', key, code:key, windowsVirtualKeyCode:code});
