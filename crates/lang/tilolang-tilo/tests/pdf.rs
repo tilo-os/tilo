@@ -313,7 +313,7 @@ mod cases {
 
     /// Press the toolbar control `label`.
     fn press(window: &mut tilolang_runtime::ViewInstance, label: &str) {
-        let control = of_kind(window.tree(), "ui.ToolbarButton")
+        let control = of_kind(window.tree(), "ui.Button")
             .into_iter()
             .find(|button| {
                 matches!(button.props.get("label"), Some(Value::Text(said)) if said == label)
@@ -754,6 +754,24 @@ mod cases {
                 said.contains("The document needs this field filled."),
                 "the field the document needs says so:\n{said}"
             );
+        }
+
+        phase turning_before_the_first_draw_prioritises_the_page_on_screen;
+        {
+            let reader = Reader::new();
+            let doc = reader.open();
+            let mut window = reader.window("reader", vec![Value::resource(&doc)]);
+            window.set_lazy_rows(false).unwrap();
+            press(&mut window, "Next");
+            let timer = of_kind(window.tree(), "ui.Timer")[0].key.clone();
+            window.fire(&timer, "tick").unwrap();
+            window.poll_patches().unwrap();
+            assert_eq!(reader.count(&doc, "pictures"), 1);
+            assert_eq!(reader.text(&reader.page(&doc, 0), "words"), "");
+            assert!(of_kind(window.tree(), "ui.Image").iter().any(|image| {
+                image.props.get("alt") == Some(&Value::text("Second"))
+            }));
+            assert!(of_kind(window.tree(), "ui.Timer").is_empty());
         }
 
         phase a_page_fits_the_width_it_is_given_and_stands_whole_in_the_room_it_has;

@@ -534,7 +534,7 @@ action draw_next(d: Document) (label: "Draw the next page") {
 /// page needs.
 fn width_for(d: Document) -> Int {
     let zoom = if d.reading_zoom <= 0.0 { 100.0 } else { d.reading_zoom }
-    (zoom * 8.0).to_int()
+    (zoom * 8.0).to_int().clamp(64, 2048)
 }
 
 /// Turns a page a quarter clockwise.

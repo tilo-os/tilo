@@ -108,8 +108,6 @@ view reader(d: Document) {
                     )
                     ui.Text("·", role: .caption, secondary: true)
                     ui.Text(zoom_said(fit, zoom.round()), role: .caption, secondary: true)
-                    ui.Text("·", role: .caption, secondary: true)
-                    ui.Text("{d.source_name}", role: .caption, secondary: true)
                 }
             }
         }
@@ -123,11 +121,25 @@ view reader(d: Document) {
                         action: "Try again",
                         error: true,
                     ) {
-                        on act: lay_out(d)
+                        on act: if let p = d.pages.at(page_at) {
+                            show_page(d, p, width_for(d))
+                        } else { lay_out(d) }
                     }
                 } else if d.pages.is_empty() {
                     ui.EmptyState("Laying out the pages", icon: .file)
                 } else {
+                    // Give the page we opened or jumped to the first frame after layout.
+                    // A quick run of page turns cancels work on the pages we skipped.
+                    if let p = d.pages.at(page_at) {
+                        let width = width_for(d)
+                        if p.source_page > 0
+                            and (not p.read
+                                or not d.pictures.any(x -> x.page == p and x.width == width)) {
+                            ui.Timer(after: 0.05, restart: "{p.id}:{width}") {
+                                on tick: show_page(d, p, width).then(read_page(d, p))
+                            }
+                        }
+                    }
                     if finding {
                         find_bar(d, query, page_at)
                     }
@@ -428,7 +440,7 @@ view page_sheet(
     stack(gap: .related) {
         layers(aspect: p.width / p.height) {
             if shown == "" {
-                ui.Skeleton(.media, aspect: .square)
+                ui.Skeleton(.block, fill: true, max: width)
             } else {
                 ui.Image(
                     shown,
