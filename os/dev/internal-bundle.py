@@ -43,6 +43,7 @@ authenticity.
 """
 import argparse
 from contextlib import contextmanager
+import errno
 import hashlib
 import json
 import os
@@ -627,21 +628,36 @@ def sha256_file(path):
 
 
 def copy_sparse(stream, destination, offset, size, *, directory_fd):
-    """copy_extent for a mostly empty filesystem: all-zero MiBs become holes."""
+    """Copy a partition, skipping holes in the raw disk and sparsifying written zeros."""
+    end = offset + size
+    require(os.fstat(stream.fileno()).st_size >= end, 'truncated source during export')
     stream.seek(offset)
     descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                          0o600, dir_fd=directory_fd)
     zero = bytes(MIB)
+    seek_data = hasattr(os, 'SEEK_DATA')
     with os.fdopen(descriptor, 'wb') as output:
-        remaining = size
-        while remaining:
-            data = stream.read(min(MIB, remaining))
+        position = offset
+        while position < end:
+            data = stream.read(min(MIB, end - position))
             require(data, 'truncated source during export')
+            position += len(data)
             if data == zero[:len(data)]:
-                output.seek(len(data), os.SEEK_CUR)
+                # Only probe after a zero block. A dense image should cost no
+                # extra seeks, and a hole can span the next GPT partition.
+                if seek_data and position < end:
+                    try:
+                        position = min(end, stream.seek(position, os.SEEK_DATA))
+                    except OSError as error:
+                        if error.errno == errno.ENXIO:  # No more data before EOF.
+                            break
+                        if error.errno not in (errno.EINVAL, errno.EOPNOTSUPP):
+                            raise
+                        seek_data = False
+                        stream.seek(position)
+                output.seek(position - offset)
             else:
                 output.write(data)
-            remaining -= len(data)
         output.truncate(size)
         output.flush()
         os.fsync(output.fileno())

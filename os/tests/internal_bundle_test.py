@@ -4,6 +4,7 @@ Run: python3 -m unittest discover -s os/tests -p 'internal_bundle_test.py'
 (Python 3.11+: the live command-line derivation reads kargs.d with tomllib.)
 """
 import copy
+import errno
 import hashlib
 import importlib.util
 import json
@@ -261,6 +262,42 @@ class GptTests(unittest.TestCase):
 
 
 class ExportTests(unittest.TestCase):
+    def test_sparse_root_copies_only_its_partition(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / 'disk.raw'
+            start = 512
+            size = 8 * bundle.MIB + 512
+            payload = 3 * bundle.MIB + 29
+            with image.open('wb') as disk:
+                disk.write(b'previous partition')
+                disk.seek(start + payload)
+                disk.write(b'root data')
+                disk.seek(start + size + 4096)
+                disk.write(b'next partition')
+            with image.open('rb') as disk:
+                disk.seek(start)
+                expected = disk.read(size)
+                original_seek = disk.seek
+
+                def dense_only(offset, whence=os.SEEK_SET):
+                    if whence == getattr(os, 'SEEK_DATA', None):
+                        raise OSError(errno.EINVAL, 'extent lookup unsupported')
+                    return original_seek(offset, whence)
+
+                for name, seek in [('native', original_seek), ('fallback', dense_only)]:
+                    with self.subTest(name=name), patch.object(disk, 'seek', seek):
+                        output = Path(tmp) / name
+                        bundle.copy_sparse(disk, output, start, size, directory_fd=None)
+                        self.assertEqual(output.read_bytes(), expected)
+
+                # A trailing hole is valid only inside the actual file.
+                os.truncate(image, start + size)
+                output = Path(tmp) / 'trailing'
+                bundle.copy_sparse(disk, output, start, size, directory_fd=None)
+                self.assertEqual(output.read_bytes(), expected)
+                with self.assertRaisesRegex(ValueError, 'truncated'):
+                    bundle.copy_sparse(disk, Path(tmp) / 'short', start, size + 1, directory_fd=None)
+
     def test_export_bytes_and_inspection(self):
         with self.subTest(phase="exports_exact_bytes_and_validates_fixture"):
             with tempfile.TemporaryDirectory() as tmp:

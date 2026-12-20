@@ -229,9 +229,11 @@ fi
 [[ -f "$TILO_INSTALLER_DISK.hardware.json" ]] \
   || die "the installer disk step produced no media provenance"
 phase transfer
-# A cross-filesystem mv can punch holes on virtiofs and fail with EIO after
-# the install. The qcow2 is already compact. Stream it and verify it below.
-cp --reflink=never --sparse=never "$TILO_INSTALLER_DISK" "$medium"
+# USB-free rehearsals keep the medium on the same scratch disk. Rename it
+# there. Across mounts, mv's sparse copy can fail with EIO on virtiofs, so
+# stream the compact qcow2 explicitly. Both paths verify the result below.
+mv --no-copy -T "$TILO_INSTALLER_DISK" "$medium" 2>/dev/null \
+  || cp --reflink=never --sparse=never "$TILO_INSTALLER_DISK" "$medium"
 cp "$TILO_INSTALLER_DISK.hardware.json" "$medium.hardware.json"
 rm -rf "$work"
 
