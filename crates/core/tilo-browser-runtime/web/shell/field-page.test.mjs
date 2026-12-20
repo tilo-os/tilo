@@ -5435,6 +5435,31 @@ test('tapping a magnified shortcut keeps the touched app until click and returns
   }
 });
 
+test('only the pointer holding a dock can cancel its lift and the return starts at the pressed size', async t => {
+  const tab = await dockFixture(t);
+  for (const vertical of [false, true]) {
+    const rest = await settledDock(tab, vertical);
+    await tab.evaluate(`(() => {
+      const face = document.querySelectorAll('.w-drag-run')[+${vertical}].children[2].querySelector('button');
+      const r = face.getBoundingClientRect();
+      window.pointAtDock = (type, id) => face.dispatchEvent(new PointerEvent(type, {
+        bubbles:true, pointerId:id, pointerType:id === 8 ? 'pen' : 'mouse', isPrimary:true,
+        clientX:r.x+r.width/2, clientY:r.y+r.height/2, button:type === 'pointerdown' ? 0 : -1,
+      }));
+      pointAtDock('pointerover', 8);
+    })()`);
+    const lifted = await settledDock(tab, vertical);
+    assert.ok(lifted[2] > rest[2]);
+    await tab.evaluate(`pointAtDock('pointerdown', 8);
+      pointAtDock('pointercancel', 1);
+      pointAtDock('pointerout', 1)`);
+    assert.deepEqual(await settledDock(tab, vertical), lifted);
+    assert.deepEqual(await tab.evaluate(`pointAtDock('pointercancel', 8); sizes(${vertical})`), lifted);
+    assert.deepEqual(await settledDock(tab, vertical), rest);
+    assert.deepEqual(await tab.evaluate('window.dockClicks ?? []'), []);
+  }
+});
+
 test('a press during a dock sweep keeps the same target until release', async t => {
   const tab = await dockFixture(t);
   const mouse = (type, point, buttons) => tab.send('Input.dispatchMouseEvent',
@@ -5551,6 +5576,7 @@ test('a brief departure reverses the dock caption in place and a full exit relea
   const tab = await dockFixture(t);
   const point = await tab.evaluate(`(() => {
     window.face = document.querySelector('.w-drag-run').children[2].querySelector('button');
+    face.addEventListener('pointerover', e => window.mouseId = e.pointerId, {once:true});
     const box = face.getBoundingClientRect();
     return {x:box.x+box.width/2, y:box.y+box.height/2};
   })()`);
@@ -5563,7 +5589,7 @@ test('a brief departure reverses the dock caption in place and a full exit relea
     for (const motion of label.getAnimations()) motion.finish();
     const opacity = () => Number(getComputedStyle(label).opacity);
     const dispatch = type => face.dispatchEvent(new PointerEvent(type, {
-      bubbles:true, pointerType:'mouse', relatedTarget:document.body,
+      bubbles:true, pointerType:'mouse', pointerId:window.mouseId, relatedTarget:document.body,
       clientX:${point.x}, clientY:${point.y}
     }));
     dispatch('pointerout');

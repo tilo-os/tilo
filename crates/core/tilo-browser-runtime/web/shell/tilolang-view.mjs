@@ -4933,7 +4933,7 @@ function dockMotion(surface, followDock) {
   // Transforming a tile can generate pointer boundary events even though the
   // mouse hasn't moved. Only real input takes over from keyboard navigation.
   surface.addEventListener('pointerover', event => {
-    if (!(keyboard && target) && !active?.pointer?.layer) offerHint(event);
+    if (active?.pressed == null && !(keyboard && target) && !active?.pointer?.layer) offerHint(event);
   });
   surface.addEventListener('focusin', event => {
     if (!event.target.matches?.(shortcut) || !event.target.matches(':focus-visible')) return;
@@ -5001,7 +5001,6 @@ function dockMotion(surface, followDock) {
   surface.addEventListener('keydown', interrupt, true);
   reduced.addEventListener('change', interrupt);
   surface.addEventListener('pointerdown', hideHint);
-  surface.addEventListener('pointercancel', hideHint);
   // Scrolling a document (including follow-end during a streamed reply)
   // doesn't move the dock. Keep its label and cached anchors intact.
   surface.addEventListener('scroll', event => {
@@ -5011,7 +5010,9 @@ function dockMotion(surface, followDock) {
       hintFrame ??= win.requestAnimationFrame(showHint);
     } else hideHint();
   }, true);
-  surface.addEventListener('pointerout', exitHint);
+  surface.addEventListener('pointerout', event => {
+    if (!otherPointer(event)) exitHint(event);
+  });
   surface.addEventListener('keydown', event => {
     if (event.key === 'Escape') return hideHint();
     if (!event.target.matches?.(shortcut)) return;
@@ -5459,13 +5460,14 @@ function dockMotion(surface, followDock) {
       if (event.type === 'pointermove' && pointer && !pointer.layer && !frame &&
           geometry && !geometry.stale && (geometry.vertical ? event.clientY : event.clientX) === axis) {
         // Scroll and gutter hit tests still need the latest point.
+        pointer.id = event.pointerId;
         pointer.x = event.clientX;
         pointer.y = event.clientY;
         return;
       }
       pointer = event.type === 'focusin'
         ? {layer:event.target.closest('.w-layer')}
-        : {x:event.clientX, y:event.clientY, handoff:pointer?.handoff, bias:jumpBias(event)};
+        : {id:event.pointerId, x:event.clientX, y:event.clientY, handoff:pointer?.handoff, bias:jumpBias(event)};
       leaving = false;
       if (fresh) refreshLane();
       else if (!fixed) schedule();
@@ -5483,7 +5485,7 @@ function dockMotion(surface, followDock) {
     function release(event) {
       if (pressed == null || pressed !== event.pointerId || (event.type !== 'pointercancel' && event.button !== 0)) return;
       pressed = null;
-      if (event.pointerType === 'touch' || !event.composedPath().includes(run)) leave();
+      if (event.type === 'pointercancel' || event.pointerType === 'touch' || !event.composedPath().includes(run)) leave();
       else move(event);
     }
     const wave = {
@@ -5561,12 +5563,17 @@ function dockMotion(surface, followDock) {
   function release(event) {
     active?.release(event);
   }
+  // Pen and mouse can both be primary. A cancellation (and the pointerout
+  // that follows it) belongs to one device, never to the entire surface.
+  function otherPointer(event) {
+    const owner = active?.pressed ?? active?.pointer?.id;
+    return owner != null && owner !== event.pointerId;
+  }
   function cancel(event) {
-    if (event.pointerType === 'touch') {
-      if (active?.pressed === event.pointerId) active.release(event);
-      return;
-    }
-    if (active?.pressed === event.pointerId || event.composedPath().includes(surface)) stop();
+    if (otherPointer(event)) return;
+    if (active?.pressed != null) active.release(event);
+    else if (active?.pointer?.id === event.pointerId) active.leave();
+    if (!keyboard && event.composedPath().includes(surface)) hideHint();
   }
   surface.addEventListener('pointerdown', hold);
   win.addEventListener('pointerup', release, true);
@@ -5608,7 +5615,7 @@ function dockMotion(surface, followDock) {
     }
   });
   surface.addEventListener('pointerover', event => {
-    if (!active?.pointer?.layer) move(event);
+    if (active?.pressed == null && !active?.pointer?.layer) move(event);
   });
   // Blur and reduced motion reset the wave without necessarily moving
   // the cursor off the button. Resume on actual input, even when there
@@ -5626,7 +5633,7 @@ function dockMotion(surface, followDock) {
     resumeHover = !active;
   }
   surface.addEventListener('pointermove', event => {
-    if (event.pointerType === 'touch') return;
+    if (event.pointerType === 'touch' || active?.pressed != null) return;
     const resume = resumeHover && !active?.pointer;
     resumeHover = false;
     // Reduced motion has no wave to hold keyboard ownership. A scroll
@@ -5652,6 +5659,7 @@ function dockMotion(surface, followDock) {
     if (handoff && pointer && !pointer.layer && !event.buttons && !target) pointer.handoff = true;
   });
   surface.addEventListener('pointerout', event => {
+    if (otherPointer(event)) return;
     if (crossing && !crossing.lane.contains(event.relatedTarget)) crossing = null;
     if (active && !active.pointer?.layer && !active.run.contains(event.relatedTarget)) active.leave();
   });
