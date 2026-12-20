@@ -306,6 +306,27 @@ tilo_test_env::scenario! {
         }
     }
 
+    phase opening_a_title_leaves_its_name_alone_until_typing;
+    {
+        let mut title = suggesting_field("teh").as_title();
+        let start = tilo_process_services::time::now();
+        title.refresh_suggestion_at(start);
+        assert_eq!(title.caret_word.deadline(), None);
+        title.refresh_suggestion_at(start + SUGGESTION_SETTLE);
+        assert!(title.autocorrection_preview.is_none());
+        assert!(!title.spelling_span_is_visible(0, 3));
+        title.select_all();
+        assert!(title.spelling_menu().is_some());
+        title.set_cursor_pos(3);
+        title.insert_word_boundary(" ");
+        assert_eq!(title.value(), "teh ");
+        title.insert_at_cursor("beautifull");
+        title.refresh_suggestion_at(start);
+        title.refresh_suggestion_at(start + SUGGESTION_SETTLE);
+        assert!(title.accept_suggestion());
+        assert_eq!(title.value(), "teh beautiful");
+    }
+
     phase a_settled_word_offers_its_suggestion_on_a_pause_wherever_the_caret_sets;
     {
         // Motion reads at its end: this test checks the resting frame.

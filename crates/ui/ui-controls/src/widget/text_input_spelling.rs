@@ -338,10 +338,17 @@ impl super::TextInput {
         self.autocorrection_preview = None;
     }
 
+    // Opening a document often puts the caret at the end of its name.
+    // Keep the existing title intact even if the first keystroke is a
+    // space. Explicit spelling commands remain available in the menu.
+    fn untouched_title(&self) -> bool {
+        self.title && self.typing.last_edit().is_none()
+    }
+
     pub fn refresh_suggestion_at(&mut self, now: Instant) {
         self.refresh_personal_spelling();
         let offers = self.autocorrect_enabled() || self.checks_spelling();
-        if !offers || !self.is_focused || self.core.has_preedit() {
+        if !offers || !self.is_focused || self.core.has_preedit() || self.untouched_title() {
             self.caret_word.clear();
             self.clear_suggestion();
             return;
@@ -501,6 +508,9 @@ impl super::TextInput {
     }
 
     pub fn autocorrection_candidate(&mut self) -> Option<AutocorrectionPreview> {
+        if self.untouched_title() {
+            return None;
+        }
         self.activate_spelling();
         self.refresh_personal_spelling();
         let (start, end) = self.word_ending_at_caret()?;
@@ -588,6 +598,9 @@ impl super::TextInput {
     }
 
     pub fn spelling_span_is_visible(&self, start: usize, end: usize) -> bool {
+        if self.untouched_title() {
+            return false;
+        }
         if self
             .autocorrection_preview
             .as_ref()
