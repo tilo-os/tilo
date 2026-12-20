@@ -4530,13 +4530,112 @@ button.w-change-mark {
 }
 
 /* ── Board, Timeline, Code, Terminal, Media ── */
-.w-board { display: flex; flex-direction: row; gap: 14px; overflow-x: auto; height: 100%; align-items: flex-start; }
-.w-board-col { flex: 0 0 280px; max-height: 100%; background: var(--tilo-sidebar, var(--tilo-raised)); border: 1px solid var(--tilo-border); border-radius: var(--tilo-radius, 10px); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
-.w-board-col-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 13px; padding: 2px 4px; }
+/* Board columns share a baseline and scroll independently. Keep the
+   whole lane available to drops, including the space below an empty list. */
+.w-nav-overview[hidden] { display: none; }
+.w-nav-content[data-kind] > .w-nav-shell:has(> .w-nav-columns > .w-nav-main > .w-nav-content > .w-scroll > .w-board) { max-width: none; }
+.w-nav-content:has(> .w-scroll > .w-board) { padding: 0; overflow: hidden; }
+.w-scroll.across:has(> .w-board) { overflow: hidden; container: board-pane / inline-size; }
+.w-board-handle { display: none; }
+.w-board {
+  display: flex; gap: 12px; overflow-x: auto; height: 100%; min-width: 0;
+  padding: 12px 16px; scroll-padding-inline: 16px;
+  overscroll-behavior-inline: contain; scroll-snap-type: x proximity;
+}
+.w-board-col {
+  flex: 0 0 min(100%, 280px); min-width: 0; position: relative;
+  display: flex; flex-direction: column; gap: 8px; scroll-snap-align: start;
+  border-radius: var(--tilo-radius, 10px);
+}
+@container board-pane (width >= 528px) {
+  .w-board-col { flex-basis: min(320px, (100% - 12px) / 2); }
+}
+@container board-pane (width >= 780px) {
+  .w-board-col { flex-basis: min(320px, (100% - 24px) / 3); }
+}
+@container board-pane (width >= 1032px) {
+  .w-board-col { flex-basis: min(300px, (100% - 36px) / 4); }
+}
+.w-board-col-head {
+  display: flex; align-items: center; gap: 8px; font-weight: 600;
+  font-size: 14px; padding: 2px 4px; min-height: 30px;
+}
 .w-board-col-head > span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .w-board-col-head > :last-child:not(span) { margin-inline-start: auto; }
-.w-board-col-body { overflow-y: auto; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
-.w-board-col-foot { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--tilo-border) 60%, transparent); }
+.w-board-col-body {
+  overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
+  min-height: 0; padding: 4px; overscroll-behavior-block: contain;
+}
+.w-board-col-foot { display: flex; flex-direction: column; gap: 6px; padding-inline: 4px; }
+.w-board-card {
+  flex: none; position: relative; min-width: 0; overflow-wrap: anywhere;
+  background: var(--tilo-raised); border: 1px solid var(--tilo-content-edge, var(--tilo-border));
+  border-radius: var(--tilo-radius, 10px);
+  &[data-board-move] { cursor: grab; user-select: none; }
+  &[data-ev] { cursor: pointer; }
+  &.selected { background: var(--tilo-selected); border-color: var(--tilo-focus); }
+  &:focus-visible { outline: 2px solid var(--tilo-focus); outline-offset: 1px; }
+  & > .w-list-row:has(> .w-row-check-target) {
+    flex-wrap: wrap; align-items: start; padding: 12px; gap: 5px 10px;
+    & > .w-row-check-target { margin-block-start: -4px; }
+    & > .w-row-main { flex-basis: calc(100% - 40px); }
+    & .w-row-title { white-space: normal; font-size: 14px; line-height: 20px; }
+    & > .w-row-main + :is(.w-row-icon,.w-row-meta,.w-row-facts) { margin-inline-start: 26px; }
+    & > .w-row-meta { white-space: normal; }
+    & > .w-row-val { margin-inline-start: auto; max-width: 100%; white-space: normal; }
+  }
+}
+@media (hover: hover) {
+  .w-board-card:not(.selected):hover { background: var(--tilo-hover); }
+}
+@media (any-pointer: coarse) {
+  .w-board:has([data-board-drop]) .w-board-card[data-board-move] {
+    padding-inline-end: 36px;
+    & > .w-list-row:has(> .w-row-check-target) {
+      padding-block: 12px 10px;
+      & > .w-row-check-target { margin-block-start: -12px; }
+      & > .w-row-main + :is(.w-row-icon,.w-row-meta,.w-row-facts) { margin-inline-start: 38px; }
+    }
+  }
+  .w-board:has([data-board-drop]) .w-board-handle {
+    position: absolute; inset-block: 0; inset-inline-end: 0; width: 44px;
+    min-height: 44px; touch-action: none; cursor: grab;
+    display: grid; place-items: center; color: var(--tilo-text-dim);
+    &::after {
+      content: ""; width: 12px; height: 18px;
+      background: radial-gradient(circle, currentColor 1px, transparent 1.5px) 0 0 / 6px 6px;
+    }
+  }
+}
+.w-board[data-moving] { scroll-snap-type: none; cursor: grabbing; }
+.w-board-card[data-picked] { opacity: .36; }
+.w-board-col[data-receiving] {
+  background: color-mix(in srgb, var(--tilo-accent) 7%, transparent);
+  &::after {
+    content: ""; position: absolute; pointer-events: none;
+    inset-inline: 0; top: var(--board-line); height: 2px; border-radius: 2px;
+    background: var(--tilo-focus);
+  }
+  &::before {
+    content: ""; position: absolute; pointer-events: none; z-index: 1001;
+    top: calc(var(--board-line) - 3px); inset-inline: -7px; height: 8px;
+    --dot: radial-gradient(circle, var(--tilo-focus) 3px, transparent 4px);
+    background: var(--dot) left center / 8px 8px no-repeat, var(--dot) right center / 8px 8px no-repeat;
+  }
+}
+.w-board-card[data-ghost] {
+  position: fixed; pointer-events: none; top: 0; left: 0; margin: 0;
+  z-index: 1000; border-color: color-mix(in srgb, var(--tilo-focus) 54%, var(--tilo-border));
+  box-shadow: 0 10px 26px #0003, 0 2px 6px #0002;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .w-board-card, .w-board-col { transition: background-color var(--tilo-fade, 120ms) ease, opacity var(--tilo-fade, 120ms) ease; }
+  .w-board-card[data-ghost] {
+    scale: 1.018; transition: scale var(--tilo-move, 160ms) var(--tilo-settle, ease-out);
+    @starting-style { scale: 1; }
+  }
+}
+
 .w-code-pre { margin: 0; padding: 12px; border-radius: var(--tilo-radius, 8px); background: var(--tilo-base); border: 1px solid var(--tilo-border); box-sizing: content-box; overflow: auto; line-height: 1.5; tab-size: 4; font-family: var(--tilo-font-mono); font-size: 12.5px; }
 .w-toolbar { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 4px; border-radius: var(--tilo-radius, 8px); background: var(--tilo-raised); border: 1px solid var(--tilo-border); }
 .w-toolbar.vertical { flex-direction: column; }

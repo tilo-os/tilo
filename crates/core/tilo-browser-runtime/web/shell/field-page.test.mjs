@@ -3711,6 +3711,71 @@ test('window controls share a reveal within one window and remain legible on tou
   })`));
 });
 
+test('board moves keep the source in place until release and respect touch, Escape and keyboard control', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const card = key => '<div class="w-list-item w-board-card" data-board-move data-k="'+key+'" data-row="'+key+
+    '" role="button" tabindex="0" data-a="fire" data-ev="activate" style="padding:16px">'+key+
+    '<span class="w-board-handle" aria-hidden="true"></span></div>';
+  const column = (name,items) => '<section class="w-board-col" data-board-drop data-k="'+name+'">' +
+    '<header class="w-board-col-head"><span>'+name+'</span></header><div class="w-board-col-body">'+
+    items.map(card).join('')+'</div></section>';
+  const board = '<div class="w-board" data-k="project" style="height:360px">'+
+    column('Next',['Read','Write'])+column('Active',['Review'])+column('Done',[])+'</div>';
+  const tab = await fixture(t,`
+    export default function init(){}
+    export function web_open_app(){return JSON.stringify({ok:true,handle:1,body:${JSON.stringify(board)}})}
+    export function web_act(_,raw){window.calls.push(JSON.parse(raw));return '{"ok":true}'}
+    export function web_close_app(){}
+  `);
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:960,height:480,deviceScaleFactor:1,mobile:false});
+  await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent=${JSON.stringify(css)};
+    window.calls=[];
+    await new Promise(onReady=>window.app=mountTilolangApp({container:document.body,appDir:'apps/tl/tasks',
+      appId:'so.tilo.tasks',client:{onChanges(){return ()=>{}}},onReady}));
+    await new Promise(requestAnimationFrame);
+    window.point=(selector,y=.5)=>{
+      const r=document.querySelector(selector).getBoundingClientRect();
+      return {x:r.x+r.width/2,y:r.y+y*r.height};
+    };
+  })()`);
+  const mouse = (type,p) => tab.send('Input.dispatchMouseEvent',{type,button:'left',
+    buttons:type==='mouseReleased'?0:1,clickCount:1,...p});
+  const from = await tab.evaluate("point('[data-k=Read]')");
+  const to = await tab.evaluate("point('[data-k=Review]',.2)");
+  for (const cancel of [true,false]) {
+    await mouse('mouseMoved',from);
+    await mouse('mousePressed',from);
+    await mouse('mouseMoved',to);
+    await tab.waitFor("!!document.querySelector('[data-k=Active][data-receiving]')");
+    assert.equal(await tab.evaluate("document.querySelector('[data-ghost]').textContent"),'Read');
+    assert.equal(await tab.evaluate("document.querySelector('[data-picked]').closest('section').dataset.k"),'Next');
+    if (cancel) await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape'});
+    await mouse('mouseReleased',to);
+    assert.equal(await tab.evaluate("!!document.querySelector('[data-ghost],[data-picked],[data-receiving]')"),false);
+    assert.deepEqual(await tab.evaluate('calls.splice(0)'),cancel ? [] :
+      [{kind:'fire',event:'drop',board:'project',key:'Active',source:'Read',slot:'Review'}]);
+  }
+  await tab.evaluate("document.querySelector('[data-k=Read]').focus()");
+  await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowDown',modifiers:1});
+  assert.deepEqual(await tab.evaluate('calls.splice(0)'),
+    [{kind:'fire',event:'drop',board:'project',key:'Next',source:'Read',slot:''}]);
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  const touch = (type,p) => tab.send('Input.dispatchTouchEvent',{type,touchPoints:p?[p]:[]});
+  const handle = await tab.evaluate("point('[data-k=Write] .w-board-handle')");
+  const empty = await tab.evaluate("point('[data-k=Done]')");
+  await touch('touchStart',handle);
+  await touch('touchMove',empty);
+  await tab.waitFor("!!document.querySelector('[data-k=Done][data-receiving]')");
+  assert.equal(await tab.evaluate("document.querySelector('[data-ghost]').getAnimations().length"),0);
+  await touch('touchEnd');
+  assert.deepEqual(await tab.evaluate('calls.splice(0)'),
+    [{kind:'fire',event:'drop',board:'project',key:'Done',source:'Write',slot:''}]);
+  await tab.evaluate('app.dispose()');
+});
+
 async function dockFixture(t, grip = '<div class="w-drawing" data-drag-start style="flex:none;width:16px;height:16px"></div>', options = {}) {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const run = vertical => '<div class="w-chrome-body rounded" data-edge="' + (vertical ? 'leading' : 'bottom') + '">' +

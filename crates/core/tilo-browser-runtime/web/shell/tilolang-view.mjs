@@ -1507,8 +1507,9 @@ function composeOverview(root) {
     const back = columns.querySelector(':scope > .w-nav-main > .w-nav-head > .w-nav-head-lead > .w-list-back');
     // A pushed resource has its own Back action. Keep the sidebar control
     // with the list and let the detail own the only header over its content.
-    if (list.dataset.opensItem === 'activate') {
-      const detail = columns.querySelector(':scope > .w-nav-main > .w-nav-content > .w-nav-shell[data-record]');
+    const detail = columns.querySelector(':scope > .w-nav-main > .w-nav-content > .w-nav-shell[data-record]');
+    const board = detail?.querySelector(':scope > .w-nav-columns > .w-nav-main > .w-nav-content > .w-scroll > .w-board');
+    if (list.dataset.opensItem === 'activate' || board) {
       const close = detail?.querySelector(':scope > .w-nav-columns > .w-nav-main > .w-nav-head > .w-nav-head-lead > [data-a="back"]');
       if (close) {
         columns.classList.add('showing-item');
@@ -1521,7 +1522,15 @@ function composeOverview(root) {
             !lead.querySelector(':scope > :not(.w-sidebar-toggle,.w-list-back,.w-nav-title)') &&
             lead.querySelector('.w-nav-title')?.textContent === title.querySelector('.w-nav-pane-title')?.textContent) {
           const toggle = lead.querySelector('.w-sidebar-toggle');
-          if (toggle && !title.querySelector('.w-sidebar-toggle')) title.prepend(toggle);
+          if (board) {
+            // A board already shows the collection. Give it the overview's
+            // width and keep the drawer and Back in the remaining header.
+            overview.hidden = true;
+            if (toggle) {
+              toggle.setAttribute('data-outer-nav','');
+              close.before(toggle);
+            }
+          } else if (toggle && !title.querySelector('.w-sidebar-toggle')) title.prepend(toggle);
           header.remove();
         }
       }
@@ -2245,6 +2254,185 @@ function prepareRuns(root) {
       }
     }
   }
+}
+
+// Move cards by their live keys. The app decides how a placement changes
+// the resource. Until then the source keeps its place, including on Escape.
+function boardGestures(surface, send) {
+  const doc = surface.ownerDocument, win = doc.defaultView;
+  const controller = new win.AbortController();
+  const on = (node,type,fn,capture = false) =>
+    node.addEventListener(type,fn,{capture,signal:controller.signal});
+  const movable = '.w-board-card[data-board-move]';
+  const bodyOf = column => column.querySelector(':scope > .w-board-col-body');
+  const cards = column => bodyOf(column).children;
+  let held, frame, suppress;
+  function clearMark() {
+    const column = held?.column;
+    if (!column) return;
+    column.removeAttribute('data-receiving');
+    column.style.removeProperty('--board-line');
+    held.column = null;
+  }
+  function reset() {
+    if (!held) return;
+    win.cancelAnimationFrame(frame);
+    frame = null;
+    clearMark();
+    const {board,card,id,ghost} = held;
+    held = null;
+    if (board.hasPointerCapture(id)) board.releasePointerCapture(id);
+    ghost?.remove();
+    board.removeAttribute('data-moving');
+    card.removeAttribute('data-picked');
+  }
+  function drop(board,card,column,before) {
+    const target = before?.hasAttribute('data-board-drop') ? before : column;
+    if (!target?.hasAttribute('data-board-drop') || !surface.contains(board) ||
+        !board.contains(card) || !board.contains(target)) return;
+    const row = card.dataset.row;
+    const focused = doc.activeElement === card;
+    send({kind:'fire',event:'drop',board:board.dataset.k,key:target.dataset.k,
+      source:card.dataset.k,slot:before?.dataset.k ?? ''});
+    if (focused && row && surface.contains(board)) {
+      const next = board.querySelector('.w-board-card[data-row="' + win.CSS.escape(row) + '"]');
+      next?.focus({preventScroll:true});
+      next?.scrollIntoView({block:'nearest',inline:'nearest'});
+    }
+  }
+  function scrollEdge(node, point, low, high, horizontal, elapsed) {
+    const inset = Math.min(40, (high-low)/3);
+    const distance = Math.max(0,point-high+inset) - Math.max(0,low+inset-point);
+    if (!distance || inset <= 0) return false;
+    const offset = horizontal ? 'scrollLeft' : 'scrollTop';
+    const was = node[offset];
+    node[offset] += Math.sign(distance) * Math.ceil(Math.min(1, Math.abs(distance)/inset) * elapsed * .68);
+    return node[offset] !== was;
+  }
+  function paint(now, ending = false) {
+    frame = null;
+    const {board,card,ghost,x,y,dx,dy,last} = held;
+    const elapsed = Math.min(32, Math.max(1, now-last));
+    held.last = now;
+    const hit = doc.elementFromPoint(x,y);
+    const column = hit?.closest('.w-board-col');
+    const over = hit?.closest('.w-board') === board;
+    const area = board.getBoundingClientRect();
+    const scrolling = !ending && over && scrollEdge(board,x,area.left,area.right,true,elapsed);
+    if (scrolling) frame = win.requestAnimationFrame(paint);
+    ghost.style.translate = (x-dx)+'px '+(y-dy)+'px';
+    if (!over || column?.parentElement !== board) return clearMark();
+    const box = column.getBoundingClientRect();
+    const body = bodyOf(column);
+    const band = body.getBoundingClientRect();
+    if (!ending && body.scrollHeight > body.clientHeight &&
+        scrollEdge(body,y,band.top,band.bottom,false,elapsed)) frame ??= win.requestAnimationFrame(paint);
+    // Search by midpoint even in a long, independently scrolled column.
+    const children = body.children;
+    let lo = 0, hi = children.length;
+    while (lo < hi) {
+      const mid = (lo+hi) >>> 1;
+      const rect = children[mid].getBoundingClientRect();
+      if (y < rect.top + rect.height/2) hi = mid;
+      else lo = mid+1;
+    }
+    const before = children[lo];
+    if (before === card || children[lo-1] === card ||
+        !(column.hasAttribute('data-board-drop') || before?.hasAttribute('data-board-drop'))) return clearMark();
+    const line = before ? before.getBoundingClientRect().top - 5
+      : children.length ? children[lo-1].getBoundingClientRect().bottom + 4 : band.top + 2;
+    if (held.column !== column) clearMark();
+    held.column = column;
+    held.before = before;
+    column.setAttribute('data-receiving','');
+    column.style.setProperty('--board-line', (Math.max(band.top,Math.min(line,band.bottom))-box.top)+'px');
+  }
+  on(surface,'pointerdown',event => {
+    if (held || !event.isPrimary || event.button !== 0) return;
+    suppress = null;
+    const card = event.target.closest?.(movable);
+    const board = card?.closest('.w-board');
+    if (!board?.querySelector('[data-board-drop]') ||
+        event.target.closest('button,input,textarea,select,a,[data-stop-prop],[contenteditable],.w-menu-popup') ||
+        (event.pointerType === 'touch' && !event.target.closest('.w-board-handle'))) return;
+    held = {board,card,id:event.pointerId,x:event.clientX,y:event.clientY};
+  });
+  on(win,'pointermove',event => {
+    if (held?.id !== event.pointerId) return;
+    const {card,board,id} = held;
+    if (!held.ghost) {
+      if (Math.hypot(event.clientX-held.x,event.clientY-held.y) < 6) return;
+      if (!surface.contains(card)) return reset();
+      const rect = card.getBoundingClientRect();
+      held.dx = held.x - rect.left;
+      held.dy = held.y - rect.top;
+      held.last = win.performance.now();
+      const ghost = held.ghost = card.cloneNode(true);
+      ghost.inert = true;
+      ghost.setAttribute('data-ghost','');
+      ghost.setAttribute('aria-hidden','true');
+      ghost.style.width = rect.width+'px';
+      ghost.style.transformOrigin = held.dx+'px '+held.dy+'px';
+      ghost.style.translate = rect.left+'px '+rect.top+'px';
+      board.append(ghost);
+      board.setPointerCapture(id);
+      board.setAttribute('data-moving','');
+      card.setAttribute('data-picked','');
+      suppress = board;
+    }
+    held.x = event.clientX;
+    held.y = event.clientY;
+    frame ??= win.requestAnimationFrame(paint);
+  },true);
+  on(win,'pointerup',event => {
+    if (held?.id !== event.pointerId) return;
+    if (!held.ghost) return reset();
+    held.x = event.clientX;
+    held.y = event.clientY;
+    win.cancelAnimationFrame(frame);
+    paint(win.performance.now(),true);
+    const {board,card,column,before} = held;
+    reset();
+    if (column) drop(board,card,column,before);
+  },true);
+  on(surface,'click',event => {
+    if (!event.detail || !suppress?.contains(event.target)) return;
+    suppress = null;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  },true);
+  on(win,'pointercancel',e => { if (held?.id === e.pointerId) reset(); },true);
+  on(surface,'lostpointercapture',e => { if (held?.board === e.target) reset(); });
+  on(win,'blur',reset);
+  on(win,'resize',reset);
+  on(win,'keydown',e => {
+    if (held && e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      reset();
+    }
+  },true);
+  on(surface,'keydown',e => {
+    const card = e.target;
+    if (!e.altKey || e.shiftKey || e.metaKey || e.ctrlKey || held ||
+        !card.matches(movable) || !['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) return;
+    const board = card.closest('.w-board'), column = card.closest('.w-board-col');
+    if (!board.querySelector('[data-board-drop]')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      const rows = cards(column);
+      const index = Array.prototype.indexOf.call(rows,card);
+      const step = e.key === 'ArrowUp' ? -1 : 1;
+      if (rows[index+step]) drop(board,card,column,rows[step < 0 ? index-1 : index+2]);
+    } else {
+      const index = Array.prototype.indexOf.call(board.children,column);
+      const forward = (e.key === 'ArrowRight') !== board.matches(':dir(rtl)');
+      const next = board.children[index + (forward ? 1 : -1)];
+      if (next?.matches('.w-board-col')) drop(board,card,next,null);
+    }
+  },true);
+  return {reset,dispose() { reset(); controller.abort(); }};
 }
 
 function runGestures(surface, send, restDock) {
@@ -6109,7 +6297,7 @@ export function mountTilolangApp({
       ? entry.source : null;
   }
   let emojiPicker;
-  let dock, runs, flights, canvases, drawings, inView, edges, disposeDrops, dragPane, audio, tools;
+  let dock, runs, boards, flights, canvases, drawings, inView, edges, disposeDrops, dragPane, audio, tools;
   surface.style.cssText = 'flex:1;min-height:0;width:100%;height:100%;position:relative;display:flex;flex-direction:column;';
 
   // The desktop scrolls its canvas, documents and docks independently.
@@ -8186,6 +8374,7 @@ export function mountTilolangApp({
       return;
     }
     runs?.reset();
+    boards?.reset();
     const reorder = html.includes('data-reorder');
     const wasEmpty = surface.childNodes.length === 0;
     // Only measure on the transition from suggestions to a transcript.
@@ -8285,6 +8474,12 @@ export function mountTilolangApp({
     tools?.refresh();
     if (!dock && html.includes('w-magnify')) dock = dockMotion(surface, flights.followDock);
     dock?.refresh(html.includes('data-flight-to'));
+    if (html.includes('data-board-move')) {
+      boards ??= boardGestures(surface, sendWebCmd);
+    } else if (boards) {
+      boards.dispose();
+      boards = null;
+    }
     if (reorder) {
       runs ??= runGestures(surface,sendWebCmd,() => dock?.rest());
       runs.refresh();
@@ -10297,6 +10492,7 @@ export function mountTilolangApp({
       disposeDrops?.();
       edges?.dispose();
       runs?.dispose();
+      boards?.dispose();
       tools?.dispose();
       audio?.dispose();
       flushPendingEditPressed();

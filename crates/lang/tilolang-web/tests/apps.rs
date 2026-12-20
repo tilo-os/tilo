@@ -1836,6 +1836,61 @@ mod task_detail_input {
     }
 
     #[test]
+    fn project_board_places_live_tasks_and_ignores_stale_slots() {
+        let home = open(
+            &files_json(&app_files()),
+            "apps/tl/tasks",
+            r#"{"scenario":"a project board","width":1160,"height":670}"#,
+        );
+        let h = handle(&home);
+        let project = home["body"]
+            .as_str()
+            .expect("project")
+            .rsplit_once("<main ")
+            .unwrap()
+            .1;
+        let board = fire(h, button_with_label(project, ">Board<"));
+        let body = board["body"].as_str().expect("board");
+        let key = attr(body.split_once(r#"class="w-board""#).unwrap().1, "data-k");
+        let columns = |s: &str| -> Vec<String> {
+            s.split(r#"<section class="w-board-col""#)
+                .skip(1)
+                .map(|c| c.split_once("</section>").unwrap().0.to_owned())
+                .collect()
+        };
+        let cards = |column: &str| -> Vec<String> {
+            column
+                .split(r#"class="w-list-item w-board-card""#)
+                .skip(1)
+                .map(|c| attr(c, "data-k").to_owned())
+                .collect()
+        };
+        let start = columns(body);
+        let moved = &cards(&start[0])[0];
+        let todo = attr(&start[1], "data-k");
+        let place = |source: &str, slot: &str| {
+            let result = command(
+                h,
+                &json!({"kind":"fire","event":"drop","board":key,
+                "key":todo,"source":source,"slot":slot}),
+            );
+            assert_eq!(result["ok"], true);
+            columns(result["body"].as_str().unwrap())
+        };
+        // The slot belongs to another column. Do not silently append.
+        assert_eq!(place(moved, &cards(&start[2])[0]), start);
+        let after = place(moved, &cards(&start[1])[1]);
+        let title = "Measure the new bedroom";
+        assert!(!after[0].contains(title));
+        let position = |column: &str, label: &str| column.find(label).expect("task");
+        assert!(position(&after[1], "Book the van") < position(&after[1], title));
+        assert!(position(&after[1], title) < position(&after[1], "Give notice"));
+        let end = place(&cards(&after[1])[0], "");
+        assert!(position(&end[1], "Give notice") < position(&end[1], "Book the van"));
+        assert!(tilolang_web::web_close_app(h));
+    }
+
+    #[test]
     fn upcoming_board_quick_entry_in_both_layouts() {
         let files = files_json(&app_files());
         for width in [390, 1440] {

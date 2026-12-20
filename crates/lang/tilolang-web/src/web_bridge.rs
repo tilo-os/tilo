@@ -1400,7 +1400,15 @@ impl WebUiPage {
                     && let Some(slot) = cmd.get("slot").and_then(Json::as_str)
                     && let Some(source) = cmd.get("source").and_then(Json::as_str)
                 {
-                    let Some((level, payload)) = self.window.run_drop(key, source, slot) else {
+                    let drop = if let Some(board) = cmd.get("board").and_then(Json::as_str) {
+                        if dragged.is_some() {
+                            return Ok(self.render());
+                        }
+                        self.window.board_drop(board, key, source, slot)
+                    } else {
+                        self.window.run_drop(key, source, slot)
+                    };
+                    let Some((level, payload)) = drop else {
                         return Ok(self.render());
                     };
                     (level, key, Some(payload))

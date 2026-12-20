@@ -339,20 +339,73 @@ impl WebWindow {
         let at = items
             .iter()
             .position(|item| item.key == slot && item.kind == "ui.DragItem")?;
-        let value = moved.props.get("item")?;
-        let value = match value {
-            WireVal::Opt(Some(inner)) => inner.as_ref(),
-            value => value,
-        };
-        let WireVal::Ref(resource) = value else {
-            return None;
-        };
         Some((
             level,
             WireVal::List(vec![
-                WireVal::Ref(resource.clone()),
+                Self::item_ref(moved)?,
                 WireVal::Int(i64::try_from(at).ok()?),
             ]),
+        ))
+    }
+
+    /// Resolve a board move against one live board, including the card
+    /// immediately after the insertion point. Never accept a resource or
+    /// numerical index from the browser. An empty slot means append.
+    #[must_use]
+    pub fn board_drop(
+        &self,
+        board: &str,
+        key: &str,
+        source: &str,
+        slot: &str,
+    ) -> Option<(Level, WireVal)> {
+        use crate::adapter::part_components;
+        let (level, board) = self.find_node(board)?;
+        if board.kind != "ui.Board" || source.is_empty() || source == slot {
+            return None;
+        }
+        let lists = part_components(board, catalogue().get("Board")?, "lists");
+        let desc = catalogue().get("BoardList")?;
+        let mut moved = None;
+        let mut destination = None;
+        for list in lists {
+            if list.kind != "ui.BoardList" {
+                continue;
+            }
+            let cards = part_components(list, desc, "cards");
+            if let Some(card) = cards
+                .iter()
+                .find(|card| card.kind == "ui.BoardCard" && card.key == source)
+            {
+                moved = Self::item_ref(card);
+            }
+            if list.key == key && list.events.contains_key("drop") {
+                let mut others = cards
+                    .iter()
+                    .filter(|card| card.kind == "ui.BoardCard" && card.key != source);
+                let at = if slot.is_empty() {
+                    others.count()
+                } else {
+                    others.position(|card| card.key == slot)?
+                };
+                destination = Some(Some(WireVal::Int(i64::try_from(at).ok()?)));
+            } else if slot == key
+                && cards.iter().any(|card| {
+                    card.kind == "ui.BoardCard"
+                        && card.key == key
+                        && card.events.contains_key("drop")
+                })
+            {
+                destination = Some(None);
+            }
+        }
+        let moved = moved?;
+        Some((
+            level,
+            match destination? {
+                Some(at) => WireVal::List(vec![moved, at]),
+                None => moved,
+            },
         ))
     }
 
@@ -1432,7 +1485,7 @@ impl WebWindow {
                 let depth = usize::from(nav_item_parent(node).is_some());
                 self.render_nav_item_button(level, tree, node, depth, out);
             }
-            "ListItem" => {
+            "ListItem" | "BoardCard" => {
                 self.render_list_item(level, node, ItemContext::Standalone, out);
             }
             "MenuButton" => {
@@ -1577,6 +1630,9 @@ impl WebWindow {
                     .filter(|s| !s.is_empty());
                 out.push_str("<section class=\"w-board-col\"");
                 write_node_key(node, out);
+                if node.events.contains_key("drop") {
+                    out.push_str(" data-board-drop");
+                }
                 let _ = write!(
                     out,
                     "><header class=\"w-board-col-head\"><span>{}</span>",
@@ -2051,6 +2107,13 @@ impl WebWindow {
         } else {
             "w-list-item"
         });
+        let board_card = node.kind == "ui.BoardCard";
+        if board_card {
+            cls.push_str(" w-board-card");
+            if node.props.get("selected").and_then(wire_bool) == Some(true) {
+                cls.push_str(" selected");
+            }
+        }
         if grouped && has_header {
             cls.push_str(" grouped");
         }
@@ -2077,8 +2140,22 @@ impl WebWindow {
                 depth.saturating_mul(20)
             );
         }
-        write_node_drag_attrs(node, None, None, out);
-        write_node_key(node, out);
+        if board_card {
+            if presented_id(node, None).is_some() {
+                out.push_str(" data-board-move");
+            }
+            if node.events.contains_key("drop") {
+                out.push_str(" data-board-drop");
+            }
+        } else {
+            write_node_drag_attrs(node, None, None, out);
+        }
+        if board_card && node.events.contains_key("activate") {
+            out.push_str(r#" role="button" tabindex="0""#);
+            write_node_event(node, None, "activate", out);
+        } else {
+            write_node_key(node, out);
+        }
         // The key a list tells this row by when it is on screen: the item it shows, as
         // `reveal` takes it, else its own.
         let told = presented_id(node, None).unwrap_or(&node.key);
@@ -2164,6 +2241,9 @@ impl WebWindow {
                 continue;
             }
             self.render_node(level, child, out);
+        }
+        if board_card && presented_id(node, None).is_some() {
+            out.push_str(r#"<span class="w-board-handle" aria-hidden="true"></span>"#);
         }
         if menu_open {
             self.render_menu_popup(level, node, menu_items, out);
