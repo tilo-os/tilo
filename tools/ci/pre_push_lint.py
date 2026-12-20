@@ -782,7 +782,7 @@ def app_unit(root: Path, path: str) -> Path | None:
     return None
 
 
-def reads_app(directory: Path, units: set[Path]) -> bool:
+def reads_app(package: str, directory: Path, units: set[Path]) -> bool:
     """Whether a package's own sources compile one of these apps.
 
     A package compiles an app it embeds: one of its files names the app's path in
@@ -801,12 +801,16 @@ def reads_app(directory: Path, units: set[Path]) -> bool:
             text = script.read_text(errors="replace")
         except OSError:
             text = ""
-        # A script that names the apps directory (also where it joins `apps` and `tl`) watches
-        # it, and reruns for every app's file; one that lists apps names them.
-        watches_apps = any(marker in text for marker in
-                           ("apps/tl", 'join("tl")', "join('tl')"))
-        if watches_apps or any(f'"{name}"' in text for name in names):
+        # The fleet scripts enumerate apps for fleet.json. Only the committed
+        # catalogue entries and native surfaces feed their generated Rust.
+        # tilolang-workspace names each embedded app in BUILT_IN or
+        # CATALOGUE_SURFACES and watches apps/tl/{app}, not the entire tree.
+        # Keep checking explicit paths and names even for those three scripts.
+        if any(needle in text for needle in needles) or any(f'"{name}"' in text for name in names):
             return True
+        if package not in {"tilo-app-fleet", "tilo-fleet-catalogue", "tilolang-workspace"}:
+            if any(marker in text for marker in ("apps/tl", 'join("tl")', "join('tl')")):
+                return True
     for source in directory.rglob("*.rs"):
         if source == script or "target" in source.relative_to(directory).parts:
             continue
@@ -831,7 +835,7 @@ def app_readers(root: Path, paths: list[str], packages: dict[str, dict]) -> set[
             units.add(unit)
     found = set(reading_packages(root, unplaced)) if unplaced else set()
     for name, package in packages.items():
-        if reads_app(Path(package["manifest_path"]).parent, units):
+        if reads_app(name, Path(package["manifest_path"]).parent, units):
             found.add(name)
     return found
 

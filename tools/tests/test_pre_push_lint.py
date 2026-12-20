@@ -1983,6 +1983,21 @@ class AppReadGateTests(unittest.TestCase):
                   'println!("cargo::rerun-if-changed=../../../apps/tl");\n}\n')
         self.assertEqual(selection.native, ["fixture-native"])
 
+    def test_only_embedded_apps_rebuild_the_workspace_and_neither_rebuilds_catalogues(self):
+        module = pre_push_lint()
+        packages = {
+            name: {"manifest_path": str(ROOT / directory / "Cargo.toml")}
+            for name, directory in (
+                ("tilo-app-fleet", "crates/desktop/app-fleet"),
+                ("tilo-fleet-catalogue", "crates/core/fleet-catalogue"),
+                ("tilolang-workspace", "crates/lang/tilolang-workspace"),
+            )
+        }
+        self.assertEqual(module.app_readers(ROOT, ["apps/tl/migrate/app.tl"], packages), set())
+        for path in ("apps/tl/chat/app.tl", "apps/tl/settings/accounts.tl"):
+            with self.subTest(path=path):
+                self.assertEqual(module.app_readers(ROOT, [path], packages), {"tilolang-workspace"})
+
     def test_a_rust_file_no_package_owns_still_lints_its_reader(self):
         selection = self.selection("tools/example.rs")
         self.assertEqual(selection.native, ["fixture-native"])
