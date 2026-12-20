@@ -4674,6 +4674,10 @@ function dockMotion(surface, followDock) {
     if (!target || !surface.contains(target)) return hideHint();
     const host = surface.parentElement;
     if (!metrics) {
+      // A wider name at the previous tile's position can briefly add a
+      // scrollbar to the host. Measure at the origin so that temporary
+      // layout never becomes the cached distance from a tile to its label.
+      hint.style.translate = 'none';
       const bounds = host.getBoundingClientRect();
       const scale = scaleOf(host, bounds);
       // Keep fractional label widths without including its entrance scale.
@@ -4702,12 +4706,15 @@ function dockMotion(surface, followDock) {
       // as its face, without flushing layout to read back each frame's writes.
       const base = side ? (near ? 'left' : 'right') : (near ? 'top' : 'bottom');
       const origin = item.rect[base];
-      if (item.reach == null) {
-        const scale = 1 + Number(item.layer.style.getPropertyValue('--dock-lift'));
-        item.reach = (target.getBoundingClientRect()[face] - origin) / scale;
-      }
+      const reachOf = tile => {
+        if (tile.reach == null) {
+          const scale = 1 + Number(tile.layer.style.getPropertyValue('--dock-lift'));
+          tile.reach = (tile.button.getBoundingClientRect()[face] - tile.rect[base]) / scale;
+        }
+        return tile.reach;
+      };
       center = item.center + offset + item.advance;
-      tip = origin + item.reach * (1 + item.lift);
+      tip = origin + reachOf(item) * (1 + item.lift);
       // A long caption can cover the outgoing app and its unread badge
       // during a fast handoff. Follow the outer edge of the faces under
       // the caption, including when the screen clamps it into a corner.
@@ -4722,15 +4729,21 @@ function dockMotion(surface, followDock) {
         for (let i = item.index + step; i >= 0 && i < lane.items.length; i += step) {
           const other = lane.items[i];
           const mid = other.center + offset + other.advance;
-          const half = other.extent * (1 + other.lift) / 2;
+          const half = (other.extent - other.inset) * (1 + other.lift) / 2;
           if (step < 0 ? mid + half <= from : mid - half >= from + span) break;
           if (!other.button) continue;
-          // Reserve the incoming height too, so the caption never dips
-          // between two peaks. An unvisited neighbour uses its slot as
-          // a bound without forcing layout to measure another button.
-          const reach = other.reach ?? sign * (side ? other.rect.width : other.rect.height);
-          tip = pick(tip, other.rect[base] + reach * (1 + other.lift),
-            origin + item.reach * (1 + item.arrival));
+          // Bridge a receding peak to the incoming one. On a distant
+          // jump the whole group rises together. Follow its current
+          // height instead of jumping straight to its final position.
+          if (other.lift > other.arrival) {
+            tip = pick(tip, origin + item.reach * (1 + item.arrival));
+          }
+          // Measure a neighbour once, only if its slot could reach
+          // the label. Empty padding must not displace the caption.
+          const bound = other.rect[base] + sign * (side ? other.rect.width : other.rect.height) * (1 + other.lift);
+          if (pick(tip, bound) !== tip) {
+            tip = pick(tip, other.rect[base] + reachOf(other) * (1 + other.lift));
+          }
         }
       }
     } else {

@@ -5575,6 +5575,45 @@ test('a brief departure reverses the dock caption in place and a full exit relea
   assert.equal(await tab.evaluate("!!document.querySelector('.w-dock-label')"),false);
 });
 
+test('a wider name crossing from the far end keeps its dock caption attached', async t => {
+  const tab = await dockFixture(t, '');
+  const points = await tab.evaluate(`(async () => {
+    const [bottom, side] = document.querySelectorAll('.w-chrome-body');
+    side.style.display = 'none';
+    bottom.style.cssText = 'position:absolute;bottom:12px;right:12px;margin:0';
+    const host = bottom.closest('.ts-tl-host');
+    host.style.cssText += 'width:400px;height:320px;flex:none';
+    for (const tile of bottom.querySelectorAll('.w-magnify')) tile.style.setProperty('--grow','.3');
+    const buttons = [...bottom.querySelectorAll('button')];
+    buttons[0].setAttribute('aria-label','Workspace settings');
+    buttons.at(-1).setAttribute('aria-label','Mail');
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return [buttons.at(-1), buttons[0]].map(button => {
+      const box = button.getBoundingClientRect();
+      return {x:box.left+box.width/2, y:box.top+box.height/2};
+    });
+  })()`);
+  for (const [i, name] of ['Mail','Workspace settings'].entries()) {
+    if (i) await tab.evaluate(`(() => {
+      const face = document.querySelector('.w-magnify button');
+      const label = document.querySelector('.w-dock-label');
+      window.gaps = [];
+      function sample() {
+        if (label.textContent === 'Workspace settings') {
+          gaps.push(face.getBoundingClientRect().top - label.getBoundingClientRect().bottom);
+        }
+        window.sampling = requestAnimationFrame(sample);
+      }
+      sample();
+    })()`);
+    await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved', ...points[i]});
+    await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === " + JSON.stringify(name), {timeout:3000});
+    await settledDock(tab, false);
+  }
+  const gaps = await tab.evaluate('cancelAnimationFrame(sampling); gaps');
+  assert.ok(gaps.length && gaps.every(gap => Math.abs(gap - 12) < 1), JSON.stringify(gaps));
+});
+
 test('a wide dock caption clears the outgoing face without dipping on a fast reversal', async t => {
   const tab = await dockFixture(t);
   const point = await tab.evaluate(`(() => {
