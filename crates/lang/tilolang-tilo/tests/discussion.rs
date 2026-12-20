@@ -830,6 +830,71 @@ fn comments_about(ada: &Replica, task: &ResourceRef) -> Vec<tilolang_runtime::st
         .collect()
 }
 
+fn check_comment_history(
+    ada: &Replica,
+    bo: &Replica,
+    said: &ResourceRef,
+    posted: &[tilolang_runtime::store::Version],
+    texts: [&str; 2],
+) {
+    use tilolang_runtime::meta::FieldKind;
+    use tilolang_runtime::store::{FieldSpec, FieldValue, VersionKind};
+
+    let written = bo.versions(said);
+    let [made, edit] = written.as_slice() else {
+        panic!("expected the comment followed by its edit");
+    };
+    assert!(posted.iter().eq([made]));
+    assert!(
+        made.kind == VersionKind::Created && made.action == action(bo, DISCUSSION_APP, "comment")
+    );
+    assert!(edit.kind == VersionKind::Changed && edit.action == action(bo, DISCUSSION_APP, "edit"));
+    assert!(!made.change.is_empty() && !edit.change.is_empty() && made.change != edit.change);
+    assert!(
+        made.invocation.is_some()
+            && edit.invocation.is_some()
+            && made.invocation != edit.invocation
+    );
+
+    // The refused edit left Ada with the original. Bo's edit has yet to arrive.
+    let text = FieldSpec {
+        id: field_id(
+            &ada.host.package(DISCUSSION_APP).unwrap().meta,
+            "Comment",
+            "text",
+        ),
+        kind: FieldKind::RichText,
+    };
+    assert!(
+        ada.versions(said) == posted,
+        "before the edit arrives, only the original post should be present"
+    );
+    assert!(ada.host.store().read_at(said, &text, &edit.change).is_err());
+    ada.sync_with(bo);
+    let versions = ada.host.store().versions(said).unwrap();
+    assert!(versions == written, "sync preserves both versions exactly");
+    assert!(
+        versions
+            .iter()
+            .all(|version| version.who == Some(tilolang_tilo::personal::actor("bo"))),
+        "the comment and its edit are bo's"
+    );
+
+    // Read a fresh copy of the received documents and repeat sync in the other direction.
+    let cold = ada.fork("ada", TASKS_SET);
+    bo.sync_with(ada);
+    for replica in [&cold, ada, bo] {
+        let history = replica.versions(said);
+        assert!(history == written, "each authored version once, in order");
+        for (version, expected) in history.iter().zip(texts) {
+            assert!(matches!(
+                replica.host.store().read_at(said, &text, &version.change),
+                Ok(FieldValue::Rich(value)) if value.written_text() == expected
+            ));
+        }
+    }
+}
+
 #[test]
 fn only_its_author_edits_or_deletes_a_comment() {
     let ada = workspace();
@@ -837,9 +902,17 @@ fn only_its_author_edits_or_deletes_a_comment() {
     ada.commit();
     let bo = ada.fork("bo", TASKS_SET);
 
-    let said = comment(&bo, "bo", &task, "Is this the one that pays the quarter?");
+    let original = "Is this the one that pays the quarter?";
+    let revised = "Is this the one that pays all four quarters?";
+    let said = comment(&bo, "bo", &task, original);
     bo.commit();
+    let posted = bo.versions(&said);
+    assert!(ada.versions(&said).is_empty());
     ada.sync_with(&bo);
+    assert!(
+        ada.versions(&said) == posted,
+        "the first sync should bring exactly the posted version"
+    );
 
     // Ada may not change what Bo said, and Bo may: what he says is his, as any resource is.
     let refused = ada.host.runtime().invoke_action(
@@ -864,25 +937,11 @@ fn only_its_author_edits_or_deletes_a_comment() {
         None,
         vec![
             Value::resource(&said),
-            Value::Rich(RichValue::from_text(
-                "Is this the one that pays all four quarters?",
-            )),
+            Value::Rich(RichValue::from_text(revised)),
         ],
     );
     bo.commit();
-    ada.sync_with(&bo);
-    let versions = ada.host.store().versions(&said).unwrap();
-    assert_eq!(
-        versions.len(),
-        4,
-        "the comment and its edit are four versions: {versions:?}"
-    );
-    assert!(
-        versions
-            .iter()
-            .all(|version| version.who == Some(tilolang_tilo::personal::actor("bo"))),
-        "the comment and its edit are bo's: {versions:?}"
-    );
+    check_comment_history(&ada, &bo, &said, &posted, [original, revised]);
 
     // The row of what it is about is marked for the edit too: what changed is the task's
     // discussion, and the place counts it as the change it is.
@@ -912,7 +971,7 @@ fn only_its_author_edits_or_deletes_a_comment() {
     assert!(
         !comments_drawn(view.tree())
             .iter()
-            .any(|rich| rich.written_text() == "Is this the one that pays all four quarters?"),
+            .any(|rich| rich.written_text() == revised),
         "a removed comment draws nowhere: {said:?}"
     );
 }
