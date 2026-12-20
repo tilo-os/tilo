@@ -88,16 +88,16 @@ use crate::common::Alone;
 
 /// The workspace's store as it stands to an app it does not run: it reads, and refuses every
 /// write, in the words the workspace writes for the person, as its actions answer a refusal.
-struct NotInstalled {
+struct RefusingStore {
+    reason: &'static str,
     store: tilo_resource_store::LocalPort,
 }
 
-impl tilo_resource_store::Port for NotInstalled {
+impl tilo_resource_store::Port for RefusingStore {
     fn command(&self, command: Command) -> Result<Reply, String> {
         if command.writes() {
             return Err(
-                tilo_actions::remote::ActionCallError::refused(NOT_INSTALLED.to_owned())
-                    .to_string(),
+                tilo_actions::remote::ActionCallError::refused(self.reason.to_owned()).to_string(),
             );
         }
         tilo_resource_store::Port::command(&self.store, command)
@@ -137,7 +137,7 @@ fn text_prop(node: &ui::Node, name: &str) -> Option<String> {
     }
 }
 
-fn start(shelf: Shelf) -> (Instance, End) {
+fn start(shelf: Shelf, reason: &'static str) -> (Instance, End) {
     let (app_end, window) = pair();
     let instance = Instance::new(
         Config {
@@ -145,7 +145,8 @@ fn start(shelf: Shelf) -> (Instance, End) {
             me: "ada".into(),
             mode: Mode::Live,
             device: None,
-            store: ResourceStore::new(Rc::new(NotInstalled {
+            store: ResourceStore::new(Rc::new(RefusingStore {
+                reason,
                 store: tilo_resource_store::LocalPort::in_memory(),
             })),
             root: RootView::default(),
@@ -163,10 +164,13 @@ const MISSING: &str = "The catalogue needed by Shelf could not be loaded.";
 
 #[test]
 fn a_missing_package_reaches_the_window_before_the_instance_ends() {
-    let (mut instance, mut window) = start(Shelf {
-        missing_package: true,
-        ..Shelf::default()
-    });
+    let (mut instance, mut window) = start(
+        Shelf {
+            missing_package: true,
+            ..Shelf::default()
+        },
+        NOT_INSTALLED,
+    );
     instance.sync();
     let batch = window.recv().unwrap().expect("a reason before teardown");
     let messages = ui::decode_batch::<ToUi>(&batch).unwrap();
@@ -178,7 +182,7 @@ fn a_missing_package_reaches_the_window_before_the_instance_ends() {
 
 #[test]
 fn a_window_the_workspace_refuses_opens_on_why_in_its_words() {
-    let (mut instance, mut window) = start(Shelf::default());
+    let (mut instance, mut window) = start(Shelf::default(), NOT_INSTALLED);
     instance.sync();
     instance.flush();
 
@@ -202,5 +206,20 @@ fn a_window_the_workspace_refuses_opens_on_why_in_its_words() {
         text_prop(state, "message").as_deref(),
         Some(NOT_INSTALLED),
         "the workspace's own words, without the plumbing they came through"
+    );
+}
+
+#[test]
+fn a_refused_change_keeps_device_details_out_of_the_window() {
+    let diagnostic = "document change forbidden: field edit (made by actor, signed by device abc)";
+    let (mut instance, mut window) = start(Shelf::default(), diagnostic);
+    instance.sync();
+    instance.flush();
+    assert!(instance.open_failed().unwrap().contains(diagnostic));
+    let pages = root_pages(&mut window);
+    let states = pages.last().unwrap().of_kind("ui.EmptyState");
+    assert_eq!(
+        text_prop(states[0], "message").as_deref(),
+        Some("tilolang-open-write-refused")
     );
 }

@@ -168,7 +168,15 @@ impl Instance {
                 // The window opens on why, where its page would stand, and keeps saying it:
                 // a notice that fades leaves an empty window behind it.
                 let title = self.platform.phrase("tilolang-open-failed", &[]);
-                let why = refusal_said(&error);
+                let why = refusal_said(&error).map(|reason| {
+                    // Admission diagnostics include the device key and serialized actors.
+                    // Keep the original in the log and open_failed for diagnostics.
+                    if reason.starts_with("document change forbidden:") {
+                        self.platform.phrase("tilolang-open-write-refused", &[])
+                    } else {
+                        reason
+                    }
+                });
                 self.open_failed = Some(error.to_string());
                 self.out.push(ToUi::Open {
                     level: Level::Root,
