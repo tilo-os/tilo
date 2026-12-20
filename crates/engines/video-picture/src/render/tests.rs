@@ -286,3 +286,30 @@ fn sheet_seeks_backwards_and_leaves_unused_corners_transparent() {
             .is_err()
     );
 }
+
+#[cfg(all(feature = "gst", feature = "decode"))]
+#[test]
+fn cpu_still_composites_a_translucent_png_over_black() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("overlay.png");
+    let overlay = thumbnail::RgbaThumb {
+        width: 64,
+        height: 36,
+        rgba: [240, 80, 20, 128].repeat(64 * 36),
+    };
+    std::fs::write(&path, thumbnail::encode_png(&overlay).unwrap()).unwrap();
+    let mut project = placing(path.to_str().unwrap(), 1.0);
+    project.media.first_mut().unwrap().kind = MediaKind::Image;
+    let frame = run::render_still_cpu(
+        &project,
+        &AgentFrameSettings {
+            at: 0.5,
+            width: 64,
+            height: 36,
+        },
+    );
+    let center = (18 * 64 + 32) * 4;
+    assert_eq!(&frame.rgba[center..center + 4], &[120, 40, 10, 255]);
+    let png = thumbnail::encode_png(&frame).unwrap();
+    assert_eq!(thumbnail::decode_png(&png), Some(frame));
+}

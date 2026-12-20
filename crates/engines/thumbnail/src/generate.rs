@@ -416,8 +416,18 @@ pub fn encode_png(thumb: &RgbaThumb) -> Option<Vec<u8>> {
 }
 
 pub fn decode_png(bytes: &[u8]) -> Option<RgbaThumb> {
-    let img = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).ok()?;
-    let rgba = img.to_rgba8();
+    use image::ImageDecoder;
+
+    // The cache and the compositor ask specifically for PNG. Keep ImageReader's
+    // allocation checks without linking its dispatch to every enabled codec.
+    let mut limits = image::Limits::default();
+    let mut decoder =
+        image::codecs::png::PngDecoder::with_limits(Cursor::new(bytes), limits.clone()).ok()?;
+    limits.reserve(decoder.total_bytes()).ok()?;
+    decoder.set_limits(limits).ok()?;
+    let rgba = image::DynamicImage::from_decoder(decoder)
+        .ok()?
+        .into_rgba8();
     let (width, height) = (rgba.width(), rgba.height());
     let out = RgbaThumb {
         rgba: rgba.into_raw(),
@@ -431,6 +441,35 @@ pub fn decode_png(bytes: &[u8]) -> Option<RgbaThumb> {
 mod tests {
     use super::*;
     use crate::testutil::solid_png;
+
+    #[test]
+    fn png_cache_preserves_palette_transparency_and_rejects_damaged_frames() {
+        // Two one-bit palette indices with tRNS alpha, including hidden RGB.
+        let png = [
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 1,
+            1, 3, 0, 0, 0, 206, 236, 237, 201, 0, 0, 0, 6, 80, 76, 84, 69, 240, 10, 20, 30, 40, 50,
+            166, 12, 9, 239, 0, 0, 0, 2, 116, 82, 78, 83, 0, 128, 155, 43, 78, 24, 0, 0, 0, 10, 73,
+            68, 65, 84, 120, 156, 99, 112, 0, 0, 0, 66, 0, 65, 41, 55, 244, 239, 0, 0, 0, 0, 73,
+            69, 78, 68, 174, 66, 96, 130,
+        ];
+        let thumb = decode_png(&png).unwrap();
+        assert_eq!((thumb.width, thumb.height), (2, 1));
+        assert_eq!(thumb.rgba, [240, 10, 20, 0, 30, 40, 50, 128]);
+        assert!(decode_png(&png[..png.len() - 20]).is_none());
+        let mut corrupt = png;
+        corrupt[16] ^= 1;
+        assert!(decode_png(&corrupt).is_none());
+        assert_eq!(decode_png(&png), Some(thumb));
+    }
+
+    #[test]
+    fn png_cache_converts_sixteen_bit_gray_and_alpha_to_straight_rgba() {
+        let gray = image::ImageBuffer::from_pixel(1, 1, image::LumaA([0x8080u16, 0x4040]));
+        let mut png = Vec::new();
+        gray.write_with_encoder(image::codecs::png::PngEncoder::new(&mut png))
+            .unwrap();
+        assert_eq!(decode_png(&png).unwrap().rgba, [128, 128, 128, 64]);
+    }
 
     #[test]
     fn a_box_fits_both_axes() {

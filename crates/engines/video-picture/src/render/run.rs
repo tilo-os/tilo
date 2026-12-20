@@ -169,7 +169,10 @@ impl<'a> StillRenderer<'a> {
 /// Mirrors `composite.wgsl` across transforms, crop, rounded corners, elevation
 /// shadow, hairline border, full colour grading, tone curves, stackable effects,
 /// chroma/luma key, shape masks, wipes, titles, and geometric shapes.
-fn render_still_cpu(project: &Project, frame: &AgentFrameSettings) -> thumbnail::RgbaThumb {
+pub(super) fn render_still_cpu(
+    project: &Project,
+    frame: &AgentFrameSettings,
+) -> thumbnail::RgbaThumb {
     let width = frame.width.max(1);
     let height = frame.height.max(1);
     let mut canvas = vec![0u8; (width as usize) * (height as usize) * 4];
