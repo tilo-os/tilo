@@ -7910,6 +7910,26 @@ dispatch_inputs = { tracks = "devices desktop splash" }
 [check.matrix]
 arch = ["x86_64", "aarch64"]
 
+# Exercise host-side VM scripts against an existing development disk.
+# This never qualifies an image or runs as a publication dependency.
+[[check]]
+name = "os-acceptance-published-{arch}"
+# The disk comes from the package registry. The Flatpak track also uses Flathub.
+egress = { to = ["0.0.0.0/0", "::/0"] }
+run = "bash tools/ci/publish/os-acceptance.sh {arch} --published /target/os/{arch}/published-tests"
+needs = ["os-dev-baseline-{arch}", "tilo-vm-tool-{arch}", "signing-tools"]
+image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
+env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
+requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
+isolation = "nested"
+outputs = ["/target/os/{arch}/published-tests/**"]
+evidence = ["/target/os/{arch}/published-tests/*/failure.txt"]
+timeout_secs = 3600
+default = false
+dispatch_inputs = { tracks = "notes" }
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
 # Iterate on the same guest journeys without rebuilding a commit-stamped disk
 # and local model catalog. Only the full check above qualifies a disk for publication.
 [[check]]

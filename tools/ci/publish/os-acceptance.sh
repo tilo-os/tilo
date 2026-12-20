@@ -28,18 +28,23 @@ set -euo pipefail
 . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
 cd "$repo_root"
 
-arch=${1:?usage: os-acceptance.sh ARCH IMAGE DISK OUT}
+arch=${1:?usage: os-acceptance.sh ARCH (IMAGE DISK | --published) OUT}
 image=${2:?}
-disk=${3:?}/disk/disk.qcow2
-out=${4:?}
+if [[ $image == --published ]]; then
+  out=${3:?output directory}
+  disk=$scratch/published.qcow2
+else
+  disk=${3:?}/disk/disk.qcow2
+  out=${4:?}
+  [[ -f $image/oci/index.json ]] || die "$image holds no image layout (oci/)"
+  [[ -s $disk ]] || die "no installed disk at $disk"
+fi
 [[ $(uname -m) == "$arch" ]] || die "the $arch image is checked natively, not on $(uname -m)"
 case $arch in
   x86_64) qemu=(edk2-ovmf qemu-system-x86-core qemu-device-display-virtio-vga qemu-device-display-virtio-gpu) ;;
   aarch64) qemu=(edk2-aarch64 qemu-system-aarch64-core qemu-device-display-virtio-gpu qemu-device-display-virtio-gpu-pci) ;;
   *) die "unknown architecture $arch" ;;
 esac
-[[ -f $image/oci/index.json ]] || die "$image holds no image layout (oci/)"
-[[ -s $disk ]] || die "no installed disk at $disk"
 [[ -c /dev/kvm ]] || die 'no /dev/kvm: the check needs requires = ["/dev/kvm"]'
 
 # image-os-vm-ARCH carries what the tracks drive a disk with, from tools/ci/packages/os-vm.txt
@@ -90,11 +95,15 @@ if [[ -n ${T_INPUT_TRACKS:-} ]]; then
 fi
 for track in "${tracks[@]}"; do
   case $track in
-    devices|desktop|splash) ;;
+    desktop|splash) [[ $image != --published ]] || die "$track needs a local image layout" ;;
+    devices) ;;
     admin|browser|call|flatpak|notes|history|input|updates) (( ${#tracks[@]} == 1 )) || die "run tracks=$track alone; desktop includes it" ;;
     *) die "unknown track: $track" ;;
   esac
 done
+if [[ $image == --published ]]; then
+  bash tools/ci/publish/os-dev-fetch.sh "$arch" "$disk"
+fi
 pids=()
 failed=()
 for track in "${tracks[@]}"; do

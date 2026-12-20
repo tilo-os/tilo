@@ -28,13 +28,8 @@ mkdir -p "$out"
 revision=$(git rev-parse --verify HEAD) || die 'the check names its commit: git = true'
 digest=$(cat "$dev/digest")
 
-manifest=$(cat "/target/publish/os-dev-baseline/$arch.json")
-old_digest=$(jq -r .imageDigest <<< "$manifest")
-read -r url sha256 < <(jq -r '.disks[] | select(.format == "qcow2") | "\(.url) \(.sha256)"' <<< "$manifest")
-printf 'updating from %s (%s, %s)\n' "$(jq -r .tag <<< "$manifest")" "$(jq -r .sourceRevision <<< "$manifest")" "$old_digest"
 old=$scratch/published.qcow2
-curl -fsSL --retry 3 -o "$old" -w 'downloaded %{size_download} bytes in %{time_total}s\n' "$url"
-[[ $(sha256sum "$old" | cut -d' ' -f1) == "$sha256" ]] || die "$url is not the disk its manifest names"
+bash tools/ci/publish/os-dev-fetch.sh "$arch" "$old"
 
 # The updates, served by a registry on the host, which the guest reaches as 10.0.2.2: this dev
 # image (staged with the guest-side os/tests/live-update-check.sh, which vm.sh copies in from this

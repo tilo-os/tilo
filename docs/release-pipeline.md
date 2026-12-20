@@ -487,6 +487,15 @@ alone.
 
 ## Dev VM disks
 
+When changing the host scripts that drive a VM, try
+`t test os-acceptance-published-aarch64 --input tracks=notes` or
+`t test os-acceptance-published-x86_64 --input tracks=devices`.
+These checks download the last published development disk for that
+architecture, verify its checksum and boot it with the current test scripts.
+The log names the disk revision. This skips the OS build, so guest changes
+in your checkout will be absent. Use the lean checks below for those changes.
+The full desktop and splash tracks need the matching local image layout.
+
 For first use and joining a second device, run
 `t test os-acceptance-lean-aarch64 --input tracks=devices`. The first
 desktop creates a note and issues a code in Settings. The second computer
