@@ -323,9 +323,15 @@ The disk relies on the paired bootloader to supply the device tree. It
 cannot prepare the Mac from macOS. Physical startup and recovery still
 need to be tested on each model.
 
+Once the board build finishes, the OCI size check and media export can
+run in parallel. To check both through t, name both jobs in one run,
+for example `t test os-board-size-rock-5c os-board-sd-rock-5c` or
+`t test os-apple-size-j274 os-apple-usb-j274`. Publication requires both
+to pass, along with the ARM64 development check and OCI signing.
+
 The development publisher takes the QCOW2 and its USB or SD export from
-one installation. Two installations
-of the same commit can have different filesystem IDs. Before moving any
+one installation. Two installations of the same commit can have different
+filesystem IDs. Before moving any
 tags, the publisher checks the source disk hash, board, revision, OCI digest
 and export checksums. Rockchip packages include the bootloader sources and firmware
 license. Raspberry Pi packages include the U-Boot source RPM and licenses. It uploads `revision` last. While that file is

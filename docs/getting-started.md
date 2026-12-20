@@ -47,8 +47,10 @@ your device. You can also search by model without making a report.
   [Tilo in your browser](https://tilo.sh/) or use an
   [ARM64 installer disk in a virtual machine](../tools/tilo-vm/guide/scenarios.md).
 - **Single-board computers**. Check the model and revision printed on the
-  board. Test images cover Raspberry Pi 4B, 400, CM4 Lite on the IO Board
-  and Pi 5, Orange Pi 3B and several Orange Pi 5 models, and Radxa ROCK 5B.
+  board. Development builds cover Raspberry Pi 4B, 400, CM4 Lite on the IO
+  Board and Pi 5, Orange Pi 3B and several Orange Pi 5 models, and Radxa
+  ROCK 5A, 5B, 5C and 5 ITX. The 5B+ and 5C Lite need different boot files.
+  Keep your working card and use a spare for testing.
   Check the [board identification guide](../os/hardware/README.md#download-a-development-disk)
   before choosing a card. Pi 5 has a separate image for BCM2712 D0.
   Orange Pi 3B v1.1 and v2.1 also need different images.
