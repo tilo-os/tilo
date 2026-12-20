@@ -324,7 +324,12 @@ view library(lib: Library) {
     let downloads = lib.tracks.filter(t -> t.offline != "")
     let liked = lib.tracks.filter(.liked)
     let queued_count = if let p = lib.playing { p.queue.len() } else { 0 }
-    ui.NavShell(content_kind: .list, title: place_title(place), sidebar_title: "Music") {
+    ui.NavShell(
+        content_kind: .list,
+        content_key: place,
+        title: place_title(place),
+        sidebar_title: "Music",
+    ) {
         sidebar: {
             ui.NavList(selected: place) {
                 ui.NavItem("now_playing", "Now playing", icon: .disc_3) {
@@ -509,49 +514,72 @@ view band(lib: Library, place: Text, featured: Bool) {
     }
 }
 
-/// A song's page: its player line, what it is, and what may be done with it.
+/// A track can be different from the one playing in the window's band.
 view track(tr: Track) {
     let lib = root Library
+    let short = space.height < 46.0
+    let side = (space.height * 12.0 - 362.0).clamp(128.0, 320.0).min(space.width * 10.0)
+    let playing = now_playing(lib) == tr.id
+    let seconds = track_seconds(lib, tr)
     std.page(tr) {
         header: {
             button(play_song(tr)) as play_song
             button(keep_offline(tr)) as keep_song
             button(like(tr)) as like_song
         }
-        band(lib, "", false)
-        stack(gap: .related) {
-            text(tr.title, role: .title)
-            text(tr.artist, role: .subheading)
-            ui.Facts {
-                if tr.album != "" {
-                    ui.Fact(tr.album, icon: .music)
-                }
-                if tr.seconds > 0 {
-                    ui.Fact(clock(tr.seconds), icon: .clock)
-                }
-                if tr.offline != "" {
-                    ui.Fact("Kept offline", icon: .download)
+        stack(fill, gap: .group) {
+            if not short {
+                row(distribute: .center) {
+                    record_cover(tr.cover, tr.title, playing, side: side)
                 }
             }
-            row(gap: .related, wrap: true) {
-                for m in lib.mixtapes {
-                    ui.Button(m.name, icon: .list) {
-                        on press: mixtape_add(m, tr)
+            row(gap: .sibling, align: .center, distribute: .center) {
+                if short {
+                    record_cover(tr.cover, tr.title, playing, side: 72.0)
+                }
+                stack(gap: .tight, align: if short { .start } else { .center }, fill) {
+                    text(tr.title, role: .title)
+                    if tr.artist != "" {
+                        text(tr.artist, role: .body, secondary: true)
+                    }
+                    ui.Facts {
+                        if tr.album != "" {
+                            ui.Fact(tr.album, icon: .disc_3)
+                        }
+                        if seconds > 0 {
+                            ui.Fact(clock(seconds), icon: .clock)
+                        }
+                        if tr.offline != "" {
+                            ui.Fact("Kept offline", icon: .download)
+                        }
                     }
                 }
+            }
+            row(gap: .related, wrap: true, distribute: .center) {
                 ui.Button("Add to queue", icon: .list) {
                     on press: add_to_queue(lib, tr)
                 }
                 ui.Button("Play next", icon: .forward) {
                     on press: play_next(lib, tr)
                 }
+                if tr.lyrics == "" {
+                    ui.Button("Find lyrics", icon: .quote, role: .plain) {
+                        on press: find_lyrics(tr)
+                    }
+                }
+                if not lib.mixtapes.is_empty() {
+                    ui.MenuButton("Add to mixtape", icon: .list_music) {
+                        for m in lib.mixtapes {
+                            ui.MenuItem(m.name) {
+                                on choose: mixtape_add(m, tr)
+                            }
+                        }
+                    }
+                }
                 if tr.offline != "" {
                     ui.Button("Remove download", icon: .trash) {
                         on press: remove_offline(tr)
                     }
-                }
-                ui.Button("Lyrics", icon: .quote) {
-                    on press: lyrics_now(lib)
                 }
                 if lib.catalogue == "spotify"
                     and lib.spotify_state == "connected"
@@ -561,10 +589,10 @@ view track(tr: Track) {
                     }
                 }
             }
-            if tr.lyrics != "" {
-                ui.Section("Lyrics") {
-                    text(tr.lyrics, role: .reading)
-                }
+        }
+        if tr.lyrics != "" {
+            ui.Section("Lyrics") {
+                text(tr.lyrics, role: .reading)
             }
         }
     }
@@ -1067,11 +1095,7 @@ view track_list(lib: Library, songs: List<Track>, empty: Text) {
         ui.VirtualList(selection_follows_focus: true, in_column: false) {
             on activate(x: Track): play_song(x)
             for song in songs {
-                let seconds = if let p = lib.playing {
-                    if p.track == song.id and p.length >= 1.0 {
-                        p.length.to_int()
-                    } else { song.seconds }
-                } else { song.seconds }
+                let seconds = track_seconds(lib, song)
                 ui.ListItem(item: song) {
                     // Picked up, a song travels as itself: a playlist's row takes it, here or
                     // beside this window. The shared drag carries the resource, not a private
@@ -1089,6 +1113,13 @@ view track_list(lib: Library, songs: List<Track>, empty: Text) {
             }
         }
     }
+}
+
+/// Prefer the measured duration only for the song loaded in the player.
+fn track_seconds(lib: Library, song: Track) -> Int {
+    if let p = lib.playing {
+        if p.track == song.id and p.length >= 1.0 { p.length.to_int() } else { song.seconds }
+    } else { song.seconds }
 }
 
 /// A row's line: who sings the song, then its album when they are known.
@@ -1188,7 +1219,9 @@ view now_playing_page(lib: Library) {
                                     ui.Fact("Kept offline", icon: .download)
                                 }
                             }
-                            ui.Fact(catalogue_label(lib.catalogue), icon: .radio)
+                            if p.source.starts_with("spotify:") {
+                                ui.Fact("Spotify", icon: .radio)
+                            }
                         }
                         if let s = song {
                             row(gap: .related, align: .center, wrap: true) {
@@ -1215,7 +1248,7 @@ view now_playing_page(lib: Library) {
                                 }
                                 if s.lyrics != "" {
                                     ui.Button("Refresh lyrics", icon: .quote, role: .plain) {
-                                        on press: lyrics_of(lib, p)
+                                        on press: find_lyrics(s)
                                     }
                                 }
                             }
@@ -2164,10 +2197,13 @@ action open_suggestion(lib: Library, row: Suggestion) uses time {
 /// Asks for what plays to be sung, into the song's own record.
 action lyrics_of(lib: Library, p: playback.Playback) uses time (icon: .quote) {
     if let song = lib.tracks.find(t -> t.id == p.track) {
-        if song.lyrics == "" {
-            outside("music.lyrics", [song.title, song.artist])
-        }
+        if song.lyrics == "" { find_lyrics(song) }
     }
+}
+
+/// Looks up the selected song without changing playback.
+action find_lyrics(song: Track) uses time (icon: .quote, label: "Find lyrics") {
+    outside("music.lyrics", [song.title, song.artist, song.id])
 }
 
 /// Says why the player stopped, and where, so the notice names the place and continues there.

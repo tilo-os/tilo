@@ -410,6 +410,50 @@ fn the_catalogue_answer_becomes_the_library() {
 }
 
 #[test]
+fn lyrics_belong_to_the_open_recording_even_when_another_version_is_playing() {
+    let host = workspace();
+    let mut catalogue = scripted();
+    catalogue
+        .searches
+        .get_mut("first light")
+        .unwrap()
+        .tracks
+        .push(track("live", "First Light", "Aurora Skies", 306));
+    let mut origin = MusicOrigin::new(
+        Arc::new(catalogue) as Arc<dyn Service>,
+        Arc::new(AtomicBool::new(false)),
+    );
+    deliver(
+        &host,
+        &mut origin,
+        "music.search",
+        &serde_json::json!("first light"),
+    );
+    let studio = song_at(&host, "vid1");
+    let live = song_at(&host, "live");
+    invoke(&host, "play_song", vec![Value::resource(&studio)]);
+    let view = host.open_resource(&live, None).unwrap();
+    let find = button(view.tree(), "Find lyrics").unwrap();
+    view.fire(&find.key, "press").unwrap();
+    let request = host
+        .runtime()
+        .pending_effects()
+        .into_iter()
+        .find(|effect| effect.capability == "music.lyrics")
+        .unwrap();
+    deliver(&host, &mut origin, &request.capability, &request.payload);
+    let field = field_id(&host, "Track", "lyrics");
+    assert_eq!(
+        host.runtime().read(&studio, &field).unwrap(),
+        Value::text("")
+    );
+    assert!(
+        matches!(host.runtime().read(&live, &field), Ok(Value::Text(text)) if text.contains("paper sun"))
+    );
+    assert_eq!(played(&host, "track"), Value::text(studio.id_string()));
+}
+
+#[test]
 fn lyrics_and_kept_bytes_are_written_into_the_song() {
     let host = workspace();
     let mut origin = MusicOrigin::new(

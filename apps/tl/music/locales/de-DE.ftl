@@ -371,6 +371,9 @@ d-f2kpza4x = Vorschlag öffnen
 
 d-f2kpza4x-row = Zeile
 
+d-qudnqegl = Songtext suchen
+    .doc = Sucht den Songtext des ausgewählten Titels, ohne die Wiedergabe zu ändern.
+
 d-txbarxog = Songtext
     .doc = Bittet darum, dass gesungen wird, was spielt, in den Record des Titels.
 
@@ -507,11 +510,13 @@ d-fl2vq3rn = Player
     .w-try-again = Erneut versuchen
 
 d-juhtgzza = Titel
-    .w-kept-offline = Kept offline
-    .w-add-to-queue = Add to queue
-    .w-play-next = Play next
-    .w-remove-download = Remove download
-    .w-lyrics = Lyrics
+    .w-kept-offline = Offline gespeichert
+    .w-add-to-queue = Zur Warteschlange
+    .w-play-next = Als Nächstes
+    .w-remove-download = Download entfernen
+    .w-find-lyrics = Songtext suchen
+    .w-add-to-mixtape = Zu Mixtape hinzufügen
+    .w-lyrics = Songtext
     .w-add-to-spotify-s-queue = In Spotifys Warteschlange
 
 d-4oohdtzr = Album
@@ -898,6 +903,7 @@ d-tu6inqnh = Katalog-Playlists
     .w-refresh-or-search-your-music-source = Aktualisiere oder durchsuche deine Musikquelle, um Playlists zu laden.
 
 d-taut22ff = Aktuelle Wiedergabe
+    .w-spotify = Spotify
     .w-nothing-playing = Nichts wird abgespielt
     .w-pick-a-song-from-your-library = Wähle einen Titel aus deiner Bibliothek oder Suche aus, um zu hören.
     .w-kept-offline = Offline gespeichert

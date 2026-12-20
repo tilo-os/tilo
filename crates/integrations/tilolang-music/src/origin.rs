@@ -56,6 +56,15 @@ struct Types {
     root_ty: OriginType,
 }
 
+/// The recording a lyrics lookup belongs to. Only the title and artist
+/// go to the catalogue. The resource id stays with the pending request.
+#[derive(Clone)]
+struct Recording {
+    title: String,
+    artist: String,
+    target: Option<String>,
+}
+
 /// A request handed to the service and not answered yet.
 enum Pending {
     Search {
@@ -74,10 +83,7 @@ enum Pending {
     Stream {
         key: String,
     },
-    Lyrics {
-        title: String,
-        artist: String,
-    },
+    Lyrics(Recording),
     Pin {
         url: String,
         name: String,
@@ -98,7 +104,7 @@ enum Answered {
     Album(AlbumPage),
     Playlist(AlbumPage),
     Stream(String),
-    Lyrics { title: String, lyrics: Lyrics },
+    Lyrics(Recording, Lyrics),
     Pinned { url: String, address: String },
     Spotify(SpotifyOp, Option<String>, Box<SpotifyReply>),
 }
@@ -246,10 +252,7 @@ impl MusicOrigin {
             Pending::Album { key } => Pending::Album { key: key.clone() },
             Pending::Playlist { key } => Pending::Playlist { key: key.clone() },
             Pending::Stream { key } => Pending::Stream { key: key.clone() },
-            Pending::Lyrics { title, artist } => Pending::Lyrics {
-                title: title.clone(),
-                artist: artist.clone(),
-            },
+            Pending::Lyrics(song) => Pending::Lyrics(song.clone()),
             Pending::Pin { url, name } => Pending::Pin {
                 url: url.clone(),
                 name: name.clone(),
@@ -312,14 +315,9 @@ fn answer(service: &dyn Service, pending: &Pending) -> Result<Answered, ServiceE
         Pending::Album { key } => service.album(key).map(Answered::Album),
         Pending::Playlist { key } => service.playlist(key).map(Answered::Playlist),
         Pending::Stream { key } => service.stream(key).map(Answered::Stream),
-        Pending::Lyrics { title, artist } => {
-            service
-                .lyrics(title, artist)
-                .map(|lyrics| Answered::Lyrics {
-                    title: title.clone(),
-                    lyrics,
-                })
-        }
+        Pending::Lyrics(song) => service
+            .lyrics(&song.title, &song.artist)
+            .map(|lyrics| Answered::Lyrics(song.clone(), lyrics)),
         Pending::Pin { url, name } => service.pin(url, name).map(|address| Answered::Pinned {
             url: url.clone(),
             address,
@@ -536,10 +534,11 @@ impl Origin for MusicOrigin {
             "music.album" => Pending::Album { key: first },
             "music.playlist" => Pending::Playlist { key: first },
             "music.stream" => Pending::Stream { key: first },
-            "music.lyrics" => Pending::Lyrics {
+            "music.lyrics" => Pending::Lyrics(Recording {
                 title: first,
                 artist: text(1),
-            },
+                target: named(2),
+            }),
             "music.pin" => Pending::Pin {
                 url: first,
                 name: text(1),
@@ -712,8 +711,8 @@ impl MusicOrigin {
             Ok(Answered::Stream(url)) => {
                 writes.extend(stream_writes(host, t, stream_key(pending), url));
             }
-            Ok(Answered::Lyrics { title, lyrics }) => {
-                writes.extend(lyrics_writes(host, t, title, lyrics));
+            Ok(Answered::Lyrics(song, lyrics)) => {
+                writes.extend(lyrics_writes(host, t, song, lyrics));
             }
             Ok(Answered::Pinned { url, address }) => {
                 writes.extend(pin_writes(host, t, url, address));
@@ -1434,10 +1433,18 @@ fn stream_key(pending: &Pending) -> &str {
     }
 }
 
-fn lyrics_writes(host: &Host, t: &Types, title: &str, lyrics: &Lyrics) -> Vec<OriginWrite> {
+fn lyrics_writes(host: &Host, t: &Types, song: &Recording, lyrics: &Lyrics) -> Vec<OriginWrite> {
+    // A song may have been removed or renamed while its words were on
+    // their way. Older requests named only the title and artist.
     let Some(at) = items_in(host, &t.root, &t.tracks_field)
         .into_iter()
-        .find(|item| read_text(host, item, &t.track, "title") == title)
+        .find(|item| {
+            song.target
+                .as_ref()
+                .is_none_or(|id| item.id_string() == *id)
+                && read_text(host, item, &t.track, "title") == song.title
+                && read_text(host, item, &t.track, "artist") == song.artist
+        })
     else {
         return Vec::new();
     };
