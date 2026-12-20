@@ -149,7 +149,7 @@ fn said(widget: &dyn Widget) -> Vec<String> {
     out
 }
 
-/// The pages the swap lays out: both while it plays.
+/// Count the pages still participating in the live layout pass.
 fn laid_out(widget: &dyn Widget) -> usize {
     let mut count = 0_usize;
     widget.for_each_layout_child(&mut |_| count = count.saturating_add(1));
@@ -276,12 +276,21 @@ const FRAME: Duration = Duration::from_millis(16);
 fn a_change_of_what_the_view_shows_keeps_the_one_it_showed_under_the_new_one() {
     let start = tilo_process_services::time::now();
     let mut shown = Shown::open("a", "first", false, start);
+    let first = shown.swapped().current().get_rect();
+    assert!(!first.is_zero_area());
     shown.change(start, MotionSource::Pointer, swap("b", "second"));
     let midway = start + FRAME;
     shown.frame(midway);
 
-    assert_eq!(laid_out(shown.swapped()), 2, "both contents are laid out");
+    // A new layout pass would load the incoming rows into an outgoing virtual list.
+    assert_eq!(
+        laid_out(shown.swapped()),
+        1,
+        "only the incoming content reflows"
+    );
     let previous = shown.swapped().previous().expect("what it showed");
+    assert_eq!(previous.get_rect(), first, "preserve the outgoing layout");
+    assert!(!shown.swapped().current().get_rect().is_zero_area());
     assert!(
         said(previous).iter().any(|words| words == "first"),
         "the content it showed is still drawn: {:?}",
@@ -306,6 +315,11 @@ fn a_change_of_what_the_view_shows_keeps_the_one_it_showed_under_the_new_one() {
         "the new content fades in: {incoming}"
     );
 
+    assert!(
+        (outgoing + incoming - 1.0).abs() < f32::EPSILON,
+        "a steady background must not flash"
+    );
+
     // Once it has played, only the content that came stands.
     let later = start + Duration::from_secs(1);
     shown.frame(later);
@@ -325,6 +339,11 @@ fn a_second_change_mid_fade_goes_from_the_content_the_person_saw() {
     let mut shown = Shown::open("a", "first", false, start);
     shown.change(start, MotionSource::Pointer, swap("b", "second"));
     shown.frame(start + FRAME);
+    let second = shown.swapped().current().get_rect();
+    let (_, visible) = shown
+        .swapped()
+        .opacities(start + FRAME)
+        .expect("first fade");
     // While the first swap plays, the person chooses a third: the ghost of the first goes, and
     // what fades out is the one drawn in front.
     shown.change(start + FRAME, MotionSource::Pointer, swap("c", "third"));
@@ -339,7 +358,16 @@ fn a_second_change_mid_fade_goes_from_the_content_the_person_saw() {
         !said(previous).iter().any(|words| words == "first"),
         "no ghost of the one before it stacks behind"
     );
-    assert_eq!(laid_out(shown.swapped()), 2, "one ghost at most");
+    assert_eq!(previous.get_rect(), second);
+    let (outgoing, _) = shown
+        .swapped()
+        .opacities(start + FRAME * 2)
+        .expect("second fade");
+    assert!(
+        outgoing > 0.0 && outgoing < visible,
+        "continue fading from {visible}, got {outgoing}"
+    );
+    assert_eq!(laid_out(shown.swapped()), 1, "only the third view reflows");
 
     let later = start + Duration::from_secs(1);
     shown.frame(later);

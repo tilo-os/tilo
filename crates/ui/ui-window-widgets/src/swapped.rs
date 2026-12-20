@@ -167,19 +167,15 @@ impl Swapped {
         self.previous.is_some()
     }
 
-    /// How opaque the view that is going out and the one coming in are drawn at `now`, while a
-    /// swap plays: the old at its own opacity fading out over the first 60 %, the new fading in
-    /// over the whole motion.
+    /// The two layer weights used for painting. An interrupted swap starts
+    /// the outgoing layer at the opacity it reached in the previous frame.
     #[must_use]
     pub fn opacities(&self, now: Instant) -> Option<(f32, f32)> {
         if !self.fade.is_moving(now) {
             return None;
         }
-        let outgoing = self
-            .fade
-            .outgoing(now)
-            .map_or(0.0, |(_, gliding)| self.previous_opacity * gliding);
-        Some((outgoing, self.fade.incoming(now)))
+        let incoming = self.fade.incoming(now);
+        Some((self.previous_opacity * (1.0 - incoming), incoming))
     }
 
     /// The pace the swap plays at (`motion:` on the view).
@@ -484,7 +480,7 @@ impl Widget for Swapped {
         let (scene, transform, text, theme, env) = ctx.parts();
         let now = frame_now();
         let rect = self.rect;
-        let Some((_, incoming)) = self.opacities(now) else {
+        let Some((outgoing, incoming)) = self.opacities(now) else {
             // Nothing of the view that went stands: the content is drawn as it is, outside any
             // layer, so a settled view paints exactly as it would on its own.
             self.current.draw_child(scene, transform, text, theme, &env);
@@ -493,7 +489,6 @@ impl Widget for Swapped {
         // One share each, summing to one: the page going out at what the fade has left, the page
         // coming at what it has come. A cross-fade mixes the two pages, so it may only be linear
         // over complementary shares.
-        let outgoing = self.previous_opacity * (1.0 - incoming);
         if outgoing <= 0.0 && incoming <= 0.0 {
             return;
         }
