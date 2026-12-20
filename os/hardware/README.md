@@ -160,24 +160,35 @@ shows where the hardware files enter the image.
 
 ### Download a development disk
 
-Use these disks to test booting from removable storage. Physical
-installation and recovery are unverified. The images are **unsigned and
-unencrypted**, with a shared test account. Use an isolated network and
-disposable data. Keep your working system and recovery media intact.
+These disks let you test Tilo from removable storage. Physical installation
+and recovery are unverified. The disks are **unsigned and unencrypted**,
+with a shared test account. Use an isolated network and disposable data.
+Keep your working system and recovery media intact.
 
-| Check the model first | Set `board` to | Spare drive to erase | Expanded size |
-| --- | --- | --- | --- |
-| Yoga Slim 7x, model 83ED on the laptop label | `lenovo-83ed` | External USB SSD, 128 GB or larger | 64 GiB |
-| Dell XPS 13, model 9345 in Windows System Information | `dell-xps13-9345` | External USB SSD, 128 GB or larger | 64 GiB |
-| Orange Pi 3B, v2.1 printed on the board | `orangepi-3b-v2-1` | microSD card, 32 GB or larger | 16 GiB |
-| Raspberry Pi 4 Model B, 4 or 8 GB RAM | `raspberry-pi-4b` | microSD card, 32 GB or larger | 16 GiB |
-| Raspberry Pi 5 Model B, original BCM2712, at least 4 GB RAM | `raspberry-pi-5` | microSD card, 32 GB or larger | 16 GiB |
-| Raspberry Pi 5 Model B, BCM2712 D0, at least 4 GB RAM | `raspberry-pi-5-d0` | microSD card, 32 GB or larger | 16 GiB |
+**Snapdragon X Elite laptops** need a spare external USB SSD of at least
+128 GB for a 64 GiB disk. Check the exact model before you download.
 
-On Raspberry Pi 5, [confirm the processor revision](#raspberry-pi-4b-400-compute-module-4-and-pi-5)
-before downloading. RAM size alone cannot distinguish the two images.
+| Laptop | Set `board` to |
+| --- | --- |
+| Yoga Slim 7x, model 83ED | `lenovo-83ed` |
+| ThinkPad T14s Gen 6, 21N1 with LCD | `lenovo-21n1-lcd` |
+| ThinkPad T14s Gen 6, 21N1 with OLED | `lenovo-21n1-oled` |
+| Dell XPS 13, model 9345 | `dell-xps13-9345` |
 
-In a new empty directory on Linux, set `board` to the value in the table.
+Check the [ThinkPad display](#thinkpad-t14s-gen-6-with-snapdragon-x-elite)
+in the order details. The model number alone cannot distinguish LCD from OLED.
+
+**Single-board computers** need a spare microSD card of at least 32 GB for
+a 16 GiB disk. Set `board` to the profile in the matching table.
+
+- [Raspberry Pi 4B, 400, CM4 Lite or 5](#raspberry-pi-4b-400-compute-module-4-and-pi-5)
+  with at least 4 GB of RAM. On Pi 5, confirm the processor revision first.
+  On CM4, use the official IO Board and a Lite module without eMMC.
+- [Orange Pi 3B](#orange-pi-3b). Check the v1.1 or v2.1 marking on the board.
+- [Orange Pi 5, Plus, Max, Ultra or Radxa ROCK 5B](#orange-pi-5-family-and-radxa-rock-5b).
+  Match the suffix exactly. The Orange Pi 5B and ROCK 5B+ are different boards.
+
+In a new empty directory on Linux, set `board` to the matching profile.
 For example, run `board=orangepi-3b-v2-1` for the v2.1 board. Then run this
 block in Bash with curl, awk, zstd and GNU coreutils installed. During a
 channel update the first request can take several minutes while the new
@@ -753,9 +764,9 @@ with `earlycon` so output starts before the UART driver binds.
 Use a spare microSD card of at least 32 GB. Keep your working card for
 recovery. **Writing the disk image erases the entire destination card.**
 
-With access to the Tilo build service, follow the
-[SD image instructions](#development-sd-images) with
-`board` set to the exact profile from the table. This is an unsigned development disk. The
+[Download a development disk](#download-a-development-disk) or
+[build an SD image](#development-sd-images) with `board` set to the exact
+profile from the table. This is an unsigned development disk. The
 development image signer covers the container image separately. The SD
 disk has no release signature or physical boot qualification.
 
@@ -784,7 +795,7 @@ board, checking that the hardware profile, identity and data survive.
 Read the model printed on the board before downloading a disk. If the
 suffix differs, stop. For example, the ROCK 5B+ needs different boot
 files from the ROCK 5B. These development images have no physical boot
-qualification or signed update channel.
+qualification or production update channel.
 
 | Printed model | Profile | Processor | Kernel device tree |
 | --- | --- | --- | --- |
@@ -1136,7 +1147,7 @@ Choose the exact profile from the Raspberry Pi table above, the
 [Orange Pi 5 and ROCK 5B table](#orange-pi-5-family-and-radxa-rock-5b).
 Use a spare card of at least
 32 GB for the 16 GiB disk. **Writing the image erases the card.** This is a
-development system that runs from the card. It has no signed update channel.
+development system that runs from the card. It has no production update channel.
 
 Set `board` to your profile. This example uses a Raspberry Pi 400.
 `t outputs` starts the build for this checkout and downloads the result.
