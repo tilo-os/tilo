@@ -494,7 +494,7 @@ export function createWorkspaceClient(peer, {route = null, entry = null} = {}) {
     const deadline = Date.now() + (opts.timeoutMs ?? 60_000);
     while (!disposed && Date.now() < deadline) {
       const waitMs = Math.min(10_000, Math.max(500, deadline - Date.now()));
-      const update = await api.observe(receipt.invocation, {waitMs});
+      const update = await api.observe(receipt.invocation, opts.strict ? {waitMs, strict:true} : {waitMs});
       if (update.state === 'succeeded') {
         const output = decodeOutput(update.output);
         emit({type: 'action', target, output});

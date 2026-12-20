@@ -2058,3 +2058,22 @@ test('a quiet page stays visible while its owner answers and clears if the owner
     assert.equal(drawings.length, 1, 'a late announcement cannot reopen the watch');
   } finally { t.mock.timers.reset(); }
 });
+
+test('Library boundary requires matching receipts and terminal updates', async () => {
+  const {createWorkspaceClient} = await import('./shell/client.mjs');
+  const target = {provider:'so.tilo.browser',address:{resource:'tl:so.tilo.browser:root-hh26i3w2',action:'open_library'}};
+  let mode;
+  const {peer,sent} = await nativeSession(({Invoke, Observe}) => {
+    if (Invoke) return mode === 'receipt' ? receipt('other',completed(null)) : receipt(Invoke.invocation);
+    const id = Observe.invocation;
+    return update(mode === 'outer' ? 'other' : id,
+      {state:'succeeded',invocation:mode === 'inner' ? 'other' : id,output:{value:'done'}});
+  });
+  const client = createWorkspaceClient(peer);
+  const run = () => client.invoke(target,{section:'history'},{strict:true});
+  for (mode of ['receipt','outer','inner']) await assert.rejects(run(), {code:'unanswered'});
+  mode = 'correct';
+  assert.equal((await run()).value, 'done');
+  assert.equal(sent.filter(request => request.Invoke).length, 4);
+  client.dispose();
+});

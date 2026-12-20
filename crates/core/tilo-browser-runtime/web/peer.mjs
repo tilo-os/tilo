@@ -1413,7 +1413,7 @@ async function connect({
       argument = null;
       if (until) releaseAfter(id, sent, until);
       const receipt = (await sent).Receipt;
-      if (until && receipt?.invocation !== id) throw new ActionsError('unanswered', 'the host did not answer this invocation');
+      if ((until || options?.strict) && receipt?.invocation !== id) throw new ActionsError('unanswered', 'the host did not answer this invocation');
       if (!receipt) throw new ActionsError('unavailable', 'the host did not answer');
       if (receipt.status?.Rejected) throw failure(receipt.status.Rejected.error);
       return {invocation: id, ...(receiptState(receipt.status) ?? {state: 'unknown'})};

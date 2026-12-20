@@ -4101,6 +4101,28 @@ fn compact_browser_menu_opens_the_chosen_library_section() {
                     "bookmarks"
                 };
                 assert_eq!(call["argument"]["section"], section);
+                if command == bookmarks {
+                    let mut shown = opened;
+                    for (caption, choice, empty, absent) in [
+                        (history, "history", visited, saved),
+                        (bookmarks, "bookmarks", saved, visited),
+                    ] {
+                        let item = nav_item(&shown, caption);
+                        assert!(!item.contains(" disabled"));
+                        shown = fire(h, item);
+                        let rendered = shown["body"].as_str().expect("Library section");
+                        assert!(
+                            rendered
+                                .contains(&format!(r#"<h1 class="w-nav-title">{caption}</h1>"#))
+                        );
+                        assert!(rendered.contains(empty) && !rendered.contains(absent));
+                        let calls = shown["pressed"].as_array().expect("section calls");
+                        assert_eq!(calls.len(), 1);
+                        assert_eq!(calls[0]["action"], "open_library");
+                        assert_eq!(calls[0]["resource"], "tl:so.tilo.browser:root-hh26i3w2");
+                        assert_eq!(calls[0]["argument"]["section"], choice);
+                    }
+                }
                 assert!(tilolang_web::app_close(h));
             }
         }

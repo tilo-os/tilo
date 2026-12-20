@@ -11,7 +11,7 @@
 import {localized, localeMessagesSoon, parseMessages} from '../arrival.mjs';
 import {windowPictures} from './window-pictures.mjs';
 import {browserSiteAddress, keepsBrowserPage, prepareBrowserPage} from './browser-page.mjs';
-import {invocationFailureKind, isAuthoritativeAccessRefusal, normalizeActionName} from './client.mjs';
+import {failedInvocation, invocationFailureKind, isAuthoritativeAccessRefusal, normalizeActionName} from './client.mjs';
 import {paintSlider, sliderSnapshot, syncSlider} from './slider.mjs';
 import {readingCopies} from './reading-copy.mjs';
 import {replyMotion, selectedReply} from './reply-motion.mjs';
@@ -6819,6 +6819,9 @@ export function mountTilolangApp({
     if (resolvedAppId === 'so.tilo.calendar' && pressedList.some(p => p && calendarNavigation(resolvedAppId, p))) {
       calendarSelection++;
     }
+    if (isBrowser()) {
+      for (const press of pressedList) prepareLibrary(press);
+    }
     const feedback = feedbackOwner();
     const drafts = pressedList.map(editOf).filter(Boolean);
     if (!drafts.length) return enqueueForward(() => runForwardPressed(pressedList, feedback));
@@ -6844,13 +6847,100 @@ export function mountTilolangApp({
   let visibilityEpoch = 0;
   let openingRecipient = () => false;
   let reportedPresses = pressReports();
-  function feedbackOwner() {
-    const selection = calendarSelection;
+  function currentPress() {
     const opening = openingRecipient, page = handle, epoch = navEpoch, visible = visibilityEpoch;
     const recipient = pressRecipient(client, opening);
-    return pressReporter(() => !disposed && opening === openingRecipient && recipient() &&
+    return () => !disposed && opening === openingRecipient && recipient() &&
       page != null && page === handle && epoch === navEpoch && visible === visibilityEpoch &&
-      pressVisible(host, surface, windowBar), reportedPresses, resolvedAppId, () => selection === calendarSelection);
+      pressVisible(host, surface, windowBar);
+  }
+
+  function feedbackOwner() {
+    const selection = calendarSelection;
+    return pressReporter(currentPress(), reportedPresses, resolvedAppId, () => selection === calendarSelection);
+  }
+
+  // Direct Library presses share the normal forwarding chain. Only adjacent
+  // unissued filter edits may replace one another, never across another command.
+  const library = new WeakMap();
+  let lastFilter, lastSection, issuedLibrary, libraryTail;
+  let libraryFailure = 0;
+  function prepareLibrary(press) {
+    const action = press?.action && normalizeActionName(press.action);
+    const filter = action === 'set-library-filter' || action === 'clear-library-filter';
+    const previous = lastFilter;
+    lastFilter = null;
+    if (!action || press.call_id || !(filter ||
+        (action === 'open-library' && ['history','bookmarks','downloads','extensions'].includes(press.argument?.section)))) return;
+    const current = currentPress();
+    const report = pressReporter(current, reportedPresses);
+    const warn = error => report(press, error, () => localeMessagesSoon(1500, globalThis, locale || undefined),
+      onToast, {commandFailure:windowBar?.commandFailure});
+    library.set(press, null);
+    if (!current()) return;
+    const app = 'so.tilo.browser';
+    const resource = press.resource;
+    if (parseTargetApp(press, resolvedAppId) !== app || resource !== 'tl:so.tilo.browser:root-hh26i3w2') {
+      void warn(failedInvocation('Library unavailable', 'not-offered'));
+      return;
+    }
+    // Visibility governs presentation, not ownership of a submitted write.
+    // Never transfer a pending filter to a newly visible opening.
+    if (issuedLibrary && (issuedLibrary.unknown || !issuedLibrary.current() ||
+        (!filter && issuedLibrary.section && lastSection?.current() && lastSection.section === press.argument?.section))) {
+      void warn(failedInvocation('Library pending', 'unanswered'));
+      return;
+    }
+    const intent = {current, section:press.argument?.section, superseded:false};
+    const generation = libraryFailure;
+    if (filter) {
+      if (previous?.current()) previous.superseded = true;
+      lastFilter = intent;
+    } else {
+      // A queued switch makes returning to the issued section a new choice.
+      lastSection = intent;
+    }
+    let dispatched;
+    // Enter at the normal batch position. Only Library commands depend on
+    // the previous Library receipt. A page Find can proceed once we dispatch.
+    library.set(press, () => {
+      if (intent.superseded || !current()) return;
+      const prior = libraryTail;
+      const started = new Promise(resolve => { dispatched = resolve; });
+      const done = (prior ? prior.then(run) : run()).finally(() => {
+        dispatched();
+        if (libraryTail === done) libraryTail = null;
+      });
+      libraryTail = done;
+      if (!prior) return started;
+    });
+    async function run() {
+      if (!current() || intent.superseded || generation !== libraryFailure) return;
+      if (issuedLibrary) return warn(failedInvocation('Library pending', 'unanswered'));
+      try {
+        const target = await client.resolveTarget(app, press.action, {resource});
+        if (!current() || intent.superseded) return;
+        if (target?.provider !== app || target.address?.resource !== resource || target.address.action !== press.action) {
+          throw failedInvocation('Library unavailable', 'not-offered');
+        }
+        if (lastFilter === intent) lastFilter = null;
+        issuedLibrary = intent;
+        const result = client.invoke(target, press.argument ?? {}, {strict:true});
+        dispatched();
+        await result;
+      } catch (error) {
+        // A dependent edit must not land on the previous section after
+        // refusal, cancellation or a lost acknowledgement.
+        libraryFailure += 1;
+        intent.unknown = invocationFailureKind(error) === 'unconfirmed';
+        await warn(error);
+      } finally {
+        if (issuedLibrary === intent) {
+          if (!intent.unknown) issuedLibrary = null;
+          if (current()) scheduleHydrate(120);
+        }
+      }
+    }
   }
 
   async function runForwardPressed(pressedList, feedback = feedbackOwner()) {
@@ -6860,6 +6950,10 @@ export function mountTilolangApp({
     let invokedWorkspace = false;
     for (const p of pressedList) {
       if (!p?.action) continue;
+      if (library.has(p)) {
+        await library.get(p)?.();
+        continue;
+      }
       if (p._creator && !currentOwner(p._creator)) continue;
       const edit = editOf(p);
       const setting = switches.write(p);

@@ -482,16 +482,16 @@ async function splitNote(t, paragraph, withNotice = false) {
   return {tab, until};
 }
 
-async function browserPress(t) {
+async function browserPress(t, library = false) {
   const tab = await fixture(t, `
     export default function init() {}
     export function web_open_app() {
-      return JSON.stringify({ok:true,handle:1,body:'<button data-ev="press" data-k="find">Find</button><button data-a="back">Back</button>'});
+      return JSON.stringify({ok:true,handle:1,body:'${library ? '<button data-ev="choose" data-k="library">Library</button>' : '<button data-ev="press" data-k="find">Find</button>'}<button data-a="back">Back</button>' });
     }
     export function web_act(_, raw) {
-      if (JSON.parse(raw).key !== 'find') return '{"ok":true}';
-      return JSON.stringify({ok:true,pressed:[{resource:window.pageId,action:window.findAction || 'find_in_page',
-        invocation:String(++window.presses),argument:{text:'oak'}}]});
+      if (JSON.parse(raw).key !== '${library ? 'library' : 'find'}') return '{"ok":true}';
+      return JSON.stringify({ok:true,pressed:window.batch || [{resource:window.pageId,action:window.findAction || 'find_in_page',
+        invocation:String(++window.presses),argument:window.libraryArgs || {text:'oak'}}]});
     }
     export function web_close_app() {}
   `);
@@ -521,7 +521,7 @@ async function browserPress(t) {
     window.client = createWorkspaceClient(peer);
     await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
       appDir:'apps/tl/browser',appId:app,client,locale:'de-DE',onReady,onToast:x=>notices.push(x),
-      windowBar:{selected:()=>true,commandFailure:browserCommandFailure,onAddress(){},onAddressReady(){}}}));
+      windowBar:{selected:()=>!window.replaced,commandFailure:browserCommandFailure,onAddress(){},onAddressReady(){}}}));
   })()`);
   return tab;
 }
@@ -15675,4 +15675,307 @@ test('fragment choice preserves the original until an explicit history decision'
   }
   await wait('!document.querySelector("dialog") && frame().src.endsWith("#end")');
   assert.equal(requests, 4);
+});
+
+test('mounted Library command readiness follows the opening across a delayed lookup', async t => {
+  const tab = await browserPress(t, true);
+  const until = expression => t.waitFor(async () => assert.equal(await tab.evaluate(expression), true), {timeout:5000});
+  await tab.evaluate(`{
+    window.pageId = 'tl:so.tilo.browser:root-hh26i3w2';
+    window.findAction = 'open_library';
+    window.libraryArgs = {section:'history'};
+    window.choose = () => pane.surface.querySelector('button[data-k=library]').click();
+    client.peer.actions.catalogue = ({provider,target}) => new Promise(resolve => {
+      window.answer = ready => resolve({exhausted:true,rows:ready ?
+        [{provider,action:{address:target,contract:{availability:{state:'available'}}}}] : []});
+      lookups++;
+    });
+    client.peer.actions.once = async (target,args) => {
+      sent.push([target,args]);
+      return {state:'succeeded'};
+    };
+    choose();
+  }`);
+  await until('lookups === 1');
+  await tab.evaluate('answer(false)');
+  await until('notices.length === 1');
+  assert.equal(await tab.evaluate('sent.length'), 0);
+  await tab.evaluate('choose()');
+  await until('lookups === 2');
+  await tab.evaluate('answer(true)');
+  await until('sent.length === 1');
+  assert.deepEqual(await tab.evaluate('sent[0]'), [
+    {provider:'so.tilo.browser',address:{resource:'tl:so.tilo.browser:root-hh26i3w2',action:'open_library'}},
+    {section:'history'}]);
+  await tab.evaluate("libraryArgs = {section:'bookmarks'}; choose()");
+  await until('lookups === 3');
+  await tab.evaluate('window.replaced = true; answer(true)');
+  assert.equal(await tab.evaluate('sent.length'), 1);
+  await tab.evaluate('window.replaced = false; choose()');
+  await until('lookups === 4');
+  await tab.evaluate("client.peer.userPublicKey = 'different'; answer(true)");
+  assert.equal(await tab.evaluate('sent.length'), 1);
+  await tab.evaluate("client.peer.userPublicKey = 'reader'; choose()");
+  await until('lookups === 5');
+  await tab.evaluate('client.peer.actions = {...client.peer.actions}; answer(true)');
+  assert.equal(await tab.evaluate('sent.length'), 1);
+  await tab.evaluate("pageId = 'tl:so.tilo.browser:pages/oak'; choose()");
+  await until('notices.length === 2');
+  assert.equal(await tab.evaluate('lookups'), 5);
+  await tab.evaluate("pageId = 'tl:so.tilo.browser:root-hh26i3w2'");
+  for (const [action,args,count] of [['set_library_filter',{query:'saffron'},6],['clear_library_filter',{},7]]) {
+    await tab.evaluate(`findAction = ${JSON.stringify(action)}; libraryArgs = ${JSON.stringify(args)}; choose()`);
+    await until(`lookups === ${count}`);
+    await tab.evaluate('answer(true)');
+    await until(`sent.length === ${count - 4}`);
+    assert.deepEqual(await tab.evaluate('sent.at(-1)'), [
+      {provider:'so.tilo.browser',address:{resource:'tl:so.tilo.browser:root-hh26i3w2',action}},args]);
+  }
+  await tab.evaluate(`{
+    findAction = 'open_library'; libraryArgs = {section:'bookmarks'};
+    client.peer.actions.once = async (target,args) => {
+      sent.push([target,args]);
+      return {state:'accepted',invocation:'first'};
+    };
+    client.peer.actions.observe = () => new Promise(resolve => window.finish = resolve);
+    choose();
+  }`);
+  await until('lookups === 8');
+  await tab.evaluate('answer(true)');
+  await until('typeof finish === "function"');
+  await tab.evaluate('choose()');
+  await until('notices.length === 3');
+  await tab.evaluate("finish({state:'failed',error:{code:'unanswered'}})");
+  await until('notices.length === 4');
+  await tab.evaluate('choose()');
+  await until('notices.length === 5');
+  assert.deepEqual(await tab.evaluate('[lookups,sent.length,sent[3][1]]'), [8,4,{section:'bookmarks'}]);
+  await tab.evaluate('pane.dispose(); client.dispose()');
+});
+
+async function libraryBoundary(t, section = false) {
+  const tab = await browserPress(t, true);
+  await tab.evaluate(`{
+    window.root = 'tl:so.tilo.browser:root-hh26i3w2';
+    window.filter = query => ({resource:root,action:'set_library_filter',argument:{query}});
+    window.clickBatch = (...calls) => {
+      window.batch = calls;
+      pane.surface.querySelector('button[data-k=library]').click();
+    };
+    window.targets = [];
+    window.settle = () => finish({state:'succeeded',invocation:'first'});
+    client.peer.actions.catalogue = async ({provider,target}) => {
+      lookups++;
+      return {rows:[{provider,action:{address:target,contract:{availability:{state:'available'}}}}],exhausted:true};
+    };
+    client.peer.actions.once = async (target,args) => {
+      targets.push(target);
+      sent.push(args.query ?? args.section ?? args.text);
+      return sent.length === 1 ? {state:'accepted',invocation:'first'} : {state:'succeeded'};
+    };
+    client.peer.actions.observe = () => new Promise((resolve,reject) => {
+      window.finish = resolve;
+      window.disconnect = () => reject(new Error('lost reply'));
+    });
+    window.openSection = section => ({resource:root,action:'open_library',argument:{section}});
+    clickBatch(${section ? "openSection('bookmarks')" : "filter('s')"});
+  }`);
+  await t.waitFor(async () => assert.equal(await tab.evaluate('typeof finish'), 'function'), {timeout:5000});
+  return tab;
+}
+
+test('Library boundary retains the last filter behind a delayed receipt', async t => {
+  const tab = await libraryBoundary(t);
+  await tab.evaluate("clickBatch(filter('sa')); clickBatch(filter('sage')); settle()");
+  assert.deepEqual(await tab.evaluate('sent'), ['s','sage']);
+  await tab.evaluate('pane.dispose(); client.dispose()');
+});
+
+test('Library boundary keeps a hidden pending write across reappearance', async t => {
+  const tab = await libraryBoundary(t);
+  await tab.evaluate("pane.setVisible(false); pane.setVisible(true); clickBatch(filter('s'))");
+  assert.deepEqual(await tab.evaluate('sent'), ['s']);
+  await tab.evaluate('settle(); pane.dispose(); client.dispose()');
+});
+
+test('Library boundary does not let a batch pass an earlier write', async t => {
+  const tab = await libraryBoundary(t);
+  await tab.evaluate("clickBatch(filter('sa'),filter('salt'))");
+  assert.deepEqual(await tab.evaluate('sent'), ['s']);
+  await tab.evaluate('settle()');
+  assert.deepEqual(await tab.evaluate('sent'), ['s','salt']);
+  await tab.evaluate('pane.dispose(); client.dispose()');
+});
+
+test('Library boundary discards queued edits on replacement and late completion', async t => {
+  const tab = await libraryBoundary(t);
+  await tab.evaluate("clickBatch(filter('some')); client.peer.actions = {...client.peer.actions}; settle()");
+  assert.deepEqual(await tab.evaluate('[sent,notices.length]'), [['s'],0]);
+  await tab.evaluate('pane.dispose(); client.dispose()');
+});
+
+test('Library boundary reports terminal failure and permits a fresh choice', async t => {
+  const tab = await libraryBoundary(t);
+  await tab.evaluate("finish({state:'failed',error:{code:'permission-denied'}})");
+  await t.waitFor(async () => assert.equal(await tab.evaluate('notices.length'),1), {timeout:5000});
+  assert.deepEqual(await tab.evaluate('sent'), ['s']);
+  await tab.evaluate("clickBatch(filter('sage'))");
+  assert.deepEqual(await tab.evaluate('sent'), ['s','sage']);
+  await tab.evaluate('pane.dispose(); client.dispose()');
+});
+
+test('Library boundary keeps separate commands in mixed batch order', async t => {
+  const tab = await libraryBoundary(t);
+  await tab.evaluate(`{
+    settle();
+    client.peer.actions.once = async (target,args) => {
+      sent.push(args.query ?? args.section);
+      return {state:'succeeded'};
+    };
+  }`);
+  await tab.evaluate(`clickBatch(filter('sun'),
+    {action:'open_library',resource:root,argument:{section:'history'}},filter('sea'))`);
+  assert.deepEqual(await tab.evaluate('sent'), ['s','sun','history','sea']);
+  await tab.evaluate('pane.dispose(); client.dispose()');
+});
+
+test('Library boundary checks the provider after exact resolution before issuing', async t => {
+  const tab = await libraryBoundary(t);
+  await tab.evaluate('settle()');
+  await tab.evaluate(`{
+    const resolve = client.resolveTarget;
+    client.resolveTarget = async (...args) => {
+      const target = await resolve(...args);
+      client.peer.actions = {...client.peer.actions};
+      return target;
+    };
+    clickBatch(filter('stone'));
+  }`);
+  assert.deepEqual(await tab.evaluate('[lookups,sent]'), [2,['s']]);
+  await tab.evaluate('pane.dispose(); client.dispose()');
+});
+
+test('Library boundary applies only the final query after Bookmarks succeeds', async t => {
+  const tab = await libraryBoundary(t, true);
+  await tab.evaluate("clickBatch(filter('s')); clickBatch(filter('sa')); clickBatch(filter('sage'))");
+  assert.deepEqual(await tab.evaluate('[sent,lookups]'), [['bookmarks'],1]);
+  await tab.evaluate('settle()');
+  assert.deepEqual(await tab.evaluate('[sent,lookups,notices.length]'), [['bookmarks','sage'],2,0]);
+  assert.deepEqual(await tab.evaluate('targets'), ['open_library','set_library_filter'].map(action => ({
+    provider:'so.tilo.browser',address:{resource:'tl:so.tilo.browser:root-hh26i3w2',action},
+  })));
+  await tab.evaluate('pane.dispose(); client.dispose()');
+});
+
+test('Library boundary switches section after a pending filter', async t => {
+  const tab = await libraryBoundary(t);
+  await tab.evaluate("clickBatch(openSection('history')); settle()");
+  assert.deepEqual(await tab.evaluate('[sent,lookups,notices.length]'), [['s','history'],2,0]);
+  assert.deepEqual(await tab.evaluate('targets'), ['set_library_filter','open_library'].map(action => ({
+    provider:'so.tilo.browser',address:{resource:'tl:so.tilo.browser:root-hh26i3w2',action},
+  })));
+  await tab.evaluate('pane.dispose(); client.dispose()');
+});
+
+test('Library boundary lets independent Find run during pending Bookmarks', async t => {
+  const tab = await libraryBoundary(t, true);
+  await tab.evaluate(`{
+    const find = text => ({resource:'tl:so.tilo.browser:pages/oak',action:'find_in_page',argument:{text}});
+    clickBatch(filter('sage')); clickBatch(find('one'),find('two'));
+  }`);
+  assert.deepEqual(await tab.evaluate('sent'), ['bookmarks','one','two']);
+  await tab.evaluate('settle()');
+  assert.deepEqual(await tab.evaluate('sent'), ['bookmarks','one','two','sage']);
+  await tab.evaluate('pane.dispose(); client.dispose()');
+});
+
+for (const [name,outcome] of [
+  ['refusal',{state:'failed',error:{code:'permission-denied'}}],
+  ['cancellation',{state:'cancelled'}],
+  ['disconnect',null],
+  ['lost reply',{state:'failed',error:{code:'unanswered'}}],
+]) test('Library boundary holds the dependent query after section ' + name, async t => {
+  const tab = await libraryBoundary(t,true);
+  await tab.evaluate("clickBatch(filter('rose'))");
+  await tab.evaluate(outcome ? `finish(${JSON.stringify(outcome)})` : 'disconnect()');
+  await t.waitFor(async () => assert.equal(await tab.evaluate('notices.length'),1), {timeout:5000});
+  assert.deepEqual(await tab.evaluate('[sent,lookups]'), [['bookmarks'],1]);
+  await tab.evaluate("clickBatch(openSection('history'))");
+  const message = name === 'refusal' ? /Berechtigung/ : name === 'cancellation' ? /abgebrochen/ : /nicht bestätigt/;
+  assert.match(await tab.evaluate('notices[0].title'), message);
+  if (!outcome || name === 'lost reply') {
+    await t.waitFor(async () => assert.equal(await tab.evaluate('notices.length'),2), {timeout:5000});
+    assert.deepEqual(await tab.evaluate('[sent,lookups]'), [['bookmarks'],1]);
+  } else {
+    assert.deepEqual(await tab.evaluate('[sent,lookups]'), [['bookmarks','history'],2]);
+  }
+  await tab.evaluate('pane.dispose(); client.dispose()');
+});
+
+test('Library boundary never sends a dependent query after hiding the opening', async t => {
+  const tab = await libraryBoundary(t,true);
+  await tab.evaluate("clickBatch(filter('rose')); pane.setVisible(false); pane.setVisible(true); settle()");
+  assert.deepEqual(await tab.evaluate('[sent,lookups,notices.length]'), [['bookmarks'],1,0]);
+  await tab.evaluate('pane.dispose(); client.dispose()');
+});
+
+for (const section of ['history','downloads','extensions']) {
+  test('Library boundary returns to Bookmarks after queued ' + section, async t => {
+    const tab = await libraryBoundary(t,true);
+    await tab.evaluate(`clickBatch(openSection('${section}')); clickBatch(filter('ro'));
+      clickBatch(filter('rose')); clickBatch(openSection('bookmarks'))`);
+    assert.deepEqual(await tab.evaluate('sent'), ['bookmarks']);
+    await tab.evaluate('settle()');
+    assert.deepEqual(await tab.evaluate('[sent,lookups,notices.length]'),
+      [['bookmarks',section,'rose','bookmarks'],4,0]);
+    assert.deepEqual(await tab.evaluate('targets'), ['open_library','open_library','set_library_filter','open_library']
+      .map(action => ({provider:'so.tilo.browser',address:{resource:'tl:so.tilo.browser:root-hh26i3w2',action}})));
+    await tab.evaluate('pane.dispose(); client.dispose()');
+  });
+}
+
+test('Library boundary honours a final Bookmarks choice without a filter', async t => {
+  const tab = await libraryBoundary(t,true);
+  await tab.evaluate("clickBatch(openSection('history')); clickBatch(openSection('bookmarks')); settle()");
+  assert.deepEqual(await tab.evaluate('[sent,lookups,notices.length]'), [['bookmarks','history','bookmarks'],3,0]);
+  await tab.evaluate('pane.dispose(); client.dispose()');
+});
+
+for (const state of ['hidden','retired','refused','unknown']) {
+  test('Library boundary cancels the queued return when ' + state, async t => {
+    const tab = await libraryBoundary(t,true);
+    await tab.evaluate("clickBatch(openSection('history')); clickBatch(filter('rose')); clickBatch(openSection('bookmarks'))");
+    if (state === 'hidden') await tab.evaluate('pane.setVisible(false); pane.setVisible(true); settle()');
+    if (state === 'retired') await tab.evaluate('client.peer.actions.retired = AbortSignal.abort(); settle()');
+    if (state === 'refused') await tab.evaluate("finish({state:'failed',error:{code:'permission-denied'}})");
+    if (state === 'unknown') await tab.evaluate('disconnect()');
+    if (state === 'refused' || state === 'unknown') {
+      await t.waitFor(async () => assert.equal(await tab.evaluate('notices.length'),1), {timeout:5000});
+      assert.match(await tab.evaluate('notices[0].title'), state === 'refused' ? /Berechtigung/ : /nicht bestätigt/);
+    }
+    assert.deepEqual(await tab.evaluate('[sent,lookups]'), [['bookmarks'],1]);
+    await tab.evaluate('pane.dispose(); client.dispose()');
+  });
+}
+
+test('Library boundary drops dependent switches on catalogue expiry and allows a fresh choice', async t => {
+  const tab = await libraryBoundary(t,true);
+  await tab.evaluate('settle()');
+  await tab.evaluate(`{
+    const lookup = client.peer.actions.catalogue;
+    client.peer.actions.catalogue = () => new Promise((resolve,reject) => {
+      window.expire = () => {
+        client.peer.actions.catalogue = lookup;
+        reject(Object.assign(new Error('unanswered'),{code:'unanswered'}));
+      };
+    });
+    clickBatch(openSection('bookmarks'));
+  }`);
+  await t.waitFor(async () => assert.equal(await tab.evaluate('typeof expire'), 'function'), {timeout:5000});
+  await tab.evaluate("clickBatch(openSection('history')); clickBatch(openSection('bookmarks')); expire()");
+  await t.waitFor(async () => assert.equal(await tab.evaluate('notices.length'),1), {timeout:5000});
+  assert.deepEqual(await tab.evaluate('sent'), ['bookmarks']);
+  await tab.evaluate("clickBatch(openSection('history'))");
+  assert.deepEqual(await tab.evaluate('sent'), ['bookmarks','history']);
+  await tab.evaluate('pane.dispose(); client.dispose()');
 });
