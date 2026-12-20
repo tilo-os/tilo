@@ -194,7 +194,17 @@ fn a_dock_on_the_foot_magnifies_under_the_pointer() {
         near + 6 < far,
         "window shadow below {bottom}: {near} to {far}"
     );
-    assert!(far.abs_diff(lightness(1060, 782)) < 4);
+    // The wallpaper changes tone across the desktop. Check for a seam
+    // along the shadow's falloff, past the frame's antialiased rim.
+    for y in bottom + 5..782 {
+        let step = lightness(900, y).abs_diff(lightness(900, y + 1));
+        assert!(step < 4, "window shadow jumps by {step} at row {y}");
+    }
+    // At the foot, crossing the right edge of the frame must also be smooth.
+    for x in (900..1060).step_by(20) {
+        let step = lightness(x, 782).abs_diff(lightness(x + 20, 782));
+        assert!(step < 4, "shadow edge at column {x} jumps by {step}");
+    }
     for theme in ["dark", "light"] {
         let path = out.join(format!("dock-bottom-magnified-{theme}.png"));
         assert!(
