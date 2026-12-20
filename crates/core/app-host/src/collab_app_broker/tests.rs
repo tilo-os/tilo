@@ -279,6 +279,8 @@ impl tilo_broker_core::workspace_commits::WorkspaceCommits for DropOtherBrokerOn
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DirectoryResolveMode {
+    History,
+    Legacy,
     Found,
     Stale,
     NotFound,
@@ -323,6 +325,11 @@ impl TestActionDirectory {
 
     fn row(&self) -> runtime_collab::ActionDirectoryRow {
         let contract = self.contract();
+        let verb = if self.resolve_mode == DirectoryResolveMode::History {
+            "undo"
+        } else {
+            "open"
+        };
         let descriptor = runtime_collab::ActionDescriptor {
             did: None,
             state: tilo_actions::ActionState::default(),
@@ -332,7 +339,7 @@ impl TestActionDirectory {
                 kind: "workspace".into(),
                 key: "atlas".into(),
             }),
-            address: tilo_actions::ActionAddress::new("workspace:atlas", "open"),
+            address: tilo_actions::ActionAddress::new("workspace:atlas", verb),
             resource_kind: "workspace".into(),
             resource_label: "Atlas".into(),
             action_label: "Open Atlas".into(),
@@ -357,7 +364,7 @@ impl TestActionDirectory {
             has_children: false,
             visibility: Some(runtime_collab::RowVisibility {
                 governing_kind: Some(self.operation),
-                action: "open".into(),
+                action: verb.into(),
                 contract,
             }),
         }
@@ -371,7 +378,7 @@ struct TestActionDirectoryServer {
 impl wire::DirectorySource for TestActionDirectoryServer {
     fn query(
         &self,
-        _query: runtime_collab::ActionDirectoryQuery,
+        query: runtime_collab::ActionDirectoryQuery,
         _max_bytes: u32,
     ) -> wire::Asked<runtime_collab::ActionDirectoryPage> {
         let mut state = self.state.borrow_mut();
@@ -383,13 +390,19 @@ impl wire::DirectorySource for TestActionDirectoryServer {
             }
             return Box::pin(std::future::ready(Err(runtime_collab::PUBLISHING.into())));
         }
+        let history = state.resolve_mode == DirectoryResolveMode::History;
+        let more = history && query.cursor.is_empty();
         let page = runtime_collab::ActionDirectoryPage {
             revision: state.revision.clone(),
-            rows: vec![state.row()],
-            next_cursor: Vec::new(),
-            exhausted: true,
+            rows: if history && !more {
+                Vec::new()
+            } else {
+                vec![state.row()]
+            },
+            next_cursor: if more { vec![1] } else { Vec::new() },
+            exhausted: !more,
             stale_cursor: false,
-            budget_exhausted: false,
+            budget_exhausted: more,
         };
         Box::pin(std::future::ready(Ok(page)))
     }
@@ -410,9 +423,15 @@ impl wire::DirectorySource for TestActionDirectoryServer {
         }
         let resolution = match state.resolve_mode {
             // As a current owner does: the revision it resolved at.
-            DirectoryResolveMode::Found => runtime_collab::ActionDirectoryResolution::Found {
+            DirectoryResolveMode::Found | DirectoryResolveMode::History => {
+                runtime_collab::ActionDirectoryResolution::Found {
+                    row: Box::new(state.row()),
+                    revision: Some(state.revision.clone()),
+                }
+            }
+            DirectoryResolveMode::Legacy => runtime_collab::ActionDirectoryResolution::Found {
                 row: Box::new(state.row()),
-                revision: Some(state.revision.clone()),
+                revision: None,
             },
             DirectoryResolveMode::Stale => runtime_collab::ActionDirectoryResolution::StaleRevision,
             DirectoryResolveMode::NotFound => runtime_collab::ActionDirectoryResolution::NotFound,

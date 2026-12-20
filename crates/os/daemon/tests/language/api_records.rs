@@ -317,13 +317,35 @@ fn every_message_a_long_conversation_lists_is_read_at_its_path() {
     });
 }
 
-/// The paths a `tilo_ls` answer lists, in order.
-fn listed_paths(reply: &Value) -> Vec<String> {
+/// Follow the address the directory actually published. A message body is
+/// rich text, and two distinct messages can have exactly the same words.
+async fn read_message(key: &host::Key, workspace: &str, path: &str, body: &str) {
+    let reply = key
+        .tool_structured("tilo_read", &json!({"workspace": workspace, "path": path}))
+        .await;
+    let (text, failed) = said(&reply);
+    assert!(
+        !failed && text.contains(body),
+        "the listed message has its posted body"
+    );
+}
+
+#[derive(PartialEq)]
+struct MessageRow {
+    id: String,
+    path: String,
+}
+
+fn listed_messages(reply: &Value) -> Vec<MessageRow> {
+    assert_ne!(reply["isError"], true);
     reply["structuredContent"]["rows"]
         .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|row| row["path"].as_str().map(str::to_owned))
+        .expect("listed rows")
+        .iter()
+        .map(|row| MessageRow {
+            id: row["id"].as_str().expect("message id").to_owned(),
+            path: row["path"].as_str().expect("message address").to_owned(),
+        })
         .collect()
 }
 
@@ -357,73 +379,106 @@ fn a_listing_read_on_after_a_change_carries_on_after_the_row_it_stood_at() {
             .await
             .unwrap_or_else(|refused| panic!("Chat starts with no window: {refused:?}"));
         let conversation = format!("{CHAT}/{}", did_channel(&key, &workspace, "paged").await);
-        for index in 0..ROWS {
-            act(
+        let mut bodies: Vec<_> = (0..ROWS).map(|i| format!("row {i} end")).collect();
+        for body in &bodies {
+            did(
                 &key,
                 &workspace,
                 &conversation,
                 "send",
-                &json!({"body": format!("row {index} end")}),
+                &json!({"body": body}),
             )
             .await;
         }
         let first = list_page(&key, &workspace, &conversation, None, PAGE).await;
-        assert_ne!(first["isError"], true, "{first}");
-        let mut listed = listed_paths(&first);
+        let mut listed = listed_messages(&first);
+        assert_eq!(listed.len(), PAGE);
+        let anchor = &listed[PAGE - 1].path;
         let mut cursor = first["structuredContent"]["next_cursor"]
             .as_str()
             .map(str::to_owned);
-        // The app publishes a change between two pages: one more row, wherever it lands among
-        // the rows the listing already stood past.
-        act(
+        assert!(cursor.is_some());
+        read_message(&key, &workspace, anchor, &bodies[PAGE - 1]).await;
+        let midway = "a row posted midway";
+        did(
             &key,
             &workspace,
             &conversation,
             "send",
-            &json!({"body": "a row posted midway"}),
+            &json!({"body":midway}),
         )
         .await;
+        bodies.push(midway.to_owned());
+        read_message(&key, &workspace, anchor, &bodies[PAGE - 1]).await;
+
+        // Finish the original cursor before ever starting a new listing.
+        let mut visited = std::collections::BTreeSet::new();
         while let Some(at) = cursor {
+            assert!(visited.insert(at.clone()), "the cursor advances");
             let reply = list_page(&key, &workspace, &conversation, Some(&at), PAGE).await;
-            assert_ne!(reply["isError"], true, "{reply}");
-            listed.extend(listed_paths(&reply));
+            let page = listed_messages(&reply);
+            // The conversation's own actions follow its rows on the same cursor.
+            let actions = reply["structuredContent"]["actions"]
+                .as_array()
+                .expect("listed actions");
+            assert!((1..=PAGE).contains(&(page.len() + actions.len())));
+            listed.extend(page);
+            assert!(listed.len() <= bodies.len());
             cursor = reply["structuredContent"]["next_cursor"]
                 .as_str()
                 .map(str::to_owned);
         }
-        // The pages in order hold every row the conversation had, once each, and the row posted
-        // between them at its end: no row repeated, none skipped. The rows are read at the paths
-        // the listing names, whose directory is the one the first page's first row came under.
-        let base = listed
-            .first()
-            .and_then(|row| row.strip_suffix("/row 0 end"))
-            .unwrap_or_else(|| {
-                panic!("the first page lists the conversation's first row: {listed:?}")
-            })
-            .to_owned();
-        let expected: Vec<String> = (0..ROWS)
-            .map(|index| format!("{base}/row {index} end"))
-            .chain(std::iter::once(format!("{base}/a row posted midway")))
-            .collect();
-        assert_eq!(
-            listed, expected,
-            "each page carries on after the row the one before stood at"
-        );
-        let unique: std::collections::BTreeSet<&String> = listed.iter().collect();
-        // Every row that was there throughout is read once, at its listed path.
-        for index in 0..ROWS {
-            let body = format!("row {index} end");
-            let mut found = 0;
-            for at in &unique {
-                let reply = key
-                    .tool_structured("tilo_read", &json!({"workspace": workspace, "path": at}))
-                    .await;
-                if said(&reply).0.contains(&body) {
-                    found += 1;
-                }
-            }
-            assert_eq!(found, 1, "{body:?} is listed once, not {found}");
+        assert_eq!(listed.len(), bodies.len());
+        let mut ids = std::collections::BTreeSet::new();
+        let mut paths = std::collections::BTreeSet::new();
+        for (row, body) in listed.iter().zip(&bodies) {
+            assert!(ids.insert(&row.id) && paths.insert(&row.path));
+            read_message(&key, &workspace, &row.path, body).await;
         }
+
+        // A fresh listing distinguishes equal messages. Undo just the second
+        // send and require every previous address to survive in order.
+        let (status, sent) = in_run(
+            &key,
+            &workspace,
+            (&conversation, "send"),
+            &json!({"body":midway}),
+            "Repeated words",
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(sent["status"], "ok");
+        let run = sent["invocation"]
+            .as_str()
+            .expect("the second send has a run");
+        let fresh = list_page(&key, &workspace, &conversation, None, ROWS + 3).await;
+        let both = listed_messages(&fresh);
+        assert_eq!(both.len(), listed.len() + 1);
+        assert!(both.starts_with(&listed));
+        assert!(ids.insert(&both[ROWS + 1].id) && paths.insert(&both[ROWS + 1].path));
+        for row in &both[ROWS..] {
+            read_message(&key, &workspace, &row.path, midway).await;
+        }
+        let (status, undone) = key
+            .post(
+                &format!("/v1/workspaces/{workspace}/invocations/{run}/undo"),
+                &json!({}),
+            )
+            .await;
+        assert_eq!(status, 200);
+        assert_eq!(undone["status"], "ok");
+        let after = list_page(&key, &workspace, &conversation, None, ROWS + 3).await;
+        assert!(listed_messages(&after) == listed);
+        read_message(&key, &workspace, &listed[ROWS].path, midway).await;
+        let (again, _) = key
+            .post(
+                &format!("/v1/workspaces/{workspace}/invocations/{run}/undo"),
+                &json!({}),
+            )
+            .await;
+        assert_eq!(again, 422);
+        let kept = list_page(&key, &workspace, &conversation, None, ROWS + 3).await;
+        assert!(listed_messages(&kept) == listed);
     });
 }
 

@@ -549,6 +549,19 @@ impl AppBrokerState {
         }
     }
 
+    fn complete_successful_read(
+        &self,
+        pending: &PendingInvocation,
+        update: &tilo_actions::InvocationUpdate,
+    ) {
+        if matches!(update, tilo_actions::InvocationUpdate::Succeeded { .. })
+            && let Some(attempt) = &pending.read_attempt
+            && let Some(records) = self.invocations.get()
+        {
+            records.completed_read(&update.invocation(), attempt);
+        }
+    }
+
     #[expect(
         clippy::significant_drop_tightening,
         reason = "the pending entry borrows the registry until it is staged; the lint misreads the borrow"
@@ -618,6 +631,7 @@ impl AppBrokerState {
         pending.last_activity = tilo_clock::now();
         pending.last_sequence = next_sequence;
         pending.update = update.clone();
+        state.complete_successful_read(pending, &update);
         state.publish_pending_activity(pending, &update);
         state.invocation_changed();
         if update.is_terminal() {

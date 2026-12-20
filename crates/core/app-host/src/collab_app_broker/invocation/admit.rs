@@ -513,6 +513,24 @@ impl AppBrokerState {
             tx,
             update: tilo_actions::InvocationUpdate::Accepted { invocation },
             prepared_effect: Arc::default(),
+            read_attempt: original_request.and_then(|request| {
+                if request.invocation != invocation
+                    || offered.1.kind != tilo_actions::OperationKind::View
+                    || request.target.address != offered.1.address
+                    || request
+                        .revision
+                        .as_deref()
+                        .is_some_and(|chosen| Some(chosen) != revision)
+                {
+                    return None;
+                }
+                self.invocations.get()?.admit_read(
+                    request,
+                    &offered.0.route.cluster_id,
+                    caller?,
+                    &offered.1.contract,
+                )
+            }),
             last_sequence: 0,
             actor: actor.actor().clone(),
             cancellable: offered.1.contract.execution.cancellable(),

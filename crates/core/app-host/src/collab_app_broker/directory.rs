@@ -1549,6 +1549,17 @@ impl AppBrokerState {
             .resolve((revision, resource, action), Self::DIRECTORY_MAX_BYTES)
             .await
             .map_err(unserved)?;
+        // A legacy owner may omit its revision for an explicitly named
+        // target. A different revision is positive evidence of replacement.
+        if let runtime_collab::ActionDirectoryResolution::Found {
+            revision: Some(actual),
+            ..
+        } = &decoded
+            && !revision.is_empty()
+            && actual != revision
+        {
+            return Ok(runtime_collab::ActionDirectoryResolution::StaleRevision);
+        }
         match decoded {
             runtime_collab::ActionDirectoryResolution::Found {
                 row,

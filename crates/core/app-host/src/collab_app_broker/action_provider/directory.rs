@@ -472,7 +472,8 @@ fn directory_page(
                 ..CataloguePage::default()
             };
             match resolution {
-                runtime_collab::ActionDirectoryResolution::Found { row, .. } => {
+                runtime_collab::ActionDirectoryResolution::Found { row, revision } => {
+                    page.revision = revision.unwrap_or_default();
                     page.rows.push(directory_row(root, &row)?);
                 }
                 runtime_collab::ActionDirectoryResolution::StaleRevision => {

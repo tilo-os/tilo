@@ -20,6 +20,7 @@ tilo-actions = { version = "0.1.0", path = "../actions" }
 tilo-action-calls = { version = "0.1.0", path = "../action-calls" }
 tilo-action-policy = { version = "0.1.0", path = "../action-policy" }
 tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock" }
+tilo-rt = { version = "0.1.0", path = "../../platform/tilo-rt" }
 hex.workspace = true
 serde_json.workspace = true
 uuid.workspace = true

@@ -199,7 +199,10 @@ pub struct Recorded {
     /// What it changed was taken back, through its record's own history.
     pub undone: bool,
     /// Its own provider succeeded, even if another call it made still needs a retry.
+    admission: Arc<()>,
+    reversing: Reversal,
     own_taken: Option<TakenBack>,
+    read: ReadState,
     /// Its answer is a secret ([`tilo_actions::SECRET_ANSWER_TAG`]): the record keeps neither what it
     /// was asked with nor what it answered, only that it was answered.
     pub secret: bool,
@@ -408,6 +411,7 @@ struct Following {
 
 #[derive(Default)]
 struct Kept {
+    observations: Vec<std::sync::Weak<dyn CloseObservation>>,
     following: HashMap<InvocationId, Following>,
     /// Shutdown is final for this log. A late response must not reconnect
     /// it to a provider of the previous person.
@@ -517,6 +521,17 @@ fn kept_refreshed(
     }
 }
 
+/// A single live admission. Keeps no arguments or caller data.
+#[derive(Clone)]
+pub struct ReadAttempt(Arc<()>);
+
+#[derive(Clone)]
+enum ReadState {
+    Unknown,
+    Pending(ReadAttempt),
+    Completed,
+}
+
 impl Invocations {
     fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
@@ -535,6 +550,7 @@ impl Invocations {
     pub fn close_routes(&self) {
         let mut kept = self.kept();
         kept.routes_closed = true;
+        let observations = std::mem::take(&mut kept.observations);
         let following = std::mem::take(&mut kept.following);
         let routes = kept
             .by_id
@@ -545,6 +561,9 @@ impl Invocations {
         // A provider's teardown may itself finish calls in this log.
         drop(kept);
         drop(routes);
+        for observation in observations.into_iter().filter_map(|weak| weak.upgrade()) {
+            observation.close();
+        }
         for follow in following.into_values() {
             (follow.finished)();
         }
@@ -830,7 +849,10 @@ impl Invocations {
             spend: None,
             steps_under: None,
             undone: false,
+            admission: Arc::new(()),
+            reversing: Reversal::Idle,
             own_taken: None,
+            read: ReadState::Unknown,
             secret,
             waiting_reason: None,
             executing_device: route.as_ref().and_then(|_| self.device.get().copied()),
@@ -850,6 +872,8 @@ impl Invocations {
             // A run that waited for a device turns into the run once one takes it.
             if let Some(route) = recorded.route {
                 let waited = known.waiting_reason.take().is_some() || known.route.is_none();
+                known.read = ReadState::Unknown;
+                known.admission = Arc::new(());
                 known.route = Some(route);
                 known.executing_device = recorded.executing_device;
                 if waited {
@@ -1110,6 +1134,62 @@ impl Invocations {
         }
     }
 
+    /// Bind a record read to this delivery only. A replacement admission
+    /// invalidates the previous answer even when its request is identical.
+    pub fn admit_read(
+        &self,
+        request: &InvokeRequest,
+        workspace: &str,
+        caller: &Caller,
+        contract: &tilo_actions::ActionContract,
+    ) -> Option<ReadAttempt> {
+        let mut kept = self.kept();
+        let row = Arc::make_mut(kept.by_id.get_mut(&request.invocation)?);
+        row.read = ReadState::Unknown;
+        if row.workspace.as_deref() != Some(workspace)
+            || row.route.as_ref().map(|route| &route.1) != Some(caller)
+            || row.secret
+            || !row.sealed.is_empty()
+            || contract.kind != tilo_actions::ActionKind::Read
+            || !contract.reads_resource()
+            || !contract.effects.is_empty()
+            || contract.can_be_undone()
+            || contract.leaves()
+            || contract
+                .tags
+                .iter()
+                .any(|tag| tag == tilo_actions::IRREVERSIBLE_TAG)
+            || contract.field.is_some()
+            || contract.creates.is_some()
+        {
+            return None;
+        }
+        // The admitted call carries evidence in its context that the
+        // earlier record need not have. Compare the call, never use that
+        // evidence as identity. The route caller above is authenticated.
+        let mut recorded = row.request.clone();
+        if let (Some(before), Some(after)) = (&mut recorded.context, &request.context) {
+            before.signed.clone_from(&after.signed);
+        }
+        if !recorded.same_invocation(request) {
+            return None;
+        }
+        let attempt = ReadAttempt(Arc::new(()));
+        row.read = ReadState::Pending(attempt.clone());
+        drop(kept);
+        Some(attempt)
+    }
+
+    /// Only a successful terminal from the same live admission qualifies.
+    pub fn completed_read(&self, id: &InvocationId, attempt: &ReadAttempt) {
+        if let Some(row) = self.kept().by_id.get_mut(id)
+            && let ReadState::Pending(current) = &row.read
+            && Arc::ptr_eq(&current.0, &attempt.0)
+        {
+            Arc::make_mut(row).read = ReadState::Completed;
+        }
+    }
+
     /// Note that the model call `id` made cost `spend`: what the model endpoint writes as it
     /// answers, so the listing says what a run paid for.
     pub fn note_spend(&self, id: &InvocationId, spend: Spend) {
@@ -1366,7 +1446,7 @@ impl Invocations {
     }
 
     /// Take back what the calls `asked` changed, and say so of their records: their own changes
-    /// and those of every call made on their behalf ([`Self::steps_of`]), each through the
+    /// and those of every call made on their behalf ([`Self::selected`]), each through the
     /// history of the record that call changed. One call, or every call of a work group. They are
     /// taken back only when every one of them was; otherwise the answer says which were and which
     /// were not, and why, and asking again takes back what is left. The answer names what someone
@@ -1385,10 +1465,79 @@ impl Invocations {
         }
         let (complete, answer) = pending();
         let records = Arc::clone(records);
-        let shares = records.steps_of(&left);
-        taken_in_turn(shares, Vec::new(), move |outcomes| {
-            let result = settled(&outcomes);
-            records.note_taken(&left, &outcomes, result.is_ok());
+        let mut kept = records.kept();
+        if kept.routes_closed
+            || asked.iter().any(|old| {
+                kept.by_id.get(&old.request.invocation).is_none_or(|now| {
+                    !Arc::ptr_eq(&now.admission, &old.admission)
+                        || now.seq != old.seq
+                        || now.undone != old.undone
+                        || now.workspace != old.workspace
+                })
+            })
+        {
+            return Pending::ready(Err(ActionCallError::NotReady));
+        }
+        let shares = Self::selected(&kept, &left);
+        let reserved: HashMap<_, _> = left
+            .iter()
+            .copied()
+            .chain(shares.iter().map(|s| s.invocation))
+            .filter_map(|id| {
+                kept.by_id
+                    .get(&id)
+                    .map(|row| (id, (row.seq, row.admission.clone())))
+            })
+            .collect();
+        if reserved.keys().any(|id| {
+            kept.by_id
+                .get(id)
+                .is_none_or(|row| row.reversing != Reversal::Idle)
+        }) {
+            return Pending::ready(Err(ActionCallError::NotReady));
+        }
+        for id in reserved.keys() {
+            if let Some(row) = kept.by_id.get_mut(id) {
+                Arc::make_mut(row).reversing = Reversal::Pending;
+            }
+        }
+        drop(kept);
+        let owner = Arc::new(Reservation {
+            records: records.clone(),
+            reserved,
+        });
+        taken_in_turn(owner.clone(), shares, Vec::new(), move |outcomes| {
+            let mut kept = records.kept();
+            if kept.routes_closed {
+                drop(kept);
+                return complete.complete(Err(ActionCallError::NotReady));
+            }
+            let current = owner.current(&kept);
+            for (&id, &(seq, _)) in &owner.reserved {
+                if let Some(row) = kept.by_id.get_mut(&id)
+                    && row.seq == seq
+                {
+                    Arc::make_mut(row).reversing = Reversal::Idle;
+                }
+            }
+            // Lost settlement after dispatch cannot safely authorize a second send.
+            for (share, result) in &outcomes {
+                if share.sent.load(std::sync::atomic::Ordering::Acquire)
+                    && (!current || matches!(result, Err(ActionCallError::Unavailable { .. })))
+                    && let Some(row) = kept.by_id.get_mut(&share.invocation)
+                    && row.seq == share.seq
+                {
+                    Arc::make_mut(row).reversing = Reversal::Uncertain;
+                }
+            }
+            let result = if current {
+                let result = settled(&outcomes);
+                Self::note_taken(&mut kept, &left, &outcomes, result.is_ok());
+                result
+            } else {
+                Err(ActionCallError::NotReady)
+            };
+            drop(kept);
             complete.complete(result);
         });
         answer
@@ -1422,9 +1571,12 @@ impl Invocations {
     /// The calls whose changes taking `ids` back takes back, newest first: `ids` themselves, and
     /// every call made on their behalf ([`InvokeRequest::on_behalf_of`]), and on theirs, as the
     /// device recorded them. Each is taken back where it ran, by its own invocation id.
+    #[cfg(test)]
     fn steps_of(&self, ids: &[InvocationId]) -> Vec<Share> {
+        Self::selected(&self.kept(), ids)
+    }
+    fn selected(kept: &Kept, ids: &[InvocationId]) -> Vec<Share> {
         let (order, records): (Vec<InvocationId>, Vec<Arc<Recorded>>) = {
-            let kept = self.kept();
             (
                 kept.order.values().copied().collect(),
                 kept.by_id.values().cloned().collect(),
@@ -1455,9 +1607,15 @@ impl Invocations {
             .rev()
             .filter(|id| serving.contains(id))
             .filter_map(|id| by_id.get(id))
+            // Expand first. A read has no inverse of its own, but a call it
+            // made can have one. Keep all management checks on the roots.
+            .filter(|row| !matches!(row.read, ReadState::Completed))
             // One no device ran changed nothing to take back.
             .filter_map(|recorded| {
                 Some(Share {
+                    admission: recorded.admission.clone(),
+                    seq: recorded.seq,
+                    sent: Arc::default(),
                     invocation: recorded.request.invocation,
                     already_taken: recorded.own_taken.clone(),
                     at: recorded.request.target.provider.clone(),
@@ -1470,8 +1628,7 @@ impl Invocations {
 
     /// A refusal leaves that call and every run containing it outstanding.
     /// Keep successful shares so a retry never undoes a provider's work twice.
-    fn note_taken(&self, roots: &[InvocationId], outcomes: &[Outcome], complete: bool) {
-        let mut kept = self.kept();
+    fn note_taken(kept: &mut Kept, roots: &[InvocationId], outcomes: &[Outcome], complete: bool) {
         let mut pending = std::collections::HashSet::new();
         for (share, outcome) in outcomes {
             if let Ok(value) = outcome {
@@ -1671,9 +1828,33 @@ impl Invocations {
     }
 }
 
+/// An unavailable answer after dispatch is not evidence that a retry is safe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reversal {
+    Idle,
+    Pending,
+    Uncertain,
+}
+struct Reservation {
+    records: Arc<Invocations>,
+    reserved: HashMap<InvocationId, (u64, Arc<()>)>,
+}
+impl Reservation {
+    fn current(&self, kept: &Kept) -> bool {
+        !kept.routes_closed
+            && self.reserved.iter().all(|(id, (seq, stamp))| {
+                kept.by_id
+                    .get(id)
+                    .is_some_and(|r| r.seq == *seq && Arc::ptr_eq(stamp, &r.admission))
+            })
+    }
+}
 /// One call whose changes an invocation's take-back takes back: its invocation id, the provider
 /// it ran at and the resource it acted on, and the route it runs at.
 struct Share {
+    admission: Arc<()>,
+    seq: u64,
+    sent: Arc<std::sync::atomic::AtomicBool>,
     invocation: InvocationId,
     already_taken: Option<TakenBack>,
     at: String,
@@ -1686,6 +1867,7 @@ type Outcome = (Share, Result<Option<serde_json::Value>, ActionCallError>);
 
 /// Take back `shares` one after the other, from the first, and call `done` with how each went.
 fn taken_in_turn(
+    owner: Arc<Reservation>,
     mut shares: Vec<Share>,
     mut outcomes: Vec<Outcome>,
     done: impl FnOnce(Vec<Outcome>) + Send + 'static,
@@ -1706,14 +1888,35 @@ fn taken_in_turn(
         root: None,
         near: Some(&share.resource),
     };
-    take_back_run(&share.route, &at, &share.invocation.0.to_string(), None).then(move |taken| {
+    // A stale reservation or pre-dispatch deadline ends this traversal. A provider refusal
+    // or a dispatched operation still settles through the usual retry accounting.
+    let stop_traversal = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    lookup_history(
+        &share.route,
+        &at,
+        &share.invocation.0.to_string(),
+        None,
+        Some(stop_traversal.clone()),
+        Some(Dispatch {
+            admission: share.admission.clone(),
+            owner: owner.clone(),
+            id: share.invocation,
+            seq: share.seq,
+            sent: share.sent.clone(),
+        }),
+    )
+    .then(move |taken| {
         let taken = taken.unwrap_or_else(|| {
             Err(ActionCallError::Unavailable {
                 reason: "the record did not answer".into(),
             })
         });
         outcomes.push((share, taken));
-        taken_in_turn(shares, outcomes, done);
+        if stop_traversal.load(std::sync::atomic::Ordering::Acquire) {
+            done(outcomes);
+        } else {
+            taken_in_turn(owner, shares, outcomes, done);
+        }
     });
 }
 
@@ -1788,6 +1991,17 @@ pub fn take_back_run(
     run: &str,
     step: Option<&str>,
 ) -> Pending<Result<Option<serde_json::Value>, ActionCallError>> {
+    lookup_history(route, at, run, step, None, None)
+}
+
+fn lookup_history(
+    route: &Route,
+    at: &TakeBack<'_>,
+    run: &str,
+    step: Option<&str>,
+    stop_traversal: Option<Arc<std::sync::atomic::AtomicBool>>,
+    dispatch: Option<Dispatch>,
+) -> Pending<Result<Option<serde_json::Value>, ActionCallError>> {
     let (provider, runs_as) = route.clone();
     let query = CatalogueQuery {
         provider: Some(at.at.to_owned()),
@@ -1795,46 +2009,374 @@ pub fn take_back_run(
         max_results: MAX_CATALOGUE_PAGE,
         ..CatalogueQuery::default()
     };
-    let run = run.to_owned();
-    let step = step.map(str::to_owned);
-    let root = at.root.map(str::to_owned);
-    let near = at.near.map(str::to_owned);
     let (complete, answer) = pending();
-    provider.query(&runs_as, query).then(move |page| {
-        let found =
-            match page {
-                None => Err(ActionCallError::Unavailable {
-                    reason: "the record did not answer".into(),
-                }),
-                Some(Err(error)) => Err(error),
-                Some(Ok(page)) => undo_action(&page.rows, root.as_deref(), near.as_deref())
-                    .ok_or_else(|| ActionCallError::Refused {
-                        reason: NO_HISTORY.to_owned(),
-                    }),
-            };
-        let (token, address) = match found {
-            Ok(found) => found,
-            Err(error) => {
-                complete.complete(Err(error));
-                return;
-            }
+    HistorySearch {
+        dispatch,
+        stop_traversal,
+        route: (provider, runs_as),
+        query,
+        root: at.root.map(str::to_owned),
+        near: at.near.map(str::to_owned),
+        seen: std::collections::BTreeSet::new(),
+        rows: Vec::new(),
+        until: tilo_clock::now()
+            .checked_add(MAX_REMOTE_WAIT)
+            .unwrap_or_else(tilo_clock::now),
+        run: run.to_owned(),
+        step: step.map(str::to_owned),
+        complete,
+    }
+    .next();
+    answer
+}
+
+// The provider may retain its answer indefinitely. Leave only an empty
+// slot there when this log closes. Drop continuations outside both locks.
+trait CloseObservation: Send + Sync {
+    fn close(&self);
+}
+struct Observation<T>(Mutex<Option<Completer<T>>>);
+impl<T: Send + 'static> Observation<T> {
+    fn register(records: &Invocations) -> (Option<Arc<Self>>, Pending<T>) {
+        let (send, answer) = pending();
+        let slot = Arc::new(Self(Mutex::new(Some(send))));
+        let Some(mut kept) = records.routing() else {
+            return (None, answer);
         };
+        kept.observations.retain(|weak| weak.strong_count() != 0);
+        let erased: Arc<dyn CloseObservation> = slot.clone();
+        kept.observations.push(Arc::downgrade(&erased));
+        drop(kept);
+        (Some(slot), answer)
+    }
+}
+impl<T> Observation<T> {
+    fn take(&self) -> Option<Completer<T>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+}
+impl<T: Send> CloseObservation for Observation<T> {
+    fn close(&self) {
+        drop(self.take());
+    }
+}
+
+#[derive(Clone)]
+struct ScopedRoute {
+    provider: Arc<dyn ActionProvider + Send + Sync>,
+    records: Arc<Invocations>,
+}
+impl ScopedRoute {
+    fn observe_until_close<T: Send + 'static>(&self, source: Pending<T>) -> Pending<T> {
+        let (slot, answer) = Observation::register(&self.records);
+
+        let Some(slot) = slot else {
+            return answer;
+        };
+        let interest = Arc::downgrade(&slot);
+        source.then_while_wanted(
+            move |result| {
+                if let (Some(send), Some(value)) = (slot.take(), result) {
+                    send.complete(value);
+                }
+            },
+            move || {
+                interest.upgrade().is_some_and(|slot| {
+                    slot.0
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .as_ref()
+                        .is_some_and(|send| !send.is_abandoned())
+                })
+            },
+        );
+        answer
+    }
+}
+// settle_with owns a provider while its change signal is parked. Scope
+// that signal too, so shutdown wakes the wait without cancelling the action.
+impl ActionProvider for ScopedRoute {
+    fn query(
+        &self,
+        c: &Caller,
+        q: CatalogueQuery,
+    ) -> Pending<Result<CataloguePage, ActionCallError>> {
+        self.observe_until_close(self.provider.query(c, q))
+    }
+    fn invoke(
+        &self,
+        c: &Caller,
+        q: InvokeRequest,
+    ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+        self.observe_until_close(self.provider.invoke(c, q))
+    }
+    fn observe(&self, c: &Caller, id: &InvocationId) -> Option<InvocationState> {
+        drop(self.records.routing()?);
+        self.provider.observe(c, id)
+    }
+    fn next_change(&self, c: &Caller, id: &InvocationId) -> Option<Pending<()>> {
+        drop(self.records.routing()?);
+        self.provider
+            .next_change(c, id)
+            .map(|p| self.observe_until_close(p))
+    }
+    fn cancel(&self, c: &Caller, id: &InvocationId) -> Pending<Result<(), ActionCallError>> {
+        self.provider.cancel(c, id)
+    }
+}
+
+struct Dispatch {
+    admission: Arc<()>,
+    owner: Arc<Reservation>,
+    id: InvocationId,
+    seq: u64,
+    sent: Arc<std::sync::atomic::AtomicBool>,
+}
+impl Dispatch {
+    fn current(&self, route: &Route, send: bool) -> bool {
+        let kept = self.owner.records.kept();
+        let valid = self.owner.current(&kept)
+            && kept.by_id.get(&self.id).is_some_and(|row| {
+                Arc::ptr_eq(&row.admission, &self.admission)
+                    && row.seq == self.seq
+                    && row.reversing == Reversal::Pending
+                    && row.route.as_ref().is_some_and(|(provider, caller)| {
+                        Arc::ptr_eq(provider, &route.0) && caller == &route.1
+                    })
+            });
+        if valid && send {
+            self.sent.store(true, std::sync::atomic::Ordering::Release);
+        }
+        drop(kept);
+        valid
+    }
+}
+struct HistorySearch {
+    stop_traversal: Option<Arc<std::sync::atomic::AtomicBool>>,
+    dispatch: Option<Dispatch>,
+    route: Route,
+    query: CatalogueQuery,
+    root: Option<String>,
+    near: Option<String>,
+    seen: std::collections::BTreeSet<Vec<u8>>,
+    rows: Vec<tilo_actions::remote::CatalogueRow>,
+    until: tilo_clock::time::Instant,
+    run: String,
+    step: Option<String>,
+    complete: Completer<Result<Option<serde_json::Value>, ActionCallError>>,
+}
+
+impl HistorySearch {
+    fn provider(&self) -> Arc<dyn ActionProvider + Send + Sync> {
+        if let Some(dispatch) = &self.dispatch {
+            Arc::new(ScopedRoute {
+                provider: self.route.0.clone(),
+                records: dispatch.owner.records.clone(),
+            })
+        } else {
+            self.route.0.clone()
+        }
+    }
+    fn expire(self) {
+        if let Some(stop_traversal) = self.stop_traversal {
+            stop_traversal.store(true, std::sync::atomic::Ordering::Release);
+        }
+        self.complete.complete(Err(ActionCallError::Unavailable {
+            reason: "History lookup timed out before Undo was sent".into(),
+        }));
+    }
+    fn next(self) {
+        use tilo_actions::remote::PendingPoll;
+        if self.complete.is_abandoned() {
+            return;
+        }
+        if tilo_clock::now() >= self.until {
+            return self.expire();
+        }
+        if self
+            .dispatch
+            .as_ref()
+            .is_some_and(|d| !d.current(&self.route, false))
+        {
+            if let Some(stop) = self.stop_traversal {
+                stop.store(true, std::sync::atomic::Ordering::Release);
+            }
+            return self.complete.complete(Err(ActionCallError::NotReady));
+        }
+        let mut lookup = self.route.0.query(&self.route.1, self.query.clone());
+        match lookup.poll_ready() {
+            PendingPoll::Ready(value) => self.received(Some(value)),
+            PendingPoll::Abandoned => self.received(None),
+            PendingPoll::Waiting => {
+                drop(tilo_rt::app().spawn(async move {
+                    use std::pin::Pin;
+                    use std::task::Poll;
+                    // Own the pending answer, so expiry releases the provider's interest.
+                    let result = {
+                        let mut shutdown = self
+                            .dispatch
+                            .as_ref()
+                            .map(|d| Observation::<()>::register(&d.owner.records));
+                        let mut gone = std::pin::pin!(self.complete.abandoned());
+                        let mut timer = std::pin::pin!(tilo_rt::sleep(
+                            self.until.saturating_duration_since(tilo_clock::now())
+                        ));
+                        std::future::poll_fn(|cx| {
+                            if shutdown
+                                .as_mut()
+                                .is_some_and(|(_, signal)| Pin::new(signal).poll(cx).is_ready())
+                            {
+                                return Poll::Ready(Some(None));
+                            }
+                            if gone.as_mut().poll(cx).is_ready()
+                                || timer.as_mut().poll(cx).is_ready()
+                            {
+                                return Poll::Ready(None);
+                            }
+                            Pin::new(&mut lookup).poll(cx).map(Some)
+                        })
+                        .await
+                    };
+                    drop(lookup);
+                    if self.complete.is_abandoned() {
+                        return;
+                    }
+                    match result {
+                        Some(value) => self.received(value),
+                        None => self.expire(),
+                    }
+                }));
+            }
+        }
+    }
+    fn received(self, answer: Option<Result<CataloguePage, ActionCallError>>) {
+        if self.complete.is_abandoned() {
+            return;
+        }
+        if tilo_clock::now() >= self.until {
+            return self.expire();
+        }
+        match answer.unwrap_or(Err(ActionCallError::NotReady)) {
+            Err(error) => self.complete.complete(Err(error)),
+            Ok(page) => self.page(page),
+        }
+    }
+
+    fn page(mut self, page: CataloguePage) {
+        let incomplete = || ActionCallError::Unavailable {
+            reason: "The record's history could not be verified".into(),
+        };
+        if let Some(reason) = page.unavailable {
+            return self
+                .complete
+                .complete(Err(ActionCallError::Unavailable { reason }));
+        }
+        if page.stale_cursor
+            || page.exhausted != page.next_cursor.is_empty()
+            || (page.exhausted && page.budget_exhausted)
+            || self
+                .query
+                .revision
+                .as_ref()
+                .is_some_and(|rev| rev != &page.revision)
+            || page.rows.len() > self.query.max_results as usize
+            || page
+                .rows
+                .iter()
+                .any(|r| Some(&r.provider) != self.query.provider.as_ref() || r.offered.is_some())
+        {
+            return self.complete.complete(Err(incomplete()));
+        }
+        if let Some(address) = self.query.target.take() {
+            let [row] = page.rows.as_slice() else {
+                return self.complete.complete(Err(incomplete()));
+            };
+            if !page.exhausted
+                || !row.action.as_ref().is_some_and(|a| {
+                    a.address == address
+                        && a.contract.availability.is_available()
+                        && a.params.iter().any(|p| p.name == "invocation")
+                })
+            {
+                return self.complete.complete(Err(incomplete()));
+            }
+            return self.invoke(row.provider.clone(), address, page.revision);
+        }
+        let earlier = self.rows.len();
+        self.rows.extend(
+            page.rows
+                .into_iter()
+                .filter(|r| r.action.as_ref().is_some_and(|a| a.address.action == UNDO)),
+        );
+        if !page.exhausted {
+            // A work-limited page can carry a valid continuation. Bound even
+            // providers which issue distinct cursors without making progress.
+            if page.revision.is_empty()
+                || self.seen.len() >= 15
+                || !self.seen.insert(page.next_cursor.clone())
+            {
+                return self.complete.complete(Err(incomplete()));
+            }
+            self.query.cursor = page.next_cursor;
+            self.query.revision = Some(page.revision);
+            return self.next();
+        }
+        let (provider, address) =
+            match undo_action(&self.rows, self.root.as_deref(), self.near.as_deref()) {
+                Ok(target) => target,
+                Err(error) => return self.complete.complete(Err(error)),
+            };
+        // Only a target retained from an older page needs re-resolution.
+        // A final-page offer is already current, just as on a single page.
+        if self.rows.iter().take(earlier).any(|row| {
+            row.action
+                .as_ref()
+                .is_some_and(|action| action.address == address)
+        }) {
+            self.query =
+                CatalogueQuery::resolve(&RemoteActionTarget { provider, address }, page.revision);
+            self.rows.clear();
+            return self.next();
+        }
+        self.invoke(provider, address, page.revision);
+    }
+
+    fn invoke(mut self, provider: String, address: tilo_actions::ActionAddress, revision: String) {
+        if self.complete.is_abandoned() {
+            return;
+        }
         let mut arguments = serde_json::Map::new();
-        arguments.insert("invocation".to_owned(), serde_json::Value::String(run));
-        if let Some(step) = step {
+        arguments.insert(
+            "invocation".to_owned(),
+            serde_json::Value::String(std::mem::take(&mut self.run)),
+        );
+        if let Some(step) = self.step.take() {
             arguments.insert("step".to_owned(), serde_json::Value::String(step));
         }
-        let target = RemoteActionTarget {
-            provider: token,
-            address,
-        };
-        asked_until_ended(
-            &(provider, runs_as),
-            InvokeRequest::plain(target, arguments),
-            complete,
-        );
-    });
-    answer
+        let mut request = InvokeRequest::plain(RemoteActionTarget { provider, address }, arguments);
+        // Only a single unversioned legacy page can have no revision here.
+        request.revision = (!revision.is_empty()).then_some(revision);
+        if tilo_clock::now() >= self.until {
+            return self.expire();
+        }
+        if !self.complete.is_abandoned() {
+            if self
+                .dispatch
+                .as_ref()
+                .is_some_and(|d| !d.current(&self.route, true))
+            {
+                if let Some(stop) = self.stop_traversal {
+                    stop.store(true, std::sync::atomic::Ordering::Release);
+                }
+                return self.complete.complete(Err(ActionCallError::NotReady));
+            }
+            asked_until_ended(
+                &(self.provider(), self.route.1.clone()),
+                request,
+                self.complete,
+            );
+        }
+    }
 }
 
 /// Take back what the invocation `record` changed through its record's `undo` on the workspace's
@@ -1907,24 +2449,15 @@ fn followed(
     });
 }
 
-/// The `undo` action `rows` offer that takes an invocation back, its provider and address:
-/// the one whose history lies at `root` when `root` names a prefix, preferring a verb that
-/// names the invocation it takes, and of those the one on the resource nearest `near` (the
-/// longest start the two ids share).
+/// Prefer the exact resource. A shared byte prefix cannot distinguish
+/// unrelated records, so tied alternatives must remain ambiguous.
 fn undo_action(
     rows: &[tilo_actions::remote::CatalogueRow],
     root: Option<&str>,
     near: Option<&str>,
-) -> Option<(String, tilo_actions::ActionAddress)> {
-    let shared = |resource: &str| {
-        near.map_or(0, |near| {
-            near.bytes()
-                .zip(resource.bytes())
-                .take_while(|(a, b)| a == b)
-                .count()
-        })
-    };
-    let mut found: Option<(bool, usize, &tilo_actions::remote::CatalogueRow)> = None;
+) -> Result<(String, tilo_actions::ActionAddress), ActionCallError> {
+    let mut found: Option<(bool, bool, &tilo_actions::remote::CatalogueRow)> = None;
+    let mut tied = false;
     for row in rows {
         let Some(action) = &row.action else {
             continue;
@@ -1935,14 +2468,22 @@ fn undo_action(
             continue;
         }
         let named = action.params.iter().any(|param| param.name == "invocation");
-        let rank = (named, shared(&action.address.resource));
+        let rank = (named, near == Some(action.address.resource.as_str()));
         if found.is_none_or(|(named, shared, _)| rank > (named, shared)) {
+            tied = false;
             found = Some((rank.0, rank.1, row));
+        } else if found.is_some_and(|(named, shared, _)| rank == (named, shared)) {
+            tied = true;
         }
     }
-    let (_, _, row) = found?;
-    let action = row.action.as_ref()?;
-    Some((row.provider.clone(), action.address.clone()))
+    let (named, _, row) = found.ok_or_else(|| ActionCallError::Refused {
+        reason: NO_HISTORY.to_owned(),
+    })?;
+    let action = row.action.as_ref().ok_or(ActionCallError::NotReady)?;
+    if tied || !named || !action.contract.availability.is_available() {
+        return Err(ActionCallError::NotReady);
+    }
+    Ok((row.provider.clone(), action.address.clone()))
 }
 
 /// How taking back ended, and what the record said it did.
@@ -2060,6 +2601,10 @@ mod tests {
     /// writes back through its own history `undo`.
     #[derive(Default)]
     struct Runs {
+        accepted: Mutex<Option<Pending<()>>>,
+        after_write: Mutex<Option<Pending<()>>>,
+        current: Mutex<Option<String>>,
+        pages: Mutex<std::collections::VecDeque<Pending<Result<CataloguePage, ActionCallError>>>>,
         refuse: AtomicBool,
         attempts: std::sync::atomic::AtomicUsize,
         stopped: AtomicBool,
@@ -2081,12 +2626,22 @@ mod tests {
     }
 
     impl ActionProvider for Runs {
+        fn next_change(&self, _: &Caller, _: &InvocationId) -> Option<Pending<()>> {
+            self.accepted.lock().unwrap().take()
+        }
         fn query(
             &self,
             _: &Caller,
             query: CatalogueQuery,
         ) -> Pending<Result<CataloguePage, ActionCallError>> {
-            let mut page = CataloguePage::default();
+            let queued = self.pages.lock().unwrap().pop_front();
+            if let Some(page) = queued {
+                return page;
+            }
+            let mut page = CataloguePage {
+                exhausted: true,
+                ..Default::default()
+            };
             if query.provider.as_deref() == Some("terminal") {
                 page.rows
                     .push(tilo_actions::remote::CatalogueRow::for_action(
@@ -2127,6 +2682,9 @@ mod tests {
             if request.target.address.action != UNDO {
                 return Pending::ready(Err(ActionCallError::UnknownAction));
             }
+            if *self.current.lock().unwrap() != request.revision {
+                return Pending::ready(Err(ActionCallError::StaleRevision));
+            }
             self.attempts.fetch_add(1, Ordering::SeqCst);
             if self.refuse.load(Ordering::SeqCst) {
                 return Pending::ready(Err(ActionCallError::NotPermitted));
@@ -2142,12 +2700,23 @@ mod tests {
                 .unwrap_or_default();
             // The store's history knows which changes the run made: exactly those go.
             self.written.lock().unwrap().retain(|(of, _)| of != named);
-            Pending::ready(Ok(InvocationReceipt {
+            if self.accepted.lock().unwrap().is_some() {
+                return Pending::ready(Ok(InvocationReceipt {
+                    invocation: request.invocation,
+                    status: ReceiptStatus::Accepted,
+                }));
+            }
+            let receipt = Ok(InvocationReceipt {
                 invocation: request.invocation,
                 status: ReceiptStatus::Completed {
                     output: ActionOutput::default(),
                 },
-            }))
+            });
+            let delayed = self.after_write.lock().unwrap().take();
+            if let Some(waiting) = delayed {
+                return waiting.map(move |()| receipt);
+            }
+            Pending::ready(receipt)
         }
 
         fn observe(&self, _: &Caller, id: &InvocationId) -> Option<InvocationState> {
@@ -2826,6 +3395,252 @@ mod tests {
         }
     }
 
+    fn invalid_history_pages(first: &CataloguePage, end: &CataloguePage) -> [CataloguePage; 7] {
+        let mut blocked = end.clone();
+        blocked.rows[0]
+            .action
+            .as_mut()
+            .unwrap()
+            .contract
+            .availability = tilo_actions::Availability::Unavailable {
+            code: "offline".into(),
+            reason: "offline".into(),
+        };
+        [
+            CataloguePage {
+                stale_cursor: true,
+                ..end.clone()
+            },
+            CataloguePage {
+                revision: "second".into(),
+                ..end.clone()
+            },
+            CataloguePage {
+                exhausted: false,
+                ..end.clone()
+            },
+            CataloguePage {
+                budget_exhausted: true,
+                ..end.clone()
+            },
+            CataloguePage {
+                unavailable: Some("offline".into()),
+                ..end.clone()
+            },
+            first.clone(),
+            blocked,
+        ]
+    }
+
+    fn history_page(provider: &Runs, caller: &Caller) -> CataloguePage {
+        let PendingPoll::Ready(Ok(mut end)) = provider
+            .query(
+                caller,
+                CatalogueQuery {
+                    provider: Some("terminal".into()),
+                    ..Default::default()
+                },
+            )
+            .poll_ready()
+        else {
+            panic!("history fixture")
+        };
+        end.revision = "first".into();
+        end
+    }
+
+    #[test]
+    fn history_requires_a_complete_current_unambiguous_offer() {
+        let caller = Caller::local_person("ada").in_new_execution();
+        let at = TakeBack {
+            at: "terminal",
+            root: None,
+            near: None,
+        };
+        let provider = Arc::new(Runs::default());
+        let route: Route = (provider.clone(), caller.clone());
+        let end = history_page(&provider, &caller);
+        let first = CataloguePage {
+            revision: end.revision.clone(),
+            budget_exhausted: true,
+            next_cursor: vec![1],
+            ..Default::default()
+        };
+        let offer = |page| {
+            provider
+                .pages
+                .lock()
+                .unwrap()
+                .push_back(Pending::ready(Ok(page)));
+        };
+        let refused = || {
+            assert!(matches!(
+                take_back_run(&route, &at, "one", None).poll_ready(),
+                PendingPoll::Ready(Err(_))
+            ));
+            assert_eq!(provider.attempts.load(Ordering::SeqCst), 0);
+        };
+        for invalid in invalid_history_pages(&first, &end) {
+            offer(first.clone());
+            offer(invalid);
+            refused();
+        }
+        for cursor in 1..=16 {
+            offer(CataloguePage {
+                next_cursor: vec![cursor],
+                ..first.clone()
+            });
+        }
+        refused();
+        assert!(provider.pages.lock().unwrap().is_empty());
+        offer(first.clone());
+        provider
+            .pages
+            .lock()
+            .unwrap()
+            .push_back(Pending::ready(Err(ActionCallError::NotPermitted)));
+        refused();
+        let mut duplicate = end.clone();
+        duplicate.rows.extend(end.rows.clone());
+        offer(duplicate);
+        refused();
+        let mut wrong = end.clone();
+        wrong.rows[0].provider = "other".into();
+        offer(wrong);
+        refused();
+        let mut unnamed = end.clone();
+        unnamed.rows[0].action.as_mut().unwrap().params.clear();
+        offer(unnamed);
+        refused();
+        let early = CataloguePage {
+            rows: end.rows.clone(),
+            ..first
+        };
+        let last = CataloguePage {
+            rows: Vec::new(),
+            ..end.clone()
+        };
+        offer(early.clone());
+        offer(last.clone());
+        offer(CataloguePage {
+            stale_cursor: true,
+            ..end.clone()
+        });
+        refused();
+        let (reply, waiting) = pending();
+        provider.pages.lock().unwrap().push_back(waiting);
+        drop(take_back_run(&route, &at, "one", None));
+        reply.complete(Ok(end.clone()));
+        assert_eq!(provider.attempts.load(Ordering::SeqCst), 0);
+        *provider.current.lock().unwrap() = Some(end.revision.clone());
+        offer(early);
+        offer(last);
+        offer(end);
+        assert!(matches!(
+            take_back_run(&route, &at, "one", None).poll_ready(),
+            PendingPoll::Ready(Ok(_))
+        ));
+        assert_eq!(provider.attempts.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn history_binds_first_middle_and_final_offers_to_their_revision() {
+        for position in [0, 7, 15] {
+            let provider = Arc::new(Runs::default());
+            let caller = Caller::local_person("ada").in_new_execution();
+            let route: Route = (provider.clone(), caller.clone());
+            let end = history_page(&provider, &caller);
+            let at = TakeBack {
+                at: "terminal",
+                root: None,
+                near: None,
+            };
+            for changed in [true, false] {
+                let mut pages = provider.pages.lock().unwrap();
+                for index in 0..16 {
+                    let mut page = end.clone();
+                    if index != position {
+                        page.rows.clear();
+                    }
+                    if index < 15 {
+                        page.exhausted = false;
+                        page.next_cursor = vec![index + 1];
+                    }
+                    pages.push_back(Pending::ready(Ok(page)));
+                }
+                if position < 15 {
+                    pages.push_back(Pending::ready(Ok(end.clone())));
+                }
+                drop(pages);
+                *provider.current.lock().unwrap() =
+                    Some(if changed { "replacement" } else { "first" }.into());
+                let answer = take_back_run(&route, &at, "one", None).poll_ready();
+                if changed {
+                    assert!(matches!(
+                        answer,
+                        PendingPoll::Ready(Err(ActionCallError::StaleRevision))
+                    ));
+                } else {
+                    assert!(matches!(answer, PendingPoll::Ready(Ok(_))));
+                }
+                assert_eq!(
+                    provider.attempts.load(Ordering::SeqCst),
+                    usize::from(!changed)
+                );
+                assert!(provider.pages.lock().unwrap().is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn a_similar_prefix_cannot_choose_an_unrelated_history() {
+        let caller = Caller::local_person("ada").in_new_execution();
+        let provider = Runs::default();
+        let mut page = history_page(&provider, &caller);
+        let mut other = page.rows[0].clone();
+        other.action.as_mut().unwrap().address.resource = "tl:terminal:other".into();
+        page.rows.push(other);
+        assert!(undo_action(&page.rows, None, Some("tl:terminal:otherwise")).is_err());
+        let (_, address) = undo_action(&page.rows, None, Some("tl:terminal:")).unwrap();
+        assert_eq!(address.resource, "tl:terminal:");
+    }
+
+    #[test]
+    fn history_lost_or_denied_at_resolution_never_dispatches() {
+        let provider = Arc::new(Runs::default());
+        let caller = Caller::local_person("ada").in_new_execution();
+        let route: Route = (provider.clone(), caller.clone());
+        let end = history_page(&provider, &caller);
+        let at = TakeBack {
+            at: "terminal",
+            root: None,
+            near: None,
+        };
+        let (sender, waiting) = pending();
+        drop(sender);
+        for answer in [waiting, Pending::ready(Err(ActionCallError::NotPermitted))] {
+            let early = CataloguePage {
+                exhausted: false,
+                next_cursor: vec![1],
+                ..end.clone()
+            };
+            let last = CataloguePage {
+                rows: vec![],
+                ..end.clone()
+            };
+            provider.pages.lock().unwrap().extend([
+                Pending::ready(Ok(early)),
+                Pending::ready(Ok(last)),
+                answer,
+            ]);
+            assert!(matches!(
+                take_back_run(&route, &at, "one", None).poll_ready(),
+                PendingPoll::Ready(Err(_))
+            ));
+            assert_eq!(provider.attempts.load(Ordering::SeqCst), 0);
+            assert!(provider.pages.lock().unwrap().is_empty());
+        }
+    }
     #[test]
     fn an_invocation_takes_back_the_writes_its_run_made() {
         let invocations = Arc::new(Invocations::default());
@@ -2857,6 +3672,658 @@ mod tests {
         );
     }
 
+    fn resource_read() -> tilo_actions::ActionContract {
+        tilo_actions::ActionContract {
+            kind: tilo_actions::ActionKind::Read,
+            tags: vec![tilo_actions::RESOURCE_READ_TAG.into()],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_read_group_keeps_its_write_grandchild_and_checks_every_owner() {
+        let records = Arc::new(Invocations::default());
+        let ada = Caller::local_person("ada")
+            .in_workspace("w1")
+            .in_new_execution();
+        let bob = Caller::local_person("bob")
+            .in_workspace("w1")
+            .in_new_execution();
+        let reads = Arc::new(Runs::default());
+        let edits = Arc::new(Runs::default());
+        let mut root = request();
+        root.context = Some(tilo_actions::ActionContext {
+            group: Some(tilo_actions::WorkGroup {
+                id: "shipping".into(),
+                kind: "session".into(),
+                label: None,
+                declared_id: None,
+                session: None,
+            }),
+            ..Default::default()
+        });
+        let mut child = request();
+        child.on_behalf_of = Some(root.invocation);
+        let record_read = |owner: &Caller, call: &InvokeRequest| {
+            records.record(
+                owner,
+                owner,
+                call,
+                Some("w1"),
+                (reads.clone(), owner.clone()),
+            );
+            let attempt = records
+                .admit_read(call, "w1", owner, &resource_read())
+                .unwrap();
+            records.completed_read(&call.invocation, &attempt);
+        };
+        record_read(&ada, &root);
+        record_read(&ada, &child);
+        let group = || {
+            let mut undo = record_action(&root.invocation, UNDO);
+            undo.target.address.resource = "shipping".into();
+            answered(&records, &ada, &undo, &|_, _| false)
+        };
+        assert!(matches!(group(),Err(ActionCallError::Refused{reason}) if reason == NO_HISTORY));
+        assert!(!records.get(&ada, &root.invocation).unwrap().undone);
+        let mut edit = request();
+        edit.on_behalf_of = Some(child.invocation);
+        records.record(&ada, &ada, &edit, Some("w1"), (edits.clone(), ada.clone()));
+        made(&edits, &edit.invocation, "Boxes", "Labels");
+        let undo = || {
+            answered(
+                &records,
+                &ada,
+                &record_action(&root.invocation, UNDO),
+                &|_, _| false,
+            )
+        };
+        edits.refuse.store(true, Ordering::SeqCst);
+        assert!(group().is_err());
+        assert_eq!(edits.writes(&edit.invocation).len(), 2);
+        edits.refuse.store(false, Ordering::SeqCst);
+        let mut other = request();
+        other.context = root.context.clone();
+        record_read(&bob, &other);
+        assert!(
+            matches!(group(),Err(ActionCallError::Refused{reason}) if reason.starts_with("only the caller"))
+        );
+        assert_eq!(edits.attempts.load(Ordering::SeqCst), 1);
+        undo().unwrap();
+        assert!(edits.writes(&edit.invocation).is_empty());
+        assert!(undo().is_err());
+        assert_eq!(edits.attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(reads.attempts.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_replaced_or_effectful_read_never_excuses_a_provider() {
+        let records = Arc::new(Invocations::default());
+        let ada = Caller::local_person("ada").in_new_execution();
+        let bob = Caller::local_person("bob").in_new_execution();
+        let runs = Arc::new(Runs::default());
+        let call = request();
+        let record = || records.record(&ada, &ada, &call, Some("w1"), (runs.clone(), ada.clone()));
+        record();
+        let admit = |req: &InvokeRequest| records.admit_read(req, "w1", &ada, &resource_read());
+        assert!(
+            records
+                .admit_read(&call, "w1", &bob, &resource_read())
+                .is_none()
+        );
+        assert!(
+            records
+                .admit_read(&call, "w2", &ada, &resource_read())
+                .is_none()
+        );
+        let mut changed = call.clone();
+        changed.revision = Some("different".into());
+        assert!(admit(&changed).is_none());
+        changed = call.clone();
+        changed.argument = InvokeArgument::None;
+        assert!(admit(&changed).is_none());
+        let mut effectful = resource_read();
+        effectful
+            .effects
+            .push(tilo_actions::ActionEffect::undo("tasks"));
+        assert!(records.admit_read(&call, "w1", &ada, &effectful).is_none());
+        changed = call.clone();
+        changed.on_behalf_of = Some(InvocationId::new());
+        assert!(admit(&changed).is_none());
+        changed = call.clone();
+        changed.context = Some(tilo_actions::ActionContext::default());
+        assert!(admit(&changed).is_none());
+        let mut transport = call.clone();
+        transport.wait_ms = Some(100);
+        assert!(admit(&transport).is_some());
+        let old = admit(&call).unwrap();
+        let current = admit(&call).unwrap();
+        records.completed_read(&call.invocation, &old);
+        assert_eq!(records.steps_of(&[call.invocation]).len(), 1);
+        records.completed_read(&call.invocation, &current);
+        assert!(records.steps_of(&[call.invocation]).is_empty());
+        record();
+        records.completed_read(&call.invocation, &current);
+        made(&runs, &call.invocation, "Boxes", "Labels");
+        answered(
+            &records,
+            &ada,
+            &record_action(&call.invocation, UNDO),
+            &|_, _| false,
+        )
+        .unwrap();
+        assert!(runs.writes(&call.invocation).is_empty());
+        assert_eq!(runs.attempts.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn an_expired_parent_lookup_keeps_the_completed_child_on_retry() {
+        let records = Arc::new(Invocations::default());
+        let caller = Caller::local_person("ada").in_new_execution();
+        let first = Arc::new(Runs::default());
+        let last = Arc::new(Runs::default());
+        let parent = request();
+        let mut child = request();
+        child.on_behalf_of = Some(parent.invocation);
+        for (call, provider) in [(&parent, &first), (&child, &last)] {
+            records.record(
+                &caller,
+                &caller,
+                call,
+                Some("w1"),
+                (provider.clone(), caller.clone()),
+            );
+            made(provider, &call.invocation, "one", "two");
+        }
+        let (reply, waiting) = pending();
+        first.pages.lock().unwrap().push_back(waiting);
+        let undo = || {
+            records
+                .answer(
+                    &caller,
+                    &record_action(&parent.invocation, UNDO),
+                    &|_, _| false,
+                )
+                .unwrap()
+        };
+        let group = undo();
+        assert!(matches!(
+            group.wait_timeout(MAX_REMOTE_WAIT + std::time::Duration::from_secs(2)),
+            Ok(Some(Err(ActionCallError::Refused { reason }))) if reason.contains("timed out")
+        ));
+        assert!(reply.is_abandoned());
+        assert_eq!(first.attempts.load(Ordering::SeqCst), 0);
+        assert_eq!(first.writes(&parent.invocation).len(), 2);
+        assert!(!records.get(&caller, &parent.invocation).unwrap().undone);
+        assert!(records.get(&caller, &child.invocation).unwrap().undone);
+        assert!(last.writes(&child.invocation).is_empty());
+        assert_eq!(last.attempts.load(Ordering::SeqCst), 1);
+        assert!(matches!(undo().poll_ready(), PendingPoll::Ready(Ok(_))));
+        reply.complete(Ok(history_page(&first, &caller)));
+        assert!(matches!(undo().poll_ready(), PendingPoll::Ready(Err(_))));
+        assert!(first.writes(&parent.invocation).is_empty());
+        assert_eq!(first.attempts.load(Ordering::SeqCst), 1);
+        assert_eq!(last.attempts.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_silent_lookup_releases_interest_and_stops_before_another_inverse() {
+        let records = Arc::new(Invocations::default());
+        let caller = Caller::local_person("ada").in_new_execution();
+        let first = Arc::new(Runs::default());
+        let last = Arc::new(Runs::default());
+        let parent = request();
+        let mut child = request();
+        child.on_behalf_of = Some(parent.invocation);
+        for (call, provider) in [(&parent, &first), (&child, &last)] {
+            records.record(
+                &caller,
+                &caller,
+                call,
+                Some("w1"),
+                (provider.clone(), caller.clone()),
+            );
+            made(provider, &call.invocation, "one", "two");
+        }
+        let (reply, waiting) = pending();
+        last.pages.lock().unwrap().push_back(waiting);
+        let undo = || {
+            records
+                .answer(
+                    &caller,
+                    &record_action(&parent.invocation, UNDO),
+                    &|_, _| false,
+                )
+                .unwrap()
+        };
+        let group = undo();
+        let route: Route = (last.clone(), caller.clone());
+        let at = TakeBack {
+            at: "terminal",
+            root: None,
+            near: None,
+        };
+        let lookup = || take_back_run(&route, &at, &child.invocation.0.to_string(), None);
+        let (silent, waiting) = pending();
+        last.pages.lock().unwrap().push_back(waiting);
+        let direct = lookup();
+        let (cancelled, waiting) = pending();
+        last.pages.lock().unwrap().push_back(waiting);
+        drop(lookup());
+        let mut page = history_page(&last, &caller);
+        page.revision.clear();
+        cancelled.complete(Ok(page.clone()));
+        assert!(matches!(
+            direct.wait_timeout(MAX_REMOTE_WAIT + std::time::Duration::from_secs(2)),
+            Ok(Some(Err(ActionCallError::Unavailable { .. })))
+        ));
+        assert!(matches!(
+            group.wait_timeout(std::time::Duration::from_secs(2)),
+            Ok(Some(Err(ActionCallError::Refused { .. })))
+        ));
+        assert!(silent.is_abandoned() && reply.is_abandoned());
+        let unchanged = || {
+            for (call, provider) in [(&parent, &first), (&child, &last)] {
+                assert_eq!(provider.attempts.load(Ordering::SeqCst), 0);
+                assert_eq!(provider.writes(&call.invocation).len(), 2);
+                assert!(!records.get(&caller, &call.invocation).unwrap().undone);
+            }
+        };
+        unchanged();
+        reply.complete(Ok(page));
+        unchanged();
+        drop(silent);
+        let (early, waiting) = pending();
+        last.pages.lock().unwrap().push_back(waiting);
+        let retry = undo();
+        let mut current = history_page(&last, &caller);
+        current.revision.clear();
+        early.complete(Ok(current));
+        assert!(matches!(
+            retry.wait_timeout(MAX_REMOTE_WAIT),
+            Ok(Some(Ok(_)))
+        ));
+        assert!(matches!(undo().poll_ready(), PendingPoll::Ready(Err(_))));
+        for (call, provider) in [(&parent, &first), (&child, &last)] {
+            assert_eq!(provider.attempts.load(Ordering::SeqCst), 1);
+            assert!(provider.writes(&call.invocation).is_empty());
+            assert!(records.get(&caller, &call.invocation).unwrap().undone);
+        }
+    }
+    #[test]
+    fn overlapping_explicit_undo() {
+        for lookup in [true, false] {
+            for detach in [false, true] {
+                let records = Arc::new(Invocations::default());
+                let caller = Caller::local_person("ada").in_new_execution();
+                let provider = Arc::new(Runs::default());
+                let call = request();
+                records.record(
+                    &caller,
+                    &caller,
+                    &call,
+                    Some("w1"),
+                    (provider.clone(), caller.clone()),
+                );
+                made(&provider, &call.invocation, "one", "two");
+
+                let (late, page) = pending();
+                let (settle, receipt) = pending();
+                if lookup {
+                    provider.pages.lock().unwrap().push_back(page);
+                } else {
+                    *provider.after_write.lock().unwrap() = Some(receipt);
+                }
+                let ask = |who: &Caller| {
+                    records
+                        .answer(who, &record_action(&call.invocation, UNDO), &|_, _| false)
+                        .unwrap()
+                };
+                let mut first = ask(&caller);
+                assert!(matches!(first.poll_ready(), PendingPoll::Waiting));
+                let first = (!detach).then_some(first);
+                assert!(if lookup {
+                    !late.is_abandoned()
+                } else {
+                    !settle.is_abandoned()
+                });
+                assert!(matches!(
+                    ask(&Caller::local_person("bea").in_new_execution()).poll_ready(),
+                    PendingPoll::Ready(Err(_))
+                ));
+                let count = || provider.attempts.load(Ordering::SeqCst);
+                let undone = || records.get(&caller, &call.invocation).unwrap().undone;
+                assert_eq!(count(), usize::from(!lookup));
+                assert!(!undone());
+                let mut second = ask(&caller);
+                assert!(matches!(
+                    second.poll_ready(),
+                    PendingPoll::Ready(Err(ActionCallError::NotReady))
+                ));
+                assert_eq!(count(), usize::from(!lookup));
+                assert!(!undone());
+                if lookup {
+                    let mut current = history_page(&provider, &caller);
+                    current.revision.clear();
+                    late.complete(Ok(current));
+                } else {
+                    settle.complete(());
+                }
+                if let Some(first) = first {
+                    assert!(matches!(
+                        first.wait_timeout(MAX_REMOTE_WAIT),
+                        Ok(Some(Ok(_)))
+                    ));
+                } else {
+                    let until = tilo_clock::now() + MAX_REMOTE_WAIT;
+                    while !undone() && tilo_clock::now() < until {
+                        std::thread::yield_now();
+                    }
+                }
+                assert!(undone());
+                assert!(provider.writes(&call.invocation).is_empty());
+                assert_eq!(count(), 1);
+                assert!(matches!(
+                    ask(&caller).poll_ready(),
+                    PendingPoll::Ready(Err(ActionCallError::Refused { .. }))
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn overlapping_group_child_and_independent_work() {
+        for changed in [None, Some(false), Some(true)] {
+            let replace = changed.is_some();
+            let records = Arc::new(Invocations::default());
+            let caller = Caller::local_person("ada")
+                .in_workspace("w1")
+                .in_new_execution();
+            let provider = Arc::new(Runs::default());
+            let mut root = request();
+            root.context = Some(tilo_actions::ActionContext {
+                group: Some(tilo_actions::WorkGroup {
+                    id: "shipping".into(),
+                    kind: "session".into(),
+                    label: None,
+                    declared_id: None,
+                    session: None,
+                }),
+                ..Default::default()
+            });
+            let mut child = request();
+            child.on_behalf_of = Some(root.invocation);
+            let other = request();
+            for call in [&root, &child, &other] {
+                records.record(
+                    &caller,
+                    &caller,
+                    call,
+                    Some("w1"),
+                    (provider.clone(), caller.clone()),
+                );
+                made(&provider, &call.invocation, "one", "two");
+            }
+            let ask = |call: &InvokeRequest| records.answer(&caller, call, &|_, _| false).unwrap();
+            let mut group = record_action(&root.invocation, UNDO);
+            group.target.address.resource = "shipping".into();
+            let (reply, page) = pending();
+            provider.pages.lock().unwrap().push_back(page);
+            let first = ask(&group);
+            assert!(matches!(
+                ask(&record_action(&child.invocation, UNDO)).poll_ready(),
+                PendingPoll::Ready(Err(ActionCallError::NotReady))
+            ));
+            assert!(matches!(
+                ask(&record_action(&other.invocation, UNDO)).poll_ready(),
+                PendingPoll::Ready(Ok(_))
+            ));
+            assert_eq!(provider.attempts.load(Ordering::SeqCst), 1);
+            let replacement = Arc::new(Runs::default());
+            if let Some(parent) = changed {
+                records.record(
+                    &caller,
+                    &caller,
+                    if parent { &root } else { &child },
+                    Some("w1"),
+                    (replacement.clone(), caller.clone()),
+                );
+            }
+            let mut current = history_page(&provider, &caller);
+            current.revision.clear();
+            reply.complete(Ok(current));
+            let result = first.wait_timeout(MAX_REMOTE_WAIT).ok().flatten().unwrap();
+            assert_eq!(result.is_err(), replace);
+            assert_eq!(replacement.attempts.load(Ordering::SeqCst), 0);
+            assert_eq!(
+                provider.attempts.load(Ordering::SeqCst),
+                if replace { 1 } else { 3 }
+            );
+            assert_eq!(provider.writes(&child.invocation).is_empty(), !replace);
+            assert_eq!(provider.writes(&root.invocation).is_empty(), !replace);
+        }
+    }
+    fn ended_write(records: &Invocations, caller: &Caller, provider: &Arc<Runs>) -> InvocationId {
+        let call = request();
+        records.record(
+            caller,
+            caller,
+            &call,
+            Some("w1"),
+            (provider.clone(), caller.clone()),
+        );
+        let invocation = call.invocation;
+        made(provider, &invocation, "one", "two");
+        records.answered(InvocationState::new(
+            invocation,
+            InvocationUpdate::Succeeded {
+                invocation,
+                output: ActionOutput::default(),
+            },
+        ));
+        assert_eq!(records.ended(&invocation), Some(true));
+        invocation
+    }
+
+    #[test]
+    fn reservation_at_the_ended_record_bound() {
+        for lost in [false, true] {
+            let records = Arc::new(Invocations::default());
+            let caller = Caller::local_person("ada")
+                .in_workspace("w1")
+                .in_new_execution();
+            let provider = Arc::new(Runs::default());
+            let id = ended_write(&records, &caller, &provider);
+            let ask = |id| {
+                records
+                    .answer(&caller, &record_action(&id, UNDO), &|_, _| false)
+                    .unwrap()
+            };
+            let (reply, waiting) = pending();
+            *provider.after_write.lock().unwrap() = Some(waiting);
+            let mut first = ask(id);
+            assert!(matches!(first.poll_ready(), PendingPoll::Waiting));
+            let mut held = Some(reply);
+            if lost {
+                drop(held.take());
+                assert!(matches!(first.poll_ready(), PendingPoll::Ready(Err(_))));
+            }
+            let other = ended_write(&records, &caller, &provider);
+            assert!(matches!(ask(other).poll_ready(), PendingPoll::Ready(Ok(_))));
+            for _ in 2..KEPT {
+                let write = request();
+                records.record_completed_write(&caller, "w1", write.invocation, write.target);
+            }
+            assert_eq!(records.listed("w1").len(), KEPT);
+            assert!(matches!(
+                ask(id).poll_ready(),
+                PendingPoll::Ready(Err(ActionCallError::NotReady))
+            ));
+            let last = request();
+            records.record_completed_write(&caller, "w1", last.invocation, last.target);
+            assert_eq!(records.listed("w1").len(), KEPT);
+            assert!(records.get(&caller, &id).is_none());
+            assert!(matches!(
+                ask(id).poll_ready(),
+                PendingPoll::Ready(Err(ActionCallError::UnknownInvocation))
+            ));
+            if let Some(reply) = held {
+                assert!(!reply.is_abandoned());
+                reply.complete(());
+                assert!(matches!(
+                    first.poll_ready(),
+                    PendingPoll::Ready(Err(ActionCallError::NotReady))
+                ));
+            }
+            assert!(records.get(&caller, &id).is_none());
+            assert!(records.get(&caller, &other).unwrap().undone);
+            assert_eq!(provider.attempts.load(Ordering::SeqCst), 2);
+        }
+    }
+    #[test]
+    fn shutdown_during_history_lookup_or_accepted_wait() {
+        for lookup in [true, false] {
+            let records = Arc::new(Invocations::default());
+            let caller = Caller::local_person("ada")
+                .in_workspace("w1")
+                .in_new_execution();
+            let provider = Arc::new(Runs::default());
+            let id = ended_write(&records, &caller, &provider);
+            let (page, waiting) = pending();
+            let (change, parked) = pending();
+            if lookup {
+                drop(parked);
+                provider.pages.lock().unwrap().push_back(waiting);
+            } else {
+                drop(waiting);
+                *provider.accepted.lock().unwrap() = Some(parked);
+            }
+            let ask = || {
+                records
+                    .answer(&caller, &record_action(&id, UNDO), &|_, _| false)
+                    .unwrap()
+            };
+            let mut first = ask();
+            assert!(matches!(first.poll_ready(), PendingPoll::Waiting));
+            records.close_routes();
+            assert!(matches!(
+                first.wait_timeout(MAX_REMOTE_WAIT),
+                Ok(Some(Err(_)))
+            ));
+            assert!(matches!(ask().poll_ready(), PendingPoll::Ready(Err(_))));
+            assert!(page.is_abandoned() && change.is_abandoned());
+            let fresh = Arc::new(Invocations::default());
+            let other = Arc::new(Runs::default());
+            let new_id = ended_write(&fresh, &caller, &other);
+            page.complete(Ok(history_page(&provider, &caller)));
+            change.complete(());
+            assert_eq!(
+                provider.attempts.load(Ordering::SeqCst),
+                usize::from(!lookup)
+            );
+            assert!(!records.get(&caller, &id).unwrap().undone);
+            assert!(!fresh.get(&caller, &new_id).unwrap().undone);
+            assert_eq!(other.writes(&new_id).len(), 2);
+            assert_eq!(other.attempts.load(Ordering::SeqCst), 0);
+        }
+    }
+    #[test]
+    fn reservation_after_scope_shutdown() {
+        let records = Arc::new(Invocations::default());
+        let caller = Caller::local_person("ada")
+            .in_workspace("w1")
+            .in_new_execution();
+        let provider = Arc::new(Runs::default());
+        let id = ended_write(&records, &caller, &provider);
+        let (reply, waiting) = pending();
+        *provider.after_write.lock().unwrap() = Some(waiting);
+        let first = records
+            .answer(&caller, &record_action(&id, UNDO), &|_, _| false)
+            .unwrap();
+        drop(first);
+        assert_eq!(provider.attempts.load(Ordering::SeqCst), 1);
+        let log = Arc::downgrade(&records);
+        let route = Arc::downgrade(&provider);
+        records.close_routes();
+        assert!(records.route_of(&caller, &id).is_none());
+        drop(records);
+        drop(provider);
+        let retained = (
+            log.upgrade().is_some(),
+            route.upgrade().is_some(),
+            !reply.is_abandoned(),
+        );
+        reply.complete(());
+        assert!(log.upgrade().is_none() && route.upgrade().is_none());
+        assert_eq!(retained, (false, false, false));
+    }
+    #[test]
+    fn missing_inverse_answer_cannot_reopen_the_share() {
+        let records = Arc::new(Invocations::default());
+        let caller = Caller::local_person("ada").in_new_execution();
+        let provider = Arc::new(Runs::default());
+        let call = request();
+        records.record(
+            &caller,
+            &caller,
+            &call,
+            Some("w1"),
+            (provider.clone(), caller.clone()),
+        );
+        made(&provider, &call.invocation, "one", "two");
+        let (reply, waiting) = pending();
+        *provider.after_write.lock().unwrap() = Some(waiting);
+        let ask = || {
+            records
+                .answer(&caller, &record_action(&call.invocation, UNDO), &|_, _| {
+                    false
+                })
+                .unwrap()
+        };
+        let mut first = ask();
+        drop(reply);
+        assert!(matches!(first.poll_ready(), PendingPoll::Ready(Err(_))));
+        assert!(matches!(
+            ask().poll_ready(),
+            PendingPoll::Ready(Err(ActionCallError::NotReady))
+        ));
+        assert_eq!(provider.attempts.load(Ordering::SeqCst), 1);
+        assert!(!records.get(&caller, &call.invocation).unwrap().undone);
+    }
+    #[test]
+    fn losing_the_answer_after_dispatch_does_not_cancel_the_inverse() {
+        let records = Arc::new(Invocations::default());
+        let caller = Caller::local_person("ada").in_new_execution();
+        let provider = Arc::new(Runs::default());
+        let call = request();
+        records.record(
+            &caller,
+            &caller,
+            &call,
+            Some("w1"),
+            (provider.clone(), caller.clone()),
+        );
+        made(&provider, &call.invocation, "one", "two");
+        let (reply, waiting) = pending();
+        *provider.after_write.lock().unwrap() = Some(waiting);
+        assert_eq!(provider.writes(&call.invocation).len(), 2);
+        let mut answer = records
+            .answer(&caller, &record_action(&call.invocation, UNDO), &|_, _| {
+                false
+            })
+            .unwrap();
+        assert!(matches!(answer.poll_ready(), PendingPoll::Waiting));
+        assert_eq!(provider.attempts.load(Ordering::SeqCst), 1);
+        assert!(provider.writes(&call.invocation).is_empty());
+        assert!(!records.get(&caller, &call.invocation).unwrap().undone);
+        drop(answer);
+        assert!(!reply.is_abandoned());
+        reply.complete(());
+        assert!(records.get(&caller, &call.invocation).unwrap().undone);
+        assert!(!provider.stopped.load(Ordering::SeqCst));
+        assert!(provider.writes(&call.invocation).is_empty());
+        assert_eq!(provider.attempts.load(Ordering::SeqCst), 1);
+    }
     #[test]
     fn a_partial_undo_retries_only_the_refused_provider() {
         let records = Arc::new(Invocations::default());
@@ -3186,7 +4653,10 @@ mod tests {
             spend: None,
             steps_under: None,
             undone: false,
+            admission: Arc::new(()),
+            reversing: Reversal::Idle,
             own_taken: None,
+            read: ReadState::Unknown,
             secret: false,
             waiting_reason: None,
             executing_device: None,

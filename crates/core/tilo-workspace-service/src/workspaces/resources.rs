@@ -5881,6 +5881,7 @@ impl HistoryMove {
         let actor = self.actor.as_ref().ok_or(UNIDENTIFIED)?;
         let mut changes = Vec::with_capacity(writes.len());
         let mut remaining = self.steps.iter();
+        let mut removed = BTreeSet::new();
         for write in writes {
             let stamp = collab_types::Stamp::of(&write.change).ok_or(UNIDENTIFIED)?;
             let link = stamp.undoes.as_deref().ok_or(UNIDENTIFIED)?;
@@ -5894,7 +5895,7 @@ impl HistoryMove {
                 || changes
                     .last()
                     .is_some_and(|prev: &AmChange| write.change.deps() != [prev.hash()])
-                || !identified_fields(held, write, target)
+                || !identified_rows(held, write, target, link, &mut removed)
             {
                 return Err(UNIDENTIFIED);
             }
@@ -5904,12 +5905,14 @@ impl HistoryMove {
     }
 }
 
-/// Only edits of existing fields can borrow a staged predecessor's placement.
+/// Resolve field edits and inverses of distinct row creations against held rows.
 /// Neither a missing row nor conflicting kinds can be filled from a call.
-fn identified_fields(
+fn identified_rows(
     held: &Automerge,
     write: &tilo_resource_store::Written,
     target: Option<&tilo_actions::ActionResource>,
+    link: &str,
+    removed: &mut BTreeSet<String>,
 ) -> bool {
     let Some(touched) = collab_types::touch::touches(held, &write.doc, &write.change) else {
         return false;
@@ -5935,10 +5938,24 @@ fn identified_fields(
             return false;
         };
         !part.made
-            && !part.removed
             && !part.placed
             && part.retyped_from.is_none()
-            && !part.fields.is_empty()
+            && !removed.contains(id)
+            && if part.removed {
+                // A staged deletion has no fields. Require the exact creation
+                // being undone, never an id or kind supplied by the caller.
+                touched.resources.len() == 1
+                    && part.fields.is_empty()
+                    && write.change.decode().operations.len() == 1
+                    && held
+                        .hash_for_opid(row)
+                        .and_then(|hash| held.get_change_by_hash(&hash))
+                        .and_then(|change| collab_types::Stamp::of(&change))
+                        .is_some_and(|source| source.invocation == link)
+                    && removed.insert(id.clone())
+            } else {
+                !part.fields.is_empty()
+            }
             && part.kind.as_deref() == Some(kind)
             && target.is_none_or(|r| r.id == *id && r.kind == kind)
     })
@@ -7512,6 +7529,79 @@ mod history_kind_tests {
     }
 
     #[test]
+    fn undo_posts_identifies_only_the_removed_rows_and_keeps_private_changes_apart() {
+        let mut store = Store::new("5d2e7c1a-9b3f-4e8d-a6c4-1f0b2e3d4c5a");
+        for (id, step) in [
+            ("other-a", "a"),
+            ("other-b", "b"),
+            ("first", "one"),
+            ("second", "two"),
+        ] {
+            store
+                .put("Message", id, note(id, ""), &call("send", step))
+                .unwrap();
+        }
+        let mut draft = note("Private", "");
+        draft.readers = "09".repeat(32);
+        store
+            .put("Draft", "draft", draft.clone(), &call("start", "start"))
+            .unwrap();
+        draft.fields.insert("title".into(), Cell::One("".into()));
+        store
+            .put("Draft", "draft", draft, &call("clear", "two"))
+            .unwrap();
+        let command = Command::UndoMany {
+            invocations: vec!["two".into(), "one".into()],
+            stamp: call("$undo", "back"),
+        };
+        let history = HistoryMove::of(&command).unwrap();
+        let writes = wire::draft(&mut store, command).unwrap();
+        let (posts, private): (Vec<_>, Vec<_>) =
+            writes.iter().cloned().partition(|w| w.readers == "*");
+        assert_eq!(posts.len(), 2);
+        assert_eq!(private.len(), 1);
+        assert_eq!(private[0].readers, "09".repeat(32));
+        assert_eq!(history.kinds(&mut store, &writes), Err(UNIDENTIFIED));
+        for (batch, kind) in [(&posts, "Message"), (&private, "Draft")] {
+            let expected = batch
+                .iter()
+                .map(|w| (w.change.hash().0, BTreeSet::from([kind.to_owned()])))
+                .collect();
+            assert_eq!(history.kinds(&mut store, batch), Ok(expected));
+        }
+        let held = store.document(&posts[0].doc).unwrap();
+        let mut removed = BTreeSet::new();
+        assert!(!super::identified_rows(
+            held,
+            &posts[0],
+            None,
+            "a",
+            &mut removed
+        ));
+        assert!(super::identified_rows(
+            held,
+            &posts[0],
+            None,
+            "two",
+            &mut removed
+        ));
+        assert!(!super::identified_rows(
+            held,
+            &posts[0],
+            None,
+            "two",
+            &mut removed
+        ));
+        let mut reversed = posts.clone();
+        reversed.reverse();
+        assert_eq!(history.kinds(&mut store, &reversed), Err(UNIDENTIFIED));
+        for id in ["other-a", "other-b", "first", "second"] {
+            assert!(store.get("Message", id, &|r| r == "*").is_some());
+        }
+        assert!(store.get("Draft", "draft", &|r| r == "*").is_none());
+    }
+
+    #[test]
     fn history_kinds_require_the_exact_draft_and_held_predecessor() {
         let mut store = Store::new("5d2e7c1a-9b3f-4e8d-a6c4-1f0b2e3d4c5a");
         for (verb, step, title, topic) in [
@@ -7550,11 +7640,19 @@ mod history_kind_tests {
             label: String::new(),
         };
         let held = store.document(doc).unwrap();
-        assert!(!super::identified_fields(held, second, Some(&wrong)));
-        assert!(!super::identified_fields(
+        assert!(!super::identified_rows(
+            held,
+            second,
+            Some(&wrong),
+            "one",
+            &mut BTreeSet::new()
+        ));
+        assert!(!super::identified_rows(
             &automerge::Automerge::new(),
             second,
-            None
+            None,
+            "one",
+            &mut BTreeSet::new()
         ));
         let mut other = writes.clone();
         other[1].readers = "other".into();

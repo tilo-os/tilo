@@ -616,12 +616,24 @@ fn an_agents_run_is_taken_back_whole_through_its_record() {
             let args = json!({"path": format!("{CHAT}/{channel}#send"), "args": {"body": body}, "invocation_id": call});
             let (sent, failed) = said(&session.tool("tilo_do", &args).await);
             assert!(!failed, "the session writes {body:?}: {sent}");
+            assert_eq!(
+                chat_stands_with(host.as_ref(), body).await.unwrap(),
+                Some(true)
+            );
             groups.push(group_of(&call).await);
         }
         assert!(
             groups[1].is_string() && groups[1] == groups[2] && groups[0] != groups[1],
             "{groups:?}"
         );
+        let keep = "keep the shipping list";
+        done(
+            &agent,
+            &format!("{CHAT}/{channel}#send"),
+            json!({"body":keep}),
+            None,
+        )
+        .await;
         let group = groups[1].as_str().unwrap_or_default();
         let undo = || record_action(group, UNDO);
         completed(
@@ -643,6 +655,10 @@ fn an_agents_run_is_taken_back_whole_through_its_record() {
         assert!(
             matches!(&again, ActionCallError::Refused { reason } if reason.contains("already taken back")),
             "{again:?}"
+        );
+        assert_eq!(
+            chat_stands_with(host.as_ref(), keep).await.unwrap(),
+            Some(true)
         );
     });
 }

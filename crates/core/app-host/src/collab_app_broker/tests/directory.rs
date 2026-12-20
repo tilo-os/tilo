@@ -578,6 +578,18 @@ async fn directory_fixture_preserves_scoped_uuid_through_actual_completion() {
                 appearance: None,
                 signed: None,
             };
+            let exact =
+                tilo_actions::remote::CatalogueQuery::resolve(&request.target, "directory-r1");
+            let found = fixture
+                .drive(fixture.state.action_query(&caller, &exact))
+                .await
+                .unwrap();
+            assert_eq!(found.revision, "directory-r1");
+            assert_eq!(found.rows.len(), 1);
+            assert_eq!(
+                found.rows[0].action.as_ref().unwrap().address,
+                request.target.address
+            );
             let pending = fixture.state.action_invoke(&caller, None, None, &request);
             let admitted = fixture.drive(pending).await;
             admitted.expect("full-envelope consumer supports scoped invocation UUIDs");
@@ -594,6 +606,25 @@ async fn directory_fixture_preserves_scoped_uuid_through_actual_completion() {
                 )
                 .await
                 .expect("actual peer-bound completion accepts the delivered UUID");
+            // After completion the old request cannot reach a new recipient.
+            fixture.directory_state.borrow_mut().revision = "directory-r2".into();
+            let stale = fixture
+                .drive(fixture.state.action_query(&caller, &exact))
+                .await
+                .unwrap();
+            assert!(stale.stale_cursor && stale.rows.is_empty());
+            let replacement = InvokeRequest {
+                invocation: tilo_actions::InvocationId::new(),
+                ..request
+            };
+            let pending = fixture
+                .state
+                .action_invoke(&caller, None, None, &replacement);
+            assert!(matches!(
+                fixture.drive(pending).await,
+                Err(tilo_actions::remote::ActionCallError::UnknownAction)
+            ));
+            assert!(fixture.take_invocation_identity().is_none());
             assert!(fixture.take_invocation_identity().is_none());
         })
         .await;
@@ -686,4 +717,151 @@ fn lists(state: &AppBrokerState, person: &str, workspace: &str, resource: &str) 
         .iter()
         .filter(|row| row.action.is_some())
         .any(|row| row.resource.id == resource)
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn history_on_an_earlier_page_reaches_the_same_directory_once() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut fixture = local_directory_fixture();
+            let (caller, _) = fixture_caller(&fixture);
+            {
+                let mut owner = fixture.directory_state.borrow_mut();
+                owner.resolve_mode = DirectoryResolveMode::History;
+                owner.operation = tilo_actions::OperationKind::Effect;
+                owner.params.push(tilo_actions::ActionParam::optional(
+                    "invocation",
+                    tilo_actions::ParamType::Text,
+                    "The run",
+                ));
+            }
+            let route = (super::super::device_host(fixture.state.clone()), caller);
+            let provider = fixture.peer_id.to_string();
+            let mut answer = tilo_invocations::take_back_run(
+                &route,
+                &tilo_invocations::TakeBack {
+                    at: &provider,
+                    root: None,
+                    near: None,
+                },
+                "fictional",
+                None,
+            );
+            let delivered = tilo_test_env::within("history delivery", async {
+                loop {
+                    drain_directory_bridge(&fixture).await;
+                    if let Some(delivered) = fixture.take_invocation() {
+                        break delivered;
+                    }
+                    assert!(
+                        matches!(
+                            answer.poll_ready(),
+                            tilo_actions::remote::PendingPoll::Waiting
+                        ),
+                        "history ended before delivery"
+                    );
+                }
+            })
+            .await;
+            assert_eq!(delivered.action, "undo");
+            assert_eq!(fixture.query_count(), 2);
+            assert_eq!(fixture.resolve_count(), 2);
+            fixture
+                .complete_invocation(
+                    delivered.id,
+                    &tilo_actions::InvocationUpdate::Succeeded {
+                        invocation: delivered.invocation,
+                        output: tilo_actions::ActionOutput::default(),
+                    },
+                )
+                .await
+                .unwrap();
+            assert!(fixture.drive(answer).await.is_ok());
+            assert!(fixture.take_invocation().is_none());
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_replacement_at_the_same_address_refuses_the_earlier_revision() {
+    use tilo_actions::remote::{InvokeRequest, RemoteActionTarget};
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut fixture = local_directory_fixture();
+            let (caller, _) = fixture_caller(&fixture);
+            let request = InvokeRequest::plain(
+                RemoteActionTarget {
+                    provider: fixture.peer_id.to_string(),
+                    address: tilo_actions::ActionAddress::new("workspace:atlas", "open"),
+                },
+                serde_json::Map::new(),
+            );
+            let exact =
+                tilo_actions::remote::CatalogueQuery::resolve(&request.target, "directory-r1");
+            let found = fixture
+                .drive(fixture.state.action_query(&caller, &exact))
+                .await
+                .unwrap();
+            assert_eq!(found.revision, "directory-r1");
+            assert_eq!(found.rows.len(), 1);
+            assert_eq!(
+                found.rows[0].action.as_ref().unwrap().address,
+                request.target.address
+            );
+            // The new revision still offers the same address. Neither exact
+            // resolution nor admission may relabel it with the old revision.
+            fixture.directory_state.borrow_mut().revision = "directory-r2".into();
+            let stale = fixture
+                .drive(fixture.state.action_query(&caller, &exact))
+                .await
+                .unwrap();
+            assert!(stale.stale_cursor && stale.rows.is_empty());
+            let replacement = InvokeRequest {
+                invocation: tilo_actions::InvocationId::new(),
+                revision: Some(found.revision),
+                ..request
+            };
+            let pending = fixture
+                .state
+                .action_invoke(&caller, None, None, &replacement);
+            assert!(matches!(
+                fixture.drive(pending).await,
+                Err(tilo_actions::remote::ActionCallError::StaleRevision)
+            ));
+            assert_eq!(fixture.resolve_count(), 3);
+            assert!(fixture.take_invocation_identity().is_none());
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_older_directory_can_only_confirm_a_named_revision() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut fixture = local_directory_fixture();
+            let (_, actor) = fixture_caller(&fixture);
+            fixture.directory_state.borrow_mut().resolve_mode = DirectoryResolveMode::Legacy;
+            for (requested, expected) in [("", None), ("directory-r1", Some("directory-r1"))] {
+                let answer = fixture
+                    .state
+                    .resolve_action_directory_for_actor(
+                        &fixture.directories,
+                        &actor,
+                        &fixture.cluster_id,
+                        fixture.peer_id,
+                        (requested, "workspace:atlas", "open"),
+                        false,
+                    )
+                    .await
+                    .unwrap();
+                let runtime_collab::ActionDirectoryResolution::Found { revision, .. } = answer
+                else {
+                    panic!("eligible older owner")
+                };
+                assert_eq!(revision.as_deref(), expected);
+            }
+            assert_eq!(fixture.resolve_count(), 2);
+            assert!(fixture.take_invocation_identity().is_none());
+        })
+        .await;
 }

@@ -348,6 +348,10 @@ fn a_batch_of_posts_is_one_step_and_one_undo_takes_it_back() {
         let agent = host.agent();
         let channel = made_channel(&agent, CHANNEL).await;
 
+        let unrelated = ["earlier lighthouse", "earlier orchard"];
+        for body in unrelated {
+            assert!(!post(&agent, &channel, body).await.1);
+        }
         let posts: Vec<Value> = (0..BATCH)
             .map(|at| {
                 json!({"path": format!("so.tilo.chat/{channel}#send"),
@@ -388,6 +392,13 @@ fn a_batch_of_posts_is_one_step_and_one_undo_takes_it_back() {
             chat_stops_holding(host.as_ref(), "bulk 0").await,
             "one undo takes the batch back"
         );
+        assert_eq!(
+            chat_stands_with(host.as_ref(), "bulk ").await,
+            Ok(Some(false))
+        );
+        for body in unrelated {
+            assert_eq!(chat_stands_with(host.as_ref(), body).await, Ok(Some(true)));
+        }
     });
 }
 

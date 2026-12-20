@@ -228,6 +228,7 @@ struct PendingInvocation {
     tx: std::sync::mpsc::Sender<InvocationCompletion>,
     update: tilo_actions::InvocationUpdate,
     prepared_effect: Arc<Mutex<Option<PreparedEffectCommit>>>,
+    read_attempt: Option<tilo_invocations::ReadAttempt>,
     last_sequence: u64,
     actor: tilo_member_types::Actor,
     cancellable: bool,
