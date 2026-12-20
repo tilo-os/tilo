@@ -3646,6 +3646,36 @@ test('a channel title shares one draggable row with its menu and window controls
   assert.deepEqual(failures,[]);
 });
 
+test('a short touch pane keeps the empty action and the focused entry in reach', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, '');
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  const results = await tab.evaluate(`(() => {
+    const style = document.createElement('style');
+    style.textContent = ${JSON.stringify(css)};
+    document.head.append(style);
+    document.body.innerHTML = '<div class="w-docked" style="width:320px;flex:none"><div class="w-docked-content">' +
+      '<div class="w-col" style="flex:1"><div class="w-spacer"></div><div class="w-empty">' +
+      '<div class="w-empty-icon"></div><div class="w-empty-title">No contacts yet</div>' +
+      '<div class="w-empty-msg">Type a name below or import a vCard.</div>' +
+      '<button class="w-btn primary">Import vCards…</button></div><div class="w-spacer"></div></div></div>' +
+      '<div class="w-docked-foot"><input class="w-input entry" placeholder="Contact name"></div></div>';
+    const pane = document.querySelector('.w-docked');
+    const field = pane.querySelector('input');
+    field.focus();
+    return [510, 233, 510].map(height => {
+      pane.style.height = height + 'px';
+      const action = pane.querySelector('button').getBoundingClientRect();
+      const area = pane.firstElementChild.getBoundingClientRect();
+      const entry = field.getBoundingClientRect();
+      return [pane.querySelector('.w-empty-icon').offsetHeight > 0,
+        action.top >= area.top && action.bottom <= area.bottom && action.height >= 44,
+        entry.height >= 44 && entry.bottom <= pane.getBoundingClientRect().bottom && document.activeElement === field];
+    });
+  })()`);
+  assert.deepEqual(results, [[true,true,true],[false,true,true],[true,true,true]]);
+});
+
 test('a portrait stays through status changes and clears immediately on a failed replacement', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const body = '<span class="w-avatar" data-k="member" data-call data-status="online">' +
@@ -3673,7 +3703,11 @@ test('a portrait stays through status changes and clears immediately on a failed
       morphChildren(face.parentNode, template.content, null);
     };
   })()`);
-  await tab.waitFor('photo.naturalWidth && getComputedStyle(photo).opacity === "1"');
+  await tab.waitFor('photo.naturalWidth && photo.hasAttribute("data-ready")');
+  assert.equal(await tab.evaluate(`(() => {
+    for (const transition of photo.getAnimations()) transition.finish();
+    return getComputedStyle(photo).opacity;
+  })()`), '1');
   assert.equal(await tab.evaluate(`(() => {
     paintFace(${JSON.stringify(body.replace('online','away'))});
     return face.dataset.status === 'away' && face.firstElementChild === photo && photo.hasAttribute('data-ready');

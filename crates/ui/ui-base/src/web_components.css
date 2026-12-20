@@ -1190,6 +1190,7 @@ html, body {
 .w-docked-content .w-empty.inline:has(+ .w-col:empty) .w-empty-icon,
 .w-empty.inline:has(+ .w-col > .w-btn[data-fill]) .w-empty-icon,
 :is(.w-nav-content, .w-docked-content) > .w-empty:only-child:not(.inline) .w-empty-icon,
+.w-docked-content .w-spacer + .w-empty:not(.inline):has(+ .w-spacer) .w-empty-icon,
 :where(.w-scroll.fill > .w-col:has(> .w-spacer:first-child)) > .w-empty.inline .w-empty-icon {
   display: grid;
   place-items: center;
@@ -1767,6 +1768,7 @@ html, body {
 }
 @media (pointer: coarse) {
   .w-secret { --peek: 46px; }
+  .w-docked-foot input.w-input.entry,
   .w-secret > input.w-input { min-height: 44px; font-size: 16px; }
 }
 .w-input.title {
@@ -4344,13 +4346,29 @@ button.w-change-mark {
 /* A page with one empty state should have the same centre as the
    introduction it replaces. Leave room to scroll when the keyboard opens. */
 :is(.w-nav-content, .w-docked-content) > .w-empty:only-child:not(.inline) {
-  flex: 1 0 auto; padding: 24px 8px; overflow-wrap: anywhere;
+  flex: 1 0 auto;
+}
+:is(.w-nav-content, .w-docked-content) > .w-empty:only-child:not(.inline),
+.w-docked-content .w-spacer + .w-empty:not(.inline):has(+ .w-spacer) {
+  flex-shrink: 0; padding: 24px 8px; overflow-wrap: anywhere;
   & > .w-btn {
     height: auto; min-height: 40px; padding: 8px 16px;
     white-space: normal; max-width: 100%;
     @media (pointer: coarse) { min-height: 44px; }
   }
   & > .w-btn.primary { margin-top: 12px; }
+}
+/* When the keyboard shrinks the pane, keep the action above the
+   entry. Only the decorative icon yields its place. */
+.w-docked-content:has(> .w-col > .w-spacer + .w-empty:not(.inline) + .w-spacer) {
+  container: empty-pane / size;
+}
+@container empty-pane (height < 264px) {
+  .w-docked-content .w-spacer + .w-empty:not(.inline):has(+ .w-spacer) {
+    padding-block: 4px;
+    & > .w-empty-icon { display: none; }
+    & > .w-btn.primary { margin-top: 4px; }
+  }
 }
 .w-empty.error:is(.inline, :only-child) :is(.w-empty-msg, .w-empty-icon) {
   color: var(--tilo-danger);

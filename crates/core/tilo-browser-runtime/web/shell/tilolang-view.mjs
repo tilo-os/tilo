@@ -6815,7 +6815,7 @@ export function mountTilolangApp({
   const styleEl = doc.createElement('style');
   const surface = doc.createElement('div');
   surface.addEventListener('load', ({target}) => {
-    if (target.matches?.('img.w-portrait') && target.naturalWidth) target.dataset.ready = '';
+    if (target.matches?.('img.w-portrait:not([data-portrait])') && target.naturalWidth) target.dataset.ready = '';
   }, true);
   const switches = settingSwitches(surface, edit =>
     edit.epoch === navEpoch && edit.handle === handle && sameSession(edit) &&
@@ -9325,7 +9325,12 @@ export function mountTilolangApp({
         const url = URL.createObjectURL(new Blob([bytes]));
         img.src = url;
         const release = () => URL.revokeObjectURL(url);
-        img.decode().then(release, release);
+        // A pane may detach during a swap, before a load event can
+        // reach the surface. Complete the reveal on the image itself.
+        img.decode().then(() => {
+          if (img.src === url && img.naturalWidth) img.dataset.ready = '';
+          release();
+        }, release);
       }
     }
     if (!audio && features.has('data-medium') && engine?.mod.web_media) {
