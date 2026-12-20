@@ -9,7 +9,7 @@
 #                                             rpm database is the base, its own dnf5 and rpmkeys
 #                                             fetch and check upstream packages; holds no
 #                                             credentials (as root in a micro-VM step)
-#   extension-manifests.sh publish DIR...     sign each resolved manifest under DIR with the
+#   extension-manifests.sh publish OUT DIR...     sign each resolved manifest under DIR with the
 #                                             extension-manifest key and publish it
 #                                             (tools/extensions/publish.sh)
 #
@@ -126,8 +126,9 @@ case ${1:-} in
     echo "resolved $jobs $arch image(s)"
     ;;
   publish)
-    shift
-    (($#)) || die 'usage: extension-manifests.sh publish DIR...'
+    out=${2:?missing output directory}
+    shift 2
+    (($#)) || die 'usage: extension-manifests.sh publish OUT DIR...'
     use_cosign
     dnf install -y --setopt=install_weak_deps=False jq >/dev/null 2>&1 || command -v jq >/dev/null
     export TILO_PACKAGE_PUBLIC_BASE_URL=$package_base TILO_PACKAGE_TOKEN=${TILO_PACKAGES_TOKEN:-}
@@ -139,21 +140,29 @@ case ${1:-} in
     cmp --silent keys/extensions.pub "$public_key" || die 'the KMS extension-manifest key does not match keys/extensions.pub'
     mapfile -t manifests < <(find "$@" -type f -name '*.json' -print 2>/dev/null | LC_ALL=C sort)
     ((${#manifests[@]})) || die 'no job resolved a manifest'
-    mode=()
+    mkdir -p "$out"
     if [[ $promote == false ]]; then
       [[ -n $expected ]] || die 'a sign-only run qualifies one image against a reviewed content hash'
-      mode=(--sign-only)
+      # The resolver's outputs are inputs to this job. Sign a copy under the
+      # declared output root so the consumer can retrieve the exact signed bytes.
+      [[ ${#manifests[@]} == 1 && ${manifests[0]##*/} == media-codecs.json ]] \
+        || die 'qualification requires exactly one media-codecs manifest'
+      cp -- "${manifests[0]}" "$out/media-codecs.json"
+      bash tools/extensions/publish.sh --sign-only "$out/media-codecs.json"
+      [[ -s $out/media-codecs.json.sig ]] || die 'missing qualification signature'
+      exit 0
     fi
     failed=0
     for manifest in "${manifests[@]}"; do
-      bash tools/extensions/publish.sh "${mode[@]}" "$manifest" || failed=1
+      bash tools/extensions/publish.sh "$manifest" || failed=1
     done
     mapfile -t unresolved < <(find "$@" -type f -name '*.failed' -print 2>/dev/null | LC_ALL=C sort)
     for note in "${unresolved[@]}"; do
       echo "not published: $(cat "$note")" >&2
       failed=1
     done
-    exit "$failed"
+    ((failed == 0)) || exit 1
+    sha256sum "${manifests[@]}" > "$out/resolved.sha256"
     ;;
-  *) die 'usage: extension-manifests.sh resolve ARCH OUT | publish DIR...' ;;
+  *) die 'usage: extension-manifests.sh resolve ARCH OUT | publish OUT DIR...' ;;
 esac

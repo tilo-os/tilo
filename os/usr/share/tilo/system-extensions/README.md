@@ -380,7 +380,14 @@ The existing extension-manifest KMS role signs through temporary OIDC/STS
 credentials. The same image trust key verifies the resulting detached
 signature. No trust key, persistent grant, RPM payload, package-registry upload,
 latest-feed update or client activation is created. The signed manifest and
-signature exist only in that CI run. Qualification must use the real
+signature are retained as outputs of that CI run. Download the pair with
+`t outputs publish-extension-manifests-aarch64 --run RUN_ID --to candidate`
+(use `x86_64` for an Intel or AMD image). Look under
+`target/extension-results/<arch>/` for `media-codecs.json` and
+`media-codecs.json.sig`. A normal publication exports only the checksums of
+the resolved inputs.
+
+Qualification must use the real
 consumer's signature, upstream-package and compatibility checks before a
 synthetic encode/decode or encrypted-session test; a test key is not evidence
 of image admission. A passing HEVC or VP8 test does not qualify H.264 or AirPlay.

@@ -9794,7 +9794,8 @@ name = "publish-extension-manifests-{arch}"
 egress = { to = ["0.0.0.0/0", "::/0"] }
 # One per architecture: a manifest is published for its architecture's images alone, so with no
 # node of one architecture connected the other's still publish.
-run = "bash tools/ci/publish/extension-manifests.sh publish /target/extension-manifests/{arch}"
+run = "bash tools/ci/publish/extension-manifests.sh publish /target/extension-results/{arch} /target/extension-manifests/{arch}"
+outputs = ["/target/extension-results/{arch}/**"]
 needs = ["extension-manifests-{arch}", "signing-tools"]
 env = { COSIGN_KEY_REF = "awskms:///arn:aws:kms:us-east-1:125650147312:alias/tilo-extension-manifests", AWS_SIGNING_ROLE_ARN = "arn:aws:iam::125650147312:role/TiloTExtensionManifestSigner", TILO_SIGNING_AUDIENCE = "tilo-extension-manifests" }
 cache = false

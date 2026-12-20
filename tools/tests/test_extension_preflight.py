@@ -16,7 +16,7 @@ PINNED = "public key fixture\n"
 
 
 class ExtensionPreflight(unittest.TestCase):
-    def run_preflight(self, output, status):
+    def run_preflight(self, output, status, *, qualify=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "tools/ci/publish").mkdir(parents=True)
@@ -29,7 +29,9 @@ class ExtensionPreflight(unittest.TestCase):
             (root / "os/dev/configure-cosign-kms.sh").write_text("trap 'touch identity-cleaned' EXIT\n")
             # Publication is the next stage: reaching it is what the preflight guards.
             (root / "tools/extensions").mkdir()
-            (root / "tools/extensions/publish.sh").write_text("touch advanced\n")
+            (root / "tools/extensions/publish.sh").write_text(
+                'touch advanced\nif [[ $1 == --sign-only ]]; then echo signature > "$2.sig"; fi\n'
+            )
             manifests = root / "manifests"
             manifests.mkdir()
             (manifests / "media-codecs.json").write_text("{}\n")
@@ -51,14 +53,26 @@ class ExtensionPreflight(unittest.TestCase):
             scratch = root / "scratch"
             scratch.mkdir()
             result = subprocess.run(
-                ["bash", str(root / "tools/ci/publish/extension-manifests.sh"), "publish", str(manifests)],
+                ["bash", str(root / "tools/ci/publish/extension-manifests.sh"), "publish",
+                 str(root / "results"), str(manifests)],
                 cwd=root, capture_output=True, text=True,
                 env={"PATH": f"{binary}:{os.environ['PATH']}", "TMPDIR": str(scratch),
+                     "T_INPUT_PUBLISH": "false" if qualify else "true",
+                     "T_INPUT_EXPECTED_CONTENT_SHA256": "ab" * 32 if qualify else "",
                      "COSIGN_KEY_REF": "awskms:///fixture"},
             )
             self.assertTrue((root / "identity-cleaned").exists(), "preserve identity cleanup in the script's shell")
             self.assertEqual((root / "keys/extensions.pub").read_text(), PINNED)
+            if qualify and result.returncode == 0:
+                self.assertEqual((root / "results/media-codecs.json").read_text(), "{}\n")
+                self.assertEqual((root / "results/media-codecs.json.sig").read_text(), "signature\n")
+                self.assertFalse((manifests / "media-codecs.json.sig").exists())
             return result, (root / "advanced").exists()
+
+    def test_qualification_exports_signed_pair_separately_from_inputs(self):
+        result, advanced = self.run_preflight(PINNED, 0, qualify=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(advanced)
 
     def test_retrieval_failure_is_not_reported_as_key_mismatch(self):
         result, advanced = self.run_preflight("", 1)
