@@ -65,7 +65,7 @@
       "confirm": false,
       "asks": [],
       "keywords": [],
-      "icon": "plus"
+      "icon": "square-pen"
     },
     {
       "resource": "tl.so.tilo.assistant.Assistant",

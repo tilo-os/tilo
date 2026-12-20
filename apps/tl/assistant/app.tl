@@ -42,7 +42,7 @@ action ask(a: Assistant, body: RichText, reply_to: Option<chat.Message> = .none)
 
 /// Starts a separate chat in the assistant's direct conversation with the invoker.
 action new_chat(a: Assistant, title: Text = std.say("New chat")) -> chat.Thread (
-    icon: .plus,
+    icon: .square_pen,
     label: "New chat",
 ) {
     require main_assistant(workspace.agents) != .none "Your assistant isn't set up yet"
@@ -597,7 +597,13 @@ view workspace_view(
     ) {
         actions: {
             if in_chat {
-                ui.Button("New chat", icon: .plus, icon_only: true, role: .plain, key: "Ctrl+N") {
+                ui.Button(
+                    "New chat",
+                    icon: .square_pen,
+                    icon_only: true,
+                    role: .plain,
+                    key: "Ctrl+N",
+                ) {
                     on press: {
                         let created = chat.new_direct_thread(chat.conversations, who)
                         set(renaming_thread, .none).then(set(place, "/thread/{created.id()}"))
@@ -773,7 +779,7 @@ view workspace_view(
                         "/chat"
                     } else { place },
                 ) {
-                    ui.NavItem("/new-chat", std.say("New chat"), icon: .plus) {
+                    ui.NavItem("/new-chat", std.say("New chat"), icon: .square_pen) {
                         on select: {
                             let created = chat.new_direct_thread(chat.conversations, who)
                             set(renaming_thread, .none).then(set(place, "/thread/{created.id()}"))
@@ -796,7 +802,7 @@ view workspace_view(
                         ) {
                             on select: set(renaming_thread, .none).then(set(place, "/chat"))
                             menu: {
-                                ui.MenuItem(std.say("New chat"), icon: .plus) {
+                                ui.MenuItem(std.say("New chat"), icon: .square_pen) {
                                     on choose: {
                                         let created = chat.new_direct_thread(
                                             chat.conversations,
