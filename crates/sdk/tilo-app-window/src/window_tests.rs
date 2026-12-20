@@ -9100,6 +9100,40 @@ fn type_without_a_frame(harness: &mut ui::headless::Driver, text: &str) {
     harness.set_coalesce_input_frames(false);
 }
 
+#[test]
+fn a_page_update_does_not_move_typing_back_to_the_title() {
+    let mut page = named_page(vec![
+        named_field("first", "Title"),
+        named_field("second", "Body"),
+    ]);
+    if let ToUi::Open { tree, .. } = &mut page[0] {
+        *tree = shell_node("notes", &[], vec![("content", vec![tree.clone()])]);
+    }
+    let (mut app, mut harness) = drawn(&page);
+    // The host picked up the new page's default focus request. The person
+    // chose its body before the app returned the first edit.
+    let window = drawn_window(&mut harness);
+    window.focus_opened();
+    assert_eq!(window.take_focus_request().as_deref(), Some("first"));
+    harness.click_named("second").expect("the body is drawn");
+    harness.type_text("Wr");
+    drawn_window(&mut harness).flush();
+    send(
+        &mut app,
+        &[ToUi::Bound {
+            level: Level::Root,
+            key: "second".to_owned(),
+            value: Value::text("Wr"),
+            acked: 2,
+        }],
+    );
+    drawn_window(&mut harness).receive();
+    assert_eq!(drawn_window(&mut harness).take_focus_request(), None);
+    harness.type_text("itten");
+    assert_eq!(field_text(&harness, "Body"), "Written");
+    assert_eq!(field_text(&harness, "Title"), "");
+}
+
 /// The keys typed before a field takes the keyboard reach that field, not the one the keyboard
 /// was in: the person pointed at a field and typed before the window placed it.
 #[test]

@@ -3194,6 +3194,11 @@ impl AppWindow {
             .as_ref()
             .is_some_and(|field| self.focused_control().as_deref() == Some(field.as_str()))
         {
+            // Once the first field took focus, the next page update must
+            // not ask for it again after the person moved elsewhere.
+            if self.page_focus == self.focus_asked {
+                self.page_focus = None;
+            }
             self.focus_asked = None;
         }
     }
@@ -6750,6 +6755,7 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
         // A press in the window is the person putting the keyboard where they chose: a keyboard
         // still on its way to the field a press opened stays where it was.
         if pointed_press {
+            self.page_focus = None;
             self.launch = LaunchTyping::Inactive;
             self.landing = None;
             self.focus_request = None;
