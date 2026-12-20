@@ -2756,11 +2756,20 @@ function boardGestures(surface, send) {
         !(column.hasAttribute('data-board-drop') || before?.hasAttribute('data-board-drop'))) return clearMark();
     const line = before ? before.getBoundingClientRect().top - 5
       : children.length ? children[lo-1].getBoundingClientRect().bottom + 4 : band.top + 2;
-    if (held.column !== column) clearMark();
-    held.column = column;
+    // A pointer can spend many frames inside one slot. Avoid invalidating
+    // the column and all its cards until the marker actually moves.
+    const offset = Math.max(band.top,Math.min(line,band.bottom))-box.top;
+    const entering = held.column !== column;
+    if (entering) {
+      clearMark();
+      held.column = column;
+      column.setAttribute('data-receiving','');
+    }
     held.before = before;
-    column.setAttribute('data-receiving','');
-    column.style.setProperty('--board-line', (Math.max(band.top,Math.min(line,band.bottom))-box.top)+'px');
+    if (entering || held.offset !== offset) {
+      column.style.setProperty('--board-line', offset+'px');
+      held.offset = offset;
+    }
   }
   on(surface,'pointerdown',event => {
     if (held || !event.isPrimary || event.button !== 0) return;

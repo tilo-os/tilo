@@ -2901,6 +2901,9 @@ impl Source for WebNodeSource<'_> {
         {
             return Some(Prop::Bool(true));
         }
+        if let Some(tone) = crate::adapter::date_tone(self.node, name, ty, None) {
+            return Some(tone);
+        }
         let val = self.node.props.get(name)?;
         if (*ty == Type::Text || matches!(ty, Type::Option(inner) if **inner == Type::Text))
             && !matches!(val, WireVal::Opt(None))
@@ -3961,6 +3964,29 @@ mod tests {
         );
         window.close_menus();
         assert_eq!(window.render(), closed);
+    }
+
+    #[test]
+    fn web_rows_show_due_dates_without_recolouring_history_or_explicit_tones() {
+        crate::i18n::ensure();
+        let window = WebWindow::new((390, 844), Theme::light());
+        let render = |row: &Node| {
+            let mut html = String::new();
+            window.render_node(Level::Root, row, &mut html);
+            html
+        };
+        let mut row = Node::empty("ui.ListRow", "card");
+        row.props
+            .insert("title".into(), WireVal::text("Book the van"));
+        row.props.insert("meta".into(), WireVal::text("2000-01-01"));
+        assert!(render(&row).contains("w-row-meta tone-neutral"));
+        row.props.insert("meta:as".into(), WireVal::text("date"));
+        assert!(render(&row).contains("w-row-meta tone-danger"));
+        row.props.insert("meta_done".into(), WireVal::Bool(true));
+        assert!(render(&row).contains("w-row-meta tone-neutral"));
+        row.props.remove("meta_done");
+        row.props.insert("meta_tone".into(), WireVal::text("info"));
+        assert!(render(&row).contains("w-row-meta tone-info"));
     }
 
     #[test]

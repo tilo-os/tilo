@@ -983,29 +983,8 @@ impl<'a> NodeSource<'a> {
     }
 
     fn value(&self, name: &str, ty: &Type) -> Option<Prop> {
-        // The tone of a date fact is the presenter's, not the view's: a component that declares
-        // `<prop>_tone` reads it off the date `<prop>` holds, so a day gone by is overdue in every
-        // list, card and chip alike.
-        let inner_type = match ty {
-            Type::Option(inner) => inner.as_ref(),
-            other => other,
-        };
-        if let (Type::Choice { name: choice, .. }, Some(base)) =
-            (inner_type, name.strip_suffix("_tone"))
-            && choice == "Tone"
-            && !self.node.props.contains_key(name)
-            && let Some(tone) = crate::date::shown_tone(self.node, base, self.under.as_deref())
-        {
-            let case = match tone {
-                tilo_ui_base::widget::Tone::Danger => "danger",
-                tilo_ui_base::widget::Tone::Warning => "warning",
-                tilo_ui_base::widget::Tone::Success => "success",
-                tilo_ui_base::widget::Tone::Info => "info",
-                tilo_ui_base::widget::Tone::Neutral | tilo_ui_base::widget::Tone::Presence(_) => {
-                    "neutral"
-                }
-            };
-            return Some(Prop::Choice(case.to_owned()));
+        if let Some(tone) = date_tone(self.node, name, ty, self.under.as_deref()) {
+            return Some(tone);
         }
         let value = self.node.props.get(name)?;
         let text = match ty {
@@ -1019,6 +998,33 @@ impl<'a> NodeSource<'a> {
         }
         convert(value, ty, self.reconciler)
     }
+}
+
+/// Native and web components read an implicit date tone from the same
+/// presenter. Explicit choices on the component always take precedence.
+pub(crate) fn date_tone(node: &UiNode, name: &str, ty: &Type, under: Option<&str>) -> Option<Prop> {
+    let inner_type = match ty {
+        Type::Option(inner) => inner.as_ref(),
+        other => other,
+    };
+    if let (Type::Choice { name: choice, .. }, Some(base)) =
+        (inner_type, name.strip_suffix("_tone"))
+        && choice == "Tone"
+        && !node.props.contains_key(name)
+        && let Some(tone) = crate::date::shown_tone(node, base, under)
+    {
+        let case = match tone {
+            tilo_ui_base::widget::Tone::Danger => "danger",
+            tilo_ui_base::widget::Tone::Warning => "warning",
+            tilo_ui_base::widget::Tone::Success => "success",
+            tilo_ui_base::widget::Tone::Info => "info",
+            tilo_ui_base::widget::Tone::Neutral | tilo_ui_base::widget::Tone::Presence(_) => {
+                "neutral"
+            }
+        };
+        return Some(Prop::Choice(case.to_owned()));
+    }
+    None
 }
 
 /// The value a view gave the control `node` as its `name` rather than bound it to

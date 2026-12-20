@@ -1466,7 +1466,7 @@ d-gu3twlv2 = Projektboard
     .w-new-task-in = Neue Aufgabe in „{ $name }“
 
 d-hc5ndp4x = Aufgabenkarte
-    .w-move-to = Verschieben nach { $label }
+    .w-move-to = Verschieben nach { $status_word }
 
 d-w63ba6ad = Aufgabenzeile
 d-baznzvvc = Inhalt der Aufgabenzeile

@@ -4117,6 +4117,44 @@ test('boards reveal more columns and let people browse past empty lanes without 
   await tab.evaluate('app.dispose()');
 });
 
+test('board cards keep long titles, dates and priority clear of the touch grip', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, 'export default function init() {}');
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  await tab.evaluate(`(()=>{
+    document.head.appendChild(document.createElement('style')).textContent=${JSON.stringify(css)} +
+      '*{box-sizing:border-box} body{--tilo-text:#111;--tilo-text-dim:#555;--tilo-danger:#b00}';
+    document.body.innerHTML='<div class="w-board"><section data-board-drop><div class="w-board-card" data-board-move>' +
+      '<div class="w-list-row"><label class="w-row-check-target"><input class="w-row-check" type="checkbox"></label>'+
+      '<div class="w-row-main"><div class="w-row-title-line"><span class="w-row-title">' +
+      'Plan the move and confirm the delivery address '.repeat(6)+'</span></div></div>'+
+      '<span class="w-row-meta tone-danger">Überfällig seit 29. September 2025</span>'+
+      '<span class="w-row-icon">⚑</span><span class="w-row-val">#124</span></div>'+
+      '<span class="w-board-handle"></span></div></section></div>';
+  })()`);
+  for (const width of [216,310]) {
+    const result = await tab.evaluate(`(()=>{
+      const card=document.querySelector('.w-board-card');
+      card.style.width='${width}px';
+      card.querySelector('.w-row-val').textContent='#123456 · 4 of 18';
+      const rect=cls=>card.querySelector('.w-'+cls).getBoundingClientRect();
+      const title=rect('row-title'), date=rect('row-meta'), flag=rect('row-icon'),
+        ref=rect('row-val'), grip=rect('board-handle'), check=rect('row-check-target');
+      return [title.height===60, title.x===date.x, date.top>=title.bottom,
+        date.right<=flag.left,flag.right<=ref.left,ref.right<=grip.left,
+        grip.width>=44,check.width>=44,card.scrollWidth<=card.clientWidth];
+    })()`);
+    assert.deepEqual(result,Array(9).fill(true));
+  }
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  assert.equal(await tab.evaluate(`(()=>{
+    document.querySelector('.w-row-check').click();
+    const title=document.querySelector('.w-row-title'), style=getComputedStyle(title);
+    return style.textDecorationLine==='line-through' && style.textDecorationColor===style.color &&
+      title.getAnimations().length===0;
+  })()`),true);
+});
+
 test('board moves keep the source in place until release and respect touch, Escape and keyboard control', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const card = key => '<div class="w-list-item w-board-card" data-board-move data-k="'+key+'" data-row="'+key+
@@ -4170,6 +4208,21 @@ test('board moves keep the source in place until release and respect touch, Esca
     await tab.waitFor("!!document.querySelector('[data-k=Active][data-receiving]')");
     assert.equal(await tab.evaluate("document.querySelector('[data-ghost]').textContent"),'Read');
     assert.equal(await tab.evaluate("document.querySelector('[data-picked]').closest('section').dataset.k"),'Next');
+    assert.equal(await tab.evaluate(`(()=>{
+      const lane=document.querySelector('[data-receiving]'), held=document.querySelector('[data-ghost]');
+      return Number(getComputedStyle(lane,'::before').zIndex)<Number(getComputedStyle(held).zIndex);
+    })()`),true);
+    if (cancel) {
+      await tab.evaluate(`(()=>{
+        const lane=document.querySelector('[data-k=Active]');
+        window.markerChanges=new MutationObserver(records=>window.changes+=records.length);
+        window.changes=0;
+        markerChanges.observe(lane,{attributes:true});
+      })()`);
+      await mouse('mouseMoved',{x:to.x+4,y:to.y});
+      await tab.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
+      assert.equal(await tab.evaluate('markerChanges.disconnect();changes'),0);
+    }
     if (cancel) await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape'});
     await mouse('mouseReleased',to);
     assert.equal(await tab.evaluate("!!document.querySelector('[data-ghost],[data-picked],[data-receiving]')"),false);

@@ -3020,7 +3020,7 @@ view board(t: Tasks) {
                             // A step under a task of the same place stands with it, never
                             // as a card of its own.
                             let cards = found.filter(x -> x.status == s and x.parent == .none)
-                            let name = s.label()
+                            let name = status_word(s)
                             ui.BoardList(title: name, count: cards.counted()) {
                                 on drop(moved: Task, at: Int): set_status(moved, s, at)
                                 foot: {
@@ -3272,7 +3272,7 @@ view project_board(p: Project) {
             ui.Board(name: p.name) {
                 for s in cases(Status) {
                     let cards = column(.some(p), s)
-                    let name = s.label()
+                    let name = status_word(s)
                     ui.BoardList(title: name, count: cards.counted()) {
                         on drop(moved: Task, at: Int): set_status(moved, s, at)
                         foot: {
@@ -3314,7 +3314,7 @@ view task_card(t: Task, p: Option<Project>) {
         menu: {
             for s in cases(Status) {
                 if t.status != s {
-                    ui.MenuItem("Move to {s.label()}", icon: .arrow_right) {
+                    ui.MenuItem("Move to {status_word(s)}", icon: .arrow_right) {
                         on choose: set_status(t, s, 0)
                     }
                 }
