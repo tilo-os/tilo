@@ -387,6 +387,7 @@ function formatDraft(field, command) {
 // Choices share one action key. Keep each value's own button and keyboard
 // focus when another group arrives or the selection changes.
 function controlKey(node) {
+  if (node.dataset.viewGroup) return 'views:' + node.dataset.viewGroup;
   const key = node.tagName + ':' + node.dataset.k;
   return node.dataset.val !== undefined && node.matches('.w-seg, .w-ac-item, .w-chip, .w-reaction, .w-mini-day')
     ? key + ':' + node.dataset.val : key;
@@ -441,6 +442,17 @@ function prepareSegments(root) {
     const buttons = [...group.querySelectorAll(':scope > button.w-seg:enabled')];
     const entry = buttons.find(b => b.classList.contains('active')) ?? buttons[0];
     for (const button of buttons) button.tabIndex = button === entry ? 0 : -1;
+    if (!group.matches('.w-view-tabs[data-k][data-record]')) continue;
+    const head = group.closest('.w-nav-head');
+    const shell = head?.closest('.w-nav-shell');
+    if (!shell?.dataset.k || shell.dataset.record !== group.dataset.record ||
+        shell.matches('.has-sidebar,.has-overview')) continue;
+    const content = head.parentElement.querySelector(':scope > .w-nav-content');
+    if (!content) continue;
+    // Sibling views have different source keys but share one resource
+    // switcher. Retain its focus and highlight, never another view's form.
+    shell.dataset.viewGroup = group.dataset.k;
+    content.dataset.viewBody = shell.dataset.k;
   }
 }
 
@@ -556,10 +568,28 @@ export function morphChildren(parent, nextParent, activeEl, preserveInputValue) 
 // one live subtree so editors, media and accessible controls are never doubled.
 const lastSwapInput = new WeakMap();
 const swaps = new WeakMap();
-function revealSwap(node, next) {
+
+// Retain only offsets for the lifetime of this resource's view switcher.
+// Editors, media and action bindings belong to the outgoing view.
+const viewOffsets = new WeakMap();
+function replaceViewBody(existing, next) {
+  const pane = existing.parentElement;
+  const scroller = body => body.querySelector(
+    ':scope > .w-scroll > .w-board, :scope > .w-docked > .w-docked-content, :scope > .w-scroll.fill:not(:has(> .w-board))'
+  ) ?? body;
+  let positions = viewOffsets.get(pane);
+  if (!positions) viewOffsets.set(pane, positions = new Map());
+  const from = scroller(existing);
+  positions.set(existing.dataset.viewBody, [from.scrollLeft, from.scrollTop]);
+  existing.replaceWith(next);
+  const saved = positions.get(next.dataset.viewBody);
+  if (saved) scroller(next).scrollTo({left:saved[0], top:saved[1], behavior:'instant'});
+  revealSwap(next, 160);
+}
+
+function revealSwap(node, duration) {
   swaps.get(node)?.cancel();
   swaps.delete(node);
-  const duration = Number(next.dataset.swapMs);
   if (!duration || !node.animate) return;
   let root = node;
   while (root && !lastSwapInput.has(root)) root = root.parentElement;
@@ -656,6 +686,11 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   }
   if (existing.nodeType !== 1 || next.nodeType !== 1) return;
   if (keepsBrowserPage(existing, next)) return;
+  if (existing.dataset.viewBody && next.dataset.viewBody &&
+      existing.dataset.viewBody !== next.dataset.viewBody) {
+    replaceViewBody(existing, next);
+    return;
+  }
   // A reused control key can now edit a different record. Keep the caret and
   // local text only while the control still edits the same field.
   if (existing.tagName !== next.tagName || refusedEntries.has(existing)
@@ -679,7 +714,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     // position for updates to the same file and for embedded windows.
     const preview = existing.firstElementChild;
     if (preview?.classList.contains('w-scroll')) preview.scrollTop = preview.scrollLeft = 0;
-    revealSwap(existing, next);
+    revealSwap(existing, Number(next.dataset.swapMs));
   }
   if (next.heldEditor === existing) return;
   // Streaming a reply leaves the reader's prompt selection and scroll intact.
@@ -1599,7 +1634,15 @@ function composeOverview(root) {
           // On phones the renderer puts view choices in More. Keep the
           // collection's own switcher in the space the overview released.
           const tabs = head.querySelector(':scope > .w-nav-actions > .w-overflow-menu > .w-menu-popup > .w-view-tabs');
-          if (tabs) {
+          const inline = head.querySelector(':scope > .w-nav-actions > .w-view-tabs');
+          if (inline) {
+            // Optional actions (for example Search) can change per view.
+            // Keep the switcher in the same place between title and actions.
+            const actions = inline.parentElement;
+            actions.before(inline);
+            const search = actions.querySelector(':scope > button[data-a="search"]');
+            if (search) actions.prepend(search);
+          } else if (tabs) {
             const popup = tabs.parentElement;
             head.append(tabs);
             if (!popup.childElementCount) popup.parentElement.remove();

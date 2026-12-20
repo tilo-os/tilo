@@ -3757,6 +3757,78 @@ test('keyboard focus reveals only the active pane scrollbar without shifting its
   assert.ok(await tab.evaluate("panes.every(p => ink(p) === 'auto' && getComputedStyle(p).scrollbarWidth === 'auto')"));
 });
 
+test('switching resource views keeps the header, replaces the editor and restores each scroll position', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() {}
+    function show(active, record='flat') {
+      const tabs = ['List','Board'].map((name,i) =>
+        '<button class="w-seg'+(active===i?' active':'')+'" role="tab" data-a="fire" data-ev="change" '+
+        'data-k="views" data-val="'+i+'">'+name+'</button>').join('');
+      const content = active ? '<div class="w-scroll across fill"><div class="w-board">'+
+        '<div style="flex:none;width:2200px"></div></div></div>' :
+        '<div class="w-docked"><div class="w-docked-content"><textarea data-k="draft"></textarea>'+
+        '<div style="flex:none;height:1600px"></div></div></div>';
+      return '<div class="w-nav-shell has-overview"><div class="w-nav-columns">'+
+        '<section class="w-nav-overview"><div class="w-nav-pane-head"><div class="w-nav-pane-title-wrap">'+
+        '<span class="w-nav-pane-title">Project</span></div></div><div class="w-vlist" data-opens-item></div></section>'+
+        '<main class="w-nav-main"><header class="w-nav-head"><div class="w-nav-head-lead">'+
+        '<button class="w-list-back">Back</button><h1 class="w-nav-title">Project</h1></div></header>'+
+        '<div class="w-nav-content" data-kind="document"><div class="w-nav-shell" data-k="source'+active+'" data-record="'+record+'">'+
+        '<div class="w-nav-columns"><main class="w-nav-main"><header class="w-nav-head"><div class="w-nav-head-lead">'+
+        '<button data-a="back">Back</button><h1 class="w-nav-title">Project</h1></div><div class="w-nav-actions">'+
+        '<button class="w-btn primary">New task</button><div class="w-view-tabs w-seg-group" role="tablist" data-k="'+record+
+        '~views" data-record="'+record+'">'+tabs+'</div>'+(active?'':'<button data-a="search">Search</button>')+
+        '</div></header><div class="w-nav-content" data-kind="'+(active?'page':'list')+'">'+content+
+        '</div></main></div></div></div></main></div></div>';
+    }
+    export function web_open_app() {
+      window.show = show;
+      return JSON.stringify({ok:true,handle:1,css:${JSON.stringify(css)},body:show(0)});
+    }
+    export function web_set_reading(_,key,body){return JSON.stringify({ok:true,body})}
+    export function web_act(_,raw){return JSON.stringify({ok:true,body:show(Number(JSON.parse(raw).value))})}
+    export function web_close_app(){}
+  `);
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:1200,height:640,deviceScaleFactor:1,mobile:false});
+  await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady=>window.app=mountTilolangApp({container:document.body,
+      appDir:'apps/tl/tasks',appId:'so.tilo.tasks',onReady}));
+    window.find = selector => app.surface.querySelector(selector);
+    window.step = key => document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+    window.tabs = [...app.surface.querySelectorAll('.w-seg')];
+    tabs[0].focus();
+  })()`);
+  for (const reduced of [false,true]) {
+    await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:reduced?'reduce':'no-preference'}]});
+    const result = await tab.evaluate(`(()=>{
+      const positions = () => [...tabs,find('.primary')].map(b=>b.getBoundingClientRect().x);
+      const start = positions();
+      const old = find('textarea');
+      find('.w-docked-content').scrollTop=190;
+      step('ArrowRight');
+      const board = find('.w-board');
+      const fixed = positions().every((x,i)=>Math.abs(x-start[i])<1);
+      const focused = tabs[1]===document.activeElement && !old.isConnected;
+      const motion = board.closest('.w-nav-content').getAnimations().length;
+      board.scrollLeft=420;
+      step('ArrowLeft');
+      const returned = find('.w-docked-content').scrollTop===190 && tabs[0]===document.activeElement;
+      step('ArrowRight');
+      const restored = find('.w-board').scrollLeft===420;
+      step('ArrowLeft');
+      return {fixed,focused,motion,returned,restored};
+    })()`);
+    assert.deepEqual(result,{fixed:true,focused:true,motion:reduced?0:1,returned:true,restored:true});
+  }
+  assert.equal(await tab.evaluate(`(()=>{
+    app.setReading('project',show(1,'other'));
+    return !tabs[0].isConnected && find('.w-board').scrollLeft===0;
+  })()`),true);
+  await tab.evaluate('app.dispose()');
+});
+
 test('view tabs keep focus and reverse the moving highlight without shifting the buttons', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `

@@ -5271,7 +5271,19 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-window-frame { position: relative; container: app-window / inline-size; }
 /* A split pane and an embedded window can both be narrower than the page. */
 .w-nav-shell:is(.has-sidebar, .has-overview) { container: navigation / inline-size; }
-.w-nav-head:has(> .w-view-tabs) {
+/* Keep the header at the same width across a board and a reading view.
+   The text measure applies to the list and its entry field inside it. */
+.w-nav-content[data-kind] > .w-nav-shell[data-view-group] { max-width: none; }
+.w-nav-content[data-view-body][data-kind="list"] > .w-docked > .w-docked-content > .w-vlist {
+  max-width: 760px; margin-inline: auto;
+}
+.w-nav-head:has(> .w-view-tabs + .w-nav-actions) {
+  & > .w-nav-head-lead { flex: 1 1 0; min-width: min(26%, 200px); }
+  & > .w-view-tabs { min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+  & > .w-view-tabs > .w-seg { white-space: nowrap; }
+  & > .w-nav-actions { flex: 1 0 0; min-width: max-content; justify-content: end; }
+}
+.w-nav-head:has(> .w-view-tabs:last-child) {
   flex-wrap: wrap;
   padding-block: 4px 8px;
   row-gap: 4px;
