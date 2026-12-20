@@ -584,6 +584,9 @@ tilo_test_env::scenario! {
             ("HP", "HP OmniBook X 14-fe0", "", "installer-preview-target-snapdragon"),
             ("Dell", "Inspiron 14 Plus 7441", "", "installer-preview-target-snapdragon"),
             ("Microsoft", "Surface Laptop", "Snapdragon® X Elite", "installer-preview-target-snapdragon"),
+            ("Acer", "Swift SF14-11T-X8G1", "", "installer-preview-target-snapdragon"),
+            ("Samsung", "NP940XMA-KB1DE", "", "installer-preview-target-snapdragon"),
+            ("Samsung", "Galaxy Book4 Edge", "", "installer-preview-target-snapdragon"),
             ("ASUS", "Vivobook S 15 S5507QA_S5507QA", "", "installer-preview-target-snapdragon"),
             ("ASUS", "Zenbook A14 UX3407RA", "", "installer-preview-target-snapdragon"),
             ("HP", "HP EliteBook Ultra G1q", "", "installer-preview-target-snapdragon"),
@@ -612,6 +615,10 @@ tilo_test_env::scenario! {
         setup.target.set_fields("Microsoft", "Surface Laptop 7", "Intel", "", "");
         assert!(setup.target.ready());
         setup.target.set_fields("HP", "EliteBook Ultra G1i", "Intel", "", "");
+        assert!(setup.target.ready());
+        setup.target.set_fields("Acer", "Swift 14 AI SF14-51", "Intel", "", "");
+        assert!(setup.target.ready());
+        setup.target.set_fields("Samsung", "Galaxy Book4 Ultra NP960XGL-XG3DE", "Intel", "", "");
         assert!(setup.target.ready());
         setup.target.set_fields("ASUS", "Vivobook S 15", "Intel", "", "");
         assert!(setup.target.ready());
@@ -659,6 +666,10 @@ tilo_test_env::scenario! {
             ("Radxa", "ROCK 5B", "", "installer-preview-target-sd-board"),
             ("HP", "EliteBook Ultra G1q 14 inch Notebook PC", "", "installer-preview-target-snapdragon"),
             ("Medion", "SPRCHRGD 14 S1", "", "installer-preview-target-snapdragon"),
+            ("Acer", "Swift 14 AI", "", "installer-preview-target-snapdragon"),
+            ("Acer", "SF14-11", "", "installer-preview-target-snapdragon"),
+            ("SAMSUNG ELECTRONICS CO., LTD.", "960XMA", "", "installer-preview-target-snapdragon"),
+            ("Samsung", "NP960XMB-KB1UK", "", "installer-preview-target-snapdragon"),
             ("Microsoft Corporation", "Surface Laptop, 7th Edition", "", "installer-preview-target-snapdragon"),
             ("Microsoft", "Surface Pro 11", "", "installer-preview-target-snapdragon"),
             ("Dell Inc.", "XPS 13 9345", "OLED", "installer-preview-target-payload-missing"),

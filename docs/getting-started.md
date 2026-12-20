@@ -39,6 +39,10 @@ your device. You can also search by model without making a report.
   ThinkPad T14s Gen 6 (21N1) and Dell XPS 13 (9345). The T14s has separate
   LCD and OLED images. If you’re unsure which display you have, stop before
   writing a disk. Windows on Arm runs the ARM64 version of Imager.
+  For a Samsung Galaxy Book4 Edge or an Acer Swift 14 AI, search by the
+  code on the underside, such as `NP960XMB` or `SF14-11T`. Tilo has no
+  boot image for these laptops yet. Keep Windows and its recovery partitions
+  intact and [try Tilo in the browser](https://tilo.sh/).
 - **Apple silicon (M1 through M4)**. In macOS, open **System Information →
   Hardware** and enter the **Model Identifier** in the install finder.
   If you already boot Linux with m1n1 and U-Boot on that Mac, the finder can

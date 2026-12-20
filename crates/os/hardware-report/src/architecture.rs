@@ -40,6 +40,17 @@ pub fn names_snapdragon_x(text: &str) -> bool {
         if matches!(word, "s5507qa" | "ux3407ra") {
             return true;
         }
+        // Retail codes add a configuration suffix after the model number.
+        // Compare whole segments so that similar Intel models stay distinct.
+        if matches!(
+            word.split('-').next(),
+            Some("np940xma" | "np960xma" | "np960xmb" | "940xma" | "960xma" | "960xmb")
+        ) || matches!(
+            word.strip_prefix("sf14-").and_then(|s| s.split('-').next()),
+            Some("11" | "11t")
+        ) {
+            return true;
+        }
         if word == "snapdragon" && matches!(words.peek(), Some(&"x" | &"x2")) {
             return true;
         }

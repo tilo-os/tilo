@@ -126,6 +126,7 @@ fn needs_snapdragon_image(architecture: &str, vendor: &str, model: &str) -> bool
     let brand = match vendor.as_str() {
         "dell inc." => "dell",
         "microsoft corporation" => "microsoft",
+        "samsung electronics co., ltd." => "samsung",
         other => other,
     };
     // People often paste the full product name into the model field.
@@ -142,6 +143,8 @@ fn needs_snapdragon_image(architecture: &str, vendor: &str, model: &str) -> bool
             "EliteBook Ultra G1q 14 inch Notebook PC",
         ],
         "medion" => &["SPRCHRGD 14 S1"],
+        "samsung" => &["Galaxy Book4 Edge", "Galaxy Book 4 Edge"],
+        "acer" if architecture == "aarch64" => &["Swift 14 AI"],
         "lenovo" => &["21N1", "83ED", "Yoga Slim 7x"],
         // Intel models share these Surface names. Board and processor
         // identifiers are checked separately, even on an x86 writer.
