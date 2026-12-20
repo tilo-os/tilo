@@ -7193,12 +7193,6 @@ dialog.w-emoji-pane {
       linear-gradient(165deg, var(--tile-0), var(--tile-1), var(--tile-2));
   }
 }
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .w-magnify.tiled[data-fixed]:not([data-landing]):hover:not(:active) {
-    --tile-offset: var(--tile-rise, 0 -2px);
-    &::before { --dock-shine: .65; }
-  }
-}
 /* The plate stays on the shelf while the tile lifts. Keep the inner button
    and the outward running indicator in their original hit boxes. */
 .w-magnify.tiled { border-radius: max(28%, var(--tilo-control-radius, 8px)); }
@@ -7211,7 +7205,7 @@ dialog.w-emoji-pane {
   }
 }
 @media (hover: hover) and (forced-colors: none) and (prefers-contrast: no-preference) {
-  .w-magnify.tiled[data-fixed]:not([data-landing]):hover {
+  .w-magnify.tiled[data-fixed][data-raised] {
     box-shadow: var(--plate-rim, inset 0 0 0 1px transparent), inset 0 0 0 100px color-mix(in srgb, var(--tilo-text) 7%, transparent);
   }
 }
@@ -7225,7 +7219,7 @@ dialog.w-emoji-pane {
   .w-chrome-body[data-edge="leading"] { --tile-rise: 2px 0; }
   .w-chrome-body[data-edge="trailing"] { --tile-rise: -2px 0; }
   .w-magnify.tiled[data-fixed]:not([data-landing]) {
-    &:has(> .w-btn.tile:focus-visible:enabled):not(:active) {
+    &[data-raised]:not(:active) {
       --tile-offset: var(--tile-rise, 0 -2px);
       &::before { --dock-shine: .65; }
     }

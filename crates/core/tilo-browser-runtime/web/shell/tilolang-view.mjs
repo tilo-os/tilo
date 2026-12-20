@@ -5103,7 +5103,17 @@ function dockMotion(surface, followDock) {
   const waves = new Map();
   let active = null;
   function createWave(run) {
-    let pointer, frame, pressed, fixedSlot, fixed = false;
+    const fixedFace = '.w-magnify.tiled[data-fixed]:not([data-landing])';
+    let pointer, frame, pressed, fixedSlot, raised, fixed = false;
+    // A stationary mouse can still match :hover after End or an arrow key.
+    // Give the artwork to the same input as the wave, leaving focus intact.
+    function raise(tile) {
+      if (raised !== tile) {
+        raised?.removeAttribute('data-raised');
+        raised = tile;
+      }
+      if (tile && !tile.hasAttribute('data-raised')) tile.setAttribute('data-raised', '');
+    }
     let geometry, lastTime, axis, strength = 0, velocity = 0, leaving = false;
     // The wave transforms the children. The resting layers never move with it.
     // Remeasure only when layout or a shell update changes their anchors.
@@ -5116,7 +5126,7 @@ function dockMotion(surface, followDock) {
     function invalidate() {
       fixedSlot = null;
       if (geometry) geometry.stale = true;
-      if (pointer && (!fixed || pointer.tile)) schedule();
+      if (pointer && (!fixed || raised)) schedule();
     }
     // Scrolling the strip translates all resting slots equally. Read one
     // anchor in viewport pixels so zoom, RTL and fractional scroll offsets
@@ -5155,6 +5165,7 @@ function dockMotion(surface, followDock) {
       axis = lastTime = geometry = frame = null;
     }
     function stop() {
+      raise(null);
       pointer = pressed = null;
       resetWave();
       waves.delete(run);
@@ -5162,6 +5173,7 @@ function dockMotion(surface, followDock) {
     }
     function leave() {
       if (!strength) return stop();
+      raise(null);
       pointer = null;
       leaving = true;
       schedule();
@@ -5323,8 +5335,8 @@ function dockMotion(surface, followDock) {
     // Fixed taskbars only need the slot under the pointer. Keep the last
     // highlight in place as the face settles, just like a returning wave.
     function lightFixed() {
-      const tile = pointer?.tile;
-      if (!tile || !run.contains(tile)) return;
+      const tile = raised;
+      if (!pointer || !tile || !run.contains(tile)) return;
       if (fixedSlot?.tile !== tile) {
         fixedSlot = {tile, rect:tile.getBoundingClientRect(), vertical:tile.classList.contains('vertical')};
       }
@@ -5500,6 +5512,7 @@ function dockMotion(surface, followDock) {
       if (nowFixed && leaving) return stop();
       if (nowFixed && !fixed) resetWave();
       fixed = nowFixed;
+      if (raised) raise(run.contains(raised) && raised.matches(fixedFace) ? raised : null);
       observer.observe(run);
       observer.observe(surface);
       if (!fixed) {
@@ -5537,6 +5550,7 @@ function dockMotion(surface, followDock) {
       return item.center - at - Math.sign(shift) * bias;
     }
     function track(event, fresh) {
+      raise(event.target.closest?.(fixedFace));
       if (event.target.closest?.('.w-drawing[data-drag-start]')) {
         // Keep the grip under the hand until it leaves or returns to a tile.
         if (frame) win.cancelAnimationFrame(frame);
@@ -5561,8 +5575,7 @@ function dockMotion(surface, followDock) {
       leaving = false;
       if (fresh) refreshLane();
       if (fixed) {
-        pointer.tile = event.target.closest?.('.w-magnify.tiled[data-fixed]:not([data-landing])');
-        if (pointer.tile) schedule();
+        if (raised) schedule();
       } else if (!fresh) schedule();
     }
     // The next frame can move a different icon under a stationary pointer.
