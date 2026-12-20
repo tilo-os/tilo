@@ -3514,6 +3514,18 @@ test('desktop handles only offer matching edges and commit once on release', asy
   assert.equal(await tab.evaluate('events.shift()?.event'),'activate');
   await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
   const touch = (type,...touchPoints) => tab.send('Input.dispatchTouchEvent',{type,touchPoints});
+  // A CDP acknowledgement can precede dispatch on the page. Observe the
+  // pointer event itself, then check cleanup without waiting for the DOM
+  // to reach the expected state.
+  const finishTouch = async type => {
+    const event = type === 'touchCancel' ? 'pointercancel' : 'pointerup';
+    await tab.evaluate(`(() => {
+      window.edgeFinished = false;
+      window.addEventListener('${event}', () => { window.edgeFinished = true; }, {capture:true, once:true});
+    })()`);
+    await touch(type);
+    await tab.waitFor('window.edgeFinished', {timeout:3000});
+  };
   // Compact layouts move the grip into the inspector to preserve the preview.
   await tab.send('Emulation.setDeviceMetricsOverride',{width:390,height:540,deviceScaleFactor:1,mobile:false});
   const grip = await tab.evaluate(`(() => {
@@ -3549,7 +3561,7 @@ test('desktop handles only offer matching edges and commit once on release', asy
   await touch('touchMove',{x:45,y:12});
   await tab.waitFor("document.querySelector('[data-over]')?.dataset.k === 'top'");
   assert.equal(await tab.evaluate("document.querySelectorAll('[data-over]').length"),1);
-  await touch('touchCancel');
+  await finishTouch('touchCancel');
   assert.equal(await tab.evaluate("events.length + document.querySelectorAll('[data-available],.w-edge-ghost,.w-edge-preview,[data-placing]').length"),0);
   // A dock that scrolls horizontally must still give a useful preview
   // when moved to a shorter edge. Only complete tiles should be visible.
@@ -3579,11 +3591,11 @@ test('desktop handles only offer matching edges and commit once on release', asy
   })()`));
   await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-transparency',value:'reduce'}]});
   assert.equal(await tab.evaluate("getComputedStyle(document.querySelector('.w-edge-preview[data-edge=trailing]')).backgroundImage"),'none');
-  await touch('touchCancel');
-  await tab.waitFor("!document.querySelector('.w-edge-preview')");
+  await finishTouch('touchCancel');
+  assert.deepEqual(await preview(), []);
   await touch('touchStart',start);
   await touch('touchMove',{x:360,y:270});
-  await touch('touchEnd');
+  await finishTouch('touchEnd');
   assert.deepEqual(await tab.evaluate('events.map(e=>[e.event,e.key,e.source,e.value])'),
     [['drop','trailing','handle',[46,90]]]);
   assert.deepEqual(await preview(), []);
