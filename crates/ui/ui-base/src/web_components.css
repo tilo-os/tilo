@@ -6652,6 +6652,9 @@ dialog.w-emoji-pane {
 }
 .ts-tl-host :is(.w-drag-run, .w-chrome-body) .w-layer > .w-magnify {
   pointer-events: auto;
+  /* Deliver a tap before the returning wave can move a different app
+     under it. Leave scrolling, pinch zoom and explicit reorder intact. */
+  touch-action: manipulation;
   margin: 0;
   transform: translateX(var(--dock-shift)) scale(calc(1 + var(--dock-lift)));
   transition: transform var(--dock-follow) var(--tilo-settle, ease-out),

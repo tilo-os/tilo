@@ -4817,16 +4817,16 @@ function dockMotion(surface, followDock) {
     // Hold the entire lane where it was hit. Keep native click cancellation
     // and let the reorder gesture take over if the pointer actually moves.
     function hold(event) {
-      if (fixed || event.button !== 0 || !event.isPrimary ||
-          !event.target.closest?.(shortcut) || !run.contains(event.target)) return;
+      if (fixed || pressed != null || event.button !== 0 || !event.isPrimary ||
+          !event.target.closest?.('.w-magnify') || !run.contains(event.target)) return;
       pressed = event.pointerId;
       if (frame) win.cancelAnimationFrame(frame);
       frame = lastTime = null;
     }
     function release(event) {
-      if (pressed == null || pressed !== event.pointerId || event.button !== 0) return;
+      if (pressed == null || pressed !== event.pointerId || (event.type !== 'pointercancel' && event.button !== 0)) return;
       pressed = null;
-      if (!event.composedPath().includes(run)) leave();
+      if (event.pointerType === 'touch' || !event.composedPath().includes(run)) leave();
       else move(event);
     }
     const wave = {
@@ -4872,7 +4872,8 @@ function dockMotion(surface, followDock) {
   }
   function move(event) {
     if (event.target.closest?.('[data-sorting]')) return;
-    if (event.pointerType === 'touch' || reduced.matches) return stop();
+    if (reduced.matches) return stop();
+    if (event.pointerType === 'touch') return;
     const next = laneOf(event.target);
     if (!next) return active?.leave();
     if (next === active?.run) return active.track(event, false);
@@ -4887,12 +4888,27 @@ function dockMotion(surface, followDock) {
     active.track(event, !returning);
   }
   function hold(event) {
+    // Touch sends pointerover before down. Snapping back there can put
+    // another app under the finger when the browser hit-tests the click.
+    // Freeze even a returning shelf, then ease it home on release.
+    if (event.pointerType === 'touch' && event.isPrimary && active?.pressed == null) {
+      if (target) hideHint();
+      if (!waves.size) return;
+      resumeHover = true;
+      const touched = event.target.closest?.('.w-magnify') ? waves.get(laneOf(event.target)) : null;
+      if (active !== touched) active?.leave();
+      active = touched ?? null;
+    }
     active?.hold(event);
   }
   function release(event) {
     active?.release(event);
   }
   function cancel(event) {
+    if (event.pointerType === 'touch') {
+      if (active?.pressed === event.pointerId) active.release(event);
+      return;
+    }
     if (active?.pressed === event.pointerId || event.composedPath().includes(surface)) stop();
   }
   surface.addEventListener('pointerdown', hold);
@@ -4953,6 +4969,7 @@ function dockMotion(surface, followDock) {
     resumeHover = !active;
   }
   surface.addEventListener('pointermove', event => {
+    if (event.pointerType === 'touch') return;
     const resume = resumeHover && !active?.pointer;
     resumeHover = false;
     // Reduced motion has no wave to hold keyboard ownership. A scroll

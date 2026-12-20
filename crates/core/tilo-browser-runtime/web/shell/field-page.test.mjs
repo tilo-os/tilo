@@ -4809,6 +4809,44 @@ test('a dock shortcut takes presses in its lifted padding but leaves the gutter 
   }
 });
 
+test('tapping a magnified shortcut keeps the touched app until click and returns smoothly on cancel', async t => {
+  const tab = await dockFixture(t, '', {
+    args:['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=6'],
+  });
+  await tab.evaluate("document.querySelectorAll('.w-magnify').forEach(el=>el.style.setProperty('--grow','1.25'))");
+  const touch = (type, point) => tab.send('Input.dispatchTouchEvent', {type, touchPoints:point ? [point] : []});
+  for (const vertical of [false, true]) {
+    const rest = await settledDock(tab, vertical);
+    const centre = await tab.evaluate(`(() => {
+      const lane = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      window.face = lane.children[2].querySelector('button');
+      const r = face.getBoundingClientRect();
+      window.neighbour = lane.children[3].querySelector('button').getBoundingClientRect().toJSON();
+      return {x:r.x+r.width/2, y:r.y+r.height/2};
+    })()`);
+    for (const cancel of [false,true]) {
+      await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:centre.x + Number(cancel),y:centre.y});
+      const lifted = await settledDock(tab, vertical);
+      assert.ok(lifted[2] > rest[2]);
+      // At rest this pixel belongs to the next app. A touch pointerover
+      // must not shrink the shelf before the browser resolves the click.
+      const point = await tab.evaluate(`(() => {
+        const r = face.getBoundingClientRect();
+        const left = Math.max(neighbour.left,r.left), right = Math.min(neighbour.right,r.right);
+        const top = Math.max(neighbour.top,r.top), bottom = Math.min(neighbour.bottom,r.bottom);
+        const x = (left+right)/2, y = (top+bottom)/2;
+        return right>left && bottom>top && document.elementFromPoint(x,y) === face ? {x,y} : null;
+      })()`);
+      assert.ok(point, 'a raised face reaches the next resting button');
+      await touch('touchStart',point);
+      assert.deepEqual(await settledDock(tab, vertical), lifted);
+      await touch(cancel ? 'touchCancel' : 'touchEnd');
+      assert.deepEqual(await settledDock(tab, vertical), rest);
+      assert.deepEqual(await tab.evaluate('window.dockClicks?.splice(0) ?? []'), cancel ? [] : ['app2']);
+    }
+  }
+});
+
 test('a press during a dock sweep keeps the same target until release', async t => {
   const tab = await dockFixture(t);
   const mouse = (type, point, buttons) => tab.send('Input.dispatchMouseEvent',
