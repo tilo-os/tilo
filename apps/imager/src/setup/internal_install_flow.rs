@@ -483,6 +483,7 @@ impl InternalInstall {
     }
 
     pub(super) fn probe_failed(&mut self) {
+        self.pending.clear();
         self.probing = false;
         self.readiness = Readiness::Unsupported(vec![Blocker::DiskUnsupported]);
     }

@@ -1579,6 +1579,53 @@ fn journey_a_failed_internal_install_retries_the_unfinished_operation_to_a_stage
 }
 
 #[test]
+fn journey_an_unfinished_windows_install_can_be_removed_without_a_release() {
+    use crate::setup::staging::probe::Blocker;
+    let mut fakes = install_flow::tests::Fakes::new(vec![Blocker::PendingOperation]);
+    fakes.records = vec![install_flow::tests::record("op-1")];
+    let mut fixture = guarded_app(fakes, HostOs::Windows);
+    fixture.setup.internal_download_flow = Some(InternalDownloadFlow::unavailable_fixture(
+        fixture.setup.platform,
+    ));
+    let mut hosted = mount(fixture);
+    let app = &mut hosted.app;
+    let state = internal_value(app);
+    assert_eq!(state["readiness"], "no-release");
+    assert_eq!(state["availability"]["remove"], true);
+    for action in ["install", "start_download", "retry"] {
+        assert_eq!(state["availability"][action], false, "{action}");
+    }
+    for (id, enabled) in [
+        ("installer.back", true),
+        ("setup.internal.remove", true),
+        ("setup.internal.retry", false),
+    ] {
+        app.harness()
+            .expect(&SemanticExpectation::named(id).enabled(enabled))
+            .unwrap();
+    }
+    assert!(
+        app.effect(&InstallerPreviewEffect::RetryInternal {
+            operation_id: "op-1".into(),
+        })
+        .is_err()
+    );
+    assert!(hosted.fakes.launches.lock().unwrap().is_empty());
+    app.effect(&InstallerPreviewEffect::RemoveInternal {
+        operation_id: "op-1".into(),
+    })
+    .unwrap();
+    wait_run(app, "succeeded");
+    assert_eq!(internal_value(app)["run_action"], "remove");
+    app.harness()
+        .expect(
+            &SemanticExpectation::named("setup.internal.run")
+                .name_contains(internal_sentence("imager-setup-internal-removed")),
+        )
+        .unwrap();
+}
+
+#[test]
 fn journey_an_unfinished_internal_install_is_removed_and_its_space_returned() {
     use crate::setup::staging::probe::Blocker;
     let bytes = internal_bundle::tests::manifest();

@@ -170,7 +170,8 @@ impl NativeSetup {
         !self.desktop_flow.has_pending_operation()
             && !self.internal_install.is_running()
             && !self.internal_install.can_restart()
-            && self.internal_install.pending().is_none()
+            && (!self.internal_install.offers_full_os()
+                || self.internal_install.pending().is_none())
             && !self.internal_install.is_probing()
             && self.host_command_pending.is_none()
             && self
@@ -307,12 +308,6 @@ impl NativeSetup {
 
     fn apply_internal(&mut self, effect: InstallerPreviewEffect) -> Result<(), String> {
         use InstallerPreviewEffect as E;
-        let current_operation =
-            |setup: &Self, operation: &str| match setup.internal_install.pending() {
-                Some(record) if record.operation_id == operation => Ok(()),
-                Some(_) => Err(t("imager-setup-internal-error-pending-changed")),
-                None => Err(t("imager-setup-internal-error-no-pending")),
-            };
         match effect {
             E::StartInternalDownload => {
                 let flow = self.download("imager-setup-error-download-unavailable")?;
@@ -361,12 +356,10 @@ impl NativeSetup {
             E::RestartInternal => Err(t("imager-setup-internal-error-no-restart")),
             E::RestartInternalLater => self.internal_install.defer_restart(),
             E::RetryInternal { operation_id } => {
-                current_operation(self, &operation_id)?;
-                self.launch_helper(HelperAction::Arm)
+                self.launch_helper(HelperAction::Arm, &operation_id)
             }
             E::RemoveInternal { operation_id } => {
-                current_operation(self, &operation_id)?;
-                self.launch_helper(HelperAction::Remove)
+                self.launch_helper(HelperAction::Remove, &operation_id)
             }
             E::InternalFirmwareSettings => {
                 let command = self
@@ -461,13 +454,28 @@ impl NativeSetup {
         Ok(())
     }
 
-    fn launch_helper(&mut self, action: HelperAction) -> Result<(), String> {
-        let operation = self
-            .internal_install
-            .pending()
-            .map(|record| record.operation_id.clone())
-            .ok_or_else(|| t("imager-setup-internal-error-no-pending"))?;
-        let task = self.internal_install.helper_task(action, &operation)?;
+    // Removing a recorded installer needs no download. Only offer to boot it
+    // while this computer is still eligible for internal installation.
+    pub(super) fn can_recover(&self, action: HelperAction) -> bool {
+        let install = &self.internal_install;
+        self.installs()
+            && install.check()
+            && install.pending().is_some()
+            && !install.is_probing()
+            && !install.is_running()
+            && self.host_command_pending.is_none()
+            && match action {
+                HelperAction::Remove => true,
+                HelperAction::Arm => install.offers_full_os(),
+                HelperAction::Stage => false,
+            }
+    }
+
+    fn launch_helper(&mut self, action: HelperAction, operation: &str) -> Result<(), String> {
+        if !self.can_recover(action) {
+            return Err(t("imager-setup-internal-error-command-unavailable"));
+        }
+        let task = self.internal_install.helper_task(action, operation)?;
         if let Err(error) = (self.worker_launcher)("imager-staging-helper", task) {
             self.internal_install
                 .helper_task_failed(action, error.clone());
@@ -664,8 +672,8 @@ impl NativeSetup {
                         .is_ok(),
                 restart: on_review && install.can_restart() && idle_host,
                 restart_later: on_review && install.can_restart() && !install.restart_deferred(),
-                retry: editable && install.check() && pending.is_some() && !running,
-                remove: editable && install.check() && pending.is_some() && !running,
+                retry: self.can_recover(HelperAction::Arm),
+                remove: self.can_recover(HelperAction::Remove),
                 firmware_settings: full_os && idle_host && install.firmware_command().is_some(),
                 disable_fast_startup: full_os
                     && idle_host

@@ -176,6 +176,7 @@ imager-setup-internal-restart-deferred = Save your work and restart when you are
 imager-setup-internal-removed = The Tilo installer was removed and its space returned.
 imager-setup-internal-resume-title = Unfinished Tilo installer
 imager-setup-internal-resume = An earlier Tilo installer setup on this computer is unfinished or was not used. Continue finishes it with the verified download. Try again starts the Tilo installer on the next restart. Remove deletes the installer and returns its space.
+imager-setup-internal-resume-remove-only = An earlier Tilo installer is still on this computer. You can remove it to reclaim its space or go back and keep it for later.
 imager-setup-internal-resume-retry = Try again
 imager-setup-internal-resume-remove = Remove Tilo installer
 imager-setup-internal-failure-plan-stale = This computer's disk or startup settings changed after you reviewed the plan, so the installer helper stopped before changing anything. Review the updated plan, then install again.

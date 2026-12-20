@@ -168,6 +168,7 @@ imager-setup-internal-restart-deferred = Sichere deine Arbeit und starte neu, we
 imager-setup-internal-removed = Das Tilo-Installationsprogramm wurde entfernt und sein Platz zurückgegeben.
 imager-setup-internal-resume-title = Unvollständiges Tilo-Installationsprogramm
 imager-setup-internal-resume = Eine frühere Einrichtung des Tilo-Installationsprogramms auf diesem Computer ist unvollständig oder wurde nicht verwendet. „Fortsetzen“ schließt sie mit dem überprüften Download ab. „Erneut versuchen“ startet das Tilo-Installationsprogramm beim nächsten Neustart. „Entfernen“ löscht das Installationsprogramm und gibt seinen Platz zurück.
+imager-setup-internal-resume-remove-only = Ein früheres Tilo-Installationsprogramm ist noch auf diesem Computer. Du kannst es entfernen, um Speicherplatz freizugeben, oder zurückgehen und es für später behalten.
 imager-setup-internal-resume-retry = Erneut versuchen
 imager-setup-internal-resume-remove = Tilo-Installationsprogramm entfernen
 imager-setup-internal-failure-plan-stale = Das Laufwerk oder die Starteinstellungen dieses Computers haben sich geändert, nachdem du den Plan geprüft hast. Deshalb hat das Hilfsprogramm angehalten, bevor es etwas geändert hat. Prüfe den neuen Plan und installiere dann erneut.

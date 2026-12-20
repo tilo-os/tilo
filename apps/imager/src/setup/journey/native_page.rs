@@ -80,13 +80,13 @@ impl NativeSetup {
             return body.push(Box::new(self.desktop_install_card()));
         }
         let offered = self.internal_install.offers_full_os();
+        if let Some(run) = self.internal_run_card() {
+            body = body.push(Box::new(run));
+        }
+        if let Some(resume) = self.internal_resume_card(commands) {
+            body = body.push(Box::new(resume));
+        }
         if offered {
-            if let Some(run) = self.internal_run_card() {
-                body = body.push(Box::new(run));
-            }
-            if let Some(resume) = self.internal_resume_card(commands) {
-                body = body.push(Box::new(resume));
-            }
             body = body.push(Box::new(self.internal_plan_card()));
             body = if self.internal_install.can_prepare_host() {
                 body.push(Box::new(self.internal_blockers_card(commands)))
@@ -519,14 +519,17 @@ impl NativeSetup {
     fn internal_resume_card(&self, commands: &Commands) -> Option<Section> {
         let install = &self.internal_install;
         let operation_id = install.pending()?.operation_id.clone();
-        let enabled = !install.is_running();
+        let message = if install.offers_full_os() {
+            "imager-setup-internal-resume"
+        } else {
+            "imager-setup-internal-resume-remove-only"
+        };
         Some(Section::titled(
             t("imager-setup-internal-resume-title"),
             vec![Box::new(
                 layout::stack()
                     .push(Box::new(
-                        Text::new(&t("imager-setup-internal-resume"))
-                            .with_id("setup.internal.resume"),
+                        Text::new(&t(message)).with_id("setup.internal.resume"),
                     ))
                     .push(Box::new(
                         Row::new()
@@ -539,7 +542,7 @@ impl NativeSetup {
                                         operation_id: operation_id.clone(),
                                     },
                                 )
-                                .with_enabled(enabled),
+                                .with_enabled(self.can_recover(HelperAction::Arm)),
                             ))
                             .push(Box::new(
                                 press(
@@ -548,7 +551,7 @@ impl NativeSetup {
                                     "imager-setup-internal-resume-remove",
                                     InstallerPreviewEffect::RemoveInternal { operation_id },
                                 )
-                                .with_enabled(enabled),
+                                .with_enabled(self.can_recover(HelperAction::Remove)),
                             )),
                     )),
             )],
