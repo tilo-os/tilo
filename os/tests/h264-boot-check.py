@@ -125,13 +125,17 @@ def kernel_codec_blocks() -> list[str]:
 
 
 def vaapi_driver_present() -> bool:
-    """A libva driver for a device the kernel reports, the way the image sees one."""
+    """Look for VA decoding on a device visible to this process."""
+    # Generic images ship drivers even in VMs without a GPU. A library on
+    # disk cannot decode anything without a device to open.
+    if not any(Path("/dev/dri").glob("renderD*")):
+        return False
     drivers = sorted(Path("/usr/lib64/dri").glob("*_drv_video.so")) + sorted(
         Path("/usr/lib/dri").glob("*_drv_video.so"))
     if not drivers:
         return False
-    # Loading it is the only proof it can drive this GPU. `vainfo` ships with
-    # libva-utils, which the image carries for exactly this.
+    # Without libva-utils, keep the conservative hardware requirement on
+    # machines with both a render node and a driver.
     if shutil.which("vainfo") is None:
         return True
     probe = run(["vainfo"], timeout=60)
