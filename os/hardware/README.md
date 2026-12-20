@@ -552,24 +552,37 @@ in an elevated PowerShell window. Choose a
 new directory on a drive you control.
 
 ```powershell
-$destination = New-Item -ItemType Directory -Path "$env:USERPROFILE\TiloDrivers"
+$destination = New-Item -ItemType Directory -Path "$env:USERPROFILE\TiloDrivers" -ErrorAction Stop
 pnputil.exe /export-driver * $destination.FullName
+if ($LASTEXITCODE -ne 0) { throw "Driver export failed. Stop here." }
 ```
 
-Keep this directory private. Copy it to the local ARM64 builder and select
-one revision of each driver. For example, for the Latitude 7455 run
+Keep the full export on the laptop. From a Tilo checkout on Windows, use
+Python 3.11 or later to collect just the files for your model. For example,
+on a Latitude 7455 run the following in a regular PowerShell window.
+
+```powershell
+$board = "x1e80100-dell-latitude-7455"
+$transfer = New-Item -ItemType Directory -Path "$env:USERPROFILE\TiloFirmware" -ErrorAction Stop
+py -3 os/dev/stage_board_firmware.py $board "$env:USERPROFILE\TiloDrivers" --output-dir $transfer.FullName
+if ($LASTEXITCODE -ne 0) { throw "Firmware selection failed. Stop here." }
+```
+
+Copy the resulting `TiloFirmware\x1e80100-dell-latitude-7455` folder,
+including `manifest.json`, into `os/hardware/firmware/` in the private
+ARM64 builder's checkout. Do not merge it with an older folder. Set the
+matching profile on that builder.
 
 ```sh
 export TILO_HARDWARE_PROFILE=x1e80100-dell-latitude-7455
-python3 os/dev/stage_board_firmware.py "$TILO_HARDWARE_PROFILE" /path/to/export
 ```
 
-This copies only the files named in the [profile](profiles/) into the ignored
-`os/hardware/firmware/<profile>/` directory and records their SHA-256 hashes.
-If multiple driver versions match, isolate the correct set in a separate
-directory. Keep each DSP and its device tree together. The hashes detect later
-changes. They cannot tell whether the files came from the right laptop.
-Keep the inputs and resulting images local unless redistribution is permitted.
+If the export is already on the builder, run
+`python3 os/dev/stage_board_firmware.py "$TILO_HARDWARE_PROFILE" /path/to/export`
+there instead. Both paths accept identical copies. If two files with the
+same name differ, isolate one driver revision and keep each DSP with its
+device tree. The SHA-256 hashes detect changes after selection. They cannot
+prove which laptop the drivers came from. Keep the files and images private.
 
 ### Build a private external SSD image
 

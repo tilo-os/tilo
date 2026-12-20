@@ -28,8 +28,8 @@ def stage(profile: str, source: Path, root: Path) -> Path:
     if source.is_symlink() or not source.is_dir():
         raise ValueError(f"expected an exported driver directory at {source}")
 
-    # Windows driver exports preserve case and can contain several versions
-    # of the same driver. Never choose one by directory order or timestamp.
+    # One Windows export can contain the same firmware in several driver
+    # packages. Compare their contents before accepting a shared filename.
     wanted = {name.casefold(): name for name in names}
     found = {}
     for directory, _, files in os.walk(source, onerror=raise_walk_error):
@@ -38,22 +38,24 @@ def stage(profile: str, source: Path, root: Path) -> Path:
             if name is None:
                 continue
             path = Path(directory) / filename
-            if name in found:
-                raise ValueError(f"choose one driver revision for {name}: {found[name]} and {path}")
             info = path.lstat()
             if not stat.S_ISREG(info.st_mode) or not info.st_size:
                 raise ValueError(f"expected a nonempty regular file at {path}")
-            found[name] = path
+            found.setdefault(name, []).append(path)
     missing = names.keys() - found.keys()
     if missing:
         raise ValueError("missing firmware: " + ", ".join(sorted(missing)))
 
     with tempfile.TemporaryDirectory(dir=root) as scratch:
         staged = Path(scratch) / profile
-        staged.mkdir()
+        staged.mkdir(mode=0o700)
         hashes = {}
         for name in names:
-            data = found[name].read_bytes()
+            first, *copies = found[name]
+            data = first.read_bytes()
+            for other in copies:
+                if other.read_bytes() != data:
+                    raise ValueError(f"choose one driver revision for {name}: {first} and {other}")
             (staged / name).write_bytes(data)
             hashes[name] = hashlib.sha256(data).hexdigest()
         manifest = {"schema_version": 1, "profile": profile, "files": hashes}
@@ -66,8 +68,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("profile")
     parser.add_argument("source", type=Path, help="driver export from this exact laptop")
+    parser.add_argument("--output-dir", type=Path, default=PROFILES_DIR.parent / "firmware",
+                        help="existing private directory for the profile folder (default: os/hardware/firmware)")
     args = parser.parse_args()
     try:
-        print(stage(args.profile, args.source, PROFILES_DIR.parent / "firmware"))
+        print(stage(args.profile, args.source, args.output_dir))
     except (ValueError, OSError) as error:
         parser.exit(1, f"cannot stage firmware: {error}\n")

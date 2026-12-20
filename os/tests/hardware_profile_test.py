@@ -85,6 +85,23 @@ class HardwareProfileTest(unittest.TestCase):
                 self.assertNotEqual(changed.returncode, 0)
                 self.assertIn("SHA-256", changed.stderr)
 
+    def test_transfer_from_driver_export_only_includes_the_selected_profile(self):
+        profile = "x1e80100-dell-latitude-7455"
+        transfer = self.work / "private transfer"
+        transfer.mkdir()
+        other = self.firmware / "second driver"
+        other.mkdir()
+        name = "adsp_dtbs.elf"
+        shutil.copyfile(self.firmware / name, other / name.upper())
+        (other / "unrelated.inf").write_text("not firmware")
+        subprocess.run([sys.executable, SCRIPT.parent / "stage_board_firmware.py",
+                        profile, self.firmware, "--output-dir", transfer], check=True)
+        staged = transfer / profile
+        required = hardware_profile.load_definition(profile)["firmware"]
+        self.assertEqual({path.name for path in staged.iterdir()}, {"manifest.json", *required})
+        subprocess.run([sys.executable, SCRIPT, "--check-export",
+                        "--profile", profile, "--firmware-dir", staged], check=True)
+
     def test_surface_export_requires_the_correct_dsp_pair_and_display_tree(self):
         # The Laptop and Pro driver sets share the GPU filename. A Laptop
         # export must never produce a partially staged Surface Pro.
