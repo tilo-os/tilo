@@ -476,6 +476,68 @@ fn check_grip_press(
     assert_eq!(dock(shell), icons);
 }
 
+#[test]
+fn a_scrolled_dock_keeps_both_resize_handles_reachable() {
+    let mut shell = StagedWindow::staged(
+        "a full dock",
+        (768, 800),
+        tilo_ui_base::Theme::dark().with_reduce_motion(false),
+    );
+    let handles = |shell: &StagedWindow| {
+        let mut ends: Vec<_> = shell
+            .harness
+            .targets()
+            .into_iter()
+            .filter_map(|(path, r)| {
+                (path
+                    .rsplit('/')
+                    .next()
+                    .is_some_and(|name| name.starts_with("Drawing["))
+                    && r.y0 > 700.
+                    && r.height() > r.width()
+                    && r.x0 >= 0.
+                    && r.x1 <= 768.)
+                    .then_some(r.center())
+            })
+            .collect();
+        ends.sort_by(|a, b| a.x.total_cmp(&b.x));
+        ends.dedup();
+        ends
+    };
+    shell.harness.hover_at(4., 4.);
+    settle(&mut shell);
+    let ends = handles(&shell);
+    assert_eq!(ends.len(), 2, "{ends:?}");
+    let initial = dock(&shell);
+    let middle = nearest(&initial, Point::new(384., 756.)).unwrap().center();
+    shell.harness.hover_at(middle.x, middle.y);
+    shell.harness.scroll(0., -5.);
+    shell.exchange();
+    shell.harness.hover_at(4., 4.);
+    settle(&mut shell);
+    let moved = dock(&shell);
+    assert!(
+        moved[0].x0 < initial[0].x0 - initial[0].width(),
+        "{moved:?}"
+    );
+    assert_eq!(handles(&shell), ends);
+    for point in ends {
+        shell.harness.press_and_hold_at(point.x, point.y);
+        shell.exchange();
+        shell.harness.hover_at(point.x, point.y - 16.);
+        shell.exchange();
+        settle(&mut shell);
+        assert!(dock(&shell)[0].width() > moved[0].width() + 4.);
+        shell.harness.key("Escape");
+        shell.exchange();
+        shell.harness.release_here();
+        shell.exchange();
+        shell.harness.hover_at(4., 4.);
+        settle(&mut shell);
+        assert!((dock(&shell)[0].width() - moved[0].width()).abs() < 1.);
+    }
+}
+
 /// A dock containing only pinned items has no second group to balance a divider.
 #[test]
 fn pinned_icons_stay_centred_when_resized_from_either_end() {

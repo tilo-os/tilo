@@ -227,6 +227,57 @@ fn fitted_scale(s: Shell, room: Float, count: Int, running: Int) -> Float {
     }
 }
 
+/// Resize from the edge of the shelf even when the shortcuts in the
+/// middle have scrolled both ends of the list out of sight. When the
+/// divider between groups is visible the end handles light only on hover.
+template view dock_lane(
+    s: Shell,
+    preview: State<Float>,
+    fitted: Float,
+    side: Bool,
+    compact: Bool,
+    quiet: Bool,
+    lane: View,
+) {
+    if compact or s.editing != "" {
+        lane
+    } else if side {
+        // Keep the scrolling lane against the edge as its icons grow inward.
+        stack(gap: .none, align: if s.dock_edge == .left { .start } else { .end }) {
+            dock_grip(s, preview, fitted: fitted, cap: true, solo: quiet)
+            lane
+            dock_grip(s, preview, fitted: fitted, cap: true, solo: quiet)
+        }
+    } else {
+        row(gap: .none, align: .center, fill: 0) {
+            dock_grip(s, preview, fitted: fitted, cap: true, solo: quiet)
+            lane
+            dock_grip(s, preview, fitted: fitted, cap: true, solo: quiet)
+        }
+    }
+}
+
+/// Keep a shortcut's resting size along the scrolling axis. A magnified
+/// icon grows towards the workspace on each edge.
+template view dock_groups(edge: Edge, tight: Bool, content: View) {
+    if edge == .left or edge == .right {
+        stack(
+            gap: if tight { .none } else { .sibling },
+            align: if edge == .left { .start } else { .end },
+        ) {
+            content
+        }
+    } else {
+        row(
+            fill: 0,
+            gap: if tight { .none } else { .sibling },
+            align: if tight or edge == .top { .start } else { .end },
+        ) {
+            content
+        }
+    }
+}
+
 /// The dock's items in a run the person rearranges by dragging one onto another place.
 /// Letting go runs `place_item`, the one action the gesture commits; a press on an item opens
 /// what it stands for. A floating dock is one compact group centred on its edge; a dock that
@@ -259,67 +310,14 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
     let loose = running.len() + held.len()
     let saved = saved_shortcuts(s, .none)
     let count = saved.filter(i -> i.pinned or s.dock_running).len() + loose
-    // Without a boundary between pins and windows, keep the icons centred.
-    // In the editor the move handle already occupies the leading end.
-    let caps = compact_width == 0.0 and s.editing == "" and loose == 0
-    // A lone floating shortcut needs no visible separators. Keep both
-    // edges draggable and show full handles again in the editor.
-    let solo = caps and count == 1 and not across
+    let quiet = loose > 0 or count == 1 and not across
     let fitted = fitted_scale(s, span, count, loose)
     let preferred = if preview > 0.0 { preview } else { fitted }
     // The items keep the dock's floor as one grows: a magnified tile makes the run taller, and a
     // run centred in it would lift every other tile off the floor and push a badge past the
     // body's edge. They sit on the edge the dock stands on, so a tile grows into the page, as
     // the dock's setting says, and never takes its neighbours with it.
-    if access {
-        // Leave a compact document and its touch toolbar room alongside
-        // the dock. Keep the saved scale for the next wider display.
-        let fitting = compact_width > 0.0
-        let shown = if fitting {
-            s.dock_scale.min(side_face(s, compact_width) / 48.0)
-        } else { preferred }
-        ui.Scroll(strip: true, keep: reveal) {
-            stack(
-                gap: if caps { .none } else { .sibling },
-                align: if s.dock_edge == .left { .start } else { .end },
-            ) {
-                if caps {
-                    dock_grip(s, preview, fitted: fitted, cap: true, solo: solo)
-                }
-                if compact_width > 0.0 and not held.is_empty() {
-                    minimized_windows(held, shown)
-                }
-                ui.DragRun(
-                    fill: 0,
-                    gap: if s.dock_look == .tiles { .tight } else { .sibling },
-                    axis: .vertical,
-                    distribute: .center,
-                    align: if s.dock_edge == .left { .start } else { .end },
-                ) {
-                    on drop(moved: DockItem, at: Int): place_item(s, moved, at)
-                    for item in saved {
-                        if item.pinned or s.dock_running {
-                            ui.DragItem(item, title: dock_item_name(item)) {
-                                on activate: if s.editing != "" {
-                                    edit_desktop(s, "dock", shortcut: item.key)
-                                } else if item.key == "launcher" {
-                                    device.show_surface(device.overlays, surface: "launcher")
-                                } else { open_item(s, item.key) }
-                                dock_tile(s, item, front, preview: shown)
-                            }
-                        }
-                    }
-                }
-                if not fitting and s.editing == "" {
-                    dock_grip(s, preview, fitted: fitted, cap: caps, solo: solo)
-                }
-                dock_running_tiles(s, running, front, preview: shown)
-                if compact_width == 0.0 and not held.is_empty() {
-                    minimized_windows(held, shown)
-                }
-            }
-        }
-    } else if across {
+    if across and not access {
         // Keep the tray clear even at the largest scale. A long run takes
         // the whole scrolling lane, including the unused leading space.
         let tiles = count
@@ -467,50 +465,52 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         // A phone still gives every icon its full touch target. Spend spare
         // width on the preferred size before letting a long dock scroll.
         let fitting = compact_width > 0.0
-        let shown = if fitting {
+        let shown = if fitting and access {
+            s.dock_scale.min(side_face(s, compact_width) / 48.0)
+        } else if fitting {
             compact_shelf_scale(compact_width, count, s.dock_scale)
         } else { preferred }
-        let tight = fitting and compact_shelf_tight(compact_width, count, shown)
-        ui.Scroll(strip: true, across: true, keep: reveal) {
-            row(
-                gap: if tight or caps { .none } else { .sibling },
-                align: if s.dock_edge == .top { .start } else { .end },
-            ) {
-                if caps {
-                    dock_grip(s, preview, fitted: fitted, cap: true, solo: solo)
-                }
-                if compact_width > 0.0 and not held.is_empty() {
-                    minimized_windows(held, shown)
-                }
-                ui.DragRun(
-                    fill: 0,
-                    gap: if tight {
-                        .none
-                    } else if s.dock_look == .tiles { .tight } else { .sibling },
-                    axis: .horizontal,
-                    distribute: .center,
-                    align: if s.dock_edge == .top { .start } else { .end },
-                ) {
-                    on drop(moved: DockItem, at: Int): place_item(s, moved, at)
-                    for item in saved {
-                        if item.pinned or s.dock_running {
-                            ui.DragItem(item, title: dock_item_name(item)) {
-                                on activate: if s.editing != "" {
-                                    edit_desktop(s, "dock", shortcut: item.key)
-                                } else if item.key == "launcher" {
-                                    device.show_surface(device.overlays, surface: "launcher")
-                                } else { open_item(s, item.key) }
-                                dock_tile(s, item, front, preview: shown)
+        let tight = fitting and not access and compact_shelf_tight(compact_width, count, shown)
+        dock_lane(s, preview, fitted, access, fitting, quiet) {
+            ui.Scroll(strip: true, across: not access, keep: reveal) {
+                dock_groups(s.dock_edge, loose == 0 or tight) {
+                    if compact_width > 0.0 and not held.is_empty() {
+                        minimized_windows(held, shown)
+                    }
+                    ui.DragRun(
+                        fill: 0,
+                        gap: if tight {
+                            .none
+                        } else if s.dock_look == .tiles { .tight } else { .sibling },
+                        axis: if access { .vertical } else { .horizontal },
+                        distribute: .center,
+                        align: if s.dock_edge == .top or s.dock_edge == .left {
+                            .start
+                        } else { .end },
+                    ) {
+                        on drop(moved: DockItem, at: Int): place_item(s, moved, at)
+                        for item in saved {
+                            if item.pinned or s.dock_running {
+                                ui.DragItem(item, title: dock_item_name(item)) {
+                                    on activate: if s.editing != "" {
+                                        edit_desktop(s, "dock", shortcut: item.key)
+                                    } else if item.key == "launcher" {
+                                        device.show_surface(device.overlays, surface: "launcher")
+                                    } else { open_item(s, item.key) }
+                                    dock_tile(s, item, front, preview: shown)
+                                }
                             }
                         }
                     }
-                }
-                if not fitting and s.editing == "" {
-                    dock_grip(s, preview, fitted: fitted, cap: caps, solo: solo)
-                }
-                dock_running_tiles(s, running, front, preview: shown)
-                if compact_width == 0.0 and not held.is_empty() {
-                    minimized_windows(held, shown)
+                    if not fitting and s.editing == "" and loose > 0 {
+                        dock_grip(s, preview, fitted: fitted)
+                    }
+                    if not running.is_empty() {
+                        dock_running_tiles(s, running, front, preview: shown)
+                    }
+                    if compact_width == 0.0 and not held.is_empty() {
+                        minimized_windows(held, shown)
+                    }
                 }
             }
         }
