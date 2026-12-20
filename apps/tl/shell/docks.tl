@@ -212,7 +212,7 @@ view dock_grip(
 /// Use the screen's offer, independent of the animated width of the lane.
 /// Reserve the grip and the neighbours that rise on hover. Once a control
 /// would fall below its regular size, the run scrolls instead.
-fn fitted_scale(s: Shell, room: Float, count: Int, running: Int) -> Float {
+fn fitted_scale(s: Shell, room: Float, count: Int) -> Float {
     if not s.dock_auto_fit or s.dock_fit != .floating or count == 0 {
         s.dock_scale
     } else {
@@ -221,7 +221,7 @@ fn fitted_scale(s: Shell, room: Float, count: Int, running: Int) -> Float {
         let face = dock_face(size)
         let gap = if s.dock_look == .tiles { 4.0 } else { 12.0 }
         let wave = if s.dock_zoom { 2.25 * s.dock_zoom_amount } else { 0.0 }
-        let free = room - 60.0 - gap * count.to_float() - (12.0 - gap) * running.to_float()
+        let free = room - 60.0 - gap * count.to_float()
         let fit = free / ((count.to_float() + wave) * face)
         s.dock_scale.min(fit.max(if large { 0.85 } else { 1.0 }))
     }
@@ -249,7 +249,15 @@ template view dock_lane(
             dock_grip(s, preview, fitted: fitted, cap: true, solo: quiet)
         }
     } else {
-        row(gap: .none, align: .center, fill: 0) {
+        // Fixed shelves can be taller than the grip on touch screens,
+        // especially when scrolling. Only a wave needs an anchored grip.
+        row(
+            gap: .none,
+            align: if not s.dock_zoom {
+                .center
+            } else if s.dock_edge == .top { .start } else { .end },
+            fill: 0,
+        ) {
             dock_grip(s, preview, fitted: fitted, cap: true, solo: quiet)
             lane
             dock_grip(s, preview, fitted: fitted, cap: true, solo: quiet)
@@ -259,10 +267,12 @@ template view dock_lane(
 
 /// Keep a shortcut's resting size along the scrolling axis. A magnified
 /// icon grows towards the workspace on each edge.
-template view dock_groups(edge: Edge, tight: Bool, content: View) {
+template view dock_groups(edge: Edge, single: Bool, tight: Bool, tiles: Bool, content: View) {
+    // The divider has its own hit area. Match the pitch of the pins on
+    // either side, including between successive unpinned apps.
     if edge == .left or edge == .right {
         stack(
-            gap: if tight { .none } else { .sibling },
+            gap: if single or tight { .none } else if tiles { .tight } else { .sibling },
             align: if edge == .left { .start } else { .end },
         ) {
             content
@@ -270,9 +280,11 @@ template view dock_groups(edge: Edge, tight: Bool, content: View) {
     } else {
         row(
             fill: 0,
-            gap: if tight { .none } else { .sibling },
-            align: if tight or edge == .top { .start } else { .end },
+            gap: if single or tight { .none } else if tiles { .tight } else { .sibling },
+            align: if single or edge == .top { .start } else { .end },
         ) {
+            // A single scrolling run needs the scrollbar gutter below it.
+            // With multiple groups, keep their outer edges together as tiles grow.
             content
         }
     }
@@ -311,7 +323,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
     let saved = saved_shortcuts(s, .none)
     let count = saved.filter(i -> i.pinned or s.dock_running).len() + loose
     let quiet = loose > 0 or count == 1 and not across
-    let fitted = fitted_scale(s, span, count, loose)
+    let fitted = fitted_scale(s, span, count)
     let preferred = if preview > 0.0 { preview } else { fitted }
     // The items keep the dock's floor as one grows: a magnified tile makes the run taller, and a
     // run centred in it would lift every other tile off the floor and push a badge past the
@@ -474,7 +486,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         let tight = fitting and not access and compact_shelf_tight(compact_width, count, shown)
         dock_lane(s, preview, fitted, access, fitting, quiet) {
             ui.Scroll(strip: true, across: not access, keep: reveal) {
-                dock_groups(s.dock_edge, loose == 0 or tight) {
+                dock_groups(s.dock_edge, loose == 0, tight, s.dock_look == .tiles) {
                     if compact_width > 0.0 and not held.is_empty() {
                         minimized_windows(held, shown)
                     }
