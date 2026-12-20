@@ -1051,7 +1051,7 @@ impl WebRender for DateField {
 fn month_navigator(
     props: &DatePickerProps,
     selected: Option<jiff::civil::Date>,
-    ctx: &mut WebRenderCtx<'_>,
+    ctx: &WebRenderCtx<'_>,
     out: &mut String,
 ) {
     use tilo_ui_base::{format, icons::Icon};
