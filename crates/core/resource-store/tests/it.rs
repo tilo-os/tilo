@@ -3246,6 +3246,119 @@ mod store {
     }
 
     #[test]
+    fn observed_rich_allows_only_fresh_deletion_after_a_remote_note() {
+        use collab_types::store::wire::Edit;
+        use serde_json::json;
+        use tilo_resource_store::wire::write;
+
+        let (mut here, mut there) = (issues(), issues());
+        let made = here
+            .put(
+                ISSUE,
+                "a",
+                resource("board", "a0", "Draft", "open"),
+                &stamp("make", "make"),
+            )
+            .unwrap();
+        send(&made, &mut there);
+        let first = json!({"kind":"paragraph","text":"Keep"});
+        let second = json!({"kind":"paragraph","text":"Remove"});
+        let edit = |heads, blocks, call| {
+            draft_edit(
+                Edit::ObservedRich {
+                    field: "body".into(),
+                    value: json!({"blocks":blocks}),
+                    heads,
+                    gesture: false,
+                },
+                call,
+            )
+        };
+        let start = edit(observed_heads(&here), json!([first, second]), "start");
+        send(&write(&mut here, start).unwrap(), &mut there);
+        let stale = observed_heads(&here);
+        let note = Edit::Set {
+            field: "note".into(),
+            value: json!("Remote"),
+        };
+        send(
+            &write(&mut there, draft_edit(note, "note")).unwrap(),
+            &mut here,
+        );
+        let fresh = observed_heads(&here);
+        assert_ne!(fresh, stale);
+        let before = content_of(&here).unwrap();
+        assert_eq!(before["note"], "Remote");
+        assert_eq!(before["body"]["blocks"], json!([first, second]));
+        let Err(refused) = write(&mut here, edit(stale, json!([first]), "old")) else {
+            panic!("stale deletion accepted");
+        };
+        assert!(refused.written.is_empty());
+        assert_eq!(observed_heads(&here), fresh);
+        assert_eq!(content_of(&here).unwrap(), before);
+        let removed = write(&mut here, edit(fresh, json!([first]), "current")).unwrap();
+        assert_eq!(removed.len(), 1);
+        send(&removed, &mut there);
+        let after = content_of(&here).unwrap();
+        assert_eq!(after["body"]["blocks"], json!([first]));
+        assert_eq!(after["note"], "Remote");
+        assert_eq!(content_of(&there).unwrap(), after);
+    }
+
+    #[test]
+    fn observed_rich_checks_the_transaction_start_and_rolls_back_a_late_refusal() {
+        use collab_types::store::wire::{Command, Edit};
+        use serde_json::json;
+        use tilo_resource_store::wire::write;
+
+        let mut here = draft_issue_store();
+        let block = |text: &str| json!({"kind":"paragraph","text":text});
+        let body = |heads: &[String], blocks: serde_json::Value| Edit::ObservedRich {
+            field: "body".into(),
+            heads: heads.to_vec(),
+            value: json!({"blocks":blocks}),
+            gesture: false,
+        };
+        let batch = |edits, call: &str| Command::Edit {
+            kind: ISSUE.into(),
+            id: "a".into(),
+            edits,
+            stamp: stamp("edit", call),
+        };
+        let initial = observed_heads(&here);
+        let first = block("First");
+        let second = block("Second");
+        let seed = body(&initial, json!([first, second]));
+        write(&mut here, draft_edit(seed, "seed")).unwrap();
+        let stale = observed_heads(&here);
+        let note = Edit::Set {
+            field: "note".into(),
+            value: json!("Keep this note"),
+        };
+        write(&mut here, draft_edit(note, "note")).unwrap();
+        let fresh = observed_heads(&here);
+        assert_ne!(fresh, stale);
+        let before = content_of(&here).unwrap();
+        let revised = block("Revised first");
+        let change = || body(&fresh, json!([revised, second]));
+        let refused = batch(vec![change(), body(&stale, json!([revised]))], "old");
+        let Err(error) = write(&mut here, refused) else {
+            panic!("a stale deletion followed an accepted edit");
+        };
+        assert!(error.written.is_empty());
+        assert_eq!(observed_heads(&here), fresh);
+        assert_eq!(content_of(&here).unwrap(), before);
+
+        // Both full values describe one ordered action against the same observation.
+        let accepted = batch(vec![change(), body(&fresh, json!([revised]))], "current");
+        assert_eq!(write(&mut here, accepted).unwrap().len(), 1);
+        let saved = content_of(&here).unwrap();
+        assert_eq!(saved["body"]["blocks"], json!([revised]));
+        assert_eq!(saved["note"], "Keep this note");
+        assert_ne!(observed_heads(&here), fresh);
+    }
+
+    #[test]
     fn observed_rich_refuses_a_suffix_on_a_reused_unnamed_map() {
         use automerge::ReadDoc as _;
         use collab_types::store::wire::Edit;
@@ -3382,6 +3495,172 @@ mod store {
         let now = heads(&here);
         send(&mut here, now, json!([]), "i12").unwrap();
         assert_eq!(body(&here), json!([]));
+    }
+
+    #[test]
+    fn a_rich_base_matches_reordered_marks_but_not_changed_anchors() {
+        use collab_types::store::wire::Edit;
+        use serde_json::json;
+        use tilo_resource_store::wire::write;
+
+        let mut here = draft_issue_store();
+        let edit = |before, value, call| {
+            draft_edit(
+                Edit::Rich {
+                    field: "body".into(),
+                    texts: vec!["text".into()],
+                    before,
+                    value,
+                    append_from: None,
+                },
+                call,
+            )
+        };
+        let original = json!({"blocks":[{"kind":"paragraph","text":"Ship Tuesday","marks":[
+            {"name":"comment","value":"first","start":0,"end":4},
+            {"name":"comment","value":"second","start":5,"end":12}
+        ]}]});
+        write(&mut here, edit(None, original, "i2")).unwrap();
+        let body = |s: &Store| content_of(s).unwrap()["body"].clone();
+        let mut reversed = body(&here);
+        reversed["blocks"][0]["marks"]
+            .as_array_mut()
+            .unwrap()
+            .reverse();
+        let mut wanted = reversed.clone();
+        wanted["blocks"][0]["text"] = json!("Ship Tuesday.");
+        let heads = observed_heads(&here);
+        for key in ["start", "end", "name", "value"] {
+            let mut stale = reversed.clone();
+            stale["blocks"][0]["marks"][0][key] = match key {
+                "start" => json!(1),
+                "end" => json!(3),
+                _ => json!("changed"),
+            };
+            assert!(write(&mut here, edit(Some(stale), wanted.clone(), "bad")).is_err());
+        }
+        let mut duplicate = reversed.clone();
+        duplicate["blocks"][0]["marks"][0] = reversed["blocks"][0]["marks"][1].clone();
+        assert!(write(&mut here, edit(Some(duplicate), wanted.clone(), "dup")).is_err());
+        assert_eq!(observed_heads(&here), heads);
+        write(&mut here, edit(Some(reversed.clone()), wanted, "i3")).unwrap();
+        let saved = body(&here);
+        assert_eq!(saved["blocks"][0]["text"], "Ship Tuesday.");
+        assert!(
+            write(
+                &mut here,
+                edit(Some(reversed), json!({"blocks":[]}), "stale")
+            )
+            .is_err()
+        );
+        assert_eq!(body(&here), saved);
+    }
+
+    #[test]
+    fn repeated_links_in_text_order_match_the_same_grouped_ranges() {
+        use collab_types::store::wire::Edit;
+        use serde_json::json;
+        use tilo_resource_store::wire::write;
+
+        let mut here = draft_issue_store();
+        let edit = |before, value, call| {
+            draft_edit(
+                Edit::Rich {
+                    field: "body".into(),
+                    texts: vec!["text".into()],
+                    before,
+                    value,
+                    append_from: None,
+                },
+                call,
+            )
+        };
+        let original = json!({"blocks":[{"kind":"paragraph","text":"A B A","marks":[
+            {"name":"link","value":"Guide","start":0,"end":1},
+            {"name":"link","value":"Index","start":2,"end":3},
+            {"name":"link","value":"Guide","start":4,"end":5},
+            {"name":"size","value":12,"start":0,"end":5}
+        ]},{"kind":"paragraph","text":"Keep this row"}]});
+        write(&mut here, edit(None, original.clone(), "i2")).unwrap();
+        let mut wanted = original.clone();
+        wanted["blocks"][0]["text"] = json!("A B A.");
+        let heads = observed_heads(&here);
+        for different in [json!("12"), json!(13), json!(12.5)] {
+            let mut stale = original.clone();
+            stale["blocks"][0]["marks"][3]["value"] = different;
+            assert!(write(&mut here, edit(Some(stale), wanted.clone(), "numeric")).is_err());
+        }
+        let mut stale = original.clone();
+        stale["blocks"][1]["text"] = json!("Earlier row");
+        assert!(write(&mut here, edit(Some(stale), wanted.clone(), "row")).is_err());
+        assert_eq!(observed_heads(&here), heads);
+        write(&mut here, edit(Some(original), wanted.clone(), "i3")).unwrap();
+        let mut saved = content_of(&here).unwrap()["body"].clone();
+        saved["blocks"][0]["marks"]
+            .as_array_mut()
+            .unwrap()
+            .sort_by_key(|m| (m["name"].as_str().unwrap().to_owned(), m["start"].as_u64()));
+        assert_eq!(saved, wanted);
+    }
+
+    #[test]
+    fn rich_edits_refuse_order_sensitive_marks_and_moved_children() {
+        use collab_types::store::wire::Edit;
+        use serde_json::json;
+        use tilo_resource_store::wire::write;
+
+        for (name, end, start) in [
+            ("link", 4, 2),
+            ("link", 2, 3), // Public links expose distinct targets in encounter order.
+            ("color", 4, 2),
+            ("embed", 5, 0),
+            ("transclusion", 5, 0),
+            ("comment", 4, 2),
+            ("ins", 4, 2),
+        ] {
+            let mut here = draft_issue_store();
+            let edit = |before, value, call| {
+                draft_edit(
+                    Edit::Rich {
+                        field: "body".into(),
+                        texts: vec!["text".into()],
+                        before,
+                        value,
+                        append_from: None,
+                    },
+                    call,
+                )
+            };
+            let original = json!({"blocks":[{"kind":"group","children":[
+                {"kind":"paragraph","text":"Guide","marks":[
+                    {"name":name,"value":"one","start":0,"end":end},
+                    {"name":name,"value":"two","start":start,"end":5}
+                ]},
+                {"kind":"paragraph","text":"Guide"}
+            ]}]});
+            write(&mut here, edit(None, original, "init")).unwrap();
+            let body = |s: &Store| content_of(s).unwrap()["body"].clone();
+            let live = body(&here);
+            let heads = observed_heads(&here);
+            let mut changed = live.clone();
+            let children = &mut changed["blocks"][0]["children"];
+            let marks = children[0]["marks"].as_array_mut().unwrap();
+            assert_eq!(marks.len(), 2);
+            marks.reverse();
+            let mut moved = live.clone();
+            moved["blocks"][0]["children"]
+                .as_array_mut()
+                .unwrap()
+                .reverse();
+            for base in [changed, moved] {
+                assert!(
+                    write(&mut here, edit(Some(base), json!({"blocks":[]}), "replace")).is_err(),
+                    "{name} {end} {start}"
+                );
+                assert_eq!(body(&here), live);
+                assert_eq!(observed_heads(&here), heads);
+            }
+        }
     }
 
     #[test]

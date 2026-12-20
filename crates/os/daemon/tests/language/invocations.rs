@@ -794,6 +794,26 @@ fn a_run_is_taken_back_around_a_members_later_change() {
     });
 }
 
+/// Tasks returns a published reference across the app boundary. The store
+/// takes the local document/item id, just as a direct Notes creation returns.
+fn written_note_id(answer: &Value) -> &str {
+    answer["result"]["id"]
+        .as_str()
+        .and_then(|id| id.strip_prefix("tl:so.tilo.notes:"))
+        .expect("write_note returns a published Notes address")
+}
+
+async fn check_saved_note(host: &host::Host, id: &str, title: &str, body: &str) {
+    let kept = stored(host, "tl.so.tilo.notes.Note", id, |n| n.is_some()).await;
+    assert!(kept.is_some(), "Notes keeps {title}");
+    let item = format!("tl:{NOTES}:{id}");
+    let read =
+        super::hosted_turns::read_record(host, host.workspace(), host.person(), NOTES, &item).await;
+    assert_eq!(read["item"], item);
+    assert_eq!(read["fields"]["title"], title);
+    assert_eq!(read["fields"]["body"], body);
+}
+
 /// An agent's run in one app that writes another app's record is taken back whole: a task's
 /// `write_note` makes the note in Notes as a step of the run, the run's `undo` takes back what it
 /// changed in both apps, and the record reads undone.
@@ -882,12 +902,20 @@ fn a_task_writes_into_a_populated_notebook() {
                 .any(|row| row["kind"] == "tl.so.tilo.notes.Note")
         );
         let last = done(&agent, &new_note, json!({"title": "Travel"}), None).await;
+        let notes = [
+            (first["result"]["id"].as_str().unwrap(), "Packing", ""),
+            (written_note_id(&made), "Plan", "Reserve six lamps"),
+            (last["result"]["id"].as_str().unwrap(), "Travel", ""),
+        ];
         let mut ids = std::collections::BTreeSet::new();
-        for note in [&first, &made, &last] {
-            let id = note["result"]["id"].as_str().expect("a note");
+        for (id, title, body) in notes {
             assert!(ids.insert(id));
-            let kept = stored(host.as_ref(), "tl.so.tilo.notes.Note", id, |n| n.is_some()).await;
-            assert!(kept.is_some(), "Notes keeps each note");
+            check_saved_note(&host, id, title, body).await;
+        }
+        drop(agent);
+        host.restart().await;
+        for (id, title, body) in notes {
+            check_saved_note(&host, id, title, body).await;
         }
     });
 }
@@ -1248,5 +1276,155 @@ fn signed_task_filters_follow_the_record() {
         assert!(errors.is_empty(), "{errors:?}");
         let bad=agent.tool_structured("tilo_do",&json!({"path":format!("{TASKS}/Tasks#read"),"args":{"field":"items","where":{"status":"not_a_status"}}})).await;
         assert!(said(&bad).1);
+    });
+}
+
+async fn notes_history_target(
+    host: &host::Host,
+    verb: &str,
+) -> tilo_actions::remote::RemoteActionTarget {
+    let page = host::listed(host, NOTES).await.unwrap();
+    let mut matches = page.rows.iter().filter_map(|row| {
+        let action = row.action.as_ref()?;
+        (action.address.action == verb
+            && action.address.resource == "tl:so.tilo.notes"
+            && page.providers.iter().any(|p| {
+                p.provider == row.provider
+                    && p.workspace == host.workspace()
+                    && p.app_id == NOTES
+                    && p.document_id.is_empty()
+            }))
+        .then(|| tilo_actions::remote::RemoteActionTarget {
+            provider: row.provider.clone(),
+            address: action.address.clone(),
+        })
+    });
+    let target = matches.next().expect("Notes publishes its history action");
+    assert!(matches.next().is_none(), "one Notes provider");
+    target
+}
+
+/// A persisted Notes step is independently addressable. It is not a receipt
+/// for all the effects of the task that requested it.
+#[test]
+fn a_fresh_member_undo_uses_the_saved_notes_step() {
+    host::run_with(&["tasks", "notes"], |host| async move {
+        for app in [TASKS, NOTES] {
+            host::start_app(&host, app).await.unwrap();
+        }
+        let agent = host.agent();
+        let task = done(
+            &agent,
+            &format!("{TASKS}#new_task"),
+            json!({"title":"Lanterns","notes":"Bring hooks"}),
+            None,
+        )
+        .await;
+        let task = task["result"]["id"].as_str().unwrap();
+        let run = tilo_actions::InvocationId::new().0.to_string();
+        let made = done(
+            &agent,
+            &format!("{TASKS}/{task}#write_note"),
+            json!({}),
+            Some(&run),
+        )
+        .await;
+        let item = made["result"]["id"].as_str().unwrap();
+        let id = item.strip_prefix("tl:so.tilo.notes:").unwrap();
+
+        let other = done(
+            &agent,
+            &format!("{NOTES}#new_note"),
+            json!({"title":"Packing","body":"Keep the list"}),
+            None,
+        )
+        .await;
+        let keep = format!("tl:{NOTES}:{}", other["result"]["id"].as_str().unwrap());
+        drop(agent);
+        host.restart().await;
+        host::start_app(&host, NOTES).await.unwrap();
+        let read =
+            super::hosted_turns::read_record(&host, host.workspace(), host.person(), NOTES, item)
+                .await;
+        assert_eq!(read["fields"]["body"], "Bring hooks");
+        let stale = invoked(
+            host.dispatch().as_ref(),
+            &host.caller(),
+            record_action(&run, UNDO),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            rejected(stale),
+            ActionCallError::UnknownInvocation
+        ));
+        let history = host::output(
+            &host,
+            notes_history_target(&host, "history").await,
+            json!({}),
+        )
+        .await
+        .expect("fresh Notes history")
+        .value
+        .unwrap();
+        let versions = history["versions"].as_array().unwrap();
+        let entries: Vec<_> = versions.iter().filter(|v| v["resource"] == item).collect();
+        assert_eq!(entries.len(), 1, "one saved creation");
+        let step = entries[0]["invocation"].as_str().expect("saved invocation");
+        assert_ne!(step, run);
+
+        let taken = host::output(
+            &host,
+            notes_history_target(&host, UNDO).await,
+            json!({"invocation":step}),
+        )
+        .await
+        .expect("fresh Undo");
+        assert_eq!(taken.value.unwrap()["undone"], json!([step]));
+        let kind = "tl.so.tilo.notes.Note";
+        assert!(stored(&host, kind, id, |n| n.is_none()).await.is_none());
+        host.restart().await;
+        host::start_app(&host, NOTES).await.unwrap();
+        let saved =
+            super::hosted_turns::read_record(&host, host.workspace(), host.person(), NOTES, &keep)
+                .await;
+        assert_eq!(saved["fields"]["title"], "Packing");
+        assert_eq!(saved["fields"]["body"], "Keep the list");
+        assert!(stored(&host, kind, id, |_| true).await.is_none());
+        let before = host::output(
+            &host,
+            notes_history_target(&host, "history").await,
+            json!({}),
+        )
+        .await
+        .unwrap()
+        .value
+        .unwrap();
+        let again = host::output(
+            &host,
+            notes_history_target(&host, UNDO).await,
+            json!({"invocation":step}),
+        )
+        .await;
+        assert!(
+            matches!(again, Err(ActionCallError::Refused { reason }) if reason.contains("nothing to undo")),
+            "an already taken step must refuse"
+        );
+        let after = host::output(
+            &host,
+            notes_history_target(&host, "history").await,
+            json!({}),
+        )
+        .await
+        .unwrap()
+        .value
+        .unwrap();
+        assert_eq!(before["versions"], after["versions"]);
+        assert_eq!(before["total"], after["total"]);
+        assert!(stored(&host, kind, id, |_| true).await.is_none());
+        let retained =
+            super::hosted_turns::read_record(&host, host.workspace(), host.person(), NOTES, &keep)
+                .await;
+        assert_eq!(retained["fields"], saved["fields"]);
     });
 }

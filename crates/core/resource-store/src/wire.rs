@@ -220,7 +220,15 @@ fn write_into(
             stamp,
         } => written.extend(store.put(&kind, &id, resource, &stamp)?),
         Command::Remove { kind, id, stamp } => written.push(store.remove(&kind, &id, &stamp)?),
-        Command::Undo { invocation, stamp } => written.extend(store.undo(&invocation, &stamp)?),
+        Command::Undo { invocation, stamp } => {
+            // A fresh named Undo must not acknowledge a reversal that wrote nothing.
+            // Count only this command, even when earlier batch members wrote.
+            let changes = store.undo(&invocation, &stamp)?;
+            if changes.is_empty() {
+                return Err(StoreError::History("nothing to undo".to_owned()));
+            }
+            written.extend(changes);
+        }
         Command::UndoMany { invocations, stamp } => {
             let steps: Vec<_> = invocations.iter().map(String::as_str).collect();
             written.extend(store.undo_many(&steps, &stamp)?);
@@ -767,7 +775,8 @@ fn observed_rich(
     let merge = Merge {
         texts: &["text".to_owned()],
     };
-    if tx.base_heads() == heads {
+    // Transaction dependencies can also include an earlier local change after a remote edit.
+    if tx.get_heads() == heads {
         return merge.at(tx, root, field, value, false, None);
     }
     if heads.is_empty() || heads.iter().any(|h| tx.get_change_by_hash(h).is_none()) {
@@ -844,6 +853,85 @@ fn observed_rich(
     merge.at(tx, &list, index, &proposed, false, Some(&live))
 }
 
+/// The store groups marks by key, while importers may list them in text order.
+/// Permit only disjoint permutations within each channel. Keep the public sequence of
+/// distinct link targets, even when none of the links overlap.
+fn same_mark_ordering(a: &[Json], b: &[Json]) -> bool {
+    fn links(marks: &[Json]) -> Vec<&str> {
+        let mut seen = BTreeSet::new();
+        marks
+            .iter()
+            .filter(|m| m["name"] == "link")
+            .filter_map(|m| m["value"].as_str())
+            .filter(|value| seen.insert(*value))
+            .collect()
+    }
+
+    if a.len() != b.len() || links(a) != links(b) {
+        return false;
+    }
+    // A fixed surrounding style can span the entire paragraph. Its precedence
+    // relative to every reordered mark stays the same.
+    let mut pairs = a.iter().zip(b);
+    let Some(first) = pairs.clone().position(|(x, y)| x != y) else {
+        return true;
+    };
+    let Some(last) = pairs.rposition(|(x, y)| x != y) else {
+        return false;
+    };
+    let (Some(a), Some(b)) = (a.get(first..=last), b.get(first..=last)) else {
+        return false;
+    };
+    // A comment can annotate a tracked insertion or deletion. They are read
+    // independently. Never split competing styles or targets into separate sets.
+    let annotations = a
+        .iter()
+        .all(|m| matches!(m["name"].as_str(), Some("comment" | "ins" | "del")));
+    let channel = |m: &Json| usize::from(annotations && m["name"] == "comment");
+    let key = |m: &&Json| (channel(m), m["start"].as_u64());
+    let mut sorted: Vec<_> = a.iter().collect();
+    sorted.sort_unstable_by_key(key);
+    let mut right = [0; 2];
+    for mark in &sorted {
+        let (Some(start), Some(end)) = (mark["start"].as_u64(), mark["end"].as_u64()) else {
+            return false;
+        };
+        let Some(edge) = right.get_mut(channel(mark)) else {
+            return false;
+        };
+        if start < *edge || end <= start {
+            return false;
+        }
+        *edge = end;
+    }
+    let mut expected: Vec<_> = b.iter().collect();
+    expected.sort_unstable_by_key(key);
+    sorted == expected
+}
+
+fn align_mark_order(live: &mut Json, base: &Json, field: &str) {
+    let (Some(actual), Some(expected)) = (
+        live.get_mut(field).and_then(Json::as_array_mut),
+        base.get(field).and_then(Json::as_array),
+    ) else {
+        return;
+    };
+    for (block, prior) in actual.iter_mut().zip(expected) {
+        if block == prior {
+            continue;
+        }
+        if block.get("text").is_some_and(Json::is_string)
+            && let Some(marks) = block.get_mut(MARKS).and_then(Json::as_array_mut)
+            && let Some(old) = prior.get(MARKS).and_then(Json::as_array)
+            && marks != old
+            && same_mark_ordering(marks, old)
+        {
+            marks.clone_from(old);
+        }
+        align_mark_order(block, prior, "children");
+    }
+}
+
 /// Compare inside the same transaction that performs the change.
 fn merge_rich(
     tx: &mut Transaction<'_>,
@@ -854,7 +942,7 @@ fn merge_rich(
     append_from: Option<usize>,
 ) -> Result<(), automerge::AutomergeError> {
     use automerge::AutomergeError::Fail;
-    let live = match tx.get(root, field)? {
+    let mut live = match tx.get(root, field)? {
         Some((automerge::Value::Object(ObjType::Map), map)) => Some(
             Look {
                 doc: &*tx,
@@ -868,6 +956,11 @@ fn merge_rich(
     let merge = Merge {
         texts: &["text".to_owned()],
     };
+    if let (Some(actual), Some(base)) = (&mut live, before)
+        && actual != base
+    {
+        align_mark_order(actual, base, "blocks");
+    }
     if live.as_ref() == before {
         return merge.at(tx, root, field, value, false, live.as_ref());
     }
