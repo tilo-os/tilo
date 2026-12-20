@@ -85,3 +85,84 @@ export function followDraftEnd(field, {fitWidth, reveal, pane} = {}) {
   field.addEventListener('blur', release);
   return release;
 }
+
+// A document grows with its text. Its viewport is the surrounding page,
+// so revealing the entire editor can move the insertion line off screen.
+function caretLine(field) {
+  const doc = field.ownerDocument;
+  if (field.isContentEditable) {
+    const selection = doc.getSelection();
+    if (!selection?.focusNode || !field.contains(selection.focusNode)) return;
+    const range = doc.createRange();
+    range.setStart(selection.focusNode, selection.focusOffset);
+    range.collapse(true);
+    return range.getBoundingClientRect();
+  }
+  if (field.tagName !== 'TEXTAREA') return;
+  const end = field.selectionDirection === 'backward' ? field.selectionStart : field.selectionEnd;
+  if (field.createValueRange) {
+    const range = field.createValueRange(end, end);
+    try { return range.getBoundingClientRect(); }
+    finally { range.disconnect(); }
+  }
+  // Older engines expose no text coordinates inside a textarea. Only
+  // the last line of a fitted field has a known position without them.
+  if (!field.hasAttribute('data-autogrow') || end !== field.textLength || !end ||
+      field.scrollHeight > field.clientHeight + 1) return;
+  const style = doc.defaultView.getComputedStyle(field);
+  const box = field.getBoundingClientRect(), scale = box.height / field.offsetHeight;
+  const height = parseFloat(style.lineHeight) * scale;
+  const bottom = box.bottom - (parseFloat(style.paddingBottom) + parseFloat(style.borderBottomWidth)) * scale;
+  return {top:bottom - height, bottom, height};
+}
+
+export function followPaneFocus(field, pane, current) {
+  const doc = field.ownerDocument;
+  const editor = field.tagName === 'TEXTAREA' || field.isContentEditable;
+  const events = new AbortController();
+  const {signal} = events;
+  let width, height, wrap, seen = false, composing = false;
+  function measure(layout) {
+    if (doc.activeElement !== field || !doc.hasFocus() || !current() || composing ||
+        field.closest('[hidden],[inert],[aria-hidden=true]') || (doc.defaultView.visualViewport?.scale ?? 1) !== 1) {
+      seen = false;
+      return;
+    }
+    const resized = width !== pane.clientWidth || height !== pane.clientHeight || wrap !== field.clientWidth;
+    // Reflow can generate scroll and selection events *before* ResizeObserver.
+    // Don't overwrite the observation from the old viewport in that gap.
+    if (resized && !layout) return;
+    width = pane.clientWidth;
+    height = pane.clientHeight;
+    wrap = field.clientWidth;
+    const follow = resized && seen;
+    seen = false;
+    const caret = editor ? caretLine(field) : field.getBoundingClientRect();
+    if (!caret?.height || !height) return;
+    const view = pane.getBoundingClientRect(), scale = view.height / pane.offsetHeight;
+    if (!scale || caret.height > height * scale) return;
+    const top = view.top + pane.clientTop * scale;
+    const bottom = top + height * scale;
+    seen = caret.top >= top - scale && caret.bottom <= bottom + scale;
+    if (!follow || seen) return;
+    const gap = Math.min(4 * scale, (height * scale - caret.height) / 2);
+    const delta = caret.top < top ? caret.top - top - gap : caret.bottom - bottom + gap;
+    pane.scrollBy({top:delta / scale, behavior:'instant'});
+  }
+  const bounds = new doc.defaultView.ResizeObserver(() => measure(true));
+  bounds.observe(pane);
+  bounds.observe(field);
+  function remember() { measure(false); }
+  pane.addEventListener('scroll', remember, {signal, passive:true});
+  if (editor) {
+    doc.addEventListener('selectionchange', remember, {signal});
+    field.addEventListener('compositionstart', () => { composing = true; seen = false; }, {signal});
+    field.addEventListener('compositionend', () => { composing = false; remember(); }, {signal});
+  }
+  field.addEventListener('blur', release, {signal});
+  function release() {
+    events.abort();
+    bounds.disconnect();
+  }
+  return release;
+}

@@ -1044,6 +1044,97 @@ test('a focused edit stays with its note when another note reuses the control', 
   assert.deepEqual(results, Array(2).fill({kept: true, value: 'Second', oldFocus: false}));
 });
 
+// Exercise the mounting boundary separately from the packaged notebook.
+// The fixture can withdraw an offer or replace a reading while a real
+// native selection (or the input method) still belongs to the old field.
+test('only a visible current document selection follows its pane on resize', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() { return web_set_reading(1,'record','one'); }
+    export function web_set_reading(_, id, record) {
+      const lines = Array(14).fill("Über den Steg zum Wald");
+      const readonly = window.mode === 'readonly' ? ' readonly' : '';
+      const preview = window.mode !== 'styled' ? '' :
+        '<div class="w-block-prose" hidden>' + lines.map(s => '<div><strong>' + s + '</strong></div>').join('') + '</div>';
+      return JSON.stringify({ok:true, handle:1, body:
+        '<div class="w-scroll" style="overflow:auto;height:calc(100dvh - 80px)">' +
+        '<div class="w-prose-field"><textarea class="w-block-editor" data-autogrow data-k="text" data-a="edit" ' +
+        'data-record="tl:so.tilo.notes:book/' + record + '" data-field="body" style="width:100%;height:364px;line-height:25px"' +
+        readonly + '>' + lines.join('\\n') + '</textarea>' + preview + '</div></div><button>Ende</button>'});
+    }
+    export function web_act() { window.commands++; return '{"ok":true}'; }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    window.start = async mode => {
+      window.pane?.dispose();
+      window.mode = mode;
+      window.commands = 0;
+      window.selected = true;
+      window.retire = new AbortController();
+      window.peer = {workspace:'woods',userPublicKey:'editor',actions:{retired:retire.signal},
+        resourceScope:{workspace:'woods',origin:location.origin,hostDevice:'host'}};
+      const client = {workspace:peer.workspace,peer,onChanges(){},async read(){return null;}};
+      await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,client,
+        appDir:'apps/tl/notes',appId:'so.tilo.notes',windowBar:{selected:() => window.selected},onReady}));
+      window.view = pane.surface.querySelector('.w-scroll');
+      window.editor = view.querySelector('textarea:not([hidden]),.w-block-prose:not([hidden])');
+      window.focused = false;
+      editor.addEventListener('focus', e => { window.focused = e.isTrusted; }, {once:true});
+      window.composing = false;
+      editor.addEventListener('compositionstart', e => { window.composing = e.isTrusted; });
+      editor.addEventListener('compositionend', () => { window.composing = false; });
+    };
+    window.paint = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))));
+  })()`);
+  const height = async height => {
+    await tab.send('Emulation.setDeviceMetricsOverride',{width:390,height,deviceScaleFactor:1,mobile:false});
+    await tab.evaluate('paint()');
+  };
+  const press = async (key, windowsVirtualKeyCode, modifiers = 0) => {
+    for (const type of ['rawKeyDown','keyUp']) {
+      await tab.send('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode,modifiers});
+    }
+  };
+  for (const mode of ['edit','styled','readonly','composition','moved','retired','inactive','different','replaced']) {
+    await height(676);
+    await tab.evaluate(`start('${mode}')`);
+    const xy = await tab.evaluate(`(() => {
+      const end = editor.isContentEditable ? null : editor.createValueRange(editor.textLength,editor.textLength);
+      const r = (end ?? editor).getBoundingClientRect();
+      end?.disconnect();
+      return {x:r.left+5,y:r.top+9,button:'left',clickCount:1};
+    })()`);
+    for (const type of ['mousePressed','mouseReleased']) await tab.send('Input.dispatchMouseEvent',{type,...xy});
+    if (mode === 'styled') await press('End',35,2);
+    await tab.evaluate('paint()');
+    assert.ok(await tab.evaluate(`focused && document.activeElement === editor && view.scrollTop === 0 &&
+      (editor.isContentEditable ? editor.lastElementChild.contains(getSelection().focusNode) :
+        editor.selectionEnd === editor.textLength) && editor.getBoundingClientRect().bottom <= view.getBoundingClientRect().bottom`), mode);
+    if (mode === 'composition') {
+      await tab.send('Input.imeSetComposition',{text:'ä',selectionStart:1,selectionEnd:1});
+      assert.ok(await tab.evaluate('composing'));
+    }
+    if (mode === 'moved') await press('Tab',9);
+    if (mode === 'inactive') await tab.evaluate('window.selected = false');
+    if (mode === 'retired') await tab.evaluate('retire.abort()');
+    if (mode === 'different') await tab.evaluate('peer.resourceScope = {...peer.resourceScope,workspace:"other"}; true');
+    if (mode === 'replaced') {
+      assert.ok(await tab.evaluate('pane.setReading("record","two")'));
+      assert.ok(await tab.evaluate('pane.surface.querySelector("textarea").dataset.record === "tl:so.tilo.notes:book/two"'));
+    }
+    await tab.evaluate('window.prior = document.activeElement; window.sent = commands; true');
+    if (mode === 'moved') assert.ok(await tab.evaluate('prior.matches("button")'));
+    await height(300);
+    const result = await tab.evaluate(`[view.scrollTop > 0, document.activeElement === prior, sent === commands, composing,
+      editor.isConnected, document.activeElement === editor]`);
+    assert.deepEqual(result, [mode === 'edit' || mode === 'styled',true,true,mode === 'composition',
+      mode !== 'replaced',mode !== 'moved' && mode !== 'replaced'], mode);
+    if (mode === 'composition') await tab.send('Input.imeSetComposition',{text:'',selectionStart:0,selectionEnd:0});
+  }
+});
+
 test('peer paragraphs follow a live note without moving the selection to other words', async t => {
   const tab = await fixture(t, `
     export default function init() {}

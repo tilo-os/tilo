@@ -15,7 +15,7 @@ import {invocationFailureKind, isAuthoritativeAccessRefusal, normalizeActionName
 import {paintSlider, sliderSnapshot, syncSlider} from './slider.mjs';
 import {readingCopies} from './reading-copy.mjs';
 import {replyMotion, selectedReply} from './reply-motion.mjs';
-import {followDraftEnd} from './visible-viewport.mjs';
+import {followPaneFocus, followDraftEnd} from './visible-viewport.mjs';
 import {followReplyModels} from './reply-models.mjs';
 
 const failureText = {
@@ -6494,6 +6494,39 @@ export function mountTilolangApp({
     if (!field || field === doc.activeElement || doc.getSelection()?.isCollapsed === false) return;
     field.focus({preventScroll:true});
   });
+  // The same DOM can outlive the page, its foreground tab or its owner.
+  function viewportOwner() {
+    const opening = openingRecipient, visible = visibilityEpoch, page = handle;
+    const current = client?.peer && pressRecipient(client, opening);
+    return () => !disposed && page === handle && opening === openingRecipient && visible === visibilityEpoch &&
+      pressVisible(host, surface, windowBar) && (current ? current() : !client?.peer);
+  }
+
+  let releaseFocus;
+  surface.addEventListener('focusin', ({target}) => {
+    if (drawer && target.matches?.('.w-tree-node[aria-selected=true][data-resource]')) {
+      const opened = drawer, resource = target.dataset.resource;
+      const pane = target.closest('.w-docked-content');
+      if (!pane || !opened.shell.querySelector(drawerQuery)?.contains(pane)) return;
+      releaseFocus?.();
+      releaseFocus = followPaneFocus(target, pane, () => opened === drawer && opened.current() &&
+        pane.contains(target) && target.ariaSelected === 'true' && target.dataset.resource === resource);
+      return;
+    }
+    const field = boundEditor(target);
+    if (!field?.matches?.(noteEditor) || (field !== target && !target.isContentEditable)) return;
+    const pane = target.closest('.w-scroll');
+    if (!pane) return;
+    const current = viewportOwner(), epoch = navEpoch;
+    const {k, lvl, field:name, record} = field.dataset;
+    releaseFocus?.();
+    releaseFocus = followPaneFocus(target, pane, () =>
+      current() && epoch === navEpoch && surface.contains(pane) && target.closest('.w-scroll') === pane &&
+      field === boundEditor(target) && field.dataset.k === k && field.dataset.lvl === lvl &&
+      field.dataset.record === record && field.dataset.field === name &&
+      !field.matches(':disabled,[readonly]') && !target.closest('[aria-readonly=true],[aria-disabled=true]'));
+  });
+
   // A wrapped comment or opening question can leave the caret visible
   // but push the actions below the fold. Follow only the focused composer on
   // resize, and never scroll an enclosing desktop or a docked chat.
@@ -8313,15 +8346,53 @@ export function mountTilolangApp({
     return true;
   }
 
+  function treeDocument(panel) {
+    const [row, other] = panel.querySelectorAll('.w-tree-node[aria-selected=true][data-resource]:not([hidden])');
+    if (!row || other || !row.getClientRects().length) return;
+    const page = panel.parentElement.querySelector(':scope > .w-nav-main > .w-nav-content > .w-scroll.fill');
+    const address = toPublishedResourceAddress(resolvedAppId, row.dataset.resource);
+    // The page can also have a discussion with its own draft binding.
+    const [body, otherBody] = page?.querySelectorAll(noteEditor) ?? [];
+    if (address && body && !otherBody && toPublishedResourceAddress(resolvedAppId, body.dataset.record) === address) {
+      return {row, page, address};
+    }
+  }
+
+  // The tree and the document have separate scroll positions. A command
+  // in the open drawer can change both without clicking a destination.
+  function beforeTreeChoice(gesture) {
+    const opened = drawer, active = doc.activeElement;
+    const panel = opened.shell.querySelector(drawerQuery);
+    if (!gesture.matches?.('[role=menuitem]') || !panel?.contains(gesture) || !opened.current() || !doc.hasFocus() ||
+        (active !== doc.body && !gesture.contains(active))) return;
+    const before = treeDocument(panel);
+    if (!before) return;
+    return () => {
+      if (drawer !== opened || !opened.current() || !doc.hasFocus() || modal ||
+          !opened.shell.contains(panel) || (doc.activeElement !== doc.body && doc.activeElement !== active)) return;
+      const next = treeDocument(panel);
+      if (!next || next.address === before.address) return;
+      // A new item opens at the start, independent of the previous item's scroll.
+      next.page.scrollTop = 0;
+      revealOverviewRow(next.row);
+      // Only take over from a menu item the command itself removed.
+      if (active !== doc.body && !gesture.isConnected && doc.activeElement === doc.body) {
+        next.row.focus({preventScroll:true});
+      }
+    };
+  }
+
   function closeDrawer(restore = true) {
     if (!drawer) return;
-    const {shell, trigger, observer, swipe} = drawer;
+    const {shell, trigger, observer, swipe, current, key} = drawer;
     drawer = null;
     observer.disconnect();
     swipe?.dispose();
     shell.removeAttribute('data-drawer-open');
     trigger.removeAttribute('aria-expanded');
-    if (restore && trigger.isConnected) trigger.focus({preventScroll:true});
+    if (restore && current() && surface.contains(trigger) && doc.hasFocus() && openerKey(trigger) === key) {
+      trigger.focus({preventScroll:true});
+    }
   }
   function openDrawer(shell, trigger) {
     if (!shell) return;
@@ -8331,18 +8402,20 @@ export function mountTilolangApp({
     const observer = new ResizeObserver(([entry]) => {
       if (drawer?.shell === shell && entry.contentRect.width > 768) closeDrawer(false);
     });
-    drawer = {shell, trigger, observer};
+    drawer = {shell, trigger, observer, current:viewportOwner(), key:openerKey(trigger)};
     observer.observe(shell);
     const panel = shell.querySelector(drawerQuery);
     if (!panel) return;
     const backdrop = shell.querySelector(':scope > .w-drawer-backdrop');
     if (backdrop) drawer.swipe = drawerSwipe(shell, panel, backdrop, closeDrawer);
-    const selected = panel.querySelector('.w-nav-item[aria-current], .w-nav-item.selected');
+    const tree = drawer.current() && treeDocument(panel);
+    const selected = tree?.row ?? panel.querySelector('.w-nav-item[aria-current], .w-nav-item.selected');
     const first = [...panel.querySelectorAll(focusable)].find(el => el.getClientRects().length);
     const item = selected?.getClientRects().length ? selected : first;
     if (!item) panel.tabIndex = -1;
     (item ?? panel).focus({preventScroll:true});
-    item?.scrollIntoView({block:'nearest', inline:'nearest'});
+    if (tree) revealOverviewRow(tree.row);
+    else item?.scrollIntoView({block:'nearest', inline:'nearest'});
   }
 
   const isBrowser = () => resolvedAppId === 'so.tilo.browser' || appDir === 'apps/tl/browser';
@@ -8495,6 +8568,7 @@ export function mountTilolangApp({
       ? draftPanel(firstDraft).getBoundingClientRect() : null;
     lastRenderedHtml = html;
     const active = doc.activeElement;
+    const finishTree = drawer && gesture && beforeTreeChoice(gesture);
     const finishModal = modal || features.has('w-modal-backdrop')
       ? beforeModalPaint(active, gesture) : null;
     if (!flights && (features.has('data-flight-to') || features.has('data-landing') || features.has('w-magnify'))) {
@@ -8643,6 +8717,7 @@ export function mountTilolangApp({
       else {
         drawer.trigger.setAttribute('aria-expanded', 'true');
         drawer.swipe?.refresh();
+        finishTree?.();
       }
     }
     followReplies();
@@ -10608,6 +10683,7 @@ export function mountTilolangApp({
       doc.defaultView.removeEventListener('blur', onWindowBlur);
       railMenu?.events.abort();
       doc.removeEventListener('keydown', onDocKeydown);
+      releaseFocus?.();
       releaseComposer?.();
       resizeObserver?.disconnect();
       unsubChanges?.();

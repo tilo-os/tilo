@@ -5332,6 +5332,14 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   }
   .w-nav-sidebar .w-nav-item { min-height: 44px; }
   .w-sidebar-toggle { display: inline-flex; }
+  /* The reduced-motion rule still transitions inherited visibility for
+     one frame. The drawer must accept keyboard focus in the opening press. */
+  @media (prefers-reduced-motion: reduce) {
+    .w-nav-shell.has-sidebar:not([data-drawer-open="true"]) > .w-nav-columns > .w-nav-sidebar,
+    .w-nav-shell.has-sidebar:not([data-drawer-open="true"]) > .w-drawer-backdrop {
+      display: none;
+    }
+  }
   @media (prefers-reduced-motion: no-preference) {
     .w-nav-shell.has-sidebar[data-drawer-open="true"] > .w-nav-columns > .w-nav-sidebar,
     .w-nav-shell.has-sidebar[data-drawer-open="true"] > .w-drawer-backdrop {

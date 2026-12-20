@@ -10281,6 +10281,23 @@ requires = ["arch=x86_64"]
 timeout_secs = 90
 default = false
 
+# The document exercise needs an unprivileged Chromium with its namespace
+# sandbox. Give it its own opt-in run beside the window and launcher checks.
+[[check]]
+name = "web-document-viewport"
+run = '''
+set -eu
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+export HOME=$scratch TMPDIR=$scratch
+unshare --user --map-user=1000 --map-group=1000 -- node os/containers/tilo-lounge/integration/launcher-documents.mjs /target/publish/tilolang-web
+'''
+needs = ["tilolang-web-page"]
+requires = ["arch=x86_64"]
+isolation = "nested"
+timeout_secs = 90
+default = false
+
 [[check]]
 name = "image-web-entry-context"
 run = "bash tools/ci/publish/web-entry-context.sh /target/publish/web-entry/context /target/publish/web-entry/bundle /target/docs/site"
