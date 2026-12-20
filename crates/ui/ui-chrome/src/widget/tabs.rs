@@ -1245,24 +1245,8 @@ impl TabBar {
         }
         // The keyline says the tab list holds the keyboard: it fades with the selection it marks,
         // never ahead of the pill under it.
-        let now = tilo_ui_base::motion::frame_now();
-        let selection_alpha = if self.selection_moving(now) {
-            let progress = self.selection_progress(now, theme.motion());
-            match self.selection_move {
-                Some((_, to, _)) if to == t.id => progress,
-                Some((from, _, _)) if from == t.id => 1.0 - progress,
-                _ => 1.0,
-            }
-        } else {
-            1.0
-        };
-        #[allow(
-            clippy::cast_possible_truncation,
-            reason = "a progress in 0..=1 is exact enough as f32 alpha"
-        )]
-        let selection_alpha = selection_alpha as f32;
+        let selection_alpha = self.selection_share(t.id, theme.motion());
         if body >= 1.0
-            && is_active
             && self.shows_group_focus
             && self.group_focus == GroupFocus::Focused
             && selection_alpha > 0.02
@@ -2563,6 +2547,20 @@ impl TabBar {
             .max(if motion.moves() { 0.0 } else { 1.0 })
     }
 
+    /// The outgoing pill and its keyline leave together. Unrelated tabs
+    /// retain their hover appearance throughout the move.
+    fn selection_share(&self, id: u64, motion: tilo_ui_base::tokens::EffectiveMotion) -> f32 {
+        if let Some((from, to, _)) = self.selection_move
+            && (id == from || id == to)
+        {
+            #[allow(clippy::cast_possible_truncation, reason = "unit opacity for paint")]
+            let progress =
+                self.selection_progress(tilo_ui_base::motion::frame_now(), motion) as f32;
+            return if id == to { progress } else { 1.0 - progress };
+        }
+        f32::from(id == self.active_id)
+    }
+
     fn selection_moving(&self, now: Instant) -> bool {
         self.selection_move
             .is_some_and(|(_, _, started)| now.saturating_duration_since(started) < insert_fade())
@@ -3299,40 +3297,24 @@ impl TabBar {
                     if self.tabs.get(idx).is_some_and(|item| item.id == *tab)
             );
         let ground = self.ground(theme);
-        let mut look =
-            pill_appearance(theme, ground, is_active || is_carried, is_hover, is_pressed);
-        // The selection moving between pills: the new selector fades in while the old fades out,
-        // and a still theme or reduced motion reads as done at once.
-        if self.selection_move.is_some() {
-            let now = tilo_ui_base::motion::frame_now();
-            let progress = self.selection_progress(now, theme.motion());
-            let (from, to, _) = self.selection_move.unwrap_or((0, 0, now));
-            let id = self.tabs.get(idx).map(|t| t.id);
-            #[allow(
-                clippy::cast_possible_truncation,
-                reason = "a progress in 0..=1 is exact enough as f32 alpha"
-            )]
-            let (lift, alpha) = if id == Some(to) {
-                (true, progress as f32)
-            } else if id == Some(from) {
-                (true, (1.0 - progress) as f32)
-            } else {
-                (false, 0.0)
-            };
-            if lift && alpha < 1.0 {
-                if alpha <= 0.0 {
-                    look.fill = vello::peniko::Color::TRANSPARENT;
-                    look.border = None;
-                } else {
-                    look.fill = look.fill.with_alpha_factor(alpha);
-                    look.border = look.border.map(|c| c.with_alpha_factor(alpha));
-                    look.inner_glow = look.inner_glow.map(|c| c.with_alpha_factor(alpha));
-                }
-            }
+        let share = self
+            .tabs
+            .get(idx)
+            .map_or(0.0, |tab| self.selection_share(tab.id, theme.motion()));
+        let mut look = pill_appearance(
+            theme,
+            ground,
+            is_active || is_carried || share > 0.0,
+            is_hover,
+            is_pressed,
+        );
+        if share < 1.0 && (is_active || share > 0.0) && !is_carried {
+            look.fill = look.fill.with_alpha_factor(share);
+            look.border = look.border.map(|c| c.with_alpha_factor(share));
+            look.inner_glow = look.inner_glow.map(|c| c.with_alpha_factor(share));
         }
-        // Inactive body rides the reveal curve rather than switching with the pointer, fading fill
-        // and edge together so the hairline cannot flicker a frame late.
-        if !is_active && !is_pressed && !is_carried {
+        // Only an unselected pill takes its fill from pointer reveal.
+        if share == 0.0 && !is_active && !is_pressed && !is_carried {
             let fade = if suppress_hover {
                 0.0
             } else {

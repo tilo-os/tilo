@@ -54,6 +54,9 @@ pub struct Swapped {
     current: Element,
     /// The view that was shown while it fades out, laid out over the current one.
     previous: Option<Element>,
+    /// Keep the outgoing layout at the position where the user last saw it.
+    /// Rebuilding a virtual list here would ask the incoming tab for its rows.
+    previous_origin: Option<Point>,
     /// How opaque the outgoing view was drawn when the swap began: a swap that interrupts one
     /// carries the view it caught part-way, never a jump to full.
     previous_opacity: f32,
@@ -89,6 +92,7 @@ impl Swapped {
         Self {
             current,
             previous: None,
+            previous_origin: None,
             previous_opacity: 1.0,
             fade: CrossFade::of_spec(tilo_ui_base::motion::SWAP, 0),
             generation: 0,
@@ -111,6 +115,7 @@ impl Swapped {
         Self {
             current,
             previous: Some(previous),
+            previous_origin: None,
             previous_opacity: 1.0,
             fade: CrossFade::of_spec(tilo_ui_base::motion::SWAP, 0),
             generation: 1,
@@ -133,6 +138,7 @@ impl Swapped {
     pub fn swap(&mut self, next: Element) {
         let now = frame_now();
         self.previous_opacity = self.fade.incoming(now);
+        self.previous_origin = (!self.rect.is_zero_area()).then_some(self.rect.origin());
         self.previous = Some(std::mem::replace(&mut self.current, next));
         self.pending = true;
         self.structure_dirty = true;
@@ -216,6 +222,7 @@ impl Swapped {
         }
         if self.previous.is_some() && !self.fade.is_moving(now) {
             self.previous = None;
+            self.previous_origin = None;
             self.structure_dirty = true;
         }
     }
@@ -437,6 +444,7 @@ impl Widget for Swapped {
         let previous = self
             .previous
             .as_mut()
+            .filter(|_| self.previous_origin.is_none())
             .map(|previous| previous.build_layout(taffy, theme, node_map));
         let mut children = Vec::with_capacity(2);
         if let Some(previous) = previous {
@@ -460,7 +468,8 @@ impl Widget for Swapped {
         self.rect = tilo_ui_base::widget::layout_rect(taffy, node, origin);
         let origin = self.rect.origin();
         let mut index = 0;
-        if let Some(previous) = self.previous.as_mut()
+        if self.previous_origin.is_none()
+            && let Some(previous) = self.previous.as_mut()
             && let Ok(child) = taffy.child_at_index(node, index)
         {
             previous.apply_layout(taffy, child, origin);
@@ -504,7 +513,15 @@ impl Widget for Swapped {
             && let Some(previous) = self.previous.as_mut()
         {
             tilo_ui_base::widget::in_opacity_layer(scene, transform, rect, outgoing, |scene| {
-                previous.draw_child(scene, transform, text, theme, &env);
+                if let Some(origin) = self.previous_origin.filter(|old| *old != rect.origin()) {
+                    let offset = rect.origin() - origin;
+                    let placement = transform * vello::kurbo::Affine::translate(offset);
+                    let mut old_env = env.clone();
+                    old_env.viewport = env.viewport.map(|view| view - offset);
+                    previous.draw_child(scene, placement, text, theme, &old_env);
+                } else {
+                    previous.draw_child(scene, transform, text, theme, &env);
+                }
             });
         }
         if incoming > 0.0 {
@@ -557,7 +574,9 @@ impl Widget for Swapped {
     }
 
     fn for_each_layout_child(&self, visitor: &mut dyn FnMut(&dyn Widget)) -> bool {
-        if let Some(previous) = self.previous.as_deref() {
+        if self.previous_origin.is_none()
+            && let Some(previous) = self.previous.as_deref()
+        {
             visitor(previous);
         }
         visitor(self.current.as_ref());
