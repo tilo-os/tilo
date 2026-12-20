@@ -1556,6 +1556,30 @@ impl TextInput {
             .and_then(tilo_ui_base::local_state::LocalBinding::poll)
     }
 
+    /// Carry only the editing position and IME composition into a rebuilt
+    /// control. The new widget owns its callbacks, filters and pending work.
+    pub fn resume_edit(&mut self, previous: &Self) {
+        if previous.is_focused
+            && self.id == previous.id
+            && !self.id.is_empty()
+            && self.edits == previous.edits
+            && self.path == previous.path
+            && self.kind == previous.kind
+            && !self.holds_secret()
+            && !previous.holds_secret()
+            && !self.read_only
+            && !self.effectively_disabled()
+            && let (Some(now), Some(was)) = (&self.local_state, &previous.local_state)
+            && now.same_state(was)
+            && self.text == previous.text
+        {
+            let old = &previous.core;
+            self.core
+                .set_selection_position(old.anchor(), old.caret_position());
+            self.core.set_preedit(old.preedit(), old.preedit_cursor());
+        }
+    }
+
     pub fn follows(&self, state: &tilo_ui_base::LocalState<String>) -> bool {
         self.local_state
             .as_ref()

@@ -103,11 +103,19 @@ fn a_task_checked_off_offers_reopen_and_the_finished_ones_can_be_cleared() {
         "the finished task is no longer offered finished: {now:?}"
     );
     assert_eq!(clearing(&mut session), Availability::Available);
-    // And what was offered runs: choosing it clears the task the app says is finished. A
-    // destructive offer asks the person first, as every destructive press does, and Shift is
-    // their yes to what Undo takes back.
+    // Declining the offer leaves the finished task available for a fresh choice.
     choose_yes(&mut session, "Delete finished tasks");
     session.settle();
+    assert_eq!(session.asked(), ["clear_done"]);
+    assert_eq!(session.titles(), ["Water the plants"]);
+    assert_eq!(session.decline_asked(), 1);
+    assert!(session.asked().is_empty());
+    assert!(task_in_workspace(&session, "Water the plants", true));
+    assert_eq!(session.titles(), ["Water the plants"]);
+    choose_yes(&mut session, "Delete finished tasks");
+    assert_eq!(session.asked(), ["clear_done"]);
+    assert_eq!(session.allow_asked(), 1);
+    assert!(!task_in_workspace(&session, "Water the plants", false));
     assert!(session.titles().is_empty(), "{:?}", session.titles());
 }
 
@@ -121,11 +129,13 @@ fn a_seat_taken_at_the_window_offers_leaving_the_table() {
     let person = "c9f492a76c47c7cbe0281d39135c53f68826a275dd763343da2baff59926bb1a";
     let mut session = Session::open("so.tilo.poker", person, Window::live);
     let sit = session.identity_named("Take a seat");
+    // Taking a seat is the person's action. Carry the first press serial as the shell does.
     assert!(
-        session
-            .window
-            .app()
-            .press_window_control(&sit, ui::window_targets::TargetAction::Activate),
+        session.window.app().press_window_control_pressed(
+            &sit,
+            ui::window_targets::TargetAction::Activate,
+            Some(1),
+        ),
         "the window takes the press"
     );
     session.settle();

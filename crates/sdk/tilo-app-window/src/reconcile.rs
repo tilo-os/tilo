@@ -79,6 +79,18 @@ impl Reports {
         self.events.borrow_mut().push((event, press));
     }
 
+    /// A new serving context cannot inherit navigation from the previous one.
+    pub(crate) fn retire_navigation(&self, shell: Option<&str>) {
+        self.take_in();
+        self.events.borrow_mut().retain(|(event, _)| match event {
+            UiEvent::Open(_) | UiEvent::OpenReference(_) => false,
+            UiEvent::Fire(key, name, _, _) => {
+                name != crate::shell::BACK || Some(key.as_str()) != shell
+            }
+            _ => true,
+        });
+    }
+
     /// What was reported, each with the press it came from, oldest first.
     pub fn take(&self) -> Vec<(UiEvent, Option<u32>)> {
         self.take_in();
@@ -1182,6 +1194,10 @@ impl Reconciler {
                 state.set(String::new());
             }
         }
+    }
+
+    pub(crate) fn forget_editor(&mut self, key: &str) {
+        self.texts.remove(key);
     }
 
     pub fn text_state(&mut self, key: &str) -> LocalState<String> {

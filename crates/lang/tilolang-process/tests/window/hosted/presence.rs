@@ -93,6 +93,11 @@ fn a_person_writing_in_a_conversation_reads_as_typing_to_the_other_person_there_
     );
 
     // Ada sends: the draft is gone, and so is the typing.
+    let (_, focused) = ada.window.harness().a11y_focus().unwrap();
+    assert_eq!(focused.role(), ui::accesskit::Role::MultilineTextInput);
+    assert_eq!(focused.label(), Some("Message"));
+    let bounds = focused.bounds().unwrap();
+    assert!((bounds.x0..bounds.x1).contains(&x) && (bounds.y0..bounds.y1).contains(&y));
     ada.window.press_key(ui::winit::keyboard::NamedKey::Enter);
     ada.settle();
     bo.settle();
@@ -102,11 +107,31 @@ fn a_person_writing_in_a_conversation_reads_as_typing_to_the_other_person_there_
         "once Ada sent, Bo no longer reads her typing: {:?}",
         bo.shown()
     );
-    assert!(
-        bo.shown().iter().any(|text| text.contains("Shall we")),
-        "Bo reads what Ada sent: {:?}",
-        bo.shown()
-    );
+    // Messages are virtual rows, separate from the page that carries typing.
+    composer(&mut bo);
+    let view = bo.hosted().view().unwrap();
+    let mut received = 0;
+    for list in view.lists() {
+        if !list.starts_with(tilo_app_window::shell::DETAIL) {
+            continue;
+        }
+        let Some(rows) = view.rows_of(&list) else {
+            continue;
+        };
+        let rows = rows.borrow();
+        for key in rows.rendered() {
+            let row = rows.row(&key).unwrap();
+            let Some(item) = find(row, &|n| n.kind == "ui.ListItem") else {
+                continue;
+            };
+            if matches!(item.props.get("author"), Some(tilo_app_window::Value::Actor(a)) if a.name == "Ada")
+                && find(row, &|n| n.props.values().any(|v| matches!(v, tilo_app_window::Value::Rich(r) if r.blocks.iter().any(|b| b.text == "Shall we")))).is_some()
+            {
+                received += 1;
+            }
+        }
+    }
+    assert_eq!(received, 1, "Bo reads Ada's message once");
 }
 
 #[test]

@@ -81,30 +81,76 @@ impl EngineHost for Typesetting {
     }
 }
 
-/// Press the control named `name` through its own accessibility click, as a reader does: an
-/// icon-only control of a narrow toolbar stands nowhere a pointer reaches, and still clicks.
-fn press_anywhere(session: &mut Session, name: &str) {
-    let node = session
-        .window
-        .a11y()
-        .into_iter()
-        .find(|(_, node)| {
-            node.label().map(str::trim) == Some(name)
-                && node.supports_action(ui::accesskit::Action::Click)
-        })
-        .unwrap_or_else(|| {
-            let shown: Vec<String> = session
-                .window
-                .a11y()
-                .iter()
-                .filter_map(|(_, node)| node.label().map(|label| label.trim().to_owned()))
-                .collect();
-            panic!("the window shows no {name:?} that clicks; it shows {shown:?}")
-        })
-        .0;
+/// The editor's own Outline button, as the window exports it to a reader.
+fn outline_button(session: &mut Session) -> ui::accesskit::NodeId {
+    let mut buttons = session.window.a11y().into_iter().filter(|(_, node)| {
+        node.label().map(str::trim) == Some("Outline")
+            && node.role() == ui::accesskit::Role::Button
+            && node.supports_action(ui::accesskit::Action::Click)
+    });
+    let (id, _) = buttons.next().expect("the editor offers Outline");
+    assert!(buttons.next().is_none(), "one Outline button");
+    id
+}
+
+/// An accessibility action carries no compositor press. The workspace asks
+/// before running it, and the only question must be for this document.
+fn pending_outline(session: &mut Session, document: &str) {
+    session.settle();
+    assert_eq!(session.asked(), ["outline"]);
+    let call = &session.asks.last().expect("the Outline call").request;
+    assert!(call.asks);
+    assert_eq!(call.target.address.resource, document);
+    assert!(!session.says("A letter"), "Outline waits for the answer");
+}
+
+fn open_outline(session: &mut Session) {
+    let document = session
+        .instance()
+        .instance()
+        .front_resource()
+        .expect("the open document");
+    assert!(session.asked().is_empty());
+    let button = outline_button(session);
     session
         .window
-        .a11y_action(node, &ui::a11y::Action::Activate);
+        .a11y_action(button, &ui::a11y::Action::Activate);
+    pending_outline(session, &document);
+    assert_eq!(session.decline_asked(), 1);
+    assert!(session.asked().is_empty());
+    assert!(
+        !session.says("A letter"),
+        "declining leaves the editor open"
+    );
+
+    // A fresh click through the session's accessibility export, on the current tree.
+    let button = outline_button(session);
+    session.deliver_host_message(
+        ui::floating_surface::FloatingSurfaceHostMessage::AccessibilityAction {
+            request: ui::accesskit::ActionRequest {
+                action: ui::accesskit::Action::Click,
+                target_tree: ui::accesskit::TreeId::ROOT,
+                target_node: button,
+                data: None,
+            },
+            after_input: None,
+        },
+    );
+    pending_outline(session, &document);
+    assert_eq!(session.allow_asked(), 1);
+    assert!(session.asked().is_empty());
+    assert!(
+        session.says("A letter"),
+        "the approved accessibility click opens Outline"
+    );
+
+    // A pointer press on the same toggle closes and reopens it directly.
+    session.window.press_named("Outline");
+    session.settle();
+    assert!(!session.says("A letter"));
+    session.window.press_named("Outline");
+    session.settle();
+    assert!(session.asked().is_empty());
 }
 
 /// Every label the window's tree says to a reader.
@@ -146,8 +192,7 @@ fn a_document_with_a_heading(body: &str) -> Session {
         "the app's typeset_on_change trigger ran for its document"
     );
     session.settle();
-    press_anywhere(&mut session, "Outline");
-    session.settle();
+    open_outline(&mut session);
     session
 }
 

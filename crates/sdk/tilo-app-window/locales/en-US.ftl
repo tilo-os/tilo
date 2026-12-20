@@ -291,3 +291,8 @@ tilolang-call-people = In this call
 # language's own, so punctuation follows the sentence around it.
 quotation-open = “
 quotation-close = ”
+
+tilolang-leave-title = Leave without saving?
+tilolang-leave-body = Some changes are unconfirmed. Leaving discards your local edits. Cancel to review them.
+tilolang-leave-discard = Discard local edits
+tilolang-leave-wait = Your input is still pending. Try again after it appears.

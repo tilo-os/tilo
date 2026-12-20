@@ -11,6 +11,7 @@
 //! toolkit's field shows the typing at once), and the rows a list shows now.
 
 use std::cell::RefCell;
+mod departure;
 mod keys;
 mod page;
 mod page_calls;
@@ -445,6 +446,12 @@ pub struct AppWindow {
     /// Visible fields whose latest splice or rich edit the app has not taken.
     /// Its last Saved only covers the value it acknowledged.
     awaiting_edits: HashSet<String>,
+    departure: Option<departure::Departure>,
+    // A Bound receipt may precede the store's final answer.
+    persisting: HashSet<String>,
+    saving: bool,
+    announced_target: Option<wire::ResourceRef>,
+    received_before_leave: bool,
     app_saved: bool,
     /// The value each rich-text field was left at by the last gesture the window sent the app of
     /// it, by the level, the resource and the field it was sent for: the app holds the same, so a
@@ -906,6 +913,11 @@ impl AppWindow {
             begun: None,
             seqs: HashMap::new(),
             awaiting_edits: HashSet::new(),
+            departure: None,
+            persisting: HashSet::new(),
+            saving: false,
+            announced_target: None,
+            received_before_leave: false,
             app_saved: false,
             rich_sent: HashMap::new(),
             body: Box::new(body),
@@ -1065,6 +1077,9 @@ impl AppWindow {
     /// `sign` is handed what was pressed ([`press_of`]) and answers the call as JSON with the
     /// member it names, or nothing, which leaves the press to the app.
     pub fn sign_presses(&mut self, sign: Box<PressSigner>) {
+        self.events
+            .retire_navigation(self.built.as_ref().map(|tree| tree.key.as_str()));
+        self.retire_navigation();
         self.signs_presses = Some(sign);
     }
 
@@ -1317,6 +1332,11 @@ impl AppWindow {
     }
 
     pub fn receive(&mut self) -> bool {
+        let earlier = std::mem::take(&mut self.received_before_leave);
+        self.receive_ready() || earlier
+    }
+
+    fn receive_ready(&mut self) -> bool {
         if self.retire_closed_page_peer() {
             return true;
         }
@@ -1392,6 +1412,7 @@ impl AppWindow {
     /// one update goes on showing what its app sends. One whose app's answer is refused again
     /// keeps the error state, with Try again to ask once more.
     fn fail(&mut self, why: &str) {
+        self.retire_navigation();
         if self.recovering_page() {
             // A malformed replacement cannot redeem a later batch on the same connection.
             self.connection = Connection::Ended;
@@ -1600,6 +1621,7 @@ impl AppWindow {
         // What an agent opened aside, offered on the bar with Show, once the shell stands.
         let mut announced = Vec::new();
         for message in messages {
+            self.leave_update(&message);
             if self.recovering_page() {
                 // Stage only the proposed document. No calls, controls, or
                 // side effects are admitted before the acknowledgment.
@@ -2037,32 +2059,70 @@ impl AppWindow {
     }
 
     /// Rows of a virtual list, or what changed of them, into the list that shows them.
-    fn take_rows(&self, message: ToUi) {
+    fn take_rows(&mut self, message: ToUi) {
+        let (level, list) = match &message {
+            ToUi::Rows { level, list, .. } | ToUi::RowsChanged { level, list, .. } => {
+                (*level, list)
+            }
+            _ => return,
+        };
+        let registry = self.rows.borrow();
+        let Some(held) = registry.get(&composed_key(level, list)) else {
+            return;
+        };
+        let mut held = held.borrow_mut();
         match message {
             ToUi::Rows {
-                level,
-                list,
                 len,
                 start,
                 keys,
                 rows,
-            } => {
-                if let Some(held) = self.rows.borrow().get(&composed_key(level, &list)) {
-                    held.borrow_mut()
-                        .rows(len as usize, start as usize, keys, rows);
+                ..
+            } => held.rows(len as usize, start as usize, keys, rows),
+            ToUi::RowsChanged { len, changes, .. } => held.changed(len as usize, changes),
+            _ => return,
+        }
+        // A named event still needs the original control to interpret it.
+        // Already resolved invocations retain their own target.
+        if !held.retired.is_empty() {
+            // Took counts delivered presses. Compact only the unsent suffix,
+            // never acknowledge an earlier live press on the peer's behalf.
+            // Derive serials from the queue as it stands now. A withdrawn
+            // navigation changes message positions but owns no receipt.
+            let counted = |m: &ToApp| {
+                matches!(
+                    m,
+                    ToApp::Fire { .. } | ToApp::Invoke { .. } | ToApp::Desktop { .. }
+                )
+            };
+            let pending = self.out.iter().filter(|m| counted(m)).count();
+            let mut serial = self.fired.saturating_sub(pending as u64);
+            let mut removed = Vec::new();
+            self.out.retain(|message| {
+                if counted(message) {
+                    serial = serial.saturating_add(1);
                 }
-            }
-            ToUi::RowsChanged {
-                level,
-                list,
-                len,
-                changes,
-            } => {
-                if let Some(held) = self.rows.borrow().get(&composed_key(level, &list)) {
-                    held.borrow_mut().changed(len as usize, changes);
+                let retire = matches!(message, ToApp::Fire { level: at, key, .. }
+                    if *at == level && held.retired.contains(&composed_key(level, key)));
+                if retire {
+                    removed.push(serial);
                 }
+                !retire
+            });
+            if removed.is_empty() {
+                return;
             }
-            _ => {}
+            let compact = |n: u64| n.saturating_sub(removed.partition_point(|&at| at <= n) as u64);
+            self.fired = compact(self.fired);
+            self.desk_press = self.desk_press.map(compact);
+            self.person_press = self.person_press.map(compact).filter(|&n| n != 0);
+            self.pointed_after = self.pointed_after.map(compact);
+            if let Some((_, _, pointed)) = &mut self.begun {
+                *pointed = pointed.map(compact);
+            }
+            for typed in &mut self.typed {
+                typed.after = compact(typed.after);
+            }
         }
     }
 
@@ -2117,6 +2177,7 @@ impl AppWindow {
         self.texts.retain(|key, _| !ours(key));
         self.seqs.retain(|key, _| !ours(key));
         let waiting = !self.awaiting_edits.is_empty();
+        self.persisting.retain(|key| !ours(key));
         self.awaiting_edits.retain(|key| !ours(key));
         if waiting && self.awaiting_edits.is_empty() && self.app_saved {
             // Leaving a page is no acknowledgement of its edits.
@@ -2205,12 +2266,12 @@ impl AppWindow {
         // as it was before some of the person's typing, which the app still applies after it.
         let sent = self.seqs.get(&key).copied().unwrap_or_default();
         let before_our_edits = sent > acked;
-        if !before_our_edits
-            && self.awaiting_edits.remove(&key)
-            && self.awaiting_edits.is_empty()
-            && self.app_saved
-        {
-            self.say_save(ui::SaveState::Saved);
+        if !before_our_edits && self.awaiting_edits.remove(&key) {
+            if self.saving {
+                self.persisting.insert(key.clone());
+            } else if self.awaiting_edits.is_empty() && self.app_saved {
+                self.say_save(ui::SaveState::Saved);
+            }
         }
         // A whole view can be sent again after a patch was refused. The
         // window forgot the old fields, but the app still counts their edits.
@@ -2257,6 +2318,10 @@ impl AppWindow {
     /// nothing until it stalls, one the store took says nothing a person waited for, and one it
     /// refused stands with "Try again" until a save lands.
     fn saved(&mut self, status: wire::SaveStatus) {
+        self.saving = matches!(status, wire::SaveStatus::Saving);
+        if matches!(status, wire::SaveStatus::Saved) {
+            self.persisting.clear();
+        }
         self.app_saved = matches!(status, wire::SaveStatus::Saved);
         let state = match status {
             wire::SaveStatus::Saved if !self.awaiting_edits.is_empty() => ui::SaveState::Saving,
@@ -3577,6 +3642,14 @@ impl AppWindow {
                 store: asked.store,
             });
         }
+        // Hosts may flush before receiving. Check the link before signing a
+        // navigation or accepting discard, and still report the frame to
+        // the host on its next receive (including activation and redraw).
+        if self.navigation_pending() && self.receive_ready() {
+            self.received_before_leave = true;
+            took = true;
+        }
+        self.guard_departure();
         // Nothing reaches an app whose end is gone: what the window would tell it stands nowhere.
         if self.out.is_empty() || self.connection == Connection::Ended {
             self.out.clear();
@@ -3587,6 +3660,9 @@ impl AppWindow {
         // typing is one step of theirs in the app's history, and a busy app must not mistake
         // the time it took to write each letter for the person's own pause between them.
         let messages = took_at(messages, tilo_process_services::time::unix_now_ms());
+        if messages.iter().any(|m| matches!(m, ToApp::Open { .. })) {
+            self.announced_target = None;
+        }
         let messages = self.signed(messages);
         match wire::encode_batch(&messages) {
             Ok(batch) => {
@@ -3848,7 +3924,6 @@ impl AppWindow {
             // the same splice the app acks: the action the press runs reads the field as they left
             // it, even while the app has not run an earlier press the typing was held for.
             self.send_typed_before_press();
-            self.count_press();
             // What the person held with the press goes before it, when it changed: the app reads
             // it as the press's `host.Press`.
             if self.held != self.held_sent {
@@ -3905,7 +3980,7 @@ impl AppWindow {
             // Taken before the app's own events, for the host that presents the offset.
             UiEvent::Pan(..) => return,
         };
-        self.out.push(message);
+        self.tell(message);
     }
 
     /// The bound control `composed` now holds `text`: a splice of what it showed when it edits
@@ -4022,6 +4097,7 @@ impl AppWindow {
     /// app has not run yet did, showing `shown` meanwhile: what they typed goes where the keyboard
     /// would have been had the press run at once.
     fn hold(&mut self, composed: &str, level: Level, held: Held, shown: Value) {
+        self.cancel_leave();
         let fired = self.fired;
         let target = self.target(level);
         let same_field =
@@ -4249,6 +4325,7 @@ impl AppWindow {
     /// Hold the text the person typed while the keyboard was on its way to `field`, the field a
     /// press opened, showing it there as they type: it goes when the keyboard arrives.
     fn hold_for_landing(&mut self, field: &str, text: &str) {
+        self.cancel_leave();
         // A question's field holds no record: what is typed while the keyboard is on its way to it
         // is its text, and goes out as the field's own edit once it arrives.
         if self.form.as_ref().is_some_and(|form| form.has_field(field)) {
@@ -4496,6 +4573,7 @@ impl AppWindow {
             }
             // The press this typing waits for is the person's newest: a desktop hand-over since
             // opens nothing they typed for, and is no answer to wait on.
+            self.cancel_leave();
             let fired = self.person_press.unwrap_or(0);
             let press = tilo_ui_base::press::current();
             match self
@@ -5158,6 +5236,7 @@ impl AppWindow {
 
     /// Only edits to fields still on screen receive a numbered Bound reply.
     fn sent_edit(&mut self, composed: &str) -> u64 {
+        self.cancel_leave();
         if self.awaiting_edits.is_empty() && self.app_saved {
             self.say_save(ui::SaveState::Saving);
         }
@@ -5294,6 +5373,10 @@ impl AppWindow {
     /// Tell the app `message` with the next batch: what the embedder knows that the app does not,
     /// such as the names of the workspace's members.
     pub fn tell(&mut self, message: ToApp) {
+        // The peer counts every Fire, including search and closing search.
+        if matches!(message, ToApp::Fire { .. }) {
+            self.count_press();
+        }
         self.out.push(message);
     }
 
@@ -5988,7 +6071,7 @@ impl AppWindow {
             // The rows the list had before anything was typed: what the search counts of.
             self.search_total = self.shown_rows();
         }
-        self.out.push(ToApp::Fire {
+        self.tell(ToApp::Fire {
             level,
             key,
             event: SEARCH.to_owned(),
@@ -6023,7 +6106,7 @@ impl ui::widget::Queryable for AppWindow {
         if let Some((level, frame)) = self.search_target()
             && frame.events.contains_key("submit_search")
         {
-            self.out.push(ToApp::Fire {
+            self.tell(ToApp::Fire {
                 level,
                 key: frame.key.clone(),
                 event: "submit_search".to_owned(),
@@ -6043,7 +6126,7 @@ impl ui::widget::Queryable for AppWindow {
             .search_frame(level)
             .is_some_and(|frame| frame.key == key)
         {
-            self.out.push(ToApp::Fire {
+            self.tell(ToApp::Fire {
                 level,
                 key,
                 event: SEARCH.to_owned(),
@@ -6582,6 +6665,10 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
             request.provide::<dyn ui::widget::AwaitsContent>(self);
             return;
         }
+        if request.wants::<dyn ui::component_lifecycle::ComponentLifecycle>() {
+            request.provide::<dyn ui::component_lifecycle::ComponentLifecycle>(self);
+            return;
+        }
         if request.wants::<dyn ui::widget::WindowHistory>() && self.shape == Shape::Window {
             request.provide::<dyn ui::widget::WindowHistory>(self);
             return;
@@ -6628,6 +6715,10 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
         }
         if request.wants::<dyn tilo_ui_base::host_operation::ResourceOperations>() {
             request.provide::<dyn tilo_ui_base::host_operation::ResourceOperations>(self);
+            return;
+        }
+        if request.wants::<dyn ui::component_lifecycle::ComponentLifecycle>() {
+            request.provide::<dyn ui::component_lifecycle::ComponentLifecycle>(self);
             return;
         }
         if request.wants::<dyn ui::widget::WindowHistory>() && self.shape == Shape::Window {
@@ -6750,6 +6841,14 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
         if self.paused_page() || self.retire_closed_page_peer() {
             return;
         }
+        if matches!(self.departure, Some(departure::Departure::Asking { .. }))
+            && matches!(event, WindowEvent::KeyboardInput { .. })
+        {
+            self.keys.input = true;
+            self.body.handle_event(event, ctx);
+            *ctx.handled = true;
+            return;
+        }
         let pointed_press = matches!(
             event,
             WindowEvent::MouseInput {
@@ -6824,6 +6923,7 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
             let composing =
                 matches!(ime, ui::winit::event::Ime::Preedit(text, _) if !text.is_empty());
             if composing != self.keys.composing {
+                self.cancel_leave();
                 self.keys.composing = composing;
                 self.out.push(ToApp::Composing(composing));
             }
@@ -6957,6 +7057,13 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
         // it in the same frame.
         self.take_events();
         self.note_focus_landed();
+        // The question is already on screen. Its keys must not wait for
+        // the press that the editor's earlier typing still belongs to.
+        if matches!(self.departure, Some(departure::Departure::Asking { .. }))
+            && matches!(event, ui::winit::event::WindowEvent::KeyboardInput { .. })
+        {
+            return false;
+        }
         self.keeps_for_answer(event, modifiers) || self.body.keeps_input(event, modifiers)
     }
 

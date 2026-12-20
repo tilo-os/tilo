@@ -334,7 +334,13 @@ const HEADER_PROPS: &[&str] = &[
 /// Whether `nodes` only stand in for content not chosen yet: empty states, or nothing.
 fn placeholder(nodes: &[UiNode]) -> bool {
     nodes.iter().all(|node| {
-        node.kind == kind("EmptyState") || (node.kind == "fragment" && placeholder(&node.children))
+        node.kind == kind("EmptyState")
+            || (node.kind == "fragment" && placeholder(&node.children))
+            // A start state can sit under an optional overlay such as an import preview.
+            // Once the overlay opens, its controls make this real content.
+            || (node.kind == "layers"
+                && !node.children.is_empty()
+                && placeholder(&node.children))
     })
 }
 
@@ -1530,6 +1536,16 @@ mod tests {
 
     /// An app's line for what its content pane says while nothing is open stands there until a
     /// page opens in it: the page takes the pane, and the line comes back when the page closes.
+    #[test]
+    fn a_layered_start_state_is_empty_only_until_its_preview_opens() {
+        let mut layers = UiNode::empty("layers", "body");
+        layers.children.push(node("EmptyState", "start", &[]));
+        let window = |body| shell("window", vec![("content", vec![body])], &[]);
+        assert!(shows_nothing(&window(layers.clone())));
+        layers.children.push(button("preview", "Review import"));
+        assert!(!shows_nothing(&window(layers)));
+    }
+
     #[test]
     fn an_apps_content_placeholder_stands_until_a_page_opens_in_it() {
         let placeholder = node(

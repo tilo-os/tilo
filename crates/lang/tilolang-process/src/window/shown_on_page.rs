@@ -88,7 +88,10 @@ impl ShownOnPage {
             match opened {
                 // The page shows the item once its instance ran the activation, as a press is
                 // answered with what it changed: before that the view still shows the list.
-                Ok(()) => await_presses(frame),
+                Ok(()) => {
+                    flush_presses(frame);
+                    await_presses(frame);
+                }
                 Err(reason) => {
                     tracing::debug!(%reason, show, "a page's address names nothing it opens");
                 }
@@ -118,6 +121,21 @@ impl ShownOnPage {
         target: Option<&str>,
         action: PageAction,
     ) -> Vec<Patch> {
+        self.dispatch(frame, id, target, action);
+        await_presses(frame);
+        self.changed(frame)
+    }
+
+    /// Send one action without waiting for an answer. When the caller also runs the
+    /// instance on this thread, it must turn the host and window before reading
+    /// [`Self::changed`]. With an independent host use [`Self::act`] instead.
+    pub fn dispatch(
+        &mut self,
+        frame: &mut Driver,
+        id: u32,
+        target: Option<&str>,
+        action: PageAction,
+    ) {
         let acted = match action {
             PageAction::Resize { width, height } => {
                 resize(frame, width, height);
@@ -152,9 +170,7 @@ impl ShownOnPage {
                 tracing::debug!(%reason, id, "a page's press was refused");
             }
         }
-        // The page is answered once its instance ran the press, with what that changed.
-        await_presses(frame);
-        self.changed(frame)
+        flush_presses(frame);
     }
 
     /// The pointer at `event`, carried into the view's widgets as a device's pointer is: a drag
@@ -239,8 +255,7 @@ impl ShownOnPage {
     }
 }
 
-/// Wait until `frame`'s instance ran every press its window sent it.
-fn await_presses(frame: &mut Driver) {
+fn flush_presses(frame: &mut Driver) {
     // What the frame that took the press raised goes out first: until then it counts as no press.
     if let Some(view) = frame
         .widget_mut::<HostedWindow>()
@@ -248,6 +263,10 @@ fn await_presses(frame: &mut Driver) {
     {
         view.flush();
     }
+}
+
+/// Wait until the independent instance has answered the presses sent to it.
+fn await_presses(frame: &mut Driver) {
     await_app(frame, |window| {
         window
             .view()
@@ -376,6 +395,7 @@ pub fn serve(
                     window.hand_desktop(layout.to_string());
                 }
                 // What the page shows next shows that desktop: its views took it first.
+                flush_presses(frame);
                 await_presses(frame);
                 let changed = patches(page.fill_wells(frame, wells));
                 WindowAnswer::Desktop {

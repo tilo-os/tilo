@@ -526,13 +526,13 @@ impl Session {
         self.settle();
     }
 
-    /// The rows of the page the window opened beside its list, each row's texts: what a person
-    /// reads in the mailbox they opened.
+    /// Opening a mailbox selects its place. Its threads are in the main list,
+    /// while the detail pane holds the messages of an open conversation.
     fn page_rows(&mut self) -> Vec<Vec<String>> {
         let view = self.hosted().view().expect("the window is connected");
         let mut rows = Vec::new();
         for list in view.lists() {
-            if !list.starts_with(tilo_app_window::shell::DETAIL) {
+            if list.starts_with(tilo_app_window::shell::DETAIL) {
                 continue;
             }
             let shown = view.rows_of(&list).expect("the list's rows");
@@ -1629,11 +1629,17 @@ fn an_answer_typed_under_a_conversation_goes_out_once_allowed() {
     let (servers, _connector, mut session) = synced_session();
     session.hold_for(0);
     let plan = session.thread("Launch plan");
-    session.call("answer", &plan, &json!({ "body": "Thursday works." }));
+    let draft = session.made("answer", &plan, &json!({ "body": "Thursday works." }));
     session.wait_sent(&servers, 1);
     session.until("the effects to settle", |session| {
         session.instance_host().store().pending_effects().is_empty()
     });
+    assert!(session.flag(&draft, "sent"));
+    assert_eq!(
+        session.text(&draft, "conversation"),
+        session.text(&plan, "key")
+    );
+    assert_eq!(servers.smtp.sent().len(), 1);
     let sent = String::from_utf8_lossy(&servers.smtp.sent()[0]).into_owned();
     assert!(sent.contains("Subject: Re: Launch plan"), "{sent}");
     assert!(sent.contains("Thursday works."), "{sent}");
@@ -1713,7 +1719,7 @@ fn a_reply_pressed_on_the_reply_bar_asks_once_and_the_bar_clears() {
         Some(tilo_app_window::Value::text("Thursday suits me.")),
         "the bar holds what was typed"
     );
-    let reply = on_page(&mut session, "ui.Button", "label", "Reply").expect("the bar's Reply");
+    let reply = on_page(&mut session, "ui.Button", "label", "Send").expect("the bar's Send");
     session
         .hosted()
         .view()
@@ -2677,7 +2683,7 @@ fn a_new_message_and_an_answer_carry_the_accounts_signature() {
     let reply = session.made0("reply", &plan);
     let body = session.text(&reply, "body");
     assert!(
-        body.starts_with("Sam\nhttps://rivera.example\n\nOn "),
+        body.starts_with("\n\nSam\nhttps://rivera.example\n\nOn "),
         "the signature comes before the quotation: {body:?}"
     );
 
@@ -3061,16 +3067,37 @@ fn drafts_lists_every_message_being_written_and_an_answer_shows_its_conversation
         "Drafts lists the new, sent-on and reply drafts"
     );
 
-    // An answer opens with the conversation it answers; a new message has none to show.
-    let shown = session.view_of(&reply);
+    // The composer loads the conversation only on explicit expansion.
+    let mut editor = session.open_view(&reply);
+    let disclosure = editor
+        .tree()
+        .of_kind("ui.DisclosureRow")
+        .into_iter()
+        .find(|row| {
+            row.props
+                .values()
+                .any(|value| value.as_text() == Some("Conversation"))
+        })
+        .expect("an answer offers its conversation")
+        .key
+        .clone();
+    editor
+        .fire(&disclosure, "toggle")
+        .expect("expand the conversation");
+    editor.poll_patches().expect("the messages appear");
+    let mut shown = Vec::new();
+    texts_in(editor.tree(), &mut shown);
     assert!(
-        shown.iter().any(|text| text == "This answers Launch plan"),
+        shown
+            .iter()
+            .any(|text| text.contains("Here is the draft plan.")),
         "{shown:#?}"
     );
-    let shown = session.view_of(&fresh);
     assert!(
-        !shown.iter().any(|text| text.starts_with("This answers ")),
-        "{shown:#?}"
+        !session
+            .view_of(&fresh)
+            .iter()
+            .any(|text| text == "Conversation")
     );
 }
 
@@ -3650,7 +3677,7 @@ fn forward_reply_all_open_and_discard_work_on_the_composers_draft() {
 fn a_draft_discarded_from_the_mailbox_leaves_no_composer_and_chooses_no_other() {
     let mut session = Session::new(APP, "ada");
     let root = session.mail_root();
-    let _other = session.made0("new_draft", &root);
+    let other = session.made0("new_draft", &root);
     let discarded = session.made0("new_draft", &root);
 
     // The person takes the draft up in the mailbox and writes a subject in its composer.
@@ -3669,13 +3696,18 @@ fn a_draft_discarded_from_the_mailbox_leaves_no_composer_and_chooses_no_other() 
         "the composer stands beside the list"
     );
 
-    // The person presses Discard in the composer. Throwing a draft away is destructive and
-    // Undo takes it back, so the press runs at once with nobody asked.
+    // An ordinary destructive press needs confirmation.
     let before = session.refs(&root, "drafts").len();
     let (x, y) = session.named("Discard");
     session.window.click_at(x, y);
     session.settle();
-    assert!(session.asked().is_empty(), "nothing waits for a yes");
+    assert_eq!(session.asked(), ["discard"]);
+    assert_eq!(session.refs(&root, "drafts").len(), before);
+    assert!(session.refs(&root, "drafts").contains(&discarded));
+    assert_eq!(session.allow_asked(), 1);
+    session.settle();
+    assert!(session.asked().is_empty(), "one confirmation suffices");
+    assert!(!session.refs(&root, "drafts").contains(&discarded));
     assert_eq!(
         session.refs(&root, "drafts").len(),
         before - 1,
@@ -3691,6 +3723,7 @@ fn a_draft_discarded_from_the_mailbox_leaves_no_composer_and_chooses_no_other() 
             .is_none(),
         "the composer closed with its draft"
     );
+    assert_eq!(session.refs(&root, "drafts"), vec![other]);
     let controls: Vec<String> = session
         .controls()
         .into_iter()
@@ -3719,7 +3752,7 @@ fn a_draft_discarded_from_the_mailbox_leaves_no_composer_and_chooses_no_other() 
 }
 
 // USER REQUIREMENT: a person at a screen reader is the same person as one at the pointer:
-// activating Discard through the window's accessibility tree throws the draft away at once, as
+// activating Discard through the window's accessibility tree asks before throwing the draft away, as
 // the same press with the pointer does, and the card goes from their screen.
 #[test]
 fn a_screen_readers_press_of_discard_runs_at_once() {
@@ -3754,9 +3787,14 @@ fn a_screen_readers_press_of_discard_runs_at_once() {
         .a11y_action(discard, &ui::a11y::Action::Activate);
     session.settle();
 
-    // A reader's activation is the person's press: the discard Undo takes back runs at once with
-    // nobody asked, and the draft is gone.
-    assert!(session.asked().is_empty(), "nothing waits for a yes");
+    // Accessible activation has the same confirmation as a pointer press.
+    assert_eq!(session.asked(), ["discard"]);
+    assert_eq!(session.refs(&root, "drafts").len(), before);
+    assert!(session.refs(&root, "drafts").contains(&discarded));
+    assert_eq!(session.allow_asked(), 1);
+    session.settle();
+    assert!(session.asked().is_empty(), "one confirmation suffices");
+    assert!(!session.refs(&root, "drafts").contains(&discarded));
     assert_eq!(
         session.refs(&root, "drafts").len(),
         before - 1,

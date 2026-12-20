@@ -167,6 +167,11 @@ impl<T: Clone> LocalBinding<T> {
         self.state.same_state(state)
     }
 
+    /// Whether both controls follow the same owner, independently of its value.
+    pub fn same_state(&self, other: &Self) -> bool {
+        self.state.same_state(&other.state)
+    }
+
     pub fn poll(&mut self) -> Option<T> {
         let revision = self.state.revision();
         if revision == self.observed_revision {

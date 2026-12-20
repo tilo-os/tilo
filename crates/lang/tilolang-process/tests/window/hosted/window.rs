@@ -908,16 +908,11 @@ fn a_new_channel_is_in_the_sidebar_before_anyone_writes_and_every_channel_under_
     assert_eq!(named("Social"), ["weekend", "books"]);
     assert_eq!(
         named("Direct messages"),
-        ["Everyone"],
-        "the people of the workspace are a page of their own"
+        ["Everyone", "Notes to self"],
+        "everyone and the personal conversation precede any direct chats"
     );
-    let mut all = Vec::new();
-    places(&shell, &mut all);
-    assert_eq!(
-        all.get(..2),
-        Some(&["general".to_owned(), "random".to_owned()][..]),
-        "the channels outside any category first: {all:?}"
-    );
+    assert_eq!(named("Channels"), ["general", "random"]);
+    assert_eq!(named("Voice"), ["Lounge"]);
 }
 
 /// A message's `open`, as a search hit of it names it, shows the channel the message is in, and

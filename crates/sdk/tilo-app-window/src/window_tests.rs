@@ -11021,3 +11021,507 @@ mod launch_typing {
         );
     }
 }
+
+#[track_caller]
+fn row_editor(harness: &mut ui::headless::Driver) -> &ui::widget::TextInput {
+    let field =
+        tilo_ui_base::widget::find_test_id(drawn_window(harness).body.as_ref(), "field").unwrap();
+    assert!(field.is_focused());
+    field.as_any().unwrap().downcast_ref().unwrap()
+}
+
+fn editing_row() -> (local::End, ui::headless::Driver, UiNode) {
+    editing_row_with_button(false)
+}
+
+fn editing_row_with_button(live: bool) -> (local::End, ui::headless::Driver, UiNode) {
+    let mut list = list_node("list");
+    list.props.insert("fill".into(), Value::Float(1.0));
+    let mut tree = UiNode::empty("stack", "root");
+    tree.children.push(list);
+    let mut input = bound_page("ui.TextInput", &[], Value::text(""));
+    let ToUi::Open { tree: body, .. } = &mut input[0] else {
+        panic!("the bound page opens its field first");
+    };
+    body.children[0]
+        .events
+        .insert("submit".into(), wire::Event::default());
+    let mut row = UiNode::empty(&kind("ListItem"), "rows/a");
+    row.props.insert("author".into(), row_author("Ada", None));
+    row.children.push(body.clone());
+    let mut other = UiNode::empty(&kind("ListItem"), "rows/b");
+    let mut label = UiNode::empty(&kind("ListRow"), "other");
+    label.props.insert("title".into(), Value::text("Other"));
+    if live {
+        label = header_button("other", "Other", "");
+    }
+    other.children.push(label);
+    let (mut app, mut harness) = drawn(&[
+        ToUi::Open {
+            level: Level::Root,
+            target: doc(),
+            tree,
+            front: None,
+            capture_protected: false,
+        },
+        ToUi::Rows {
+            level: Level::Root,
+            list: "list".into(),
+            len: 2,
+            start: 0,
+            keys: vec![row.key.clone(), other.key.clone()],
+            rows: vec![row.clone(), other],
+        },
+        input.remove(1),
+    ]);
+    harness.click_named("field").unwrap();
+    harness.relayout();
+    row_editor(&mut harness);
+    harness.type_text("abc");
+    drawn_window(&mut harness).flush();
+    harness.relayout();
+    assert_eq!(row_editor(&mut harness).value(), "abc");
+    harness.key("ArrowLeft");
+    assert_eq!(
+        row_editor(&mut harness).selection_anchor_focus_or_caret(),
+        (2, 2)
+    );
+    sent(&mut app);
+    (app, harness, row)
+}
+
+fn update_editing_row(
+    app: &mut local::End,
+    harness: &mut ui::headless::Driver,
+    change: wire::RowChange,
+) {
+    send(
+        app,
+        &[ToUi::RowsChanged {
+            level: Level::Root,
+            list: "list".into(),
+            len: 2,
+            changes: vec![change],
+        }],
+    );
+    drawn_window(harness).receive();
+    assert!(
+        drawn_window(harness).failed().is_none(),
+        "{:?}",
+        drawn_window(harness).failed()
+    );
+    harness.relayout();
+}
+
+#[test]
+fn typing_in_a_retained_row_survives_repeated_row_updates() {
+    for resend in [false, true] {
+        let (mut app, mut harness, row) = editing_row();
+        for _ in 0..2 {
+            if resend {
+                update_editing_row(
+                    &mut app,
+                    &mut harness,
+                    wire::RowChange::Changed {
+                        row: Box::new(row.clone()),
+                    },
+                );
+            } else {
+                harness.relayout();
+            }
+            assert_eq!(
+                row_editor(&mut harness).selection_anchor_focus_or_caret(),
+                (2, 2)
+            );
+        }
+        harness.type_text("X");
+        drawn_window(&mut harness).flush();
+        assert_eq!(row_editor(&mut harness).value(), "abXc");
+        let told = sent(&mut app);
+        assert_eq!(typed_words(&told), [("field".to_owned(), "X".to_owned())]);
+        assert!(
+            told.iter()
+                .any(|event| matches!(event,ToApp::Splice{at:2,delete:0,shown,..} if shown=="abc"))
+        );
+    }
+}
+
+#[test]
+fn a_reordered_editor_keeps_selection_and_composition_on_refresh() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (mut app, mut harness, mut row) = editing_row();
+    harness.key("Shift+ArrowLeft");
+    assert_eq!(
+        row_editor(&mut harness).selection_anchor_focus_or_caret(),
+        (2, 1)
+    );
+    update_editing_row(
+        &mut app,
+        &mut harness,
+        wire::RowChange::Moved { from: 0, to: 1 },
+    );
+    assert_eq!(
+        row_editor(&mut harness).selection_anchor_focus_or_caret(),
+        (2, 1)
+    );
+    row.props.insert(
+        "author".into(),
+        row_author("Ada", Some(ui::headless::FIXTURE_PICTURE)),
+    );
+    update_editing_row(
+        &mut app,
+        &mut harness,
+        wire::RowChange::Changed {
+            row: Box::new(row.clone()),
+        },
+    );
+    assert_eq!(
+        row_editor(&mut harness).selection_anchor_focus_or_caret(),
+        (2, 1)
+    );
+    harness.send(&ui::winit::event::WindowEvent::Ime(
+        ui::winit::event::Ime::Preedit("に".into(), None),
+    ));
+    assert!(row_editor(&mut harness).is_composing());
+    update_editing_row(
+        &mut app,
+        &mut harness,
+        wire::RowChange::Changed { row: Box::new(row) },
+    );
+    assert!(row_editor(&mut harness).is_composing());
+    harness.commit_text("に");
+    drawn_window(&mut harness).flush();
+    assert_eq!(row_editor(&mut harness).value(), "aにc");
+    assert_eq!(
+        typed_words(&sent(&mut app)),
+        [("field".to_owned(), "に".to_owned())]
+    );
+}
+
+fn row_author(name: &str, picture: Option<&str>) -> Value {
+    Value::Actor(wire::Actor {
+        id: tilo_actions::Actor::Member(tilo_actions::MemberId::person(name)),
+        name: name.to_owned(),
+        picture: picture.map(str::to_owned),
+        hue: None,
+    })
+}
+
+#[test]
+fn a_pending_submit_cannot_follow_a_different_row_owner_or_editor() {
+    for change in ["picture", "author", "editor", "reuse", "new", "move"] {
+        let (mut app, mut harness, mut row) = editing_row();
+        harness.key("Enter");
+        match change {
+            "editor" => {
+                row.children[0].children[0].binding.as_mut().unwrap().field =
+                    Some(("other".to_owned(), "title".to_owned()));
+            }
+            "author" => {
+                row.props.insert("author".into(), row_author("Bo", None));
+            }
+            _ => {
+                row.props.insert(
+                    "author".into(),
+                    row_author("Ada", Some(ui::headless::FIXTURE_PICTURE)),
+                );
+            }
+        }
+        match change {
+            "move" => update_editing_row(
+                &mut app,
+                &mut harness,
+                wire::RowChange::Moved { from: 0, to: 1 },
+            ),
+            "reuse" => {
+                send(
+                    &mut app,
+                    &[ToUi::RowsChanged {
+                        level: Level::Root,
+                        list: "list".into(),
+                        len: 2,
+                        changes: vec![
+                            wire::RowChange::Removed { index: 0 },
+                            wire::RowChange::Inserted {
+                                index: 0,
+                                key: row.key.clone(),
+                            },
+                            wire::RowChange::Changed { row: Box::new(row) },
+                        ],
+                    }],
+                );
+                drawn_window(&mut harness).receive();
+            }
+            "new" => {
+                row.key = "rows/c".into();
+                send(
+                    &mut app,
+                    &[ToUi::Rows {
+                        level: Level::Root,
+                        list: "list".into(),
+                        len: 2,
+                        start: 0,
+                        keys: vec![row.key.clone()],
+                        rows: vec![row],
+                    }],
+                );
+                drawn_window(&mut harness).receive();
+            }
+            _ => update_editing_row(
+                &mut app,
+                &mut harness,
+                wire::RowChange::Changed { row: Box::new(row) },
+            ),
+        }
+        assert!(drawn_window(&mut harness).failed().is_none());
+        drawn_window(&mut harness).flush();
+        let told = sent(&mut app);
+        let submits: Vec<_> = told
+            .iter()
+            .filter(|m| matches!(m,ToApp::Fire{event,..} if event=="submit"))
+            .collect();
+        if matches!(change, "picture" | "move") {
+            assert!(
+                matches!(submits.as_slice(),[ToApp::Fire{level:Level::Root,key,value:Some(Value::Text(text)),..}] if key=="field" && text=="abc"),
+                "{change}: {told:?}"
+            );
+        } else {
+            assert!(submits.is_empty(), "{change}: {told:?}");
+        }
+    }
+}
+
+#[test]
+fn a_reused_field_does_not_inherit_another_authors_composition() {
+    let (mut app, mut harness, mut row) = editing_row();
+    harness.send(&ui::winit::event::WindowEvent::Ime(
+        ui::winit::event::Ime::Preedit("に".into(), None),
+    ));
+    assert!(row_editor(&mut harness).is_composing());
+    row.props.insert("author".into(), row_author("Bo", None));
+    update_editing_row(
+        &mut app,
+        &mut harness,
+        wire::RowChange::Changed { row: Box::new(row) },
+    );
+    let field =
+        tilo_ui_base::widget::find_test_id(drawn_window(&mut harness).body.as_ref(), "field")
+            .unwrap();
+    assert!(
+        !field
+            .as_any()
+            .unwrap()
+            .downcast_ref::<ui::widget::TextInput>()
+            .unwrap()
+            .is_composing()
+    );
+    drawn_window(&mut harness).flush();
+    assert!(typed_words(&sent(&mut app)).is_empty());
+}
+
+#[test]
+fn retired_named_press_does_not_await_a_missing_receipt() {
+    let mut stuck = Vec::new();
+    for reuse in [false, true] {
+        let (mut app, mut harness, mut row) = editing_row_with_button(true);
+        let base = drawn_window(&mut harness).fired;
+        assert!(!drawn_window(&mut harness).presses_unanswered());
+        harness.key("Enter");
+        let view = drawn_window(&mut harness);
+        view.take_events();
+        assert_eq!(view.fired, base + 1);
+        assert!(view.presses_unanswered());
+        view.act(UiEvent::Press("other".into()));
+        view.take_events();
+        assert_eq!(view.fired, base + 2);
+        let mut changes = vec![wire::RowChange::Removed { index: 0 }];
+        if reuse {
+            row.props.insert("author".into(), row_author("Bo", None));
+            changes.push(wire::RowChange::Inserted {
+                index: 0,
+                key: row.key.clone(),
+            });
+            changes.push(wire::RowChange::Changed { row: Box::new(row) });
+        }
+        send(
+            &mut app,
+            &[ToUi::RowsChanged {
+                level: Level::Root,
+                list: "list".into(),
+                len: if reuse { 2 } else { 1 },
+                changes,
+            }],
+        );
+        view.receive();
+        assert!(view.answer_awaited());
+        for n in 1..=2 {
+            if n == 2 {
+                harness.relayout();
+                drawn_window(&mut harness).act(UiEvent::Press("other".into()));
+            }
+            let view = drawn_window(&mut harness);
+            view.flush();
+            let messages = sent(&mut app);
+            let mut fires = messages.iter().filter(|m| matches!(m, ToApp::Fire { .. }));
+            assert!(
+                matches!(fires.next(), Some(ToApp::Fire { key, event, .. }) if key == "other" && event == "press")
+            );
+            assert!(fires.next().is_none());
+            assert!(view.presses_unanswered());
+            let previous = base + n - 1;
+            send(&mut app, &[ToUi::Took { fired: previous }]);
+            view.receive();
+            assert!(view.answer_awaited());
+            send(&mut app, &[ToUi::Took { fired: base + n }]);
+            view.receive();
+            if view.presses_unanswered() || view.answer_awaited() {
+                stuck.push((reuse, n));
+            }
+            view.flush();
+            assert!(
+                !sent(&mut app)
+                    .iter()
+                    .any(|m| matches!(m, ToApp::Fire { .. }))
+            );
+            assert!(view.failed().is_none());
+        }
+    }
+    assert!(stuck.is_empty(), "unanswered after retirement: {stuck:?}");
+}
+
+#[test]
+fn search_receipt_does_not_answer_a_later_row_press() {
+    use ui::widget::Queryable;
+    let (mut app, mut view) = window();
+    let mut page = searching_list_page(1);
+    let ToUi::Rows { rows, .. } = &mut page[1] else {
+        panic!("the search fixture supplies its rows")
+    };
+    rows[0].children.push(header_button("other", "Other", ""));
+    send(&mut app, &page);
+    view.receive();
+    view.query_opened();
+    view.set_query_text("a");
+    view.act(UiEvent::Press("other".into()));
+    view.flush();
+    let fires: Vec<_> = sent(&mut app)
+        .into_iter()
+        .filter_map(|message| match message {
+            ToApp::Fire { key, event, .. } => Some((key, event)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        fires,
+        [
+            ("shell".into(), "search".into()),
+            ("other".into(), "press".into())
+        ]
+    );
+    send(&mut app, &[ToUi::Took { fired: 1 }]);
+    view.receive();
+    assert!(view.answer_awaited(), "search answered the row press");
+    send(&mut app, &[ToUi::Took { fired: 2 }]);
+    view.receive();
+    assert!(!view.presses_unanswered());
+}
+
+#[test]
+fn navigation_withdrawal_keeps_live_press_receipts() {
+    let (mut app, mut harness, mut row) = editing_row_with_button(true);
+    let view = drawn_window(&mut harness);
+    let base = view.fired;
+    view.act(UiEvent::Press("other".into()));
+    view.flush();
+    assert_other_only(&mut app);
+    send(&mut app, &[ToUi::Took { fired: base + 1 }]);
+    view.receive();
+    assert!(!view.presses_unanswered());
+
+    let mut next = doc();
+    next.id = "another".into();
+    view.act(UiEvent::Open(next));
+    for _ in 0..2 {
+        view.act(UiEvent::Fire("field".into(), "submit".into(), None, None));
+    }
+    view.act(UiEvent::Press("other".into()));
+    view.take_events();
+    assert_eq!(view.fired, base + 4);
+    assert!(view.navigation_pending());
+    row.props.insert("author".into(), row_author("Bo", None));
+    send(
+        &mut app,
+        &[
+            ToUi::Patch {
+                level: Level::Root,
+                patches: vec![wire::Patch::SetProp {
+                    path: vec!["list".into()],
+                    name: "chosen".into(),
+                    value: Some(Value::List(Vec::new())),
+                }],
+            },
+            ToUi::RowsChanged {
+                level: Level::Root,
+                list: "list".into(),
+                len: 2,
+                changes: vec![
+                    wire::RowChange::Removed { index: 0 },
+                    wire::RowChange::Inserted {
+                        index: 0,
+                        key: row.key.clone(),
+                    },
+                    wire::RowChange::Changed { row: Box::new(row) },
+                ],
+            },
+        ],
+    );
+    view.receive();
+    assert!(!view.navigation_pending());
+    assert!(view.failed().is_none());
+    view.flush();
+    assert_other_only(&mut app);
+    assert_eq!(view.took, base + 1);
+    assert!(view.answer_awaited());
+    send(&mut app, &[ToUi::Took { fired: base + 2 }]);
+    view.receive();
+    assert!(
+        !view.presses_unanswered(),
+        "retired submit still outstanding"
+    );
+    assert!(!view.answer_awaited());
+    harness.relayout();
+    drawn_window(&mut harness).flush();
+    let after = sent(&mut app);
+    assert!(!after.iter().any(|m| matches!(m, ToApp::Fire { .. })));
+    assert!(typed_words(&after).is_empty());
+
+    harness.click_named("field").unwrap();
+    harness.relayout();
+    harness.send(&ui::winit::event::WindowEvent::Ime(
+        ui::winit::event::Ime::Preedit("に".into(), None),
+    ));
+    assert!(row_editor(&mut harness).is_composing());
+    harness.commit_text("に");
+    drawn_window(&mut harness).flush();
+    let committed = sent(&mut app);
+    assert_eq!(typed_words(&committed), [("field".into(), "に".into())]);
+    assert!(!committed.iter().any(|m| matches!(m, ToApp::Fire { .. })));
+}
+
+fn assert_other_only(app: &mut local::End) {
+    let mut count = 0_usize;
+    for message in sent(app) {
+        match message {
+            ToApp::Fire { key, event, .. } => {
+                assert_eq!(key, "other");
+                assert_eq!(event, "press");
+                count = count.saturating_add(1);
+            }
+            ToApp::Open { .. } | ToApp::OpenReference { .. } | ToApp::Back | ToApp::Resend => {
+                panic!("unexpected navigation or resend");
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(count, 1);
+}

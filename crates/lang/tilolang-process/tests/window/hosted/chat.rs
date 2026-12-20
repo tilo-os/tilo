@@ -694,6 +694,46 @@ fn a_waiting_step(
         &turn_in(workspace, turn, "waiting", vec![step.clone()]),
         &[step_in(workspace, &step, "waiting", "Send the plan")],
     );
+    assert!(
+        !session
+            .controls()
+            .iter()
+            .any(|c| matches!(c.name.as_str(), "Allow" | "Always" | "Deny"))
+    );
+    let question = json!({
+        "id": step, "by": {"name":"Ada","kind":"person"}, "status":"waiting",
+        "started_ms":1, "changes":0, "undone":0, "undoable":false, "recorded":true, "remembered":true,
+        "asked": {
+            "record":{"workspace":workspace,"record":step}, "workspace":workspace,
+            "workspaceName":"Workspace", "app":"so.tilo.chat", "action":"send",
+            "name":"Allow", "askedAtMs":1, "by":{"agent":null,"app":null,"device":null,"program":null},
+            "offers":["approve","approve_and_grant","decline"], "words":"Send the plan",
+            "facts":[], "effects":[], "destructive":false, "choices":[], "verb":"Send",
+            "plural":"messages", "conversation":null, "takes":[], "many":false, "kind":"", "form":[]
+        }
+    });
+    let publish = |session: &mut Session, record: serde_json::Value| {
+        session
+            .instance_host()
+            .runtime()
+            .set_reading(
+                &tilolang_runtime::foreign::listing_of("tilo.invocations#Invocation"),
+                &json!({tilolang_runtime::foreign::LISTED:[record]}).to_string(),
+            )
+            .unwrap();
+        session.settle();
+    };
+    let mut other = question.clone();
+    other["id"] = json!("other/step-2");
+    other["asked"]["record"]["record"] = json!("other/step-2");
+    publish(session, other);
+    assert!(
+        !session
+            .controls()
+            .iter()
+            .any(|c| matches!(c.name.as_str(), "Allow" | "Always" | "Deny"))
+    );
+    publish(session, question);
     (direct, asked, turn, step)
 }
 
@@ -745,8 +785,14 @@ fn an_agents_ask_shows_and_the_persons_answer_goes_to_the_dispatch() {
         );
     }
 
+    let before = messages(&session, &direct);
     session.forget_sent();
     press_answer(&mut session, "Allow", false);
+    assert_eq!(
+        messages(&session, &direct),
+        before,
+        "answering is not a second send"
+    );
     assert!(
         resolve_asked(&session, &step, "approve"),
         "pressing Allow answers the waiting step: {:?}",
@@ -814,14 +860,14 @@ fn a_shifted_answer_allows_once_and_never_grants() {
         "Shift on Always answers once"
     );
     assert!(
-        !resolve_asked(&session, &step, "always"),
+        !resolve_asked(&session, &step, "approve_and_grant"),
         "a shifted press never writes a grant"
     );
 
     session.forget_sent();
     press_answer(&mut session, "Always", false);
     assert!(
-        resolve_asked(&session, &step, "always"),
+        resolve_asked(&session, &step, "approve_and_grant"),
         "a plain press of Always still lets it for good"
     );
 }
@@ -846,22 +892,26 @@ fn resolve_asked(session: &Session, step: &str, approval: &str) -> bool {
     use ui::tilo_actions::remote::{InvokeArgument, RemoteActionMessage};
     // The dispatch names an invocation record by the id its app stores it under: its item.
     let item = step.rsplit('/').next().unwrap_or(step);
-    session.sent.borrow().iter().any(|request| {
+    let sent = session.sent.borrow();
+    let mut answers = sent.iter().filter_map(|request| {
         let collaboration::CollabRequest::RemoteAction {
             message: RemoteActionMessage::Invoke(request),
             ..
         } = request
         else {
-            return false;
+            return None;
         };
-        if request.target.address.action != "resolve" || request.target.address.resource != item {
-            return false;
-        }
-        let InvokeArgument::Json(arguments) = &request.argument else {
-            return false;
-        };
-        arguments.get("resolution").and_then(|it| it.as_str()) == Some(approval)
-    })
+        (request.target.address.action == "resolve").then_some(request)
+    });
+    let Some(request) = answers.next() else {
+        return false;
+    };
+    assert!(answers.next().is_none(), "one answer per press");
+    assert_eq!(request.target.address.resource, item);
+    let InvokeArgument::Json(arguments) = &request.argument else {
+        return false;
+    };
+    arguments.get("resolution").and_then(|it| it.as_str()) == Some(approval)
 }
 
 /// Run the wheel's glide to where it rests, as the window draws it away.

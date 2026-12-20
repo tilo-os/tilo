@@ -659,6 +659,8 @@ pub struct Instance {
     /// The workspace's members' resource named a different list since the window was last told
     /// what people are called ([`Self::take_member_names`]).
     member_names_moved: bool,
+    /// Shared snapshot used to distinguish a changed picture from other window invalidations.
+    pictured_members: Rc<HashMap<MemberId, collab_types::Member>>,
     /// What presence named the apps' personas it heard by, which the views' names read
     /// ([`Self::set_persona_names`]).
     personas: Rc<RefCell<HashMap<MemberId, String>>>,
@@ -921,6 +923,7 @@ impl Instance {
             spots: HashMap::new(),
             lenses_changed: false,
             member_names_moved: false,
+            pictured_members: Rc::default(),
             personas,
             calls: HashMap::new(),
             call_inputs: HashMap::new(),
@@ -4950,6 +4953,7 @@ impl Instance {
             for level in [Level::Root, Level::Detail] {
                 self.resend(level);
             }
+            self.refresh_pictures();
         }
         // The presses ran and what they opened is sent: what the person typed after them can
         // go to the field focused now.
@@ -5021,6 +5025,66 @@ impl Instance {
     /// The person at the window, as the runtime names them.
     fn me_actor(&self) -> Actor {
         Actor::Member(MemberId::Person(self.me.clone()))
+    }
+
+    /// Pictures are added when converting actors for the window. An unchanged
+    /// actor produces no view patch, even when their picture changed.
+    fn refresh_pictures(&mut self) {
+        fn affected(node: &UiNode, portraits: &BTreeSet<&MemberId>) -> bool {
+            node.props.values().any(|value| {
+                let value = match value {
+                    Value::Opt(Some(inner)) => inner.as_ref(),
+                    other => other,
+                };
+                matches!(value, Value::Actor(actor) if actor.member_id().is_some_and(|id| portraits.contains(id)))
+            }) || node.children.iter().any(|child| affected(child, portraits))
+        }
+        let Some(host) = self.host() else { return };
+        let now = host.member_rows();
+        if Rc::ptr_eq(&self.pictured_members, &now) {
+            return;
+        }
+        let before = std::mem::replace(&mut self.pictured_members, Rc::clone(&now));
+        let portraits: BTreeSet<_> = before
+            .keys()
+            .chain(now.keys())
+            .filter(|id| {
+                before.get(*id).and_then(|m| m.avatar.as_ref())
+                    != now.get(*id).and_then(|m| m.avatar.as_ref())
+            })
+            .collect();
+        if portraits.is_empty() {
+            return;
+        }
+        for level in [Level::Root, Level::Detail] {
+            let Some(shown) = self.level(level) else {
+                continue;
+            };
+            let messages = convert_with(&host, &*self.names, &shown.view, |convert, view| {
+                let mut messages = Vec::new();
+                for (list, rows) in &shown.lists {
+                    let changes: Vec<_> = rows
+                        .shown()
+                        .iter()
+                        .filter_map(|key| view.find(key))
+                        .filter(|row| affected(row, &portraits))
+                        .map(|row| ui::RowChange::Changed {
+                            row: Box::new(convert.node(row)),
+                        })
+                        .collect();
+                    if !changes.is_empty() {
+                        messages.push(ToUi::RowsChanged {
+                            level,
+                            list: list.clone(),
+                            len: u32::try_from(rows.len()).unwrap_or(u32::MAX),
+                            changes,
+                        });
+                    }
+                }
+                messages
+            });
+            self.out.extend(messages);
+        }
     }
 
     /// Send the window the tree of `level` again as patches, read anew.

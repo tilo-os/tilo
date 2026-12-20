@@ -102,12 +102,27 @@ fn a_tasks_key_completes_it_from_a_row_whose_menu_never_opened() {
         .window
         .press_key(ui::winit::keyboard::NamedKey::Enter);
     session.settle();
-    // From the entry the task was typed into, Tab gives the list the keyboard, and Down puts it
-    // on the task's row.
-    session.window.harness().key("Tab");
-    session.settle();
-    session.window.harness().key("Down");
-    session.settle();
+    // The sidebar is also a Tab stop. Reach the only task without
+    // sending Down to whichever navigation list happens to come first.
+    assert_eq!(session.titles(), ["Water the plants"]);
+    for _ in 0..14 {
+        session.window.harness().key("Tab");
+        session.settle();
+        if session
+            .window
+            .harness()
+            .inspection()
+            .root
+            .nodes()
+            .iter()
+            .any(|node| {
+                node.widget == "SwipeRow"
+                    && node.semantics.as_ref().is_some_and(|s| s.state.focused)
+            })
+        {
+            break;
+        }
+    }
     let focused = session.window.harness().inspection();
     assert!(
         focused.root.nodes().iter().any(|node| {
@@ -155,6 +170,37 @@ fn add_task(session: &mut Session, title: &str) {
     session.settle();
 }
 
+/// Decline the pending deletion, then confirm a fresh request on the same row.
+fn decline_then_delete(session: &mut Session) {
+    session.settle();
+    assert_eq!(session.asked(), ["remove"]);
+    assert!(!menu_commands(session).contains(&"Delete".to_owned()));
+    assert_eq!(session.decline_asked(), 1);
+    assert!(task_in_workspace(session, "Water the plants", false));
+    row_menu(session, "Water the plants");
+    session.window.press_named("More");
+    session.settle();
+    // Keep the old menu recipient to exercise a delayed accessibility press.
+    let stale = session
+        .window
+        .menu_item("Delete")
+        .expect("the row offers Delete")
+        .0;
+    session.window.press_named_shifted("Delete");
+    session.settle();
+    assert_eq!(session.asked(), ["remove"]);
+    assert!(task_in_workspace(session, "Water the plants", false));
+    assert_eq!(session.allow_asked(), 1);
+    assert!(!task_in_workspace(session, "Water the plants", false));
+    session
+        .window
+        .a11y_action(stale, &ui::a11y::Action::Activate);
+    session.settle();
+    assert!(session.asked().is_empty());
+    assert!(!task_in_workspace(session, "Call the plumber", true));
+    assert!(task_in_workspace(session, "Call the plumber", false));
+}
+
 /// Every command a task's menu offers acts when a tool presses it by its name: each is pressed
 /// where it stands, the menu closes on it, and what it names follows — the task is done or gone,
 /// or the surface it opens (a date, who does it, the commands behind a run) stands in its place.
@@ -175,6 +221,9 @@ fn every_command_of_a_tasks_menu_acts_by_its_name() {
         (Some("More"), "Delete"),
     ] {
         let mut session = live_task("Water the plants");
+        if command == "Delete" {
+            add_task(&mut session, "Call the plumber");
+        }
         let menu = row_menu(&mut session, "Water the plants");
         let top = run.unwrap_or(command);
         assert!(
@@ -192,12 +241,9 @@ fn every_command_of_a_tasks_menu_acts_by_its_name() {
         }
         let before = controls_of(session.window.app());
         let tasks_before = session.titles().len();
-        // Deleting a task is destructive and Undo takes it back, so choosing it asks unless
-        // Shift is held: Shift is the person's yes, said on the press itself.
+        session.window.press_named(command);
         if command == "Delete" {
-            session.window.press_named_shifted(command);
-        } else {
-            session.window.press_named(command);
+            decline_then_delete(&mut session);
         }
         session.settle();
         let after = controls_of(session.window.app());

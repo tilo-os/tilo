@@ -2687,10 +2687,14 @@ mod move_tests {
 
     /// A note's title and text, bound to its fields, under an Add that presses the app.
     fn note_page() -> Vec<ToUi> {
+        page_for("doc/notes:a")
+    }
+
+    fn page_for(id: &str) -> Vec<ToUi> {
         let field = |key: &str| {
             let mut input = Node::empty("ui.TextInput", key);
             input.binding = Some(Binding {
-                field: Some(("doc/notes:a".to_owned(), key.to_owned())),
+                field: Some((id.to_owned(), key.to_owned())),
                 kind: Some("notes.Note".to_owned()),
                 name: key.to_owned(),
             });
@@ -2711,7 +2715,7 @@ mod move_tests {
             ToUi::Open {
                 level: Level::Root,
                 target: ResourceRef {
-                    id: "doc/notes:a".to_owned(),
+                    id: id.to_owned(),
                     ty: "notes.Note".to_owned(),
                 },
                 tree: page,
@@ -2750,6 +2754,179 @@ mod move_tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn launched_redraw() {
+        use tilo_app_window::reconcile::UiEvent;
+        let mut counts = Vec::new();
+        for instance in 0x7e57_3030..=0x7e57_3033 {
+            let mut app = hand_patch(instance);
+            let mut page = note_page();
+            for message in &mut page {
+                if let ToUi::Open { tree, .. } = message {
+                    tree.children.push(Node::empty("ui.Text", "status"));
+                }
+            }
+            let mut detail = page_for("doc/notes:b");
+            for message in &mut detail {
+                if let ToUi::Open { level, .. } | ToUi::Bound { level, .. } = message {
+                    *level = Level::Detail;
+                }
+            }
+            page.extend(detail);
+            send(&mut app, &page);
+            let mut hosted = HostedWindow::new(Some(instance));
+            let view = hosted.view_mut().expect("connected");
+            view.receive();
+            let shell = view.composed().expect("shell");
+            assert!(shell.events.contains_key("back"));
+            let next = ResourceRef {
+                id: "doc/notes:c".into(),
+                ty: "notes.Note".into(),
+            };
+            view.act(match instance {
+                0x7e57_3030 => UiEvent::Fire(shell.key.clone(), "back".into(), None, None),
+                0x7e57_3031 => UiEvent::Open(next.clone()),
+                _ => UiEvent::OpenReference(next.id.clone()),
+            });
+            for status in ["First", "Second", "Third"] {
+                send(
+                    &mut app,
+                    &[ToUi::Patch {
+                        level: Level::Root,
+                        patches: vec![patch::Patch::SetProp {
+                            path: vec!["status".into()],
+                            name: "value".into(),
+                            value: Some(Value::text(status)),
+                        }],
+                    }],
+                );
+            }
+            if instance == 0x7e57_3033 {
+                send(
+                    &mut app,
+                    &[ToUi::Patch {
+                        level: Level::Root,
+                        patches: vec![patch::Patch::SetEvent {
+                            path: vec!["add".into()],
+                            event: "press".into(),
+                            action: None,
+                        }],
+                    }],
+                );
+            }
+            let mut driver = launch_hosted(hosted);
+            frames(&mut driver);
+            frames(&mut driver);
+            let sent = heard(&mut app);
+            let mut navigation = Vec::new();
+            for message in sent {
+                match message {
+                    ToApp::Back => navigation.push("back"),
+                    ToApp::Open { resource } => {
+                        assert_eq!(resource, next);
+                        navigation.push("open");
+                    }
+                    ToApp::OpenReference { reference } => {
+                        assert_eq!(reference, next.id);
+                        navigation.push("reference");
+                    }
+                    ToApp::Resend => panic!("redraw rejected"),
+                    _ => {}
+                }
+            }
+            counts.push(navigation);
+        }
+        assert_eq!(
+            counts,
+            [vec!["back"], vec!["open"], vec!["reference"], vec![]]
+        );
+    }
+
+    fn launch_hosted(mut hosted: HostedWindow) -> ui::headless::Driver {
+        let mount = crate::window::mount::mount();
+        let folder = tempfile::tempdir().expect("scratch");
+        let plan = ui::mount::WindowPlan::new(
+            ui::application::MountIdentity::capture(mount.app_id(), "garden".into(), 7),
+            ui::storage::AppFiles::at(ui::storage::AppPaths::under(
+                folder.path().to_owned(),
+                mount.app_id(),
+            )),
+            None,
+            ui::mount::RunMode::Capture,
+            Vec::new(),
+            Vec::new(),
+            &[],
+            None,
+            None,
+        );
+        hosted.present_saves(plan.cx(mount).saves());
+        let root = ui::framework::launch_root(&plan.cx(mount), Box::new(hosted));
+        ui::headless::Driver::new(ui::State::new(), root, (960, 720))
+    }
+
+    #[test]
+    fn launched_close() {
+        use ui::component_lifecycle::{
+            checkpoint_components, on_window_close_requested, take_window_close_intent,
+        };
+        use ui::widget::WindowCloseAdmission::{Allow, Defer};
+        let mut app = hand_patch(0x7e57_3021);
+        send(&mut app, &note_page());
+        let mut hosted = HostedWindow::new(Some(0x7e57_3021));
+        // The launched root syncs incoming frames before flushing the old
+        // controls. A different document now occupies the same field keys.
+        let view = hosted.view_mut().expect("connected");
+        view.receive();
+        let old = view.root_target().expect("original").clone();
+        view.act(tilo_app_window::reconcile::UiEvent::Open(old));
+        send(&mut app, &page_for("doc/notes:b"));
+        let mut driver = launch_hosted(hosted);
+        frames(&mut driver);
+        assert!(matches!(
+            on_window_close_requested(driver.root_widget_mut()),
+            Allow
+        ));
+        assert!(
+            !heard(&mut app)
+                .iter()
+                .any(|m| matches!(m, ToApp::Open { .. }))
+        );
+        driver.click_named("title").expect("title");
+        driver.type_text("Pear");
+        frames(&mut driver);
+        assert!(!typed_words(&heard(&mut app)).is_empty());
+        for _ in 0..2 {
+            assert!(matches!(
+                on_window_close_requested(driver.root_widget_mut()),
+                Defer
+            ));
+            frames(&mut driver);
+            assert!(driver.a11y_node_named("Discard local edits").is_some());
+            driver.key("Escape");
+            frames(&mut driver);
+            assert!(driver.a11y_node_named("Discard local edits").is_none());
+            assert!(!take_window_close_intent(driver.root_widget_mut()));
+        }
+        assert!(matches!(
+            on_window_close_requested(driver.root_widget_mut()),
+            Defer
+        ));
+        frames(&mut driver);
+        let id = driver
+            .a11y_node_named("Discard local edits")
+            .expect("offer");
+        driver
+            .perform_a11y_action(id, &tilo_ui_base::a11y::Action::Activate)
+            .expect("discard");
+        frames(&mut driver);
+        let root = driver.root_widget_mut();
+        assert!(take_window_close_intent(root));
+        assert!(matches!(on_window_close_requested(root), Allow));
+        assert!(checkpoint_components(root).is_empty());
+        assert!(!take_window_close_intent(root));
+        assert!(typed_words(&heard(&mut app)).is_empty());
     }
 
     fn frames(window: &mut ui::headless::Driver) {

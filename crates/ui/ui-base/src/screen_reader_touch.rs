@@ -65,6 +65,13 @@ impl TouchExplorer {
         Self::default()
     }
 
+    /// A lift now would activate the item under the reading cursor.
+    #[must_use]
+    pub fn awaiting_activation(&self) -> bool {
+        self.finger
+            .is_some_and(|finger| finger.second_tap && finger.contact == Contact::Resting)
+    }
+
     /// Read one contact update, `at` in the window's logical pixels.
     pub fn touch(
         &mut self,

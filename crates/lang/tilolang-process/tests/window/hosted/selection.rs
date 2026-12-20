@@ -97,15 +97,27 @@ fn the_edit_key_and_delete_run_the_actions_the_app_declares_on_the_card() {
     let mut session = grid();
     focus_grid(&mut session);
     press(&mut session, NamedKey::ArrowRight);
+    assert_eq!(selected(&mut session).as_deref(), Some("Bravo"));
     press(&mut session, NamedKey::F2);
     assert!(
         says(&mut session, "Edited Bravo"),
         "the edit key ran the app's edit action on the selected card"
     );
-    // Delete runs the app's destructive action on the selected card at once: Undo takes it
-    // back, so nothing asks first.
+    // Declining leaves the selected card untouched. Only the next request is accepted.
     press(&mut session, NamedKey::Delete);
     settle(&mut session);
+    assert_eq!(session.asked(), ["delete_item"]);
+    assert!(!says(&mut session, "Deleted Bravo"));
+    press(&mut session, NamedKey::ArrowRight);
+    assert_eq!(selected(&mut session).as_deref(), Some("Charlie"));
+    assert_eq!(session.decline_asked(), 1);
+    assert!(!says(&mut session, "Deleted Charlie"));
+    press(&mut session, NamedKey::ArrowLeft);
+    assert!(!says(&mut session, "Deleted Bravo"));
+    assert_eq!(selected(&mut session).as_deref(), Some("Bravo"));
+    press(&mut session, NamedKey::Delete);
+    assert_eq!(session.asked(), ["delete_item"]);
+    assert_eq!(session.allow_asked(), 1);
     assert!(
         says(&mut session, "Deleted Bravo"),
         "Delete ran the app's destructive action on the selected card"
@@ -113,9 +125,9 @@ fn the_edit_key_and_delete_run_the_actions_the_app_declares_on_the_card() {
     assert!(session.asked().is_empty(), "nothing waits for a yes");
     // The selection stays where the person put it.
     assert_eq!(selected(&mut session).as_deref(), Some("Bravo"));
-    // Shift held, Delete deletes the next one at once too: Shift changes nothing here, and
-    // Undo is the safety net either way.
+    // The grid carries Shift with the keyboard press, so this undoable action runs directly.
     press(&mut session, NamedKey::ArrowRight);
+    assert_eq!(selected(&mut session).as_deref(), Some("Charlie"));
     session.window.press_key_shifted(NamedKey::Delete);
     settle(&mut session);
     assert!(

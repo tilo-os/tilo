@@ -234,6 +234,27 @@ impl App {
         // The person's input this window routes now: the control it reaches queues the
         // invocation it makes as that input's press, and nothing else a program or a sibling
         // makes in a frame does.
+        // A modifier still interrupts the touch serial. Layout can also reseat the
+        // keyboard on a menu button, but the finger is activating the explored item.
+        let explored = if self.accessibility.touch_explorer.awaiting_activation()
+            && let WindowEvent::KeyboardInput { event, .. } = &event
+            && event.state == ElementState::Pressed
+            && matches!(
+                event.logical_key,
+                winit::keyboard::Key::Named(
+                    winit::keyboard::NamedKey::Shift
+                        | winit::keyboard::NamedKey::Control
+                        | winit::keyboard::NamedKey::Alt
+                        | winit::keyboard::NamedKey::Super
+                )
+            ) {
+            self.accessibility
+                .screen_reader
+                .as_ref()
+                .and_then(|reader| reader.explored_cursor())
+        } else {
+            None
+        };
         let handled = tilo_ui_base::press::routing(tilo_ui_base::press::current(), || {
             self.note_reached_controls(&event);
             self.dispatch_surface_input(window, event, synthesized_touch)
@@ -247,6 +268,9 @@ impl App {
             // What waited for that field goes there now, in the order it was typed, rather than
             // waiting for a frame that owes it nothing more.
             self.hand_on_what_waited_for_focus(window);
+        }
+        if let Some(cursor) = explored {
+            self.with_screen_reader_order(|reader, order| reader.resume_exploration(cursor, order));
         }
         if !handled && let Some(event) = candidate {
             return self.keep_unhandled_input(event);

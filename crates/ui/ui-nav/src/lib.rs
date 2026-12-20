@@ -2319,6 +2319,8 @@ impl NavShell {
     }
 
     fn open_more_menus(&mut self) {
+        use tilo_ui_base::widget::{ControlBindingKind, controls::ActionControls};
+
         let viewport = self.rect;
         let app = self.app_menu_items();
         for column in Column::ALL {
@@ -2400,6 +2402,15 @@ impl NavShell {
                         let Some(button) = button_of(&**action) else {
                             return (index, item);
                         };
+                        // The overflow row reaches the same bound action as the button it
+                        // replaces. A submenu has its own rows and a view callback is not a binding.
+                        if item.submenu_items().is_none()
+                            && button.has_action_control_bindings()
+                            && let [binding] = button.action_control_bindings().as_slice()
+                            && let ControlBindingKind::Action(address) = &binding.kind
+                        {
+                            item = item.for_action(address.clone());
+                        }
                         if let Some(icon) = button.glyph() {
                             item = item.with_icon(icon);
                         }

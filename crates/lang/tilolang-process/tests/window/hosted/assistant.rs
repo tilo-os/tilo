@@ -195,7 +195,21 @@ fn a_key_typed_in_the_window_reaches_the_models_provider_naming_the_persons_pres
     session.settle();
     session.window.type_text("sk-fake");
     session.settle();
-    session.window.press_named("Use this key");
+    // The field's submit action and the button have the same name.
+    let button = session
+        .window
+        .a11y()
+        .into_iter()
+        .find_map(|(_, node)| {
+            (node.role() == ui::accesskit::Role::Button && node.label() == Some("Use this key"))
+                .then(|| node.bounds())
+                .flatten()
+        })
+        .expect("the window draws the button that saves the key");
+    session.window.click_at(
+        f64::midpoint(button.x0, button.x1),
+        f64::midpoint(button.y0, button.y1),
+    );
     let issued = tilo_ui_base::press::current().expect("the harness issued the press a serial");
     session.settle();
     tilo_ui_base::press::forget();

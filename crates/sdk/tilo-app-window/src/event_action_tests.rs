@@ -909,3 +909,143 @@ fn a_standing_controls_binding_survives_the_windows_composes() {
         "the view's button left, and its binding went with it: {held:?}"
     );
 }
+
+#[test]
+fn a_queued_menu_press_never_targets_the_replacement_row() {
+    let _settled = ui::motion::testing::settled();
+    let mut opened = list_of(1, menu_row);
+    opened[2] = ToUi::Actions(catalogue(&[("rebind", "Rebind"), ("replace", "Replace")]));
+    let (mut app, mut harness) = shown(&opened);
+    open_menu(&mut harness, "Row 0");
+    let (x, y) = drawn_at(&harness, "Rebind the row").unwrap();
+    harness.click_at(x, y);
+    // Receive the new page before flushing the person's press.
+    let mut replacement = plain_row("rows/1", "Row 1");
+    let mut command = UiNode::empty(&kind("MenuItem"), "rows/1#replace");
+    command
+        .props
+        .insert("label".to_owned(), Value::text("Replace the row"));
+    replacement.children.push(named_part(
+        "rows/1#menu",
+        "menu",
+        vec![running(command, "choose", "replace")],
+    ));
+    send(
+        &mut app,
+        &[ToUi::Rows {
+            level: Level::Root,
+            list: "list".to_owned(),
+            len: 1,
+            start: 0,
+            keys: vec!["rows/1".to_owned()],
+            rows: vec![replacement],
+        }],
+    );
+    drawn_window(&mut harness).receive();
+    harness.relayout();
+    drawn_window(&mut harness).flush();
+    let told = sent(&mut app);
+    assert_eq!(invoked(&told, "rebind"), 1);
+    assert_eq!(invoked(&told, "replace"), 0);
+    assert!(drawn_at(&harness, "Row 0").is_none());
+    assert!(listed_ids(&mut harness, "rebind").is_empty());
+    assert_eq!(listed_ids(&mut harness, "replace"), ["rows/1/replace"]);
+    open_menu(&mut harness, "Row 1");
+    let (x, y) = drawn_at(&harness, "Replace the row").unwrap_or_else(|| {
+        panic!(
+            "controls {:?}",
+            harness
+                .a11y_nodes()
+                .iter()
+                .filter_map(|(_, n)| n.label())
+                .collect::<Vec<_>>()
+        )
+    });
+    harness.click_at(x, y);
+    drawn_window(&mut harness).flush();
+    let told = sent(&mut app);
+    assert_eq!(invoked(&told, "replace"), 1);
+    assert_eq!(invoked(&told, "rebind"), 0);
+}
+
+#[test]
+fn a_queued_menu_press_survives_removal_without_targeting_a_reused_row_key() {
+    reuse_after_removal(true);
+}
+
+#[test]
+fn a_queued_menu_press_survives_same_frame_row_key_reuse() {
+    reuse_after_removal(false);
+}
+
+fn reuse_after_removal(draw_removal: bool) {
+    let _settled = ui::motion::testing::settled();
+    let mut opened = list_of(1, menu_row);
+    opened[2] = ToUi::Actions(catalogue(&[("rebind", "Rebind"), ("replace", "Replace")]));
+    let (mut app, mut harness) = shown(&opened);
+    open_menu(&mut harness, "Row 0");
+    let (x, y) = drawn_at(&harness, "Rebind the row").unwrap();
+    harness.click_at(x, y);
+    // Remove the original row before reusing its key for another action.
+    send(
+        &mut app,
+        &[ToUi::RowsChanged {
+            level: Level::Root,
+            list: "list".to_owned(),
+            len: 0,
+            changes: vec![wire::RowChange::Removed { index: 0 }],
+        }],
+    );
+    drawn_window(&mut harness).receive();
+    if draw_removal {
+        harness.relayout();
+        assert!(drawn_at(&harness, "Row 0").is_none());
+        assert!(listed_ids(&mut harness, "rebind").is_empty());
+    }
+    let mut replacement = plain_row("rows/0", "Row 1");
+    let mut command = UiNode::empty(&kind("MenuItem"), "rows/0#replace");
+    command
+        .props
+        .insert("label".to_owned(), Value::text("Replace the row"));
+    replacement.children.push(named_part(
+        "rows/0#menu",
+        "menu",
+        vec![running(command, "choose", "replace")],
+    ));
+    send(
+        &mut app,
+        &[ToUi::Rows {
+            level: Level::Root,
+            list: "list".to_owned(),
+            len: 1,
+            start: 0,
+            keys: vec!["rows/0".to_owned()],
+            rows: vec![replacement],
+        }],
+    );
+    drawn_window(&mut harness).receive();
+    harness.relayout();
+    drawn_window(&mut harness).flush();
+    let told = sent(&mut app);
+    assert_eq!(invoked(&told, "rebind"), 1);
+    assert_eq!(invoked(&told, "replace"), 0);
+    assert!(drawn_at(&harness, "Row 0").is_none());
+    assert!(listed_ids(&mut harness, "rebind").is_empty());
+    assert_eq!(listed_ids(&mut harness, "replace"), ["rows/0/replace"]);
+    open_menu(&mut harness, "Row 1");
+    let (x, y) = drawn_at(&harness, "Replace the row").unwrap_or_else(|| {
+        panic!(
+            "controls {:?}",
+            harness
+                .a11y_nodes()
+                .iter()
+                .filter_map(|(_, n)| n.label())
+                .collect::<Vec<_>>()
+        )
+    });
+    harness.click_at(x, y);
+    drawn_window(&mut harness).flush();
+    let told = sent(&mut app);
+    assert_eq!(invoked(&told, "replace"), 1);
+    assert_eq!(invoked(&told, "rebind"), 0);
+}

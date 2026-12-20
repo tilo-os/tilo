@@ -57,6 +57,8 @@ pub struct RemoteRows {
     revisions: HashMap<String, u64>,
     /// The number the next change of a row takes.
     revised: u64,
+    /// Control keys retired by the most recent reply, including same-frame reuse.
+    pub(crate) retired: HashSet<String>,
     changes: Vec<ListModelChange<String>>,
     asked: Option<Asked>,
     /// `asked` is the range the app sent before it was asked: the first rows, with the patch that
@@ -123,6 +125,7 @@ impl RemoteRows {
             rows: HashMap::new(),
             revisions: HashMap::new(),
             revised: 0,
+            retired: HashSet::new(),
             changes: Vec::new(),
             asked: None,
             sent: false,
@@ -199,15 +202,21 @@ impl RemoteRows {
     }
 
     /// Let go of what the window holds of the nodes of rows held `before` and not now.
-    fn forget_since(&self, before: HashSet<String>) {
+    fn forget_since(&mut self, before: HashSet<String>) {
         let now = self.held_node_keys();
         let gone: HashSet<String> = before
             .into_iter()
             .filter(|key| !now.contains(key))
             .collect();
-        if let Ok(reconciler) = self.reconciler.try_borrow() {
+        if let Ok(mut reconciler) = self.reconciler.try_borrow_mut() {
+            for key in gone.iter().chain(&self.retired) {
+                if key.starts_with(&self.prefix) {
+                    reconciler.forget_editor(key);
+                }
+            }
             reconciler.adapter().forget(&gone);
         }
+        self.retired.extend(gone);
     }
 
     /// Let go of what the window holds of every row held: the list leaves the window.
@@ -217,11 +226,91 @@ impl RemoteRows {
         }
     }
 
+    fn retire_row(node: &UiNode, prefix: &str, retired: &mut HashSet<String>) {
+        if node.binding.is_some() || !node.events.is_empty() {
+            retired.insert(format!("{prefix}{}", node.key));
+        }
+        for child in &node.children {
+            Self::retire_row(child, prefix, retired);
+        }
+    }
+
+    /// A refresh can reuse the row key for another item, author or field.
+    /// Names and pictures are presentation, not the identity of an actor.
+    fn replace_row(&mut self, row: &UiNode) {
+        fn author(value: Option<&crate::Value>) -> Option<&tilo_actions::Actor> {
+            match value {
+                Some(crate::Value::Actor(who)) => Some(&who.id),
+                Some(crate::Value::Opt(inner)) => author(inner.as_deref()),
+                _ => None,
+            }
+        }
+        fn collect(
+            old: &UiNode,
+            new: &UiNode,
+            replaced: bool,
+            prefix: &str,
+            gone: &mut HashSet<String>,
+        ) {
+            if (old.binding.is_some() || !old.events.is_empty())
+                && (replaced
+                    || new.find(&old.key).is_none_or(|next| {
+                        next.kind != old.kind
+                            || next.binding.as_ref().map(|b| (&b.kind, &b.field))
+                                != old.binding.as_ref().map(|b| (&b.kind, &b.field))
+                            || next.events != old.events
+                    }))
+            {
+                gone.insert(format!("{prefix}{}", old.key));
+            }
+            for child in &old.children {
+                collect(child, new, replaced, prefix, gone);
+            }
+        }
+        let next = crate::attach::hoist(row);
+        if let Some(old) = self.rows.get(&row.key) {
+            let replaced = match (
+                old.first_of_kind(&self.item),
+                next.first_of_kind(&self.item),
+            ) {
+                (Some(a), Some(b)) => {
+                    a.props.get("item") != b.props.get("item")
+                        || author(a.props.get("author")) != author(b.props.get("author"))
+                }
+                (None, None) => false,
+                _ => true,
+            };
+            collect(old, &next, replaced, &self.prefix, &mut self.retired);
+        }
+        self.revise(&row.key);
+        self.rows.insert(row.key.clone(), next);
+    }
+
+    /// A pending request belongs to the row that opened it, never its successor.
+    fn retire_requests(&mut self, before: &HashSet<String>) {
+        let held = &self.rows;
+        let retire = |key: &mut Option<String>| {
+            if key
+                .as_ref()
+                .is_some_and(|key| before.contains(key) && !held.contains_key(key))
+            {
+                *key = None;
+            }
+        };
+        retire(&mut self.menu);
+        for ask in self.asked.iter_mut().chain(&mut self.wanted) {
+            retire(&mut ask.menu);
+            retire(&mut ask.open);
+        }
+    }
+
     /// The app's rows: the list has `len`, the keys from `start` on are `keys`, and `rows` are
     /// rendered.
     pub fn rows(&mut self, len: usize, start: usize, keys: Vec<String>, rows: Vec<UiNode>) {
+        self.retired.clear();
         let before = self.held_node_keys();
         self.hold_rows(len, start, keys, rows);
+        self.retire_requests(&before);
         self.forget_since(before);
     }
 
@@ -240,20 +329,6 @@ impl RemoteRows {
             }
         }
         self.resize(len);
-        // The app forgot the rows outside the range it answers for: so does the window.
-        if let Some(asked) = &self.asked {
-            let keep: std::collections::HashSet<Rc<str>> = self
-                .keys
-                .get(asked.range.start.min(self.keys.len())..asked.range.end.min(self.keys.len()))
-                .unwrap_or_default()
-                .iter()
-                .flatten()
-                .cloned()
-                .collect();
-            self.rows.retain(|key, _| keep.contains(key.as_str()));
-            let rows = &self.rows;
-            self.revisions.retain(|key, _| rows.contains_key(key));
-        }
         let mut arrived = Vec::new();
         let sent_keys = keys.len();
         for (offset, key) in keys.into_iter().enumerate() {
@@ -264,6 +339,16 @@ impl RemoteRows {
             if let Some(slot) = self.keys.get_mut(index)
                 && slot.as_deref() != Some(&*key)
             {
+                if slot.is_some() {
+                    // A different identity at the same index also changes hit testing
+                    // and selection. Invalidating only the incoming key leaves the old
+                    // mounted row in charge of its menu.
+                    self.changes
+                        .push(ListModelChange::RowsRemoved { index, count: 1 });
+                    self.changes
+                        .push(ListModelChange::RowsInserted { index, count: 1 });
+                    *self.index.get_mut() = None;
+                }
                 *slot = Some(Rc::clone(&key));
                 arrived.push(key.to_string());
                 if let Some(found) = self.index.get_mut().as_mut() {
@@ -271,11 +356,25 @@ impl RemoteRows {
                 }
             }
         }
+        // The app forgot the rows outside the range it answers for: so does the window.
+        if let Some(asked) = &self.asked {
+            let keep: std::collections::HashSet<Rc<str>> = self
+                .keys
+                .get(asked.range.start.min(self.keys.len())..asked.range.end.min(self.keys.len()))
+                .unwrap_or_default()
+                .iter()
+                .flatten()
+                .cloned()
+                .collect();
+            for (_, old) in self.rows.extract_if(|key, _| !keep.contains(key.as_str())) {
+                Self::retire_row(&old, &self.prefix, &mut self.retired);
+            }
+            let rows = &self.rows;
+            self.revisions.retain(|key, _| rows.contains_key(key));
+        }
         for row in rows {
             arrived.push(row.key.clone());
-            self.revise(&row.key);
-            self.rows
-                .insert(row.key.clone(), crate::attach::hoist(&row));
+            self.replace_row(&row);
         }
         // Rows that come unasked are the first ones the app sends with the list: they answer an ask
         // for any range inside them, so showing the list takes no second round.
@@ -297,8 +396,10 @@ impl RemoteRows {
     }
 
     pub fn changed(&mut self, len: usize, changes: Vec<RowChange>) {
+        self.retired.clear();
         let before = self.held_node_keys();
         self.apply_changes(len, changes);
+        self.retire_requests(&before);
         self.forget_since(before);
     }
 
@@ -318,7 +419,9 @@ impl RemoteRows {
                         continue;
                     }
                     if let Some(key) = self.keys.remove(index) {
-                        self.rows.remove(&*key);
+                        if let Some(old) = self.rows.remove(&*key) {
+                            Self::retire_row(&old, &self.prefix, &mut self.retired);
+                        }
                         self.revisions.remove(&*key);
                     }
                     *self.index.get_mut() = None;
@@ -336,13 +439,19 @@ impl RemoteRows {
                     ListModelChange::RowsMoved { from, to, count: 1 }
                 }
                 RowChange::Changed { row } => {
+                    // A delayed refresh cannot reintroduce a row that left the list.
+                    if !self.rows.contains_key(&row.key)
+                        && !self.keys.iter().flatten().any(|key| **key == row.key)
+                    {
+                        continue;
+                    }
                     let key = row.key.clone();
-                    self.revise(&key);
-                    self.rows.insert(key.clone(), crate::attach::hoist(&row));
+                    self.replace_row(&row);
                     ListModelChange::RowsChanged { keys: vec![key] }
                 }
                 RowChange::Reset => {
                     self.keys.clear();
+                    self.retired.extend(self.held_node_keys());
                     self.rows.clear();
                     self.revisions.clear();
                     *self.index.get_mut() = None;
@@ -799,6 +908,47 @@ mod tests {
             Some("v/a"),
             "the ask names the row whose menu the app must build"
         );
+    }
+
+    #[test]
+    fn row_refresh_keeps_identity_and_replacement_retires_old_requests() {
+        let mut rows = rows();
+        let item = |key: &str| UiNode::empty(&kind("ListItem"), key);
+        rows.rows(
+            2,
+            0,
+            vec!["v/a".into(), "v/b".into()],
+            vec![item("v/a"), item("v/b")],
+        );
+        let before = rows.revision("v/a").unwrap();
+        let other = rows.revision("v/b").unwrap();
+        let refresh = || RowChange::Changed {
+            row: Box::new(item("v/a")),
+        };
+        rows.changed(2, vec![refresh()]);
+        assert_ne!(rows.revision("v/a").unwrap(), before);
+        assert_eq!(rows.revision("v/b"), Some(other));
+        rows.ask_menu("v/a");
+        rows.rows(2, 0, vec!["v/c".into(), "v/b".into()], vec![item("v/c")]);
+        assert_eq!(rows.key_at(0).as_deref(), Some("v/c"));
+        assert!(rows.row("v/a").is_none());
+        assert!(rows.revision("v/a").is_none());
+        assert!(
+            rows.take_wanted()
+                .is_none_or(|(_, _, ask)| ask.menu.is_none())
+        );
+        rows.changed(2, vec![refresh()]);
+        assert!(rows.row("v/a").is_none());
+        assert_eq!(rows.revision("v/b"), Some(other));
+        rows.ask_menu("v/c");
+        rows.changed(1, vec![RowChange::Removed { index: 0 }]);
+        assert!(
+            rows.take_wanted()
+                .is_none_or(|(_, _, ask)| ask.menu.is_none())
+        );
+        assert!(rows.row("v/c").is_none());
+        assert_eq!(rows.key_at(0).as_deref(), Some("v/b"));
+        assert_eq!(rows.revision("v/b"), Some(other));
     }
 
     #[test]

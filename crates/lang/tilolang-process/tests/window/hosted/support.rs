@@ -1841,13 +1841,8 @@ fn press_between_the_keys(session: &mut Session) {
         ["Echo", "First"],
         "the keys typed after the press are the new note's title"
     );
-    let shown = session.shown();
-    assert!(
-        !shown
-            .iter()
-            .any(|text| text.contains("Body") || text.contains("Echo\n")),
-        "the new note's body has none of the other's typing: {shown:?}"
-    );
+    // The toolbar also says “Body text”. Read the bound fields of each note.
+    assert_eq!(open_note(session), ("Echo".into(), String::new()));
 }
 
 /// The texts of the open note's title and body, as the window shows them. The title is a plain
@@ -2512,6 +2507,7 @@ fn an_open_tasks_palette_lists_what_the_task_lets_a_person_do(
             "New task",
             "New project",
             "Task summary",
+            "Task page beside",
             "Copy link",
             "Rename…",
             "Status…",
@@ -2519,7 +2515,6 @@ fn an_open_tasks_palette_lists_what_the_task_lets_a_person_do(
             "Add subtask…",
             "Today",
             "Tomorrow",
-            "Next week",
             "Undo",
             "Redo",
             "Checkpoint",
@@ -2551,6 +2546,13 @@ fn an_open_tasks_palette_lists_what_the_task_lets_a_person_do(
         complete.2,
         Some(vec![command, "Enter".to_owned()]),
         "and its own chord"
+    );
+
+    // The second task view moves Next week below the visible rows.
+    assert!(
+        palette_rows(session, "Next week")
+            .iter()
+            .any(|(title, ..)| title == "Next week")
     );
 
     // What cannot run now is no row: a task in the inbox has nowhere to move out of, the app

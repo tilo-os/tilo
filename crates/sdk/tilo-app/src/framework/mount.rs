@@ -297,6 +297,14 @@ impl Staged for LaunchedRoot {
 }
 
 impl ComponentLifecycle for LaunchedRoot {
+    fn on_window_close_requested(&mut self) -> tilo_ui_base::widget::WindowCloseAdmission {
+        ui_app::component_lifecycle::on_window_close_requested(self.content.as_mut())
+    }
+
+    fn take_window_close_intent(&mut self) -> bool {
+        ui_app::component_lifecycle::take_window_close_intent(self.content.as_mut())
+    }
+
     fn take_save_status_presentation(&mut self) -> bool {
         self.save.needs_redraw(tilo_process_services::time::now())
     }

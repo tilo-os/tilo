@@ -172,6 +172,7 @@ struct Window {
     took: u64,
     /// The patches taken in.
     patched: usize,
+    watched_row: Option<(String, usize)>,
     /// What the instance told the person, in its words.
     notices: Vec<patch::Words>,
     /// Whether the instance says the window's Undo and Redo would take back or bring back a step
@@ -209,6 +210,7 @@ impl Window {
             rows: BTreeMap::new(),
             took: 0,
             patched: 0,
+            watched_row: None,
             notices: Vec::new(),
             undoable: None,
             emoji: None,
@@ -240,6 +242,14 @@ impl Window {
         }
         ordered.extend(held.into_values());
         *stored = ordered;
+    }
+
+    fn count_change(watched: &mut Option<(String, usize)>, key: &str) {
+        if let Some((target, count)) = watched
+            && target == key
+        {
+            *count = count.saturating_add(1);
+        }
     }
 
     /// Take in what the instance sent: the root's tree, kept up to date with its patches.
@@ -317,6 +327,7 @@ impl Window {
                         for change in changes {
                             match change {
                                 patch::RowChange::Changed { row } => {
+                                    Self::count_change(&mut self.watched_row, &row.key);
                                     match stored.iter_mut().find(|shown| shown.key == row.key) {
                                         Some(shown) => *shown = *row,
                                         None => stored.push(*row),

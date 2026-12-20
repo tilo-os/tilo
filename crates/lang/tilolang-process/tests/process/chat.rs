@@ -480,10 +480,26 @@ fn a_members_picture_reaches_another_members_view_of_an_earlier_message() {
 
     // Ada sets a picture. Bo's view of the message she said earlier draws it, without the
     // message changing.
-    bus.member_with_avatar(ada_id, "Ada", Some(picture()));
+    let key = bo
+        .rows_of(&list)
+        .into_iter()
+        .find(|row| row.first_of_kind("ui.ListItem").is_some())
+        .unwrap()
+        .key;
+    bo.watched_row = Some((key.clone(), 0));
+    bus.member_with_avatar(
+        ui::permissions::MemberId::person("bo"),
+        "Bo",
+        Some(picture()),
+    );
+    settle_all(&mut host, &mut [&mut ada, &mut bo], |_| false);
+    assert_eq!(bo.watched_row.take().unwrap().1, 0);
+    bo.watched_row = Some((key.clone(), 0));
+    bus.member_with_avatar(ada_id.clone(), "Ada", Some(picture()));
     settle_all(&mut host, &mut [&mut ada, &mut bo], |_| false);
     bo.request_rows(Level::Detail, &said, 0, 10);
     settle_all(&mut host, &mut [&mut ada, &mut bo], |_| false);
+    assert_eq!(bo.watched_row.take().unwrap().1, 1);
     let after = author(&bo.rows_of(&list));
     assert_eq!(after.name, "Ada");
     assert_eq!(
@@ -491,6 +507,12 @@ fn a_members_picture_reaches_another_members_view_of_an_earlier_message() {
         Some(ui::headless::FIXTURE_PICTURE),
         "the message said before her picture now draws it"
     );
+    bo.watched_row = Some((key, 0));
+    bus.member_with_avatar(ada_id, "Ada", None);
+    settle_all(&mut host, &mut [&mut ada, &mut bo], |_| false);
+    assert_eq!(bo.watched_row.take().unwrap().1, 1);
+    assert_eq!(author(&bo.rows_of(&list)).picture, None);
+    assert_eq!(messages_of(&chat_of(&host, "bo")), 1);
 }
 
 // How many messages the channel of Ada's Chat holds.

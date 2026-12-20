@@ -336,7 +336,8 @@ pub struct ReadingItem {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct Cursor {
+/// An opaque reading position, valid only for the item the reader heard.
+pub struct Cursor {
     index: usize,
     id: Option<SemanticId>,
     /// The role and name the person heard the item read out with, while the cursor is on it.
@@ -647,6 +648,22 @@ impl ScreenReader {
             return None;
         }
         self.land(order, under)
+    }
+
+    /// Keep the explored item across a modifier key during a double tap.
+    pub fn explored_cursor(&self) -> Option<Cursor> {
+        self.cursor.clone()
+    }
+
+    /// Automatic keyboard focus can clear the cursor. Never resume on a replacement
+    /// or by position, or displace a cursor the reader has since moved.
+    pub fn resume_exploration(&mut self, cursor: Cursor, order: &[ReadingItem]) {
+        if self.cursor.is_none() {
+            self.cursor = Some(cursor);
+            if !self.on_explored_item(order) {
+                self.cursor = None;
+            }
+        }
     }
 
     pub fn cursor(&self) -> Option<usize> {

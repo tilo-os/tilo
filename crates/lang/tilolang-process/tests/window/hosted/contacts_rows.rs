@@ -56,11 +56,14 @@ fn press_drawn(session: &mut Session, name: &str, role: Option<ui::accesskit::Ro
     session.settle();
 }
 
-// USER REQUIREMENT: pressing Add email on a contact shows the new mailbox's field and puts the
-// keyboard in it: the address typed next is the mailbox's, never more letters of the name.
-#[test]
-fn an_added_mailbox_takes_the_keyboard_and_what_is_typed_next() {
+/// The first card makes the list's inline entry available.
+fn new_contact() -> Session {
     let mut session = Session::open("so.tilo.contacts", "ada", Window::live);
+    press_drawn(
+        &mut session,
+        "New contact",
+        Some(ui::accesskit::Role::Button),
+    );
     // The list's own field that names a new contact, as the walk types into it.
     press_drawn(
         &mut session,
@@ -75,6 +78,15 @@ fn an_added_mailbox_takes_the_keyboard_and_what_is_typed_next() {
     session.settle();
     press_drawn(&mut session, "Ada Lovelace", None);
     session.settle();
+    session
+}
+
+// USER REQUIREMENT: pressing Add email on a contact shows the new mailbox's field and puts the
+// keyboard in it: the address typed next is the mailbox's, never more letters of the name.
+#[test]
+fn an_added_mailbox_takes_the_keyboard_and_what_is_typed_next() {
+    let mut session = new_contact();
+    press_drawn(&mut session, "Edit", Some(ui::accesskit::Role::Button));
     let (before, _) = fields(&mut session);
     let mailboxes =
         |shown: &[(String, String)]| shown.iter().filter(|(name, _)| name == MAILBOX).count();
@@ -161,18 +173,7 @@ fn rows(session: &mut Session) -> Vec<String> {
 // USER REQUIREMENT: a contact the person makes a favorite is listed under Favorites.
 #[test]
 fn a_favorite_is_listed_under_favorites() {
-    let mut session = Session::open("so.tilo.contacts", "ada", Window::live);
-    press_drawn(
-        &mut session,
-        "New contact",
-        Some(ui::accesskit::Role::TextInput),
-    );
-    session.window.type_text("Ada Lovelace");
-    session
-        .window
-        .press_key(ui::winit::keyboard::NamedKey::Enter);
-    session.settle();
-    press_drawn(&mut session, "Ada Lovelace", None);
+    let mut session = new_contact();
     press_from_the_shell(&mut session, "Favorite", ui::accesskit::Role::Button);
     press_from_the_shell(&mut session, "Favorites", ui::accesskit::Role::ListItem);
     let listed = rows(&mut session);

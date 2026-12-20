@@ -104,6 +104,10 @@ fn a_new_note_press_runs_between_the_keys_before_and_after_it_and_typing_after_i
     ui::window_toolbar::set_hosted(true);
     let mut session = Session::live_notes();
     press_between_the_keys(&mut session);
+    let first = note_row(&mut session, "First");
+    session.window.click_at(first.0, first.1);
+    session.settle();
+    assert_eq!(open_note(&mut session), ("First".into(), "Body".into()));
 }
 
 #[test]
@@ -1207,10 +1211,12 @@ fn a_window_whose_app_connection_ended_settles_on_its_error_state() {
         "the frame after the app's connection ended lays out"
     );
     let words = ui::a11y::texts(harness.root_widget());
-    assert!(
-        words.iter().any(|text| text.contains("couldn't be shown")),
-        "the window says its view could not be shown: {words:?}"
-    );
+    for key in ["tilolang-disconnected", "tilolang-reopen"] {
+        assert!(
+            words.contains(&tilo_app_window::i18n::t(key)),
+            "a disconnected window explains how to recover: {words:?}"
+        );
+    }
 }
 
 /// A pointer press on New note is the person's own: the call it makes names their press, so it

@@ -943,6 +943,7 @@ mod writer_confirmation {
         states: RefCell<Vec<String>>,
         last_bound: RefCell<Option<Vec<u8>>>,
         duplicate: Cell<bool>,
+        delivery: RefCell<Option<Vec<u8>>>,
     }
 
     struct Client(End, Rc<Trace>);
@@ -955,6 +956,9 @@ mod writer_confirmation {
             self.0.send(batch)
         }
         fn recv(&mut self) -> Result<Option<Vec<u8>>, WireError> {
+            if let Some(bytes) = self.1.delivery.take() {
+                return Ok(Some(bytes));
+            }
             if self.1.duplicate.replace(false) {
                 return Ok(self.1.last_bound.borrow().clone());
             }
@@ -1993,6 +1997,9 @@ mod writer_confirmation {
                         !matches!(p.pane.bound_value(&title), Some(Display::Text(s)) if s == "First draft")
                     );
                 }
+                if target == &a {
+                    super::departure::settle_layout(&mut p);
+                }
                 p.device.refuse.set(target == &a);
                 p.pane.act(UiEvent::Edit(title.clone(), text.into()));
                 p.pane.flush();
@@ -2004,6 +2011,8 @@ mod writer_confirmation {
                     p.pane.tell(ToApp::Back);
                     p.pane.flush();
                     p.finish();
+                    assert_eq!(p.pane.detail_target(), Some(&resource));
+                    super::departure::answer(&mut p, true);
                     assert!(p.pane.detail_target().is_none());
                     assert!(p.state().starts_with("Failed"), "{}", p.report());
                 }
@@ -2015,6 +2024,722 @@ mod writer_confirmation {
                 host.runtime().read(&b, "title").unwrap(),
                 tilolang_runtime::Value::text("Second title")
             );
+        }
+    }
+
+    mod departure {
+        use super::*;
+
+        pub(super) fn answer(p: &mut Pair, discard: bool) {
+            choose(p, discard);
+            p.pane.flush();
+            p.finish();
+        }
+
+        // Writer publishes selection and change information on first layout.
+        // Let those gestures run before the refusal and the decision about it.
+        pub(super) fn settle_layout(p: &mut Pair) {
+            let spare = AppWindow::new(Box::new(pair().0), Vec::new());
+            let pane = std::mem::replace(&mut p.pane, spare);
+            let mut driver =
+                ui::headless::Driver::new(ui::State::new(), Box::new(pane), (960, 720));
+            driver.relayout();
+            std::mem::swap(&mut p.pane, window(&mut driver));
+            p.pane.flush();
+            p.finish();
+        }
+
+        fn choose(p: &mut Pair, discard: bool) {
+            let spare = AppWindow::new(Box::new(pair().0), Vec::new());
+            let pane = std::mem::replace(&mut p.pane, spare);
+            let mut driver =
+                ui::headless::Driver::new(ui::State::new(), Box::new(pane), (960, 720));
+            driver.relayout();
+            let button = driver
+                .a11y_node_named("Discard local edits")
+                .expect("discard offer");
+            if discard {
+                driver
+                    .perform_a11y_action(button, &tilo_ui_base::a11y::Action::Activate)
+                    .unwrap();
+            } else {
+                driver.key("Escape");
+            }
+            let window = driver
+                .root_widget_mut()
+                .as_any_mut()
+                .unwrap()
+                .downcast_mut::<AppWindow>()
+                .unwrap();
+            std::mem::swap(&mut p.pane, window);
+        }
+
+        #[derive(Clone, Copy)]
+        enum Leave {
+            Back,
+            Switch,
+            Close,
+        }
+
+        fn back_during_preedit(p: &mut Pair, ask: &impl Fn(&mut Pair)) {
+            use ui::winit::event::{Ime, WindowEvent};
+            let spare = AppWindow::new(Box::new(pair().0), Vec::new());
+            let pane = std::mem::replace(&mut p.pane, spare);
+            let mut driver =
+                ui::headless::Driver::new(ui::State::new(), Box::new(pane), (960, 720));
+            driver.relayout();
+            driver.send(&WindowEvent::Ime(Ime::Preedit("é".into(), None)));
+            std::mem::swap(&mut p.pane, window(&mut driver));
+            ask(p);
+            p.pane.flush();
+            close_request(p);
+            std::mem::swap(&mut p.pane, window(&mut driver));
+            driver.relayout();
+            assert!(driver.a11y_node_named("Discard local edits").is_none());
+            driver.send(&WindowEvent::Ime(Ime::Preedit(String::new(), None)));
+            std::mem::swap(&mut p.pane, window(&mut driver));
+            p.pane.flush();
+            p.finish();
+            assert!(!ui::component_lifecycle::take_window_close_intent(
+                &mut p.pane
+            ));
+        }
+
+        fn unresolved(leave: Leave) {
+            let mut p = Pair::open(true);
+            let host = p.app.host().unwrap();
+            let ty = p
+                .app
+                .view(Level::Root)
+                .unwrap()
+                .borrow()
+                .bound_field_target(&p.title)
+                .unwrap()
+                .ty;
+            let a = host.runtime().create(&ty).unwrap();
+            let b = host.runtime().create(&ty).unwrap();
+            let first = tilolang_tilo::instance::wire::resource(&a);
+            let next = tilolang_tilo::instance::wire::resource(&b);
+            p.pane.act(UiEvent::Open(first.clone()));
+            p.pane.flush();
+            p.finish();
+            assert_eq!(p.pane.detail_target(), Some(&first));
+            let tree = p.pane.detail_tree().unwrap();
+            let key = format!("{}{}", wire::DETAIL, tree.of_kind("ui.TextInput")[0].key);
+            p.device.refuse.set(true);
+            p.pane
+                .act(UiEvent::Edit(key.clone(), "Keep this title".into()));
+            p.pane.flush();
+            p.finish();
+            p.device.refuse.set(false);
+            assert!(p.state().starts_with("Failed"));
+            let offers = p.device.offers.get();
+            let opens = Rc::new(Cell::new(0_u32));
+            let observed = opens.clone();
+            p.pane.sign_presses(Box::new(move |press| {
+                if press.contains_key("open") {
+                    observed.set(observed.get().saturating_add(1));
+                }
+                None
+            }));
+            let ask = |p: &mut Pair| match leave {
+                Leave::Back => {
+                    let shell = p.pane.composed().unwrap();
+                    assert!(shell.events.contains_key("back"));
+                    p.pane
+                        .act(UiEvent::Fire(shell.key.clone(), "back".into(), None, None));
+                }
+                Leave::Switch => p.pane.act(UiEvent::Open(next.clone())),
+                Leave::Close => assert!(matches!(
+                    ui::component_lifecycle::on_window_close_requested(&mut p.pane),
+                    tilo_ui_base::widget::WindowCloseAdmission::Defer
+                )),
+            };
+            if matches!(leave, Leave::Back) {
+                back_during_preedit(&mut p, &ask);
+                assert_eq!(p.pane.detail_target(), Some(&first));
+            }
+            ask(&mut p);
+            p.pane.flush();
+            p.finish();
+            assert_eq!(p.device.offers.get(), offers);
+            assert_eq!(p.pane.detail_target(), Some(&first));
+            assert!(
+                matches!(p.pane.bound_value(&key), Some(Display::Text(s)) if s == "Keep this title")
+            );
+            answer(&mut p, false);
+            assert_eq!(p.pane.detail_target(), Some(&first));
+            assert!(
+                matches!(p.pane.bound_value(&key), Some(Display::Text(s)) if s == "Keep this title")
+            );
+            assert!(!ui::component_lifecycle::take_window_close_intent(
+                &mut p.pane
+            ));
+            ask(&mut p);
+            p.pane.flush();
+            p.finish();
+            assert_eq!(opens.get(), 0);
+            if matches!(leave, Leave::Back) {
+                close_request(&mut p);
+            }
+            answer(&mut p, true);
+            assert_eq!(opens.get(), u32::from(matches!(leave, Leave::Switch)));
+            match leave {
+                Leave::Back => {
+                    assert!(p.pane.detail_target().is_none());
+                    assert!(!ui::component_lifecycle::take_window_close_intent(
+                        &mut p.pane
+                    ));
+                }
+                Leave::Switch => assert_eq!(p.pane.detail_target(), Some(&next)),
+                Leave::Close => {
+                    assert!(ui::component_lifecycle::take_window_close_intent(
+                        &mut p.pane
+                    ));
+                    assert!(matches!(
+                        ui::component_lifecycle::on_window_close_requested(&mut p.pane),
+                        tilo_ui_base::widget::WindowCloseAdmission::Allow
+                    ));
+                    assert!(!ui::component_lifecycle::take_window_close_intent(
+                        &mut p.pane
+                    ));
+                }
+            }
+            assert_eq!(p.device.offers.get(), offers);
+        }
+
+        #[test]
+        fn saving_one_field_does_not_release_the_other() {
+            let mut p = Pair::open(true);
+            p.send_edit(Field::Title, "Ripe");
+            p.send_edit(Field::Body, "Bloom");
+            let key = p.title.clone();
+            deliver(
+                &mut p,
+                vec![
+                    ToUi::Save(SaveStatus::Saving),
+                    ToUi::Bound {
+                        level: Level::Root,
+                        key,
+                        value: Display::Text("Ripe".into()),
+                        acked: 2,
+                    },
+                    ToUi::Save(SaveStatus::Saved),
+                ],
+            );
+            close_request(&mut p);
+            assert_ne!(p.state(), "Saved");
+            assert_eq!(p.visible(Field::Body), "Bloom");
+            p.finish();
+            assert_eq!(p.device.record(), ("Ripe".into(), "Bloom".into()));
+            assert!(!ui::component_lifecycle::take_window_close_intent(
+                &mut p.pane
+            ));
+            assert!(matches!(
+                ui::component_lifecycle::on_window_close_requested(&mut p.pane),
+                tilo_ui_base::widget::WindowCloseAdmission::Allow
+            ));
+        }
+
+        #[test]
+        fn binding_precedes_persistence() {
+            let mut p = Pair::open(true);
+            p.send_edit(Field::Title, "Ripe");
+            let key = p.title.clone();
+            // Simulate the peer reporting its field before persistence.
+            deliver(
+                &mut p,
+                vec![
+                    ToUi::Save(SaveStatus::Saving),
+                    ToUi::Bound {
+                        level: Level::Root,
+                        key,
+                        value: Display::Text("Ripe".into()),
+                        acked: 2,
+                    },
+                ],
+            );
+            close_request(&mut p);
+            assert_eq!(p.device.record().0, "Orchard");
+            p.finish();
+            assert_eq!(p.device.record().0, "Ripe");
+            assert_eq!(p.acked(Field::Title), 2);
+            assert_eq!(p.state(), "Saving");
+            close_request(&mut p);
+            // Complete the simulated two-stage delivery only after device readback.
+            deliver(&mut p, vec![ToUi::Save(SaveStatus::Saved)]);
+            p.expect_saved(Field::Title, "Ripe", 2);
+            for _ in 0..2 {
+                assert!(matches!(
+                    ui::component_lifecycle::on_window_close_requested(&mut p.pane),
+                    tilo_ui_base::widget::WindowCloseAdmission::Allow
+                ));
+            }
+        }
+
+        fn deliver(p: &mut Pair, batch: Vec<ToUi>) {
+            p.trace
+                .delivery
+                .replace(Some(wire::encode_batch(&batch).unwrap()));
+            p.pane.receive();
+        }
+
+        #[test]
+        fn earlier_save_does_not_release_a_later_field() {
+            for (first, second) in [(Field::Title, Field::Body), (Field::Body, Field::Title)] {
+                let mut p = Pair::open(true);
+                settle_layout(&mut p);
+                p.send_edit(first, "Ripe");
+                p.app.update();
+                let committed = p.device.record();
+                assert_eq!(
+                    committed,
+                    if first == Field::Title {
+                        ("Ripe".into(), "Garden".into())
+                    } else {
+                        ("Orchard".into(), "Ripe".into())
+                    }
+                );
+                // The first reply is waiting on the link as the second edit leaves.
+                p.send_edit(second, "Bloom");
+                p.pane.receive();
+                assert_eq!(p.acked(first), 2);
+                assert_eq!(p.acked(second), 1);
+                assert_ne!(p.state(), "Saved");
+                close_request(&mut p);
+                p.device.refuse.set(true);
+                p.finish();
+                assert_eq!(p.device.record(), committed);
+                assert_eq!(p.visible(second), "Bloom");
+                assert!(p.state().starts_with("Failed"));
+                close_request(&mut p);
+                answer(&mut p, false);
+                p.device.refuse.set(false);
+                p.request_retry();
+                p.expect_saved(second, "Bloom", 2);
+                assert_eq!(p.visible(first), "Ripe");
+            }
+        }
+
+        #[test]
+        fn queued_navigation_belongs_to_the_original_presentation() {
+            let mut stale = Vec::new();
+            for back in [false, true] {
+                for replace_signer in [false, true] {
+                    let mut p = Pair::open(true);
+                    let target = p.pane.root_target().unwrap().clone();
+                    p.pane.act(UiEvent::Open(target.clone()));
+                    p.pane.flush();
+                    p.finish();
+                    let before = p.trace.sent.borrow().len();
+                    let signed = Rc::new(Cell::new(false));
+                    let seen = signed.clone();
+                    if back {
+                        let key = p.pane.composed().unwrap().key.clone();
+                        p.pane.act(UiEvent::Fire(key, "back".into(), None, None));
+                    } else {
+                        p.pane.act(UiEvent::Open(target));
+                    }
+                    if replace_signer {
+                        p.pane.sign_presses(Box::new(move |press| {
+                            if press.contains_key("open") {
+                                seen.set(true);
+                            }
+                            None
+                        }));
+                    } else {
+                        deliver(&mut p, vec![ToUi::Close]);
+                        assert!(p.pane.detail_target().is_none());
+                    }
+                    p.pane.flush();
+                    if signed.get()
+                        || p.trace
+                            .sent
+                            .borrow()
+                            .iter()
+                            .skip(before)
+                            .any(|m| matches!(m, ToApp::Back | ToApp::Open { .. }))
+                    {
+                        stale.push((back, replace_signer));
+                    }
+                }
+            }
+            assert!(stale.is_empty(), "stale (back, signer): {stale:?}");
+        }
+
+        #[test]
+        fn announced_view_and_replaced_signer() {
+            let mut p = Pair::open(true);
+            let target = p.pane.root_target().unwrap().clone();
+            p.pane.act(UiEvent::Open(target.clone()));
+            p.pane.flush();
+            p.finish();
+            let key = format!(
+                "{}{}",
+                wire::DETAIL,
+                p.pane.detail_tree().unwrap().of_kind("ui.TextInput")[0].key
+            );
+            p.device.refuse.set(true);
+            p.pane.act(UiEvent::Edit(key.clone(), "Keep".into()));
+            p.pane.flush();
+            p.finish();
+            p.device.refuse.set(false);
+            let plain = open_count(&p);
+            p.pane.act(UiEvent::Open(target.clone()));
+            p.pane.flush();
+            p.finish();
+            assert_eq!(open_count(&p), plain.checked_add(1).unwrap());
+            assert!(matches!(p.pane.bound_value(&key), Some(Display::Text(s)) if s == "Keep"));
+            let before = open_count(&p);
+            let view = p
+                .app
+                .host()
+                .unwrap()
+                .runtime()
+                .default_view(&target.ty)
+                .unwrap();
+            p.app
+                .opens_aside(tilolang_tilo::effects::OpenEffect::OpenWith {
+                    anchor: target.id.clone(),
+                    view,
+                });
+            p.finish();
+            assert!(
+                p.trace.inbound.borrow().iter().any(|m| {
+                    matches!(m, ToUi::Opened { target: shown, .. } if shown == &target)
+                })
+            );
+            for _ in 0..2 {
+                p.pane.act(UiEvent::Open(target.clone()));
+                p.pane.flush();
+            }
+            choose(&mut p, true);
+            p.pane.sign_presses(Box::new(|_| None));
+            p.pane.flush();
+            p.finish();
+            assert_eq!(open_count(&p), before);
+            assert!(matches!(p.pane.bound_value(&key), Some(Display::Text(s)) if s == "Keep"));
+            p.pane.act(UiEvent::Open(target));
+            p.pane.flush();
+            answer(&mut p, true);
+            assert_eq!(open_count(&p), before.checked_add(1).unwrap());
+            assert!(matches!(p.pane.bound_value(&key), Some(Display::Text(s)) if s == "Orchard"));
+        }
+
+        fn open_count(p: &Pair) -> usize {
+            p.trace
+                .sent
+                .borrow()
+                .iter()
+                .filter(|m| matches!(m, ToApp::Open { .. }))
+                .count()
+        }
+
+        #[test]
+        fn close_while_typing_waits_for_a_press() {
+            use tilo_ui_base::widget::WindowCloseAdmission;
+            use ui::component_lifecycle::on_window_close_requested;
+            let (_app, far, writes) = super::super::window();
+            let offered = writes.offered.get();
+            let trace = Rc::new(Trace::default());
+            let mut pane = AppWindow::new(Box::new(Client(far, trace.clone())), Vec::new());
+            pane.receive();
+            let tree = pane.root_tree().unwrap();
+            let field = tree.of_kind("ui.TextInput")[0].key.clone();
+            let button = tree.of_kind("ui.Button")[0].key.clone();
+            assert!(matches!(
+                on_window_close_requested(&mut pane),
+                WindowCloseAdmission::Allow
+            ));
+            pane.act(UiEvent::Fire(button, "press".into(), None, None));
+            pane.flush();
+            pane.act(UiEvent::Edit(field.clone(), "Waiting".into()));
+            pane.flush();
+            assert!(matches!(pane.bound_value(&field), Some(Display::Text(s)) if s == "Waiting"));
+            assert_eq!(writes.offered.get(), offered);
+            assert!(
+                !trace
+                    .sent
+                    .borrow()
+                    .iter()
+                    .any(|m| matches!(m, ToApp::Splice { .. }))
+            );
+            let mut driver =
+                ui::headless::Driver::new(ui::State::new(), Box::new(pane), (960, 720));
+            driver.relayout();
+            assert!(matches!(
+                on_window_close_requested(driver.root_widget_mut()),
+                WindowCloseAdmission::Defer
+            ));
+            driver.relayout();
+            assert!(driver.a11y_node_named("Discard local edits").is_some());
+            driver.key("Escape");
+            window(&mut driver).flush();
+            driver.relayout();
+            assert!(driver.a11y_node_named("Discard local edits").is_none());
+            let value = window(&mut driver).bound_value(&field);
+            assert!(matches!(value, Some(Display::Text(s)) if s == "Waiting"));
+            assert!(matches!(
+                on_window_close_requested(driver.root_widget_mut()),
+                WindowCloseAdmission::Defer
+            ));
+            driver.relayout();
+            let discard = driver.a11y_node_named("Discard local edits").unwrap();
+            driver
+                .perform_a11y_action(discard, &tilo_ui_base::a11y::Action::Activate)
+                .unwrap();
+            window(&mut driver).flush();
+            let root = driver.root_widget_mut();
+            assert!(ui::component_lifecycle::take_window_close_intent(root));
+            assert!(matches!(
+                on_window_close_requested(root),
+                WindowCloseAdmission::Allow
+            ));
+            assert!(!ui::component_lifecycle::take_window_close_intent(root));
+            assert!(matches!(
+                on_window_close_requested(root),
+                WindowCloseAdmission::Defer
+            ));
+            assert_eq!(writes.offered.get(), offered);
+            assert!(
+                !trace
+                    .sent
+                    .borrow()
+                    .iter()
+                    .any(|m| matches!(m, ToApp::Splice { .. }))
+            );
+        }
+
+        #[test]
+        fn back() {
+            unresolved(Leave::Back);
+        }
+
+        #[test]
+        fn switch() {
+            unresolved(Leave::Switch);
+        }
+
+        #[test]
+        fn close() {
+            unresolved(Leave::Close);
+        }
+
+        fn close_request(p: &mut Pair) {
+            assert!(matches!(
+                ui::component_lifecycle::on_window_close_requested(&mut p.pane),
+                tilo_ui_base::widget::WindowCloseAdmission::Defer
+            ));
+        }
+
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn cancel_and_retry_require_the_device_answer() {
+            use crate::common::exchange_driver;
+            let mut p = Pair::open(true);
+            let pane =
+                std::mem::replace(&mut p.pane, AppWindow::new(Box::new(pair().0), Vec::new()));
+            let mut driver =
+                ui::headless::Driver::new(ui::State::new(), Box::new(pane), (960, 720));
+            exchange_driver(&mut p.app, &mut driver, 24);
+            std::mem::swap(&mut p.pane, window(&mut driver));
+            p.refused(Field::Body, false);
+            close_request(&mut p);
+            close_request(&mut p);
+            std::mem::swap(&mut p.pane, window(&mut driver));
+            driver.relayout();
+            assert!(driver.a11y_node_named("Discard local edits").is_some());
+            let cancel = driver.a11y_node_named("Cancel").unwrap();
+            driver
+                .perform_a11y_action(cancel, &tilo_ui_base::a11y::Action::Activate)
+                .unwrap();
+            exchange_driver(&mut p.app, &mut driver, 24);
+            assert!(driver.a11y_node_named("Discard local edits").is_none());
+            std::mem::swap(&mut p.pane, window(&mut driver));
+            assert_eq!(p.visible(Field::Body), "Pear");
+            assert_eq!(p.device.record().1, "Garden");
+            p.request_retry();
+            p.expect_saved(Field::Body, "Pear", 2);
+            assert!(matches!(
+                ui::component_lifecycle::on_window_close_requested(&mut p.pane),
+                tilo_ui_base::widget::WindowCloseAdmission::Allow
+            ));
+        }
+
+        #[test]
+        fn interrupted_read_and_unanswered_write_are_not_resubmitted() {
+            for read in [true, false] {
+                let mut p = Pair::open(true);
+                if read {
+                    p.refused(Field::Title, true);
+                } else {
+                    p.device.lose_reply.set(true);
+                    p.send_edit(Field::Title, "Orchard?");
+                    p.finish();
+                }
+                let record = p.device.record();
+                let offers = p.device.offers.get();
+                close_request(&mut p);
+                answer(&mut p, false);
+                p.request_retry();
+                assert_eq!(p.device.record(), record);
+                assert_eq!(p.device.offers.get(), offers);
+                assert_eq!(p.acked(Field::Title), 1);
+                assert_eq!(
+                    p.visible(Field::Title),
+                    if read { "Pear" } else { "Orchard?" }
+                );
+                assert_ne!(p.state(), "Saved");
+            }
+        }
+
+        #[test]
+        fn another_gesture_retires_the_discard_of_two_pending_fields() {
+            let mut p = Pair::open(true);
+            p.refused(Field::Title, false);
+            p.device.refuse.set(true);
+            p.send_edit(Field::Body, "Peach");
+            p.finish();
+            assert!(p.state().starts_with("Failed"));
+            assert_eq!(p.visible(Field::Body), "Peach");
+            close_request(&mut p);
+            choose(&mut p, true);
+            p.device.refuse.set(true);
+            p.send_edit(Field::Title, "Plum");
+            p.finish();
+            assert!(!ui::component_lifecycle::take_window_close_intent(
+                &mut p.pane
+            ));
+            assert_eq!(p.visible(Field::Title), "Plum");
+            assert_eq!(p.visible(Field::Body), "Peach");
+            assert_eq!(p.device.record(), ("Orchard".into(), "Garden".into()));
+            close_request(&mut p);
+            answer(&mut p, false);
+            assert_eq!(p.visible(Field::Body), "Peach");
+            assert_eq!(p.visible(Field::Title), "Plum");
+        }
+
+        #[test]
+        fn a_landing_acknowledgement_retires_the_old_question() {
+            let mut p = Pair::open(true);
+            p.send_edit(Field::Title, "Ripe");
+            close_request(&mut p);
+            p.finish();
+            p.expect_saved(Field::Title, "Ripe", 2);
+            assert!(!ui::component_lifecycle::take_window_close_intent(
+                &mut p.pane
+            ));
+            assert!(matches!(
+                ui::component_lifecycle::on_window_close_requested(&mut p.pane),
+                tilo_ui_base::widget::WindowCloseAdmission::Allow
+            ));
+        }
+
+        #[test]
+        fn removal_while_asking_retires_the_original_editor() {
+            let mut p = Pair::open(true);
+            p.refused(Field::Body, false);
+            let target = p
+                .app
+                .view(Level::Root)
+                .unwrap()
+                .borrow()
+                .bound_field_target(&p.body)
+                .unwrap();
+            let original = p.device.record();
+            close_request(&mut p);
+            p.app.mark_resources_gone(&[target.id_string()], &[]);
+            p.app.sync();
+            p.finish();
+            assert!(p.app.view(Level::Root).is_none());
+            assert!(p.pane.bound_value(&p.body).is_none());
+            assert!(!ui::component_lifecycle::take_window_close_intent(
+                &mut p.pane
+            ));
+            assert_eq!(p.device.record(), original);
+            let offers = p.device.offers.get();
+            p.request_retry();
+            assert_eq!(p.device.record(), original);
+            assert_eq!(p.device.offers.get(), offers);
+        }
+
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn keyboard_returns_to_the_refused_title() {
+            use crate::common::exchange_driver;
+            use ui::winit::event::{Ime, WindowEvent};
+            let Pair {
+                mut app,
+                pane,
+                device,
+                title,
+                ..
+            } = Pair::open(true);
+            let mut theme = tilo_ui_base::Theme::light();
+            theme.reduce_motion = true;
+            let mut driver = ui::headless::Driver::new_with_theme(
+                ui::State::new(),
+                Box::new(pane),
+                (1280, 800),
+                theme,
+            );
+            driver.send(&ui::winit::event::WindowEvent::Focused(true));
+            driver.present_in_window_bar();
+            driver.host_window_controls();
+            exchange_driver(&mut app, &mut driver, 24);
+            driver.click_named(&title).expect("visible bound title");
+            exchange_driver(&mut app, &mut driver, 24);
+            let focused = driver.focused().expect("keyboard in the title");
+            let shown = |driver: &ui::headless::Driver| {
+                driver
+                    .a11y_focus()
+                    .and_then(|(_, n)| n.value().map(str::to_owned))
+            };
+            assert_eq!(shown(&driver).as_deref(), Some("Orchard"));
+            driver.send(&WindowEvent::Ime(Ime::Preedit("é".into(), None)));
+            assert!(matches!(
+                ui::component_lifecycle::on_window_close_requested(driver.root_widget_mut()),
+                tilo_ui_base::widget::WindowCloseAdmission::Defer
+            ));
+            driver.send(&WindowEvent::Ime(Ime::Preedit(String::new(), None)));
+            exchange_driver(&mut app, &mut driver, 24);
+            assert_eq!(driver.focused(), Some(focused));
+            assert_eq!(shown(&driver).as_deref(), Some("Orchard"));
+            device.refuse.set(true);
+            driver.key("End");
+            driver.key("s");
+            assert_eq!(shown(&driver).as_deref(), Some("Orchards"));
+            exchange_driver(&mut app, &mut driver, 24);
+            assert_eq!(device.record().0, "Orchard");
+            assert_eq!(shown(&driver).as_deref(), Some("Orchards"));
+            assert!(
+                matches!(window(&mut driver).bound_value(&title), Some(Display::Text(s)) if s == "Orchards")
+            );
+            assert!(matches!(
+                ui::component_lifecycle::on_window_close_requested(driver.root_widget_mut()),
+                tilo_ui_base::widget::WindowCloseAdmission::Defer
+            ));
+            driver.relayout();
+            assert!(driver.a11y_node_named("Discard local edits").is_some());
+            driver.key("Escape");
+            exchange_driver(&mut app, &mut driver, 24);
+            assert!(driver.a11y_node_named("Discard local edits").is_none());
+            assert_eq!(driver.focused(), Some(focused));
+            assert_eq!(shown(&driver).as_deref(), Some("Orchards"));
+            device.refuse.set(false);
+            driver.key("End");
+            driver.type_text("!");
+            exchange_driver(&mut app, &mut driver, 24);
+            assert_eq!(device.record(), ("Orchards!".into(), "Garden".into()));
+        }
+
+        fn window(driver: &mut ui::headless::Driver) -> &mut AppWindow {
+            driver
+                .root_widget_mut()
+                .as_any_mut()
+                .unwrap()
+                .downcast_mut::<AppWindow>()
+                .unwrap()
         }
     }
 }

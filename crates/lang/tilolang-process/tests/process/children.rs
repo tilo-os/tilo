@@ -731,7 +731,19 @@ fn deliver(
 
 /// The answers app running for `ada`, with the address it publishes `answer` at.
 fn answers() -> (TilolangProcess, Window, Sent, Inbox, (String, String)) {
-    let compiled = compile(ANSWERS, &tilolang::IdsLock::new(), &[])
+    answers_from(ANSWERS)
+}
+
+// Keep queued effects observable without a provider settling them during the test.
+fn held_answers() -> (TilolangProcess, Window, Sent, Inbox, (String, String)) {
+    answers_from(&ANSWERS.replace(
+        r#"outside("post", (d.to, d.subject, d.body))"#,
+        r#"outside("post", (d.to, d.subject, d.body), at: Time("2099-01-01T00:00:00Z"))"#,
+    ))
+}
+
+fn answers_from(source: &str) -> (TilolangProcess, Window, Sent, Inbox, (String, String)) {
+    let compiled = compile(source, &tilolang::IdsLock::new(), &[])
         .unwrap_or_else(|diagnostics| panic!("the app compiles: {diagnostics:#?}"));
     let route = RouteSpec::app(ANSWERS_APP, uuid::Uuid::new_v4());
     let mut host = TilolangProcess::new(wake());
@@ -837,6 +849,7 @@ tilo_test_env::scenario! {
             "the answer is answered once its send went: {:?}",
             answered(&sent, 7)
         );
+        assert_eq!(drafts(super::sole_hosted(&host)), [true], "the committed answer stays sent");
     }
 
     phase approved_the_answer_runs_its_send_on_the_same_yes;
@@ -1146,4 +1159,171 @@ tilo_test_env::scenario! {
             "the package's root resource and its verb, not the app's own document: {child:?}"
         );
     }
+}
+
+#[test]
+fn only_the_waited_call_can_fill_a_pending_item() {
+    use tilolang_tilo::runtime::store::Store as _;
+    let (mut host, mut window, sent, inbox, answer) = held_answers();
+    deliver(
+        &inbox,
+        31,
+        InvocationId::new(),
+        answer,
+        (
+            &serde_json::json!({"to":"bo@example.org","body":"Lunch"}),
+            Behind::Nothing,
+        ),
+    );
+    settle(&mut host, &mut window);
+    let child = child_sent(&sent).expect("waiting for the child");
+    let tilo_actions::remote::InvokeArgument::Json(args) = child.argument.clone() else {
+        panic!("named arguments")
+    };
+    let deliver_child = |id, call| {
+        deliver(
+            &inbox,
+            id,
+            call,
+            (
+                child.target.address.resource.clone(),
+                child.target.address.action.clone(),
+            ),
+            (&serde_json::Value::Object(args.clone()), Behind::Approved),
+        );
+    };
+    let store = super::sole_hosted(&host).store().clone();
+    deliver_child(32, InvocationId::new());
+    settle(&mut host, &mut window);
+    assert!(
+        matches!(answered(&sent, 32), Some(InvocationUpdate::Failed { .. })),
+        "independent call: {:?}",
+        answered(&sent, 32)
+    );
+    assert_eq!(drafts(super::sole_hosted(&host)), [false]);
+    assert!(store.pending_effects().is_empty());
+    deliver_child(33, child.invocation);
+    settle(&mut host, &mut window);
+    assert!(
+        matches!(
+            answered(&sent, 33),
+            Some(InvocationUpdate::Succeeded { .. })
+        ),
+        "nested call: {:?}",
+        answered(&sent, 33)
+    );
+    assert_eq!(drafts(super::sole_hosted(&host)), [true]);
+    assert!(store.pending_effects().is_empty());
+    deliver_child(34, child.invocation);
+    settle(&mut host, &mut window);
+    assert!(
+        matches!(answered(&sent, 34), Some(InvocationUpdate::Failed { .. })),
+        "duplicate: {:?}",
+        answered(&sent, 34)
+    );
+    assert!(store.pending_effects().is_empty());
+    receipt(
+        &inbox,
+        child.invocation,
+        ReceiptStatus::Cancelled {
+            message: Some(tilo_actions::remote::asked::DECLINED.to_owned()),
+        },
+    );
+    settle(&mut host, &mut window);
+    assert!(drafts(super::sole_hosted(&host)).is_empty());
+    assert!(store.pending_effects().is_empty());
+    receipt(&inbox, child.invocation, completed(serde_json::Value::Null));
+    settle(&mut host, &mut window);
+    assert!(drafts(super::sole_hosted(&host)).is_empty());
+    assert!(store.pending_effects().is_empty());
+    assert!(store.open_runs().is_empty());
+}
+
+#[test]
+fn a_receipt_for_one_call_cannot_release_another_items_effect() {
+    use tilolang_tilo::runtime::store::Store as _;
+    let (mut host, mut window, sent, inbox, answer) = held_answers();
+    let start = |id, body, behind| {
+        deliver(
+            &inbox,
+            id,
+            InvocationId::new(),
+            answer.clone(),
+            (
+                &serde_json::json!({"to":"bo@example.org","body":body}),
+                behind,
+            ),
+        );
+    };
+    let store = super::sole_hosted(&host).store().clone();
+    start(40, "Earlier", Behind::Approved);
+    settle(&mut host, &mut window);
+    let earlier = store.pending_effects();
+    assert_eq!(earlier.len(), 1);
+    start(41, "First", Behind::Nothing);
+    settle(&mut host, &mut window);
+    let first = child_sent(&sent).expect("first child");
+    start(42, "Second", Behind::Nothing);
+    settle(&mut host, &mut window);
+    let second = child_sent(&sent).expect("second child");
+    assert_ne!(first.invocation, second.invocation);
+    let tilo_actions::remote::InvokeArgument::Json(args) = second.argument.clone() else {
+        panic!("named arguments")
+    };
+    let deliver_child = |id, call| {
+        deliver(
+            &inbox,
+            id,
+            call,
+            (
+                second.target.address.resource.clone(),
+                second.target.address.action.clone(),
+            ),
+            (&serde_json::Value::Object(args.clone()), Behind::Approved),
+        );
+    };
+    deliver_child(43, first.invocation);
+    settle(&mut host, &mut window);
+    assert!(matches!(
+        answered(&sent, 43),
+        Some(InvocationUpdate::Failed { .. })
+    ));
+    deliver_child(44, second.invocation);
+    settle(&mut host, &mut window);
+    assert!(matches!(
+        answered(&sent, 44),
+        Some(InvocationUpdate::Succeeded { .. })
+    ));
+    assert_eq!(store.pending_effects(), earlier);
+    receipt(
+        &inbox,
+        first.invocation,
+        ReceiptStatus::Cancelled {
+            message: Some(tilo_actions::remote::asked::DECLINED.to_owned()),
+        },
+    );
+    settle(&mut host, &mut window);
+    assert_eq!(store.pending_effects(), earlier);
+    receipt(
+        &inbox,
+        second.invocation,
+        completed(serde_json::Value::Null),
+    );
+    settle(&mut host, &mut window);
+    assert!(matches!(
+        answered(&sent, 42),
+        Some(InvocationUpdate::Succeeded { .. })
+    ));
+    assert_eq!(drafts(super::sole_hosted(&host)), [true, true]);
+    let after = store.pending_effects();
+    assert_eq!(after.len(), 2);
+    assert!(after.contains(&earlier[0]));
+    assert!(
+        after
+            .iter()
+            .any(|effect| effect.payload.to_string().contains("Second"))
+    );
+    receipt(&inbox, first.invocation, completed(serde_json::Value::Null));
+    settle(&mut host, &mut window);
+    assert_eq!(store.pending_effects(), after);
 }

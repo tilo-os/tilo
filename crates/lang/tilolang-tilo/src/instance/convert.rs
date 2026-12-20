@@ -454,8 +454,9 @@ pub(crate) fn invokes(
     // action it starts with — what the control does is that action and then more — so a person's
     // reader, an agent or a test finds the control where that action is, without the window
     // binding the press to the first step alone.
-    let whole = action.action == crate::runtime::value::THEN_ACTION;
     let aref = action.acting();
+    // A handler that binds an answer must also run its continuation in the view.
+    let whole = action.action != aref.action;
     // The host's own action on an invocation record (`host.resolve`): the record's verb, which
     // the dispatch answers at the workspace's invocations provider before any package's action
     // ([`crate::call::Callees::call`]). Its address is the record's id there and the verb, so a

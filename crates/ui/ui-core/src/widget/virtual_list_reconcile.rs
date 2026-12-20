@@ -9,6 +9,27 @@ use super::{MountedRow, MountedRowState, RowBuild, RowSelection, groups};
 use tilo_ui_base::collection_transition::ListModelChange;
 use tilo_ui_base::virtual_viewport::SparseAnchor;
 
+/// The same mounted row may be rebuilt for a byline or other sibling.
+/// Match the focused control by id even when its place in the row moved.
+fn resume_editor(
+    old: &dyn tilo_ui_base::widget::Widget,
+    new: &mut dyn tilo_ui_base::widget::Widget,
+) {
+    use tilo_ui_controls::widget::TextInput;
+    if old.is_focused()
+        && let Some(input) = old.as_any().and_then(|a| a.downcast_ref::<TextInput>())
+        && let Some(id) = old.test_id()
+        && let Some(next) = tilo_ui_base::widget::find_test_id_mut(new, id)
+        && let Some(field) = next
+            .as_any_mut()
+            .and_then(|a| a.downcast_mut::<TextInput>())
+    {
+        field.resume_edit(input);
+        return;
+    }
+    old.for_each_child(&mut |child| resume_editor(child, new));
+}
+
 impl VirtualRows {
     /// Follow a model replaced in place ([`VirtualList::update_model`]), from where the
     /// rows stood before it.
@@ -436,6 +457,11 @@ impl VirtualRows {
                         )
                     {
                         row.set_list_action(format!("key:{}", encode(&key)));
+                    }
+                    if let Some(old) = &previous
+                        && self.focused_key.as_ref() == Some(&key)
+                    {
+                        resume_editor(old.widget.as_ref(), widget.as_mut());
                     }
                     self.row_builds = self.row_builds.wrapping_add(1);
                     MountedRow {

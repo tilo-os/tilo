@@ -117,23 +117,19 @@ fn a_click_on_the_pickers_tile_over_the_comment_field_picks_the_tile() {
     };
     let field = rect(&mut session, "Add a comment");
     // The picker's Add tile, drawn over the comment field.
-    let (name, bounds) = session
+    let (name, overlap) = session
         .window
         .a11y()
         .into_iter()
         .filter(|(_, node)| node.role() == ui::accesskit::Role::Button)
         .filter_map(|(_, node)| Some((node.label()?.to_owned(), node.bounds()?)))
-        .find(|(name, bounds)| {
-            let (x, y) = (
-                f64::midpoint(bounds.x0, bounds.x1),
-                f64::midpoint(bounds.y0, bounds.y1),
-            );
-            name == "Add emoji" && x > field.x0 && x < field.x1 && y > field.y0 && y < field.y1
-        })
+        .filter(|(name, _)| name == "Add emoji")
+        .map(|(name, bounds)| (name, bounds.intersect(field)))
+        .find(|(_, overlap)| overlap.width() > 0.0 && overlap.height() > 0.0)
         .expect("the picker's Add tile stands over the comment field");
     session.window.click_at(
-        f64::midpoint(bounds.x0, bounds.x1),
-        f64::midpoint(bounds.y0, bounds.y1),
+        f64::midpoint(overlap.x0, overlap.x1),
+        f64::midpoint(overlap.y0, overlap.y1),
     );
     session.settle();
     assert_eq!(

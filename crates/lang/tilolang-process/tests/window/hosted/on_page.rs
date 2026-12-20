@@ -19,6 +19,11 @@ fn first_acting(body: &str, action: &str) -> (u32, Option<String>) {
     let at = body
         .find(&marker)
         .unwrap_or_else(|| panic!("the page offers a {action}"));
+    press_target(body, at)
+}
+
+/// The script takes the number from the nearest numbered element around the press.
+fn press_target(body: &str, at: usize) -> (u32, Option<String>) {
     let before = body.get(..at).expect("the press starts on a character");
     let tag_start = before.rfind('<').expect("the press is in a tag");
     let tag_end = at
@@ -114,6 +119,11 @@ fn a_task_checked_off_on_the_page_is_done_in_the_workspace() {
         .window
         .press_key(ui::winit::keyboard::NamedKey::Enter);
     session.settle();
+    // Today removes finished rows. Keep the task open beside the list so the
+    // same answer must show its checked box even after the row leaves Today.
+    let (x, y) = shown_at(&mut session, "Water the plants");
+    session.window.click_at(x, y);
+    session.settle();
     let mut page = ShownOnPage::new();
     let opened = page.open(session.window.harness(), None);
     assert!(
@@ -122,14 +132,48 @@ fn a_task_checked_off_on_the_page_is_done_in_the_workspace() {
     );
     let (id, target) = first_acting(&opened.body, "toggle");
 
-    let mut patches = page.act(
-        session.window.harness(),
-        id,
-        target.as_deref(),
-        ui::composition::page::PageAction::Toggle,
-    );
-    session.settle();
-    patches.extend(page.changed(session.window.harness()));
+    // The page has no proof of a person's press. The dispatch asks first.
+    // Run the host here: it shares this thread with the page it must answer.
+    let pending = |session: &mut Session| {
+        session
+            .hosted()
+            .view()
+            .expect("the window is connected")
+            .presses_unanswered()
+    };
+    let mut toggle = |session: &mut Session| {
+        assert!(!pending(session));
+        page.dispatch(
+            session.window.harness(),
+            id,
+            target.as_deref(),
+            ui::composition::page::PageAction::Toggle,
+        );
+        session.settle();
+        assert_eq!(session.asked(), ["check"]);
+        assert!(pending(session), "the press waits for the person's answer");
+        assert!(!super::task_in_workspace(session, "Water the plants", true));
+    };
+    toggle(&mut session);
+    assert_eq!(session.decline_asked(), 1);
+    assert!(!pending(&mut session), "declining ends the press");
+    assert!(super::task_in_workspace(
+        &session,
+        "Water the plants",
+        false
+    ));
+    assert!(!super::task_in_workspace(
+        &session,
+        "Water the plants",
+        true
+    ));
+
+    assert!(!the_opened_tasks_box_is_checked(&mut session));
+    toggle(&mut session);
+    assert_eq!(session.allow_asked(), 1);
+    assert!(!pending(&mut session), "the instance answered the toggle");
+    let patches = page.changed(session.window.harness());
+    assert!(the_opened_tasks_box_is_checked(&mut session));
     assert!(
         super::task_in_workspace(&session, "Water the plants", true),
         "the press on the page marked the task done in the workspace"
@@ -137,8 +181,8 @@ fn a_task_checked_off_on_the_page_is_done_in_the_workspace() {
     assert!(
         patches
             .iter()
-            .any(|patch| matches!(patch, ui::composition::page::Patch::Replace { html, .. } | ui::composition::page::Patch::Insert { html, .. } if html.contains("checked"))),
-        "the page is answered the box, checked: {patches:?}"
+            .any(|patch| matches!(patch, ui::composition::page::Patch::Replace { html, .. } | ui::composition::page::Patch::Insert { html, .. } if html.contains("aria-checked=\"true\"") || html.contains("type=\"checkbox\" checked"))),
+        "the page is answered the box, checked"
     );
 }
 
@@ -148,25 +192,7 @@ fn pressable_words(body: &str, words: &str) -> (u32, Option<String>) {
     let at = body
         .find(&format!(">{words}<"))
         .unwrap_or_else(|| panic!("the page shows {words}"));
-    let before = body.get(..at).expect("the words start on a character");
-    let tag_start = before.rfind('<').expect("the words are in a tag");
-    let tag_end = at
-        + body
-            .get(at..)
-            .and_then(|rest| rest.find('>'))
-            .expect("the tag closes");
-    let tag = body
-        .get(tag_start..tag_end)
-        .expect("the tag is whole characters");
-    let attr = |text: &str, name: &str| {
-        let key = format!("{name}=\"");
-        let value = text.get(text.rfind(&key)? + key.len()..)?;
-        Some(value.get(..value.find('"')?)?.to_owned())
-    };
-    let id = attr(tag, "data-p")
-        .and_then(|id| id.parse().ok())
-        .expect("a numbered element holds the control");
-    (id, attr(tag, "data-t"))
+    press_target(body, at)
 }
 
 /// A menu opened by a press on the page stands in that press's own answer: the rows it lists

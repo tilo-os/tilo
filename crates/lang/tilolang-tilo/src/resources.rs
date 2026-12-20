@@ -2903,6 +2903,145 @@ impl ResourceStore {
         rehearsal.or_else(named).map(|(run, _)| run.clone())
     }
 
+    /// A call can update an item still being created by its caller and enqueue
+    /// an effect on that same document. Neither may escape before creation.
+    fn pending_item(&self, run: &str) -> Result<Option<String>, StoreError> {
+        let pending = self.inner.unsent.borrow();
+        let commands = || {
+            pending
+                .iter()
+                .filter_map(|(of, command)| (of.as_deref() == Some(run)).then_some(command))
+        };
+        if self.inner.runs.borrow().len() < 2
+            || !commands()
+                .any(|command| matches!(command, Command::Put { kind, .. } if kind == EFFECT))
+        {
+            return Ok(None);
+        }
+        let creating: HashSet<_> = pending
+            .iter()
+            .filter_map(|(of, command)| match command {
+                Command::Put {
+                    kind, id, resource, ..
+                } if of.as_deref().is_some_and(|other| other != run) && resource.read.is_none() => {
+                    Some((kind, id))
+                }
+                _ => None,
+            })
+            .collect();
+        let Some((kind, id, writer)) = commands().find_map(|command| match command {
+            Command::Put {
+                kind,
+                id,
+                resource,
+                stamp,
+            } if resource.read.is_some() && creating.contains(&(kind, id)) => {
+                Some((kind, id, stamp))
+            }
+            _ => None,
+        }) else {
+            return Ok(None);
+        };
+        let refused =
+            || StoreError::Invalid("The item is still being created by another action.".into());
+        let doc = ResourceRef::parse_id(id, String::new())
+            .ok_or_else(refused)?
+            .doc;
+        if !commands().all(|command| Self::item_step(command, kind, id, &doc, writer)) {
+            return Err(refused());
+        }
+        let mut creators = pending
+            .iter()
+            .take_while(|(of, _)| of.as_deref() != Some(run))
+            .filter_map(|(of, command)| match command {
+                Command::Put {
+                    kind: ty,
+                    id: at,
+                    resource,
+                    stamp,
+                } if ty == kind && at == id && resource.read.is_none() => {
+                    Some((of.as_ref()?, stamp))
+                }
+                _ => None,
+            });
+        let (owner, creator) = creators.next().ok_or_else(refused)?;
+        let already_held = pending.iter().any(|(of, command)| {
+            of.as_ref() == Some(owner)
+                && matches!(command, Command::Put { kind, stamp, .. }
+                    if kind == EFFECT && stamp.invocation == writer.invocation)
+        });
+        if creators.next().is_some()
+            || creator.invoker != writer.invoker
+            || creator.acted_for != writer.acted_for
+            || already_held
+            || !self.waiting_for_item(owner, &writer.invocation)
+        {
+            return Err(refused());
+        }
+        Ok(Some(owner.clone()))
+    }
+
+    fn item_step(command: &Command, kind: &str, id: &str, doc: &str, writer: &Stamp) -> bool {
+        match command {
+            // Effect records carry the invoker, without the item's author annotation.
+            Command::Put {
+                kind,
+                resource,
+                stamp,
+                ..
+            } if kind == EFFECT => {
+                resource.read.is_none()
+                    && resource.parent.as_deref() == Some(doc)
+                    && stamp.invocation == writer.invocation
+                    && stamp.invoker == writer.invoker
+                    && stamp.acted_for.is_none()
+            }
+            Command::Put {
+                kind: ty,
+                id: at,
+                stamp,
+                ..
+            }
+            | Command::Edit {
+                kind: ty,
+                id: at,
+                stamp,
+                ..
+            } => {
+                ty == kind
+                    && at == id
+                    && stamp.invocation == writer.invocation
+                    && stamp.invoker == writer.invoker
+                    && stamp.acted_for == writer.acted_for
+            }
+            _ => false,
+        }
+    }
+
+    /// The same writer can have several suspended callers. Only the one
+    /// waiting for this broker invocation may take its writes back on abort.
+    fn waiting_for_item(&self, owner: &str, call: &str) -> bool {
+        if !self
+            .inner
+            .runs
+            .borrow()
+            .iter()
+            .any(|(open, _)| open == owner)
+        {
+            return false;
+        }
+        let journals = self.inner.journals.borrow();
+        let mut waiting = journals.values().filter(|journal| {
+            !journal.finished
+                && matches!(&journal.pending, Some(tilolang_runtime::run::Pending::Call { call: pending, .. })
+                    if pending == call)
+        });
+        waiting
+            .next()
+            .is_some_and(|journal| journal.invocation == owner)
+            && waiting.next().is_none()
+    }
+
     /// An admitted call can fill a resource its caller just created. Its children
     /// cannot inherit readers until the store sees that creation. Keep only a run
     /// confined to that new resource and its new children with the creating run.
@@ -7479,7 +7618,14 @@ impl Store for ResourceStore {
     }
 
     fn end_run(&mut self, run: &str) -> Result<(), StoreError> {
-        let owner = self.pending_creation(run);
+        let owner = match self.pending_item(run) {
+            Ok(Some(owner)) => Some(owner),
+            Ok(None) => self.pending_creation(run),
+            Err(error) => {
+                self.take_back(run, true);
+                return Err(error);
+            }
+        };
         {
             let mut runs = self.inner.runs.borrow_mut();
             let Some(at) = runs.iter().position(|(open, _)| open == run) else {

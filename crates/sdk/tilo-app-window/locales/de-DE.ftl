@@ -250,3 +250,8 @@ tilolang-call-people = In diesem Anruf
 # Die Zeichen, in die eine Leiste zitiert, was jemand geschrieben hat (`std.quote`).
 quotation-open = „
 quotation-close = “
+
+tilolang-leave-title = Ohne Speichern verlassen?
+tilolang-leave-body = Einige Änderungen sind noch nicht bestätigt. Beim Verlassen gehen deine lokalen Änderungen verloren. Wähle „Abbrechen“, um sie zu prüfen.
+tilolang-leave-discard = Lokale Änderungen verwerfen
+tilolang-leave-wait = Deine Eingabe steht noch aus. Versuche es erneut, sobald sie angezeigt wird.

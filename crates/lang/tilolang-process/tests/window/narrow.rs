@@ -135,7 +135,7 @@ fn doing_control(harness: &Driver, (app, action): (&str, &str)) -> Option<String
 
 /// What the mail conversation's Reply button does: it answers the thread.
 fn answer() -> (&'static str, &'static str) {
-    ("so.tilo.mail", "answer")
+    ("so.tilo.mail", "reply")
 }
 
 /// How long a push from rest takes to settle at the window's motion setting.
@@ -312,14 +312,28 @@ fn moving_through_the_list_with_the_keyboard_selects_and_enter_opens_at_once() {
     app.harness()
         .perform_a11y_action(row, &ui::a11y::Action::Focus)
         .expect("the row takes focus");
+    assert_eq!(app.harness().a11y_focus().unwrap().0, row);
     app.harness().key("ArrowDown");
     app.frame();
+    assert_eq!(
+        app.harness().a11y_focus().unwrap().0,
+        row_node(app.harness(), "Bo Chen")
+    );
     assert!(
         doing_control(app.harness(), answer()).is_none(),
         "moving through the list keeps it in front"
     );
     app.harness().key("Enter");
     app.frame();
+    assert!(
+        app.harness()
+            .inspection()
+            .root
+            .nodes()
+            .into_iter()
+            .any(|n| n.semantics.as_ref().and_then(|a| a.name.as_deref())
+                == Some("Reply to Dinner on Friday?"))
+    );
     assert!(
         doing_control(app.harness(), answer()).is_some(),
         "Enter opens the conversation in front: {:?}",

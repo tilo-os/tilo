@@ -112,16 +112,16 @@ fn a_screen_reader_double_tap_makes_a_sub_note_and_names_no_later_activation() {
     session.settle();
     session.window.press_named("File");
     session.settle();
-    let rect = session.window.menu_item("New sub-note").unwrap().1;
-    let rect = rect.bounds().unwrap();
-    let x = f64::midpoint(rect.x0, rect.x1);
-    let y = f64::midpoint(rect.y0, rect.y1);
     let reader = tilo_ui_base::screen_reader::ScreenReader::new();
     session.window.app().set_screen_reader(Some(reader));
     // A finger explores onto the item, then two quick taps activate it; with `key`, the person
     // presses a key before the second tap lifts.
     let zero = tilo_process_services::time::now();
     let double_tap = |session: &mut Session, from: u64, key: bool| {
+        let rect = session.window.menu_item("New sub-note").unwrap().1;
+        let rect = rect.bounds().unwrap();
+        let x = f64::midpoint(rect.x0, rect.x1);
+        let y = f64::midpoint(rect.y0, rect.y1);
         let at = |ms| zero + std::time::Duration::from_millis(from + ms);
         let explore = [(1, Started, 0), (1, Moved, 400), (1, Ended, 450)];
         let taps = [(2, Started, 900), (2, Ended, 950), (3, Started, 1_050)];
@@ -155,7 +155,12 @@ fn a_screen_reader_double_tap_makes_a_sub_note_and_names_no_later_activation() {
         app.refresh_semantic_tree();
         let id = app
             .semantic_tree()
-            .find_by_name("New sub-note")
+            .iter()
+            .find(|node| {
+                node.role == ui::a11y::Role::MenuItem
+                    && node.bounds.is_some()
+                    && node.answers_to("New sub-note")
+            })
             .map(|node| node.id.clone());
         let id = id.expect("File shows New sub-note");
         app.invoke_semantic_action(&id, "activate", None)
@@ -170,5 +175,13 @@ fn a_screen_reader_double_tap_makes_a_sub_note_and_names_no_later_activation() {
         .a11y_action(file, &ui::a11y::Action::Activate);
     session.settle();
     double_tap(&mut session, 10_000, true);
+    assert_eq!(
+        session.titles().len(),
+        2,
+        "the interrupted tap cannot create a note"
+    );
     assert_eq!(session.asked().len(), 3, "the double tap after a key asks");
+    let asks = session.asked();
+    assert!(asks.iter().all(|action| action == &asks[0]));
+    assert_eq!(tilo_ui_base::press::current(), None);
 }
