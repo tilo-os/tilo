@@ -8260,6 +8260,9 @@ export function mountTilolangApp({
 
   // Keep the menu beside its trigger in the DOM for keyboard navigation,
   // but paint it above transformed windows and clipped toolbar scrollports.
+  // Answer actions live inside the scrolling transcript. Flipping from
+  // left to right alignment alone can clip both sides on a phone.
+  const messageMenu = '.w-msg > .w-row > .w-menu-wrap.open > .w-menu-popup';
   const menuAnchors = new Map();
   function watchMenu(menu, trigger, pointer) {
     const win = doc.defaultView;
@@ -8295,7 +8298,10 @@ export function mountTilolangApp({
       const above = pointer ? pointer.y : rect.top - 6;
       const belowRoom = bottom - anchorY;
       const aboveRoom = above - y - 8;
-      const flip = !rail && aboveRoom > belowRoom && menu.scrollHeight + 2 > belowRoom;
+      // Keep a reply's menu off the composer when it fits above.
+      const needed = menu.scrollHeight + 2;
+      const flip = !rail && ((aboveRoom > belowRoom && needed > belowRoom) ||
+        (aboveRoom >= needed && menu.matches(messageMenu)));
       menu.style.setProperty('--menu-room', Math.max(0, flip ? aboveRoom : belowRoom) + 'px');
       // Measure the settled bounds so opening motion cannot shift the menu.
       const height = menu.offsetHeight;
@@ -8334,7 +8340,7 @@ export function mountTilolangApp({
     const vw = doc.defaultView.innerWidth;
     const vh = doc.defaultView.innerHeight;
     for (const [menu, state] of menuAnchors) {
-      if (!surface.contains(menu) || !menu.matches('.w-ctx-popup[data-menu-for]')) {
+      if (!surface.contains(menu) || !(menu.matches('.w-ctx-popup[data-menu-for]') || menu.matches(messageMenu))) {
         state.dispose();
         menuAnchors.delete(menu);
       }
@@ -8379,8 +8385,8 @@ export function mountTilolangApp({
           ?? surface.querySelector(`[data-ctx-menu="${CSS.escape(key)}"]`)
         )
         : menu.closest('.w-menu-wrap')?.querySelector('[data-a="menu_toggle"], [data-menu-toggle]');
-      if (key && menu.classList.contains('w-ctx-popup')) {
-        const pointer = ctxMenuAnchor?.key === key ? ctxMenuAnchor : null;
+      if ((key && menu.classList.contains('w-ctx-popup')) || (trigger && menu.matches(messageMenu))) {
+        const pointer = key && ctxMenuAnchor?.key === key ? ctxMenuAnchor : null;
         const previous = menuAnchors.get(menu);
         if (!previous || previous.trigger !== trigger || previous.pointer !== pointer) {
           previous?.dispose();
@@ -10834,7 +10840,7 @@ export function mountTilolangApp({
       ev.preventDefault();
       const trigger = railMenu?.menu.parentElement.querySelector('button[data-a=menu_toggle]')
         ?? ev.target.closest('.w-docked-foot .w-menu-wrap.open')?.querySelector(':scope > button[data-a=menu_toggle]')
-        ?? menuAnchors.get(ev.target.closest('.w-ctx-popup'))?.trigger
+        ?? menuAnchors.get(ev.target.closest('.w-menu-popup'))?.trigger
         ?? surface.querySelector('.w-toolbar > button[data-menu-toggle][aria-expanded=true]');
       ctxMenuAnchor = null;
       sendWebCmd({kind: 'menu_close'});

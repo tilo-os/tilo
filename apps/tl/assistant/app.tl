@@ -2680,6 +2680,23 @@ view transcript(
                     set(edit_scope, scope).then(set(revised, m.body)).then(set(editing, .some(m))),
                 )
             } else { .none }
+            let fork: Option<Action> = if let d = held {
+                if let th = thread {
+                    .some(chat.fork_thread(d, th, up_to: .some(m)))
+                } else {
+                    .some(chat.fork_thread(d, d, up_to: .some(m)))
+                }
+            } else { .none }
+            let resume: Option<Action> = if ended_turn == .none {
+                .none
+            } else if let th = thread {
+                .some(chat.continue_answer(th, m))
+            } else if let d = held { .some(chat.continue_answer(d, m)) } else { .none }
+            let remove: Option<Action> = if not mine {
+                .none
+            } else if let th = thread {
+                .some(chat.delete(th, m))
+            } else if let d = held { .some(chat.delete(d, m)) } else { .none }
             ui.ListItem(item: m, author: chat.writer_of(m), time: made?.at) {
                 answer(
                     m,
@@ -2701,6 +2718,9 @@ view transcript(
                     ended_turn,
                     reply,
                     edit,
+                    fork,
+                    resume,
+                    remove,
                     mine,
                 )
                 menu: {
@@ -2712,11 +2732,9 @@ view transcript(
                             on choose: chat.copy_text(m)
                         }
                     }
-                    if let d = held {
+                    if let do_fork = fork {
                         ui.MenuItem(std.say("Fork from here"), icon: .git_branch) {
-                            on choose: if let th = thread {
-                                chat.fork_thread(d, th, up_to: .some(m))
-                            } else { chat.fork_thread(d, d, up_to: .some(m)) }
+                            on choose: do_fork
                         }
                     }
                     if let change = edit {
@@ -2728,14 +2746,10 @@ view transcript(
                         ui.MenuItem(std.say("Regenerate"), icon: .refresh) {
                             on choose: host.retry(t.record)
                         }
-                        if let th = thread {
-                            ui.MenuItem(std.say("Continue"), icon: .arrow_right) {
-                                on choose: chat.continue_answer(th, m)
-                            }
-                        } else if let d = held {
-                            ui.MenuItem(std.say("Continue"), icon: .arrow_right) {
-                                on choose: chat.continue_answer(d, m)
-                            }
+                    }
+                    if let do_resume = resume {
+                        ui.MenuItem(std.say("Continue"), icon: .arrow_right) {
+                            on choose: do_resume
                         }
                     }
                     ui.MenuItem(
@@ -2744,24 +2758,10 @@ view transcript(
                     ) {
                         on choose: chat.pin(m)
                     }
-                    if mine {
+                    if let do_remove = remove {
                         ui.MenuSeparator()
-                        if let th = thread {
-                            ui.MenuItem(
-                                std.say("Delete message"),
-                                icon: .trash_2,
-                                destructive: true,
-                            ) {
-                                on choose: chat.delete(th, m)
-                            }
-                        } else if let d = held {
-                            ui.MenuItem(
-                                std.say("Delete message"),
-                                icon: .trash_2,
-                                destructive: true,
-                            ) {
-                                on choose: chat.delete(d, m)
-                            }
+                        ui.MenuItem(std.say("Delete message"), icon: .trash_2, destructive: true) {
+                            on choose: do_remove
                         }
                     }
                 }
@@ -2790,6 +2790,9 @@ view answer(
     ended_turn: Option<host.Invoked>,
     reply: Action,
     edit: Option<Action>,
+    fork: Option<Action>,
+    resume: Option<Action>,
+    remove: Option<Action>,
     mine: Bool,
 ) {
     if m.turn != "" and not same_prev {
@@ -2895,7 +2898,39 @@ view answer(
     // the last line once the turn settles, clear of streaming text.
     if show_actions {
         row(gap: .none, align: .center, wrap: true) {
-            message_actions(m, held, thread, ended_turn, reply, edit, mine)
+            button(chat.copy_text(m), icon_only: true)
+            ui.Button(std.say("Reply"), icon: .reply, icon_only: true) {
+                on press: reply
+            }
+            if let t = ended_turn {
+                ui.Button(std.say("Regenerate"), icon: .refresh, icon_only: true) {
+                    on press: host.retry(t.record)
+                }
+            }
+            ui.MenuButton(std.say("More"), icon: .more_horizontal, icon_only: true) {
+                if let do_fork = fork {
+                    ui.MenuItem(std.say("Fork from here"), icon: .git_branch) {
+                        on choose: do_fork
+                    }
+                }
+                if let do_resume = resume {
+                    ui.MenuItem(std.say("Continue"), icon: .arrow_right) {
+                        on choose: do_resume
+                    }
+                }
+                ui.MenuItem(
+                    if m.pinned { std.say("Unpin") } else { std.say("Pin") },
+                    icon: if m.pinned { .pin_off } else { .pin },
+                ) {
+                    on choose: chat.pin(m)
+                }
+                if let do_remove = remove {
+                    ui.MenuSeparator()
+                    ui.MenuItem(std.say("Delete message"), icon: .trash_2, destructive: true) {
+                        on choose: do_remove
+                    }
+                }
+            }
         }
     } else {
         ui.HoverToolbar {

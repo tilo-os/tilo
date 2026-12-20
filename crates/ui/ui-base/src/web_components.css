@@ -4026,7 +4026,7 @@ button.w-change-mark {
     @media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) and (forced-colors: none) {
       & > .w-msg[data-agent]:not(:nth-last-child(1 of .w-msg[data-agent])) {
         & > .w-row:has(> .w-btn[data-icon="copy"] + .w-btn[data-icon="reply"]):not(
-          :has(> :is(.toggled, [data-copied], [aria-pressed="true"], [aria-expanded="true"]))
+          :has(> :is(.w-menu-wrap.open, .toggled, [data-copied], [aria-pressed="true"], [aria-expanded="true"]))
         ),
         & > .w-msg-head > .w-msg-time {
           .w-msg:not(:hover, :focus-within) > &, .w-msg:not(:hover, :focus-within) > .w-msg-head > & {
@@ -4073,7 +4073,7 @@ button.w-change-mark {
   & > .w-msg[data-agent] > .w-row:has(> .w-btn[data-icon="copy"] + .w-btn[data-icon="reply"]) {
     align-self: flex-start;
     margin-inline-start: -7px;
-    & > .w-btn.icon-only {
+    & > .w-btn.icon-only, & > .w-menu-wrap > .w-btn.icon-only {
       width: 32px;
       height: 32px;
       padding: 0;
@@ -4593,11 +4593,17 @@ button.w-change-mark {
   font-size: 13px;
   padding: 7px 10px;
   border-radius: var(--tilo-item-radius, 6px);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.w-menu-popup > .w-menu-item {
+  flex: none;
+  overflow-wrap: anywhere;
+  & > .tilo-glyph { flex: none; }
+  @media (any-pointer: coarse) { min-height: 44px; }
 }
 .w-menu-item:hover { background: var(--tilo-hover); }
 .w-menu-group {
@@ -7969,7 +7975,9 @@ dialog.w-emoji-pane {
   flex-direction: column;
   gap: 2px;
 }
-.w-ctx-popup[data-menu-for] {
+.w-ctx-popup[data-menu-for],
+.w-msg > .w-row > .w-menu-wrap.open > .w-menu-popup {
+  position: fixed;
   inset: auto;
   margin: 0;
   color: var(--tilo-text);

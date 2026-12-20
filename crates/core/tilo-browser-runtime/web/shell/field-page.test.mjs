@@ -12324,7 +12324,7 @@ test('a finished answer hands focus to its own draft and keeps touch actions rea
     export function web_open_app() { return JSON.stringify({ok:true,handle:1,body:window.page(false)}); }
     export function web_act(h,raw) {
       const cmd = JSON.parse(raw);
-      return JSON.stringify({ok:true,body:window.page(cmd.key==='reply')});
+      return JSON.stringify({ok:true,body:window.page(cmd.key==='reply',cmd.kind==='menu_toggle')});
     }
     export function web_close_app() {}
   `);
@@ -12336,15 +12336,17 @@ test('a finished answer hands focus to its own draft and keeps touch actions rea
     const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
     const draft = '<textarea class="w-input w-rich-input" data-submit="1" data-k="draft">Existing words</textarea>';
-    const actions = ['copy','reply','git-branch','refresh','skip-forward','pin'].map(name=>
-      '<button class="w-btn icon-only" data-k="'+name+'" data-icon="'+name+'" data-ev="press" data-a="fire"></button>').join('');
+    const actions = open => ['copy','reply','refresh'].map(name=>
+      '<button class="w-btn icon-only" data-k="'+name+'" data-icon="'+name+'" data-ev="press" data-a="fire"></button>').join('') +
+      '<div class="w-menu-wrap'+(open?' open':'')+'"><button class="w-btn plain icon-only" data-a="menu_toggle" data-k="more" aria-label="More"></button>'+
+      (open?'<div class="w-menu-popup" role="menu"><button class="w-menu-item">Fork from here</button></div>':'')+'</div>';
     const quote = '<blockquote class="w-quote"><div class="w-quote-lines"><span class="w-quote-cap">Replying to</span>'+
       '<span class="w-quote-body">'+'Release plan '.repeat(20)+'</span></div>'+
       '<button class="w-btn icon-only" data-k="stop" data-ev="dismiss" data-a="fire"></button></blockquote>';
-    window.page = replying => '<div class="w-docked"><div class="w-docked-foot">'+draft+'</div></div>'+
+    window.page = (replying, open) => '<div class="w-docked"><div class="w-docked-foot">'+draft+'</div></div>'+
       '<div class="w-docked" data-k="current"><div class="w-docked-content"><div class="w-vlist" data-page-column>'+
       '<div class="w-msg w-list-item" data-agent="1"><article class="w-reading"><p>First</p><p></p><p>Second</p></article>'+
-      '<div class="w-row" style="gap:0;flex-wrap:wrap">'+actions+'</div></div></div></div>'+
+      '<div class="w-row" style="gap:0;flex-wrap:wrap">'+actions(open)+'</div></div></div></div>'+
       '<div class="w-docked-foot">'+(replying?quote:'')+draft+'</div></div>';
     await new Promise(onReady=>window.app=mountTilolangApp({container:document.body,appId:'so.tilo.assistant',
       appDir:'apps/tl/assistant',client:{onChanges(){return ()=>{};}},onReady}));
@@ -12358,6 +12360,16 @@ test('a finished answer hands focus to its own draft and keeps touch actions rea
     });
   })()`);
   assert.equal(ready,true);
+  const bounds = await tab.evaluate(`(()=>{
+    document.querySelector('[data-k="more"]').click();
+    const item = document.querySelector('.w-menu-item');
+    const r = item.parentElement.getBoundingClientRect();
+    const visible = item.offsetHeight>=44 && r.left>=8 && r.right<=innerWidth-8 && r.top>=8 && r.bottom<=innerHeight-8;
+    item.focus();
+    item.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    return [visible, !item.isConnected, document.activeElement.dataset.k];
+  })()`);
+  assert.deepEqual(bounds,[true,true,'more']);
   for (const key of ['reply','stop']) {
     const state = await tab.evaluate(`(()=>{
       const button = document.querySelector('[data-k="${key}"]');

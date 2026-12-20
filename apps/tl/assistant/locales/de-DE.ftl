@@ -257,6 +257,7 @@ d-k3y3wvcj = Fenster
     .w-usage = Verbrauch
     .w-turn-output = Ausgabe des Durchlaufs
     .w-switch-model = Modell wechseln
+    .w-more = Mehr
     .w-waiting-for-your-answer = Wartet auf deine Antwort
     .w-is-still-working = { $model_name } arbeitet noch…
     .w-thinking = Denkt nach… ({ $model_name })
