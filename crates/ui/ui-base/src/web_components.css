@@ -3296,6 +3296,40 @@ button.w-change-mark {
   .w-list-row:has(> .w-row-check-target) { min-height: 44px; }
   .w-list-row.dense:has(> .w-row-check-target) { padding-inline-start: 10px; }
 }
+/* In narrow lists let dated checklist entries use the line below the
+   title. Keep the status at the reading edge and the check beside the
+   title, including in a split pane on a wide display. */
+.w-vlist[data-opens-item]:has(.w-row-check-target) {
+  container: checklist / inline-size;
+}
+@container checklist (width < 500px) {
+  .w-list-row:has(> .w-row-check-target + .w-row-main):not(:has(> .w-row-trail, > .w-row-chevron)) {
+    & .w-row-title:not(.multiline) {
+      white-space: normal;
+      overflow-wrap: anywhere;
+      line-height: 19px;
+    }
+    & > .w-row-val {
+      flex-shrink: 0;
+      max-width: 38%;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      text-align: end;
+    }
+    &:has(> .w-row-meta):not(:has(> .w-badge)) {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto auto;
+      gap: 3px 10px;
+      & > .w-row-check-target { grid-row: 1 / 3; align-self: start; margin-block-start: -4px; }
+      & > .w-row-main { grid-column: 2 / -1; }
+      & > .w-row-meta { white-space: normal; overflow-wrap: anywhere; }
+      & > .w-row-val { grid-column: 4; max-width: 36cqi; }
+      @media (any-pointer: coarse) {
+        & > .w-row-check-target { margin-block-start: -12px; }
+      }
+    }
+  }
+}
 .w-list-row .w-open-item {
   appearance: none; background: none; padding: 0; border: 0; font-family: inherit;
   text-align: start; cursor: pointer;
@@ -5237,7 +5271,22 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-window-frame { position: relative; container: app-window / inline-size; }
 /* A split pane and an embedded window can both be narrower than the page. */
 .w-nav-shell:is(.has-sidebar, .has-overview) { container: navigation / inline-size; }
+.w-nav-head:has(> .w-view-tabs) {
+  flex-wrap: wrap;
+  padding-block: 4px 8px;
+  row-gap: 4px;
+  & > .w-nav-head-lead { flex: 1; }
+  & > .w-view-tabs {
+    flex: 1 1 100%; min-width: 0; overflow-x: auto; scrollbar-width: thin;
+    & > .w-seg { flex: 1; white-space: nowrap; padding-inline: 6px; }
+    @media (any-pointer: coarse) { & > .w-seg { min-height: 44px; } }
+  }
+}
 .w-detail-back > span { display: none; }
+.w-nav-head .w-detail-back.named {
+  width: auto; min-width: 0; max-width: 100%; padding-inline: 6px 10px;
+  &::after { content: attr(aria-label); overflow: hidden; text-overflow: ellipsis; }
+}
 .w-detail-back:dir(rtl) > svg { scale: -1 1; }
 @container (width < 380px) {
   .w-nav-pane-head:has(.w-sidebar-toggle) .w-nav-pane-actions > .w-btn.primary:has(> .tilo-glyph) {

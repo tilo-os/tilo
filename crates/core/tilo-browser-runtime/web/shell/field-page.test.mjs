@@ -10593,6 +10593,74 @@ test('a mailbox opens the row resource with one detail header and keeps its side
     actions:[{kind:'fire',key:'letters',event:'activate',row:'row'},{kind:'back'}]});
 });
 
+test('a pushed project shows one list, opens a task and returns focus to its overview row', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const title = 'Give notice to the electricity company';
+  const rows = key => `<div class="w-vlist" data-k="${key}" data-opens-item>
+    <div class="w-list-item" data-k="row" data-resource="task"><div class="w-list-row">
+      <label class="w-row-check-target" data-stop-prop><input type="checkbox" class="w-row-check"></label>
+      <div class="w-row-main"><div class="w-row-title-line"><span class="w-row-title">${title}</span></div></div>
+      <span class="w-row-meta">Overdue since Jul 4</span><span class="w-row-icon">⚑</span>
+      <span class="w-row-val">#8 · In progress</span>
+    </div></div></div>`;
+  const body = page => `<div class="w-nav-shell has-sidebar has-overview" style="height:520px">
+    <div class="w-nav-columns"><aside class="w-nav-sidebar"></aside>
+    <section class="w-nav-overview">
+      <div class="w-nav-pane-head"><div class="w-nav-pane-title-wrap"><span class="w-nav-pane-title">Move flat</span></div></div>
+      ${rows('overview')}
+    </section>
+    <main class="w-nav-main" ${page ? '' : 'data-empty="1"'}>${page ? `
+      <header class="w-nav-head"><div class="w-nav-head-lead"><button class="w-sidebar-toggle" data-a="toggle_sidebar">Menu</button>
+      <button class="w-list-back">Back</button><h1 class="w-nav-title">Move flat</h1></div></header>
+      <div class="w-nav-content"><div class="w-nav-shell" data-record="${page}"><div class="w-nav-columns"><main class="w-nav-main">
+        <header class="w-nav-head"><div class="w-nav-head-lead"><button data-a="back">Back</button>
+        <h1 class="w-nav-title">${page==='task'?title:'Move flat'}</h1></div>
+        ${page==='project' ? '<div class="w-nav-actions"><details class="w-overflow-menu"><summary>More</summary><div class="w-menu-popup"><div class="w-view-tabs w-seg-group"><button class="w-seg">Board</button></div><button>Rename</button></div></details></div>' : ''}
+        </header>
+        ${page==='task' ? `<div class="w-nav-content"><textarea class="w-input title">${title}</textarea></div>`
+          : `<div class="w-nav-content" data-kind="list"><div class="w-docked"><div class="w-docked-content">${rows('project')}</div></div></div>`}
+      </main></div></div></div>` : ''}</main></div></div>`;
+  const tab = await fixture(t, `
+    export default function init() {}
+    window.calls=[];
+    export function web_open_app(){return JSON.stringify({ok:true,handle:1,body:${JSON.stringify(body('project'))}})}
+    export function web_act(_,raw){
+      const c=JSON.parse(raw);
+      calls.push(c);
+      return JSON.stringify({ok:true,body:c.event==='activate' ? ${JSON.stringify(body('task'))} : ${JSON.stringify(body(''))}});
+    }
+    export function web_close_app(){}
+  `);
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:1280,height:720,deviceScaleFactor:1,mobile:false});
+  const calls = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent=${JSON.stringify(css)};
+    await new Promise(onReady=>window.pane=mountTilolangApp({container:document.body,appDir:'apps/tl/tasks',
+      appId:'so.tilo.tasks',client:{onChanges(){}},onReady}));
+    const visible = sel => [...document.querySelectorAll(sel)].filter(el=>el.offsetWidth);
+    const box = sel => visible(sel)[0].getBoundingClientRect();
+    for (const width of [1120,390,320]) {
+      document.body.style.width=width+'px';
+      if (visible('.w-open-item').length!==1 || !visible('.w-view-tabs button').length ||
+          !visible('.w-sidebar-toggle').length || visible('header').length!==1) throw Error('Lost project at '+width);
+      if (width>390) continue;
+      const task=visible('.w-open-item')[0];
+      if (task.scrollWidth>task.clientWidth || box('.w-row-meta').top<box('.w-open-item').bottom ||
+          box('.w-row-val').right>width || box('.w-row-check-target').width<44) throw Error('Crowded row at '+width);
+    }
+    visible('.w-row-meta')[0].click();
+    const back=visible('[data-a="back"]')[0];
+    if (!back || back!==document.activeElement || !visible('textarea').length ||
+        back.getAttribute('aria-label')!=='Move flat' || visible('.w-nav-title').length) throw Error('Lost task');
+    back.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    if (document.activeElement!==visible('section .w-open-item')[0]) throw Error('Lost overview focus');
+    pane.dispose();
+    return window.calls;
+  })()`);
+  assert.deepEqual(calls,[{kind:'fire',key:'project',event:'activate',row:'row'},{kind:'back'}]);
+});
+
 test('an overview opens its own row in a narrow pane and restores focus on Back', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const body = active => `<div class="w-nav-shell has-overview${active ? '' : ' overview-only'}" style="height:500px">

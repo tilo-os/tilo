@@ -1568,31 +1568,58 @@ function composeOverview(root) {
     // A pushed resource has its own Back action. Keep the sidebar control
     // with the list and let the detail own the only header over its content.
     const detail = columns.querySelector(':scope > .w-nav-main > .w-nav-content > .w-nav-shell[data-record]');
-    const board = detail?.querySelector(':scope > .w-nav-columns > .w-nav-main > .w-nav-content > .w-scroll > .w-board');
-    if (list.dataset.opensItem === 'activate' || board) {
-      const close = detail?.querySelector(':scope > .w-nav-columns > .w-nav-main > .w-nav-head > .w-nav-head-lead > [data-a="back"]');
-      if (close) {
-        columns.classList.add('showing-item');
-        list.dataset.openItem = detail.dataset.record;
-        close.classList.add('w-detail-back', 'icon-only');
-        const header = back?.closest('.w-nav-head');
-        const lead = back?.parentElement;
-        const title = overview.querySelector(':scope > .w-nav-pane-head > .w-nav-pane-title-wrap');
-        if (title && header?.childElementCount === 1 &&
-            !lead.querySelector(':scope > :not(.w-sidebar-toggle,.w-list-back,.w-nav-title)') &&
-            lead.querySelector('.w-nav-title')?.textContent === title.querySelector('.w-nav-pane-title')?.textContent) {
-          const toggle = lead.querySelector('.w-sidebar-toggle');
-          if (board) {
-            // A board already shows the collection. Give it the overview's
-            // width and keep the drawer and Back in the remaining header.
-            overview.hidden = true;
-            if (toggle) {
-              toggle.setAttribute('data-outer-nav','');
-              close.before(toggle);
-            }
-          } else if (toggle && !title.querySelector('.w-sidebar-toggle')) title.prepend(toggle);
-          header.remove();
+    const page = detail?.querySelector(':scope > .w-nav-columns > .w-nav-main');
+    const close = page?.querySelector(':scope > .w-nav-head > .w-nav-head-lead > [data-a="back"]');
+    if (close) {
+      columns.classList.add('showing-item');
+      list.dataset.openItem = detail.dataset.record;
+      close.classList.add('w-detail-back', 'icon-only');
+      const header = back?.closest('.w-nav-head');
+      const lead = back?.parentElement;
+      const title = overview.querySelector(':scope > .w-nav-pane-head > .w-nav-pane-title-wrap');
+      if (title && header?.childElementCount === 1 &&
+          !lead.querySelector(':scope > :not(.w-sidebar-toggle,.w-list-back,.w-nav-title)') &&
+          lead.querySelector('.w-nav-title')?.textContent === title.querySelector('.w-nav-pane-title')?.textContent) {
+        const toggle = lead.querySelector('.w-sidebar-toggle');
+        const head = close.closest('.w-nav-head');
+        const heading = head.querySelector('.w-nav-title');
+        const destination = lead.querySelector('.w-nav-title')?.textContent;
+        const collection = page.querySelector(':scope > .w-nav-content[data-kind="list"], :scope > .w-nav-content > .w-scroll > .w-board');
+        if (collection || (destination && heading?.textContent === destination && head.querySelector('.w-view-tabs'))) {
+          // A list or board already shows the collection. Give it the overview's
+          // width and keep the drawer and Back in the remaining header.
+          overview.hidden = true;
+          const rows = collection?.querySelector(':scope > .w-docked > .w-docked-content > .w-vlist[data-opens-item]');
+          if (rows) {
+            // This collection has no adjacent detail bound to its open state.
+            // Activate the resource through the list to push its page.
+            rows.dataset.opensItem = 'activate';
+            composeListRows(rows);
+          }
+          // On phones the renderer puts view choices in More. Keep the
+          // collection's own switcher in the space the overview released.
+          const tabs = head.querySelector(':scope > .w-nav-actions > .w-overflow-menu > .w-menu-popup > .w-view-tabs');
+          if (tabs) {
+            const popup = tabs.parentElement;
+            head.append(tabs);
+            if (!popup.childElementCount) popup.parentElement.remove();
+          }
+          if (toggle) {
+            toggle.setAttribute('data-outer-nav','');
+            close.before(toggle);
+          }
+        } else {
+          if (toggle && !title.querySelector('.w-sidebar-toggle')) title.prepend(toggle);
+          // The editable title already names the document. Name the
+          // destination on Back instead of repeating the title above it.
+          const field = page.querySelector(':scope > .w-nav-content .w-input.title');
+          if (destination && field && field.value === heading?.textContent) {
+            close.classList.add('named');
+            close.setAttribute('aria-label', destination);
+            heading.remove();
+          }
         }
+        header.remove();
       }
     } else if (back && list.hasAttribute('data-open-item')) {
       columns.classList.add('showing-item');
@@ -1603,23 +1630,27 @@ function composeOverview(root) {
       const field = columns.querySelector(':scope > .w-nav-main > .w-nav-content .w-input.title');
       if (title && title === field?.value) back.classList.add('named');
     }
-    for (const item of list.querySelectorAll(':scope > .w-list-item[data-resource]')) {
-      const row = item.querySelector(':scope > .w-list-row:not(.interactive)');
-      const title = row?.querySelector(':scope > .w-row-main > .w-row-title-line > .w-row-title');
-      if (!title) continue;
-      const button = title.ownerDocument.createElement('button');
-      button.type = 'button';
-      button.className = 'w-row-title w-open-item';
-      button.append(...title.childNodes);
-      title.replaceWith(button);
-      row.classList.add('interactive');
-      if (list.dataset.openItem === item.dataset.resource) {
-        button.setAttribute('aria-current', 'true');
-        row.classList.add('selected');
-      }
-    }
-    groupOverview(list);
+    composeListRows(list);
   }
+}
+
+function composeListRows(list) {
+  for (const item of list.querySelectorAll(':scope > .w-list-item[data-resource]')) {
+    const row = item.querySelector(':scope > .w-list-row:not(.interactive)');
+    const title = row?.querySelector(':scope > .w-row-main > .w-row-title-line > .w-row-title');
+    if (!title) continue;
+    const button = title.ownerDocument.createElement('button');
+    button.type = 'button';
+    button.className = 'w-row-title w-open-item';
+    button.append(...title.childNodes);
+    title.replaceWith(button);
+    row.classList.add('interactive');
+    if (list.dataset.openItem === item.dataset.resource) {
+      button.setAttribute('aria-current', 'true');
+      row.classList.add('selected');
+    }
+  }
+  groupOverview(list);
 }
 
 // Only reveal inside the list. A task can be in a zoomed card on a
@@ -9449,10 +9480,13 @@ export function mountTilolangApp({
       if (open) {
         const item = row.closest('.w-list-item');
         const list = item.closest('.w-vlist');
+        // Activating a resource can replace the entire nested collection.
+        // Keep the owning columns before dispatch so focus follows the page.
         const columns = list.closest('.w-nav-columns');
+        const owner = columns.parentElement.closest('.w-nav-columns.showing-item') ?? columns;
         const activate = list.dataset.opensItem === 'activate';
         sendWebCmd({kind:'fire', key:list.dataset.k, event:activate ? 'activate' : 'opened', row:item.dataset.k});
-        const back = columns.querySelector(activate ? ':scope > .w-nav-main .w-detail-back'
+        const back = owner.querySelector(activate ? ':scope > .w-nav-main .w-detail-back'
           : ':scope > .w-nav-main > .w-nav-head .w-list-back');
         if (back?.getClientRects().length) back.focus({preventScroll:true});
         return;
