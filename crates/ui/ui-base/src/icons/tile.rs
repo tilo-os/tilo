@@ -1,5 +1,6 @@
 //! Layered application marks on a dock tile. Shared by dock buttons and app previews.
 //! Native and web use the same paths. A regular toolbar keeps its line icons.
+mod apps;
 pub mod preview;
 
 use std::fmt::Write as _;
@@ -12,22 +13,28 @@ use crate::ColorCompat;
 fn tile_hue(identity: &str) -> crate::tokens::colors::PresenceHue {
     use crate::tokens::colors::PresenceHue;
     match identity {
-        "layout-grid" | "bookmark" | "book-open" | "film" | "play" | "user-plus" | "command"
-        | "keyboard" | "scan-line" | "list-video" | "sparkles" => PresenceHue::Violet,
-        "folder" | "folder-open" | "cloud-sun" | "cloud" | "globe" | "printer" | "send" => {
-            PresenceHue::Sky
-        }
-        "users" | "monitor" | "picture-in-picture-2" | "rss" | "pen-tool" | "archive" => {
-            PresenceHue::Orange
-        }
-        "map-pin" | "bot" | "fingerprint" | "lock" | "screen-share" | "chart-pie" | "list"
-        | "square-pen" => PresenceHue::Teal,
+        "box" | "columns-2" | "zap" | "eye" | "layout-grid" | "bookmark" | "book-open" | "film"
+        | "play" | "user-plus" | "command" | "keyboard" | "scan-line" | "list-video"
+        | "sparkles" => PresenceHue::Violet,
+        "user" | "folder" | "folder-open" | "cloud-sun" | "cloud" | "globe" | "printer"
+        | "send" => PresenceHue::Sky,
+        "git-branch"
+        | "shield"
+        | "users"
+        | "monitor"
+        | "picture-in-picture-2"
+        | "rss"
+        | "pen-tool"
+        | "archive" => PresenceHue::Orange,
+        "activity" | "shield-check" | "cpu" | "map-pin" | "bot" | "fingerprint" | "lock"
+        | "screen-share" | "chart-pie" | "list" | "square-pen" => PresenceHue::Teal,
         "notebook" | "sticky-note" => PresenceHue::Amber,
-        "message-circle" | "file-search" | "file-text" | "mail" | "inbox" | "file-code"
+        "app-window" | "truck" | "monitor-smartphone" | "database" | "upload" | "key" | "sun"
+        | "message-circle" | "file-search" | "file-text" | "mail" | "inbox" | "file-code"
         | "code" | "store" | "shopping-bag" | "history" | "hard-drive" | "gauge" | "timer" => {
             PresenceHue::Blue
         }
-        "message-square" | "messages-square" | "table" => PresenceHue::Green,
+        "trophy" | "layers" | "message-square" | "messages-square" | "table" => PresenceHue::Green,
         _ => PresenceHue::of_identity(identity),
     }
 }
@@ -54,7 +61,15 @@ fn tile_stops(
         }
         .map(|(r, g, b)| Color::from_rgb8(r, g, b));
     }
-    if identity == "circle-play" {
+    if matches!(identity, "git-branch" | "shield") {
+        return if dark {
+            [(255, 155, 89), (222, 83, 45), (169, 49, 32)]
+        } else {
+            [(255, 172, 96), (247, 100, 51), (200, 53, 29)]
+        }
+        .map(|(r, g, b)| Color::from_rgb8(r, g, b));
+    }
+    if matches!(identity, "circle-play" | "file-pdf") {
         return [CORAL, [222, 39, 63, 255], [170, 20, 43, 255]]
             .map(|[r, g, b, a]| Color::from_rgba8(r, g, b, a));
     }
@@ -780,6 +795,26 @@ const KEYS: &[Layer] = &[
 
 fn layers(icon: &str) -> &'static [Layer] {
     match icon {
+        "truck" => apps::MIGRATIONS,
+        "user" => apps::SETUP,
+        "trophy" => apps::POKER,
+        "app-window" => apps::WINDOW,
+        "monitor-smartphone" => apps::DEVICES,
+        "database" => apps::DATABASE,
+        "git-branch" => apps::GIT,
+        "columns-2" => apps::COMPARE,
+        "cpu" => apps::CHIP,
+        "box" => apps::CONTAINERS,
+        "activity" => apps::MONITOR,
+        "key" => apps::PASSWORDS,
+        "shield-check" => apps::AUTHENTICATOR,
+        "shield" => apps::FIREWALL,
+        "zap" => apps::SHORTCUTS,
+        "layers" => apps::CARDS,
+        "upload" => apps::PUBLISH,
+        "file-pdf" => apps::PDF,
+        "sun" => apps::TODAY,
+        "eye" => apps::VIEWS,
         "table" => SHEET,
         "monitor" | "picture-in-picture-2" => SLIDES,
         "bookmark" | "book-open" => READER,
@@ -908,6 +943,27 @@ mod tests {
         let mut scene = Scene::new();
         let mut marks = std::collections::HashMap::new();
         for package in [
+            "migrate",
+            "onboarding",
+            "poker",
+            "windows",
+            "devices",
+            "remote",
+            "db-client",
+            "git-client",
+            "diffmerge",
+            "chip-design",
+            "containers",
+            "monitor",
+            "passwords",
+            "totp",
+            "firewall",
+            "cards",
+            "publisher",
+            "pdf-viewer",
+            "lang.today",
+            "lang.views",
+            "speed-test",
             "snippets",
             "video-editor",
             "tube",

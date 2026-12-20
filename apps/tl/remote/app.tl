@@ -1,5 +1,5 @@
 app so.tilo.remote "Remote Desktop" (
-    icon: .monitor_smartphone,
+    icon: .screen_share,
     category: .network,
     tagline: "Shows and controls another desktop",
     keywords: ["remote desktop", "rdp", "vnc", "ssh", "screen sharing", "remote access", "remote control", "remmina", "krdc", "remote desktop connection", "mstsc", "terminal", "fernzugriff", "fernwartung", "remotedesktop", "entfernter zugriff", "bildschirmfreigabe", "fernsteuerung", "verbinden"],
