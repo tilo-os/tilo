@@ -2,7 +2,8 @@
 Type=Application
 Name=Tilo Installer
 Comment=Set up Tilo Desktop or create verified installation media
-Exec=tilo-imager --setup
+Exec=tilo-imager %f
+MimeType=application/vnd.efi.img;application/vnd.efi.iso;application/x-raw-disk-image-zstd-compressed;
 Icon=tilo-imager
 Terminal=false
 Categories=System;Utility;

@@ -380,10 +380,11 @@ impl ImagerApp {
         self.live = self.reaches_machine && opened.is_live();
         match opened {
             Opened::Shot(scenario) => self.shot = Some(scenario.unwrap_or("source").to_owned()),
+            // An explicit file from the OS is the same input as a drop.
+            // A recent chooser reference still goes through restore().
             Opened::Live {
-                restore: Some(reference),
-                ..
-            } if self.live => self.restore(reference),
+                image: Some(path), ..
+            } if self.live => self.apply_command(Command::Dropped(path.to_owned())),
             Opened::Live { .. } => {}
         }
         self.dirty = true;
@@ -2666,7 +2667,7 @@ pub(crate) fn sample_host() -> crate::hosting::testing::TestHost {
         app.port = Port::new(store.clone(), wake.clone());
         app.attach(Opened::Live {
             demo: false,
-            restore: None,
+            image: None,
         });
         Box::new(crate::hosting::Hosted(app))
     })

@@ -56,9 +56,15 @@ class ProductDisplayNameTests(unittest.TestCase):
 
             desktop = configparser.ConfigParser(interpolation=None)
             desktop.read(PACKAGING / "linux/tilo-imager.desktop")
-            for section, expected in (("Desktop Entry", ["--setup"]), ("Desktop Action WriteMedia", [])):
-                command, *args = shlex.split(desktop[section]["Exec"])
-                self.assertEqual(launch(binary / command, *args), expected)
+            # A single-file field disappears on ordinary launch. With a
+            # selection the desktop supplies one argument, even with spaces.
+            command, field = shlex.split(desktop["Desktop Entry"]["Exec"])
+            self.assertEqual(field, "%f")
+            self.assertEqual(launch(binary / command), ["--setup"])
+            image = str(root / "Test disk.img.zst")
+            self.assertEqual(launch(binary / command, image), [image])
+            command, *args = shlex.split(desktop["Desktop Action WriteMedia"]["Exec"])
+            self.assertEqual(launch(binary / command, *args), [])
             self.assertEqual(launch(launcher), ["--setup"])
             self.assertEqual(launch(root / "AppRun"), ["--setup"])
             self.assertEqual(launch(root / "AppRun", "--hardware-report", "My laptop.json"),

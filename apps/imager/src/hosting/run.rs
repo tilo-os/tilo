@@ -64,11 +64,10 @@ impl Flow {
 /// nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Opened<'a> {
-    /// A window someone uses: on this computer, on the file it showed last when `restore` names
-    /// the reference the session opened it on.
+    /// A live window. A file manager can hand the writer an image at launch.
     Live {
         demo: bool,
-        restore: Option<&'a std::path::Path>,
+        image: Option<&'a std::path::Path>,
     },
     Shot(Option<&'a str>),
 }
@@ -134,6 +133,19 @@ pub(crate) fn run() {
     if let Some(code) = crate::helpers::run(&args) {
         exit(code);
     }
+    // Open With supplies one absolute filename. Never combine it with
+    // setup, a helper operation or a screenshot.
+    if let [_, reference] = args.as_slice()
+        && std::path::Path::new(reference).is_absolute()
+    {
+        return live(
+            Flow::Wizard,
+            Opened::Live {
+                demo: false,
+                image: Some(reference.as_ref()),
+            },
+        );
+    }
     let launch = match LaunchArgs::from_env_with(FLAGS, &[]) {
         Ok(launch) => launch,
         Err(error) => {
@@ -148,18 +160,11 @@ pub(crate) fn run() {
         }
         return;
     }
-    // A window brought back opens on the file it showed, named by the reference the session
-    // kept for it, as the launch that first opened it did.
-    let restore = launch
-        .positionals()
-        .first()
-        .map(std::path::Path::new)
-        .filter(|path| path.is_absolute());
     live(
         Flow::launched(|flag| launch.has(flag)),
         Opened::Live {
             demo: launch.has("--demo"),
-            restore,
+            image: None,
         },
     );
 }

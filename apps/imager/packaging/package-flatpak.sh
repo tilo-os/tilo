@@ -82,6 +82,7 @@ sed 's/^Icon=tilo-imager$/Icon=org.tilo.Imager/' \
   "$repo/apps/imager/packaging/linux/tilo-imager.desktop" \
   >"$stage/org.tilo.Imager.desktop"
 cp "$repo/apps/imager/packaging/linux/org.tilo.Imager.metainfo.xml" "$stage/"
+cp "$repo/apps/imager/packaging/linux/org.tilo.Imager.xml" "$stage/"
 cp "$repo/apps/imager/packaging/linux/tilo-imager.svg" "$stage/org.tilo.Imager.svg"
 
 flatpak-builder "$flatpak_scope" --force-clean --disable-download \

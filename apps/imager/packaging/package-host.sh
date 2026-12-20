@@ -161,7 +161,7 @@ case "$host" in
     cp "$binary" "$bundle/tilo-imager-bin"
     cp apps/imager/packaging/linux/tilo-imager "$bundle/tilo-imager"
     chmod +x "$bundle/tilo-imager" "$bundle/tilo-imager-bin"
-    cp apps/imager/packaging/linux/tilo-imager.desktop "$bundle/"
+    cp apps/imager/packaging/linux/tilo-imager.desktop apps/imager/packaging/linux/org.tilo.Imager.xml "$bundle/"
     cp docs/installer-walkthrough.md "$bundle/README.md"
     tar -C "$out" -czf "$out/$artifact_base.tar.gz" "$artifact_base"
     write_digest "$out/$artifact_base.tar.gz"
@@ -178,6 +178,7 @@ case "$host" in
     sed "s|https://github.com/tilo-os/releases|$release_page|g" \
       apps/imager/packaging/linux/org.tilo.Imager.metainfo.xml \
       >"$appdir/usr/share/metainfo/org.tilo.Imager.appdata.xml"
+    install -Dm644 apps/imager/packaging/linux/org.tilo.Imager.xml "$appdir/usr/share/mime/packages/org.tilo.Imager.xml"
     cp apps/imager/packaging/linux/AppRun "$appdir/AppRun"
     cp apps/imager/packaging/linux/tilo-imager.svg "$appdir/tilo-imager.svg"
     cp apps/imager/packaging/linux/tilo-imager.svg "$appdir/.DirIcon"

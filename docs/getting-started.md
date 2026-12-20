@@ -71,10 +71,14 @@ for two files, download `SHA256SUMS` from the same section and select both
 together. Stop if the check fails. A checksum detects damage. It cannot
 confirm who published the disk.
 
-If Tilo Installer lists **IMG.ZST** under **Drop a disk image here**,
-drop the checked archive there. It unpacks to temporary storage before
-you choose the destination drive. With a raw disk writer, unpack the
-archive first and choose the resulting `.img`. Follow the
+On Linux, right-click the checked `.img.zst` and choose **Open With →
+Tilo Installer** if your file manager offers it. You can also drop the
+archive into an installer that lists **IMG.ZST** under **Drop a disk image
+here**. The installer unpacks it to temporary storage and shows the full
+disk size before you choose a drive. Opening a file never starts a write.
+
+With a raw disk writer, unpack the archive first and choose the resulting
+`.img`. Follow the
 [drive size, startup and recovery instructions](../os/hardware/README.md#download-a-development-disk)
 for your model.
 

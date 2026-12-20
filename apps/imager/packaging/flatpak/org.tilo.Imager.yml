@@ -23,6 +23,7 @@ modules:
       - install -Dm755 tilo-imager-bin /app/bin/tilo-imager-bin
       - install -Dm644 org.tilo.Imager.desktop /app/share/applications/org.tilo.Imager.desktop
       - install -Dm644 org.tilo.Imager.metainfo.xml /app/share/metainfo/org.tilo.Imager.metainfo.xml
+      - install -Dm644 org.tilo.Imager.xml /app/share/mime/packages/org.tilo.Imager.xml
       - install -Dm644 org.tilo.Imager.svg /app/share/icons/hicolor/scalable/apps/org.tilo.Imager.svg
     sources:
       - type: file
@@ -33,5 +34,7 @@ modules:
         path: org.tilo.Imager.desktop
       - type: file
         path: org.tilo.Imager.metainfo.xml
+      - type: file
+        path: org.tilo.Imager.xml
       - type: file
         path: org.tilo.Imager.svg

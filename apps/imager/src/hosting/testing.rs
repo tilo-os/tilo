@@ -35,7 +35,7 @@ impl TestHost {
             &tilo_process_services::wake::WakeHandle::new(),
             Opened::Live {
                 demo: has("--demo"),
-                restore: None,
+                image: None,
             },
         );
         Self::run(store, root, SHOT_VIEWPORT)

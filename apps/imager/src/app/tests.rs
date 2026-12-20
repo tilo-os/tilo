@@ -1182,7 +1182,7 @@ fn local_archive_review_uses_the_expanded_file_and_never_offers_installation() {
     use ruzstd::encoding::{CompressionLevel, compress_to_vec};
     use std::io::{Read, Seek};
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("tilo.img.zst");
+    let path = dir.path().join("Tilo test.img.zst");
     let mut disk = vec![0_u8; 3 * 1024 * 1024];
     disk[..4].copy_from_slice(b"Tilo");
     let archive = compress_to_vec(disk.as_slice(), CompressionLevel::Fastest);
@@ -1196,6 +1196,24 @@ fn local_archive_review_uses_the_expanded_file_and_never_offers_installation() {
                 })
         );
     };
+    // A desktop launch receives a file directly, without a previous chooser grant.
+    let mut launched = TestHost::hosting(|store, wake| {
+        window(
+            store,
+            wake,
+            Opened::Live {
+                demo: false,
+                image: Some(&path),
+            },
+        )
+    });
+    settle(&mut launched);
+    let selected = launched.state().source.unwrap();
+    assert_eq!(selected.size, disk.len() as u64);
+    assert!(!selected.installable);
+    assert_eq!(launched.surface_mut::<ImagerApp>().step, Step::Source);
+    drop(launched);
+
     // A late worker answer after Cancel cannot replace the reviewed source.
     host.with_widget::<ImagerApp, _>(|app| {
         app.apply_command(Command::Dropped(path.clone()));
@@ -1213,7 +1231,7 @@ fn local_archive_review_uses_the_expanded_file_and_never_offers_installation() {
     settle(&mut host);
     let source = host.state().source.unwrap();
     assert_eq!(source.size, disk.len() as u64);
-    assert_eq!(source.name, "tilo.img.zst");
+    assert_eq!(source.name, "Tilo test.img.zst");
     assert!(!source.installable);
     assert!(source.expected_sha256.is_none());
     std::fs::write(&path, b"replaced").unwrap();
