@@ -607,6 +607,12 @@ impl CountBadge {
         // and their separator the same light ink against a deeper tone.
         if theme.colors_are_forced() {
             (colors.intent.accent, colors.intent.on_accent)
+        } else if matches!(self.content, BadgeContent::Dot)
+            && matches!(self.style, ChipStyle::Tinted(_))
+        {
+            // An attention dot has no digits. Keep the bright icon tone and
+            // contrast its rim against it instead of darkening amber for text.
+            self.colors(theme)
         } else {
             let tone = match self.style {
                 ChipStyle::Tinted(tone) => tone.colour(theme),
@@ -951,6 +957,30 @@ mod tests {
     use tilo_ui_base::presence::PresenceCtx;
     use tilo_ui_base::widget::Tone;
     use vello_encoding::DrawTag;
+
+    #[test]
+    fn tile_attention_stands_out_from_its_rim() {
+        use tilo_ui_base::a11y::contrast_ratio;
+        use tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST;
+
+        for theme in [Theme::light(), Theme::dark(), Theme::high_contrast()] {
+            let badge = CountBadge {
+                content: BadgeContent::Dot,
+                style: ChipStyle::Tinted(Tone::Warning),
+                metrics: None,
+            };
+            let (fill, rim) = badge.tile_colors(&theme);
+            assert!(contrast_ratio(fill, rim) >= NON_TEXT_MIN_CONTRAST);
+            if !theme.colors_are_forced() {
+                let count = CountBadge {
+                    content: BadgeContent::Count(1),
+                    ..badge
+                };
+                let (deep, _) = count.tile_colors(&theme);
+                assert!(contrast_ratio(fill, deep) >= NON_TEXT_MIN_CONTRAST);
+            }
+        }
+    }
 
     #[test]
     fn tile_counts_read_at_the_small_text_floor() {
