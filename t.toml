@@ -7789,9 +7789,12 @@ env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
 requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
 isolation = "nested"
 outputs = ["/target/publish/os-acceptance/{arch}/**"]
-# Keep failure summaries. Only the joining desktop can supply screenshots, since the issuer may show a one-use code.
+# Keep the test Store and joining desktop. Never capture the ticket issuer.
 evidence = [
     "/target/publish/os-acceptance/{arch}/installed-desktop/failure.txt",
+    "/target/publish/os-acceptance/{arch}/installed-desktop/store-failure.png",
+    "/target/publish/os-acceptance/{arch}/updates/failure.txt",
+    "/target/publish/os-acceptance/{arch}/updates/store-failure.png",
     "/target/publish/os-acceptance/{arch}/admin/failure.txt",
     "/target/publish/os-acceptance/{arch}/call/failure.txt",
     "/target/publish/os-acceptance/{arch}/flatpak/failure.txt",
@@ -7822,9 +7825,12 @@ env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
 requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
 isolation = "nested"
 outputs = ["/target/publish/os-acceptance-lean/{arch}/**"]
-# Keep failure summaries. Only the joining desktop can supply screenshots, since the issuer may show a one-use code.
+# Keep the test Store and joining desktop. Never capture the ticket issuer.
 evidence = [
     "/target/publish/os-acceptance-lean/{arch}/installed-desktop/failure.txt",
+    "/target/publish/os-acceptance-lean/{arch}/installed-desktop/store-failure.png",
+    "/target/publish/os-acceptance-lean/{arch}/updates/failure.txt",
+    "/target/publish/os-acceptance-lean/{arch}/updates/store-failure.png",
     "/target/publish/os-acceptance-lean/{arch}/admin/failure.txt",
     "/target/publish/os-acceptance-lean/{arch}/call/failure.txt",
     "/target/publish/os-acceptance-lean/{arch}/flatpak/failure.txt",
@@ -7852,7 +7858,10 @@ image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/ima
 env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm", T_INPUT_TRACKS = "desktop" }
 requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
 isolation = "nested"
-evidence = ["/target/publish/os-acceptance-desktop/{arch}/installed-desktop/failure.txt"]
+evidence = [
+    "/target/publish/os-acceptance-desktop/{arch}/installed-desktop/failure.txt",
+    "/target/publish/os-acceptance-desktop/{arch}/installed-desktop/store-failure.png",
+]
 git = true
 timeout_secs = 10800
 on = ["dispatch", "idle:240m", "stable", "schedule:0 */4 * * *"]

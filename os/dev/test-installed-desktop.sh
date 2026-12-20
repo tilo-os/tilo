@@ -97,6 +97,11 @@ cleanup() {
   trap - EXIT
   kill "$sampler" 2>/dev/null || true
   if [ "$rc" -ne 0 ]; then
+    # The update test captures the Store at the failed interaction. Keep
+    # that frame next to its AT-SPI diagnostics before removing the overlay.
+    if [[ -s $TILO_RUN/store-failure.png ]]; then
+      cp "$TILO_RUN/store-failure.png" "$out/" || note "could not keep the Store screenshot"
+    fi
     TILO_SSH_BOUND=60 "$vm" ssh 'systemctl --failed --no-pager; journalctl -b --no-pager -o short-monotonic -p warning -n 200' || true
     # The audit writes its findings at info priority.
     TILO_SSH_BOUND=30 "$vm" ssh 'journalctl -b --no-pager -o cat -u tilo-security-audit.service --grep="^\[FAIL\]"' || true
