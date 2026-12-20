@@ -168,6 +168,7 @@ disposable data. Keep your working system and recovery media intact.
 | Check the model first | Set `board` to | Spare drive to erase | Expanded size |
 | --- | --- | --- | --- |
 | Yoga Slim 7x, model 83ED on the laptop label | `lenovo-83ed` | External USB SSD, 128 GB or larger | 64 GiB |
+| Dell XPS 13, model 9345 in Windows System Information | `dell-xps13-9345` | External USB SSD, 128 GB or larger | 64 GiB |
 | Orange Pi 3B, v2.1 printed on the board | `orangepi-3b-v2-1` | microSD card, 32 GB or larger | 16 GiB |
 | Raspberry Pi 4 Model B, 4 or 8 GB RAM | `raspberry-pi-4b` | microSD card, 32 GB or larger | 16 GiB |
 | Raspberry Pi 5 Model B, original BCM2712, at least 4 GB RAM | `raspberry-pi-5` | microSD card, 32 GB or larger | 16 GiB |
@@ -213,7 +214,7 @@ In your disk writer select the expanded `.img` and verify the destination
 by model and capacity. **Writing erases the whole drive.** Never select
 the internal drive. The `.qcow2` file is for virtual disk tools.
 
-- **Yoga** — Use the one-time boot menu to select the SSD. If firmware
+- **Laptop** — Use the one-time boot menu to select the SSD. If firmware
   refuses it, keep the security settings in place and return to Windows.
 - **Single-board computer** — Power off before swapping cards. Keep the original card
   for recovery. The development session signs in automatically.
@@ -363,8 +364,9 @@ everywhere else.
 
 Check **System Model** in Windows System Information. Only the **9345** is
 covered by this development profile. The XPS 13 9340 uses a different
-processor. Keep Windows and its recovery partitions intact. There is no
-public installer for the 9345.
+processor. [Download the development disk](#download-a-development-disk)
+to test from a spare external SSD. Keep Windows and its recovery partitions
+intact. There is no public installer for the 9345.
 
 Run `t test os-board-size-dell-xps13-9345` to build and check the development
 disk. It uses the kernel’s [XPS 13 9345 device tree](https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/qcom/x1e80100-dell-xps13-9345.dts)
