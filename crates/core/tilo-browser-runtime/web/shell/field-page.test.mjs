@@ -6203,6 +6203,101 @@ test('a touch file grid keeps two columns, folder navigation and selection separ
   assert.deepEqual(result, {paired:true, controls:true, path:true, clear:true});
 });
 
+test('keyboard focus stays on a visible document tool through paging and resize', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const html = '<header class="w-nav-head" style="width:235px"><div class="w-toolbar">' +
+    Array.from({length:9}, (_, i) => '<button class="w-btn icon-only" style="height:32px"' +
+      (i === 2 ? ' disabled' : '') + '>' + i + '</button>').join('') +
+    '</div></header><textarea>Draft stays here</textarea>';
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, body:${JSON.stringify(html)}, css:${JSON.stringify(css)}});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    window.retired = new AbortController();
+    window.selected = true;
+    const peer = {workspace:'studio',userPublicKey:'reader',actions:{retired:retired.signal},
+      resourceScope:{workspace:'studio',origin:location.origin,hostDevice:'desk'}};
+    const client = {peer, workspace:peer.workspace, onChanges(){}, async read(){return null;}};
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/notes', appId:'so.tilo.notes', client, windowBar:{selected:()=>window.selected}, onReady}));
+    window.strip = pane.surface.querySelector('.w-toolbar');
+    window.tools = [...strip.children];
+    window.draft = pane.surface.querySelector('textarea');
+    draft.setSelectionRange(2, 6);
+    window.calls = 0;
+    strip.addEventListener('click', () => calls++);
+    window.paintTools = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))));
+    window.shown = i => {
+      const b = tools[i], r = b.getBoundingClientRect(), box = strip.getBoundingClientRect();
+      return document.activeElement === b && r.left >= box.left - 1 && r.right <= box.right + 1 &&
+        b.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+    };
+  })()`);
+  await tab.waitFor("strip.parentElement.hasAttribute('data-paged')");
+  const key = async (key, back = false) => {
+    const code = {Tab:9, ArrowLeft:37, ArrowRight:39, Home:36, End:35}[key];
+    const event = {key,code:key,windowsVirtualKeyCode:code,modifiers:back ? 8 : 0};
+    for (const type of ['keyDown','keyUp']) await tab.send('Input.dispatchKeyEvent',{type,...event});
+    await tab.evaluate('paintTools()');
+  };
+  const resize = width => tab.evaluate(`strip.parentElement.style.width='${width}px';paintTools()`);
+  await tab.evaluate('tools[0].focus()');
+  for (const i of [1,3,4,5,6,7,8]) {
+    await key('Tab');
+    assert.ok(await tab.evaluate(`shown(${i})`), 'Tab to ' + i);
+  }
+  for (const i of [7,6,5,4,3,1,0]) {
+    await key('Tab', true);
+    assert.ok(await tab.evaluate(`shown(${i})`), 'Shift-Tab to ' + i);
+  }
+  for (const [name,i] of [['End',8], ['ArrowLeft',7], ['Home',0], ['ArrowRight',1], ['ArrowRight',3]]) {
+    await key(name);
+    assert.ok(await tab.evaluate(`shown(${i})`), name);
+  }
+  await resize(540);
+  await key('End');
+  assert.ok(await tab.evaluate('shown(8)'));
+  await resize(235);
+  assert.ok(await tab.evaluate('shown(8)'), 'narrowed');
+  await tab.evaluate('strip.scrollLeft=0;paintTools()');
+  await resize(230);
+  assert.equal(await tab.evaluate('strip.scrollLeft'), 0, 'manual scroll');
+  assert.ok(await tab.evaluate('document.activeElement===tools[8]'));
+  const {result:{targetId}} = await tab.send('Target.createTarget', {url:'about:blank'});
+  try {
+    await tab.waitFor('!document.hasFocus()');
+    assert.ok(await tab.evaluate('document.activeElement===tools[8] && strip.scrollLeft===0'));
+    await tab.send('Page.bringToFront');
+    await tab.waitFor('document.hasFocus()');
+    await tab.evaluate('paintTools()');
+    assert.ok(await tab.evaluate('document.activeElement===tools[8] && strip.scrollLeft===0'), 'return after manual scroll');
+  } finally {
+    await tab.send('Target.closeTarget', {targetId});
+  }
+  // Leave the strip at the first snap stop before resizing. Chromium can
+  // restore a previous snap target even if focus has since left the strip.
+  await key('Home');
+  await tab.evaluate('draft.focus();strip.scrollLeft=0;paintTools()');
+  await resize(235);
+  assert.ok(await tab.evaluate('document.activeElement===draft && strip.scrollLeft===0'));
+  for (const mode of ['disabled', 'inactive', 'retired']) {
+    if (mode === 'disabled') await tab.evaluate('tools[8].disabled=true');
+    if (mode === 'inactive') await tab.evaluate('window.selected=false');
+    if (mode === 'retired') await tab.evaluate('retired.abort()');
+    await tab.evaluate('tools[8].focus({preventScroll:true});paintTools()');
+    assert.equal(await tab.evaluate('strip.scrollLeft'), 0, mode);
+    assert.ok(await tab.evaluate(mode === 'disabled' ? 'document.activeElement===draft' : 'document.activeElement===tools[8]'));
+    await tab.evaluate('tools[8].disabled=false;draft.focus();window.selected=true');
+  }
+  assert.deepEqual(await tab.evaluate('[calls,draft.value,draft.selectionStart,draft.selectionEnd]'),
+    [0,'Draft stays here',2,6]);
+});
+
 test('narrow document pages reverse to the same tools and keyboard focus follows the column', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const html = '<header class="w-nav-head" style="width:254px"><div class="w-toolbar">' +

@@ -1842,7 +1842,7 @@ function navigateStrip(event, lane, shortcut, vertical = false, select = false, 
 
 // Keep a single strip of real commands, including their selection state and menus.
 // Measure against the space without the arrows so widening a window always restores it.
-function documentTools(surface) {
+function documentTools(surface, current) {
   const win = surface.ownerDocument.defaultView;
   const selector = '.document-tools > .w-toolbar';
   const slots = win.CSS.supports('width: calc(100% / attr(data-slots type(<number>)))');
@@ -1906,6 +1906,27 @@ function documentTools(surface) {
       if (strip) turning.delete(strip);
     }, {capture:true, passive:true});
   }
+  // With fractional snap positions the browser can leave the next focused
+  // tool just beyond the strip, behind a paging button. Reveal that edge
+  // only on keyboard focus. Page Up/Down already choose their own stop.
+  let paging = false, suspended;
+  surface.addEventListener('focusout', ({target}) => {
+    // Leaving the browser window blurs the tool without moving DOM focus.
+    // Restoring that window must preserve a deliberate scroll.
+    suspended = target === surface.ownerDocument.activeElement ? target : null;
+  });
+  surface.addEventListener('focusin', ({target, relatedTarget}) => {
+    const restored = !relatedTarget && target === suspended;
+    suspended = null;
+    if (restored || paging || !target.matches?.('button:enabled:focus-visible')) return;
+    const strip = target.parentElement;
+    if (!strip?.matches(selector) || !strip.parentElement.hasAttribute('data-slots') ||
+        !current() || !surface.ownerDocument.hasFocus() || target.closest('[inert],[hidden],[aria-disabled=true]')) return;
+    const box = strip.getBoundingClientRect(), tool = target.getBoundingClientRect();
+    if (!box.width || !tool.width || tool.width > box.width + 1) return;
+    const delta = tool.left < box.left - 1 ? tool.left - box.left : Math.max(0, tool.right - box.right);
+    if (Math.abs(delta) > 1) strip.scrollBy({left:delta * strip.offsetWidth / box.width, behavior:'instant'});
+  });
   // Share the overlap across pages. A short last page otherwise repeats
   // almost the entire previous one, and Back lands on a different set.
   function turn(strip, step, focused) {
@@ -1945,7 +1966,9 @@ function documentTools(surface) {
         }
       }
       if (!target) return false;
-      target.focus({preventScroll:true});
+      paging = true;
+      try { target.focus({preventScroll:true}); }
+      finally { paging = false; }
     }
     const left = direction * start * end / last;
     if (behavior === 'smooth' && Math.abs(strip.scrollLeft - left) > 1) {
@@ -8679,7 +8702,10 @@ export function mountTilolangApp({
         input.indeterminate = true;
       }
     }
-    if (!tools && features.has('w-toolbar') && surface.querySelector('.w-tool-page')) tools = documentTools(surface);
+    if (!tools && features.has('w-toolbar') && surface.querySelector('.w-tool-page')) {
+      tools = documentTools(surface, () => !disposed && pressVisible(host, surface, windowBar) &&
+        !client?.peer?.actions?.retired?.aborted);
+    }
     tools?.refresh();
     if (!dock && features.has('w-magnify')) dock = dockMotion(surface, flights.followDock);
     dock?.refresh(features.has('data-flight-to'));
