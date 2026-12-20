@@ -429,15 +429,9 @@ impl Board {
         f64::from(theme.tokens.metrics.board_list_width).max(CardWidth::Regular.min_width(theme))
     }
 
-    /// The width each of `lists` lists takes on a board `width` wide: a comfortable measure,
-    /// the same on every board and at every window width, so lists stand left-aligned with the
-    /// width a wider pane leaves open beside them. Only a pane too narrow for one list and the
-    /// board's gutters narrows it, and then to the pane, so a narrow board shows one whole list
-    /// per page rather than one list and a sliver of the next.
-    ///
-    /// Lists that fall a little short of fitting side by side narrow, never below the measure a
-    /// card needs, so every list stands whole in the pane rather than the last one cut off at its
-    /// edge; lists that do not fit even then keep their comfortable measure and scroll.
+    /// Fit the whole board when every list can keep its readable minimum.
+    /// On longer boards fit the visible group, so the trailing fade covers
+    /// only the next list. Leave surplus space beside a short board.
     pub(crate) fn lists_width(theme: &Theme, width: f64, lists: usize) -> f32 {
         let gutter = f64::from(theme.tokens.spacing.rhythm.get(Rhythm::Group));
         let gap = f64::from(theme.tokens.spacing.rhythm.get(Rhythm::Sibling));
@@ -449,15 +443,15 @@ impl Board {
             reason = "a board holds a handful of lists"
         )]
         let count = lists.max(1) as f64;
-        let fitted = (spare - gap * (count - 1.0)) / count;
-        let list = if lists > 1 && fitted < comfortable && fitted >= least {
-            fitted
+        let capacity = ((spare + gap) / (least + gap)).floor().max(1.0);
+        let visible = if count <= capacity {
+            count
         } else {
-            // The minimum decides how many columns fit side by side. A
-            // single column must still fit between both gutters, including
-            // at large text sizes, so its actions stay on the same page.
-            spare.min(comfortable)
+            // Keep the comfortable measure when it already fills the pane.
+            capacity.min(((spare + gap) / (comfortable + gap)).ceil().max(1.0))
         };
+        // Even at large text sizes, one column stays inside both gutters.
+        let list = ((spare - gap * (visible - 1.0)) / visible).min(comfortable);
         #[allow(clippy::cast_possible_truncation, reason = "a list width fits f32")]
         {
             list as f32

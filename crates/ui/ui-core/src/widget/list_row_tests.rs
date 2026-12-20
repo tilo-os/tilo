@@ -882,6 +882,11 @@ fn a_crowded_checklist_keeps_the_title_and_date_readable() {
         assert_eq!(wide.geo.leading, frame.geo.leading);
         let short = face.text_frame(Rect::new(0.0, 0.0, 288.0, 28.0), &m, &mut text, &theme);
         assert_eq!(short.title_cy, short.facts_cy);
+        let measured = face.clone().two_line_title();
+        let stacked = measured.text_frame(narrow, &m, &mut text, &theme);
+        assert_eq!(stacked.lines, frame.lines);
+        assert_eq!(stacked.facts_cy, frame.facts_cy);
+        assert_eq!(stacked.geo.leading, frame.geo.leading);
         let card = face.clone().card();
         let geo = card.geometry(
             Rect::new(0.0, 0.0, 200.0, 112.0),

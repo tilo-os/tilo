@@ -548,31 +548,58 @@ impl ListRowFace<'_> {
         // virtual slot. Keep the checkbox target stable when the title needs
         // the width occupied by its date, flags and reference.
         if matches!(self.leading, Some(RowLeading::Checkbox { .. }))
-            && self.extra_lines() == 0
+            && self.extra_lines() == self.title_lines - 1
             && self.actions.is_empty()
             && self.author.is_none()
             && self.note.is_none()
             && self.value_digits == 0
             && self.has_facts()
-            && text
-                .measure_style(&self.shown_title(), None, &self.title_style(m))
-                .0
-                > self.title_width(&geo, text, theme, m)
         {
-            let block = self.text_block(text, m);
-            let facts = self.facts_height(text, m, theme);
-            let spare = rect.height() - block - facts;
-            if spare >= f64::from(theme.tokens.spacing.rhythm.tight) {
-                geo.stacked_top = Some(rect.y0 + spare / 2.0);
-                geo.facts_cy = rect.y1 - (spare + facts) / 2.0;
-                geo.title_right = content_right;
-                geo.text_right = content_right;
-                geo.second_right = content_right;
-                self.place_facts(&mut geo, content_right, m, text, theme);
-            }
+            self.stack_checklist_facts(&mut geo, content_right, rect, m, text, theme);
         }
         geo.change = self.said_face(rect, &geo, m, text, theme);
         geo
+    }
+
+    fn stack_checklist_facts(
+        &self,
+        geo: &mut RowGeometry,
+        right: f64,
+        rect: Rect,
+        m: &RowMetrics,
+        text: &mut TextRenderer,
+        theme: &Theme,
+    ) {
+        let title = self.shown_title();
+        let style = self.title_style(m);
+        let width = text.measure_style(&title, None, &style).0;
+        if width <= self.title_width(geo, text, theme, m) {
+            return;
+        }
+        // A measured second line may only be needed because the facts
+        // share the first. Spend it on the facts if the title fits above.
+        let full = RowGeometry {
+            title_right: right,
+            ..*geo
+        };
+        let block = if self.title_lines > 1
+            && !title.contains('\n')
+            && width <= self.title_width(&full, text, theme, m)
+        {
+            RowMetrics::line(text, &style)
+        } else {
+            self.text_block(text, m)
+        };
+        let facts = self.facts_height(text, m, theme);
+        let spare = rect.height() - block - facts;
+        if spare >= f64::from(theme.tokens.spacing.rhythm.tight) {
+            geo.stacked_top = Some(rect.y0 + spare / 2.0);
+            geo.facts_cy = rect.y1 - (spare + facts) / 2.0;
+            geo.title_right = right;
+            geo.text_right = right;
+            geo.second_right = right;
+            self.place_facts(geo, right, m, text, theme);
+        }
     }
 
     fn said_face(

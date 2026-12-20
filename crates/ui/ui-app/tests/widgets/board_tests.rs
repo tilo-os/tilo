@@ -127,6 +127,20 @@ tilo_test_env::scenario! {
             "the column sits between equal margins: {first:?} inside {area:?}");
     }
 
+    phase a_long_board_keeps_the_last_visible_column_clear_of_the_scroll_fade;
+    {
+        let theme = Theme::light();
+        let gutter = f64::from(theme.tokens.spacing.rhythm.get(Rhythm::Group));
+        let mut board = Board::new();
+        for key in ["backlog", "todo", "active", "review", "done", "closed"] {
+            board = board.list(key, Some(Box::new(Text::new(key))), vec![(key.into(), card())], None);
+        }
+        let host = Driver::for_root(tilo_ui_app::State::new(), board, (1000, 600), theme);
+        let rects = host.root::<Board>().list_rects_for_tests();
+        assert!(rects[2].x1 <= 1000.0 - gutter + 1.0, "{rects:?}");
+        assert!(rects[3].x1 > 1000.0 && rects[3].width() >= 240.0, "{rects:?}");
+    }
+
     phase a_board_keeps_a_gutter_at_both_ends_of_its_lists;
     // The lists stand left-aligned at their comfortable measure: the first a gutter in from
     // the leading edge, each the sibling gap from the last, and the width a wider pane leaves
