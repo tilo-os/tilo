@@ -4227,6 +4227,21 @@ function revealDockTile(tile, instant, shifts, grow = null) {
 // contents into place. Otherwise the first hover caches an intermediate pose.
 const settlingSlots = new WeakMap();
 
+// The pointer and caption follow the painted face. Keep the wave on its
+// resting grid so a slide never feeds its own movement back into the lift.
+function paintedSlot(item) {
+  const slide = settlingSlots.get(item.layer);
+  if (!slide) return item;
+  const {box, prior, scale, motion} = slide;
+  const left = 1 - (motion.effect.getComputedTiming().progress ?? 1);
+  const zoom = 1 + (scale - 1) * left;
+  const dx = (prior.x - box.x + (prior.width - box.width) / 2) * left;
+  const dy = (prior.y - box.y + (prior.height - box.height) / 2) * left;
+  const rect = new DOMRect(box.x + dx + box.width * (1 - zoom) / 2,
+    box.y + dy + box.height * (1 - zoom) / 2, box.width * zoom, box.height * zoom);
+  return {rect, zoom, center:item.center + (item.vertical ? dy : dx)};
+}
+
 // Move the icon plate and its artwork together. The miniature underneath
 // and the button holding the pointer must stay registered to the window.
 function animateDockArt(tile, frames, timing) {
@@ -4340,7 +4355,7 @@ function windowFlights(surface, send) {
         const motion = box
           ? layer.animate([{transform:pose(box, prior, scale)}, {transform:'none'}], timing)
           : layer.animate([{opacity:0}, {opacity:0, offset:.32}, {opacity:1}], {duration:230});
-        if (box) settlingSlots.set(layer, box);
+        if (box) settlingSlots.set(layer, {box, prior, scale, motion});
         moving.push(motion);
       }
       let remaining = moving.length;
@@ -4678,7 +4693,7 @@ function dockMotion(surface, followDock) {
   const shortcut = '.w-magnify > button.icon-only[aria-label]';
   const laneOf = node => node?.closest?.('.w-chrome-body .w-scroll:has(.w-magnify)')
     ?? node?.closest?.('.w-drag-run') ?? null;
-  let target, shownTarget, delay, restoreTitle, hintFrame, metrics, keyboard, crossing, discoverAt;
+  let target, shownTarget, delay, restoreTitle, hintFrame, slideFrame, metrics, keyboard, crossing, discoverAt;
   const glides = new Set();
   function stopGlide() {
     for (const motion of glides) motion.cancel();
@@ -4699,7 +4714,8 @@ function dockMotion(surface, followDock) {
     releaseTarget();
     if (hintFrame) win.cancelAnimationFrame(hintFrame);
     stopGlide();
-    hintFrame = metrics = null;
+    if (slideFrame) win.cancelAnimationFrame(slideFrame);
+    slideFrame = hintFrame = metrics = null;
     hint.remove();
     shownTarget = null;
     hint.removeAttribute('data-gap');
@@ -4745,16 +4761,17 @@ function dockMotion(surface, followDock) {
       // The text already names this frame's tile. Follow the same transform
       // as its face, without flushing layout to read back each frame's writes.
       const base = side ? (near ? 'left' : 'right') : (near ? 'top' : 'bottom');
-      const origin = item.rect[base];
-      const reachOf = tile => {
+      const slot = paintedSlot(item);
+      const origin = slot.rect[base];
+      const reachOf = (tile, painted) => {
         if (tile.reach == null) {
           const scale = 1 + Number(tile.layer.style.getPropertyValue('--dock-lift'));
-          tile.reach = (tile.button.getBoundingClientRect()[face] - tile.rect[base]) / scale;
+          tile.reach = (tile.button.getBoundingClientRect()[face] - painted.rect[base]) / (scale * painted.zoom);
         }
         return tile.reach;
       };
-      center = item.center + offset + item.advance;
-      tip = origin + reachOf(item) * (1 + item.lift);
+      center = slot.center + (offset + item.advance) * slot.zoom;
+      tip = origin + reachOf(item, slot) * slot.zoom * (1 + item.lift);
       // A long caption can cover the outgoing app and its unread badge
       // during a fast handoff. Follow the outer edge of the faces under
       // the caption, including when the screen clamps it into a corner.
@@ -4779,21 +4796,22 @@ function dockMotion(surface, followDock) {
       for (const step of [-1, 1]) {
         for (let i = item.index + step; i >= 0 && i < lane.items.length; i += step) {
           const other = lane.items[i];
-          const mid = other.center + offset + other.advance;
-          const half = (other.extent - other.inset) * (1 + other.lift) / 2;
+          const adjacent = paintedSlot(other);
+          const mid = adjacent.center + (offset + other.advance) * adjacent.zoom;
+          const half = (other.extent - other.inset) * adjacent.zoom * (1 + other.lift) / 2;
           if (step < 0 ? mid + half <= from : mid - half >= from + span) break;
           if (!other.button) continue;
           // Bridge a receding peak to the incoming one. On a distant
           // jump the whole group rises together. Follow its current
           // height instead of jumping straight to its final position.
           if (other.lift > other.arrival) {
-            tip = pick(tip, origin + item.reach * (1 + item.arrival));
+            tip = pick(tip, origin + item.reach * slot.zoom * (1 + item.arrival));
           }
           // Measure a neighbour once, only if its slot could reach
           // the label. Empty padding must not displace the caption.
-          const bound = other.rect[base] + sign * (side ? other.rect.width : other.rect.height) * (1 + other.lift);
+          const bound = adjacent.rect[base] + sign * (side ? adjacent.rect.width : adjacent.rect.height) * (1 + other.lift);
           if (pick(tip, bound) !== tip) {
-            tip = pick(tip, other.rect[base] + reachOf(other) * (1 + other.lift));
+            tip = pick(tip, adjacent.rect[base] + reachOf(other, adjacent) * adjacent.zoom * (1 + other.lift));
           }
         }
       }
@@ -4817,6 +4835,16 @@ function dockMotion(surface, followDock) {
           }
         }
       }
+    }
+    // The shelf can keep sliding after the hover spring settles. Follow
+    // just the label until the compositor reaches its destination.
+    if (slideFrame) win.cancelAnimationFrame(slideFrame);
+    slideFrame = null;
+    if ((!item?.slide || active?.pressed != null) && settlingSlots.has(item?.layer ?? target.closest('.w-layer'))) {
+      slideFrame = win.requestAnimationFrame(() => {
+        slideFrame = null;
+        if (!hintFrame && target === shownTarget && hint.isConnected) placeHint();
+      });
     }
     metrics.center = center;
     const left = (side ? tip + (near ? gap : -w - gap) : center - w / 2) - metrics.x;
@@ -5197,7 +5225,7 @@ function dockMotion(surface, followDock) {
       let peakZoom = 0;
       const items = Array.from(tiles, tile => {
         const layer = tile.parentElement;
-        const rect = settlingSlots.get(layer) ?? layer.getBoundingClientRect();
+        const rect = settlingSlots.get(layer)?.box ?? layer.getBoundingClientRect();
         const extent = vertical ? rect.height : rect.width;
         const center = (vertical ? rect.top : rect.left) + extent / 2;
         const grow = Number(tile.style.getPropertyValue('--grow'));
@@ -5207,7 +5235,7 @@ function dockMotion(surface, followDock) {
         // its unzoomed size. Keep two pixels of breathing room per button.
         const inset = button && grow && tile[span]
           ? Math.max(0, extent * (1 - button[span] / tile[span]) - 2 * scale) : 0;
-        return {layer, button, rect, center, extent, grow, inset};
+        return {layer, button, rect, center, extent, grow, inset, vertical, zoom:1};
       });
       // A dock has either a divider or a resize handle at each end.
       // Record the gap each one occupies in physical order, including RTL.
@@ -5222,15 +5250,25 @@ function dockMotion(surface, followDock) {
       });
       // A new running app or preview can shift every slot. Keep each
       // surviving face at its painted lift as it slides to the new slot.
+      const sliding = [];
       if (geometry?.vertical === vertical) {
-        let weights;
+        let byLayer;
         items.forEach((item, i) => {
-          const previous = geometry.items[i];
-          if (previous?.layer === item.layer) item.weight = previous.weight;
-          else {
-            weights ??= new Map(geometry.items.map(old => [old.layer, old.weight]));
-            item.weight = weights.get(item.layer) ?? 0;
+          let old = geometry.items[i];
+          if (old?.layer !== item.layer) {
+            byLayer ??= new Map(geometry.items.map(tile => [tile.layer, tile]));
+            old = byLayer.get(item.layer);
           }
+          item.weight = old?.weight ?? 0;
+          // Adding a running app can change the available lift and how
+          // much padding each face lends to the shelf. Carry the actual
+          // painted pose across that change, including a mid-slide reversal.
+          const slide = settlingSlots.get(item.layer);
+          if (!slide || old?.lastLift == null) return;
+          item.slide = old.slide?.motion === slide.motion ? old.slide : {
+            motion:slide.motion, lift:old.lastLift, shift:old.lastShift / slide.scale,
+          };
+          sliding.push(item);
         });
       }
       const body = run.closest('.w-chrome-body');
@@ -5283,7 +5321,7 @@ function dockMotion(surface, followDock) {
       // Keep the painted clearance constant through a sweep. Slot padding
       // changes near the ends where one shoulder of the wave is missing.
       const density = slack ? Math.max(0, (Math.min(peakDemand, growth) - available) / slack) : 0;
-      return {vertical, items, grips, split, body, hasHandle, available, growth, support, travel, peakDemand, density,
+      return {vertical, items, sliding, grips, split, body, hasHandle, available, growth, support, travel, peakDemand, density,
         balance:geometry?.vertical === vertical ? geometry.balance : undefined,
         start, end,
         stretch, slack, bleed, scale, size: body?.[span] * scale, duration};
@@ -5462,10 +5500,30 @@ function dockMotion(surface, followDock) {
         const gripShift = Math.max(-limit, Math.min(limit, offset + before));
         offset = Math.max(-start, Math.min(end - extraSpace, gripShift - before));
       }
+      // Ease only the difference introduced by repacking. New pointer
+      // movement still reaches the face on the very next frame.
+      for (let i = geometry.sliding.length - 1; i >= 0; i--) {
+        const item = geometry.sliding[i];
+        const slide = item.slide;
+        const left = 1 - (slide.motion.effect.getComputedTiming().progress ?? 1);
+        if (!left || !strength) {
+          item.slide = null;
+          geometry.sliding.splice(i, 1);
+          continue;
+        }
+        slide.delta ??= {lift:slide.lift - item.lift, shift:slide.shift - offset - item.advance, strength};
+        const remaining = left * Math.min(1, strength / slide.delta.strength);
+        item.lift = Math.max(0, item.lift + slide.delta.lift * remaining);
+        item.advance += slide.delta.shift * remaining;
+        moving = true;
+      }
       // The previous button can slide clear of the pointer before another
       // boundary event arrives. Transfer its label with the moving faces.
       if (tracked && pointer && !pointer.layer && hint.isConnected) {
-        const covers = item => Math.abs(axis - item.center - offset - item.advance) <= item.extent * (1 + item.lift) / 2;
+        const covers = item => {
+          const slot = paintedSlot(item);
+          return Math.abs((axis - slot.center) / slot.zoom - offset - item.advance) <= item.extent * (1 + item.lift) / 2;
+        };
         if (!covers(tracked)) {
           const next = items.find(covers);
           if (next?.button) {

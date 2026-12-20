@@ -8212,7 +8212,7 @@ test('minimize reveals a clipped destination before landing and respects later m
   await tab.evaluate('pane.dispose()');
 });
 
-test('opening and closing running apps slides the live dock without a minimize or a restart', async t => {
+async function runningDock(t) {
   const {tab, css} = await assistantReadingFixture(t);
   await tab.evaluate(`(async () => {
     const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
@@ -8243,6 +8243,45 @@ test('opening and closing running apps slides the live dock without a minimize o
       return x();
     };
   })()`);
+  return tab;
+}
+
+test('a focused dock caption follows the painted icon through a slide and reversal', async t => {
+  const tab = await runningDock(t);
+  await tab.evaluate('pin.focus()');
+  await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'Notes'");
+  await tab.evaluate('window.sizes = () => [pin.getBoundingClientRect().width]');
+  await settledDock(tab, false);
+  const samples = await tab.evaluate(`(async () => {
+    const tick = () => new Promise(requestAnimationFrame);
+    const sample = async ms => {
+      const motion = slide();
+      motion.pause();
+      motion.currentTime = ms;
+      await tick();
+      await tick();
+      const label = document.querySelector('.w-dock-label').getBoundingClientRect();
+      const face = pin.getBoundingClientRect();
+      return {x:face.x+face.width/2, width:face.width, tip:label.x+label.width/2, gap:face.top-label.bottom};
+    };
+    show(['Tasks', 'Files']);
+    const start = await sample(0), middle = await sample(50);
+    show([]);
+    const reverse = await sample(0), returning = await sample(60), end = await sample(205);
+    app.dispose();
+    return [start,middle,reverse,returning,end];
+  })()`);
+  const [start,middle,reverse,returning,end] = samples;
+  assert.ok(middle.x < start.x - 10 && returning.x > reverse.x + 5);
+  assert.ok(Math.abs(middle.x - reverse.x) < 1 && Math.abs(start.x - end.x) < 1, JSON.stringify(samples));
+  assert.ok(Math.abs(middle.width - reverse.width) < 1 && Math.abs(start.width - end.width) < 1, JSON.stringify(samples));
+  for (const sample of samples) {
+    assert.ok(Math.abs(sample.tip - sample.x) < 1 && sample.gap >= 10, JSON.stringify(samples));
+  }
+});
+
+test('opening and closing running apps slides the live dock without a minimize or a restart', async t => {
+  const tab = await runningDock(t);
   const result = await tab.evaluate(`(() => {
     const start = x();
     show(['Tasks']);
