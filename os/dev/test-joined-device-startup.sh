@@ -259,7 +259,7 @@ identity_manifest="cd $identity_dir && find . -mindepth 1 ! -path ./registry.jso
 vm_b ssh "$identity_manifest" > "$out/identity-before-notes.txt" \
   || die "could not record the identity directory"
 at "opening Notes on B"
-vm_b test installed-atspi-apps.sh 'open Notes' > "$out/notes-open.txt" 2>&1 || {
+vm_b test installed-atspi-apps.sh 'open Notes --package so.tilo.notes' > "$out/notes-open.txt" 2>&1 || {
   cat "$out/notes-open.txt" >&2
   # A desktop that died under the launch leaves no app to find on the bus;
   # say that, with the status the session wrapper recorded, rather than
@@ -278,10 +278,6 @@ vm_b ssh "$identity_manifest" > "$out/identity-after-notes.txt" \
   || die "could not record the identity directory"
 diff -u "$out/identity-before-notes.txt" "$out/identity-after-notes.txt" >&2 \
   || die "opening Notes wrote the identity directory"
-# A local save on B can succeed even if A refuses the change.
-at "finding B's reply on A"
-vm_a test installed-admin-actions.sh --find-note "$reply_note" \
-  || die "A did not receive the note created on B"
 # A note written on the joined device is durable, and Notes says so: the
 # keyboard types it, and the save state reads "Saved", never "Not saved".
 at "creating a note on B"
@@ -291,8 +287,7 @@ vm_b test installed-atspi-apps.sh 'type-into Notes "New note" --field "Block tex
   cat "$out/notes-type.txt" >&2
   die "Notes on the joined device opened no note to type into"
 }
-# Settings may still be open from pairing. Leave the saved note on screen
-# for the final desktop check. The VM and its windows go away together.
+# Leave the saved note on screen for the final desktop check.
 at "typing and checking the save on B"
 vm_b type "$joined_sentence"
 vm_b test installed-atspi-apps.sh "typed '$joined_sentence' --state /tmp/joined-notes --status Saved --keep-open" \
@@ -300,6 +295,12 @@ vm_b test installed-atspi-apps.sh "typed '$joined_sentence' --state /tmp/joined-
   cat "$out/notes-saved.txt" >&2
   die "could not verify the typed note and its save state on the joined device"
 }
+# The two desktops share tabs. Finish editing on B before A looks for
+# the reply so a concurrent launch cannot take focus from the editor.
+# A local save on B can succeed even if A refuses the change.
+at "finding B's reply on A"
+vm_a test installed-admin-actions.sh --find-note "$reply_note" \
+  || die "checking B's reply on A failed (see the admin actions log)"
 # Still the desktop once startup settles: nothing replaced it afterwards.
 vm_b test native-atspi-smoke.sh established \
   || die "the joined device's desktop did not stay up"

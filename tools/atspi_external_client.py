@@ -251,18 +251,18 @@ class AtspiClient:
             path, "org.freedesktop.DBus.Properties.Get", "org.a11y.atspi.Accessible", name,
         )
 
-    def tree(self, limit: int = APP_TREE_NODE_LIMIT, *, exclude: str | None = None) -> dict[str, str]:
-        return dict(self.nodes(limit, exclude=exclude))
+    def tree(self, limit: int = APP_TREE_NODE_LIMIT) -> dict[str, str]:
+        return dict(self.nodes(limit))
 
     def nodes(
-        self, limit: int, *, exclude: str | None = None, live: bool = False,
+        self, limit: int, *, live: bool = False,
     ) -> Iterator[tuple[str, str]]:
         """Walk breadth first. Only a live lookup can skip a vanished subtree."""
         pending = deque([self.root])
         seen: set[str] = set()
         while pending and len(seen) < limit:
             path = pending.popleft()
-            if path == exclude or path in seen:
+            if path in seen:
                 continue
             seen.add(path)
             try:
@@ -513,11 +513,13 @@ def open_in_session(
     # answer can be either one, so disambiguate before the first query.
     query = action or package_id_for(app_name) or app_name
     field = open_search_field(shell)
+    candidate = None
     deadline = time.monotonic() + LAUNCH_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
         # The palette can replace its initial field after accepting a write.
         # Retry only a missing query, never the launch or another window's input.
-        if field_text(shell, field) != query:
+        if read_text(shell, field) != query:
+            candidate = None
             shell.set_text(field, query)
         time.sleep(POLL_SECONDS * 4)
         # Autocomplete publishes its suggestions under the editable field.
@@ -525,15 +527,23 @@ def open_in_session(
         # the palette covering the window it opens.
         palette = AtspiClient(address, f"{shell.bus_name}@{field}")
         try:
-            tree = palette.tree(SHELL_TREE_NODE_LIMIT)
+            labels = app_labels(palette)
         except CheckError:
+            candidate = None
             field = wait_for_search_field(shell)
             continue
-        rows = [path for path in palette.clickable(tree, label) if palette.has_bounds(path)]
-        if not rows:
+        rows = [
+            path for path, name in labels.items()
+            if name == label and palette.offers_click(path) and palette.has_bounds(path)
+        ]
+        # A local result can disappear when the workspace answers. Wait for
+        # one visible match to survive a refresh of the same query.
+        if len(rows) != 1 or read_text(shell, field) != query:
+            candidate = None
             continue
-        if len(rows) > 1 and not action:
-            raise CheckError(f"cannot distinguish {len(rows)} results named {label!r} for {query!r}")
+        if candidate != rows[0]:
+            candidate = rows[0]
+            continue
         # Live search can replace the initial local result. Re-read the
         # list only when AT-SPI explicitly refused or removed that row.
         before_windows = session_windows(shell)
@@ -1065,6 +1075,7 @@ CONNECTIVITY_LABELS = {
     "unknown": "Connectivity not checked",
 }
 SETTINGS_APP_NAME = "Settings"
+SETTINGS_APP_ID = "so.tilo.settings"
 NETWORK_PANE = "Network"
 NETWORK_TIMEOUT_SECONDS = 45
 # Settings words a failed host read "Can't …"; none may appear when nmcli
@@ -1158,36 +1169,35 @@ def select_settings_pane(client: AtspiClient, pane: str) -> None:
 
 def confirm_shell_action(shell: AtspiClient, app: AtspiClient, action: str) -> None:
     """Accept one prompt in the disposable guest and wait for it to close."""
-    # The shell's confirmation has the same name as the app button.
-    # Exclude the window from this walk so it can never be pressed twice.
+    # Take the prompt and its originating window from one accessibility
+    # snapshot. Both expose "New note", but only the prompt may be pressed.
     exclude = app.root if shell.bus_name == app.bus_name else None
     accepted = False
+    buttons = []
     deadline = time.monotonic() + START_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
-        try:
-            tree = shell.tree(SHELL_TREE_NODE_LIMIT, exclude=exclude)
-        except CheckError:
-            # The prompt can replace part of the tree during a walk.
-            time.sleep(POLL_SECONDS)
-            continue
-        buttons = shell.clickable(tree, action)
+        labels = window_nodes(shell, exclude=exclude)
+        buttons = [
+            path for path, (name, _) in labels.items()
+            if name == action and shell.offers_click(path) and shell.has_bounds(path)
+        ]
         if accepted:
             if not buttons:
                 return
         elif len(buttons) == 1:
-            shell.click(tree, action)
+            shell.activate(buttons, action, rendered=False)
             accepted = True
         time.sleep(POLL_SECONDS * 4)
     if accepted:
         raise CheckError(f"the shell confirmation for {action!r} stayed open")
-    raise CheckError(f"the shell did not offer a unique confirmation for {action!r}")
+    raise CheckError(f"the shell offered {len(buttons)} confirmations for {action!r}")
 
 
 def settings_device_code(address: str) -> str:
     """Copy a one-use ticket from Settings in the disposable issuing guest."""
-    bus, pid = open_in_session(address, SETTINGS_APP_NAME)
+    bus, _ = open_in_session(address, SETTINGS_APP_NAME, package=SETTINGS_APP_ID)
+    settings = AtspiClient(address, bus)
     try:
-        settings = AtspiClient(address, bus)
         select_settings_pane(settings, "Devices and access")
         try:
             click_in_app(address, bus, "Add a device", START_TIMEOUT_SECONDS)
@@ -1212,7 +1222,9 @@ def settings_device_code(address: str) -> str:
             time.sleep(POLL_SECONDS * 4)
         raise CheckError("Copy code did not put a device ticket on the clipboard")
     finally:
-        close_app(pid)
+        # End the pairing view before the shared desktop reaches the new
+        # device. Killing a hosted process leaves its Settings tab behind.
+        close_package_window(settings, SETTINGS_APP_ID)
 
 
 def settings_network(client: AtspiClient) -> None:
@@ -1264,7 +1276,9 @@ def text_reply(reply: str) -> str | None:
     return match.group(1).replace("\\'", "'").replace("\\\\", "\\")
 
 
-def window_nodes(client: AtspiClient) -> dict[str, tuple[str, list[str]]]:
+def window_nodes(
+    client: AtspiClient, *, exclude: str | None = None,
+) -> dict[str, tuple[str, list[str]]]:
     """Read names and interfaces in one round trip, scoped to this window.
 
     The session hosts multiple windows on one bus. Follow the parent links
@@ -1281,18 +1295,23 @@ def window_nodes(client: AtspiClient) -> dict[str, tuple[str, list[str]]]:
         path = obj[1]
         children.setdefault(parent[1], []).append(path)
         nodes[path] = (name, interfaces)
-    if client.root == ROOT_PATH:
+    if client.root == ROOT_PATH and exclude is None:
         return nodes
-    if client.root not in nodes:
+    if client.root != ROOT_PATH and client.root not in nodes:
         raise CheckError(f"window {client.root} missing from the AT-SPI cache")
     result = {}
-    pending = [client.root]
+    pending = [client.root] if client.root in nodes else list(children.get(client.root, ()))
     while pending:
         path = pending.pop()
-        if path not in result:
+        if path != exclude and path not in result:
             result[path] = nodes[path]
             pending.extend(children.get(path, ()))
     return result
+
+
+def read_text(client: AtspiClient, path: str) -> str | None:
+    reply = client.call(path, "org.a11y.atspi.Text.GetText", "--", "0", "-1", check=False)
+    return text_reply(reply)
 
 
 def text_nodes(client: AtspiClient) -> dict[str, str]:
@@ -1301,8 +1320,7 @@ def text_nodes(client: AtspiClient) -> dict[str, str]:
     for path, (_, interfaces) in window_nodes(client).items():
         if "org.a11y.atspi.Text" not in interfaces:
             continue
-        reply = client.call(path, "org.a11y.atspi.Text.GetText", "--", "0", "-1", check=False)
-        text = text_reply(reply)
+        text = read_text(client, path)
         if text is not None:
             texts[path] = text
     return texts
@@ -1332,6 +1350,11 @@ def prepare_typing(
     client = AtspiClient(address, bus_name)
     new_note = (app_name, create) == ("Notes", "New note")
     try:
+        if new_note:
+            # The first layout exposes the toolbar before the compositor
+            # has mapped this window. Wait for the button to take focus
+            # before asking the shell to confirm the action.
+            click_in_app(address, bus_name, create, START_TIMEOUT_SECONDS, focus_only=True)
         click_in_app(address, bus_name, create, START_TIMEOUT_SECONDS)
         if new_note:
             confirm_shell_action(shell_client(address), client, create)
@@ -1339,15 +1362,26 @@ def prepare_typing(
         # The prompt can disappear before the new editor replaces the old
         # one. A focused block in the previous note is unsafe to type into.
         title = None
+        block_lengths = []
         deadline = time.monotonic() + START_TIMEOUT_SECONDS
         while True:
             try:
                 labels = app_labels(client)
                 title = labels.get(client.root)
                 if not new_note or title == "Untitled":
-                    target = next((path for path, name in labels.items()
-                                   if is_typing_target(client, path, name, field)), None)
-                    if target:
+                    targets = [
+                        path for path, name in labels.items()
+                        if is_typing_target(client, path, name, field)
+                    ]
+                    # Previous notes can also be Untitled. A new Notes
+                    # document starts with a single empty paragraph.
+                    if new_note:
+                        blocks = [read_text(client, path) for path in targets]
+                        block_lengths = [len(text) if text is not None else None for text in blocks]
+                        if blocks != [""]:
+                            targets = []
+                    if targets:
+                        target = targets[0]
                         if not client.focused(target):
                             client.call(target, "org.a11y.atspi.Component.GrabFocus")
                         if client.focused(target):
@@ -1358,7 +1392,8 @@ def prepare_typing(
             if time.monotonic() >= deadline:
                 raise CheckError(
                     f"{app_name}: {create!r} did not focus the new editor; "
-                    f"window {title!r}, field {field!r}; session log: {app_log(app_name)}"
+                    f"window {title!r}, field {field!r}, block lengths {block_lengths}; "
+                    f"session log: {app_log(app_name)}"
                 )
             time.sleep(POLL_SECONDS * 4)
     except CheckError:
@@ -1406,14 +1441,11 @@ def check_present(address: str, state: Path, app_name: str, name: str) -> None:
 
 
 def check_typed(
-    address: str, state: Path, expected: str, status: str | None = None, min_chars: int | None = None,
+    address: str, state: Path, expected: str, status: str | None = None,
     *, keep_open: bool = False,
 ) -> None:
     """The document opened by `prepare_typing` holds exactly EXPECTED and,
-    with STATUS, the app names its save state STATUS and no other. With
-    MIN_CHARS, a text node holding at least that many of the typed characters
-    is enough: long typing runs are judged by how much arrived, not by every
-    key."""
+    with STATUS, the app names its save state STATUS and no other."""
     bus_name, pid_text = state.read_text().split()
     pid = int(pid_text)
     client = AtspiClient(address, bus_name)
@@ -1425,14 +1457,8 @@ def check_typed(
                 texts = text_nodes(client)
             except CheckError:
                 texts = {}
-            if min_chars is not None and any(len(text) >= min_chars for text in texts.values()):
-                longest = max(len(text) for text in texts.values())
-                print(f"typed text reads back: {longest} of {len(expected)} characters")
-                if status is not None:
-                    check_save_status(client, status, time.monotonic() + SAVE_TIMEOUT_SECONDS)
-                return
             if expected in texts.values():
-                print(f"typed text reads back exactly: {expected!r}")
+                print(f"typed text reads back exactly ({len(expected)} characters)")
                 if status is not None:
                     # Saving starts once the typing ends: the save state gets
                     # its own window rather than what reading the text left.
@@ -1484,10 +1510,14 @@ def reopen_history(address: str, app_name: str, package: str, expect_text: str) 
         print(startup)
         deadline = time.monotonic() + START_TIMEOUT_SECONDS
         texts: dict[str, str] = {}
-        while not any(expect_text in text for text in texts.values()):
+        while expect_text not in texts.values():
             if time.monotonic() >= deadline:
-                seen = sorted({text[:80] for text in texts.values() if text})
-                raise CheckError(f"{app_name} reopened without the typed note; it shows {seen!r}")
+                longest = max(texts.values(), key=len, default="")
+                common = len(os.path.commonprefix((longest, expect_text)))
+                raise CheckError(
+                    f"{app_name} reopened with {len(longest)} characters, "
+                    f"expected {len(expect_text)}; first {common} match"
+                )
             time.sleep(POLL_SECONDS * 4)
             try:
                 texts = text_nodes(client)
@@ -1644,11 +1674,6 @@ def open_search_field(shell: AtspiClient) -> str:
     return wait_for_search_field(shell)
 
 
-def field_text(shell: AtspiClient, path: str) -> str:
-    reply = shell.call(path, "org.a11y.atspi.Text.GetText", "--", "0", "-1", check=False)
-    return text_reply(reply) or ""
-
-
 def osk_search(address: str, fifo: Path) -> None:
     """Tap the search field on the touchscreen FIFO drives; the on-screen
     keyboard must start and show, and tapping three of its letter keys must
@@ -1669,7 +1694,9 @@ def osk_search(address: str, fifo: Path) -> None:
         if not rect or rect[2] <= 0 or rect[3] <= 0:
             raise CheckError(f"the search field has no on-screen extents: {rect}")
         centre = (rect[0] + rect[2] / 2, rect[1] + rect[3] / 2)
-        before = field_text(shell, field)
+        before = read_text(shell, field)
+        if before is None:
+            raise CheckError("could not read the search field before tapping")
         tap(*centre)
         # The keyboard is a session view. Use its actual letter keys so the
         # test follows the layout and scale the person sees.
@@ -1688,15 +1715,21 @@ def osk_search(address: str, fifo: Path) -> None:
             if not rect or rect[2] <= 0 or rect[3] <= 0:
                 raise CheckError(f"no touch target for {letter!r}: {rect}")
             targets.append((kx + rect[0] + rect[2] / 2, ky + rect[1] + rect[3] / 2))
-        # Each stroke updates suggestions and can replace both the keys and
-        # the query field. Tap in sequence, then read the current field.
-        for x, y in targets:
+        # A FIFO write queues a tap. Wait for the field to reflect each
+        # one before sending the next, even when Search replaces the field.
+        expected = before
+        deadline = time.monotonic() + START_TIMEOUT_SECONDS
+        for letter, (x, y) in zip(word, targets, strict=True):
             tap(x, y)
-            time.sleep(0.4)
-        field = wait_for_search_field(shell)
-        text = field_text(shell, field)
-        if text != before + word:
-            raise CheckError(f"tapped {word!r}, expected {before + word!r}, read {text!r}")
+            expected += letter
+            while True:
+                text = read_text(shell, field)
+                if text == expected:
+                    break
+                if time.monotonic() >= deadline:
+                    raise CheckError(f"tapped {letter!r}, expected {expected!r}, read {text!r}")
+                time.sleep(POLL_SECONDS)
+                field = search_field(shell) or field
         print(f"on-screen keyboard typed {text!r} into the search field")
     finally:
         with fifo.open("w") as touch:
@@ -1774,10 +1807,6 @@ def main() -> int:
     typed.add_argument("--keep-open", action="store_true", help="leave the document open after checking it")
     typed.add_argument("--state", type=Path, required=True)
     typed.add_argument("--status", help="the save state the app must name once the text reads back")
-    typed.add_argument(
-        "--min-chars", type=int,
-        help="accept a text node holding at least this many characters instead of exactly TEXT",
-    )
     history = sub.add_parser(
         "reopen-history",
         help="open APP_NAME again, require the typed note, time opening History",
@@ -1872,7 +1901,7 @@ def main() -> int:
             prepare_typing(address, args.app_name, args.create, args.state, args.field)
             return 0
         if args.command == "typed":
-            check_typed(address, args.state, args.text, args.status, args.min_chars, keep_open=args.keep_open)
+            check_typed(address, args.state, args.text, args.status, keep_open=args.keep_open)
             return 0
         if args.command == "reopen-history":
             reopen_history(address, args.app_name, args.package, args.expect_text)
@@ -1918,11 +1947,10 @@ def main() -> int:
                 scenarios.remove(selected)
                 scenarios.insert(0, selected)
         network = args.command == "scenario" and args.settings_network
-        settings_id = "so.tilo.settings"
-        if network and not any(s.app_id == settings_id for s in scenarios):
+        if network and not any(s.app_id == SETTINGS_APP_ID for s in scenarios):
             raise CheckError("--settings-network requires the signed Settings scenario")
         for candidate in scenarios:
-            exercise(candidate, address, check_network=network and candidate.app_id == settings_id)
+            exercise(candidate, address, check_network=network and candidate.app_id == SETTINGS_APP_ID)
     except CheckError as error:
         print(f"AT-SPI external-client failed: {error}", file=sys.stderr)
         return 1

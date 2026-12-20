@@ -100,7 +100,7 @@ trap cleanup EXIT
 
 open_notes() {
   local opened=""
-  tilo open notes || fail "tilo open notes failed"
+  tilo open "$1" || fail "tilo open $1 failed"
   for _ in $(seq 1 60); do
     opened=$(notes_windows) || fail "windows read failed"
     [[ -n $opened ]] && break
@@ -116,7 +116,7 @@ open_notes() {
 
 case ${1:-} in
   --reply-to)
-    # Use the same window the joined desktop opened through the launcher.
+    # Use the Notes window opened on the joined desktop.
     [[ $# == 3 ]] || fail "expected --reply-to NOTE REPLY"
     opened=$(notes_windows) || fail "windows read failed"
     [[ -n $opened ]] || fail "no Notes window on the joined desktop"
@@ -124,14 +124,18 @@ case ${1:-} in
     title=${3:?missing reply title}
     ;;
   --find-note)
-    # The issuer can already have a window through the shared desktop.
-    open_notes
+    # This is the issuer's last check. Leave the joined device's editor
+    # alone, including when its tab arrives while the issuer opens Notes.
+    trap - EXIT
+    opened=$(notes_windows) || fail "windows read failed"
+    [[ -n $opened ]] || open_notes so.tilo.notes
     find_note "${2:?missing note title}"
+    echo "admin actions: the issuer found the joined device's reply"
     exit 0
     ;;
   *)
     close_notes || fail "Notes was open before the check and did not close"
-    open_notes
+    open_notes notes
     title="${1:-Admin check $(date +%s)}"
     ;;
 esac

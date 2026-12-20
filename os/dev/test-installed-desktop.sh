@@ -370,8 +370,8 @@ long_note_history() {
   long_note=$(python3 -c 'words = "sidebar flickers when a note is renamed twice then the search field loses focus "; print((words * (2000 // len(words) + 1))[:2000])')
   "$vm" test installed-atspi-apps.sh 'type-into Notes "New note" --field "Block text" --state /tmp/notes-history'
   "$vm" type "$long_note"
-  "$vm" test installed-atspi-apps.sh "typed '$long_note' --state /tmp/notes-history --status Saved --min-chars 1800"
-  "$vm" test installed-atspi-apps.sh "reopen-history Notes so.tilo.notes --expect-text '${long_note:0:12}'" \
+  "$vm" test installed-atspi-apps.sh "typed '$long_note' --state /tmp/notes-history --status Saved"
+  "$vm" test installed-atspi-apps.sh "reopen-history Notes so.tilo.notes --expect-text '$long_note'" \
     | tee "$out/notes-history.log"
 }
 
