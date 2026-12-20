@@ -2170,9 +2170,9 @@ button.w-change-mark {
     transition: background-color var(--tilo-fade) ease, border-color var(--tilo-fade) ease,
       box-shadow var(--tilo-fade) ease, scale var(--tilo-move) var(--tilo-settle);
   }
-  .w-grid > .w-card.interactive:active:not(:has(button:active)) {
+  .w-grid > .w-card.interactive:active:not(:has(:is(button, a, input):active)) {
     scale: .985;
-    transition-duration: 70ms;
+    transition-duration: 0s, 0s, 0s, 70ms;
   }
 }
 @media (hover: hover) {
@@ -2180,9 +2180,11 @@ button.w-change-mark {
     background: var(--tilo-hover);
     box-shadow: 0 2px 6px rgb(0 0 0 / 7%);
   }
+  .w-card.interactive.selected:hover { background: var(--tilo-selected-hover, var(--tilo-selected)); }
 }
-.w-card.interactive:active {
-  background: var(--tilo-pressed, var(--tilo-selected));
+.w-card.interactive:active:not(:has(:is(button, a, input):active)) {
+  background: var(--tilo-press, var(--tilo-selected));
+  &.selected { background: var(--tilo-selected-hover, var(--tilo-selected)); }
   transition-duration: 0s;
 }
 /* A grid selection is a separate target. Fit the illustration

@@ -196,7 +196,7 @@ pub(crate) fn paint_surface(
     interaction: Interaction,
     fill: Color,
     selected: bool,
-    pressable: bool,
+    control_edge: bool,
 ) {
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
         return;
@@ -206,7 +206,7 @@ pub(crate) fn paint_surface(
     // Content cards frame an object. Only a card that is itself a
     // control needs the stronger boundary against the surrounding page.
     if selected
-        || pressable
+        || control_edge
         || theme.colors_are_forced()
         || theme.tokens.colors.palette.high_contrast
     {
@@ -968,7 +968,9 @@ impl Widget for Card {
             state,
             fill,
             self.selected,
-            self.activation.is_bound(),
+            // A tile with its own corner controls frames content like a
+            // document thumbnail. Keep its full lift and focus ring.
+            self.activation.is_bound() && !self.has_tools,
         );
         let inner = theme.on_ground(fill);
         self.parts.draw(&mut tilo_ui_base::draw::DrawCtx::new(

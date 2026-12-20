@@ -5541,6 +5541,44 @@ test('a narrow desktop keeps page gutters, card actions and disclosure rows alig
   assert.deepEqual(result, [true,true,true,true,true,true]);
 });
 
+test('a selected tile keeps its tint and only the tile itself depresses', async t => {
+  const tab = await fixture(t, null, {}, {
+    args: ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'],
+  });
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const [tile, corner] = await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    document.body.innerHTML = '<div class="w-grid" style="--tilo-selected:blue;--tilo-selected-hover:navy;' +
+      '--tilo-hover:gray;--tilo-press:black;--tilo-fade:100ms;--tilo-move:200ms;--tilo-settle:ease">' +
+      '<section class="w-card interactive selected" style="height:140px;width:220px">Workshop' +
+      '<div class="w-hover-toolbar"><button class="w-btn icon-only">Deselect</button></div></section></div>';
+    const card = document.querySelector('section');
+    window.tileState = async () => {
+      const style = getComputedStyle(card);
+      await Promise.all(card.getAnimations().map(a => a.finished));
+      return [style.backgroundColor, style.scale];
+    };
+    return [card, card.querySelector('button')].map(el => {
+      const r = el.getBoundingClientRect();
+      return {x:r.left+r.width/2,y:r.top+r.height/2};
+    });
+  })()`);
+  const mouse = (type, point) => tab.send('Input.dispatchMouseEvent', {type,...point,button:'left',clickCount:1});
+  await mouse('mouseMoved', corner);
+  const hovered = await tab.evaluate('tileState()');
+  assert.deepEqual(hovered, ['rgb(0, 0, 128)', 'none']);
+  await mouse('mousePressed', corner);
+  assert.deepEqual(await tab.evaluate('tileState()'), hovered);
+  await mouse('mouseReleased', corner);
+  await mouse('mouseMoved', tile);
+  await mouse('mousePressed', tile);
+  const [tint, scale] = await tab.evaluate('tileState()');
+  assert.equal(tint, hovered[0]);
+  assert.ok(Number(scale) < 1);
+  await mouse('mouseReleased', tile);
+  assert.deepEqual(await tab.evaluate('tileState()'), hovered);
+});
+
 test('file grid keys follow resized rows without opening files or taking toolbar keys', async t => {
   const tab = await fixture(t, `
     export default function init() {}
