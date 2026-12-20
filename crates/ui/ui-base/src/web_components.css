@@ -426,7 +426,11 @@ html, body {
   & > .w-text { min-width: 0; overflow-wrap: anywhere; }
   @media (any-pointer: coarse) {
     & > .w-menu-wrap > .w-btn, & > .w-btn.icon-only { height: 44px; }
-    & > .w-btn.icon-only { width: 44px; }
+    & > .w-btn.icon-only, & > .w-menu-wrap > .w-btn.icon-only {
+      width: 44px;
+      & > .tilo-glyph { width: 20px; height: 20px; flex: none; stroke-width: 1.75; }
+    }
+    & > .w-menu-wrap:has(> .w-btn.icon-only) { flex: none; }
   }
 }
 @container draft-pane (width < 350px) {
@@ -440,6 +444,11 @@ html, body {
     > .w-spacer + .w-row, > .w-menu-wrap ~ .w-menu-wrap ~ .w-menu-wrap
   )) {
     gap: 3px !important;
+    /* When the effort control folds to its icon the model can use
+       regular type and enough inset for the provider mark. */
+    & > .w-menu-wrap:has(+ .w-menu-wrap > .w-btn.icon-only) > .w-btn {
+      padding-inline: 10px; gap: 6px; font-size: 13px;
+    }
     & > .w-menu-wrap ~ .w-menu-wrap > .w-btn:not(.icon-only) > .tilo-glyph:has(+ span:not(:empty)) {
       display: none;
     }
@@ -3806,7 +3815,7 @@ button.w-change-mark {
     @media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) and (forced-colors: none) {
       & > .w-msg[data-agent]:not(:nth-last-child(1 of .w-msg[data-agent])) {
         & > .w-row:has(> .w-btn[data-icon="copy"] + .w-btn[data-icon="reply"]):not(
-          :has(> :is(.toggled, [aria-pressed="true"], [aria-expanded="true"]))
+          :has(> :is(.toggled, [data-copied], [aria-pressed="true"], [aria-expanded="true"]))
         ),
         & > .w-msg-head > .w-msg-time {
           .w-msg:not(:hover, :focus-within) > &, .w-msg:not(:hover, :focus-within) > .w-msg-head > & {
@@ -3865,9 +3874,11 @@ button.w-change-mark {
         background: transparent;
       }
       &:hover:enabled { background: var(--tilo-hover); }
+      & > .tilo-glyph { width: 18px; height: 18px; flex: none; stroke-width: 1.75; }
       @media (any-pointer: coarse) {
         width: 44px;
         height: 44px;
+        & > .tilo-glyph { width: 20px; height: 20px; }
       }
       @media (prefers-reduced-motion: no-preference) {
         & > .tilo-glyph {
@@ -6002,6 +6013,21 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   height: 32px;
   min-width: 7.75em;
   font-size: 13px;
+}
+/* Keep focus, tooltip and hit target on the same Copy button. */
+.w-msg .w-btn.icon-only[data-icon="copy"][data-copied] {
+  & > svg { display: none; }
+  &::after {
+    content: "";
+    width: 7px; height: 13px;
+    border: solid var(--tilo-success, currentColor);
+    border-width: 0 2px 2px 0;
+    rotate: 45deg;
+    translate: 0 -2px;
+    @media (prefers-reduced-motion: no-preference) {
+      animation: code-confirm var(--tilo-move, 160ms) var(--tilo-settle, ease-out);
+    }
+  }
 }
 :is(.w-code-copy,.w-prop-copy)[data-copied] { color: var(--tilo-success); background: var(--tilo-success-wash); }
 :is(.w-code-copy,.w-prop-copy):not([data-copied]) > svg + svg,

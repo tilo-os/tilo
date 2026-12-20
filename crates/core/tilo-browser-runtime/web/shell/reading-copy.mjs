@@ -26,6 +26,36 @@ export function readingCopies(surface, onToast) {
     if (pane) pane.scrollTop += anchor.getBoundingClientRect().top - top;
   }
 
+  // A later attempt owns the control, even when the first clipboard
+  // write settles last. Icon buttons keep their accessible label.
+  function begin(button, current, label) {
+    copies.get(button)?.reset();
+    const original = label?.textContent;
+    let timer;
+    const attempt = {
+      current: () => surface.contains(button) && current(),
+      reset() {
+        clearTimeout(timer);
+        copies.delete(button);
+        if (button.hasAttribute('data-copied')) {
+          delete button.dataset.copied;
+          if (label) label.textContent = original;
+        }
+      },
+      finish(showConfirmation) {
+        if (copies.get(button) !== attempt) return false;
+        if (!attempt.current()) { attempt.reset(); return false; }
+        if (!showConfirmation) { attempt.reset(); return true; }
+        if (label) label.textContent = button.dataset.copyDone || 'Copied';
+        button.dataset.copied = 'true';
+        timer = setTimeout(attempt.reset, 1800);
+        return true;
+      },
+    };
+    copies.set(button, attempt);
+    return attempt;
+  }
+
   async function copyReading(button) {
     const code = button.hasAttribute('data-copy-code');
     const text = () => {
@@ -46,43 +76,21 @@ export function readingCopies(surface, onToast) {
       return source?.value ?? source?.textContent;
     };
     const value = text();
-    const previous = copies.get(button);
-    previous?.reset();
-    const label = button.querySelector('span') ?? button;
-    const original = label.textContent;
-    let timer;
-    const attempt = {current: () => surface.contains(button) && text() === value, reset() {
-      clearTimeout(timer);
-      copies.delete(button);
-      if (button.hasAttribute('data-copied')) {
-        delete button.dataset.copied;
-        label.textContent = original;
-      }
-    }};
-    copies.set(button, attempt);
+    const attempt = begin(button, () => text() === value, button.querySelector('span') ?? button);
     try {
       if (value == null) throw Error('Missing copy source');
       await doc.defaultView.navigator.clipboard.writeText(value);
     } catch {
-      if (copies.get(button) !== attempt) return;
-      attempt.reset();
-      if (!surface.contains(button)) return;
-      onToast(button.dataset.copyFailure || 'Could not copy to clipboard');
+      if (attempt.finish(false)) onToast(button.dataset.copyFailure || 'Could not copy to clipboard');
       return;
     }
-    if (copies.get(button) !== attempt) return;
-    if (!attempt.current()) return attempt.reset();
-    if (!code && !button.dataset.copyDone) {
-      attempt.reset();
-      onToast('Copied to clipboard');
-      return;
-    }
-    label.textContent = button.dataset.copyDone || 'Copied';
-    button.dataset.copied = 'true';
-    timer = setTimeout(attempt.reset, 1800);
+    const inline = code || !!button.dataset.copyDone;
+    if (attempt.finish(inline) && !inline) onToast('Copied to clipboard');
   }
 
   return {
+    beginIcon(button, current) { return begin(button, current); },
+    clear(button) { copies.get(button)?.reset(); },
     handle(event) {
       const button = event.target?.closest?.('[data-copy-code], [data-copy-text], .w-code-wrap');
       if (!button || !surface.contains(button)) return false;

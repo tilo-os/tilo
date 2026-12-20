@@ -11044,11 +11044,18 @@ test('a landscape draft returns a line to the conversation without covering the 
       tools.querySelector('.tilo-glyph').setAttribute('fill', 'currentColor');
       const legible = labels.every(label => label.scrollWidth <= label.clientWidth &&
         box(label.parentElement).height >= 44 && box(label).width > 50);
+      const picker = labels[1].parentElement;
+      picker.classList.add('icon-only');
+      labels[1].remove();
+      const touchPicker = box(picker).width >= 44 && box(picker).height >= 44 &&
+        box(picker).top === box(labels[0].parentElement).top && tools.scrollWidth <= tools.clientWidth;
+      picker.append(labels[1]);
+      picker.classList.remove('icon-only');
       for (const icon of tools.querySelectorAll(".tilo-glyph")) icon.remove();
       labels[0].textContent = 'Provider-'.repeat(14);
-      return {compact, wholeLines, fits, reachable, narrow, legible, kept:document.activeElement === field && field.selectionEnd === 8};
+      return {compact, wholeLines, fits, reachable, narrow, legible, touchPicker, kept:document.activeElement === field && field.selectionEnd === 8};
     })()`);
-    assert.deepEqual(result, {compact:true, wholeLines:true, fits:true, reachable:true, narrow:true, legible:true, kept:true}, dir);
+    assert.deepEqual(result, {compact:true, wholeLines:true, fits:true, reachable:true, narrow:true, legible:true, touchPicker:true, kept:true}, dir);
   }
 });
 
@@ -11127,15 +11134,16 @@ test('short touch panes keep wrapped Assistant starters clear of the draft in bo
 });
 
 test('copying a Chat reply from Assistant writes only the addressed text in the click', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `
     export default function init() {}
     export function web_open_app() {
-      return JSON.stringify({ok:true,handle:1,body:
+      return JSON.stringify({ok:true,handle:1,css:${JSON.stringify(css)},body:
         '<div class="w-msg" data-resource="root/old"><article class="w-reading"><p>Earlier</p></article></div>'+
         '<div class="w-msg" data-resource="root/current"><blockquote>Question</blockquote>'+
         '<article class="w-reading"><p>Try this</p><div class="w-code-block"><button>Copy code</button>'+
         '<pre><code>  first&#10;  second</code></pre></div></article><div>Activity</div>'+
-        '<button data-k="copy" data-a="fire" data-ev="press">Copy text</button></div>'});
+        '<button class="w-btn icon-only" data-icon="copy" aria-label="Copy text" data-k="copy" data-a="fire" data-ev="press"><svg class="tilo-glyph"></svg></button></div>'});
     }
     export function web_act() { return JSON.stringify({ok:true,pressed:[{
       call_id:'copy-1',app:'so.tilo.chat',resource:'tl:so.tilo.chat:root/'+window.key,action:'copy_text'
@@ -11152,19 +11160,35 @@ test('copying a Chat reply from Assistant writes only the addressed text in the 
     Object.defineProperty(navigator,'clipboard',{value:{writeText(value){
       if (window.refuse) throw Error('denied');
       writes.push(value);
+      if (window.slow) return new Promise(resolve => window.confirmWrite = resolve);
     }}});
     await new Promise(onReady=>window.app=mountTilolangApp({container:document.body,appId:'so.tilo.assistant',
       appDir:'apps/tl/assistant',client:{onChanges(){return ()=>{};},invoke(...args){requests.push(args);}},onReady}));
-    window.copy = () => document.querySelector('[data-k="copy"]').click();
+    window.trigger = document.querySelector('[data-k="copy"]');
+    window.copy = () => trigger.click();
+    trigger.focus();
+    window.width = trigger.offsetWidth;
+    window.confirmed = () => trigger.hasAttribute('data-copied') &&
+      !trigger.firstElementChild.getClientRects().length &&
+      getComputedStyle(trigger,'::after').content !== 'none';
   })()`);
   assert.deepEqual(await tab.evaluate('window.copy(); writes'),['Try this\n\n  first\n  second']);
   await tab.waitFor('completed.length===1');
+  assert.ok(await tab.evaluate('confirmed() && trigger === document.activeElement && width === trigger.offsetWidth'));
   await tab.evaluate("key='old';window.copy()");
   await tab.waitFor('completed.length===2');
+  assert.ok(await tab.evaluate('!confirmed()'));
   await tab.evaluate("key='current';window.refuse=true;window.copy()");
   await tab.waitFor('completed.length===3');
   assert.deepEqual(await tab.evaluate('[completed,writes.length,requests.length]'),
     [[['copy-1',true],['copy-1',false],['copy-1',false]],1,0]);
+  assert.ok(await tab.evaluate('!confirmed() && trigger.firstElementChild.getClientRects().length === 1'));
+  await tab.evaluate('refuse=false;window.slow=true;window.copy()');
+  await tab.waitFor('!!window.confirmWrite', {timeout:3000});
+  assert.ok(await tab.evaluate('!confirmed()'));
+  await tab.evaluate("trigger.closest('.w-msg').querySelector('p').textContent='Updated';confirmWrite()");
+  await tab.waitFor('completed.length===4');
+  assert.ok(await tab.evaluate('!confirmed()'));
   await tab.evaluate('app.dispose()');
 });
 

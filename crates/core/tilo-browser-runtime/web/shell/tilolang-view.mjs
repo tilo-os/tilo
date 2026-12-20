@@ -715,6 +715,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
         existing.dataset.k === next.dataset.k && existing.dataset.record === next.dataset.record) continue;
     if (attr === 'aria-busy' && existing.matches('textarea.w-rich-input[data-submit]') &&
         existing.dataset.record === next.dataset.record && existing.dataset.k === next.dataset.k) continue;
+    if (attr === 'data-copied' && next.dataset.icon === 'copy' && existing.dataset.k === next.dataset.k) continue;
     if (attr === 'disabled' && existing.classList.contains('w-tool-page')) continue;
     if ((attr === 'data-paged' || attr === 'data-slots') && existing.classList.contains('document-tools')) continue;
     if ((attr === 'data-show' || attr === 'data-step-visible') && existing.classList.contains('w-history-jump')) continue;
@@ -8901,6 +8902,7 @@ export function mountTilolangApp({
       tools = documentTools(surface, () => !disposed && pressVisible(host, surface, windowBar) &&
         !client?.peer?.actions?.retired?.aborted);
     }
+    copies.reconcile();
     tools?.refresh();
     paths?.disconnect();
     if (features.has('w-path-lines')) {
@@ -9194,6 +9196,8 @@ export function mountTilolangApp({
   // Clipboard writes must start in the click gesture. A streamed reply may
   // replace the code while the browser is waiting for permission.
   async function copyMessage(control, resource) {
+    const button = control.closest('button.icon-only[data-icon="copy"]');
+    if (button) copies.clear(button);
     const menu = control.closest('[data-menu-for]')?.dataset.menuFor;
     const message = control.closest('.w-msg') ?? (menu &&
       surface.querySelector('.w-msg[data-ctx-menu="' + CSS.escape(menu) + '"]'));
@@ -9209,7 +9213,14 @@ export function mountTilolangApp({
       ).join('\n\n')
     ).join('\n\n');
     if (!text) return {ok:false, error:'No message text to copy.'};
-    return copyText(text);
+    const source = message.dataset.resource;
+    const content = () => [...message.querySelectorAll(':scope > .w-reading')].map(el => el.textContent).join('\n');
+    const original = button && content();
+    const feedback = button && copies.beginIcon(button, () => message.contains(button) &&
+      message.dataset.resource === source && content() === original);
+    const result = await copyText(text);
+    feedback?.finish(result.ok);
+    return result;
   }
 
   async function copyText(text) {
