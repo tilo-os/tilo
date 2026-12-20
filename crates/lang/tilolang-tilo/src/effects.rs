@@ -326,6 +326,8 @@ fn withheld(shown: &mut Json, host: &Host, reads: &dyn Fn(&ResourceRef) -> bool)
     }
 }
 
+type SourceReader<'a> = dyn Fn(&ResourceRef) -> Option<(String, ResourceRef)> + 'a;
+
 impl Host {
     /// Answer `effect` for `caller`, the actor the API admitted (the person at the window
     /// when `None`). An agent's code is written by its own actor, so what it applies to
@@ -595,8 +597,17 @@ impl Host {
         ask: &ReadAsk,
         reads: &dyn Fn(&ResourceRef) -> bool,
     ) -> Result<Json, String> {
+        self.read_with_sources(ask, reads, &|_| None)
+    }
+
+    fn read_with_sources(
+        &self,
+        ask: &ReadAsk,
+        reads: &dyn Fn(&ResourceRef) -> bool,
+        source: &SourceReader<'_>,
+    ) -> Result<Json, String> {
         let before = self.store().content_failures();
-        let reply = self.project_resource(ask, reads)?;
+        let reply = self.project_resource(ask, reads, source)?;
         if self.store().content_failures() != before {
             return Err("The saved record content is unavailable.".to_owned());
         }
@@ -607,6 +618,7 @@ impl Host {
         &self,
         ask: &ReadAsk,
         reads: &dyn Fn(&ResourceRef) -> bool,
+        source: &SourceReader<'_>,
     ) -> Result<Json, String> {
         use crate::meta::MetaExt as _;
         // The API may already have resolved the delegate to the person whose grants
@@ -680,7 +692,7 @@ impl Host {
                 } else {
                     &whole
                 };
-                self.page(&at, &field.name, asked, reads)?
+                self.page(&at, &field.name, asked, reads, source)?
             } else {
                 let Ok(value) = runtime.read(&at, &field.id) else {
                     continue;
@@ -701,7 +713,7 @@ impl Host {
             out.insert("label".into(), json!(self.label_at(&at)));
             out.insert("item".into(), json!(item));
             out.insert("kind".into(), json!(package.meta.kind_of(&declared.name)));
-            out.insert("created".into(), self.created_json(&at, reads));
+            out.insert("created".into(), self.created_json(&at, reads, source));
         }
         Ok(read)
     }
@@ -864,7 +876,7 @@ impl Host {
             "id": item,
             "kind": package.meta.kind_of(&declared.name),
             "label": self.label_at(at),
-            "created": self.created_json(at, reads),
+            "created": self.created_json(at, reads, &|_| None),
             "fields": fields,
         }))
     }
@@ -883,7 +895,7 @@ impl Host {
                         "item": crate::naming::resource_id(&package.meta.app, &doc),
                         "kind": package.meta.kind_of(&type_name),
                         "title": self.label_at(&at),
-                        "created": self.created_json(&at, reads),
+                        "created": self.created_json(&at, reads, &|_| None),
                     })
                 })
             })
@@ -925,6 +937,7 @@ impl Host {
         field: &str,
         ask: &ReadAsk,
         reads: &dyn Fn(&ResourceRef) -> bool,
+        source: &SourceReader<'_>,
     ) -> Result<Json, String> {
         let mut matching = Vec::new();
         let mut from = None;
@@ -933,7 +946,28 @@ impl Host {
                 let Json::String(id) = value else {
                     return Err("`from` names a resource by its published id".to_owned());
                 };
-                from = Some(self.readable(id, reads)?.1);
+                let (app, path) = id
+                    .strip_prefix("tl:")
+                    .and_then(|rest| rest.split_once(':'))
+                    .ok_or_else(|| unknown(id))?;
+                let at = if self.loaded(app).is_some() {
+                    let at = self.readable(id, reads)?.1;
+                    if self.app_of_type(&at.ty).as_deref() != Some(app) {
+                        return Err(unknown(id));
+                    }
+                    at
+                } else {
+                    let probe =
+                        ResourceRef::parse_id(path, String::new()).ok_or_else(|| unknown(id))?;
+                    source(&probe)
+                        .filter(|(actual, _)| actual == app)
+                        .ok_or_else(|| unknown(id))?
+                        .1
+                };
+                if at.id_string() != path {
+                    return Err(unknown(id));
+                }
+                from = Some(at);
                 continue;
             }
             // A reference is matched by the resource it names, which the reader must read.
@@ -976,7 +1010,7 @@ impl Host {
         let items: Vec<Json> = page
             .items
             .iter()
-            .map(|item| self.row(item, &app, reads))
+            .map(|item| self.row(item, &app, reads, source))
             .collect();
         let mut out = serde_json::Map::new();
         out.insert("count".into(), json!(items.len()));
@@ -997,7 +1031,13 @@ impl Host {
     /// `READ_ITEMS`, and a nested collection its count alone, never its items. An item's own
     /// read keeps its text at `READ_TEXT_CHARS`; a page of rows costs what its rows cost, never
     /// what the collection holds.
-    fn row(&self, at: &ResourceRef, app: &str, reads: &dyn Fn(&ResourceRef) -> bool) -> Json {
+    fn row(
+        &self,
+        at: &ResourceRef,
+        app: &str,
+        reads: &dyn Fn(&ResourceRef) -> bool,
+        source: &SourceReader<'_>,
+    ) -> Json {
         let mut row = self.runtime().project_with(
             &tilolang_runtime::Value::resource(at),
             tilolang_runtime::project::ProjectOptions {
@@ -1020,14 +1060,19 @@ impl Host {
             });
             fields.insert("kind".into(), kind.map_or(Json::Null, Json::String));
             fields.insert("label".into(), json!(self.label_at(at)));
-            fields.insert("created".into(), self.created_json(at, reads));
+            fields.insert("created".into(), self.created_json(at, reads, source));
         }
         row
     }
 
     /// Who made `at`, when, and what from, as a read shows it: what it was made from only when
     /// the reader may read that.
-    fn created_json(&self, at: &ResourceRef, reads: &dyn Fn(&ResourceRef) -> bool) -> Json {
+    fn created_json(
+        &self,
+        at: &ResourceRef,
+        reads: &dyn Fn(&ResourceRef) -> bool,
+        source: &SourceReader<'_>,
+    ) -> Json {
         let Ok(Some(created)) = self.runtime().created(at) else {
             return Json::Null;
         };
@@ -1043,8 +1088,12 @@ impl Host {
                 .project(&tilolang_runtime::Value::Actor(created.owner)),
         );
         out.insert("at".into(), json!(created.at));
-        if let Some(from) = created.from.filter(|from| reads(from)) {
-            let app = self.app_of_type(&from.ty).unwrap_or_default();
+        if let Some(from) = created.from
+            && let Some(app) = match self.app_of_type(&from.ty) {
+                Some(app) => reads(&from).then_some(app),
+                None => source(&from).map(|(app, _)| app),
+            }
+        {
             out.insert(
                 "from".into(),
                 json!(crate::naming::resource_id(&app, &from.id_string())),
@@ -1076,10 +1125,41 @@ impl Host {
         args: &Json,
         reader: &tilolang_runtime::Actor,
     ) -> Result<Json, String> {
+        self.answer_read_with_sources(args, reader, |_| None)
+    }
+
+    /// Resolve provenance through the source record on the same workspace and policy.
+    /// No source app is installed or started by this read.
+    ///
+    /// # Errors
+    /// As for [`Self::answer_read`].
+    pub fn answer_read_with_sources(
+        &self,
+        args: &Json,
+        reader: &tilolang_runtime::Actor,
+        open: impl Fn(&str) -> Option<Host>,
+    ) -> Result<Json, String> {
         let ask = ReadAsk::of_arguments(args)?;
         // Who reads what is the policy's now, whichever host answers the read.
         self.follow_members();
-        let content = self.read_resource(&ask, &self.reads_for(reader))?;
+        let content = self.read_with_sources(&ask, &self.reads_for(reader), &|probe| {
+            let kind = self.store().record_kind(&probe.id_string())?;
+            let (app, _) = kind.strip_prefix("tl.")?.rsplit_once('.')?;
+            if self.loaded(app).is_some() {
+                return None;
+            }
+            let host = open(app)?;
+            host.follow_members();
+            let id = crate::naming::resource_id(app, &probe.id_string());
+            let (_, at) = host
+                .readable(&id, &|at| {
+                    !host.private_page_item(at) && host.reads_for(reader)(at)
+                })
+                .ok()?;
+            (host.app_of_type(&at.ty).as_deref() == Some(app)
+                && (probe.ty.is_empty() || probe.ty == at.ty || probe.ty == kind))
+                .then(|| (app.to_owned(), at))
+        })?;
         if ask.item.is_some() {
             return Ok(content);
         }

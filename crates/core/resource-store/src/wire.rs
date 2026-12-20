@@ -356,6 +356,11 @@ pub fn read_sourced(
         .map(Option::flatten)
     };
     Ok(match command {
+        Command::MadeFrom { ids } => {
+            Some(store.with_creation_history(ids, may_read, |held| {
+                made_from_reply(held, ids, may_read)
+            })?)
+        }
         Command::Content { kind, id } => Some(Reply::Content(content(kind, id)?)),
         Command::Contents { kind, ids } => Some(Reply::Contents(
             ids.iter()

@@ -7877,6 +7877,128 @@ mod store {
     }
 
     #[test]
+    fn a_format_three_snapshot_recovers_creation_links_from_the_document() {
+        use collab_types::store::wire::{Command, Reply};
+        use tilo_resource_store::{Origin, wire::read_sourced};
+        let mut store = issues();
+        let stamp = Stamp {
+            from: Some(Origin {
+                kind: ISSUE.into(),
+                id: "pier".into(),
+            }),
+            ..Stamp::default()
+        };
+        let doc = store
+            .put(ISSUE, "a", resource("board", "a", "Brief", "open"), &stamp)
+            .unwrap()
+            .pop()
+            .unwrap()
+            .doc;
+        let heads = store.index().heads(&doc).unwrap().to_vec();
+        let bytes = store.document(&doc).unwrap().save();
+        // Format 3 ended after names. Format 4 appends the source vector.
+        let mut old = store.snapshot(&doc).unwrap();
+        let suffix = postcard::to_allocvec(&vec!["pier"]).unwrap();
+        assert!(old.ends_with(&suffix));
+        old.truncate(old.len() - suffix.len());
+        assert_eq!(old[0], 4);
+        old[0] = 3;
+        let mut cold = issues();
+        assert!(!cold.restore(&doc, &old, &heads));
+        assert_eq!(cold.count(ISSUE, &[], &anyone), 0);
+        cold.load(&doc, &bytes).unwrap();
+        let ask = Command::MadeFrom {
+            ids: vec!["pier".into()],
+        };
+        let Some(Reply::MadeFrom(rows)) = read_sourced(&mut cold, &ask, &anyone).unwrap() else {
+            panic!()
+        };
+        assert_eq!(rows, vec![vec![(ISSUE.to_owned(), "a".to_owned())]]);
+    }
+
+    #[test]
+    fn snapshot_creation_links_read_the_saved_history() {
+        use collab_types::store::wire::{Command, Reply};
+        use tilo_resource_store::{Origin, wire::read_sourced};
+        let mut store = issues();
+        let mut doc = String::new();
+        for (id, source) in [("a", "pier"), ("b", "bay")] {
+            let stamp = Stamp {
+                from: Some(Origin {
+                    kind: ISSUE.into(),
+                    id: source.into(),
+                }),
+                ..Stamp::default()
+            };
+            doc = store
+                .put(ISSUE, id, resource("board", id, "Brief", "open"), &stamp)
+                .unwrap()
+                .pop()
+                .unwrap()
+                .doc;
+        }
+        let ask = Command::MadeFrom {
+            ids: vec!["bay".into(), "absent".into(), "pier".into()],
+        };
+        let check = |store: &mut Store| {
+            let Some(Reply::MadeFrom(rows)) = read_sourced(store, &ask, &anyone).unwrap() else {
+                panic!()
+            };
+            assert_eq!(
+                rows,
+                vec![
+                    vec![(ISSUE.to_owned(), "b".to_owned())],
+                    vec![],
+                    vec![(ISSUE.to_owned(), "a".to_owned())]
+                ]
+            );
+        };
+        check(&mut store);
+        let heads = store.index().heads(&doc).unwrap().to_vec();
+        let saved = store.snapshot(&doc).unwrap();
+        let bytes = store.document(&doc).unwrap().save();
+        let mut cold = Store::with_source(crate::WORKSPACE, Box::new(move |_| Some(bytes.clone())));
+        assert!(cold.restore(&doc, &saved, &heads));
+        assert_eq!(cold.in_memory(), 0);
+        check(&mut cold);
+        assert_eq!(cold.in_memory(), 0);
+        let resaved = cold.snapshot(&doc).unwrap();
+        assert!(cold.restore(&doc, &resaved, &heads));
+        check(&mut cold);
+        store.remove(ISSUE, "a", &Stamp::default()).unwrap();
+        let Some(Reply::MadeFrom(rows)) = read_sourced(&mut store, &ask, &anyone).unwrap() else {
+            panic!()
+        };
+        assert!(rows[2].is_empty());
+        store.take_back(&doc, &heads).unwrap();
+        check(&mut store);
+        let changed = store
+            .put(
+                ISSUE,
+                "c",
+                resource("board", "c", "Brief", "open"),
+                &Stamp::default(),
+            )
+            .unwrap();
+        assert_eq!(changed[0].doc, doc);
+        let later = store.document(&doc).unwrap().save();
+        let mut mismatch =
+            Store::with_source(crate::WORKSPACE, Box::new(move |_| Some(later.clone())));
+        assert!(mismatch.restore(&doc, &saved, &heads));
+        assert!(read_sourced(&mut mismatch, &ask, &anyone).is_err());
+        assert_eq!(mismatch.in_memory(), 0);
+        let mut missing = Store::with_source(crate::WORKSPACE, Box::new(|_| None));
+        assert!(missing.restore(&doc, &saved, &heads));
+        assert!(matches!(read_sourced(&mut missing, &ask, &|_| false),
+            Ok(Some(Reply::MadeFrom(rows))) if rows.iter().all(Vec::is_empty)));
+        assert!(read_sourced(&mut missing, &ask, &anyone).is_err());
+        missing.forget_document(&doc);
+        assert!(
+            matches!(read_sourced(&mut missing,&ask,&anyone), Ok(Some(Reply::MadeFrom(rows))) if rows.iter().all(Vec::is_empty))
+        );
+    }
+
+    #[test]
     fn a_snapshot_at_the_documents_heads_starts_without_reading_it() {
         let (kept, doc, bytes) = kept();
         let snapshot = kept.snapshot(&doc).unwrap();

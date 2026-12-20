@@ -75,6 +75,9 @@ impl Kept {
 /// A record opened for its reader, with the writes the workspace told of since it was read.
 struct Reading {
     opened: Opened,
+    /// A continuation belongs to this reading, including its reader and policy.
+    /// Reopening after eviction or restart cannot reuse a previous reading's mark.
+    revision: String,
     /// The policy it was opened under: a reading under another is opened again.
     policy: Option<Arc<WorkspacePolicy>>,
     /// The workspace's writes, subscribed to before the record was opened, so none it missed.
@@ -96,7 +99,7 @@ impl Kept {
         open: impl FnOnce(Record, Option<Arc<WorkspacePolicy>>) -> Result<Opened, String>
         + Send
         + 'static,
-        read: impl FnOnce(&Opened) -> R + Send + 'static,
+        read: impl FnOnce(&Opened, &str) -> R + Send + 'static,
     ) -> Result<R, String> {
         let key = (
             record.workspace().to_owned(),
@@ -108,7 +111,7 @@ impl Kept {
         let ask: Ask = Box::new(move |kept: &mut Option<Reading>| {
             let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let reading = current(kept, record, policy, open)?;
-                Ok(read(&reading.opened))
+                Ok(read(&reading.opened, &reading.revision))
             }));
             if ran.is_err() {
                 *kept = None;
@@ -163,6 +166,7 @@ fn current(
         let opened = open(record, policy.clone())?;
         *kept = Some(Reading {
             opened,
+            revision: uuid::Uuid::new_v4().to_string(),
             policy,
             writes,
         });
@@ -217,6 +221,9 @@ fn caught_up(reading: &mut Reading, workspace: &str, app: &str) {
             Err(TryRecvError::Empty | TryRecvError::Closed) => break,
         }
     }
+    if whole || !moved.is_empty() {
+        reading.revision = uuid::Uuid::new_v4().to_string();
+    }
     if whole {
         store.moved();
     } else {
@@ -260,4 +267,28 @@ fn spawn(threads: &Threads, key: Key) -> Result<mpsc::Sender<Ask>, String> {
         })
         .map_err(|error| format!("a record's reading has no thread: {error}"))?;
     Ok(sender)
+}
+
+#[cfg(test)]
+#[test]
+fn record_page_withdrawal_is_not_an_empty_or_stale_listing() {
+    use super::provided::provider_page;
+    use tilo_actions::remote::{ActionCallError, CataloguePage};
+    let kept = Kept::default();
+    let (stop, store) = tokio::sync::watch::channel(false);
+    let ask = || {
+        provider_page(
+            "so.tilo.tasks",
+            kept.threads(store.clone()).ok().map(|_| CataloguePage {
+                exhausted: true,
+                ..CataloguePage::default()
+            }),
+        )
+    };
+    assert!(ask().is_ok_and(|page| page.exhausted && page.rows.is_empty()));
+    let stale = CataloguePage::stale("next".to_owned());
+    assert!(provider_page("so.tilo.tasks", Some(stale.clone())).is_ok_and(|page| page == stale));
+    stop.send_replace(true);
+    kept.release_stopped();
+    assert!(matches!(ask(), Err(ActionCallError::Unavailable { .. })));
 }

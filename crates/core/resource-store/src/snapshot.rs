@@ -8,7 +8,8 @@ use collab_types::store::Cell;
 
 /// The layout of a snapshot: one of another is never read, and the document is loaded instead.
 /// 2 kept what a content document names, and 3 how many places in it name each address.
-const FORMAT: u32 = 3;
+/// 4 keeps the creation sources that select this document for reverse lookups.
+const FORMAT: u32 = 4;
 
 #[derive(Serialize, Deserialize)]
 struct Saved {
@@ -19,6 +20,7 @@ struct Saved {
     /// The content addresses a content document names, and how many places name each
     /// ([`Index::names_in`]).
     names: Vec<(String, usize)>,
+    sources: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -32,6 +34,7 @@ struct SavedResource {
 
 /// A snapshot read back: whose document it is, the heads it was taken at, and its resources.
 pub struct Restored {
+    pub sources: Vec<String>,
     pub readers: String,
     pub heads: Vec<ChangeHash>,
     pub changes: Vec<Change>,
@@ -41,7 +44,7 @@ pub struct Restored {
 }
 
 /// `doc` as `index` holds it, saved; `None` for a document it has not seen.
-pub fn save(index: &Index, doc: &str) -> Option<Vec<u8>> {
+pub fn save(index: &Index, doc: &str, sources: Vec<String>) -> Option<Vec<u8>> {
     let resources = index
         .held(doc)
         .filter_map(|(kind, id)| {
@@ -61,6 +64,7 @@ pub fn save(index: &Index, doc: &str) -> Option<Vec<u8>> {
         .collect();
     let saved = Saved {
         format: FORMAT,
+        sources,
         readers: index.readers(doc)?.to_owned(),
         heads: index.heads(doc)?.iter().map(|head| head.0).collect(),
         resources,
@@ -73,6 +77,7 @@ pub fn save(index: &Index, doc: &str) -> Option<Vec<u8>> {
 pub fn read(bytes: &[u8]) -> Option<Restored> {
     let saved: Saved = postcard::from_bytes(bytes).ok()?;
     (saved.format == FORMAT).then(|| Restored {
+        sources: saved.sources,
         readers: saved.readers,
         heads: saved.heads.into_iter().map(ChangeHash).collect(),
         changes: saved

@@ -2571,7 +2571,14 @@ mod tests {
     /// each holding one part, served four rows a page under cursors of the provider's own: a
     /// listing of more than a page reads on from where the page before stopped.
     #[derive(Clone, Default)]
-    struct Notebook;
+    struct Notebook {
+        offset_pages: bool,
+        mixed_notes: bool,
+        extra: usize,
+        related: bool,
+        change: Arc<std::sync::atomic::AtomicI32>,
+        reads: Arc<std::sync::atomic::AtomicUsize>,
+    }
 
     /// The notes [`Notebook`] holds: `(id, title)`.
     fn notes() -> Vec<(String, String)> {
@@ -2608,6 +2615,55 @@ mod tests {
         }
     }
 
+    impl Notebook {
+        fn rows(&self, parent: &str, query: &CatalogueQuery) -> Vec<crate::remote::CatalogueRow> {
+            let mut rows: Vec<crate::remote::CatalogueRow> = match parent {
+                "" => vec![resource_row("", "notebook", "notes.Notebook", "Notebook")],
+                "notebook" => notes()
+                    .iter()
+                    .map(|(id, title)| resource_row("notebook", id, "notes.Note", title))
+                    .collect(),
+                note => vec![resource_row(
+                    note,
+                    &format!("{note}/part"),
+                    "notes.Part",
+                    "Part",
+                )],
+            };
+            if self.offset_pages && parent.is_empty() {
+                rows = ["create", "export", "import", "share", "sort"]
+                    .into_iter()
+                    .map(|name| {
+                        let mut row = resource_row("", "notebook", "notes.Notebook", "Notebook");
+                        row.action = Some(resource_action("notes.Notebook", "notebook", name));
+                        row
+                    })
+                    .collect();
+                if self.mixed_notes {
+                    rows.extend((5..29).map(|n| {
+                        let mut row = resource_row("", "notebook", "notes.Notebook", "Notebook");
+                        row.action = Some(resource_action(
+                            "notes.Notebook",
+                            "notebook",
+                            &format!("verb_{n}"),
+                        ));
+                        row
+                    }));
+                }
+                if self.related {
+                    let mut side = resource_row("", "notebook-side", "notes.Part", "Side");
+                    side.has_children = false;
+                    rows.push(side);
+                    // Resolve through the whole root, where the sibling is visible.
+                    if query.resource_name.is_some() {
+                        rows.clear();
+                    }
+                }
+            }
+            rows
+        }
+    }
+
     impl ActionProvider for Notebook {
         fn query(
             &self,
@@ -2629,29 +2685,62 @@ mod tests {
                 }));
             }
             let parent = query.parent_resource.clone().unwrap_or_default();
-            let mut rows: Vec<crate::remote::CatalogueRow> = match parent.as_str() {
-                "" => vec![resource_row("", "notebook", "notes.Notebook", "Notebook")],
-                "notebook" => notes()
-                    .iter()
-                    .map(|(id, title)| resource_row("notebook", id, "notes.Note", title))
-                    .collect(),
-                note => vec![resource_row(
-                    note,
-                    &format!("{note}/part"),
-                    "notes.Part",
-                    "Part",
-                )],
-            };
+            let mut rows = self.rows(&parent, &query);
             if let Some(name) = &query.resource_name {
                 rows.retain(|row| row.resource.label.eq_ignore_ascii_case(name));
             } else if !query.needle.is_empty() {
                 rows.clear();
             }
+            if self.offset_pages && parent == "notebook" {
+                use std::sync::atomic::Ordering::Relaxed;
+                self.reads.fetch_add(1, Relaxed);
+                if self.mixed_notes {
+                    rows.truncate(17);
+                }
+                let change = self.change.load(Relaxed);
+                let revision = format!("r{change}");
+                if query.revision.as_ref().is_some_and(|old| old != &revision) {
+                    return Pending::ready(Ok(CataloguePage {
+                        revision,
+                        stale_cursor: true,
+                        ..CataloguePage::default()
+                    }));
+                }
+                rows.extend((0..self.extra).map(|n| {
+                    resource_row("notebook", &format!("extra-{n}"), "notes.Note", "Todo")
+                }));
+                if change > 0 {
+                    rows.push(resource_row("notebook", "later", "notes.Note", "Later"));
+                } else if change < 0 {
+                    rows.pop();
+                }
+                let from = if query.cursor.is_empty() {
+                    0
+                } else {
+                    usize::try_from(u64::from_le_bytes(query.cursor.try_into().unwrap())).unwrap()
+                };
+                let end = from.saturating_add(3).min(rows.len());
+                return Pending::ready(Ok(CataloguePage {
+                    revision,
+                    rows: rows.get(from..end).unwrap_or_default().to_vec(),
+                    exhausted: end == rows.len(),
+                    next_cursor: if end < rows.len() {
+                        u64::try_from(end).unwrap().to_le_bytes().to_vec()
+                    } else {
+                        Vec::new()
+                    },
+                    ..CataloguePage::default()
+                }));
+            }
             let from: usize = String::from_utf8_lossy(&query.cursor)
                 .strip_prefix('p')
                 .and_then(|from| from.parse().ok())
                 .unwrap_or(0);
-            let end = from.saturating_add(4).min(rows.len());
+            let end = if self.offset_pages {
+                rows.len()
+            } else {
+                from.saturating_add(4).min(rows.len())
+            };
             let more = end < rows.len();
             Pending::ready(Ok(CataloguePage {
                 revision: "r1".into(),
@@ -2689,6 +2778,338 @@ mod tests {
             _id: &InvocationId,
         ) -> Pending<Result<(), ActionCallError>> {
             Pending::ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn seventeen_notes_and_twenty_nine_actions_share_one_budget() {
+        let provider = Arc::new(Notebook {
+            offset_pages: true,
+            mixed_notes: true,
+            ..Notebook::default()
+        });
+        let walk = Walk::new(Tree::new(
+            provider.clone(),
+            Caller::authenticated([1; 32], [2; 32]),
+            "acme".to_owned(),
+            Arc::new(NoPause),
+        ));
+        let mut whole = Vec::new();
+        for (limit, pages) in [
+            (48, vec![(17, 29, 0)]),
+            (17, vec![(17, 0, 29), (0, 17, 12), (0, 12, 0)]),
+            (31, vec![(17, 14, 15), (0, 15, 0)]),
+            (20, vec![(17, 3, 26), (0, 20, 6), (0, 6, 0)]),
+            (40, vec![(17, 23, 6), (0, 6, 0)]),
+        ] {
+            let mut cursor: Option<String> = None;
+            let mut seen = Vec::new();
+            for (rows, actions, left) in pages {
+                let page = walk
+                    .ls(
+                        LsAsk {
+                            path: Some("notes/Notebook"),
+                            cursor: cursor.as_deref(),
+                            limit: Some(limit),
+                            kind: None,
+                        },
+                        std::future::ready(None::<PlainForms>),
+                    )
+                    .await
+                    .unwrap()
+                    .listing
+                    .unwrap();
+                assert_eq!(
+                    (page.rows.len(), page.actions.len(), page.left),
+                    (rows, actions, Some(left))
+                );
+                seen.extend(page.rows.into_iter().map(|row| row.path));
+                seen.extend(page.actions.into_iter().map(|action| action.id));
+                cursor = page.next_cursor;
+                assert_eq!(cursor.is_some(), left != 0);
+            }
+            if whole.is_empty() {
+                whole = seen;
+            } else {
+                assert_eq!(seen, whole);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn actions_after_a_paged_directory_continue_once() {
+        let walk = Walk::new(Tree::new(
+            Arc::new(Notebook {
+                offset_pages: true,
+                ..Notebook::default()
+            }),
+            Caller::authenticated([1; 32], [2; 32]),
+            "acme".to_owned(),
+            Arc::new(NoPause),
+        ));
+        let ask = |limit| LsAsk {
+            path: Some("notes/Notebook"),
+            limit: Some(limit),
+            ..LsAsk::default()
+        };
+        let forms = || std::future::ready(None::<PlainForms>);
+        let whole = walk.ls(ask(100), forms()).await.unwrap().listing.unwrap();
+        assert_eq!((whole.rows.len(), whole.actions.len()), (20, 5));
+        let paths = |page: &crate::tree::answers::Listing| {
+            page.rows
+                .iter()
+                .map(|row| row.path.clone())
+                .collect::<Vec<_>>()
+        };
+        let verbs = |page: &crate::tree::answers::Listing| {
+            page.actions
+                .iter()
+                .map(|action| action.id.clone())
+                .collect::<Vec<_>>()
+        };
+        // One entry at a time, sparse provider pages, exact boundary,
+        // a mixed page, and a one-entry tail.
+        for limit in [0, 7, 20, 23, 24] {
+            let mut cursor = None;
+            let mut rows = Vec::new();
+            let mut actions = Vec::new();
+            for _ in 0..25 {
+                let page = walk
+                    .ls(
+                        LsAsk {
+                            cursor: cursor.as_deref(),
+                            ..ask(limit)
+                        },
+                        forms(),
+                    )
+                    .await
+                    .unwrap()
+                    .listing
+                    .unwrap();
+                let size = page.rows.len() + page.actions.len();
+                assert!((1..=limit.max(1)).contains(&size));
+                assert!(actions.is_empty() || page.rows.is_empty());
+                rows.extend(paths(&page));
+                actions.extend(verbs(&page));
+                if let Some(left) = page.left {
+                    assert_eq!(rows.len() + actions.len() + left, 25);
+                }
+                cursor = page.next_cursor;
+                if cursor.is_none() {
+                    break;
+                }
+            }
+            assert!(cursor.is_none());
+            assert_eq!(rows, paths(&whole));
+            assert_eq!(actions, verbs(&whole));
+        }
+        // An old end mark without an anchor or title counts must be
+        // resolved from the start. A numeric offset remains a plain offset.
+        let mixed = walk.ls(ask(23), forms()).await.unwrap().listing.unwrap();
+        let written = mixed.next_cursor.unwrap();
+        let old = written.split('.').take(4).collect::<Vec<_>>().join(".");
+        assert_eq!(old.split('.').count(), 4);
+        for cursor in [old.as_str(), "23", "999"] {
+            let last = walk
+                .ls(
+                    LsAsk {
+                        cursor: Some(cursor),
+                        ..ask(23)
+                    },
+                    forms(),
+                )
+                .await
+                .unwrap()
+                .listing
+                .unwrap();
+            assert!(last.rows.is_empty());
+            assert_eq!(last.actions.len(), if cursor == "999" { 0 } else { 2 });
+            assert!(last.next_cursor.is_none());
+        }
+        let boundary = walk.ls(ask(20), forms()).await.unwrap().listing.unwrap();
+        let mark = crate::tree::LsCursor::parse(&boundary.next_cursor.unwrap()).unwrap();
+        assert_eq!(mark.after.as_deref(), Some("note-19"));
+        assert!(mark.resume.is_some());
+        assert!(
+            walk.ls(
+                LsAsk {
+                    cursor: Some("bad"),
+                    ..ask(2)
+                },
+                forms()
+            )
+            .await
+            .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_directory_tail_checks_its_revision_without_rewalking_the_notes() {
+        use std::sync::atomic::Ordering::Relaxed;
+        for change in [0, -1, 1] {
+            let provider = Arc::new(Notebook {
+                offset_pages: true,
+                extra: 100,
+                ..Notebook::default()
+            });
+            let walk = Walk::new(Tree::new(
+                provider.clone(),
+                Caller::authenticated([1; 32], [2; 32]),
+                "acme".to_owned(),
+                Arc::new(NoPause),
+            ));
+            let path = Some("notes/Notebook");
+            let forms = || std::future::ready(None::<PlainForms>);
+            let first = walk
+                .ls(
+                    LsAsk {
+                        path,
+                        limit: Some(123),
+                        ..LsAsk::default()
+                    },
+                    forms(),
+                )
+                .await
+                .unwrap()
+                .listing
+                .unwrap();
+            assert_eq!(
+                (first.rows.len(), first.actions.len(), first.left),
+                (120, 3, Some(2))
+            );
+            let cursor = first.next_cursor.unwrap();
+            assert!(provider.reads.swap(0, Relaxed) >= 40);
+            provider.change.store(change, Relaxed);
+            let rest = walk
+                .ls(
+                    LsAsk {
+                        path,
+                        cursor: Some(&cursor),
+                        ..LsAsk::default()
+                    },
+                    forms(),
+                )
+                .await;
+            if change == 0 {
+                let last = rest.unwrap().listing.unwrap();
+                assert_eq!(
+                    (last.rows.len(), last.actions.len(), last.left),
+                    (0, 2, Some(0))
+                );
+                assert_eq!(provider.reads.load(Relaxed), 1);
+            } else {
+                assert!(matches!(
+                    rest,
+                    Err(Unresolved::Asked(ActionCallError::StaleRevision))
+                ));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_related_row_precedes_the_first_action_once() {
+        let walk = Walk::new(Tree::new(
+            Arc::new(Notebook {
+                offset_pages: true,
+                related: true,
+                ..Notebook::default()
+            }),
+            Caller::authenticated([1; 32], [2; 32]),
+            "acme".to_owned(),
+            Arc::new(NoPause),
+        ));
+        let path = Some("notes/Notebook");
+        let forms = || std::future::ready(None::<PlainForms>);
+        let first = walk
+            .ls(
+                LsAsk {
+                    path,
+                    limit: Some(21),
+                    ..LsAsk::default()
+                },
+                forms(),
+            )
+            .await
+            .unwrap()
+            .listing
+            .unwrap();
+        assert_eq!(first.rows.last().unwrap().label, "Side");
+        assert!(first.actions.is_empty());
+        let cursor = first.next_cursor.unwrap();
+        let last = walk
+            .ls(
+                LsAsk {
+                    path,
+                    cursor: Some(&cursor),
+                    ..LsAsk::default()
+                },
+                forms(),
+            )
+            .await
+            .unwrap()
+            .listing
+            .unwrap();
+        assert!(last.rows.is_empty());
+        assert_eq!(last.actions.len(), 5);
+        assert!(last.next_cursor.is_none());
+    }
+
+    #[tokio::test]
+    async fn related_rows_and_names_survive_small_mixed_pages() {
+        let walk = Walk::new(Tree::new(
+            Arc::new(Notebook {
+                offset_pages: true,
+                related: true,
+                ..Notebook::default()
+            }),
+            Caller::authenticated([1; 32], [2; 32]),
+            "acme".to_owned(),
+            Arc::new(NoPause),
+        ));
+        let mut expected = Vec::new();
+        for limit in [100, 1, 4, 7, 19, 20, 22, 25] {
+            let mut cursor = None;
+            let mut seen = Vec::new();
+            for _ in 0..26 {
+                let page = walk
+                    .ls(
+                        LsAsk {
+                            path: Some("notes/Notebook"),
+                            limit: Some(limit),
+                            cursor: cursor.as_deref(),
+                            ..LsAsk::default()
+                        },
+                        std::future::ready(None::<PlainForms>),
+                    )
+                    .await
+                    .unwrap()
+                    .listing
+                    .unwrap();
+                assert!((1..=limit).contains(&(page.rows.len() + page.actions.len())));
+                seen.extend(
+                    page.rows
+                        .into_iter()
+                        .map(|row| (row.id, row.name, row.path)),
+                );
+                seen.extend(
+                    page.actions
+                        .into_iter()
+                        .map(|a| (None, a.id, String::new())),
+                );
+                cursor = page.next_cursor;
+                if cursor.is_none() {
+                    break;
+                }
+            }
+            assert!(cursor.is_none());
+            assert_eq!(seen.len(), 26);
+            assert_eq!(seen[20].0.as_deref(), Some("notebook-side"));
+            assert_ne!(seen[1].2, seen[13].2);
+            if limit == 100 {
+                expected = seen;
+            } else {
+                assert_eq!(seen, expected, "limit {limit}");
+            }
         }
     }
 
@@ -2736,7 +3157,7 @@ mod tests {
     #[tokio::test]
     async fn a_title_shared_across_a_page_boundary_names_the_same_rows_paged_and_whole() {
         let walk = Walk::new(Tree::new(
-            Arc::new(Notebook),
+            Arc::new(Notebook::default()),
             Caller::authenticated([1; 32], [2; 32]),
             "acme".to_owned(),
             Arc::new(NoPause),

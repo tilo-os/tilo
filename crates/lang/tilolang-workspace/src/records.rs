@@ -329,6 +329,8 @@ fn compiled() -> &'static Result<Vec<Packages>, String> {
 
 /// An app's record opened on this thread: a host over it with its packages loaded.
 pub struct Opened {
+    access: Option<Arc<MemberAccess>>,
+    members: Option<Arc<WorkspacePolicy>>,
     host: Host,
     app: String,
     /// The Shortcut whose run what is invoked here is ([`Opened::in_run_of`]).
@@ -396,6 +398,7 @@ impl Opened {
     ) -> Result<Self, String> {
         // What the host's own authority decides invocations by: without an access it knows no
         // grants, and leaves every action to the caller.
+        let retained = (access.clone(), members.clone());
         let host = Host::open(store, viewer, None, move || {
             access.as_ref().map(|access| (**access).clone())
         })
@@ -416,6 +419,8 @@ impl Opened {
             host.give_member_policy(&access, &me);
         }
         Ok(Self {
+            access: retained.0,
+            members: retained.1,
             host,
             app: app.to_owned(),
             run_of: None,
@@ -606,7 +611,7 @@ impl Opened {
         } = shown.get_or_insert_with(|| {
             // Imported packages participate in actions, but their documents
             // belong in their own app's catalogue.
-            let mut publications = Publications::new(&self.host);
+            let mut publications = Publications::for_record(&self.host);
             publications.own_app(&self.app);
             Shown {
                 planner: self.planner(None),
@@ -792,7 +797,7 @@ impl Opened {
         // The resource the call names, published down from its document, and the app's own
         // packages: never the rest of the record, which a call would otherwise read whole.
         let planner = self.planner(Some(invoker));
-        let mut resources: Vec<ResourceSpec> = Publications::new(&self.host)
+        let mut resources: Vec<ResourceSpec> = Publications::for_record(&self.host)
             .addressed(&self.host, &planner, &address.resource)
             .map(std::rc::Rc::unwrap_or_clone)
             .into_iter()
@@ -853,9 +858,27 @@ impl Opened {
                 tilo_actions::decode_json(&encoded.payload)
                     .map_err(|error| ApiError::InvalidArguments(error.to_string()))?
             };
+            let sources = RefCell::new(std::collections::HashMap::<String, Host>::new());
             return self
                 .host
-                .answer_read(&args, &Caller::from(invoker).reader())
+                .answer_read_with_sources(&args, &Caller::from(invoker).reader(), |app| {
+                    if let Some(host) = sources.borrow().get(app) {
+                        return Some(host.clone());
+                    }
+                    let packages = built_in(app).ok()??;
+                    let opened = Self::open_with(
+                        ResourceStore::new(self.host.store().port()),
+                        &packages,
+                        self.host.viewer().clone(),
+                        self.access.clone(),
+                        self.members.clone(),
+                    )
+                    .ok()?;
+                    sources
+                        .borrow_mut()
+                        .insert(app.to_owned(), opened.host.clone());
+                    Some(opened.host)
+                })
                 .map(|value| ActionOutput {
                     value: Some(value),
                     resources: Vec::new(),
@@ -1072,7 +1095,7 @@ impl crate::Service {
         record: Record,
         policy: Option<Arc<WorkspacePolicy>>,
         app: &str,
-        read: impl FnOnce(&Opened) -> Result<R, String> + Send + 'static,
+        read: impl FnOnce(&Opened, &str) -> Result<R, String> + Send + 'static,
     ) -> Option<R> {
         let packages = match built_in(app) {
             Ok(packages) => packages?,
@@ -1152,7 +1175,7 @@ impl Records for crate::Service {
         policy: Option<Arc<WorkspacePolicy>>,
         app: &str,
     ) -> Option<Vec<CatalogueRow>> {
-        self.kept_read(record, policy, app, |opened| Ok(opened.rows()))
+        self.kept_read(record, policy, app, |opened, _| Ok(opened.rows()))
     }
 
     fn page(
@@ -1163,7 +1186,17 @@ impl Records for crate::Service {
         query: &CatalogueQuery,
     ) -> Option<CataloguePage> {
         let query = query.clone();
-        self.kept_read(record, policy, app, move |opened| Ok(opened.page(&query)))
+        self.kept_read(record, policy, app, move |opened, revision| {
+            if !query.by_resource || query.parent_resource.is_none() {
+                return Ok(opened.page(&query));
+            }
+            if !query.cursor.is_empty() && query.revision.as_deref() != Some(revision) {
+                return Ok(CataloguePage::stale(revision.to_owned()));
+            }
+            let mut page = opened.page(&query);
+            revision.clone_into(&mut page.revision);
+            Ok(page)
+        })
     }
 
     fn changes(
@@ -1172,7 +1205,7 @@ impl Records for crate::Service {
         policy: Option<Arc<WorkspacePolicy>>,
         app: &str,
     ) -> Option<Vec<Json>> {
-        self.kept_read(record, policy, app, |opened| {
+        self.kept_read(record, policy, app, |opened, _| {
             opened
                 .changes()
                 .map_err(|error| format!("a record's versions do not read: {error}"))

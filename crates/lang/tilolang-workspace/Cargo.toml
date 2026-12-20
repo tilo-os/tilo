@@ -28,6 +28,7 @@ tilo-failure = { version = "0.1.0", path = "../../platform/tilo-failure" }
 tilo-lock = { version = "0.1.0", path = "../../platform/tilo-lock" }
 serde_json.workspace = true
 tracing.workspace = true
+uuid.workspace = true
 # The reactor a record's write waits on, the blocking thread a host opens on, and the test
 # runtime the record's port is exercised under.
 tokio = { workspace = true, features = ["macros", "rt", "sync"] }

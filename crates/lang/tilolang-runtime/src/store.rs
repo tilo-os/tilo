@@ -2328,6 +2328,15 @@ pub trait Store {
             .unwrap_or_default())
     }
 
+    /// Links to a readable source for a creation filter. Stores with a dedicated
+    /// creation index can answer without resolving the source's field schema.
+    ///
+    /// # Errors
+    /// The store cannot answer the lookup.
+    fn creation_links(&self, at: &ResourceRef) -> Result<Vec<Link>, StoreError> {
+        self.linked(at)
+    }
+
     /// What of the type `ty` links to the resource `at`: [`Self::linked_many`] of the one
     /// resource, of that type alone.
     ///

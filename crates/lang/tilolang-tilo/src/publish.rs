@@ -759,9 +759,17 @@ fn shown_of(shown: &tilolang::meta::ShownMeta) -> tilo_actions::remote::asked::S
     }
 }
 
+/// Which host will answer the published actions.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Receiver {
+    Window,
+    Record,
+}
+
 /// The action types a package's resources offer, built once per package and shared by every
 /// resource that offers them: an item's spec is its type bound to the item.
 pub struct ActionTypes {
+    receiver: Receiver,
     meta: Meta,
     planner: Arc<dyn Planner>,
     /// The words the labels, descriptions and nouns below were read in
@@ -888,6 +896,7 @@ impl ActionTypes {
             );
         }
         Self {
+            receiver: Receiver::Window,
             meta: meta.clone(),
             planner: Arc::clone(planner),
             words: words.revision(),
@@ -919,11 +928,6 @@ impl ActionTypes {
     /// A `root` document's `open` also takes the item under it to show, which a window that shows
     /// none of the document's items does not publish: a search hit on such an item opens it there.
     fn resource(&self, type_name: &str, id: &str, label: String, root: bool) -> ResourceSpec {
-        let open = if root {
-            root_open_spec(id)
-        } else {
-            open_spec(id)
-        };
         let published = resource_id(&self.meta.app, id);
         // What it holds is the workspace's content, read as data: an agent reads a note's text
         // rather than a screenshot of it. A type that holds what an outside service sent reads
@@ -945,21 +949,31 @@ impl ActionTypes {
                 .push(tilo_actions::UNTRUSTED_CONTENT_TAG.to_owned());
         }
         let mut resource =
-            ResourceSpec::new(published.clone(), self.meta.kind_of(type_name), label)
-                .with_action(open)
-                .with_action(read);
+            ResourceSpec::new(published.clone(), self.meta.kind_of(type_name), label);
+        if self.receiver == Receiver::Window {
+            resource = resource.with_action(if root {
+                root_open_spec(id)
+            } else {
+                open_spec(id)
+            });
+        }
+        resource = resource.with_action(read);
         let Some(of_type) = self.on_type.get(type_name) else {
             return resource;
         };
         resource = resource.with_type(of_type.named.clone());
         for (view, opens) in &of_type.views {
-            if let Some(opens) = opens {
+            if self.receiver == Receiver::Window
+                && let Some(opens) = opens
+            {
                 resource = resource.with_action(open_with_spec(opens, id, &view.id));
             }
             resource = resource.with_view(view.clone());
         }
-        for (opens, place) in &of_type.places {
-            resource = resource.with_action(open_with_spec(opens, id, place));
+        if self.receiver == Receiver::Window {
+            for (opens, place) in &of_type.places {
+                resource = resource.with_action(open_with_spec(opens, id, place));
+            }
         }
         // The link to it, as the system's own verbs bind it to every resource with a view: the
         // palette, the context menu and an agent ask for "copy link" the same way they ask an
@@ -972,6 +986,11 @@ impl ActionTypes {
             offer_open_link(&self.meta, &mut resource);
         } else {
             tilo_resource::share::offer_link(&mut resource);
+        }
+        // Links can name a view even when this provider cannot open it locally.
+        // Keep the choices bound above, but no view pointing to an absent action.
+        if self.receiver == Receiver::Record {
+            resource.views.clear();
         }
         let target = Target::new(id.to_owned());
         for ty in of_type.edits.iter().chain(&of_type.actions) {
@@ -1823,6 +1842,7 @@ impl Moved {
 /// moved ([`Self::labels_since`]). A change elsewhere, or one the store cannot name (the
 /// workspace moved on from another device), reads every published document again.
 pub struct Publications {
+    receiver: Receiver,
     /// The session's workspace port sees pending page reads even when iteration yields no rows.
     workspace: Option<(Rc<std::cell::Cell<bool>>, tilo_action_policy::MemberAccess)>,
     watch: Watch,
@@ -1959,6 +1979,7 @@ impl Publications {
     #[must_use]
     pub fn new(host: &crate::host::Host) -> Self {
         Self {
+            receiver: Receiver::Window,
             workspace: None,
             watch: host.store().watch(),
             trees: BTreeMap::new(),
@@ -1980,6 +2001,16 @@ impl Publications {
             listed: Vec::new(),
             unanswered: BTreeSet::new(),
             answered: false,
+        }
+    }
+
+    /// Workspace records have no window to receive an opening. Omit those actions
+    /// and the views naming them before counting or addressing catalogue entries.
+    #[must_use]
+    pub fn for_record(host: &crate::host::Host) -> Self {
+        Self {
+            receiver: Receiver::Record,
+            ..Self::new(host)
         }
     }
 
@@ -2076,8 +2107,11 @@ impl Publications {
             }
         }
         let types = host.find_in_packages(|package| {
-            (package.meta.app == app)
-                .then(|| Arc::new(ActionTypes::new(&package.meta, planner, &*words)))
+            (package.meta.app == app).then(|| {
+                let mut types = ActionTypes::new(&package.meta, planner, &*words);
+                types.receiver = self.receiver;
+                Arc::new(types)
+            })
         })?;
         self.types.insert(app.to_owned(), Arc::clone(&types));
         Some(types)

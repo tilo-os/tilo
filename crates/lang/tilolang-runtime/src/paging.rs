@@ -204,6 +204,14 @@ fn matching(
             ))
         })?;
         let field = named_field(item, name)?;
+        // A page compares values for equality. A set has no equality
+        // literal here, and comparing it to one member can look like no hits.
+        if field.kind == FieldKind::Set {
+            return Err(RuntimeError::BadArgs(format!(
+                "`where` cannot filter the set field `{}`. Filter by another field and read the matching items individually.",
+                field.name
+            )));
+        }
         let read = FieldRead::of(&field.id, field.kind, &field.ty, field.default.as_ref())
             .ok_or_else(|| RuntimeError::BadArgs(format!("`{name}` is not matched by value")))?;
         let lit = lit_of(registry, &field.ty, value).ok_or_else(|| {
@@ -256,7 +264,7 @@ impl Collection<'_> {
         let all = self.listing(None)?;
         let at = self.at.id_string();
         let mut placed = Vec::new();
-        for link in self.store.linked(from)? {
+        for link in self.store.creation_links(from)? {
             let Some(id) = link
                 .of
                 .item

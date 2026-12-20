@@ -2359,24 +2359,26 @@ impl ResourceStore {
     /// the app knows, so a read of an id the store holds none of costs one round trip.
     #[must_use]
     pub fn type_of_id(&self, id: &str) -> Option<TypeId> {
+        self.type_of_kind(&self.record_kind(id)?)
+    }
+
+    pub(crate) fn record_kind(&self, id: &str) -> Option<String> {
         // The workspace's members' resource is of its one kind, which few packages read.
         if id == tilo_resource_store::WORKSPACE_MEMBERS_ID {
-            return self.type_of_kind(tilo_resource_store::WORKSPACE_MEMBERS_KIND);
+            return Some(tilo_resource_store::WORKSPACE_MEMBERS_KIND.to_owned());
         }
         // What was written here is what it is, removed included.
         if let Some(written) = self.inner.local.borrow().get(id) {
-            return written
-                .as_ref()
-                .and_then(|held| self.type_of_kind(&held.kind));
+            return written.as_ref().map(|held| held.kind.clone());
         }
         if let Some(Some(held)) = self.inner.cache.borrow().get(id) {
-            return self.type_of_kind(&held.kind);
+            return Some(held.kind.clone());
         }
         let Ok(Reply::Kind(Some(kind))) = self.command(Command::KindOf { id: id.to_owned() })
         else {
             return None;
         };
-        self.type_of_kind(&kind)
+        Some(kind)
     }
 
     /// Whether the store answers now what `id` is: `false` while it has not answered yet, when
@@ -7883,6 +7885,12 @@ impl Store for ResourceStore {
             return Ok(NextChange::Unknown);
         }
         Ok(next.map_or(NextChange::Never, NextChange::At))
+    }
+
+    fn creation_links(&self, at: &ResourceRef) -> Result<Vec<Link>, StoreError> {
+        let mut links = Vec::new();
+        self.links_made_from(&[(0, at.clone())], None, std::slice::from_mut(&mut links))?;
+        Ok(links)
     }
 
     fn linked_many(

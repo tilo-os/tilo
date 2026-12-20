@@ -562,6 +562,35 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
                     .filter(|(level, skip)| level.children.len() >= *skip),
                 _ => None,
             };
+            // An offset provider can leave its mark at the end of the directory.
+            // After a mixed page there is no last child at the offset. The title
+            // counts include each preceding child once (including namesakes),
+            // but never the later rows or actions. Only use this position at
+            // a confirmed end of the same revision.
+            let mut tail = None;
+            if let Some((mark, 0)) = &cursor.resume
+                && cursor.after.is_none()
+                && !cursor.titles.is_empty()
+                && !mark.cursor.is_empty()
+            {
+                let stale = || Unresolved::Asked(crate::remote::ActionCallError::StaleRevision);
+                let count = cursor
+                    .titles
+                    .values()
+                    .try_fold(0usize, |n, v| n.checked_add(*v))
+                    .ok_or_else(stale)?;
+                if offset > count {
+                    let (level, _) = resumed.as_ref().ok_or_else(stale)?;
+                    if mark.revision.is_empty()
+                        || mark.revision != level.revision
+                        || level.unread()
+                        || !level.children.is_empty()
+                    {
+                        return Err(stale());
+                    }
+                    tail = Some(count);
+                }
+            }
             if resumed.is_none() && cached && cursor.resume.is_some() {
                 // The app's directory moved on since that page was read, so this page lists
                 // what the path names now: resolved again, and read from its first page.
@@ -584,6 +613,18 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
             if let Some(node) = resolved.node.clone()
                 && let Some(level) = resolved.levels.get(&node.id).cloned()
             {
+                // Related rows were resolved beside the directory. When present,
+                // distinguish them from earlier children against the whole level.
+                let related_tail = resolved.children.len() > level.children.len();
+                // Older end marks lack the title counts. Count from the start
+                // instead of treating the whole offset as a child count.
+                let uncounted_end = cursor.after.is_none()
+                    && cursor.titles.is_empty()
+                    && resumed
+                        .as_ref()
+                        .is_some_and(|(part, _)| !part.unread() && part.children.is_empty());
+                let resumed =
+                    resumed.filter(|(part, _)| !uncounted_end && (!related_tail || part.unread()));
                 let (level, skipped, from_start) = if let Some((level, skip)) = resumed {
                     (level, skip, false)
                 } else {
@@ -616,7 +657,22 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
                     page_start = skipped;
                     (level, skipped, true)
                 };
-                first = page_start.saturating_sub(skipped);
+                first = if from_start {
+                    if tail.is_some_and(|count| count != level.children.len())
+                        || ((tail.is_some() || uncounted_end)
+                            && cursor
+                                .resume
+                                .as_ref()
+                                .is_some_and(|(mark, _)| mark.revision != level.revision))
+                    {
+                        return Err(Unresolved::Asked(
+                            crate::remote::ActionCallError::StaleRevision,
+                        ));
+                    }
+                    0
+                } else {
+                    tail.unwrap_or_else(|| page_start.saturating_sub(skipped))
+                };
                 let related: Vec<Node> = resolved
                     .children
                     .iter()

@@ -111,6 +111,34 @@ impl Tasks {
     }
 }
 
+#[test]
+fn record_page_keeps_visible_rows_and_a_real_empty_result() {
+    use super::provided::provider_page;
+    use tilo_actions::remote::CatalogueQuery;
+    let mut tasks = Tasks::founded();
+    let under = CatalogueQuery {
+        parent_resource: Some(tasks.root.clone()),
+        ..CatalogueQuery::default()
+    };
+    let empty = provider_page(APP, Some(tasks.opened.page(&under))).unwrap();
+    assert!(empty.exhausted && empty.rows.is_empty() && empty.unavailable.is_none());
+    let task = tasks.new_task("Check the tide table");
+    let listed = provider_page(APP, Some(tasks.opened.page(&under))).unwrap();
+    assert!(!listed.rows.is_empty());
+    assert!(
+        listed
+            .rows
+            .iter()
+            .all(|row| row.resource.id == task && row.provider == APP)
+    );
+    let absent = CatalogueQuery {
+        needle: "nonexistentmarker".into(),
+        ..under
+    };
+    let page = provider_page(APP, Some(tasks.opened.page(&absent))).unwrap();
+    assert!(page.exhausted && page.rows.is_empty() && page.unavailable.is_none());
+}
+
 /// Compare the same viewer's live presentation with the directory's answers.
 /// Keep checking after a stale label so both directions run.
 fn compare_offer(
@@ -323,4 +351,126 @@ fn note_offers_follow_pinning_on_the_same_item() {
         );
     }
     assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn notes_made_from_another_apps_task() {
+    use serde_json::json;
+    let port = Rc::new(LocalPort::in_memory());
+    let open = |app: &str| {
+        let mut opened = Opened::open(
+            ResourceStore::new(port.clone()),
+            &built_in(app).unwrap().unwrap(),
+            member(tilo_actions::MemberId::person(PERSON)),
+            None,
+        )
+        .unwrap();
+        let root = resource_id(app, &opened.open_root().unwrap().id_string());
+        Tasks { opened, root }
+    };
+    let mut tasks = open(APP);
+    let mut notes = open("so.tilo.notes");
+    let mut pairs = Vec::new();
+    for title in ["Pier", "Harbour"] {
+        let task = tasks.new_task(title);
+        let made = notes.invoke(&ActionAddress::new(notes.root.clone(), "new_note"), &json!({"title":"Brief","body":title,"$from":{"ref":task,"ty":"tl.so.tilo.tasks.Task"}}));
+        pairs.push((task, made.resources.first().unwrap().clone()));
+    }
+    let read = ActionAddress::new(notes.root.clone(), "read");
+    for _ in 0..2 {
+        for (task, note) in &pairs {
+            let saved = notes
+                .invoke(&ActionAddress::new(note.clone(), "read"), &json!({}))
+                .value
+                .unwrap();
+            assert_eq!(saved["created"]["from"], json!(task));
+            let page = notes
+                .invoke(
+                    &read,
+                    &json!({"field":"notes","where":{"from":task},"limit":10}),
+                )
+                .value
+                .unwrap();
+            assert_eq!(page["fields"]["notes"]["count"], 1);
+            assert_eq!(page["fields"]["notes"]["items"][0]["item"], json!(note));
+        }
+        notes = open("so.tilo.notes");
+    }
+
+    let rejected = |notes: &mut Tasks, source: &str| {
+        let args = json!({"field":"notes","where":{"from": source}});
+        let error = notes
+            .opened
+            .invoke_published(
+                &ActionAddress::new(notes.root.clone(), "read"),
+                args.as_object().unwrap(),
+                &ActionInvoker::person(PERSON),
+                &ActionContext::default(),
+            )
+            .unwrap_err();
+        assert!(format!("{error:?}").contains("no resource"), "{error:?}");
+    };
+    let (task, note) = &pairs[0];
+    rejected(&mut notes, &task.replace(APP, "so.tilo.notes"));
+    rejected(&mut notes, &format!("{task}-absent"));
+    rejected(&mut notes, task.strip_prefix("tl:so.tilo.tasks:").unwrap());
+    let mut elsewhere = Opened::open(
+        ResourceStore::new(Rc::new(LocalPort::in_memory())),
+        &built_in("so.tilo.notes").unwrap().unwrap(),
+        member(tilo_actions::MemberId::person(PERSON)),
+        None,
+    )
+    .unwrap();
+    let root = resource_id("so.tilo.notes", &elsewhere.open_root().unwrap().id_string());
+    rejected(
+        &mut Tasks {
+            opened: elsewhere,
+            root,
+        },
+        task,
+    );
+    tasks.invoke(&ActionAddress::new(task.clone(), "remove"), &json!({}));
+    notes = open("so.tilo.notes");
+    rejected(&mut notes, task);
+    let saved = notes
+        .invoke(&ActionAddress::new(note.clone(), "read"), &json!({}))
+        .value
+        .unwrap();
+    assert!(saved["created"].get("from").is_none());
+}
+
+#[test]
+fn task_summary_opens_the_addressed_item_in_a_window() {
+    use tilo_resource::Effect as _;
+    use tilolang_tilo::publish::Publications;
+
+    let mut tasks = Tasks::founded();
+    let item = tasks.new_task("Count samples");
+    let other = tasks.new_task("Count samples");
+    let host = &tasks.opened.host;
+    let planner = tasks.opened.planner(None);
+    let tree = Publications::new(host)
+        .addressed(host, &planner, &item)
+        .unwrap();
+    let encode = |resource: &str, action: &str| {
+        tilo_actions::api::encode_json(
+            std::slice::from_ref(tree.as_ref()),
+            &ActionAddress::new(resource, action),
+            &serde_json::Map::new(),
+        )
+    };
+    let encoded = encode(&item, "open-task_summary").unwrap();
+    assert_eq!(encoded.type_id, tilolang_tilo::effects::OPEN_OPERATION);
+    let open = tilolang_tilo::OpenEffect::from_payload(&encoded.payload).unwrap();
+    let plan = host.open_plan(APP, open.anchor(), open.view()).unwrap();
+    assert_eq!(plan.app, APP);
+    assert_eq!(resource_id(APP, &plan.target.unwrap().id_string()), item);
+    assert_ne!(item, other);
+    let packages = host.packages();
+    let meta = &packages.iter().find(|p| p.meta.app == APP).unwrap().meta;
+    let task = meta.type_named("Task").unwrap();
+    assert_eq!(plan.view.as_deref(), meta.row_view(&task.id));
+    assert!(plan.view.is_some());
+    assert!(encode(&tasks.root, "open-task_summary").is_err());
+    assert!(encode(&item, "open-missing").is_err());
 }

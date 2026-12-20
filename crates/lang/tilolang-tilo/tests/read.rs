@@ -1180,3 +1180,51 @@ fn cold_collection_pages_keep_note_bodies_and_task_attachments() {
     }
     set_available(true);
 }
+
+#[test]
+fn a_set_filter_is_distinct_from_a_page_with_no_matches() {
+    let (ada, _) = Replica::new("ada", Workspace::new(), crate::fixtures::TASKS_SET);
+    let tasks = "so.tilo.tasks";
+    let notes = "so.tilo.notes";
+    let inbox = ada.root(tasks);
+    let notebook = ada.root(notes);
+    ada.commit();
+    let mut args = vec![Value::resource(&inbox)];
+    args.resize(6, Value::none());
+    args.push(Value::text("Print handout"));
+    let task = ada.call(tasks, "new_task", args);
+    ada.call(tasks, "label", vec![task, Value::text("Access")]);
+    ada.commit();
+
+    for (app, root, field, set) in [
+        (tasks, inbox, "items", "labels"),
+        (notes, notebook, "notes", "tags"),
+    ] {
+        let name = resource_id(app, &root.id_string());
+        let page = |filter: Json| {
+            read(
+                &ada.host,
+                "ada",
+                &name,
+                json!({"field":field, "where":filter, "limit":1}),
+            )
+        };
+        for value in [
+            json!("Access"),
+            json!(["Access"]),
+            json!({"contains":"Access"}),
+        ] {
+            let error = page(json!({(set):value})).unwrap_err();
+            assert!(error.contains(&format!("cannot filter the set field `{set}`")));
+        }
+        let empty = page(json!({"title":"Missing"})).unwrap();
+        assert!(items(&empty["fields"][field]).is_empty());
+        if app == tasks {
+            let found = page(json!({"title":"Print handout"})).unwrap();
+            let row = &found["fields"][field]["items"][0];
+            let id = row["item"].as_str().unwrap();
+            let direct = read(&ada.host, "ada", id, json!({})).unwrap();
+            assert_eq!(direct["fields"]["labels"]["items"], json!(["Access"]));
+        }
+    }
+}

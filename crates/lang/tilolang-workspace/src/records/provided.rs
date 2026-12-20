@@ -214,6 +214,35 @@ fn person_of(caller: &Caller) -> Option<String> {
         .map(str::to_owned)
 }
 
+// Missing scope and a stopped reader reveal the same thing. Return an error even
+// for an exact lookup, whose caller may otherwise treat no rows as no such item.
+fn unavailable() -> ActionCallError {
+    ActionCallError::unavailable("The record could not be listed.")
+}
+
+fn page_scope(caller: &Caller) -> Result<(String, String), ActionCallError> {
+    caller
+        .workspace()
+        .map(str::to_owned)
+        .zip(person_of(caller))
+        .ok_or_else(unavailable)
+}
+
+pub(super) fn provider_page(
+    app: &str,
+    page: Option<CataloguePage>,
+) -> Result<CataloguePage, ActionCallError> {
+    // A record knows its package, but only its registered provider
+    // owns the route. Certified dispatches discard anonymous rows.
+    let mut page = page.ok_or_else(unavailable)?;
+    for row in &mut page.rows {
+        if row.provider.is_empty() && row.app_id == app {
+            app.clone_into(&mut row.provider);
+        }
+    }
+    Ok(page)
+}
+
 impl ActionProvider for BuiltInRecords {
     fn query(
         &self,
@@ -223,14 +252,9 @@ impl ActionProvider for BuiltInRecords {
         // A page of what the record publishes, as the person the caller acts for reads it: the
         // rows the query admits from its cursor on, never every row of the record at once. The
         // record's root is made by installing the app, never by reading it.
-        let nothing = || CataloguePage {
-            exhausted: true,
-            ..CataloguePage::default()
-        };
-        let (Some(workspace), Some(person)) =
-            (caller.workspace().map(str::to_owned), person_of(caller))
-        else {
-            return Pending::ready(Ok(nothing()));
+        let (workspace, person) = match page_scope(caller) {
+            Ok(scope) => scope,
+            Err(error) => return Pending::ready(Err(error)),
         };
         let (records, caller) = (self.clone(), caller.clone());
         let (done, page) = pending();
@@ -262,15 +286,7 @@ impl ActionProvider for BuiltInRecords {
                 }
                 None
             });
-            // A record knows its package, but only its registered provider
-            // owns the route. Certified dispatches discard anonymous rows.
-            let mut page = page.unwrap_or_else(nothing);
-            for row in &mut page.rows {
-                if row.provider.is_empty() && row.app_id == app {
-                    app.clone_into(&mut row.provider);
-                }
-            }
-            done.complete(Ok(page));
+            done.complete(provider_page(app, page));
         });
         page
     }
@@ -403,6 +419,22 @@ mod tests {
     use tilo_workspace_service::workspaces::fixtures::{
         guest_device, hosting_device, record_grants, release, revoke_grants, signed_by, test_host,
     };
+
+    #[test]
+    fn record_page_missing_scope_and_interruption_give_the_same_answer() {
+        let missing = provider_page("so.tilo.tasks", None).unwrap_err();
+        assert!(matches!(missing, ActionCallError::Unavailable { .. }));
+        let caller = Caller::local_person("ada");
+        assert_eq!(page_scope(&caller).unwrap_err(), missing);
+        assert_eq!(
+            page_scope(&Caller::local_app("so.tilo.notes").in_workspace("harbour")).unwrap_err(),
+            missing
+        );
+        assert_eq!(
+            page_scope(&caller.in_workspace("harbour")).unwrap(),
+            ("harbour".to_owned(), "ada".to_owned())
+        );
+    }
 
     const CHAT: &str = "so.tilo.chat";
     const DISCUSSION: &str = "so.tilo.lang.discussion";
@@ -1898,6 +1930,108 @@ action ran(b: Bridge, at: Text) {
             serde_json::from_str(recent.value.unwrap().as_str().unwrap()).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["task"], id);
+        server.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn tasks_record_offers_only_openings_it_can_serve() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = hosting_device();
+        let server = test_host(dir.path(), &key, &owner).await;
+        let workspaces = server.workspaces().clone();
+        workspaces.provide_tilolang(crate::host()).unwrap();
+        tilo_app_host::test_support::decide_record_reads(&workspaces);
+        let workspace = workspaces.create("Team").await.unwrap().workspace;
+        let person = hex::encode(owner.user_public_key);
+        let root = add_tasks(&workspaces, &workspace, &person, vec!["Current".into()]).await;
+        let caller = Caller::authenticated(owner.user_public_key, owner.device_public_key)
+            .in_workspace(workspace.clone());
+        let tasks = BuiltInRecords {
+            workspaces,
+            app: TASKS,
+            runtime: tokio::runtime::Handle::current(),
+        };
+        register(&tasks.workspaces);
+        let query = CatalogueQuery {
+            parent_resource: Some(root.clone()),
+            max_results: 256,
+            ..CatalogueQuery::default()
+        };
+        let page = page_of(&tasks, &caller, query.clone()).await;
+        let check = page
+            .rows
+            .iter()
+            .filter_map(|r| r.action.as_ref())
+            .find(|a| a.address.action == "check")
+            .unwrap();
+        let item = &check.address.resource;
+        assert_ne!(item, &root);
+        let target = |action: &str| tilo_actions::remote::RemoteActionTarget {
+            provider: TASKS.into(),
+            address: tilo_actions::ActionAddress::new(item, action),
+        };
+        let call = |action| {
+            run_app(
+                &tasks.workspaces,
+                &caller,
+                TASKS,
+                InvokeRequest::plain(target(action), Map::new()),
+            )
+        };
+        assert_eq!(check.action_label, "Complete");
+        call("check").await.unwrap();
+        let exact = |action| CatalogueQuery {
+            target: Some(target(action).address),
+            ..CatalogueQuery::default()
+        };
+        let changed = page_of(&tasks, &caller, exact("check")).await;
+        assert_eq!(
+            changed
+                .rows
+                .first()
+                .unwrap()
+                .action
+                .as_ref()
+                .unwrap()
+                .action_label,
+            "Reopen"
+        );
+        let nobody = Caller::launched(TASKS).in_workspace(workspace);
+        assert!(matches!(
+            tasks.query(&nobody, query).await.unwrap(),
+            Err(ActionCallError::Unavailable { .. })
+        ));
+        assert!(
+            run_app(
+                &tasks.workspaces,
+                &nobody,
+                TASKS,
+                InvokeRequest::plain(target("check"), Map::new())
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            !page_of(&tasks, &caller, exact(tilo_resource::share::SHARE_LINK))
+                .await
+                .rows
+                .is_empty()
+        );
+        for action in ["open-task_summary", "open-missing", "open"] {
+            let offered = page_of(&tasks, &caller, exact(action)).await;
+            let error = call(action).await.unwrap_err();
+            assert!(
+                offered.rows.is_empty(),
+                "advertised {action}, unknown at dispatch: {}",
+                error.contains("no action addressed by")
+            );
+            assert!(error.contains("publishes no"));
+            assert!(!page.rows.iter().any(|r| {
+                r.action
+                    .as_ref()
+                    .is_some_and(|a| a.address == target(action).address)
+            }));
+        }
         server.shutdown().await;
     }
 

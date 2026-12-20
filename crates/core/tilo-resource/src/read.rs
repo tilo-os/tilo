@@ -132,7 +132,7 @@ fn spec_on(record: Option<&str>, item: Option<&str>) -> tilo_actions::ActionSpec
             tilo_actions::ActionParam::optional(
                 "where",
                 tilo_actions::ParamType::Object,
-                "Only the collection's items whose fields hold these values, by field name, a reference by its id; `from`: the items made from that resource",
+                "Match all named fields by equality. Use a resource id for a reference and `from` for the resource an item was made from. Set fields such as task labels cannot be filtered here.",
             )
             .nullable(),
             tilo_actions::ActionParam::optional(

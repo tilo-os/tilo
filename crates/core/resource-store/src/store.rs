@@ -334,6 +334,8 @@ pub struct Store {
     /// Per resource something was made from ([`Stamp::from`]), the documents a change stamped
     /// as made from it is in.
     made_from: HashMap<String, BTreeSet<String>>,
+    /// The inverse, so replacing or saving one document visits only its own sources.
+    sources: HashMap<String, BTreeSet<String>>,
     /// Per document, the versions of each resource in it and the steps of whoever invoked them
     /// ([`Self::steps`]), read as far as its changes go. A
     /// staged copy of the store ([`Self::stage`]) reads into the same one: a document's changes
@@ -461,6 +463,7 @@ impl Store {
             held_before: HashMap::new(),
             groups: HashMap::new(),
             made_from: HashMap::new(),
+            sources: HashMap::new(),
             touches: std::sync::Arc::default(),
             nested_at: HashMap::new(),
             live: BTreeMap::new(),
@@ -3384,6 +3387,48 @@ impl Store {
         out
     }
 
+    /// Snapshot entries select candidates only. Read the actual stamps at the
+    /// indexed heads and release just the copies borrowed for this answer.
+    pub(crate) fn with_creation_history<T>(
+        &mut self,
+        ids: &[String],
+        may_read: &dyn Fn(&str) -> bool,
+        answer: impl FnOnce(&Self) -> T,
+    ) -> Result<T, String> {
+        let docs: BTreeSet<_> = ids
+            .iter()
+            .filter_map(|id| self.made_from.get(id))
+            .flatten()
+            .filter(|doc| {
+                !self.docs.contains_key(doc.as_str())
+                    && self
+                        .index
+                        .held(doc)
+                        .any(|(kind, id)| self.get(kind, id, may_read).is_some())
+            })
+            .cloned()
+            .collect();
+        let result = docs
+            .iter()
+            .try_for_each(|doc| {
+                let unavailable = || "The saved creation history is unavailable.".to_owned();
+                let mut expected = self.index.heads(doc).ok_or_else(unavailable)?.to_vec();
+                let mut heads = self
+                    .existing(doc)
+                    .map_err(|_| unavailable())?
+                    .ok_or_else(unavailable)?
+                    .get_heads();
+                expected.sort_unstable();
+                heads.sort_unstable();
+                (heads == expected).then_some(()).ok_or_else(unavailable)
+            })
+            .map(|()| answer(self));
+        for doc in docs {
+            self.drop_cached(&doc);
+        }
+        result
+    }
+
     /// Every resource made by a change stamped as made from each of `ids` ([`Stamp::from`]),
     /// by kind and id, in their order: what was made from each, wherever it was placed. A
     /// single resource is a list of one.
@@ -4368,6 +4413,7 @@ impl Store {
         }
         let doc = Automerge::load(bytes)?;
         let readers = readers_kept_in(doc_id, &doc).unwrap_or_default();
+        self.forget_sources(doc_id);
         // Every change is walked once, for its stamp here and for the history it makes below.
         let changes = doc.get_changes(&[]);
         for change in &changes {
@@ -4486,10 +4532,29 @@ impl Store {
                 .insert(doc.to_owned());
         }
         if let Some(from) = &stamp.from {
-            self.made_from
-                .entry(from.id.clone())
-                .or_default()
-                .insert(doc.to_owned());
+            self.note_source(doc, &from.id);
+        }
+    }
+
+    fn note_source(&mut self, doc: &str, id: &str) {
+        self.sources
+            .entry(doc.to_owned())
+            .or_default()
+            .insert(id.to_owned());
+        self.made_from
+            .entry(id.to_owned())
+            .or_default()
+            .insert(doc.to_owned());
+    }
+
+    fn forget_sources(&mut self, doc: &str) {
+        for id in self.sources.remove(doc).into_iter().flatten() {
+            if let Some(docs) = self.made_from.get_mut(&id) {
+                docs.remove(doc);
+                if docs.is_empty() {
+                    self.made_from.remove(&id);
+                }
+            }
         }
     }
 
@@ -4529,7 +4594,16 @@ impl Store {
     /// instead of the document. `None` for a document the index has not seen.
     #[must_use]
     pub fn snapshot(&self, doc: &str) -> Option<Vec<u8>> {
-        crate::snapshot::save(&self.index, doc)
+        crate::snapshot::save(
+            &self.index,
+            doc,
+            self.sources
+                .get(doc)
+                .into_iter()
+                .flatten()
+                .cloned()
+                .collect(),
+        )
     }
 
     /// Indexes the document `doc` from its `snapshot`, when the snapshot was taken at `heads`,
@@ -4543,9 +4617,13 @@ impl Store {
         if restored.heads != heads {
             return false;
         }
+        self.forget_sources(doc);
         self.index.forget(doc);
         self.docs.remove(doc);
         self.written(doc);
+        for id in restored.sources {
+            self.note_source(doc, &id);
+        }
         let count = restored.changes.len();
         for change in &restored.changes {
             if let Change::Put { parent, kind, .. } = change {
@@ -4581,6 +4659,7 @@ impl Store {
                 .iter()
                 .filter_map(|(id, kind)| kinds.contains(kind.as_str()).then_some(*id)),
         );
+        self.forget_sources(doc);
         self.index.forget(doc);
         self.docs.remove(doc);
         self.written(doc);
@@ -4629,6 +4708,7 @@ impl Store {
             .held(doc)
             .map(|(kind, _)| kind.to_owned())
             .collect();
+        self.forget_sources(doc);
         self.index.forget(doc);
         self.docs.remove(doc);
         self.written(doc);
@@ -4641,6 +4721,11 @@ impl Store {
             let readers = readers
                 .or_else(|| readers_kept_in(doc, &back))
                 .unwrap_or_default();
+            for change in back.get_changes(&[]) {
+                if let Some(from) = Stamp::of(&change).and_then(|stamp| stamp.from) {
+                    self.note_source(doc, &from.id);
+                }
+            }
             self.docs.insert(doc.to_owned(), Arc::new(back));
             self.index_resources(doc, &readers, None)?;
         }

@@ -174,9 +174,10 @@ impl Readings {
         known.retain(|_, (of, _)| of.strong_count() > 0);
         // A member copy handed over in place becomes one this device hosts: what waits on this
         // device serving the workspace hears it then, not at the next workspace taken in.
+        let of = Arc::downgrade(hosted);
         let moved = known
-            .insert(workspace, (std::sync::Arc::downgrade(hosted), reading))
-            .is_none_or(|(_, before)| before.member && !member);
+            .insert(workspace, (of.clone(), reading))
+            .is_none_or(|(old, before)| !old.ptr_eq(&of) || (before.member && !member));
         drop(known);
         if moved {
             self.1.send_modify(|holds| *holds = holds.wrapping_add(1));
@@ -205,6 +206,8 @@ impl Readings {
     pub(super) fn forget(&self, workspace: &str) {
         if let Some(workspace) = WorkspaceId::parse(workspace) {
             self.0.write_recover().remove(&workspace);
+            // Even a copy withdrawn before its first publication has waiters.
+            self.1.send_modify(|holds| *holds = holds.wrapping_add(1));
         }
     }
 
@@ -407,28 +410,42 @@ impl Workspaces {
             self.inner.workspaces.touch(workspace);
             return Ok(reading);
         }
-        if self.is_hibernated(workspace) {
-            let _ = self
-                .wake(workspace)
-                .await
-                .map_err(|why| CollaborationError::new(Self::did_not_open(workspace, &why)))?;
-            if let Some(reading) = self.inner.readings.held(workspace) {
-                return Ok(reading);
-            }
-        }
         let mut kept = self.inner.readings.holds();
+        let mut stops = self.stops_changed();
+        let missing = || CollaborationError::new(self.missing_or_closed(workspace));
+        // A hibernated copy is opened by the existing single-flight wake path.
+        // Never join another incarnation of the same workspace while waiting.
+        let state = self
+            .wake(workspace)
+            .await
+            .map_err(|why| CollaborationError::new(Self::did_not_open(workspace, &why)))?
+            .ok_or_else(missing)?;
+        let id = WorkspaceId::parse(workspace).ok_or_else(missing)?;
+        let expected = Arc::downgrade(&state);
+        drop(state);
         loop {
-            if let Some(reading) = self.inner.readings.held(workspace) {
-                self.inner.workspaces.touch(workspace);
-                return Ok(reading);
+            if self.stopped() {
+                return Err(CollaborationError::new(super::stopped_before_held()));
             }
-            if !self.inner.workspaces.contains_key(workspace) && !self.is_hibernated(workspace) {
-                return Err(CollaborationError::new(self.missing_or_closed(workspace)));
+            let reading = self.inner.readings.0.read_recover().get(&id).cloned();
+            let current = self
+                .inner
+                .workspaces
+                .get_passive(workspace)
+                .ok_or_else(missing)?;
+            if !expected.ptr_eq(&Arc::downgrade(&current)) {
+                return Err(missing());
             }
-            if kept.changed().await.is_err() {
-                return Err(CollaborationError::new(
-                    "this device does not have that workspace",
-                ));
+            drop(current);
+            if let Some((owner, reading)) = reading {
+                return owner
+                    .ptr_eq(&expected)
+                    .then_some(reading)
+                    .ok_or_else(missing);
+            }
+            tokio::select! {
+                changed = kept.changed() => changed.map_err(|_| missing())?,
+                _ = stops.changed() => return Err(CollaborationError::new(super::stopped_before_held())),
             }
         }
     }

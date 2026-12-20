@@ -728,3 +728,220 @@ fn a_watch_of_the_workspace_is_woken_and_told_of_a_task_a_call_made() {
         }
     });
 }
+
+#[test]
+fn a_notebook_continues_through_its_actions() {
+    host::in_own_process(|profile| {
+        tilo_runtime::cli::decide_against_installed_surfaces();
+        tilo_runtime::device::capabilities::mount(tilo_daemon::capabilities());
+        let _running = tilo_runtime::daemon::Running::start(profile).unwrap();
+        let mut client = PersonMcp::open(profile);
+        for n in 0..17 {
+            client.new_note(&json!({"title":format!("Parcel {n}")}));
+        }
+        let path = "so.tilo.notes/Notes";
+        let whole = client.tool("tilo_ls", &json!({"path":path,"limit":100}));
+        assert_eq!(whole["rows"].as_array().unwrap().len(), 17);
+        let expected = whole["actions"].as_array().unwrap();
+        assert!(expected.len() > 23);
+        for limit in [40, 17, 20, 31, 7] {
+            let mut args = json!({"path":path,"limit":limit});
+            let mut rows = Vec::new();
+            let mut seen = Vec::new();
+            loop {
+                let page = client.tool("tilo_ls", &args);
+                rows.extend(page["rows"].as_array().unwrap().iter().cloned());
+                seen.extend(page["actions"].as_array().unwrap().iter().cloned());
+                assert!(rows.len() <= 17 && seen.len() <= expected.len());
+                if page["next_cursor"].is_null() {
+                    break;
+                }
+                assert!(
+                    !page["rows"].as_array().unwrap().is_empty()
+                        || !page["actions"].as_array().unwrap().is_empty()
+                );
+                args["cursor"] = page["next_cursor"].clone();
+            }
+            assert_eq!(&rows, whole["rows"].as_array().unwrap());
+            assert_eq!(&seen, expected);
+        }
+
+        let first = client.tool("tilo_ls", &json!({"path":path,"limit":40}));
+        let next = json!({"path":path,"limit":40,"cursor":first["next_cursor"]});
+        drop(client);
+        let mut client = PersonMcp::open(profile);
+        let rest = client.tool("tilo_ls", &next);
+        assert_eq!(rest["actions"].as_array().unwrap(), &expected[23..]);
+        client.new_note(&json!({"title":"Later parcel"}));
+        let stale = client.request("tools/call", &json!({"name":"tilo_ls","arguments":next}));
+        assert_eq!(stale["isError"], true);
+        assert_eq!(
+            stale["structuredContent"]["error"]["code"],
+            "stale_revision"
+        );
+        let fresh = client.tool("tilo_ls", &json!({"path":path,"limit":100}));
+        assert_eq!(fresh["rows"].as_array().unwrap().len(), 18);
+    });
+}
+
+#[test]
+fn a_reopened_notebook_starts_a_new_directory_reading() {
+    host::in_own_process(|profile| {
+        tilo_runtime::cli::decide_against_installed_surfaces();
+        tilo_runtime::device::capabilities::mount(tilo_daemon::capabilities());
+        let running = tilo_runtime::daemon::Running::start(profile).unwrap();
+        let mut client = PersonMcp::open(profile);
+        for n in 0..31 {
+            client.new_note(&json!({"title":format!("Folder {n}")}));
+        }
+        let path = "so.tilo.notes/Notes";
+        let list = json!({"path":path,"limit":40});
+        let before = client.tool("tilo_ls", &list);
+        assert_eq!(before["rows"].as_array().unwrap().len(), 31);
+        assert_eq!(before["actions"].as_array().unwrap().len(), 9);
+        assert!(before["next_cursor"].is_string());
+        drop(client);
+        drop(running);
+
+        let _reopened = tilo_runtime::daemon::Running::start(profile).unwrap();
+        let mut client = PersonMcp::open(profile);
+        let old = json!({"path":path,"limit":40,"cursor":before["next_cursor"]});
+        let stale = client.request("tools/call", &json!({"name":"tilo_ls","arguments":old}));
+        assert_eq!(stale["isError"], true);
+        assert_eq!(
+            stale["structuredContent"]["error"]["code"],
+            "stale_revision"
+        );
+        let whole = client.tool("tilo_ls", &json!({"path":path,"limit":100}));
+        assert_eq!(whole["rows"], before["rows"]);
+        for limit in [31, 40] {
+            let first = client.tool("tilo_ls", &json!({"path":path,"limit":limit}));
+            assert_eq!(first["rows"], whole["rows"]);
+            let next = json!({"path":path,"limit":limit,"cursor":first["next_cursor"]});
+            let last = client.tool("tilo_ls", &next);
+            if limit == 40 {
+                use tilo_test_env::SpawnUnderEnvLock as _;
+
+                let cli = tilo_test_env::sibling_binary("tilo-cli", "tilo");
+                let cursor = first["next_cursor"].as_str().unwrap();
+                let output = std::process::Command::new(cli)
+                    .env(tilo_machine::DAEMON_PROFILE_VAR, profile)
+                    .args(["--json", "ls", path, "--cursor", cursor])
+                    .output_locked()
+                    .unwrap();
+                assert!(output.status.success());
+                let listed: Value = serde_json::from_slice(&output.stdout).unwrap();
+                assert_eq!(listed["rows"], last["rows"]);
+                assert_eq!(listed["actions"], last["actions"]);
+                assert!(listed["next_cursor"].is_null());
+            }
+            assert!(last["next_cursor"].is_null());
+            assert!(last["rows"].as_array().unwrap().is_empty());
+            let mut actions = first["actions"].as_array().unwrap().clone();
+            actions.extend(last["actions"].as_array().unwrap().iter().cloned());
+            assert_eq!(&actions, whole["actions"].as_array().unwrap());
+        }
+    });
+}
+
+#[test]
+fn cold_note_origin_survives_reopening() {
+    host::in_own_process(|profile| {
+        tilo_runtime::cli::decide_against_installed_surfaces();
+        tilo_runtime::device::capabilities::mount(tilo_daemon::capabilities());
+        let running = tilo_runtime::daemon::Running::start(profile).unwrap();
+        let mut client = PersonMcp::open(profile);
+        let sibling = client.new_note(&json!({"title":"Brief","body":"Keep me"}));
+        let mut task = |title: &str| {
+            let reply = client.tool("tilo_do",&json!({"path":"so.tilo.tasks#new_task","args":{"title":title,"notes":"Meet at the gallery"}}));
+            assert_eq!(reply["status"], "ok");
+            format!(
+                "tl:so.tilo.tasks:{}",
+                reply["result"]["id"].as_str().unwrap()
+            )
+        };
+        let other = task("Rota");
+        let source = task("Brief");
+        let list = |client: &mut PersonMcp, app: &str, kind: &str| {
+            let page = client.tool("tilo_ls", &json!({"path":app,"limit":100}));
+            page["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["kind"] == kind && (app == "notes" || r["id"] == source))
+                .unwrap()["path"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let path = list(&mut client, "tasks", "tl.so.tilo.tasks.Task");
+        let made = client.tool(
+            "tilo_do",
+            &json!({"path":format!("{path}#write_note"),"args":{}}),
+        );
+        assert_eq!(made["status"], "ok");
+        let note = &made["resources"][0];
+        let local = note
+            .as_str()
+            .unwrap()
+            .strip_prefix("tl:so.tilo.notes:")
+            .unwrap();
+        assert_eq!(made["result"]["id"], local);
+        let read = |client: &mut PersonMcp, id: &str| {
+            let page = client.tool("tilo_ls", &json!({"path":"notes","limit":100}));
+            let matches: Vec<_> = page["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|r| r["id"] == format!("tl:so.tilo.notes:{id}"))
+                .collect();
+            let [row] = matches.as_slice() else {
+                panic!("one exact note")
+            };
+            assert_eq!(row["reads"], true);
+            let answer = client.tool("tilo_read", &json!({"path":row["path"]}));
+            let record = &answer["fields"];
+            assert_eq!(record["id"], id);
+            assert_eq!(record["fields"]["title"], "Brief");
+            record.clone()
+        };
+        let original = read(&mut client, local);
+        assert_eq!(original["fields"]["body"], "Meet at the gallery");
+        assert_eq!(original["created"]["from"], source);
+        let existing = read(&mut client, sibling["id"].as_str().unwrap());
+        assert_eq!(existing["fields"]["body"], "Keep me");
+        let book = list(&mut client, "notes", "tl.so.tilo.notes.Notebook");
+        let check = |client: &mut PersonMcp| {
+            for (id, count) in [(&source, 1), (&other, 0)] {
+                let result=client.tool("tilo_do",&json!({"path":format!("{book}#read"),"args":{"field":"notes","where":{"from":id},"limit":20}}));
+                assert_eq!(result["status"], "ok");
+                let page = &result["result"]["fields"]["notes"];
+                assert_eq!(page["count"], count);
+                if count == 1 {
+                    let item = &page["items"][0];
+                    assert_eq!(&item["item"], note);
+                    assert_eq!(item["created"]["from"], source);
+                }
+            }
+        };
+        check(&mut client);
+        drop(client);
+        drop(running);
+        for tasks_first in [false, true] {
+            let _running = tilo_runtime::daemon::Running::start(profile).unwrap();
+            let mut client = PersonMcp::open(profile);
+            if tasks_first {
+                assert_eq!(list(&mut client, "tasks", "tl.so.tilo.tasks.Task"), path);
+            }
+            check(&mut client);
+            assert_eq!(
+                list(&mut client, "notes", "tl.so.tilo.notes.Notebook"),
+                book
+            );
+            let mut fresh = PersonMcp::open(profile);
+            assert_eq!(read(&mut fresh, local), original);
+            assert_eq!(read(&mut fresh, sibling["id"].as_str().unwrap()), existing);
+            check(&mut fresh);
+        }
+    });
+}
