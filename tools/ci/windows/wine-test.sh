@@ -56,8 +56,11 @@ case "$mode" in
     arch=x86_64
     setup="$package/tilo-imager-setup-windows-$arch.exe"
     (cd "$package" && sha256sum --check --strict "$(basename -- "$setup").sha256")
-    install='C:\tilo-imager'
-    dir="$WINEPREFIX/drive_c/tilo-imager"
+    install='C:\Tilo Installer'
+    dir="$WINEPREFIX/drive_c/Tilo Installer"
+    classes='HKCU\Software\Classes'
+    review="$classes\SystemFileAssociations\.zst\shell\Tilo.ReviewImage"
+    wine reg add "$classes\.zst" /ve /d ExistingExtractor /f
     wine "$setup" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/DIR=$install" "/LOG=C:\\setup.log" \
       || { cat "$WINEPREFIX/drive_c/setup.log" >&2; exit 1; }
     wineserver -w
@@ -65,6 +68,11 @@ case "$mode" in
       [ -s "$dir/$file" ] || { printf 'the installer did not install %s\n' "$file" >&2; exit 1; }
     done
     cmp "$dir/tilo-imager.exe" "$package/tilo-imager-windows-$arch.exe"
+    # Keep both paths quoted, including when the install folder contains spaces.
+    wine reg query "$review\command" /ve | grep -F "\"$install\tilo-imager.exe\" \"%1\""
+    wine reg query "$review" /v AppliesTo | grep -F 'System.FileName:~>".img.zst"'
+    wine reg query "$review" /v MultiSelectModel | grep -F Single
+    wine reg query "$classes\.zst" /ve | grep -F ExistingExtractor
     # The start menu entry the installer created.
     find "$WINEPREFIX/drive_c" -path '*Start Menu*' -name 'Tilo Installer.lnk' | grep -q . \
       || { printf 'no start menu shortcut\n' >&2; exit 1; }
@@ -74,6 +82,11 @@ case "$mode" in
     wine "$dir/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
     wineserver -w
     [ ! -e "$dir/tilo-imager.exe" ] || { printf 'uninstalling left the program behind\n' >&2; exit 1; }
+    if wine reg query "$review" >/dev/null 2>&1; then
+      printf 'uninstalling left the image review command behind\n' >&2
+      exit 1
+    fi
+    wine reg query "$classes\.zst" /ve | grep -F ExistingExtractor
     printf 'installed and uninstalled %s under Wine\n' "$(basename -- "$setup")"
     ;;
   runtime)

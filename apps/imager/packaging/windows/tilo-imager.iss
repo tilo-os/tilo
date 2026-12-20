@@ -1,6 +1,7 @@
 #define MyAppName "Tilo Installer"
 #define MyAppPublisher "Tilo Project"
 #define MyAppExeName "tilo-imager.exe"
+#define ReviewKey "Software\Classes\SystemFileAssociations\.zst\shell\Tilo.ReviewImage"
 #ifndef MyVersion
   #define MyVersion "0.1.0"
 #endif
@@ -32,6 +33,7 @@ SolidCompression=yes
 ArchitecturesAllowed={#MyInstallerArch}
 ArchitecturesInstallIn64BitMode={#MyInstallerArch}
 PrivilegesRequired=lowest
+ChangesAssociations=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\{#MyAppExeName}
 
@@ -39,6 +41,15 @@ UninstallDisplayIcon={app}\{#MyAppExeName}
 Source: "{#MyBundle}\tilo-imager.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#MyBundle}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#MyBundle}\Start-Tilo-Imager.ps1"; DestDir: "{app}"; Flags: ignoreversion
+
+[Registry]
+; Offer review for a single disk archive. Leave the user's default extractor alone.
+Root: HKCU; Subkey: "{#ReviewKey}"; ValueType: string; ValueData: "Review with {#MyAppName}"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "{#ReviewKey}"; ValueType: string; ValueName: "AppliesTo"; ValueData: "System.FileName:~>"".img.zst"""
+Root: HKCU; Subkey: "{#ReviewKey}"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Single"
+Root: HKCU; Subkey: "{#ReviewKey}"; ValueType: string; ValueName: "NeverDefault"; ValueData: ""
+Root: HKCU; Subkey: "{#ReviewKey}"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#MyAppExeName}"",0"
+Root: HKCU; Subkey: "{#ReviewKey}\command"; ValueType: string; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{sysnative}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\Start-Tilo-Imager.ps1"""; IconFilename: "{app}\{#MyAppExeName}"

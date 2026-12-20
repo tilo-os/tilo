@@ -71,11 +71,18 @@ for two files, download `SHA256SUMS` from the same section and select both
 together. Stop if the check fails. A checksum detects damage. It cannot
 confirm who published the disk.
 
-On Linux, right-click the checked `.img.zst` and choose **Open With →
-Tilo Installer** if your file manager offers it. You can also drop the
-archive into an installer that lists **IMG.ZST** under **Drop a disk image
-here**. The installer unpacks it to temporary storage and shows the full
-disk size before you choose a drive. Opening a file never starts a write.
+Open the checked `.img.zst` in a version of Tilo Installer that lists
+**IMG.ZST** under **Drop a disk image here**.
+
+- **Windows** — If you installed the setup EXE, right-click the archive and
+  choose **Review with Tilo Installer**. On Windows 11, check **Show more options**.
+- **Linux** — Right-click the archive and choose **Open With → Tilo Installer**
+  if your file manager offers it.
+- **macOS or portable copies** — Open Tilo Installer and drop the archive
+  into its window. This also works if the menu action is missing.
+
+The installer unpacks the image to temporary storage and shows the full disk
+size before you choose a drive. Opening a file never starts a write.
 
 With a raw disk writer, unpack the archive first and choose the resulting
 `.img`. Follow the
