@@ -847,6 +847,9 @@ view strip_tabs(a: Layout, s: LayoutStrip, in_front: Bool, placed: List<LayoutPl
                         }
                     }
                 }
+            } else if let q = a.queries.find(q -> q.key == p.key and q.text != "") {
+                // A narrow pill must distinguish searches before it runs out of room.
+                ui.TabItem(the_place(p.key), title: q.text, name: place_own_title(p))
             } else {
                 ui.TabItem(the_place(p.key), title: place_own_title(p))
             }
@@ -1992,24 +1995,20 @@ fn query_of(key: Text) -> Option<LayoutQuery> {
 /// the rows it found (each a press that places that match in this same place), and what became
 /// of it — still searching, nothing matched (with Retry), or the app's reason (with Retry).
 view query_view(q: LayoutQuery, p: LayoutPlace) {
-    stack(gap: .related, fill) {
-        row(padding: .section) {
-            ui.Text(query_heading(q), role: .label, secondary: true)
-        }
+    let heading = query_heading(q)
+    stack(padding: .section, gap: .related, fill) {
+        ui.Text(heading, role: .heading, lines: 2, truncate)
         if q.state == "searching" {
             ui.ProgressBar()
-        } else if q.state == "failed" {
-            ui.Text(q.reason)
-            ui.Button("Retry", icon: .refresh) {
-                on press: query_retry(p.key)
-            }
-        } else if q.state == "none" {
-            ui.Text("Nothing matched {q.text}")
-            ui.Button("Retry", icon: .refresh) {
-                on press: query_retry(p.key)
+        } else if q.state == "failed" or q.state == "none" {
+            stack(gap: .related) {
+                ui.Text(if q.state == "failed" { q.reason } else { "Nothing matched {q.text}" })
+                ui.Button("Retry", icon: .refresh) {
+                    on press: query_retry(p.key)
+                }
             }
         } else {
-            ui.VirtualList(in_column: true) {
+            ui.VirtualList(name: heading, open_on_press: true, fill) {
                 on activate(m: LayoutRef): choose_match(p.key, m)
                 for m in refs_of(q.key) {
                     ui.ListItem(item: m) {

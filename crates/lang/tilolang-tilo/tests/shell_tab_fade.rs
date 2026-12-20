@@ -487,10 +487,14 @@ fn come_to_rest(window: &mut StagedWindow) {
         window.frame_at(tilo_process_services::time::now());
     }
     panic!(
-        "the window comes to rest (frame owed: {}, instance pending: {}, blockers: {:?})",
+        "the window comes to rest (frame owed: {}, instance pending: {}, blockers: {:?}, work: {:?}, motions: {:?}, redraw: {:?}, demand: {:?})",
         window.harness.frame_owed(),
         window.instance.pending(),
-        window.harness.capture_blockers()
+        window.harness.capture_blockers(),
+        window.harness.queued_work_sources(),
+        window.harness.wanting_motions(),
+        window.harness.redraw_sources(),
+        window.harness.frame_requesters()
     );
 }
 
@@ -989,9 +993,11 @@ fn the_midpoint_of_a_tab_swap_in_both_themes() {
         let band_y = ((bar_old[0].y0 + 8.0) as u32, (bar_old[0].y1 - 6.0) as u32);
         let ground = ground_at(&first, bar_old[0]);
         let ink_in = |frame: &[u8], x0: u32, x1: u32, ground: [u8; 3]| -> Option<f64> {
-            for y in band_y.0..band_y.1 {
-                for x in x0..x1 {
-                    if contrast(rgb(frame, x, y), ground) > 40 {
+            // Measure the leading edge of the title. Scanning by height first
+            // can pick the close glyph above a lowercase letter instead.
+            for x in x0..x1 {
+                for y in band_y.0..band_y.1 {
+                    if contrast(rgb(frame, x, y), ground) > 80 {
                         return Some(f64::from(x));
                     }
                 }
@@ -1001,14 +1007,19 @@ fn the_midpoint_of_a_tab_swap_in_both_themes() {
         let lerp = |was: f64, now: f64, t: f64| was + (now - was) * t;
         let ink_old: Vec<Option<f64>> = bar_old
             .iter()
-            .map(|r| ink_in(&first, (r.x0 + 2.0) as u32, (r.x1 - 2.0) as u32, ground))
+            .map(|r| ink_in(&first, (r.x0 + 8.0) as u32, (r.x1 - 8.0) as u32, ground))
             .collect();
         let ink_new: Vec<Option<f64>> = bar_new
             .iter()
-            .map(|r| ink_in(&second, (r.x0 + 2.0) as u32, (r.x1 - 2.0) as u32, ground))
+            .map(|r| ink_in(&second, (r.x0 + 8.0) as u32, (r.x1 - 8.0) as u32, ground))
             .collect();
-        // Fit the row's one share from where each moving title stands between the two bars.
-        let mut shares = Vec::new();
+        // Read the motion clock independently from the pixels, then check the
+        // leading ink of each moving title against the same eased path.
+        // The capture is on the way back, from bar_new to bar_old. The
+        // interpolation below names bar_old first.
+        let row_t = 1.0 - best_row.expect("the tab row is moving at the midpoint");
+        assert!((0.0..1.0).contains(&row_t), "row progress {row_t}");
+        let mut moving = 0;
         for i in 0..bar_old.len() {
             let (Some(was), Some(now)) = (ink_old[i], ink_new[i]) else {
                 continue;
@@ -1016,39 +1027,20 @@ fn the_midpoint_of_a_tab_swap_in_both_themes() {
             if (now - was).abs() <= 4.0 {
                 continue;
             }
-            let centre = lerp(was, now, 0.5);
-            let window = ((centre - 16.0).max(0.0) as u32, (centre + 16.0) as u32);
-            if let Some(mid) = ink_in(&capture, window.0, window.1, ground) {
-                shares.push((mid - was) / (now - was));
-            }
-        }
-        assert!(!shares.is_empty(), "a tab's title moved with its pill");
-        let samples = u32::try_from(shares.len()).expect("a handful of samples");
-        let t_bar = shares.iter().sum::<f64>() / f64::from(samples);
-        assert!(
-            (0.05..=0.95).contains(&t_bar),
-            "the middle frame stands between the two bars: {t_bar:.2} of {shares:?}"
-        );
-        for i in 0..bar_old.len() {
-            let (Some(was), Some(now)) = (ink_old[i], ink_new[i]) else {
-                continue;
-            };
-            if (now - was).abs() <= 4.0 {
-                continue;
-            }
-            let on = lerp(was, now, t_bar);
+            moving += 1;
+            let on = lerp(was, now, row_t);
             let window = ((on - 3.0).max(0.0) as u32, (on + 4.0) as u32);
             let mid = ink_in(&capture, window.0, window.1, ground)
-                .unwrap_or_else(|| panic!("tab {i}'s title stands on its eased path at {on}"));
+                .unwrap_or_else(|| panic!("tab {i} title expected at {on}, {row_t} from {was} to {now}, old {bar_old:?} new {bar_new:?}"));
             assert!(
                 (mid - on).abs() <= 1.0,
-                "tab {i} stands on the one eased path: {mid} of {on}"
+                "tab {i} stands on the one eased path: {mid} of {on}, {row_t} from {was} to {now}"
             );
         }
+        assert!(moving > 0, "a tab title moves with its pill");
         // Exactly one close control stands in the bar: the tab the selection arrives at shows the
         // one it has, riding the pill as it is drawn, and the tab it leaves gives its close up
         // with its pill, so the bar never shows two.
-        let row_t = best_row.unwrap_or(1.0);
         let (chips, stands) = with_strip(&window, |bar| {
             (bar.close_rects().to_vec(), bar.tab_rects().to_vec())
         })
@@ -1263,4 +1255,17 @@ fn accept_activation(window: &mut StagedWindow, expected: &str) {
     assert_eq!(key, expected);
     choose(window, tilo_process_services::time::now(), key);
     settle(window);
+}
+
+#[test]
+fn a_search_tab_opens_its_app_rendered_result_on_one_press() {
+    let mut window = staged(true);
+    let _ = window.called.take_calls();
+    window.press("Q3 plan");
+    let calls = window.called.take_calls();
+    let shows: Vec<_> = calls.iter().filter(|(name, _)| name == "show").collect();
+    assert_eq!(shows.len(), 1, "one search result opens once: {calls:?}");
+    assert!(shows[0].1.iter().any(|(field, value)| {
+        field == "place" && crate::fixtures::target(value).id_string() == "shell:place:p-0"
+    }));
 }
