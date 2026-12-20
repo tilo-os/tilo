@@ -990,6 +990,47 @@ fn files_ink(shell: &StagedWindow, start: Rect) -> u32 {
 }
 
 #[test]
+fn resizing_the_taskbar_keeps_shortcuts_centred_until_the_tray_needs_room() {
+    let mut shell = StagedWindow::staged(
+        "the windows preset",
+        (1280, 800),
+        tilo_ui_base::Theme::dark().with_reduce_motion(true),
+    );
+    settle(&mut shell);
+    for width in [960, 840, 610, 840] {
+        if width == 610 {
+            shell.harness.set_interaction_environment(
+                tilo_ui_base::interaction::InteractionEnvironment::TOUCH,
+            );
+        }
+        shell.harness.resize((width, 800)).unwrap();
+        settle(&mut shell);
+        let icons = dock(&shell);
+        assert_eq!(icons.len(), 6, "{width}: {icons:?}");
+        let left = icons[0].x0;
+        let right = icons[5].x1;
+        let settings = shell
+            .accessible()
+            .into_iter()
+            .find_map(|node| {
+                let rect = node.bounds?;
+                (node.name.as_deref() == Some("Edit desktop") && rect.y0 > 700.).then_some(rect)
+            })
+            .expect("taskbar settings");
+        assert!(
+            left >= 0. && right <= settings.x0,
+            "{width}: {icons:?} {settings:?}"
+        );
+        if width >= 840 {
+            assert!(
+                (left + right - f64::from(width)).abs() <= 2.,
+                "{width}: {icons:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn editing_the_taskbar_keeps_pins_and_running_apps_in_place() {
     let mut shell = StagedWindow::staged(
         "choosing a desktop layout",
