@@ -870,14 +870,19 @@
     },
     {
       "name": "DateField",
-      "doc": "A day, shown as the person reads a day (with the time it is due at) and picked from a calendar that opens over it.",
+      "doc": "A day and optional time, picked from a calendar that opens over the field.",
       "props": [
         {
           "name": "at",
-          "doc": "The time of day the day is due at, when its type pairs one with it (`9:00`): what the chip says after the day.",
+          "doc": "The time of day shown after the date.",
           "type": {
             "option": "text"
           }
+        },
+        {
+          "name": "deadline",
+          "doc": "A due date. A past day reads as overdue in the warning colour.",
+          "type": "bool"
         },
         {
           "name": "label",
@@ -900,7 +905,7 @@
       "parts": [
         {
           "name": "time",
-          "doc": "The control that picks the time of day the day is due at: `ui.TimeField(bind: t.at)`.",
+          "doc": "The control that picks the time of day: `ui.TimeField(bind: t.at)`.",
           "accepts": "view",
           "many": true
         }

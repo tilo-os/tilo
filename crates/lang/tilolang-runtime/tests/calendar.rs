@@ -2567,6 +2567,7 @@ mod cases {
             assert_eq!(dates.len(), 2);
             for (date, label) in dates.iter().zip(["Starts", "Ends"]) {
                 assert_eq!(text_prop_opt(date, "label").as_deref(), Some(label));
+                assert_ne!(date.props.get("deadline"), Some(&Value::Bool(true)));
                 let (target, _) = date.binding.as_ref().unwrap().field().unwrap();
                 assert_eq!(target, &e);
                 assert!(date.events.contains_key("change"));
@@ -2956,6 +2957,7 @@ mod cases {
                 .into_iter()
                 .find(|n| n.props.get("optional") == Some(&Value::Bool(true)))
                 .unwrap_or_else(|| panic!("the task page offers its due day"));
+            assert_eq!(due.props.get("deadline"), Some(&Value::Bool(true)));
             let key = due.key.clone();
             w.edit(&key, &Value::text("2026-12-02")).unwrap();
             w.poll_patches().unwrap();

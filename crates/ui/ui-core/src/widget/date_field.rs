@@ -35,6 +35,7 @@ pub struct DateField {
     inner: PopoverButton<Stack>,
     value: Option<Date>,
     at: Option<Time>,
+    deadline: bool,
     label: Option<String>,
     compact: bool,
     optional: bool,
@@ -81,6 +82,7 @@ impl DateField {
             ),
             value,
             at,
+            deadline: false,
             label: label.map(str::to_owned),
             compact,
             optional,
@@ -157,9 +159,23 @@ impl DateField {
         self.show_label();
     }
 
+    /// Mark the field as a due date, so a day gone by reads as overdue.
+    #[must_use]
+    pub fn deadline(mut self, deadline: bool) -> Self {
+        self.set_deadline(deadline);
+        self
+    }
+
+    fn set_deadline(&mut self, deadline: bool) {
+        if self.deadline != deadline {
+            self.deadline = deadline;
+            self.show_label();
+        }
+    }
+
     fn show_label(&mut self) {
-        let (label, tone) = Self::fact(self.value, self.at);
-        let spoken = Self::spoken(self.label.as_deref(), self.value, self.at);
+        let (label, tone) = Self::reading(self.value, self.at, self.deadline);
+        let spoken = named(self.label.as_deref(), &label);
         let chip = self.inner.button_mut();
         chip.set_label(
             if self.compact { String::new() } else { label },
@@ -167,6 +183,9 @@ impl DateField {
         );
         chip.set_tone(tone);
         chip.set_accessible_name(&spoken);
+        if self.compact {
+            chip.set_tooltip(Some(spoken));
+        }
     }
 
     fn take_pick(&mut self) -> bool {
@@ -198,10 +217,13 @@ impl DateField {
         true
     }
 
-    /// What the field reads as, and the tone it says it in: the day and the time it is due at
-    /// ("Today 9:00 AM", "Overdue since Jun 29"), or "Add date" while it holds none.
+    /// A calendar date and optional wall time, or "Add date" while empty.
     #[must_use]
     pub fn fact(value: Option<Date>, at: Option<Time>) -> (String, Tone) {
+        Self::reading(value, at, false)
+    }
+
+    fn reading(value: Option<Date>, at: Option<Time>, deadline: bool) -> (String, Tone) {
         value.map_or_else(
             || {
                 (
@@ -210,7 +232,16 @@ impl DateField {
                 )
             },
             |day| {
-                let fact = tilo_ui_base::format::day_fact_today(day, at);
+                let today = tilo_ui_base::clock::today();
+                let formats = tilo_ui_base::format::Formats::current();
+                if !deadline && day < today {
+                    let text = match at {
+                        Some(time) => formats.sentence_moment(day.to_datetime(time), today),
+                        None => formats.sentence_date(day, today),
+                    };
+                    return (text, Tone::Neutral);
+                }
+                let fact = formats.day_fact(day, at, today);
                 (fact.text, fact.tone)
             },
         )
@@ -225,14 +256,20 @@ impl DateField {
     /// ("Due, Today 9:00 AM"), or the day alone when nothing names it.
     #[must_use]
     pub fn spoken(label: Option<&str>, value: Option<Date>, at: Option<Time>) -> String {
-        let day = Self::label(value, at);
-        label.map_or(day.clone(), |label| {
+        named(label, &Self::label(value, at))
+    }
+}
+
+fn named(label: Option<&str>, day: &str) -> String {
+    label.map_or_else(
+        || day.to_owned(),
+        |label| {
             tilo_ui_base::i18n::widget_format(
                 "date-field-named",
                 &[("label", label.into()), ("day", day.into())],
             )
-        })
-    }
+        },
+    )
 }
 
 pub(crate) fn with_day(text: &str, day: Option<Date>) -> String {
@@ -341,7 +378,7 @@ fn field(
         content = content.push(Box::new(clear));
     }
     let (fact, tone) = DateField::fact(value, at);
-    let spoken = DateField::spoken(label, value, at);
+    let spoken = named(label, &fact);
     if compact {
         return Button::new(id, "")
             .with_icon(Icon::Calendar)
@@ -443,13 +480,19 @@ mod tests {
             );
         }
 
-        phase a_late_day_reads_in_the_overdue_tone;
+        phase only_a_deadline_reads_in_the_overdue_tone;
         {
             let today = tilo_ui_base::clock::today();
             let tomorrow = today.tomorrow().expect("a day");
             let late = today.yesterday().expect("a day");
             assert_eq!(DateField::fact(Some(tomorrow), None).1, Tone::Neutral);
-            assert_eq!(DateField::fact(Some(late), None).1, Tone::Danger);
+            let nine = Time::new(9, 0, 0, 0).expect("nine");
+            assert_eq!(DateField::fact(Some(late), None).1, Tone::Neutral);
+            let (when, tone) = DateField::fact(Some(late), Some(nine));
+            assert_eq!(tone, Tone::Neutral);
+            assert!(when.contains("9:00") && !when.contains("Overdue"), "{when}");
+            assert!(DateField::spoken(Some("Starts"), Some(late), Some(nine)).contains(&when));
+            assert_eq!(DateField::reading(Some(late), None, true).1, Tone::Danger);
         }
 
         phase a_date_from_elsewhere_is_shown_without_being_reported;

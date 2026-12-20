@@ -1429,6 +1429,14 @@ impl Checker<'_> {
             Ty::Text,
         );
         self.prop(view.clone(), "label", translated, span);
+        // The date in a row's facts is its due date. Keep the editor in
+        // agreement with that trailing fact when the day has passed.
+        self.prop(
+            view.clone(),
+            "deadline",
+            Ex::new(Ek::Bool(true), Ty::Bool),
+            span,
+        );
         if matches!(field.ty, Ty::Option(_)) {
             self.emit(host(
                 Imp::UiPropB,
