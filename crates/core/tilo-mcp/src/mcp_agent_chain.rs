@@ -4,6 +4,10 @@ use serde_json::{Map, Value};
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct StepOutput {
+    /// Only fixed instructions chosen at the source may reach the outer error.
+    pub(super) advice: Option<&'static str>,
+    /// Correlated terminal success, never taken from output fields or display metadata.
+    pub(super) completed: Option<tilo_actions::InvocationId>,
     pub(super) path: Option<String>,
     pub(super) created: Option<String>,
     pub(super) resource: Option<String>,
@@ -270,7 +274,7 @@ mod tests {
                 path: Some("notes".into()),
                 created: Some("notes/note:99".into()),
                 resource: Some("note:99".into()),
-                value: None,
+                ..StepOutput::default()
             },
         ];
         let args = json!({

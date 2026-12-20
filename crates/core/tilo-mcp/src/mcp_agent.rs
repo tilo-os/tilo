@@ -108,7 +108,7 @@ enum Done {
     Launched {
         value: Value,
         reply: Reply,
-        not_shown: Option<Failure>,
+        not_shown: Option<Box<Failure>>,
         opened_path: Option<String>,
     },
     /// The action ran: the host's answer and the action at its resolved path.
@@ -125,6 +125,7 @@ enum Done {
 }
 
 pub(super) struct Reply {
+    device_terminal: bool,
     text: String,
     failed: bool,
     progress: ToolProgress,
@@ -159,6 +160,7 @@ impl Reply {
     fn ok(text: String) -> Self {
         Self {
             text,
+            device_terminal: false,
             failed: false,
             progress: ToolProgress::Complete,
             read_by: None,
@@ -170,6 +172,7 @@ impl Reply {
     fn failed(text: String) -> Self {
         Self {
             text,
+            device_terminal: false,
             failed: true,
             progress: ToolProgress::Incomplete,
             read_by: None,
@@ -354,9 +357,12 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         }
         match self.agent_reply(name, args, true).await {
             Ok(Reply {
+                device_terminal,
                 structured: Some(typed),
                 ..
-            }) if program || typed.get("status").and_then(Value::as_str) != Some("failed") => {
+            }) if (program && !device_terminal)
+                || typed.get("status").and_then(Value::as_str) != Some("failed") =>
+            {
                 Ok(typed)
             }
             Ok(Reply {
@@ -867,7 +873,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         .await;
         let value = value.map_err(|why| match why {
             crate::BridgeError::Host(host) => Unresolved::Asked(host),
-            crate::BridgeError::Bridge(said) => Unresolved::Said(said),
+            other => Unresolved::Said(other.into()),
         })?;
         // The wait can end before the reader answers. Its missing output
         // must never become an empty resource, even in a batch or preview.
@@ -971,6 +977,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 fields.insert("path".into(), json!(step_path));
             }
             steps.push(typed);
+            let advice = step_output.advice;
             outputs.push(step_output);
             let _ = write!(
                 text,
@@ -981,16 +988,16 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 reply.text
             );
             if reply.failed {
-                let _ = write!(
-                    text,
-                    "\nstopped at {} of {total}; earlier steps stay applied",
-                    index.saturating_add(1)
-                );
+                let guidance = history(outputs.get(..index).unwrap_or_default());
+                let _ = write!(text, "\nstopped at {} of {total}", index.saturating_add(1));
+                if let Some(note) = &guidance {
+                    let _ = write!(text, ". {note}");
+                }
                 let mut reply = Reply::failed(text);
                 if structured {
                     reply.structured = Some(json!({
                         "status": "failed",
-                        "error": stopped(steps.last(), index, total),
+                        "error": stopped(steps.last(), index, total, advice, guidance.as_deref()),
                         "stopped_at": index,
                         "links": link::step_links(&steps),
                         "steps": steps,
@@ -1097,10 +1104,12 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                     reply.progress = ToolProgress::Incomplete;
                 }
                 let mut shown = self.opened_link(&value).await;
-                shown.not_shown = not_shown;
+                shown.not_shown = not_shown.map(|failure| *failure);
                 let typed = structured.then(|| answer_of(&value));
                 reply.structured = link::linked(&mut reply, typed, shown);
                 let output = chain::StepOutput {
+                    advice: None,
+                    completed: None,
                     path: opened_path,
                     created: None,
                     resource: None,
@@ -1186,16 +1195,28 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                         json!(tilo_actions::tree::action_row(descriptor)),
                     );
                     if let Some(error) = fields.get_mut("error").and_then(Value::as_object_mut) {
-                        error.insert(
-                            "next_steps".into(),
-                            json!([format!("tilo_ls {path} lists its parameters")]),
-                        );
+                        let hint = json!(format!("tilo_ls {path} lists its parameters"));
+                        if let Some(hints) = error
+                            .entry("next_steps")
+                            .or_insert_with(|| json!([]))
+                            .as_array_mut()
+                            && !hints.contains(&hint)
+                        {
+                            hints.push(hint);
+                        }
                     }
                 }
             }
             reply.structured = Some(typed);
         }
-        let output = invoked_step_output(&value, path, descriptor, reply.failed);
+        let mut output = invoked_step_output(&value, path, descriptor, reply.failed);
+        if !reply.failed
+            && value.pointer("/update/state").and_then(Value::as_str) == Some("succeeded")
+            && let Some(expected) = asked
+            && value.get("invocation_id").and_then(Value::as_str) == Some(expected)
+        {
+            output.completed = invocation_id(expected).ok();
+        }
         Ok((reply, output))
     }
 }
@@ -1229,6 +1250,11 @@ fn invoked_step_output(
         )
     });
     chain::StepOutput {
+        advice: (value.pointer("/update/state").and_then(Value::as_str) == Some("failed")
+            && value.pointer("/update/error/code").and_then(Value::as_str)
+                == Some("invalid_arguments"))
+        .then_some("Check the failed step’s parameters before making changes."),
+        completed: None,
         path: Some(path),
         created,
         resource: created_resource,
@@ -1344,19 +1370,53 @@ fn no_read_action(resolved: &Resolved) -> Reply {
 #[path = "mcp_agent_tests.rs"]
 mod tests;
 
-/// A batch's refusal: the refusal of `failed`, the step at `index` of `total` it stopped at,
-/// saying where it stopped.
-fn stopped(failed: Option<&Value>, index: usize, total: usize) -> Value {
+/// Only the uninterrupted prefix has a known range. A launch or pending step ends it.
+fn history(outputs: &[chain::StepOutput]) -> Option<String> {
+    let mut seen = std::collections::HashSet::new();
+    let count = outputs
+        .iter()
+        .map_while(|step| step.completed)
+        .take_while(|id| seen.insert(*id))
+        .count();
+    let subject = match count {
+        0 => return None,
+        1 => "Step 1".to_owned(),
+        n => format!("Steps 1–{n}"),
+    };
+    Some(format!(
+        "{subject} completed. Check the current state before repeating any work."
+    ))
+}
+
+/// The step's rendered hints can contain paths, handles and arbitrary provider data.
+fn stopped(
+    failed: Option<&Value>,
+    index: usize,
+    total: usize,
+    advice: Option<&'static str>,
+    guidance: Option<&str>,
+) -> Value {
+    let error = failed.and_then(|step| step.get("error"));
     let said = |field: &str| {
-        failed
-            .and_then(|step| step.get("error")?.get(field)?.as_str())
+        error
+            .and_then(|e| e.get(field)?.as_str())
             .unwrap_or_default()
     };
-    json!({"code": said("code"), "message": format!(
-        "stopped at {} of {total}; earlier steps stay applied: {}",
-        index.saturating_add(1),
-        said("message")
-    )})
+    let mut result = json!({
+        "code": said("code"),
+        "message": format!("stopped at {} of {total}: {}", index.saturating_add(1), said("message"))
+    });
+    let hints: Vec<_> = advice
+        .into_iter()
+        .chain(guidance)
+        .map(Value::from)
+        .collect();
+    if !hints.is_empty()
+        && let Some(fields) = result.as_object_mut()
+    {
+        fields.insert("next_steps".into(), Value::Array(hints));
+    }
+    result
 }
 
 /// The services of an app a listing could not read, a line each: what they offer is not in it.

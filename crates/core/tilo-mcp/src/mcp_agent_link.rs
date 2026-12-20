@@ -77,10 +77,10 @@ pub(super) fn put(typed: &mut Value, shown: Shown) {
         fields.insert("link".into(), json!(url));
     }
     if let Some(failure) = shown.not_shown {
-        let code = failure
-            .host
-            .as_ref()
-            .map_or("not_shown", tilo_actions::remote::ActionCallError::code);
+        let code = failure.host.as_ref().map_or_else(
+            || failure.terminal_code.as_deref().unwrap_or("not_shown"),
+            |error| error.code(),
+        );
         fields.insert(
             "not_shown".into(),
             json!({"code": code, "message": failure.message}),
@@ -347,9 +347,15 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             Some(Err(error)) => return Err(error.into()),
             None => return Err(tilo_actions::remote::ActionCallError::Unanswered.into()),
         };
+        crate::confirm::check_receipt(invocation, &receipt)?;
         match receipt.status {
             ReceiptStatus::Rejected { error } => Err(error.into()),
-            _ => Ok(()),
+            ReceiptStatus::Failed { error } => Err(Failure::terminal(error.code, error.message)),
+            ReceiptStatus::Cancelled { message } => Err(Failure::terminal(
+                "cancelled".into(),
+                message.unwrap_or_else(|| "The window request was cancelled.".into()),
+            )),
+            ReceiptStatus::Accepted | ReceiptStatus::Completed { .. } => Ok(()),
         }
     }
 
@@ -363,7 +369,10 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         (provider, app_id): (&str, &str),
     ) -> Result<(), Failure> {
         let action = descriptor.address.action.as_str();
-        let failed = value.pointer("/update/state").and_then(Value::as_str) == Some("failed");
+        let failed = matches!(
+            value.pointer("/update/state").and_then(Value::as_str),
+            Some("failed" | "cancelled")
+        );
         if action == collab_types::app_actions::ACTIVATE_WINDOW && !failed {
             self.show(provider, app_id).await?;
         }

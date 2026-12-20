@@ -91,7 +91,7 @@ impl Cursor {
 impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
     /// How invocation `id` stands, as `tilo_status` answers it.
     pub(crate) async fn status(&self, id: tilo_actions::InvocationId) -> Result<Value, String> {
-        let state = self.observed(id).await;
+        let state = self.observed(id).await?;
         self.saw(id, state.as_ref());
         state
             .as_ref()
@@ -107,7 +107,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
     pub(crate) async fn observed(
         &self,
         id: tilo_actions::InvocationId,
-    ) -> Option<tilo_actions::remote::InvocationState> {
+    ) -> Result<Option<tilo_actions::remote::InvocationState>, crate::BridgeError> {
         let caller = self.caller();
         let state = tilo_actions::remote::observed_off_the_worker(
             std::sync::Arc::clone(&self.host),
@@ -115,8 +115,14 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             id,
         )
         .await;
+        if state
+            .as_ref()
+            .is_some_and(|state| state.update.invocation() != id)
+        {
+            return Err(crate::BridgeError::Uncorrelated);
+        }
         self.host.observed(&caller, &id, state.as_ref());
-        state
+        Ok(state)
     }
 
     /// [`WatchArgs`] as one answer: what happened since `cursor`, or nothing

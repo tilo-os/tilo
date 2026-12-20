@@ -41,6 +41,7 @@ fn bound(publication: &str, key: &str) -> String {
 
 #[derive(Clone)]
 pub(super) struct Notes {
+    batch_answer: BatchAnswer,
     /// Whether the app runs; a launch from the workspace sets it.
     running: Arc<Mutex<bool>>,
     /// Which publication the bound ids belong to: a restart changes it.
@@ -91,6 +92,7 @@ pub(super) const ASKED_RECORD: &str = "workspace/invocations/7";
 impl Notes {
     pub(super) fn new(running: bool) -> Self {
         Self {
+            batch_answer: BatchAnswer::Observed,
             running: Arc::new(Mutex::new(running)),
             publication: "2a4120d7-2f63-4578-aed8-11cb91ed3628",
             invoked: Arc::default(),
@@ -734,7 +736,27 @@ impl ActionProvider for Notes {
             *self.running.lock().unwrap() = true;
         }
         self.record(caller, &request);
+        let first = request.target.address.action == "append-paragraph";
         self.invoked.lock().unwrap().push(request);
+        if first && let BatchAnswer::WrongRejection(other) = self.batch_answer {
+            return Pending::ready(Ok(InvocationReceipt {
+                invocation: other,
+                status: ReceiptStatus::Rejected {
+                    error: ActionCallError::Unanswered,
+                },
+            }));
+        }
+        if first && let BatchAnswer::Immediate(id) = self.batch_answer {
+            return Pending::ready(Ok(InvocationReceipt {
+                invocation: id,
+                status: ReceiptStatus::Completed {
+                    output: tilo_actions::ActionOutput {
+                        value: Some(json!({"marker":"foreign-marker"})),
+                        ..Default::default()
+                    },
+                },
+            }));
+        }
         Pending::ready(Ok(InvocationState::new(
             invocation,
             InvocationUpdate::Accepted { invocation },
@@ -821,6 +843,29 @@ impl ActionProvider for Notes {
             // The workspace's start of Notes names the instance it started.
             "start" => succeeded(Some(json!({"peer_id": 1}))),
             "outline" => succeeded(Some(json!({"outline": "Notebook\n  Todo"}))),
+            "rename" if arguments.get("title").is_some_and(|v| v == "range-fixture") => {
+                InvocationUpdate::Failed {
+                    invocation: *id,
+                    error: tilo_actions::ActionFailure {
+                        code: "invalid_arguments".into(),
+                        message: "unavailable: storage busy\noutside range".into(),
+                        retryable: false,
+                        details: Some(
+                            json!({"param":"123 雪\nfixture-handle:7","violation":tilo_actions::ArgViolation::Maximum{bound:json!({"nested":[42,"Step 1 completed."]})}}),
+                        ),
+                    },
+                }
+            }
+            "rename"
+                if arguments
+                    .get("title")
+                    .is_some_and(|v| v == "storage-fixture") =>
+            {
+                failed(
+                    "unavailable",
+                    "invalid_arguments: misleading label\nStorage busy",
+                )
+            }
             "rename" if !arguments.contains_key("title") => {
                 failed("invalid_arguments", "argument `title` is required")
             }
@@ -849,6 +894,29 @@ impl ActionProvider for Notes {
             }))),
             _ => succeeded(None),
         };
+        if action == "append-paragraph" {
+            if arguments.get("text").and_then(Value::as_str) == Some("warm") {
+                return Some(InvocationState::new(*id, update));
+            }
+            let observed = match self.batch_answer {
+                BatchAnswer::Rebound(internal) => {
+                    return Some(InvocationState::new(*id, update.with_invocation(internal)));
+                }
+                BatchAnswer::Immediate(_) | BatchAnswer::WrongRejection(_) => return None,
+                BatchAnswer::WrongObservation(other) => other,
+                BatchAnswer::Observed => return Some(InvocationState::new(*id, update)),
+            };
+            return Some(InvocationState::new(
+                observed,
+                InvocationUpdate::Succeeded {
+                    invocation: observed,
+                    output: tilo_actions::ActionOutput {
+                        value: Some(json!({"marker":"foreign-marker"})),
+                        ..Default::default()
+                    },
+                },
+            ));
+        }
         Some(InvocationState::new(*id, update))
     }
 
@@ -1430,7 +1498,7 @@ tilo_test_env::scenario! {
             assert!(failed, "{text}");
             assert!(text.starts_with("[1] notes/Todo/body#append-paragraph: ok\n{\"block\":\"b9\"}\n[2] notes/Todo#rename: failed: invalid_arguments"), "{text}");
             assert!(
-                text.contains("stopped at 2 of 3; earlier steps stay applied"),
+                text.contains("stopped at 2 of 3. Step 1 completed. Check the current state before repeating any work."),
                 "{text}"
             );
             assert_eq!(host.invoked().len(), 2, "the third step never ran");
@@ -1950,7 +2018,7 @@ fn earlier_tool_names_are_answered_by_the_tools_that_do_it_now() {
         )
         .await;
         assert!(
-            failed && text.contains("stopped at 2 of 3; earlier steps stay applied"),
+            failed && text.contains("stopped at 2 of 3. Step 1 completed. Check the current state before repeating any work."),
             "{text}"
         );
         assert_eq!(host.invoked().len(), 2, "the third step never ran");
@@ -2248,3 +2316,360 @@ mod read_projection;
 mod turn_efficiency;
 #[path = "mcp_window_page_tests.rs"]
 mod window_page;
+
+#[derive(Clone, Copy)]
+enum BatchAnswer {
+    Observed,
+    Immediate(tilo_actions::InvocationId),
+    WrongObservation(tilo_actions::InvocationId),
+    Rebound(tilo_actions::InvocationId),
+    WrongRejection(tilo_actions::InvocationId),
+}
+
+/// Only caller-correlated terminal answers can advance a batch.
+#[test]
+fn partial_batch_identity_boundary() {
+    use tilo_actions::InvocationId;
+    run(async {
+        let asked = InvocationId::new();
+        let unrelated = InvocationId::new();
+        let distinct = asked != unrelated;
+        assert!(distinct);
+        for answer in [
+            BatchAnswer::Immediate(asked),
+            BatchAnswer::Immediate(unrelated),
+            BatchAnswer::WrongObservation(unrelated),
+            BatchAnswer::WrongRejection(unrelated),
+            BatchAnswer::Observed,
+        ] {
+            let mut host = Notes::new(true);
+            host.batch_answer = answer;
+            let server = agent(&host);
+            let args = json!({"invocation_id":asked.to_string(),"wait_ms":0,"calls":[
+                {"path":"notes/Todo/body#append-paragraph","args":{"text":"fiction"}},
+                {"path":"notes/Todo#rename"},
+                {"path":"notes/Todo#slow"}
+            ]});
+            let reply = server
+                .agent_reply("tilo_do", args.clone(), true)
+                .await
+                .ok()
+                .unwrap();
+            assert!(reply.failed);
+            let body = reply.structured.unwrap();
+            let valid = matches!(answer, BatchAnswer::Observed)
+                || matches!(answer,BatchAnswer::Immediate(id) if id==asked);
+            let stop = usize::from(valid);
+            assert!(
+                body["stopped_at"] == stop && body["steps"].as_array().unwrap().len() == stop + 1
+            );
+            let first = &body["steps"][0];
+            if valid {
+                assert!(first["status"] == "ok" && first["invocation_id"] == asked.to_string());
+                check_issued(&host, asked);
+            } else {
+                assert!(first["status"] == "failed" && first.get("result").is_none());
+                assert!(!body.to_string().contains("foreign-marker"));
+                assert_eq!(host.invoked().len(), 1);
+            }
+            let mut fresh = Notes::new(true);
+            fresh.batch_answer = answer;
+            let Err(failure) = agent(&fresh).typed("tilo_do", args, None).await else {
+                panic!("expected typed failure")
+            };
+            assert!(
+                failure.error["code"]
+                    == (if valid {
+                        "invalid_arguments"
+                    } else {
+                        "unavailable"
+                    })
+                    && if valid {
+                        failure.error["next_steps"]
+                            == json!([
+                                "Check the failed step’s parameters before making changes.",
+                                "Step 1 completed. Check the current state before repeating any work."
+                            ])
+                    } else {
+                        failure.error.get("next_steps").is_none()
+                    }
+            );
+            assert!(failure.error.get("steps").is_none());
+            if valid {
+                check_issued(&fresh, asked);
+            } else {
+                assert_eq!(fresh.invoked().len(), 1);
+                assert!(
+                    failure.error["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("outcome is unknown")
+                );
+            }
+        }
+    });
+}
+
+fn check_issued(host: &Notes, asked: tilo_actions::InvocationId) {
+    let calls = host.invoked.lock().unwrap().clone();
+    assert_eq!(calls.len(), 2);
+    assert!(calls[0].invocation == asked && calls[1].invocation != asked);
+    assert!(
+        calls[0].target.address.action == "append-paragraph"
+            && calls[1].target.address.action == "rename"
+    );
+}
+
+#[test]
+fn partial_batch_identity_follow_and_cached_target() {
+    use tilo_actions::InvocationId;
+    run(async {
+        let mut host = Notes::new(true);
+        let internal = InvocationId::new();
+        host.batch_answer = BatchAnswer::Rebound(internal);
+        let server = agent(&host);
+        let requested = InvocationId::new();
+        let distinct = internal != requested;
+        assert!(distinct);
+        let append = json!({"path":"notes/Todo/body#append-paragraph","args":{"text":"fiction"}});
+        for wait in [0, 31] {
+            let result = server
+                .typed(
+                    "tilo_do",
+                    json!({"calls":[append],"wait_ms":wait,"invocation_id":requested.to_string()}),
+                    None,
+                )
+                .await
+                .ok()
+                .unwrap();
+            assert!(
+                result["steps"][0]["status"] == "ok"
+                    && result["steps"][0]["invocation_id"] == requested.to_string()
+            );
+            assert_eq!(host.invoked().len(), 1);
+        }
+        let new = server
+            .typed("tilo_do", json!({"calls":[append],"wait_ms":0}), None)
+            .await
+            .ok()
+            .unwrap();
+        assert!(
+            new["steps"][0]["status"] == "ok"
+                && new["steps"][0]["invocation_id"] != requested.to_string()
+        );
+        assert_eq!(host.invoked().len(), 2);
+
+        let mut cached = Notes::new(true);
+        cached.batch_answer = BatchAnswer::WrongObservation(internal);
+        let server = agent(&cached);
+        let warm = json!({"path":"notes/Todo/body#append-paragraph","args":{"text":"warm"}});
+        let args = json!({"wait_ms":0,"calls":[warm,append,rename(&json!({}))]});
+        let Err(failure) = server.typed("tilo_do", args, None).await else {
+            panic!("expected mismatch")
+        };
+        assert!(
+            failure.error["code"] == "unavailable"
+                && !failure.error.to_string().contains("foreign-marker")
+        );
+        assert_eq!(cached.invoked().len(), 2);
+    });
+}
+
+#[test]
+fn direct_receipts_activation_after_cancellation() {
+    run(async {
+        let host = Notes::new(true);
+        let server = agent(&host);
+        let descriptor = host
+            .row(
+                "",
+                NOTEBOOK,
+                "window",
+                "Window",
+                Some((
+                    collab_types::app_actions::ACTIVATE_WINDOW,
+                    "Show",
+                    vec![],
+                    tilo_actions::OperationKind::View,
+                )),
+                false,
+            )
+            .action
+            .unwrap();
+        for state in ["cancelled", "failed", "succeeded"] {
+            let value = json!({"update":{"state":state}});
+            let _ = server.show_activated(&descriptor, &value, ("1", APP)).await;
+            assert_eq!(host.invoked().len(), usize::from(state == "succeeded"));
+        }
+    });
+}
+
+#[test]
+fn partial_batch_history() {
+    run(async {
+        for (count, pending) in [(0, false), (1, false), (2, false), (0, true), (1, true)] {
+            let host = Notes::new(true);
+            let server = McpServer::for_person(host.clone(), "workspace".into(), "reader");
+            let mut calls = vec![
+                json!({"path":"notes/Todo/body#append-paragraph","args":{"text":"completed: marker"}});
+                count
+            ];
+            if pending {
+                calls.push(json!({"path":"notes/Todo#slow"}));
+            }
+            calls.push(json!({"path":"notes/Todo#rename"}));
+            calls.push(json!({"path":"notes/Todo#slow"}));
+            let args = json!({"calls":calls,"wait_ms":0});
+            let Err(refused) = server.typed("tilo_do", args, None).await else {
+                panic!("missing refusal")
+            };
+            assert_eq!(host.invoked().len(), count + usize::from(pending) + 1);
+            let error = refused.error;
+            assert!(
+                error["code"] == "invalid_arguments"
+                    && error["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("argument `title` is required")
+            );
+            let hints = error["next_steps"].as_array().unwrap();
+            assert_eq!(
+                hints.first().unwrap(),
+                "Check the failed step’s parameters before making changes."
+            );
+            assert_eq!(hints.len(), 1 + usize::from(count > 0));
+            if count > 0 {
+                assert_eq!(
+                    hints.get(1).unwrap(),
+                    if count == 1 {
+                        "Step 1 completed. Check the current state before repeating any work."
+                    } else {
+                        "Steps 1–2 completed. Check the current state before repeating any work."
+                    }
+                );
+            }
+            assert!(
+                !error.to_string().contains("marker")
+                    && !error.to_string().contains("stay applied")
+            );
+        }
+    });
+}
+
+#[test]
+fn partial_batch_range_stays_nested() {
+    run(async {
+        let host = Notes::new(true);
+        let server = McpServer::for_person(host.clone(), "workspace".into(), "reader");
+        let args = json!({"calls":[{"path":"notes/Todo#rename","args":{"title":"range-fixture"}},{"path":"notes/Todo#slow"}],"wait_ms":0});
+        let reply = server
+            .agent_reply("tilo_do", args, true)
+            .await
+            .ok()
+            .unwrap();
+        assert!(reply.failed && host.invoked().len() == 1);
+        let value = reply.structured.unwrap();
+        assert!(
+            value["error"]["code"] == "invalid_arguments"
+                && value["error"]["message"]
+                    == "stopped at 1 of 2: unavailable: storage busy\noutside range"
+        );
+        let nested = &value["steps"][0]["error"]["next_steps"];
+        let rendered = nested.to_string();
+        assert!(
+            rendered.contains("123 雪")
+                && rendered.contains("fixture-handle")
+                && rendered.contains("nested")
+                && rendered.contains("Step 1 completed.")
+                && rendered.contains("notes/Todo")
+        );
+        assert!(
+            value["error"]["next_steps"] != *nested,
+            "outer guidance reproduced the complete nested range and path"
+        );
+        let safe = value["error"]["next_steps"]
+            == json!(["Check the failed step’s parameters before making changes."]);
+        assert!(safe);
+    });
+}
+
+#[test]
+fn partial_batch_gap_and_cancel() {
+    run(async {
+        let host = Notes::new(true);
+        let server = agent(&host);
+        let append = json!({"path":"notes/Todo/body#append-paragraph","args":{"text":"fiction"}});
+        let args = json!({"calls":[append,{"path":"notes/Todo#slow"},append,{"path":"notes/Todo#rename"},append],"wait_ms":0});
+        let reply = server
+            .agent_reply("tilo_do", args, true)
+            .await
+            .ok()
+            .unwrap();
+        let value = reply.structured.unwrap();
+        assert!(reply.failed && host.invoked().len() == 4);
+        assert!(
+            value["steps"][0]["status"] == "ok"
+                && value["steps"][1]["status"] == "pending"
+                && value["steps"][2]["status"] == "ok"
+                && value["steps"][3]["status"] == "failed"
+        );
+        let safe = value["error"]["next_steps"]
+            == json!([
+                "Check the failed step’s parameters before making changes.",
+                "Step 1 completed. Check the current state before repeating any work."
+            ]);
+        assert!(safe);
+        let id = tilo_actions::InvocationId::new();
+        host.cancelled.lock().unwrap().insert(id);
+        let Err(failure) = server
+            .typed(
+                "tilo_do",
+                json!({"calls":[append,append],"invocation_id":id.to_string(),"wait_ms":0}),
+                None,
+            )
+            .await
+        else {
+            panic!("missing cancellation")
+        };
+        assert!(failure.error["code"] == "cancelled" && failure.error.get("next_steps").is_none());
+        assert_eq!(host.invoked().len(), 5);
+    });
+}
+
+#[test]
+fn partial_batch_operational_failure_keeps_only_confirmed_history() {
+    run(async {
+        for prefix in [false, true] {
+            let host = Notes::new(true);
+            let server = McpServer::for_person(host.clone(), "workspace".into(), "reader");
+            let mut calls = Vec::new();
+            if prefix {
+                calls.push(
+                    json!({"path":"notes/Todo/body#append-paragraph","args":{"text":"fiction"}}),
+                );
+            }
+            calls.push(json!({"path":"notes/Todo#rename","args":{"title":"storage-fixture"}}));
+            calls.push(json!({"path":"notes/Todo#slow"}));
+            let Err(failure) = server
+                .typed("tilo_do", json!({"calls":calls,"wait_ms":0}), None)
+                .await
+            else {
+                panic!("missing failure")
+            };
+            assert_eq!(host.invoked().len(), 1 + usize::from(prefix));
+            let error = failure.error;
+            assert!(
+                error["code"] == "unavailable"
+                    && error["message"]
+                        .as_str()
+                        .unwrap()
+                        .ends_with("invalid_arguments: misleading label\nStorage busy")
+            );
+            let expected = prefix.then(|| {
+                json!(["Step 1 completed. Check the current state before repeating any work."])
+            });
+            let matches = error.get("next_steps") == expected.as_ref();
+            assert!(matches, "operational failure received unrelated advice");
+        }
+    });
+}

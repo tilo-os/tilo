@@ -964,17 +964,38 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             }
             Err(error) => return Err(Failure::from(error)),
         };
+        crate::confirm::check_receipt(invocation, &receipt)?;
+        let terminal = |code: String, message: String| {
+            let mut reply = Reply::failed(message);
+            reply.device_terminal = true;
+            if structured {
+                reply.structured =
+                    Some(json!({"status":"failed","error":{"code":code,"message":reply.text}}));
+            }
+            reply
+        };
+        let cancelled = |message: Option<String>| {
+            terminal(
+                "cancelled".into(),
+                message.unwrap_or_else(|| "The action was cancelled.".into()),
+            )
+        };
         let output = match receipt.status {
             ReceiptStatus::Completed { output } => output,
             ReceiptStatus::Rejected { error } => return Err(Failure::from(error)),
-            _ => {
+            ReceiptStatus::Failed { error } => return Ok(terminal(error.code, error.message)),
+            ReceiptStatus::Cancelled { message } => return Ok(cancelled(message)),
+            ReceiptStatus::Accepted => {
                 let value = self
                     .settled(invocation, crate::Hold::For(self.task_answer_wait))
                     .await?;
                 match serde_json::from_value(value.get("update").cloned().unwrap_or_default()) {
                     Ok(InvocationUpdate::Succeeded { output, .. }) => output,
+                    Ok(InvocationUpdate::Cancelled { message, .. }) => {
+                        return Ok(cancelled(message));
+                    }
                     Ok(InvocationUpdate::Failed { error, .. }) => {
-                        return Ok(Reply::failed(error.message));
+                        return Ok(terminal(error.code, error.message));
                     }
                     Ok(InvocationUpdate::Progress { phase, message, .. })
                         if phase == tilo_actions::remote::asked::ASKED_PHASE =>
@@ -2423,3 +2444,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "direct_receipt_tests.rs"]
+mod direct_receipts;

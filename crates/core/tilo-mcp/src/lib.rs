@@ -339,6 +339,7 @@ impl Refused {
 /// answer is made of it ([`From<BridgeError> for String`]).
 #[derive(Debug)]
 enum BridgeError {
+    Uncorrelated,
     Host(tilo_actions::remote::ActionCallError),
     Bridge(String),
 }
@@ -2134,7 +2135,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         let current = revision.is_none();
         // A call whose invocation this caller already holds is a follow: it is answered each
         // time the invocation moves, not only once it ends.
-        let following = self.observed(invocation).await.is_some();
+        let following = self.observed(invocation).await?.is_some();
         let mut request = InvokeRequest {
             asks: false,
             on_behalf_of: None,
@@ -2170,15 +2171,25 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         }
         let settling = timing_start();
         let value = match started? {
+            Admission::Cancelled(message) => {
+                let update = tilo_actions::InvocationUpdate::Cancelled {
+                    invocation,
+                    message,
+                };
+                state_json(
+                    invocation,
+                    &tilo_actions::remote::InvocationState::new(invocation, update),
+                )
+            }
             Admission::Unanswered(patience) => unanswered_admission(invocation, patience),
-            Admission::Answered(Some(output)) if self.observed(invocation).await.is_none() => {
+            Admission::Answered(Some(output)) if self.observed(invocation).await?.is_none() => {
                 let update = tilo_actions::InvocationUpdate::Succeeded { invocation, output };
                 state_json(
                     invocation,
                     &tilo_actions::remote::InvocationState::new(invocation, update),
                 )
             }
-            Admission::Failed(error) if self.observed(invocation).await.is_none() => {
+            Admission::Failed(error) if self.observed(invocation).await?.is_none() => {
                 let update = tilo_actions::InvocationUpdate::Failed { invocation, error };
                 state_json(
                     invocation,
@@ -2413,12 +2424,16 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
     /// cannot tell is observed every [`SETTLE_POLL`]. Waiting is authorized
     /// exactly as observing: a host offers no change of an invocation this
     /// caller may not observe.
-    async fn settled(&self, id: tilo_actions::InvocationId, wait: Hold) -> Result<Value, String> {
+    async fn settled(
+        &self,
+        id: tilo_actions::InvocationId,
+        wait: Hold,
+    ) -> Result<Value, BridgeError> {
         let began = tokio::time::Instant::now();
         loop {
             // Asked before observing, so a change in between still wakes it.
             let change = self.host().next_change(&self.caller(), &id);
-            let state = self.observed(id).await;
+            let state = self.observed(id).await?;
             self.saw(id, state.as_ref());
             if let Some(state) = state.as_ref().filter(|state| state.update.is_terminal()) {
                 return Ok(state_json(id, state));
@@ -2504,7 +2519,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         &self,
         id: tilo_actions::InvocationId,
         wait: Hold,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, BridgeError> {
         let Hold::For(wait) = wait else {
             return self.settled(id, wait).await;
         };
@@ -2513,7 +2528,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         loop {
             // Asked before observing, so a change in between still wakes it.
             let change = self.host().next_change(&self.caller(), &id);
-            let state = self.observed(id).await;
+            let state = self.observed(id).await?;
             self.saw(id, state.as_ref());
             if let Some(state) = state.as_ref() {
                 if state.update.is_terminal() {

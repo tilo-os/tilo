@@ -11,5 +11,8 @@ pub(crate) fn said(error: BridgeError) -> String {
     match error {
         BridgeError::Host(host) => host.said(),
         BridgeError::Bridge(message) => message,
+        BridgeError::Uncorrelated => {
+            "unavailable: The response did not match this action. Its outcome is unknown.".into()
+        }
     }
 }

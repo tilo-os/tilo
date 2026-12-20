@@ -64,7 +64,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         Ok(Done::Launched {
             value,
             reply,
-            not_shown,
+            not_shown: not_shown.map(Box::new),
             opened_path,
         })
     }
@@ -210,7 +210,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         Ok(Done::Launched {
             value,
             reply,
-            not_shown,
+            not_shown: not_shown.map(Box::new),
             opened_path,
         })
     }

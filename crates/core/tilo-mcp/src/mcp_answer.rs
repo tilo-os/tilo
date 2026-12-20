@@ -92,6 +92,9 @@ pub(super) fn text_result(
 /// The typed answer of a call that did not run: what it was, and what would
 /// work instead.
 pub(super) fn refused(failure: &Failure, retry_safe: bool) -> Value {
+    if let Some(code) = &failure.terminal_code {
+        return json!({"status":"failed","error":{"code":code,"message":failure.message}});
+    }
     let message = failure.message.as_str();
     // A failure with no host error of its own may name the code itself
     // (`unknown_action: …`): that is what a caller acts on, and the words
@@ -146,6 +149,9 @@ pub(super) fn refused(failure: &Failure, retry_safe: bool) -> Value {
 /// the workspace was not serving this session yet (`not_ready`), or did not answer in time
 /// (`unanswered`), whether the host's typed refusal said so or the words it came as do.
 pub(super) fn asks_again(failure: &Failure) -> bool {
+    if failure.terminal_code.is_some() {
+        return false;
+    }
     match &failure.host {
         Some(host) => host.ask_again(),
         None => matches!(coded(&failure.message).0, "not_ready" | "unanswered"),
@@ -482,6 +488,7 @@ pub(super) fn outcome(value: &Value) -> Reply {
     // A call still running is not one that failed: its caller reads that it is under way and
     // how to follow it. Only an action that says it failed, or was cancelled, answers an error.
     Reply {
+        device_terminal: false,
         failed: matches!(state, "failed" | "cancelled"),
         progress: match state {
             "succeeded" => ToolProgress::Complete,

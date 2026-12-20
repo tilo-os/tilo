@@ -7,14 +7,27 @@ use super::BridgeError;
 /// a typed answer names by its code.
 #[derive(Debug)]
 pub(crate) struct Failure {
+    pub(crate) terminal_code: Option<String>,
+    pub(crate) uncorrelated: bool,
     pub(crate) message: String,
     pub(crate) host: Option<tilo_actions::remote::ActionCallError>,
+}
+
+impl Failure {
+    pub(crate) fn terminal(code: String, message: String) -> Self {
+        Self {
+            terminal_code: Some(code),
+            ..message.into()
+        }
+    }
 }
 
 impl From<String> for Failure {
     fn from(message: String) -> Self {
         Self {
             message,
+            terminal_code: None,
+            uncorrelated: false,
             host: None,
         }
     }
@@ -30,6 +43,8 @@ impl From<tilo_actions::remote::ActionCallError> for Failure {
     fn from(error: tilo_actions::remote::ActionCallError) -> Self {
         Self {
             message: error.to_string(),
+            terminal_code: None,
+            uncorrelated: false,
             host: Some(error),
         }
     }
@@ -39,9 +54,11 @@ impl From<BridgeError> for Failure {
     fn from(error: BridgeError) -> Self {
         let host = match &error {
             BridgeError::Host(host) => Some(host.clone()),
-            BridgeError::Bridge(_) => None,
+            BridgeError::Bridge(_) | BridgeError::Uncorrelated => None,
         };
         Self {
+            terminal_code: None,
+            uncorrelated: matches!(error, BridgeError::Uncorrelated),
             message: error.into(),
             host,
         }

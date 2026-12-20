@@ -7,6 +7,17 @@ use super::{
     Value, json,
 };
 
+/// Check the caller-facing identity before using any receipt, even a rejection.
+pub(crate) fn check_receipt(
+    expected: tilo_actions::InvocationId,
+    receipt: &tilo_actions::remote::InvocationReceipt,
+) -> Result<(), BridgeError> {
+    if receipt.invocation != expected {
+        return Err(BridgeError::Uncorrelated);
+    }
+    Ok(())
+}
+
 impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
     /// Start one invocation, reporting the host's refusal verbatim.
     ///
@@ -59,6 +70,10 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             let Ok(answer) = tokio::time::timeout_at(until, admitting).await else {
                 return Ok(Admission::Unanswered(patience));
             };
+            // Check before interpreting even a rejection: a lost answer would be retried.
+            if let Some(Ok(receipt)) = &answer {
+                check_receipt(request.invocation, receipt)?;
+            }
             // A workspace a server has not started serving yet refuses the ask and takes it
             // once it does: the session is the signal that it moved, and the call waits for
             // it rather than telling its caller to come back.
@@ -101,7 +116,10 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             .map(|receipt| match receipt.status {
                 ReceiptStatus::Completed { output } => Admission::Answered(Some(output)),
                 ReceiptStatus::Failed { error } => Admission::Failed(error),
-                _ => Admission::Answered(None),
+                ReceiptStatus::Cancelled { message } => Admission::Cancelled(message),
+                ReceiptStatus::Accepted | ReceiptStatus::Rejected { .. } => {
+                    Admission::Answered(None)
+                }
             })
             .map_err(BridgeError::Host)
     }
@@ -128,6 +146,7 @@ pub(super) enum Admission {
     /// Admitted and failed as it was admitted: an action that keeps no record of a call
     /// answers its failure here alone.
     Failed(tilo_actions::ActionFailure),
+    Cancelled(Option<String>),
     /// Not answered within this long; the admission goes on regardless.
     Unanswered(std::time::Duration),
 }

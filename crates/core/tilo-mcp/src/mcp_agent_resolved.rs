@@ -45,7 +45,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         // may never publish. A founding call is answered by the person's services that started
         // after it, which publish no founding.
         if let Some(id) = invocation.as_deref().map(invocation_id).transpose()?
-            && self.observed(id).await.is_some()
+            && self.observed(id).await?.is_some()
         {
             let value = self.settled(id, self.held_for(wait_ms)).await?;
             return Ok(Done::Launched {
@@ -64,7 +64,11 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 .await
             {
                 Ok(value) => return self.invoked_at(known, value).await,
-                Err(failure) if crate::confirm::needs_the_person(&failure) => return Err(failure),
+                Err(failure)
+                    if failure.uncorrelated || crate::confirm::needs_the_person(&failure) =>
+                {
+                    return Err(failure);
+                }
                 // Nothing was invoked: what the path named has gone or moved since, so
                 // it is resolved again, once, and the app it was in looked up again.
                 Err(_) => {
@@ -331,6 +335,8 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         (self.declares_action(&app_id, action).await == Some(false)).then(|| {
             let name = app_of(parsed);
             Failure {
+                terminal_code: None,
+                uncorrelated: false,
                 message: format!(
                     "unknown_action: {name} has no action {action}; tilo_ls {name} lists them"
                 ),
