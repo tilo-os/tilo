@@ -15,6 +15,11 @@ doesn't change any partitions.
   Explorer and choose **Review with Tilo Installer**. On Windows 11, look
   under **Show more options**.
 
+If you see **Unfinished Tilo installer** and there’s no compatible release,
+choose **Back** to keep the installer for later. To reclaim the space,
+choose **Remove Tilo installer** and wait for setup to confirm removal.
+You don’t need another download for this.
+
 Check your download in the [installation guide](https://tilo.so/docs/install/?mode=os)
 before writing a development image. Use only a spare drive. Check the
 model and capacity and disconnect other removable drives you don't need.
