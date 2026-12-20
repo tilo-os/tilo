@@ -3212,6 +3212,28 @@ test('a dock and its editor preview the move, scroll at the edge and drop once',
   await tab.evaluate('pane.dispose()');
 });
 
+test('layer controls take clicks and their empty space reaches the desktop across hidden bindings', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t);
+  const hits = await tab.evaluate(`(()=>{
+    document.head.appendChild(document.createElement('style')).textContent=${JSON.stringify(css)};
+    document.body.innerHTML='<div class="w-layer" style="width:400px;height:300px">'+
+      '<span hidden></span><div class="w-layer"><button id="canvas">Canvas</button></div>'+
+      '<span hidden></span><div data-at="bottom" style="height:48px">'+
+      '<button id="files" style="width:48px;height:48px">Files</button></div><span hidden></span></div>';
+    const button = document.querySelector('#files');
+    const {x,y} = button.getBoundingClientRect();
+    const at = dx => document.elementFromPoint(x+dx,y+20)?.closest('button')?.id;
+    const hits = [at(20),at(100)];
+    button.parentElement.hidden=true;
+    hits.push(at(20));
+    button.parentElement.hidden=false;
+    hits.push(at(20));
+    return hits;
+  })()`);
+  assert.deepEqual(hits,['files','canvas','canvas','files']);
+});
+
 test('a short editor leaves room for the live dock as its size changes', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const html = '<div class="w-layer" style="width:390px;height:568px">' +
