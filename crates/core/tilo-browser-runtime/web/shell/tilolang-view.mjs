@@ -4480,18 +4480,29 @@ function dockMotion(surface, followDock) {
     hint.removeAttribute('data-gap');
     hint.removeAttribute('data-leaving');
   }
+  // Pointer positions, slot bounds and the wave use viewport pixels.
+  // A shell embedded on a zoomed canvas writes lengths in local CSS pixels.
+  function scaleOf(node, bounds) {
+    return node.offsetWidth && bounds.width ? bounds.width / node.offsetWidth : 1;
+  }
   function placeHint(item, offset) {
     if (!target || !surface.contains(target)) return hideHint();
     const host = surface.parentElement;
     if (!metrics) {
       const bounds = host.getBoundingClientRect();
+      const scale = scaleOf(host, bounds);
+      // Keep fractional label widths without including its entrance scale.
+      const label = win.getComputedStyle(hint);
       metrics = {
+        scale,
         edge: target.closest('.w-chrome-body')?.dataset.edge,
-        x: bounds.left, y: bounds.top, width: host.clientWidth, height: host.clientHeight,
-        w: hint.offsetWidth, h: hint.offsetHeight, sx: host.scrollLeft, sy: host.scrollTop,
+        x: bounds.left, y: bounds.top, width: host.clientWidth * scale, height: host.clientHeight * scale,
+        w: parseFloat(label.width) * scale, h: parseFloat(label.height) * scale,
+        sx: host.scrollLeft * scale, sy: host.scrollTop * scale,
       };
     }
-    const {edge, width, height, w, h, sx, sy} = metrics;
+    const {edge, width, height, w, h, sx, sy, scale} = metrics;
+    const margin = 4 * scale, gap = 12 * scale;
     const side = edge === 'leading' || edge === 'trailing';
     const near = edge === 'leading' || edge === 'top';
     const face = side ? (near ? 'right' : 'left') : (near ? 'bottom' : 'top');
@@ -4517,8 +4528,8 @@ function dockMotion(surface, followDock) {
       // the caption, including when the screen clamps it into a corner.
       const span = side ? h : w;
       const edgeAt = side ? metrics.y : metrics.x;
-      const limit = (side ? height : width) - span - 4;
-      const from = edgeAt + Math.max(4, Math.min(center - span / 2 - edgeAt, limit));
+      const limit = (side ? height : width) - span - margin;
+      const from = edgeAt + Math.max(margin, Math.min(center - span / 2 - edgeAt, limit));
       const pick = near ? Math.max : Math.min;
       const sign = near ? 1 : -1;
       // Walk only the adjacent slots touched by the label.
@@ -4558,18 +4569,18 @@ function dockMotion(surface, followDock) {
         }
       }
     }
-    const left = (side ? tip + (near ? 12 : -w - 12) : center - w / 2) - metrics.x;
-    const top = (side ? center - h / 2 : tip + (near ? 12 : -h - 12)) - metrics.y;
-    const dx = sx + Math.max(4, Math.min(left, width - w - 4));
-    const dy = sy + Math.max(4, Math.min(top, height - h - 4));
+    const left = (side ? tip + (near ? gap : -w - gap) : center - w / 2) - metrics.x;
+    const top = (side ? center - h / 2 : tip + (near ? gap : -h - gap)) - metrics.y;
+    const dx = sx + Math.max(margin, Math.min(left, width - w - margin));
+    const dy = sy + Math.max(margin, Math.min(top, height - h - margin));
     // At a screen corner the label slides inward. Keep its tip on the
     // selected icon instead of pointing at the neighbouring app.
     const anchor = side ? center - metrics.y + sy - dy : center - metrics.x + sx - dx;
-    hint.style.setProperty('--tip', Math.round(anchor) + 'px');
+    hint.style.setProperty('--tip', Math.round(anchor / scale) + 'px');
     // Fractional scale and dock zoom can settle between device pixels.
     // Keep the label's text sharp without rounding the moving tiles.
     const ratio = win.devicePixelRatio;
-    hint.style.translate = Math.round(dx * ratio) / ratio + 'px ' + Math.round(dy * ratio) / ratio + 'px';
+    hint.style.translate = Math.round(dx * ratio) / (ratio * scale) + 'px ' + Math.round(dy * ratio) / (ratio * scale) + 'px';
   }
   function showHint() {
     hintFrame = null;
@@ -4603,7 +4614,7 @@ function dockMotion(surface, followDock) {
       const bounds = surface.parentElement.getBoundingClientRect();
       const grow = reduced.matches || tile.hasAttribute('data-fixed') ? 0 : Number(tile.style.getPropertyValue('--grow'));
       const space = edge === 'leading' ? bounds.right - slot.right : slot.left - bounds.left;
-      hint.style.setProperty('--label-room', Math.max(0, space - slot.width * grow - 16) + 'px');
+      hint.style.setProperty('--label-room', Math.max(0, (space - slot.width * grow) / scaleOf(surface.parentElement, bounds) - 16) + 'px');
     } else hint.style.removeProperty('--label-room');
     shownTarget = target;
     hint.dataset.edge = edge;
@@ -4901,6 +4912,8 @@ function dockMotion(surface, followDock) {
       if (!tiles.length) return null;
       const vertical = tiles[0].classList.contains('vertical');
       const span = vertical ? 'offsetHeight' : 'offsetWidth';
+      const viewport = surface.getBoundingClientRect();
+      const scale = scaleOf(surface, viewport);
       let peakZoom = 0;
       const items = Array.from(tiles, tile => {
         const layer = tile.parentElement;
@@ -4913,7 +4926,7 @@ function dockMotion(surface, followDock) {
         // The size slider zooms each tile, while offsetWidth/Height report
         // its unzoomed size. Keep two pixels of breathing room per button.
         const inset = button && grow && tile[span]
-          ? Math.max(0, extent * (1 - button[span] / tile[span]) - 2) : 0;
+          ? Math.max(0, extent * (1 - button[span] / tile[span]) - 2 * scale) : 0;
         return {layer, button, rect, center, extent, grow, inset};
       });
       // A dock has either a divider or a resize handle at each end.
@@ -4945,9 +4958,9 @@ function dockMotion(surface, followDock) {
       const hasHandle = !!body?.querySelector('[data-edge-handle]');
       const band = vertical && body?.parentElement.matches('.w-layer > .w-col[data-at="center"]')
         ? body.parentElement : surface;
-      const host = band.getBoundingClientRect();
-      const start = bounds ? Math.max(0, (vertical ? bounds.top - host.top : bounds.left - host.left) - 4) : 0;
-      const end = bounds ? Math.max(0, (vertical ? host.bottom - bounds.bottom : host.right - bounds.right) - 4) : 0;
+      const host = band === surface ? viewport : band.getBoundingClientRect();
+      const start = bounds ? Math.max(0, (vertical ? bounds.top - host.top : bounds.left - host.left) - 4 * scale) : 0;
+      const end = bounds ? Math.max(0, (vertical ? host.bottom - bounds.bottom : host.right - bounds.right) - 4 * scale) : 0;
       const stretch = body?.classList.contains('rounded') && run.firstElementChild?.[span] <= run[span];
       const fade = win.getComputedStyle(run).getPropertyValue('--tilo-fade').trim() || '130ms';
       const duration = parseFloat(fade) * (fade.endsWith('ms') ? 1 : 1000);
@@ -4955,7 +4968,7 @@ function dockMotion(surface, followDock) {
       // Allow for the peak and both shoulders once per layout. The glass
       // underneath can then stay at a constant resolution throughout a sweep.
       const bleed = stretch && body.hasAttribute('data-glass')
-        ? Math.ceil(items.reduce((peak,item) => Math.max(peak,item.extent * item.grow), 0) * 2.5) : 0;
+        ? Math.ceil(items.reduce((peak,item) => Math.max(peak,item.extent * item.grow), 0) * 2.5 / scale) : 0;
       const split = grips.find(g => g.gap > 0 && g.gap < items.length)?.gap;
       // A jump starts on a painted face that has already moved away
       // from its rest position. Leave a margin inside half the narrowest
@@ -4993,20 +5006,20 @@ function dockMotion(surface, followDock) {
       return {vertical, items, grips, split, body, hasHandle, available, growth, support, travel, peakDemand, density,
         balance:geometry?.vertical === vertical ? geometry.balance : undefined,
         start, end,
-        stretch, slack, bleed, size: body?.[span], duration};
+        stretch, slack, bleed, scale, size: body?.[span] * scale, duration};
     }
     // A shell patch replaces inline styles. Reapply a held wave without
     // advancing it or remeasuring the handle under the pointer.
     function applyWave(restore) {
-      const {body, size, vertical, items, wave:{room,offset,extraSpace,pack}} = geometry;
+      const {body, size, scale, vertical, items, wave:{room,offset,extraSpace,pack}} = geometry;
       if (body) {
         for (const {grip, gap} of geometry.grips) {
           const advance = items[gap]?.start ?? extraSpace;
-          grip.style.setProperty('--grip-shift', (offset + advance) + 'px');
+          grip.style.setProperty('--grip-shift', (offset + advance) / scale + 'px');
         }
         if (geometry.bleed) body.style.setProperty('--dock-bleed', geometry.bleed + 'px');
-        if (geometry.hasHandle) body.style.setProperty('--handle-shift', (room ? offset : 0) + 'px');
-        body.style.setProperty('--dock-offset', (room ? extraSpace * .5 + offset : 0) + 'px');
+        if (geometry.hasHandle) body.style.setProperty('--handle-shift', (room ? offset / scale : 0) + 'px');
+        body.style.setProperty('--dock-offset', (room ? (extraSpace * .5 + offset) / scale : 0) + 'px');
         body.style.setProperty('--dock-stretch', room ? 1 + extraSpace / size : 1);
         run.toggleAttribute('data-wave-room', !!room);
         if (geometry.density) run.style.setProperty('--dock-density', (strength * geometry.density).toFixed(4));

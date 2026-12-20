@@ -5783,6 +5783,52 @@ test('dock hover resumes inside the same icon after switching tabs or motion pre
   await tab.evaluate('pane.dispose()');
 });
 
+test('a zoomed desktop keeps dock labels and resize handles with the lifted tiles on every edge', async t => {
+  const tab = await dockFixture(t);
+  const move = (x,y) => tab.send('Input.dispatchMouseEvent',{type:'mouseMoved',x,y});
+  for (const edge of ['bottom','top','leading','trailing']) {
+    const vertical = edge === 'leading' || edge === 'trailing';
+    let restingGap;
+    for (const scale of [1,.72,1.25]) {
+      const [x,y] = await tab.evaluate(`(async () => {
+        document.body.style.cssText = 'transform-origin:top left;transform:scale(${scale})';
+        const docks = document.querySelectorAll('.w-chrome-body');
+        window.shelf = docks[+${vertical}];
+        docks[+!${vertical}].style.display = 'none';
+        shelf.dataset.edge = '${edge}';
+        shelf.style.cssText = 'position:absolute;margin:0;left:180px;top:130px';
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        window.face = shelf.querySelectorAll('button')[2];
+        const box = face.getBoundingClientRect();
+        return [box.left + box.width/2, box.top + box.height/2];
+      })()`);
+      await move(x,y);
+      await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 2'", {timeout:3000});
+      await settledDock(tab,vertical);
+      const result = await tab.evaluate(`(async () => {
+        const label = document.querySelector('.w-dock-label');
+        await Promise.all(label.getAnimations().map(a => a.finished));
+        const icon = face.getBoundingClientRect(), text = label.getBoundingClientRect();
+        const last = [...shelf.querySelectorAll('.w-magnify')].at(-1).getBoundingClientRect();
+        const grip = shelf.querySelector('[data-drag-start]').getBoundingClientRect();
+        const mid = r => ${vertical} ? r.top + r.height/2 : r.left + r.width/2;
+        return {
+          error:Math.abs(mid(icon)-mid(text)),
+          clearance:({bottom:icon.top-text.bottom, top:text.top-icon.bottom,
+            leading:text.left-icon.right, trailing:icon.left-text.right})[shelf.dataset.edge],
+          gap:(${vertical} ? grip.top-last.bottom : grip.left-last.right)/${scale},
+        };
+      })()`);
+      restingGap ??= result.gap;
+      const details = JSON.stringify({edge,scale,restingGap,...result});
+      assert.ok(result.error < 1 && Math.abs(result.clearance-12*scale)<1, details);
+      assert.ok(Math.abs(result.gap-restingGap)<.5, details);
+      await move(5,5);
+      await settledDock(tab,vertical);
+    }
+  }
+});
+
 test('a focused dock caption stays attached across resize and live motion changes', async t => {
   const tab = await dockFixture(t);
   const resize = width => tab.send('Emulation.setDeviceMetricsOverride', {width,height:640,deviceScaleFactor:1,mobile:false});
