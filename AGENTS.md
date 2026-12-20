@@ -84,6 +84,9 @@ These hold for every app, the shell and the SDK. When a doc or code disagrees, t
 Think about the person using what you build. When you're working on a detail, step back and
 ask whether the larger thing could be done a better way; if it could, say so before going on.
 
+- Design new or changed UI in Figma before implementing it. Use the Tilo design system and
+  match the frame pixel for pixel. Compare the running UI with the frame at the same
+  viewport, scale, language and theme.
 - No traditional desktop or SaaS thinking: storage, permissions or accounts per app or per
   person, or a server that owns things. A workspace has one set of resources, many devices and
   many members.
