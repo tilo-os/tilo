@@ -8573,12 +8573,18 @@ test('compact Assistant lets a reader revisit a question beside a document while
     await tab.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
     await tab.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
   };
+  const transcript = () => tab.evaluate('[pane.clientWidth, pane.scrollTop, getComputedStyle(pane).scrollbarColor]');
+  const closed = await transcript();
   await tap('toggle');
   await tab.waitFor('rail.offsetWidth > 0');
+  const opened = await transcript();
+  assert.deepEqual(opened.slice(0,2), closed.slice(0,2));
+  assert.notEqual(opened[2], closed[2]);
   assert.deepEqual(await tab.evaluate(`[toggle.textContent, rail.ariaLabel, rail.scrollWidth <= rail.clientWidth,
     rail.getBoundingClientRect().bottom <= toggle.getBoundingClientRect().top]`), ['Fragen','Fragen',true,true]);
   await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
   assert.ok(await tab.evaluate("!rail.offsetWidth && document.activeElement === toggle"));
+  assert.deepEqual(await transcript(), closed);
   await tap('toggle');
   await tab.waitFor('rail.offsetWidth > 0');
   await tab.evaluate("show(' more')");

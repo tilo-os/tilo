@@ -2742,6 +2742,13 @@ button.w-change-mark {
 /* In a split pane or on a phone the same question index opens above
    Latest. Keep priority for unread messages and decisions. */
 @container draft-pane (width < 820px) or (height < 460px) {
+  /* On touch, a second thumb beside the questions looks like part of
+     the picker. Keep the transcript gutter so no line rewraps. */
+  @media (pointer: coarse) and (forced-colors: none) and (prefers-contrast: no-preference) {
+    .w-conversation:has(> .w-prompts[data-open]) > .w-docked-content {
+      scrollbar-color: transparent transparent;
+    }
+  }
   .w-conversation:has(> .w-prompts > :nth-child(3)) > .w-history-jump[data-show="latest"]:not(:has(.w-current-step)) {
     gap: 4px;
     padding-inline: 8px;
