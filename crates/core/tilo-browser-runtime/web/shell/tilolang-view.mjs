@@ -1236,24 +1236,57 @@ function appendedReply(list, previous, last) {
   return list.children[i] === previous;
 }
 
-function draftPanel(foot) {
-  const panel = foot.querySelector('.w-col:has(> .w-row > textarea.w-rich-input):has(> .w-row + .w-row)');
-  return panel ?? foot;
+// Read both poses only on the very first reply. In landscape the
+// transcript takes a line back by placing the pickers beside Send.
+function draftPose(foot) {
+  const panel = foot.querySelector('.w-col:has(> .w-row > textarea.w-rich-input):has(> .w-row + .w-row)') ?? foot;
+  const button = panel.querySelector('textarea.w-rich-input + .w-btn.icon-only');
+  const tools = panel === foot ? null : panel.querySelector(':scope > .w-row:has(> textarea.w-rich-input) + .w-row');
+  return {
+    panel, button, tools,
+    bounds:panel.getBoundingClientRect(),
+    send:button?.getBoundingClientRect(),
+    firstTool:tools?.firstElementChild?.getBoundingClientRect(),
+  };
 }
 
 function settleDraft(foot, start) {
   const transcript = foot.parentElement?.querySelector(':scope > :is(.w-conversation, .w-docked-content):has([data-follow-end])');
   if (!transcript) return;
-  const panel = draftPanel(foot);
-  const end = panel.getBoundingClientRect();
-  const dy = start.top - end.top;
+  const end = draftPose(foot);
+  const {panel, tools} = end;
+  // Viewport coordinates include any zoom applied by the canvas.
+  const scale = end.bounds.width / panel.offsetWidth || 1;
+  const dy = (start.bounds.top - end.bounds.top) / scale;
   if (Math.abs(dy) <= 1) return;
   const timing = {duration:240, easing:'cubic-bezier(.2,.8,.2,1)'};
   foot.animate([{translate:'0 ' + dy + 'px'}, {translate:'0 0'}], timing);
   // The first prompt has a taller field. Let the tools follow its bottom
   // edge without stretching the text or resizing the scrollport each frame.
-  const extra = start.height - end.height;
-  if (extra > 1 && panel !== foot && panel.childElementCount === 2) {
+  const extra = (start.bounds.height - end.bounds.height) / scale;
+  if (extra > 1 && start.send && end.send && start.firstTool && end.firstTool &&
+      start.firstTool.top >= start.send.bottom && end.firstTool.top < end.send.bottom) {
+    // Slide the tools across before lifting them into the space Send
+    // vacated. Keep the outer height constant for the transcript.
+    const dx = (start.firstTool.left - end.firstTool.left) / scale;
+    const lift = (start.firstTool.top - end.firstTool.top) / scale - dy;
+    const sendX = (start.send.left - end.send.left) / scale;
+    const sendY = (start.send.top - end.send.top) / scale - dy;
+    const padding = parseFloat(panel.ownerDocument.defaultView.getComputedStyle(panel).paddingBottom);
+    panel.animate([
+      {paddingBottom:padding + extra + 'px', marginBottom:-extra + 'px'},
+      {paddingBottom:padding + lift + 'px', marginBottom:-lift + 'px', offset:.5},
+      {paddingBottom:padding + 'px', marginBottom:'0px'},
+    ], timing);
+    tools.animate([
+      {translate:dx + 'px ' + lift + 'px'},
+      {translate:'0 ' + lift + 'px', offset:.5},
+      {translate:'0 0'},
+    ], timing);
+    end.button.animate([
+      {translate:sendX + 'px ' + sendY + 'px'}, {translate:'0 0', offset:.5}, {translate:'0 0'},
+    ], timing);
+  } else if (extra > 1 && panel !== foot && panel.childElementCount === 2) {
     const gap = parseFloat(panel.ownerDocument.defaultView.getComputedStyle(panel).rowGap) || 0;
     panel.animate([
       {rowGap:gap + extra + 'px', marginBottom:-extra + 'px'},
@@ -8816,7 +8849,7 @@ export function mountTilolangApp({
       && lastRenderedHtml.includes('w-empty inline')
       && surface.querySelector('.w-docked-content:has(.w-empty.inline) + .w-docked-foot');
     const start = firstDraft && doc.defaultView.matchMedia('(prefers-reduced-motion: no-preference)').matches
-      ? draftPanel(firstDraft).getBoundingClientRect() : null;
+      ? draftPose(firstDraft) : null;
     lastRenderedHtml = html;
     const active = doc.activeElement;
     const finishTree = drawer && gesture && beforeTreeChoice(gesture);

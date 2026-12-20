@@ -475,7 +475,9 @@ html, body {
 
 /* Landscape phones and shallow split views can give a whole line back
    to the reply. Keep the draft, Send and pickers in keyboard order.
-   Extra actions or usage counters need the full width of a second row. */
+   Extra actions or usage counters need the full width of a second row.
+   Before the first question there's no transcript competing for space.
+   Leave the full line available to the person typing. */
 @container draft-pane (height < 410px) {
   .w-nav-main .w-docked-foot:has(textarea.w-rich-input) {
     padding-block: 4px 6px;
@@ -487,7 +489,8 @@ html, body {
   }
 }
 @container draft-pane (height < 410px) and (width >= 540px) {
-  .w-docked-foot .w-col:has(> .w-row > textarea.w-rich-input):has(> .w-row + .w-row > .w-menu-wrap):not(:has(
+  .w-docked-foot:where(:not(.w-docked-content:has(.w-empty.inline + .w-col:empty) + *))
+    .w-col:has(> .w-row > textarea.w-rich-input):has(> .w-row + .w-row > .w-menu-wrap):not(:has(
     > .w-row + .w-row > :not(.w-menu-wrap,.w-spacer,.w-btn.icon-only),
     > .w-row + .w-row > .w-menu-wrap ~ .w-menu-wrap ~ .w-menu-wrap
   )) {
@@ -1176,6 +1179,7 @@ html, body {
 /* A centered introduction followed by a column of choices. Keep the
    symbols aligned while longer labels wrap inside the available width. */
 .w-empty.introduction .w-empty-icon,
+.w-docked-content .w-empty.inline:has(+ .w-col:empty) .w-empty-icon,
 .w-empty.inline:has(+ .w-col > .w-btn[data-fill]) .w-empty-icon,
 :is(.w-nav-content, .w-docked-content) > .w-empty:only-child:not(.inline) .w-empty-icon,
 :where(.w-scroll.fill > .w-col:has(> .w-spacer:first-child)) > .w-empty.inline .w-empty-icon {
@@ -1321,12 +1325,18 @@ html, body {
     & .tilo-glyph { width: 62%; height: 62%; opacity: 1; }
   }
   & .w-empty-title { font-size: clamp(22px, 4cqi, 30px); letter-spacing: -.03em; line-height: 1.2; }
-  @media (prefers-reduced-motion: no-preference) {
+}
+@media (prefers-reduced-motion: no-preference) {
+  .w-empty.inline:has(+ .w-card textarea.w-rich-input),
+  .w-docked-content:has(+ .w-docked-foot textarea.w-rich-input) .w-empty.inline {
     & .w-empty-icon > .tilo-glyph {
       transition: rotate var(--tilo-move) var(--tilo-settle), scale var(--tilo-move) var(--tilo-settle);
       @starting-style { rotate: -15deg; scale: .72; }
     }
-    &:has(+ .w-card textarea:focus) .w-empty-icon > .tilo-glyph { rotate: 8deg; scale: 1.1; }
+  }
+  .w-empty.inline:has(+ .w-card textarea.w-rich-input:focus),
+  .w-docked-content:has(+ .w-docked-foot textarea.w-rich-input:focus) .w-empty.inline {
+    & .w-empty-icon > .tilo-glyph { rotate: 8deg; scale: 1.1; }
   }
 }
 .w-card-body:has(> textarea.w-rich-input[data-submit]) {
@@ -1371,6 +1381,36 @@ html, body {
   .w-empty.inline:has(+ .w-card) { display: none; }
   .w-card-body > textarea.w-rich-input[data-submit] { max-height: clamp(46px, 100cqh - 100px, 132px); }
 }
+/* No suggestions to move above the draft when the keyboard opens.
+   Keep the greeting and field together. The greeting gives up space
+   first so a tall draft can always reach its tools. */
+.w-nav-main .w-docked-content:has(> .w-col > .w-col:only-child > .w-empty.inline + .w-col:empty):has(+ .w-docked-foot textarea.w-rich-input) {
+  flex: 0 1 auto;
+  margin-block-start: auto;
+  & > .w-col, & > .w-col > .w-col { display: contents; }
+  & .w-spacer, & .w-empty.inline + .w-col { display: none; }
+  & .w-empty.inline {
+    padding: 0 16px clamp(4px, 6cqh - 16px, 14px);
+    gap: clamp(0px, 12cqh - 28px, 16px);
+    flex: none;
+    & .w-empty-icon {
+      width: clamp(0px, 40cqh - 86px, 56px);
+      height: auto; aspect-ratio: 1; margin: 0; border-radius: 32%;
+      @container draft-pane (height < 270px) { visibility: hidden; }
+      & > .tilo-glyph { width: 62%; height: 62%; }
+    }
+    & .w-empty-title {
+      font-size: clamp(18px, min(14px + 2cqw, 7cqh), 30px);
+      line-height: 1.2; letter-spacing: -.03em;
+    }
+  }
+  & + .w-docked-foot {
+    margin-block-end: auto;
+    padding-block: clamp(4px, 4cqh - 4px, 12px);
+    & textarea.w-rich-input { min-height: clamp(36px, 20cqh - 30px, 60px); }
+    & textarea.w-rich-input ~ .w-btn.icon-only { align-self: flex-start; }
+  }
+}
 /* In a roomy conversation, keep the first draft next to the question.
    Leave the editor mounted when the first message arrives or the keyboard
    shrinks the pane. Short panes retain the pinned footer. */
@@ -1391,7 +1431,6 @@ html, body {
       background: color-mix(in srgb, currentColor 8%, transparent);
     }
   }
-  .w-docked-content:has(> .w-col > .w-col:only-child > .w-empty.inline + .w-col:empty),
   .w-docked-content:has(> .w-col > .w-col:only-child > .w-empty.inline + .w-col > .w-btn[data-fill]) {
     &, & > .w-col, & > .w-col > .w-col { display: contents; }
     & .w-spacer { display: none; }
@@ -1446,16 +1485,19 @@ html, body {
       padding-block: 12px;
       & textarea.w-rich-input { min-height: 60px; }
       & textarea.w-rich-input ~ .w-btn.icon-only { align-self: flex-start; }
-      & .w-popover-body[data-side="above"][data-flipped] {
-        top: calc(100% + 6px);
-        bottom: auto;
-        transform-origin: top;
-      }
-      @media (prefers-reduced-motion: no-preference) {
-        transition: opacity var(--tilo-fade) ease, translate var(--tilo-move) var(--tilo-settle);
-        @starting-style { opacity: 0; translate: 0 6px; }
-      }
     }
+  }
+}
+
+.w-docked-content:has(.w-empty.inline + .w-col) + .w-docked-foot {
+  & .w-popover-body[data-side="above"][data-flipped] {
+    top: calc(100% + 6px);
+    bottom: auto;
+    transform-origin: top;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    transition: opacity var(--tilo-fade) ease, translate var(--tilo-move) var(--tilo-settle);
+    @starting-style { opacity: 0; translate: 0 6px; }
   }
 }
 

@@ -9517,6 +9517,94 @@ test('Assistant keeps long activity accessible while reading earlier replies', a
   }
 });
 
+test('a new Assistant chat keeps the first question together as the keyboard opens', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:768, height:740, deviceScaleFactor:1, mobile:false});
+  await tab.evaluate(`(async()=>{
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    await new Promise(onReady => window.app = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/assistant',appId:'so.tilo.assistant',client:{onChanges(){}},onReady}));
+    window.show = (menu, sent) => app.setReading('thread', '<main class="w-nav-main" style="flex:none;width:' +
+      (menu ? '320px;height:620px' : '610px;height:340px;transform-origin:top left;transform:scale(.8)') + '">' +
+      '<div class="w-docked"><div class="w-docked-content">' +
+      (sent ? '<div class="w-vlist" data-follow-end><div class="w-msg">Answer</div></div><div class="w-history-jump"></div>' :
+      '<div class="w-col"><div class="w-col">' +
+      '<div class="w-spacer"></div><div class="w-empty inline"><div class="w-empty-icon"><svg class="tilo-glyph"></svg></div>' +
+      '<div class="w-empty-title">What can I do for you?</div></div><div class="w-col"></div><div class="w-spacer"></div>' +
+      '</div></div>') + '</div><div class="w-docked-foot"><div class="w-col"><div class="w-row">' +
+      '<textarea class="w-input w-rich-input" data-submit data-k="question" rows="1">First question</textarea>' +
+      '<button class="w-btn icon-only">Send</button></div><div class="w-row"><div class="w-menu-wrap ' +
+      (menu?'open':'')+'"><button class="w-btn">Model</button>' +
+      (menu?'<div class="w-popover-body" data-side="above"><button class="w-btn">Model B</button></div>':'') +
+      '</div></div></div></div></div></main>');
+    show(false);
+    for (const animation of app.surface.getAnimations({subtree:true})) animation.finish();
+  })()`);
+  for (const reduced of [false, true]) {
+    await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:reduced?'reduce':'no-preference'}]});
+    const result = await tab.evaluate(`(async()=>{
+      const pane = app.surface.querySelector('main'), field = pane.querySelector('textarea');
+      const icon = pane.querySelector('.w-empty-icon svg'), model = pane.querySelector('.w-menu-wrap');
+      const rect = el => el.getBoundingClientRect();
+      field.focus({preventScroll:true});
+      field.setSelectionRange(2,7);
+      icon.getAnimations().forEach(a=>a.finish());
+      const moves = getComputedStyle(icon).rotate !== 'none';
+      for (const width of [320,610]) {
+        pane.style.width = width + 'px';
+        let previous;
+        for (const height of [580,502,501,500,499,498,412,411,410,409,408,320,260,200]) {
+          pane.style.height = height + 'px';
+          const draft = rect(field), tool = rect(model);
+          if (previous?.height === height+1 && Math.abs(draft.top-previous.y)>4) throw Error('Draft jumped at '+height);
+          if (draft.width < rect(pane).width*.65 || draft.bottom > tool.top || tool.bottom > rect(pane).bottom ||
+              !model.contains(document.elementFromPoint(tool.left+10,tool.top+10))) throw Error('Lost controls at '+[width,height]);
+          previous = {height,y:draft.top};
+        }
+      }
+      const kept = field === document.activeElement && field.selectionStart === 2 && field.selectionEnd === 7;
+      field.blur();
+      return {kept,moves};
+    })()`);
+    assert.deepEqual(result,{kept:true,moves:!reduced});
+  }
+  await tab.evaluate('show(true)');
+  await tab.waitFor("!!document.querySelector('.w-popover-body[data-flipped]')", {timeout:3000});
+  assert.ok(await tab.evaluate(`(()=>{
+    const panel = document.querySelector('.w-popover-body').getBoundingClientRect();
+    return panel.top >= document.querySelector('.w-menu-wrap').getBoundingClientRect().bottom &&
+      panel.bottom <= app.surface.querySelector('main').getBoundingClientRect().bottom;
+  })()`));
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:'no-preference'}]});
+  await tab.evaluate(`(()=>{
+    show(false);
+    const pane = app.surface.querySelector('main');
+    const field = pane.querySelector('textarea');
+    field.focus({preventScroll:true});
+    const positions = () => [...pane.querySelectorAll('button')].map(el=>el.getBoundingClientRect());
+    app.surface.getAnimations({subtree:true}).forEach(a=>a.finish());
+    const initial = positions();
+    show(false, true);
+    const animations = app.surface.getAnimations({subtree:true});
+    const transcript = pane.querySelector('.w-conversation');
+    const height = transcript.clientHeight;
+    for (let time=0; time<=240; time+=8) {
+      for (const motion of animations) { motion.pause(); motion.currentTime=time; }
+      const [send, tool] = positions();
+      if (!time && [send,tool].some((r,i)=>Math.hypot(r.x-initial[i].x,r.y-initial[i].y)>1)) {
+        throw Error('First reply displaced a control '+JSON.stringify([initial,positions()]));
+      }
+      if (send.right>tool.left+1 && send.bottom>tool.top+1 || transcript.clientHeight!==height) {
+        throw Error('Controls crossed or transcript shifted at '+time);
+      }
+    }
+    if (document.activeElement!==field || positions()[1].top>=positions()[0].bottom) throw Error('Lost inline draft');
+  })()`);
+  await tab.evaluate('app.dispose()');
+});
+
 test('Assistant keeps the first draft focused as it settles below the reply', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   for (const [width, reduced] of [[800, false], [800, true], [768, false]]) {
