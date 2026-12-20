@@ -8335,13 +8335,13 @@ test('conversation history keeps the reading position and offers unread and late
         (n === 99 ? '<div class="w-row" style="align-self:flex-end;margin-top:auto">' +
           '<button class="w-btn small plain">Undo</button></div>' : '') +
         '</div>').join('');
-      const body = '<div class="w-docked" style="width:340px;height:360px;flex:none">' +
+      const body = '<div class="w-docked" style="width:320px;height:360px;flex:none">' +
         '<div class="w-docked-content"><div class="w-col" style="flex:1 1 0%;gap:0">' +
         '<div class="w-vlist" data-page-column data-has-unread data-follow-end="true" data-k="conversation" ' +
         'data-row-count="40" data-row-total="100" data-row-start="' + start + '">' +
         spacer("top",start) + rows + spacer("bottom",60-start) + '</div>' +
-        '<div class="w-history-jump"><button class="w-btn" data-jump="unread">Jump to unread</button>' +
-        '<button class="w-btn" data-jump="latest">Jump to latest</button></div></div></div>' +
+        '<div class="w-history-jump"><button class="w-btn" data-jump="unread"><svg class="tilo-glyph"></svg>Zu ungelesenen Nachrichten</button>' +
+        '<button class="w-btn" data-jump="latest"><svg class="tilo-glyph"></svg>Zur neuesten Nachricht</button></div></div></div>' +
         '<div class="w-docked-foot"><textarea rows="1"></textarea></div></div>';
       return JSON.stringify({ok:true, handle:1, body});
     }
@@ -8394,7 +8394,17 @@ test('conversation history keeps the reading position and offers unread and late
       const separate = box(unread).top >= box(pane).bottom &&
         document.elementFromPoint(moved.right - 12, moved.top + 6) === undo;
       const latest = app.surface.querySelector('[data-jump=latest]');
-      const paired = jump() === 'unread latest' && box(latest).height >= 44 &&
+      const rail = latest.parentElement;
+      const fits = dir => {
+        rail.dir = dir;
+        return [unread, latest].every(button => {
+          const r = box(button);
+          return r.left >= box(pane).left && r.right <= box(pane).right &&
+            button.scrollWidth <= button.clientWidth && button.scrollHeight <= button.clientHeight &&
+            button.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+        });
+      };
+      const paired = fits('rtl') && fits('ltr') && jump() === 'unread latest' && box(latest).height >= 44 &&
         box(unread).right <= box(latest).left && box(latest).right <= box(pane).right &&
         box(latest).top >= box(pane).bottom;
       latest.focus({preventScroll:true});

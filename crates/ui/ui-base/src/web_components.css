@@ -2746,17 +2746,13 @@ button.w-change-mark {
     &:not([data-show~="latest"], [data-show~="unread"]) { display: none; }
     &[data-show="unread latest"] {
       gap: 4px;
-      & > .w-btn { min-width: 0; padding-inline: 8px; text-wrap: balance; }
-      & > [data-jump="latest"] { color: var(--tilo-focus); }
-      & > .w-btn .tilo-glyph { flex-shrink: 0; }
+      & > .w-btn { padding-inline: 8px; }
     }
-    &::before, &::after {
-      content: "";
-      height: 1px;
-      flex: 1;
-      background: var(--tilo-border);
-    }
+    /* Let adjacent destinations share a narrow pane. Ordinary buttons
+       resist shrinking, which pushes long translations off both edges. */
     & > .w-btn {
+      flex: 0 1 auto;
+      min-width: min(var(--jump-size), 100%);
       width: auto;
       height: auto;
       min-height: var(--jump-size);
@@ -2769,7 +2765,25 @@ button.w-change-mark {
       overflow-wrap: anywhere;
       max-width: 100%;
     }
-    & > [data-jump="unread"] { color: var(--tilo-focus); }
+    /* Separate navigation from the in-thread unread divider. Keep the
+       running step and permission review in their own treatments. */
+    & > .w-btn:not(:has(.w-current-step)) {
+      background-color: color-mix(in srgb, var(--tilo-text) 5%, var(--tilo-ground));
+      text-wrap: balance;
+      line-height: 1.3;
+      /* Inset the paint while retaining the full touch target. */
+      border-block: 3px solid transparent;
+      padding-block: 1px;
+      background-clip: padding-box;
+      & > .tilo-glyph { flex-shrink: 0; }
+      &:hover { background-color: var(--tilo-hover); }
+      &:active { background-color: var(--tilo-pressed, var(--tilo-selected)); }
+      @media (forced-colors: active) { border: 1px solid ButtonText; }
+    }
+    & > [data-jump="unread"] {
+      color: var(--tilo-accent-ink, var(--tilo-focus));
+      &:not(:hover, :active) { background-color: color-mix(in srgb, currentColor 8%, var(--tilo-ground)); }
+    }
     & > [data-jump="latest"] .tilo-glyph { width: 16px; height: 16px; flex-basis: 16px; }
   }
 }
@@ -3042,7 +3056,6 @@ button.w-change-mark {
 .w-conversation > .w-history-jump[data-show~="latest"]:has(.w-request-reason) {
   gap: 6px;
   padding-inline: 6px;
-  &::before, &::after { display: none; }
   & > .w-btn[data-jump="review"] {
     min-width: 0;
     border-radius: 14px;
