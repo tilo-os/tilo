@@ -2172,7 +2172,7 @@ view making(a: Assistant, draft: State<RichText>, p: models.ModelProviders) {
                                 on submit: set(choosing, true)
                             }
                         }
-                        row(gap: .related, align: .center, wrap: true) {
+                        row(gap: .related, align: .center, wrap: true, padding: .related) {
                             if ready {
                                 ui.Button("Models & keys", icon: .settings, role: .plain) {
                                     on press: open_model_settings(a)

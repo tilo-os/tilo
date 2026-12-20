@@ -1234,11 +1234,14 @@ for (const fallback of [false, true]) {
       const tools = ${fallback}
         ? '<button class="w-btn plain">Models &amp; keys</button><div class="w-spacer"></div><button class="w-btn primary">Start chat</button>'
         : '<button class="w-btn plain">Choose a model</button>';
+      const greeting = ${fallback}
+        ? '<div class="w-empty inline introduction"><div class="w-empty-icon"></div><div class="w-empty-title">What would you like to do?</div></div>'
+        : '<div class="w-row"><h2 class="w-text role-title">What would you like to do?</h2></div>';
       app.setReading('draft', '<div class="w-nav-content"><div class="w-scroll fill" style="width:560px;height:520px;overflow:auto;flex:none">' +
         '<div class="w-col" style="padding:10px"><div class="w-col" style="gap:14px">' +
-        '<div class="w-empty inline introduction"><div class="w-empty-icon"></div><div class="w-empty-title">What would you like to do?</div></div>' +
+        greeting +
         '<section class="w-card"><div class="w-card-body"><textarea rows="1" class="w-input w-rich-input" data-submit data-autogrow></textarea>' +
-        '<div class="w-row" style="flex-wrap:wrap">' + tools + '</div></div></section></div></div></div></div>');
+        '<div class="w-row" style="flex-wrap:wrap;padding:10px;gap:10px">' + tools + '</div></div></section></div></div></div></div>');
       const pane = app.surface.querySelector('.w-scroll'), field = pane.querySelector('textarea');
       const button = pane.querySelector('button:last-child');
       const settle = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
@@ -1254,7 +1257,7 @@ for (const fallback of [false, true]) {
       field.dispatchEvent(new Event('input', {bubbles:true}));
       field.scrollTop = field.scrollHeight;
       await settle();
-      pane.style.height = '220px';
+      pane.style.height = ${fallback} ? '220px' : '139px';
       pane.style.width = '310px';
       await settle();
       const compact = visible() && field.scrollTop > 0 &&

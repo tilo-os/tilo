@@ -1379,7 +1379,7 @@ html, body {
   reading-flow: flex-visual;
 }
 /* The first question and the continuing conversation use the same draft surface. */
-.w-nav-content .w-scroll.fill:has(> .w-col > .w-col > .w-empty.inline + .w-card > .w-card-body > textarea.w-rich-input[data-submit]) {
+.w-nav-content .w-scroll.fill:has(> .w-col > .w-col > .w-card > .w-card-body > textarea.w-rich-input[data-submit]) {
   container: opening-draft / size;
   & > .w-col {
     min-height: 100%;
@@ -1413,7 +1413,7 @@ html, body {
   }
 }
 .w-card-body:has(> textarea.w-rich-input[data-submit]) {
-  & > textarea.w-rich-input { padding: 8px; min-height: 68px; font-size: 16px; }
+  & > textarea.w-rich-input { padding: 8px; min-height: var(--draft-min-height, 68px); font-size: 16px; }
   & > .w-row > .w-btn {
     border-radius: 999px; min-height: 38px; padding-inline: 14px;
     @media (pointer: coarse) { min-height: 44px; }
@@ -1428,6 +1428,7 @@ html, body {
    Give space back to the question before the model and send controls scroll. */
 @container opening-draft (width < 380px) {
   .w-card-body > textarea.w-rich-input[data-submit] + .w-row:has(> .w-btn.primary) {
+    padding-inline: 0 !important;
     & > .w-spacer, & > .w-btn.plain > .tilo-glyph { display: none; }
     & > .w-btn { padding-inline: 10px; }
     & > .w-btn.primary { margin-inline-start: auto; }
@@ -1443,15 +1444,16 @@ html, body {
     /* Leave room for the surrounding card and padding even when a
        translated action wraps onto a second line. */
     max-height: calc(100cqh - 40px);
-    & > .w-row { flex-shrink: 0; }
+    & > .w-row { flex-shrink: 0; padding-block: 0 !important; }
   }
   .w-card-body > textarea.w-rich-input[data-submit] {
-    min-height: 46px;
+    --draft-min-height: 46px;
     max-height: min(180px, 42cqh);
   }
 }
 @container opening-draft (height < 260px) {
-  .w-empty.inline:has(+ .w-card) { display: none; }
+  /* Short panes start with a text heading instead of the illustrated greeting. */
+  :is(.w-empty.inline, .w-row:has(> .role-title:only-child)):has(+ .w-card) { display: none; }
   .w-card-body > textarea.w-rich-input[data-submit] { max-height: clamp(46px, 100cqh - 100px, 132px); }
 }
 /* No suggestions to move above the draft when the keyboard opens.
