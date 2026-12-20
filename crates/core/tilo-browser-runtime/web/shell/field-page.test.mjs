@@ -10491,6 +10491,20 @@ test('a landscape draft returns a line to the conversation without covering the 
       const room = box(reply).height;
       const compact = box(field).width >= 150 && box(field).bottom <= box(tools).bottom + 1 &&
         box(field).bottom > box(tools).top && room >= 225;
+      // A software keyboard can leave less than one control row of
+      // spare height. Keep two complete lines at the caret, including
+      // both insets, without giving those two lines their own scrollbar.
+      main.style.height = '260px';
+      field.value = 'First line\\nSecond line';
+      const second = field.clientHeight;
+      const fitsTwo = field.scrollHeight === second;
+      field.value += '\\nThird line';
+      field.scrollTop = field.scrollHeight;
+      const style = getComputedStyle(field);
+      const textHeight = field.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+      const wholeLines = fitsTwo && field.scrollTop > 0 && field.clientHeight === second &&
+        Math.abs(textHeight - 2 * parseFloat(style.lineHeight)) <= 1 && box(reply).height >= 170;
+      main.style.height = '300px';
       field.value = 'More lines '.repeat(90);
       field.setSelectionRange(4, 8);
       const menu = tools.querySelector('.w-menu-wrap');
@@ -10518,9 +10532,9 @@ test('a landscape draft returns a line to the conversation without covering the 
         box(label.parentElement).height >= 44 && box(label).width > 50);
       for (const icon of tools.querySelectorAll(".tilo-glyph")) icon.remove();
       labels[0].textContent = 'Provider-'.repeat(14);
-      return {compact, fits, reachable, narrow, legible, kept:document.activeElement === field && field.selectionEnd === 8};
+      return {compact, wholeLines, fits, reachable, narrow, legible, kept:document.activeElement === field && field.selectionEnd === 8};
     })()`);
-    assert.deepEqual(result, {compact:true, fits:true, reachable:true, narrow:true, legible:true, kept:true}, dir);
+    assert.deepEqual(result, {compact:true, wholeLines:true, fits:true, reachable:true, narrow:true, legible:true, kept:true}, dir);
   }
 });
 

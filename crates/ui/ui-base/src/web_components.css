@@ -551,12 +551,20 @@ html, body {
   &:focus { border-color: transparent; box-shadow: none; }
   &::placeholder { color: var(--tilo-text-dim); opacity: 1; }
 }
-/* At the end of a long draft, leave a complete first line above the
-   caret. Only the trailing inset is visible at either scroll limit. */
+/* Count whole lines so scrolling to either end of a long draft
+   doesn't leave half a line at the opposite edge. */
 .w-docked-foot textarea.w-rich-input.w-input {
   --draft-cap: var(--draft-limit, min(180px, 32dvh));
   max-height: var(--draft-cap);
-  max-height: max(44px, round(down, var(--draft-cap) - 6px, 1lh) + 6px);
+  /* Leave a full line of context above the caret even when a keyboard
+     or attachment strip reduces the available height to one tap target. */
+  max-height: calc(max(2lh, round(down, var(--draft-cap) - 6px, 1lh)) + 6px);
+  @container draft-pane (height < 460px) {
+    /* Share the six pixels between both ends so exactly two lines fit
+       without a scrollbar. Centre a single line within the tap target. */
+    padding-block: 3px;
+    align-content: safe center;
+  }
   overscroll-behavior: contain;
 }
 .w-docked-foot .w-row:has(> textarea.w-input),
