@@ -79,16 +79,16 @@ load_image() {
   podman tag "$id" "$name"
 }
 
-# NAME from podman's store into the OCI layout OUT/oci, which the size check, the signature and
-# the publication read as it is, with OUT/digest and OUT/revision.
-save_image() {
-  local name=$1 out=$2 revision=$3
-  mkdir -p "$out"
-  rm -rf "$out/oci"
-  podman push --compression-format zstd --compression-level 3 "$name" "oci:$out/oci:tilo"
-  index_digest "$out/oci/index.json" < "$out/oci/index.json" > "$out/digest"
-  printf '%s\n' "$revision" > "$out/revision"
-  printf 'built %s of %s\n' "$(cat "$out/digest")" "$revision"
+# Keep the parent's compressed blobs byte for byte. Only export and compress
+# the new layers, even when many boards build on the same development image.
+export_fragment() {
+  local image=$1 parent=$2 fragment=$3 action=$4
+  local built=$scratch/$action-built inputs=$scratch/$action-inputs.json
+  python3 -I tools/ci/os/oci_layers.py export "$image" "$parent" "$built"
+  printf '{"inputs":{},"inputsDigest":""}' > "$inputs"
+  rm -rf "$fragment"
+  python3 -I tools/ci/os/oci_layers.py take "$parent" "$built" "$fragment" "$action" "$inputs"
+  rm -rf "$built"
 }
 
 # os/Containerfile.board on the dev image BASE, sealed, as podman's localhost/tilo-board:ci. The
@@ -121,6 +121,7 @@ build_board() {
   unsealed=$(podman image inspect --format '{{json .RootFS.Layers}}' "$id")
   sealed=$(podman image inspect --format '{{json .RootFS.Layers}}' localhost/tilo-board:ci)
   [[ ${sealed%,*} == "${unsealed%,*}" ]] || die "$board: the sealed build rebuilt rootfs layers the digest was computed from"
+  board_layers=$sealed
   board_cfs_digest=$cfs
 }
 
@@ -286,12 +287,8 @@ case ${1:-} in
     # Kept as the layers it added over the OS image's, composed with them: the OS image's
     # layers are the same blobs in both, stored and sent once.
     phase push
-    dev=$scratch/dev-built
     rm -rf "$out"
-    python3 -I tools/ci/os/oci_layers.py export localhost/tilo-vm:ci "$below" "$dev"
-    printf '{"inputs":{},"inputsDigest":""}' > "$scratch/dev-inputs.json"
-    python3 -I tools/ci/os/oci_layers.py take "$below" "$dev" "$scratch/dev-fragment" dev-image "$scratch/dev-inputs.json"
-    rm -rf "$dev"
+    export_fragment localhost/tilo-vm:ci "$below" "$scratch/dev-fragment" dev-image
     # An install here can reference the original blobs. Compose the same
     # manifest either way so the installer still checks the image digest.
     layout=(compose --copy)
@@ -331,13 +328,8 @@ case ${1:-} in
       --build-arg "SOURCE_DATE_EPOCH=$epoch" --source-date-epoch "$epoch" --rewrite-timestamp \
       --tag localhost/tilo-dev-packages:ci "$dev_context" 2>&1 | stamped
     phase push
-    built=$scratch/dev-packages-built
-    python3 -I tools/ci/os/oci_layers.py export localhost/tilo-dev-packages:ci "$below/oci" "$built"
-    printf '{"inputs":{},"inputsDigest":""}' > "$scratch/dev-packages-inputs.json"
-    rm -rf "$out"
-    python3 -I tools/ci/os/oci_layers.py take "$below/oci" "$built" "$out" dev-packages "$scratch/dev-packages-inputs.json"
+    export_fragment localhost/tilo-dev-packages:ci "$below/oci" "$out" dev-packages
     printf '%s\n' "$RPMS_REF" > "$out/rpms-ref"
-    rm -rf "$built"
     ;;
   board|board-disk)
     board=${2:?usage: os-image.sh board BOARD IN OUT}
@@ -367,7 +359,13 @@ case ${1:-} in
       printf '%s\n' "$revision" > "$out/revision"
     else
       phase save
-      save_image localhost/tilo-board:ci "$out" "$revision"
+      export_fragment localhost/tilo-board:ci "$in/oci" "$scratch/board-fragment" board
+      python3 -I tools/ci/os/oci_layers.py compose --copy "$out" "$in/oci" "$scratch/board-fragment"
+      # The disk installs from local storage. Its seal must cover precisely
+      # the layers of the image that goes to the development channel.
+      published=$(skopeo inspect --config "oci:$out/oci:tilo" | jq -ce '.rootfs.diff_ids')
+      [[ $published == "$board_layers" ]] || die "$board: exported layers differ from the sealed image"
+      printf '%s\n' "$revision" > "$out/revision"
     fi
     printf '%s\n' "$board" > "$out/board"
     if [[ $board == lenovo-83ed ]]; then
