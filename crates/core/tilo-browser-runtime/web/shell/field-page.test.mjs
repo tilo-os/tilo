@@ -4531,6 +4531,48 @@ test('a dock handle keeps its hit area and label while hover updates the shell',
   assert.deepEqual(await tab.evaluate('window.dockHovers'),[0,null]);
 });
 
+test('returning to the dock divider during its delay replaces the previous app caption', async t => {
+  const tab = await dockFixture(t, '<div class="w-drawing" data-drag-start data-hover ' +
+    'aria-label="Resize dock" style="flex:none;width:16px;height:16px"></div>');
+  for (const vertical of [false, true]) {
+    const at = await tab.evaluate(`(() => {
+      window.row = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      window.icon = row.querySelectorAll('button')[4];
+      const r = icon.getBoundingClientRect();
+      return {x:r.left+r.width/2, y:r.top+r.height/2};
+    })()`);
+    await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...at});
+    await settledDock(tab, vertical);
+    await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 4'");
+    const result = await tab.evaluate(`(async () => {
+      const grip = row.querySelector('[data-drag-start]');
+      const hint = document.querySelector('.w-dock-label');
+      for (const motion of hint.getAnimations()) motion.finish();
+      const pass = (from, to) => {
+        const r = to.getBoundingClientRect();
+        const point = {bubbles:true, pointerType:'mouse', clientX:r.x+r.width/2, clientY:r.y+r.height/2};
+        from.dispatchEvent(new PointerEvent('pointerout',{...point,relatedTarget:to}));
+        to.dispatchEvent(new PointerEvent('pointerover',{...point,relatedTarget:from}));
+      };
+      pass(icon, grip);
+      pass(grip, row);
+      const fade = hint.getAnimations().find(a => a.transitionProperty === 'opacity');
+      if (!fade) return 'caption disappeared without fading';
+      const {delay, duration} = fade.effect.getComputedTiming();
+      fade.currentTime = delay + duration / 2;
+      const opacity = () => Number(getComputedStyle(hint).opacity);
+      const halfway = opacity();
+      pass(row, grip);
+      if (!(halfway > 0 && halfway < 1 && Math.abs(halfway - opacity()) < .01)) return 'jump';
+      await new Promise(resolve => setTimeout(resolve, 240));
+      return [hint.isConnected, hint.textContent, icon.title];
+    })()`);
+    assert.deepEqual(result, [true, 'Resize dock', 'Launch']);
+    await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:2, y:2});
+    await tab.waitFor("!document.querySelector('.w-dock-label')");
+  }
+});
+
 test('both dock resize handles stay outside the magnified icons and can still be grabbed', async t => {
   const tab = await dockFixture(t);
   for (const vertical of [false, true]) {

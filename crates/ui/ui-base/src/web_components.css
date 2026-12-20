@@ -6134,6 +6134,12 @@ dialog.w-emoji-pane {
   .w-dock-label {
     transition: opacity var(--tilo-fade, 130ms) ease-out, scale var(--tilo-fade, 130ms) ease-out;
     @starting-style { opacity: 0; scale: .94; }
+    /* A quick crossing keeps the caption solid. Fade a stationary gap
+       within the dock's 90ms grace period and reverse on re-entry. */
+    &[data-gap]:not([data-leaving]) {
+      opacity: 0;
+      transition: opacity min(55ms, var(--tilo-fade, 130ms)) ease-in 30ms;
+    }
     &[data-leaving] {
       opacity: 0; scale: .94;
       transition-duration: min(110ms, var(--tilo-fade, 130ms));

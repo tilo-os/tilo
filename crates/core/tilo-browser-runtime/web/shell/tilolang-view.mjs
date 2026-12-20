@@ -4025,7 +4025,7 @@ function dockMotion(surface, followDock) {
   const shortcut = '.w-magnify > button.icon-only[aria-label]';
   const laneOf = node => node?.closest?.('.w-chrome-body .w-scroll:has(.w-magnify)')
     ?? node?.closest?.('.w-drag-run') ?? null;
-  let target, delay, restoreTitle, hintFrame, metrics, keyboard, crossing, discoverAt;
+  let target, shownTarget, delay, restoreTitle, hintFrame, metrics, keyboard, crossing, discoverAt;
   let resumeHover = false;
   const discover = 190;
   const gutterGrace = 90;
@@ -4042,6 +4042,8 @@ function dockMotion(surface, followDock) {
     if (hintFrame) win.cancelAnimationFrame(hintFrame);
     hintFrame = metrics = null;
     hint.remove();
+    shownTarget = null;
+    hint.removeAttribute('data-gap');
     hint.removeAttribute('data-leaving');
   }
   function placeHint(item, offset) {
@@ -4169,6 +4171,7 @@ function dockMotion(surface, followDock) {
       const space = edge === 'leading' ? bounds.right - slot.right : slot.left - bounds.left;
       hint.style.setProperty('--label-room', Math.max(0, space - slot.width * grow - 16) + 'px');
     } else hint.style.removeProperty('--label-room');
+    shownTarget = target;
     hint.dataset.edge = edge;
     if (caption.textContent !== label) caption.textContent = label;
     const detail = !restore && target.matches(shortcut) && description;
@@ -4203,6 +4206,8 @@ function dockMotion(surface, followDock) {
     const focus = event.type === 'focusin';
     if (event.pointerType === 'touch' || event.buttons) return hideHint();
     if (!button || (focus && !button.matches(':focus-visible'))) return;
+    const returning = hint.hasAttribute('data-gap');
+    if (returning) hint.removeAttribute('data-gap');
     if (hint.hasAttribute('data-leaving')) {
       // The editor can move this same tile to another edge mid-return.
       if (hint.dataset.edge !== (button.closest('.w-chrome-body')?.dataset.edge ?? 'bottom')) hideHint();
@@ -4213,7 +4218,13 @@ function dockMotion(surface, followDock) {
       }
     }
     if (button === target && focus === keyboard) {
-      if (hint.isConnected) win.clearTimeout(delay);
+      // A brief exit cancels the divider's dwell. The old shortcut can
+      // still own the visible caption when the pointer comes back. Nested
+      // pointerovers within the grip must leave a pending timer alone.
+      if (returning) {
+        win.clearTimeout(delay);
+        if (shownTarget !== button && button.matches(dockGrip)) delay = win.setTimeout(showHint, gripDwell);
+      }
       return;
     }
     const now = win.performance.now();
@@ -4236,6 +4247,7 @@ function dockMotion(surface, followDock) {
     }
   }
   function crossGutter(lane) {
+    hint.setAttribute('data-gap', '');
     win.clearTimeout(delay);
     delay = win.setTimeout(() => {
       // A lifted face can reach the pointer before the browser dispatches
