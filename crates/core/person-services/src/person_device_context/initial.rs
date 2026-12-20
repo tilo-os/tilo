@@ -16,6 +16,10 @@ pub(super) struct Attempt {
     /// even after proving its scope and while an explicit retry is in flight.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub legacy: bool,
+    /// Reporting only. The private scope is still absent and nothing here
+    /// can grant a retry. Older ambiguous inputs have no known reason.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    removed_source: bool,
     /// Exact active state operation of the primary at recovery or regrant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub eligibility: Option<ReviewEligibility>,
@@ -45,6 +49,7 @@ impl Attempt {
             id: uuid::Uuid::new_v4().to_string(),
             state: State::Sent,
             legacy: false,
+            removed_source: false,
             eligibility: None,
             reviewed: None,
         }
@@ -70,6 +75,23 @@ impl DeviceContextStore {
                     || (a.state == State::Requested
                         && workspace.is_some()
                         && workspace == a.workspace.as_deref())
+            })
+    }
+
+    fn pending_after_removal(&self) -> bool {
+        let mut pending = self
+            .devices
+            .values()
+            .filter(|d| d.distillation_pending)
+            .peekable();
+        pending.peek().is_some()
+            && pending.all(|d| {
+                self.attempt(d).is_some_and(|a| {
+                    a.removed_source
+                        && a.legacy
+                        && a.state == State::Paused
+                        && a.workspace.is_none()
+                })
             })
     }
 
@@ -144,6 +166,9 @@ impl DeviceContextStore {
                 next.workspace = None;
                 next.legacy = true;
                 next.state = State::Paused;
+                // The upload still includes held data. Do not invent a
+                // reason if another unresolved input could be its source.
+                next.removed_source = old.pending_after_removal();
             } else if !changed {
                 continue;
             } else if let Some(d) = prior.filter(|d| {
@@ -165,6 +190,11 @@ impl DeviceContextStore {
                         other => other,
                     };
                 } else {
+                    next.removed_source = self.withdrawn_at != old.withdrawn_at
+                        && ((!d.distillation_pending
+                            && !d.distilled_hash.is_empty()
+                            && d.content_hash == d.distilled_hash)
+                            || old.attempt(d).is_some_and(|a| a.removed_source));
                     // Withdrawal alone never authorizes a new initial pass.
                     next.workspace = None;
                     next.legacy = true;
@@ -252,6 +282,16 @@ impl PersonServices {
             )
         {
             status.briefing_ready = false;
+            if state.pending_after_removal() {
+                // Pending without a running or failed stage is the existing
+                // unfinished status. Never hide another device's failure.
+                status.distillation_stage = None;
+                status.distillation_detail = Some(
+                    "A source was removed. This review can’t resume with the remaining data. Checking status won’t restart it."
+                        .into(),
+                );
+                return status;
+            }
             let Some(a) = state
                 .attempt(device)
                 .filter(|a| !a.legacy || a.workspace.is_some())
@@ -519,5 +559,127 @@ impl PersonServices {
             false,
         );
         Ok(self.context_status(person, &state, None))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{
+        ClearDeviceContext, ContextSource, DistilledOpenLoop, tests::a_synced_device,
+    };
+    use super::*;
+    use tilo_actions::remote::person_device_context::{
+        CalendarData, CalendarEventItem, OpenLoopState,
+    };
+
+    #[tokio::test]
+    async fn a_source_hold_preserves_independent_work_and_only_describes_known_removals() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = crate::fixtures::hosting_device();
+        let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+        let services = PersonServices::of(host.workspaces());
+        let person = &owner.user_public_key;
+        let target = (person, None);
+        let mut original = a_synced_device("desk");
+        original.enabled_sources.push(ContextSource::Calendar);
+        original.sections.calendar = Some(CalendarData {
+            events: vec![CalendarEventItem {
+                title: "Stock take".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        services
+            .sync_device_context(target, original)
+            .await
+            .unwrap();
+        let input = services
+            .person_pending_device_distillation(person, None)
+            .await
+            .unwrap();
+        let job = |title: &str, source: &str| DistilledOpenLoop {
+            title: title.to_owned(),
+            state: OpenLoopState::Open,
+            opened_evidence: title.to_owned(),
+            source_refs: vec![source.to_owned()],
+            provenance: "source-verified".into(),
+            ..Default::default()
+        };
+        let jobs = [
+            job("Prepare an inventory sheet", "src:cal-001"),
+            job("Organize the pottery notes", "src:note-001"),
+        ];
+        let observed = services
+            .reconcile_device_open_loops(person, &input, None, &jobs, &[])
+            .await
+            .unwrap();
+        assert_eq!(observed.active.len(), 2);
+        let independent = observed
+            .active
+            .iter()
+            .find(|i| i.title == jobs[1].title)
+            .unwrap();
+        services
+            .record_device_context_distillation(
+                person,
+                None,
+                &input.device_id,
+                &input.record_hash,
+                "Complete",
+                0,
+            )
+            .await
+            .unwrap();
+        let receipt = services
+            .clear_device_context(
+                target,
+                ClearDeviceContext {
+                    device_id: Some("desk".into()),
+                    source: Some(ContextSource::Calendar),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(receipt.distillation_pending && receipt.distillation_stage.is_none());
+        assert!(receipt.retry_id.is_none() && !receipt.briefing_ready);
+        assert!(receipt.distillation_detail.as_deref().is_some_and(|detail| {
+            detail == "A source was removed. This review can’t resume with the remaining data. Checking status won’t restart it."
+        }));
+        let remaining = services.read_device_open_loops(person);
+        assert!(matches!(remaining.items.as_slice(), [only] if only == independent));
+        let state = services.load_device_context_store(person).unwrap();
+        let device = state.devices.get("desk").unwrap();
+        assert!(state.isolated(device));
+        assert!(!state.dispatchable(device, None));
+        assert_eq!(device.present_sources, [ContextSource::Notes]);
+        assert!(!services.is_current_device_distillation(person, &input));
+
+        // Read the pre-change representation without rewriting stored state.
+        check_missing_reason(&services, person, &state);
+    }
+
+    fn check_missing_reason(
+        services: &PersonServices,
+        person: &[u8; 32],
+        state: &DeviceContextStore,
+    ) {
+        let mut old = serde_json::to_value(state).unwrap();
+        let attempts = old["uploadAttempts"].as_object_mut().unwrap();
+        assert_eq!(attempts.len(), 1);
+        assert!(
+            attempts
+                .values_mut()
+                .next()
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .remove("removed_source")
+                .is_some()
+        );
+        let legacy: DeviceContextStore = serde_json::from_value(old).unwrap();
+        let old_status = services.context_status(person, &legacy, None);
+        assert_eq!(old_status.distillation_stage.as_deref(), Some("failed"));
+        assert!(old_status.distillation_pending && old_status.retry_id.is_none());
+        assert!(!legacy.pending_after_removal());
     }
 }

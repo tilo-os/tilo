@@ -8,6 +8,7 @@ mod late_changes;
 mod paired_reviews;
 mod promise_clock;
 mod sharing;
+mod withdrawal_status;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
