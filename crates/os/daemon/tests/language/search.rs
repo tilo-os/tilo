@@ -1181,3 +1181,474 @@ fn taking_back_an_insertion_keeps_a_later_paragraph_correction() {
         });
     });
 }
+
+#[test]
+fn a_committed_append_reaches_search_without_a_rename() {
+    host::run_deciding(&[], |host| async move {
+        async fn hits(agent: &host::Agent, term: &str) -> Vec<serde_json::Value> {
+            let answer = agent
+                .tool_structured("tilo_find", &json!({"query":term,"app":NOTES}))
+                .await;
+            answer["structuredContent"]["hits"]
+                .as_array()
+                .expect("search results")
+                .clone()
+        }
+        async fn verify(agent: &host::Agent, note: &serde_json::Value, term: &str) {
+            let hit = tilo_test_env::within("the committed body reaches search", async {
+                loop {
+                    let rows = hits(agent, term).await;
+                    if !rows.is_empty() {
+                        assert_eq!(rows.len(), 1);
+                        break rows[0].clone();
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            })
+            .await;
+            for path in [made_path(note), hit["path"].as_str().unwrap().to_owned()] {
+                let read = agent
+                    .tool_structured("tilo_read", &json!({"path":path}))
+                    .await;
+                let record = &read["structuredContent"]["fields"];
+                assert_eq!(record["id"], note["id"]);
+                assert_eq!(record["fields"]["title"], "Checklist");
+                assert!(record["fields"]["body"].as_str().unwrap().contains(term));
+            }
+        }
+        let agent = host.agent();
+        let create = "so.tilo.notes#new_note";
+        let owner = host.person().to_owned();
+        let workspace = host.workspace().to_owned();
+        let blank = made_ref(&agent, create, json!({"title":"Checklist"})).await;
+        let mut notes = Vec::new();
+        for (parent, body) in [("East shelf", "saffron"), ("West shelf", "chicory")] {
+            let at = made_ref(&agent, create, json!({"title":parent})).await;
+            let note = made_ref(
+                &agent,
+                create,
+                json!({"parent":at,"title":"Checklist","body":body}),
+            )
+            .await;
+            notes.push((at, note));
+        }
+        verify(&agent, &notes[0].1, "saffron").await;
+        verify(&agent, &notes[1].1, "chicory").await;
+        for (i, before, text) in [(0, "saffron", "juniper"), (1, "chicory", "marigold")] {
+            let path = made_path(&notes[i].1);
+            let result = agent
+                .tool_structured(
+                    "tilo_do",
+                    &json!({"path":format!("{path}#add_text"),"args":{"text":text}}),
+                )
+                .await;
+            assert_eq!(
+                result["structuredContent"]["status"], "ok",
+                "{}",
+                result["content"][0]["text"]
+            );
+            assert!(result["structuredContent"]["invocation_id"].is_string());
+            let fresh = host.agent();
+            let read = fresh
+                .tool_structured("tilo_read", &json!({"path":path}))
+                .await;
+            let body = read["structuredContent"]["fields"]["fields"]["body"]
+                .as_str()
+                .unwrap();
+            assert_eq!(body.split_whitespace().collect::<Vec<_>>(), [before, text]);
+            verify(&fresh, &notes[i].1, text).await;
+            verify(&fresh, &notes[i].1, before).await;
+        }
+        let path = made_path(&blank);
+        let empty = agent
+            .tool_structured("tilo_read", &json!({"path":path}))
+            .await;
+        assert_eq!(empty["structuredContent"]["fields"]["fields"]["body"], "");
+        let added = agent
+            .tool_structured(
+                "tilo_do",
+                &json!({"path":format!("{path}#add_text"),"args":{"text":"tarragon"}}),
+            )
+            .await;
+        assert_eq!(added["structuredContent"]["status"], "ok");
+        assert!(added["structuredContent"]["invocation_id"].is_string());
+        verify(&agent, &blank, "tarragon").await;
+        verify(&agent, &notes[0].1, "juniper").await;
+        drop(agent);
+        host.restart().await;
+        assert_eq!(host.person(), owner);
+        assert_eq!(host.workspace(), workspace);
+        let fresh = host.agent();
+        verify(&fresh, &blank, "tarragon").await;
+        verify(&fresh, &notes[0].1, "juniper").await;
+        verify(&fresh, &notes[1].1, "marigold").await;
+        verify(&fresh, &notes[0].1, "saffron").await;
+        verify(&fresh, &notes[1].1, "chicory").await;
+    });
+}
+
+/// A task can write a note through its Notes dependency. Check whether that
+/// publication also retains an earlier paragraph of a neighbouring note.
+#[test]
+fn paragraph_publishers_before_and_after_restart() {
+    paragraph_restart(false);
+}
+
+#[test]
+fn paragraph_publishers_rebuild_without_a_write() {
+    paragraph_restart(true);
+}
+
+fn paragraph_restart(cold: bool) {
+    use serde_json::Value;
+    use tilo_api::calls::Calls;
+    use tilo_runtime::daemon::Running;
+
+    const OLD: &str = "Working width: 94 cm.";
+    const NEW: &str = "Working width: 84 cm.";
+    const SUBJECT: &str = "Jacquard frame";
+    const CONTROL: &str = "Sample frame";
+
+    async fn call(c: &Calls, tool: &str, args: Value) -> Value {
+        c.typed(c.served_workspace(), tool, args, None)
+            .await
+            .unwrap_or_else(|_| panic!("{tool} refused"))
+    }
+    async fn act(c: &Calls, path: &str, args: Value) -> Value {
+        let result = call(
+            c,
+            "tilo_do",
+            json!({"path":path,"args":args,"wait_ms":30000}),
+        )
+        .await;
+        assert!(
+            result["status"] == "ok" && result["invocation_id"].is_string(),
+            "action acknowledgement"
+        );
+        result["result"].clone()
+    }
+    async fn page(c: &Calls, query: &str, scoped: bool) -> Value {
+        let mut args = json!({"query":query,"limit":3,"read":3});
+        if scoped {
+            args["app"] = json!(NOTES);
+        }
+        call(c, "tilo_find", args).await
+    }
+    async fn read(c: &Calls, path: &str) -> Value {
+        call(c, "tilo_read", json!({"path":path})).await["fields"].clone()
+    }
+    fn body(first: &str, line: &str) -> String {
+        format!("{first}\n{line}\nAllow clearance on both sides.")
+    }
+    async fn ready(c: &Calls, id: &Value, line: &str) {
+        tilo_test_env::within("Notes paragraph publication", async {
+            loop {
+                let result = page(c, line, true).await;
+                for hit in result["hits"].as_array().unwrap() {
+                    if hit["label"] == line
+                        && read(c, hit["path"].as_str().unwrap()).await["id"] == *id
+                    {
+                        return;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await;
+    }
+
+    // The shell returns the publisher before MCP resolves and coalesces paths.
+    // Count only exact paragraph destinations. Never print the keys or text.
+    async fn publishers(
+        running: &Running,
+        c: &Calls,
+        notes: &[Value; 2],
+        phase: &str,
+        linked: Option<&Value>,
+    ) -> bool {
+        let link = std::os::unix::net::UnixStream::from(
+            running.link_shell(tilo_test_env::hang_left()).unwrap(),
+        );
+        link.set_nonblocking(true).unwrap();
+        let shell = ShellClient::open(
+            tokio::net::UnixStream::from_std(link).unwrap(),
+            tilo_action_calls::serve,
+        )
+        .0;
+        let search = DaemonSearch(DaemonShell::new(
+            Ok(shell),
+            tokio::runtime::Handle::current(),
+        ));
+        let workspace = c.served_workspace().unwrap();
+        let person = running.person(tilo_test_env::hang_left()).unwrap();
+        let caller = tilo_actions::remote::Caller::local_person(&person).in_workspace(workspace);
+        let targets = notes
+            .each_ref()
+            .map(|n| format!("tl:{NOTES}:{}", n["id"].as_str().unwrap()));
+        if let Some(linked) = linked {
+            let expected = format!("tl:{NOTES}:{}", linked["id"].as_str().unwrap());
+            tilo_test_env::within("linked note reaches the palette", async {
+                loop {
+                    let rows = search
+                        .find(&caller, "Thread samples")
+                        .await
+                        .expect("palette")
+                        .unwrap_or_else(|_| panic!("palette refused"));
+                    if rows
+                        .iter()
+                        .any(|row| row.shows.as_ref().unwrap_or(&row.resource) == &expected)
+                    {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            })
+            .await;
+        }
+        // Read before any typed readiness assertion. These queries can warm the
+        // index. A restart sample is not proof that a publication was rebuilt.
+        let mut records = std::collections::BTreeMap::new();
+        let mut publishers = std::collections::BTreeMap::new();
+        let mut keys = std::collections::BTreeMap::new();
+        let initial = matches!(phase, "before task" | "initial");
+        let mut ok = true;
+        for first in [true, false] {
+            if !first {
+                if initial {
+                    ready(c, &notes[1]["id"], OLD).await;
+                }
+                ready(c, &notes[0]["id"], if initial { OLD } else { NEW }).await;
+            }
+            let mut exact = [[0usize; 3]; 2];
+            for (query, words) in [OLD, NEW, "Working width"].into_iter().enumerate() {
+                let rows = search
+                    .find(&caller, words)
+                    .await
+                    .expect("search response")
+                    .unwrap_or_else(|_| panic!("search refused"));
+                eprintln!("{phase} first={first} query={query} raw={}", rows.len());
+                for (rank, row) in rows.iter().enumerate() {
+                    let shown = row.shows.as_ref().unwrap_or(&row.resource);
+                    let destination = targets.iter().position(|id| id == shown);
+                    let wording = [OLD, NEW].iter().position(|line| row.label == *line);
+                    let source = match row.app.as_deref() {
+                        Some(NOTES) => 0,
+                        Some("so.tilo.tasks") => 1,
+                        Some(_) => 2,
+                        None => 3,
+                    };
+                    let record = row.record.as_ref().map(|id| {
+                        let next = records.len();
+                        *records.entry(id.clone()).or_insert(next)
+                    });
+                    let publisher = row.app.as_ref().map(|id| {
+                        let next = publishers.len();
+                        *publishers.entry(id.clone()).or_insert(next)
+                    });
+                    let key = row.key.as_ref().map(|id| {
+                        let next = keys.len();
+                        *keys.entry(id.clone()).or_insert(next)
+                    });
+                    let contains = [row.label.contains(OLD), row.label.contains(NEW)];
+                    let open = row.open.as_deref() == Some("open");
+                    let generic = row.kind == "record";
+                    let timed = row.when.is_some();
+                    let scoped = row.workspace.as_deref() == Some(workspace);
+                    let anchor = row.arguments.get("anchor").and_then(Value::as_str);
+                    // Search publishes Note.body by its stable field ID in apps/tl/notes/app.ids.
+                    let second = anchor.is_some_and(|v| v == format!("{shown}#olsyp3aw.1"));
+                    let paragraph = second && generic && open && !timed && row.arguments.len() == 1;
+                    eprintln!(
+                        "rank={rank} dest={destination:?} wording={wording:?} source={source} publisher={publisher:?} record={record:?} key={key:?} contains={contains:?} scoped={scoped} open={open} generic={generic} timed={timed} second={second} args={}",
+                        row.arguments.len()
+                    );
+                    if destination.is_none() {
+                        continue;
+                    }
+                    assert!(scoped && source < 3, "publisher scope");
+                    if destination != Some(0) {
+                        continue;
+                    }
+                    // Reject obsolete text even when its shape does not prove its origin.
+                    if !first && contains[usize::from(initial)] {
+                        ok = false;
+                    }
+                    if let Some(w) = wording
+                        && paragraph
+                        && query == w
+                    {
+                        exact[w][source] += 1;
+                    }
+                }
+            }
+            eprintln!("{phase} first={first} subject old/new by Notes/Tasks/other {exact:?}");
+            if !first {
+                ok &= exact[usize::from(!initial)][0] > 0;
+            }
+        }
+        ok
+    }
+
+    async fn compare(c: &Calls, notes: &[Value; 2], phase: &str) -> bool {
+        let initial = phase == "initial";
+        let current = if initial { OLD } else { NEW };
+        let mut ok = true;
+        for (i, note) in notes.iter().enumerate() {
+            let record = read(c, &made_path(note)).await;
+            let (title, line) = if i == 0 {
+                (SUBJECT, current)
+            } else {
+                (CONTROL, OLD)
+            };
+            assert!(
+                record["id"] == note["id"]
+                    && record["fields"]["title"] == title
+                    && record["fields"]["body"] == body(title, line),
+                "authoritative note"
+            );
+        }
+        for scoped in [true, false] {
+            for (index, query) in [OLD, NEW, "Working width"].into_iter().enumerate() {
+                let result = page(c, query, scoped).await;
+                let mut seen = [0usize; 2];
+                let mut consistent = true;
+                for hit in result["hits"].as_array().unwrap() {
+                    let note_kind = matches!(
+                        hit["kind"].as_str(),
+                        Some("tl.so.tilo.notes.Note" | "notes.Note")
+                    );
+                    let action = hit["action"].as_str().is_some();
+                    let timed = hit.get("when").is_some();
+                    let args = hit.get("args").is_some();
+                    let wording = [OLD, NEW].iter().position(|line| hit["label"] == *line);
+                    eprintln!(
+                        "{phase} scoped={scoped} query={index} note_kind={note_kind} action={action} timed={timed} args={args} wording={wording:?}"
+                    );
+                    let path = hit["path"].as_str().expect("unattributed result path");
+                    let record = read(c, path).await;
+                    let i = notes
+                        .iter()
+                        .position(|n| n["id"] == record["id"])
+                        .expect("unattributed destination");
+                    eprintln!("typed destination={i}");
+                    seen[i] += 1;
+                    let line = if i == 0 { current } else { OLD };
+                    let preview = result["previews"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|v| v["path"] == path)
+                        .expect("matching preview");
+                    let text = preview["text"].as_str().unwrap();
+                    consistent &= hit["label"] == line
+                        && text.contains(line)
+                        && !text.contains(if line == OLD { NEW } else { OLD });
+                }
+                let expected = [
+                    usize::from(query == current || index == 2),
+                    usize::from(query != NEW),
+                ];
+                eprintln!(
+                    "{phase} scoped={scoped} query={index} counts={seen:?} consistent={consistent}"
+                );
+                ok &= consistent && seen == expected;
+            }
+        }
+        ok
+    }
+
+    host::in_own_process(|profile| {
+        tilo_runtime::cli::decide_against_installed_surfaces();
+        tilo_runtime::device::capabilities::mount(tilo_daemon::capabilities());
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let running = Running::start(profile).unwrap();
+        let owner = running.person(tilo_test_env::hang_left()).unwrap();
+        let (notes, workspace, live) = runtime.block_on(async {
+            let writer = Calls::connect(Some(running.native_socket()), None)
+                .await
+                .unwrap();
+            let reader = Calls::connect(Some(running.native_socket()), None)
+                .await
+                .unwrap();
+            let workspace = reader.served_workspace().unwrap().to_owned();
+            assert!(
+                writer.served_workspace() == Some(workspace.as_str()),
+                "the writer must use the original workspace"
+            );
+            let make =
+                |title: &str| json!({"title":title,"body":body(title,OLD).replace('\n',"\n\n")});
+            let notes = [
+                act(&writer, "so.tilo.notes#new_note", make(SUBJECT)).await,
+                act(&writer, "so.tilo.notes#new_note", make(CONTROL)).await,
+            ];
+            assert!(
+                notes[0]["id"] != notes[1]["id"],
+                "the two notes must have distinct identities"
+            );
+            assert!(publishers(&running, &reader, &notes, "before task", None).await);
+            let task = act(
+                &writer,
+                "so.tilo.tasks#new_task",
+                json!({"title":"Thread samples","notes":"Check samples"}),
+            )
+            .await;
+            let linked = act(
+                &writer,
+                &format!("{}#write_note", made_path(&task)),
+                json!({}),
+            )
+            .await;
+            assert!(linked["id"].is_string() && notes.iter().all(|n| n["id"] != linked["id"]));
+            assert!(publishers(&running, &reader, &notes, "initial", Some(&linked)).await);
+            assert!(compare(&reader, &notes, "initial").await);
+            let path = made_path(&notes[0]);
+            let matches = act(&writer, &format!("{path}#find_text"), json!({"text":OLD})).await;
+            let hit = &matches[0];
+            let block = hit["block"].as_str().unwrap();
+            // Notes.find_text names the source field for edit-block, independently of search.
+            let id = notes[0]["id"].as_str().unwrap();
+            assert!(
+                hit["at"] == 2 && hit["words"] == OLD && block == format!("tl:{NOTES}:{id}#body.1")
+            );
+            act(
+                &writer,
+                &format!("{path}#edit-block"),
+                json!({"block":block,"before":OLD,"text":NEW}),
+            )
+            .await;
+            let fresh = publishers(&running, &reader, &notes, "live", None).await;
+            let visible = compare(&reader, &notes, "live").await;
+            (notes, workspace, visible && fresh)
+        });
+        drop(running);
+        if cold {
+            let cache = profile.join("state/search/app-content");
+            assert!(cache.read_dir().unwrap().next().is_some());
+            std::fs::rename(&cache, cache.with_extension("previous")).unwrap();
+        }
+        let reopened = Running::start(profile).unwrap();
+        assert!(
+            reopened.person(tilo_test_env::hang_left()).unwrap() == owner,
+            "the same owner must return after reopening"
+        );
+        runtime.block_on(async {
+            let reader = Calls::connect(Some(reopened.native_socket()), None)
+                .await
+                .unwrap();
+            assert!(
+                reader.served_workspace() == Some(workspace.as_str()),
+                "the reader must return to the original workspace"
+            );
+            let fresh = publishers(&reopened, &reader, &notes, "restart", None).await;
+            let visible = compare(&reader, &notes, "restart").await;
+            assert!(
+                live && visible && fresh,
+                "paragraph search across publishers"
+            );
+        });
+    });
+}

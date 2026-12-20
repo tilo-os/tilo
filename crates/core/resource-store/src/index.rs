@@ -1309,6 +1309,17 @@ impl Index {
             .flat_map(|(_, table)| table.rows.keys().map(String::as_str))
     }
 
+    /// Placement documents for readable rows, with one decision per reader
+    /// set. Several rows can share a document.
+    pub fn readable_documents_of<'a>(
+        &'a self,
+        kind: &str,
+        may_read: &'a dyn Fn(&str) -> bool,
+    ) -> impl Iterator<Item = &'a str> + 'a {
+        self.readable(kind, may_read)
+            .flat_map(|table| table.rows.values().map(|row| row.doc.as_str()))
+    }
+
     /// The kind of the resource `id`, wherever it is held.
     #[must_use]
     pub fn kind_anywhere(&self, id: &str) -> Option<String> {

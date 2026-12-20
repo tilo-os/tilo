@@ -363,6 +363,25 @@ impl Reading {
 }
 
 impl Workspaces {
+    /// Identity only, without keeping a copy awake. Compare across coalesced
+    /// holds notifications to detect a replacement under the same name.
+    pub fn search_copies(&self) -> BTreeMap<String, impl PartialEq + use<>> {
+        struct CopyId(Listed, bool);
+        impl PartialEq for CopyId {
+            fn eq(&self, other: &Self) -> bool {
+                self.0.ptr_eq(&other.0) && self.1 == other.1
+            }
+        }
+        self.inner
+            .readings
+            .0
+            .read_recover()
+            .iter()
+            .filter(|(_, (of, _))| of.strong_count() > 0)
+            .map(|(id, (of, reading))| (id.to_string(), CopyId(of.clone(), reading.member)))
+            .collect()
+    }
+
     /// `hosted`, opened here as `workspace`, read from now on: what every copy taken up here
     /// goes through before [`Self::keep_held`] keeps it among the workspaces this service holds.
     pub(super) fn read_held(

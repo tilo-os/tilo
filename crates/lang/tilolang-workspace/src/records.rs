@@ -1315,7 +1315,7 @@ impl Records for crate::Service {
             app,
             installed.map(|module| Package::Installed(module.clone())),
         )?;
-        Ok(tilolang_tilo::search::entries_in(opened.host(), document))
+        tilolang_tilo::search::entries_in(opened.host(), app, document)
     }
 
     fn apply(

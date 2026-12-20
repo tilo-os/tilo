@@ -333,7 +333,7 @@ impl Workspaces {
     }
 
     /// Every record `workspace`'s store holds of a kind an app's surface declares, by its app
-    /// and id: what search reads of the workspace before anything changes.
+    /// and search slot: a tilolang placement document or a native record id.
     ///
     /// # Errors
     /// The workspace is not held here.
@@ -346,22 +346,28 @@ impl Workspaces {
                 .reading_now(&workspace)
                 .await
                 .map_err(|error| error.to_string())?;
-            let mut records = Vec::new();
-            {
-                let index = reading.store.index();
-                for (app, kind) in workspaces.inner.host.surfaces.kinds() {
-                    // Search persists its entries. A device-only resource must leave
-                    // nothing there even while its window is open.
+            let mut records = std::collections::BTreeSet::new();
+            let index = reading.store.index();
+            let permits = |readers: &str| super::DeviceReader::default().permits(readers);
+            for (app, kind) in workspaces.inner.host.surfaces.kinds() {
+                // A tilolang publication enumerates the document holding the
+                // rows, exactly as it does after a write. Native record readers
+                // still ask for the resource itself. Neither sees device-only rows.
+                if kind.starts_with("tl.")
+                    && super::super::system_records::of(&app, &kind).is_none()
+                {
+                    for doc in index.readable_documents_of(&kind, &permits) {
+                        records.insert((app.clone(), doc.to_owned()));
+                    }
+                } else {
                     records.extend(
                         index
-                            .readable_ids_of(&kind, |readers| {
-                                super::DeviceReader::default().permits(readers)
-                            })
+                            .readable_ids_of(&kind, permits)
                             .map(|id| (app.clone(), id.to_owned())),
                     );
                 }
             }
-            Ok(records)
+            Ok(records.into_iter().collect())
         })
     }
 
@@ -3980,6 +3986,194 @@ mod tests {
         );
     }
 
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_first_read_ends_when_the_copy_is_withdrawn() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, workspace) = kitchen(dir.path()).await;
+        let workspaces = host.workspaces();
+        // Hold back only publication. The actual workspace and its store remain resident.
+        workspaces.inner.readings.forget(&workspace);
+        let first = workspaces.reading_now(&workspace);
+        tokio::pin!(first);
+        tokio::select! {
+            biased;
+            _ = &mut first => panic!("a pending reading answered before publication"),
+            () = std::future::ready(()) => {}
+        }
+        workspaces.release(&workspace).await.unwrap();
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_secs(2), first)
+                .await
+                .expect("withdrawal must wake the pending reader")
+                .is_err()
+        );
+    }
+
+    // The test pauses only the reading registry. Wait until the index worker
+    // has subscribed, without assuming when it will be scheduled.
+    async fn waiting_reader(workspaces: &Workspaces, before: usize) {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while workspaces.stops_watched() <= before {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("reader subscribed before publication");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_withdrawn_copy_does_not_block_another_workspaces_search() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, workspace) = kitchen(dir.path()).await;
+        let workspaces = host.workspaces();
+        let other = room(workspaces, "Garden").await;
+        let caller = caller_of(workspaces, &other);
+        workspaces.inner.readings.forget(&workspace);
+        let before = workspaces.stops_watched();
+        let (records, search) = indexed(workspaces);
+        records.changed(&workspace, NOTES, "note");
+        waiting_reader(workspaces, before).await;
+        workspaces.release(&workspace).await.unwrap();
+
+        let mut note = automerge::AutoCommit::new();
+        note.put(automerge::ROOT, "title", "Cilantro").unwrap();
+        commit(&mut note, &typed_by(&caller.acting().by));
+        write(workspaces, &other, "note", note.save())
+            .await
+            .unwrap();
+        records.changed(&other, NOTES, "note");
+        let hit = only(found(&search, &caller, "cilantro").await);
+        assert_eq!(hit.label, "Note: Cilantro");
+        assert!(records.failed_reads() > 0);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_first_sweep_waits_for_the_reading_or_stop() {
+        use tilo_lock::MutexRecover as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (host, _) = kitchen(dir.path()).await;
+        let workspaces = host.workspaces();
+        let (done, installed) = tokio::sync::oneshot::channel();
+        *workspaces.inner.creating.founding_done.lock_recover() = Some(done);
+        let workspace = room(workspaces, "Pantry").await;
+        tilo_test_env::within("the founding install finishes", installed)
+            .await
+            .unwrap();
+        let state = workspaces.workspace(&workspace).await.unwrap();
+        // This workspace has no notes, but founding can create system rows.
+        let mut baseline = workspaces.stored_records(&workspace).unwrap();
+        baseline.sort();
+        assert!(!baseline.iter().any(|(app, _)| app == NOTES));
+        for stop in [false, true] {
+            workspaces.inner.readings.forget(&workspace);
+            let before = workspaces.stops_watched();
+            let copies = workspaces.clone();
+            let name = workspace.clone();
+            let sweep = tokio::task::spawn_blocking(move || copies.stored_records(&name));
+            waiting_reader(workspaces, before).await;
+            assert!(!sweep.is_finished());
+            if stop {
+                workspaces.stop();
+            } else {
+                workspaces.keep_reading(&state).await;
+            }
+            let answer = tokio::time::timeout(std::time::Duration::from_secs(2), sweep)
+                .await
+                .expect("the sweep terminates")
+                .unwrap();
+            if stop {
+                assert!(answer.is_err());
+            } else {
+                let mut records = answer.unwrap();
+                records.sort();
+                assert_eq!(records, baseline);
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_pending_lookup_does_not_follow_a_reopened_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, workspace) = kitchen(dir.path()).await;
+        let workspaces = host.workspaces();
+        let person = hex::encode(workspaces.member_identity().unwrap().cert.user_public_key);
+        let record = workspaces.record_to_read(&workspace, "so.tilo.notes", &person);
+        let held = || tilo_resource_store::Port::held(&record, "*/root-book#0");
+        assert!(workspaces.policy_now(&workspace).is_some());
+        assert_eq!(held(), Some(Vec::new()));
+        let mounted = workspaces.search_copies();
+        assert!(mounted.contains_key(&workspace));
+        workspaces.inner.readings.forget(&workspace);
+        assert!(held().is_none());
+        assert!(!workspaces.search_copies().contains_key(&workspace));
+        let first = workspaces.reading_now(&workspace);
+        tokio::pin!(first);
+        tokio::select! {
+            biased;
+            _ = &mut first => panic!("a pending reading answered before publication"),
+            () = std::future::ready(()) => {}
+        }
+        workspaces.release(&workspace).await.unwrap();
+        let path = workspaces.inner.dir.join(format!("{workspace}.workspace"));
+        let reopened =
+            crate::workspaces::HostedWorkspace::open(path, workspaces.device_keys().as_ref())
+                .unwrap();
+        Box::pin(crate::workspaces::servers::keeping::serve_released(
+            workspaces, &workspace, reopened,
+        ))
+        .await
+        .unwrap();
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_secs(2), first)
+                .await
+                .unwrap()
+                .is_err()
+        );
+        assert!(workspaces.reading_now(&workspace).await.is_ok());
+        assert_eq!(held(), Some(Vec::new()));
+        let next = workspaces.search_copies();
+        assert!(next.contains_key(&workspace) && next.get(&workspace) != mounted.get(&workspace));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_retained_row_resolves_on_the_first_reading() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, workspace) = kitchen(dir.path()).await;
+        let workspaces = host.workspaces();
+        let me = caller_of(workspaces, &workspace).acting().by.clone();
+        let mut note = automerge::AutoCommit::new();
+        note.put(automerge::ROOT, "title", "Basil").unwrap();
+        commit(&mut note, &typed_by(&me));
+        write(workspaces, &workspace, "plan", note.save())
+            .await
+            .unwrap();
+        let content = workspaces
+            .reading_now(&workspace)
+            .await
+            .unwrap()
+            .store()
+            .content_doc(NOTE, "plan")
+            .unwrap();
+        let row = held_in(workspaces, &workspace, NOTE, "plan").await.unwrap();
+        let state = workspaces.workspace(&workspace).await.unwrap();
+        workspaces.inner.readings.forget(&workspace);
+        let before = workspaces.stops_watched();
+        let copies = workspaces.clone();
+        let name = workspace.clone();
+        let owner = tokio::task::spawn_blocking(move || {
+            copies.search_content_owner(&name, NOTES, &content)
+        });
+        waiting_reader(workspaces, before).await;
+        assert!(!owner.is_finished());
+        workspaces.keep_reading(&state).await;
+        let result = tokio::time::timeout(std::time::Duration::from_secs(2), owner)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.unwrap(), Some(row));
+    }
+
     /// A Rust app's record is found by the title its own reader computes from what the store
     /// holds, once a window's write lands; renamed, it is found by its new title alone.
     #[tokio::test(flavor = "current_thread")]
@@ -4016,6 +4210,35 @@ mod tests {
         assert_eq!(
             found_once(&search, "groceries", &["Note: Groceries"]).await,
             ["Note: Groceries"]
+        );
+
+        // The content notification must refresh the same slot as the row write.
+        let reading = workspaces.reading_now(&workspace).await.unwrap();
+        let content = reading.store().content_doc(NOTE, "plan").unwrap();
+        let row = held_in(workspaces, &workspace, NOTE, "plan").await.unwrap();
+        assert_eq!(
+            workspaces
+                .search_content_owner(&workspace, NOTES, &content)
+                .unwrap(),
+            Some(row)
+        );
+        assert!(
+            workspaces
+                .search_content_owner("missing", NOTES, &content)
+                .is_err()
+        );
+        assert!(
+            workspaces
+                .search_content_owner(&workspace, "so.tilo.tasks", &content)
+                .unwrap()
+                .is_none()
+        );
+        let other = format!("other/{}", content.split_once('/').unwrap().1);
+        assert!(
+            workspaces
+                .search_content_owner(&workspace, NOTES, &other)
+                .unwrap()
+                .is_none()
         );
 
         let before = note.get_heads();
@@ -4514,6 +4737,22 @@ mod tests {
             .collect()
     }
 
+    async fn private_page_document(workspaces: &Workspaces, workspace: &str) -> String {
+        let doc = held_in(workspaces, workspace, PRIVATE, "page-1")
+            .await
+            .expect("the device holds the private page while it runs");
+        assert!(collab_types::stays_on_device(&doc), "{doc}");
+        let reading = workspaces.reading_now(workspace).await.unwrap();
+        let content = reading.store().content_doc(PRIVATE, "page-1").unwrap();
+        assert!(
+            workspaces
+                .search_content_owner(workspace, APP, &content)
+                .unwrap()
+                .is_none()
+        );
+        doc
+    }
+
     /// A private window's page stays on the device it was opened on: it is held in memory, read
     /// back while the device runs, and never written to disk, put in the replica the workspace's
     /// other devices are served from, or taken from a peer that offers it. The device is killed
@@ -4557,10 +4796,7 @@ mod tests {
         )
         .await;
         assert!(matches!(written, Ok(Reply::Written)), "{written:?}");
-        let doc = held_in(&workspaces, &workspace, PRIVATE, "page-1")
-            .await
-            .expect("the device holds the private page while it runs");
-        assert!(collab_types::stays_on_device(&doc), "{doc}");
+        let doc = private_page_document(&workspaces, &workspace).await;
         let read = write_as_app_process(
             &workspaces,
             &workspace,

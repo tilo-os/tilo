@@ -22,7 +22,7 @@
 //! private file rewritten when that key changes, and the apps' last lock
 //! reports are another.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -101,6 +101,17 @@ pub struct Contents {
 
 #[derive(Default)]
 struct Inner {
+    // While disk slots are being read, even an empty reset supersedes
+    // the old file. Keep that tombstone only until the merge finishes.
+    loading: bool,
+    // Only during initial load. Group withdrawn resource IDs by publisher,
+    // workspace and reader set, since their placement may still be on disk.
+    withdrawn: BTreeMap<IndexKey, BTreeSet<String>>,
+    sweep_when_loaded: Option<mpsc::Sender<()>>,
+    // Placement keys only, grouped once during the existing disk merge.
+    previous: BTreeMap<String, Vec<(String, String)>>,
+    // A parked store read keeps its complete cache, but cannot answer searches.
+    unavailable: BTreeSet<IndexKey>,
     entries_by_key: BTreeMap<IndexKey, BTreeMap<String, IndexEntry>>,
     /// Each app's last word on whether its secrets are unlocked.
     secrets: BTreeMap<String, bool>,
@@ -110,6 +121,12 @@ struct Inner {
 }
 
 impl Inner {
+    fn available(&self) -> impl Iterator<Item = (&IndexKey, &BTreeMap<String, IndexEntry>)> {
+        self.entries_by_key
+            .iter()
+            .filter(|(key, _)| !self.unavailable.contains(*key))
+    }
+
     fn unlocked(&self, app: &str) -> bool {
         self.secrets.get(app).copied() == Some(true)
     }
@@ -121,8 +138,7 @@ impl Inner {
         &'a self,
         workspace: &'a str,
     ) -> impl Iterator<Item = (&'a str, &'a IndexEntry)> + 'a {
-        self.entries_by_key
-            .iter()
+        self.available()
             .filter(move |(key, _)| key.workspace == workspace)
             .flat_map(move |(key, entries)| {
                 let unlocked = self.unlocked(&key.app);
@@ -141,7 +157,7 @@ impl Inner {
     /// whoever finds that entry.
     fn titles(&self) -> Titles<'_> {
         let mut by_resource: HashMap<(&str, &str), Vec<(&str, &str)>> = HashMap::new();
-        for (key, entries) in &self.entries_by_key {
+        for (key, entries) in self.available() {
             let unlocked = self.unlocked(&key.app);
             for entry in entries.values() {
                 if entry.is_a_hit() && (!entry.secret || unlocked) && entry.readers.is_none() {
@@ -229,7 +245,10 @@ impl AppContentIndex {
     /// are newer than the files, and win.
     pub fn persistent(dir: PathBuf) -> Arc<Self> {
         let index = Arc::new(Self {
-            inner: Mutex::new(Inner::default()),
+            inner: Mutex::new(Inner {
+                loading: true,
+                ..Inner::default()
+            }),
             generation: AtomicU64::new(0),
             store: Store::open(dir.clone()),
         });
@@ -238,6 +257,7 @@ impl AppContentIndex {
             .name("tilo-app-content-load".into())
             .spawn(move || loading.load(&dir));
         if let Err(error) = spawned {
+            index.finish_load();
             tracing::warn!(%error, "could not read the app content search index");
         }
         index
@@ -273,6 +293,90 @@ impl AppContentIndex {
         Ok(())
     }
 
+    /// An owner read exhausted its retry. Use only the exact identity in
+    /// current store publications, never an old placement to read or refill.
+    pub(super) fn withdraw_content(
+        &self,
+        workspace: &str,
+        app: &str,
+        record: &str,
+        published: Option<&BTreeSet<(String, String)>>,
+    ) {
+        let Some((kind, id)) = tilo_resource_store::content_resource(record) else {
+            return;
+        };
+        let Some(readers) = collab_types::store_document_readers(record) else {
+            return;
+        };
+        if id.is_empty()
+            || kind
+                .strip_prefix("tl.")
+                .and_then(|name| name.rsplit_once('.'))
+                .map(|(owner, _)| owner)
+                != Some(app)
+        {
+            return;
+        }
+        let named = format!("tl:{app}:{id}");
+        let mut inner = self.inner.lock_recover();
+        if inner.loading {
+            inner
+                .withdrawn
+                .entry(IndexKey::new(app, workspace, readers))
+                .or_default()
+                .insert(named.clone());
+        }
+        let mut changed = false;
+        let first = IndexKey::new(app, workspace, "");
+        for (key, rows) in inner.entries_by_key.range_mut(first..) {
+            if key.workspace != workspace || key.app != app {
+                break;
+            }
+            let target = if collab_types::placed_owner(&key.record).is_some() {
+                if collab_types::store_document_readers(&key.record) != Some(readers) {
+                    continue;
+                }
+                named.as_str()
+            } else if published
+                .is_some_and(|slots| slots.contains(&(key.app.clone(), key.record.clone())))
+            {
+                id
+            } else {
+                continue;
+            };
+            if rows.get(target).is_some_and(|row| row.resource == target) {
+                rows.remove(target);
+                changed = true;
+            }
+            let prefix = format!("{target}#");
+            let anchors: Vec<_> = rows
+                .range(prefix.clone()..)
+                .take_while(|(key, _)| key.starts_with(&prefix))
+                .filter(|(key, row)| **key == row.resource && row.owner.as_deref() == Some(target))
+                .map(|(key, _)| key.clone())
+                .collect();
+            for anchor in anchors {
+                rows.remove(&anchor);
+                changed = true;
+            }
+        }
+        if changed {
+            self.changed();
+        }
+        drop(inner);
+    }
+
+    /// Withdraw a repeatedly unreadable store slot until its next full publication.
+    /// A concurrent disk load may still bring that key in after this call.
+    pub(super) fn withhold(&self, key: IndexKey) {
+        let mut inner = self.inner.lock_recover();
+        if (inner.loading || inner.entries_by_key.contains_key(&key))
+            && inner.unavailable.insert(key)
+        {
+            self.changed();
+        }
+    }
+
     pub fn apply(&self, key: &IndexKey, delta: IndexDelta) {
         let writes = {
             let mut inner = self.inner.lock_recover();
@@ -283,6 +387,9 @@ impl AppContentIndex {
             // A locked app lists none of its secrets; that is not their
             // removal.
             let keeps_secrets = !inner.unlocked(&key.app);
+            if delta.reset {
+                inner.unavailable.remove(key);
+            }
             let indexed = inner.entries_by_key.entry(key.clone()).or_default();
             if delta.reset {
                 indexed.retain(|_, entry| keeps_secrets && entry.secret);
@@ -300,7 +407,7 @@ impl AppContentIndex {
                 indexed.insert(entry.key.clone(), entry);
             }
             let entries: Vec<IndexEntry> = indexed.values().cloned().collect();
-            if entries.is_empty() {
+            if entries.is_empty() && !inner.loading {
                 inner.entries_by_key.remove(key);
             }
             let mut writes = vec![Write::key(key, &entries)];
@@ -320,7 +427,7 @@ impl AppContentIndex {
         let inner = self.inner.lock_recover();
         let titles = inner.titles();
         let mut contents = Contents::default();
-        for (key, entries) in &inner.entries_by_key {
+        for (key, entries) in inner.available() {
             let unlocked = inner.unlocked(&key.app);
             for entry in entries.values() {
                 let indexed = IndexedEntry {
@@ -391,8 +498,7 @@ impl AppContentIndex {
         let titles = inner.titles();
         let mut out = Vec::new();
         for (key, entries) in inner
-            .entries_by_key
-            .iter()
+            .available()
             .filter(|(key, _)| key.workspace == workspace)
         {
             let unlocked = inner.unlocked(&key.app);
@@ -430,10 +536,74 @@ impl AppContentIndex {
         self.inner.lock_recover().unlocked(app)
     }
 
+    #[cfg(test)]
+    pub(super) fn seed_slot(dir: &Path, key: &IndexKey, entry: IndexEntry) -> PathBuf {
+        let write = Write::key(key, &[entry]);
+        store_file(dir, &write.file, write.bytes.as_deref()).unwrap();
+        dir.join(write.file)
+    }
+
+    // The writer coalesces files within a batch in arbitrary order. Once the
+    // marker exists, its removal must run in a later batch. This touches no
+    // search slot, sends no record notice and cannot wake the index worker.
+    #[cfg(test)]
+    pub(super) fn drain_test_writes(&self, dir: &Path) {
+        let store = self.store.as_ref().expect("persistent fixture");
+        let file = "writer-barrier";
+        let marker = dir.join(file);
+        assert!(!marker.exists());
+        for bytes in [Some(Vec::new()), None] {
+            let present = bytes.is_some();
+            store.write(vec![Write {
+                file: file.to_owned(),
+                bytes,
+            }]);
+            tilo_test_env::wait_until("cache writer barrier", || marker.exists() == present);
+        }
+    }
+
+    /// Subscribe under the merge lock so the worker cannot miss completion.
+    /// Writes and foreground queries need not wait for the initial sweep.
+    pub(super) fn ready_for_sweep(&self, wake: &mpsc::Sender<()>) -> bool {
+        let mut inner = self.inner.lock_recover();
+        if inner.loading {
+            inner.sweep_when_loaded = Some(wake.clone());
+            drop(inner);
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn previous_placements(&self, workspace: &str) -> Vec<(String, String)> {
+        self.inner
+            .lock_recover()
+            .previous
+            .remove(workspace)
+            .unwrap_or_default()
+    }
+
+    fn finish_load(&self) {
+        let mut inner = self.inner.lock_recover();
+        inner.loading = false;
+        inner.withdrawn.clear();
+        if let Some(wake) = inner.sweep_when_loaded.take() {
+            let _ = wake.send(());
+        }
+        inner.entries_by_key.retain(|_, rows| !rows.is_empty());
+        let Inner {
+            entries_by_key,
+            unavailable,
+            ..
+        } = &mut *inner;
+        unavailable.retain(|key| entries_by_key.contains_key(key));
+        drop(inner);
+    }
+
     /// Take in what an earlier session kept in `dir`, under what this one
     /// already holds.
     fn load(&self, dir: &Path) {
         let Ok(files) = std::fs::read_dir(dir) else {
+            self.finish_load();
             return;
         };
         let mut entries_by_key = Vec::new();
@@ -479,20 +649,82 @@ impl AppContentIndex {
                 inner.secrets.entry(app).or_insert(unlocked);
             }
             for stored in entries_by_key {
-                let entries: BTreeMap<String, IndexEntry> = stored
+                let placement = collab_types::placed_owner(&stored.key.record).is_some();
+                let mut entries: BTreeMap<String, IndexEntry> = stored
                     .entries
                     .into_iter()
+                    // Old store projections included packages imported to read
+                    // references. Never revive their copies on restart. Window
+                    // publications and explicit cross-app actions are independent.
+                    .filter(|entry| !placement || !imported_from(entry, &stored.key.app))
                     .filter_map(IndexEntry::bounded)
                     .take(MAX_ENTRIES)
                     .map(|entry| (entry.key.clone(), entry))
                     .collect();
                 if !entries.is_empty() {
+                    if placement
+                        && !collab_types::stays_on_device(&stored.key.record)
+                        && !inner.entries_by_key.contains_key(&stored.key)
+                    {
+                        let key = &stored.key;
+                        inner
+                            .previous
+                            .entry(key.workspace.clone())
+                            .or_default()
+                            .push((key.app.clone(), key.record.clone()));
+                    }
+                    // Keep the placement for authoritative reconciliation even
+                    // when its last cached row was withdrawn. Never filter a live reset.
+                    if placement
+                        && !inner.withdrawn.is_empty()
+                        && let Some(readers) =
+                            collab_types::store_document_readers(&stored.key.record)
+                        && let Some(ids) = inner.withdrawn.get(&IndexKey::new(
+                            &stored.key.app,
+                            &stored.key.workspace,
+                            readers,
+                        ))
+                    {
+                        entries.retain(|key, row| {
+                            key != &row.resource
+                                || !(ids.contains(key)
+                                    || row.owner.as_deref().is_some_and(|owner| {
+                                        ids.contains(owner)
+                                            && key
+                                                .strip_prefix(owner)
+                                                .is_some_and(|tail| tail.starts_with('#'))
+                                    }))
+                        });
+                    }
                     inner.entries_by_key.entry(stored.key).or_insert(entries);
                 }
             }
         }
+        self.finish_load();
         self.changed();
     }
+}
+
+fn imported_from(entry: &IndexEntry, publisher: &str) -> bool {
+    let Some((owner, _)) = entry
+        .resource
+        .strip_prefix("tl:")
+        .and_then(|s| s.split_once(':'))
+    else {
+        return false;
+    };
+    owner != publisher
+        && entry.key == entry.resource
+        && entry.opens_its_resource()
+        && entry.action.as_ref().is_some_and(|action| {
+            action.app.is_none()
+                && action.arguments.is_empty()
+                && action
+                    .resource
+                    .strip_prefix("tl:")
+                    .and_then(|s| s.split_once(':'))
+                    .is_some_and(|(app, _)| app == owner)
+        })
 }
 
 /// The file the apps' lock reports are kept in.
@@ -664,6 +896,237 @@ mod tests {
             .iter()
             .map(|indexed| indexed.entry.title.as_str())
             .collect()
+    }
+
+    #[test]
+    fn a_loaded_content_hit_is_withdrawn_only_in_its_original_placement_scope() {
+        let index = AppContentIndex::in_memory();
+        let app = "so.tilo.notes";
+        let slot = IndexKey::new(app, WORKSPACE, "*/root-book#0");
+        let target = "tl:so.tilo.notes:7";
+        let body = tilo_resource_store::content_id("*", "tl.so.tilo.notes.Note", "7");
+        let anchor = IndexEntry {
+            owner: Some(target.into()),
+            ..entry("tl:so.tilo.notes:7#olsyp3aw.1", "Old paragraph")
+        };
+        let neighbor = entry("tl:so.tilo.notes:70", "Neighbor");
+        let others = [
+            IndexKey::new(app, "other", "*/root-book#0"),
+            IndexKey::new("so.tilo.tasks", WORKSPACE, "*/root-book#0"),
+            IndexKey::new(app, WORKSPACE, "0123456789abcdef/root-book#0"),
+            IndexKey::new(app, WORKSPACE, "window"),
+        ];
+        let reset = |key: &IndexKey, upsert| {
+            index.apply(
+                key,
+                IndexDelta {
+                    reset: true,
+                    upsert,
+                    ..IndexDelta::default()
+                },
+            );
+        };
+        for key in &others {
+            reset(key, vec![entry(target, "Independent")]);
+        }
+        reset(&slot, vec![entry(target, "Old"), anchor, neighbor.clone()]);
+        // Before the worker has published anything this session.
+        index.withdraw_content(WORKSPACE, app, &body, None);
+        let generation = index.generation();
+        index.withdraw_content(WORKSPACE, app, &body, None);
+        assert_eq!(index.generation(), generation);
+        {
+            let inner = index.inner.lock_recover();
+            let rows = &inner.entries_by_key[&slot];
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[&neighbor.key].title, "Neighbor");
+            for key in &others {
+                assert_eq!(inner.entries_by_key[key][target].title, "Independent");
+            }
+            drop(inner);
+        }
+        reset(&slot, vec![entry(target, "Relabelled"), neighbor]);
+        assert_eq!(
+            index.inner.lock_recover().entries_by_key[&slot][target].title,
+            "Relabelled"
+        );
+        reset(&slot, vec![]);
+        assert!(
+            !index
+                .inner
+                .lock_recover()
+                .entries_by_key
+                .contains_key(&slot)
+        );
+    }
+
+    #[test]
+    fn a_withdrawn_record_stays_out_of_a_late_merge() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = "so.tilo.notes";
+        let key = IndexKey::new(app, WORKSPACE, "*/root-book#0");
+        let replacement = IndexKey::new(app, WORKSPACE, "0123456789abcdef/root-book#1");
+        let target = "tl:so.tilo.notes:7";
+        let body = tilo_resource_store::content_id("*", "tl.so.tilo.notes.Note", "7");
+        let neighbor = entry("tl:so.tilo.notes:70", "Neighbor");
+        let paragraph = IndexEntry {
+            owner: Some(target.into()),
+            ..entry("tl:so.tilo.notes:7#olsyp3aw.1", "Retired")
+        };
+        let old = Write::key(&key, &[paragraph, neighbor.clone()]);
+        std::fs::write(dir.path().join(old.file), old.bytes.unwrap()).unwrap();
+        for late in [false, true] {
+            let index = AppContentIndex::in_memory();
+            index.inner.lock_recover().loading = true;
+            if !late {
+                index.load(dir.path());
+            }
+            index.withdraw_content(WORKSPACE, app, &body, None);
+            let reset = |slot: &IndexKey, upsert| {
+                index.apply(
+                    slot,
+                    IndexDelta {
+                        reset: true,
+                        upsert,
+                        ..IndexDelta::default()
+                    },
+                );
+            };
+            reset(&replacement, vec![entry(target, "Replacement")]);
+            if late {
+                index.load(dir.path());
+            }
+            let visible = || {
+                let mut names = index
+                    .contents()
+                    .visible
+                    .into_iter()
+                    .map(|row| row.entry.title)
+                    .collect::<Vec<_>>();
+                names.sort();
+                names
+            };
+            assert!(index.inner.lock_recover().withdrawn.is_empty());
+            assert_eq!(visible(), ["Neighbor", "Replacement"]);
+            reset(&replacement, vec![]);
+            reset(&key, vec![neighbor.clone(), entry(target, "Current")]);
+            assert_eq!(visible(), ["Current", "Neighbor"]);
+            reset(&key, vec![neighbor.clone()]);
+            assert_eq!(visible(), ["Neighbor"]);
+        }
+    }
+
+    #[test]
+    fn an_empty_reset_during_loading_wins_over_the_queued_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = IndexKey::new("so.tilo.notes", WORKSPACE, "*/root-book#0");
+        let old = Write::key(&key, &[entry("first", "Previous")]);
+        std::fs::write(dir.path().join(old.file), old.bytes.unwrap()).unwrap();
+        let index = AppContentIndex::in_memory();
+        index.inner.lock_recover().loading = true;
+        index.apply(
+            &key,
+            IndexDelta {
+                reset: true,
+                ..IndexDelta::default()
+            },
+        );
+        let other = IndexKey::new("so.tilo.notes", WORKSPACE, "*/root-book#1");
+        let old = Write::key(&other, &[entry("second", "Before editing")]);
+        std::fs::write(dir.path().join(old.file), old.bytes.unwrap()).unwrap();
+        index.apply(
+            &other,
+            IndexDelta {
+                reset: true,
+                upsert: vec![entry("second", "After editing")],
+                ..IndexDelta::default()
+            },
+        );
+        index.load(dir.path());
+        assert_eq!(titles(&index.contents().visible), ["After editing"]);
+        assert!(!index.inner.lock_recover().entries_by_key.contains_key(&key));
+    }
+
+    #[test]
+    fn an_interrupted_slot_stays_unavailable_across_a_late_cache_merge() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = "so.tilo.notes";
+        let key = IndexKey::new(app, WORKSPACE, "*/root-book#0");
+        let other = IndexKey::new(app, WORKSPACE, "*/root-book#1");
+        let cached = AppContentIndex::seed_slot(dir.path(), &key, entry("first", "Obsolete"));
+        AppContentIndex::seed_slot(dir.path(), &other, entry("second", "Neighbour"));
+        for late in [true, false] {
+            let index = AppContentIndex::in_memory();
+            index.inner.lock_recover().loading = true;
+            if late {
+                index.withhold(key.clone());
+            }
+            index.load(dir.path());
+            if !late {
+                index.withhold(key.clone());
+            }
+            assert!(cached.exists());
+            assert_eq!(titles(&index.contents().visible), ["Neighbour"]);
+            assert_eq!(index.title(WORKSPACE, "first"), None);
+            assert!(index.inner.lock_recover().entries_by_key.contains_key(&key));
+            index.apply(
+                &key,
+                IndexDelta {
+                    reset: true,
+                    upsert: vec![entry("first", "Corrected")],
+                    ..IndexDelta::default()
+                },
+            );
+            assert_eq!(
+                titles(&index.contents().visible),
+                ["Corrected", "Neighbour"]
+            );
+        }
+    }
+
+    #[test]
+    fn a_loaded_store_slot_does_not_revive_an_imported_paragraph() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = "so.tilo.tasks";
+        let old = "tl:so.tilo.notes:root-book/one#olsyp3aw.1";
+        let task = entry("tl:so.tilo.tasks:root-list/two", "Collect patterns");
+        let mut paragraph = entry(old, "Former width");
+        paragraph.owner = Some("tl:so.tilo.notes:root-book/one".into());
+        paragraph.action = Some(IndexAction {
+            resource: "tl:so.tilo.notes:root-book".into(),
+            action: "open".into(),
+            ..IndexAction::default()
+        });
+        let mut current = paragraph.clone();
+        current.title = "Current width".into();
+        for (publisher, record, entries) in [
+            (app, "*/root-book#0", vec![task, paragraph.clone()]),
+            ("so.tilo.notes", "*/root-book#0", vec![current]),
+            (app, "tab:1", vec![paragraph]),
+        ] {
+            let slot = StoredSlot {
+                key: IndexKey::new(publisher, WORKSPACE, record),
+                entries,
+                form: 2,
+            };
+            let file = format!("{:016x}.json", fnv1a(&slot.key));
+            std::fs::write(dir.path().join(file), serde_json::to_vec(&slot).unwrap()).unwrap();
+        }
+        let index = AppContentIndex::in_memory();
+        index.load(dir.path());
+        let rows = index.contents().visible;
+        assert!(
+            rows.iter()
+                .any(|row| row.key.app == "so.tilo.notes" && row.entry.title == "Current width")
+        );
+        assert!(rows.iter().any(|row| row.entry.title == "Collect patterns"));
+        assert!(
+            rows.iter()
+                .any(|row| row.key.record == "tab:*" && row.entry.resource == old)
+        );
+        assert!(!rows.iter().any(|row| row.key.app == app
+            && row.key.record == "*/root-book#0"
+            && row.entry.resource == old));
     }
 
     tilo_test_env::scenario! {

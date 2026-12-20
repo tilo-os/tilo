@@ -4104,6 +4104,80 @@ impl Workspaces {
         tilo_resource_store::wire::read_index(&reading.store.index(), command, &may_read).map(Ok)
     }
 
+    /// An action can write a resource its app imports. Its notice names the
+    /// acting app, but each imported type has its own search publisher. A
+    /// content document names one kind. A shared row document can also have
+    /// lost its last row of a kind, so include every declared import there.
+    #[must_use]
+    pub fn search_imports(&self, app: &str, document: &str) -> std::collections::BTreeSet<String> {
+        if !collab_types::is_store_document(document) {
+            return std::collections::BTreeSet::new();
+        }
+        let surfaces = &self.inner.host.surfaces;
+        let content = collab_types::store_content_resource(document);
+        surfaces
+            .reads_of(app)
+            .into_iter()
+            .filter(|kind| content.is_none_or(|(name, _)| name == kind))
+            .filter_map(|kind| {
+                let (owner, _) = kind.strip_prefix("tl.")?.rsplit_once('.')?;
+                (owner != app && surfaces.kinds_of(owner).contains(&kind)).then(|| owner.to_owned())
+            })
+            .collect()
+    }
+
+    /// The document that owns an app resource's search entries. A content document
+    /// holds the text, but only the row document enumerates the resource. Resolve
+    /// its current placement without reading text or changing who can read it.
+    /// Return no slot for excluded content. Non-content and system documents
+    /// already name the slot their own reader understands.
+    ///
+    /// # Errors
+    /// The workspace did not publish a reading for this copy.
+    pub fn search_content_owner(
+        &self,
+        workspace: &str,
+        app: &str,
+        record: &str,
+    ) -> Result<Option<String>, String> {
+        let Some((kind, id)) = tilo_resource_store::content_resource(record) else {
+            return Ok(Some(record.to_owned()));
+        };
+        if super::system_records::of(app, kind).is_some() {
+            return Ok(Some(record.to_owned()));
+        }
+        let owned = match kind.strip_prefix("tl.") {
+            Some(qualified) => qualified
+                .rsplit_once('.')
+                .is_some_and(|(owner, _)| owner == app),
+            None => self
+                .inner
+                .host
+                .surfaces
+                .kinds_of(app)
+                .iter()
+                .any(|k| k == kind),
+        };
+        if !owned {
+            return Ok(None);
+        }
+        let reading = crate::device_documents::on_its_own(self.reading_now(workspace))
+            .map_err(|why| why.to_string())?;
+        let index = reading.store.index();
+        let Some(held) = index.readable_get(kind, id, &|readers| {
+            DeviceReader::default().permits(readers)
+        }) else {
+            return Ok(None);
+        };
+        let readers = index
+            .readers(&held.doc)
+            .ok_or_else(|| format!("the readers of {kind} are unavailable"))?;
+        Ok(
+            (tilo_resource_store::content_id(readers, kind, id) == record)
+                .then(|| held.doc.clone()),
+        )
+    }
+
     /// The resources the store document `document` of `workspace` holds now, by kind and id:
     /// what search reads of one document at a time, from the store the workspace is read
     /// through, without its lock. `None` when this server does not know what the workspace is

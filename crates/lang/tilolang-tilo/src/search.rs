@@ -400,12 +400,20 @@ fn hit_at(
     named: (&Meta, &str),
     at: &ResourceRef,
     fields: &[FieldSpec],
-) -> Option<Hit> {
-    let values = fields.iter().filter_map(|field| {
-        let value = holdings.store.read(at, field).ok()?;
-        Some((field.id.clone(), value))
-    });
-    hit_of(holdings, named, at, values)
+) -> Result<Option<Hit>, String> {
+    // An absent value is a successful read. An interrupted one must
+    // never replace the document with only the fields that happened to read.
+    let values = fields
+        .iter()
+        .map(|field| {
+            holdings
+                .store
+                .read(at, field)
+                .map(|value| (field.id.clone(), value))
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "search field unavailable".to_owned())?;
+    Ok(hit_of(holdings, named, at, values))
 }
 
 /// The hit of the resource `at` of the package `meta` that holds the texts `values`, each by the
@@ -623,7 +631,12 @@ pub fn hits(host: &Host, meta: &Meta, doc: &str) -> Vec<Hit> {
     let mut pending = vec![ResourceRef::root(doc, ty)];
     while let Some(at) = pending.pop() {
         let fields = texted(store, meta, &at.ty);
-        out.extend(hit_at(&holdings, (meta, &title), &at, &fields).filter(|_| reads(&at)));
+        out.extend(
+            hit_at(&holdings, (meta, &title), &at, &fields)
+                .ok()
+                .flatten()
+                .filter(|_| reads(&at)),
+        );
         // Its items, in their collections' order, read next.
         let mut items = Vec::new();
         for field in meta
@@ -725,25 +738,30 @@ pub fn index_entries_at(host: &Host, meta: &Meta, id: &str) -> Vec<IndexEntry> {
     let Some(ty) = host.store().type_of_id(&id) else {
         return Vec::new();
     };
-    index_entries_of(host, meta, &ty, &id)
+    index_entries_of(host, meta, &ty, &id).unwrap_or_default()
 }
 
 /// [`index_entries_at`] for the resource `id` of `meta`'s type `ty`, its type known rather than
 /// read from the store: what a document's resources are read by, their kind naming their type.
-fn index_entries_of(host: &Host, meta: &Meta, ty: &str, id: &str) -> Vec<IndexEntry> {
+fn index_entries_of(
+    host: &Host,
+    meta: &Meta,
+    ty: &str,
+    id: &str,
+) -> Result<Vec<IndexEntry>, String> {
     let store = host.store();
     let fields = texted(store, meta, ty);
     let Some(at) = ResourceRef::parse_id(id, ty.to_owned()).filter(|_| !fields.is_empty()) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     if !host.reads_for(host.viewer())(&at) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let title = crate::naming::app_name(&*host.runtime().words(), meta);
-    let Some(hit) = hit_at(&Holdings::of(host), (meta, &title), &at, &fields) else {
-        return Vec::new();
+    let Some(hit) = hit_at(&Holdings::of(host), (meta, &title), &at, &fields)? else {
+        return Ok(Vec::new());
     };
-    entry(&hit).into_iter().chain(block_entries(&hit)).collect()
+    Ok(entry(&hit).into_iter().chain(block_entries(&hit)).collect())
 }
 
 /// Every entry the search index keeps of the resources the store's document `document` holds
@@ -751,12 +769,19 @@ fn index_entries_of(host: &Host, meta: &Meta, ty: &str, id: &str) -> Vec<IndexEn
 /// publishes for that document, in one slot of its own. Each run of a document publishes the
 /// whole of its set, so an entry the document no longer holds — a paragraph deleted, a
 /// resource removed — goes with it.
-#[must_use]
-pub fn entries_in(host: &Host, document: &str) -> Vec<IndexEntry> {
+///
+/// # Errors
+/// The workspace reading was withdrawn or is unavailable. Only a held
+/// document can answer that its last row is gone.
+pub fn entries_in(host: &Host, publisher: &str, document: &str) -> Result<Vec<IndexEntry>, String> {
     let store = host.store();
     let packages = host.packages();
     let mut out = Vec::new();
-    for (kind, id) in store.resources_in(document) {
+    let rows = store
+        .port()
+        .held(document)
+        .ok_or_else(|| "workspace reading unavailable for search".to_owned())?;
+    for (kind, id) in rows {
         // The type the store's kind names, as the store answers a resource's type: the one the
         // package that declares it reads its fields with.
         let declared = {
@@ -768,12 +793,17 @@ pub fn entries_in(host: &Host, document: &str) -> Vec<IndexEntry> {
         let Some((app, ty)) = declared else {
             continue;
         };
+        // Dependencies are loaded to read references. Their resources belong
+        // to their own publication slots, which receive their content edits.
+        if app != publisher {
+            continue;
+        }
         let Some(package) = packages.iter().find(|package| package.meta.app == app) else {
             continue;
         };
-        out.extend(index_entries_of(host, &package.meta, &ty, &id));
+        out.extend(index_entries_of(host, &package.meta, &ty, &id)?);
     }
-    out
+    Ok(out)
 }
 
 /// The index's entry of `hit`: short metadata first (a sender, a subject), then long prose (a

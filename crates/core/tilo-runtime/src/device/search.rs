@@ -50,25 +50,59 @@ impl DeviceSearch {
         person: &str,
     ) -> Arc<Self> {
         let index = AppContentIndex::persistent(root.join(INDEX_DIR));
-        let records = RecordIndex::start(
-            reader,
-            Arc::new(InstalledPackages::new(copies, person)),
-            Arc::clone(&index),
-        );
+        let packages = Arc::new(InstalledPackages::new(copies, person));
+        let imports = Arc::downgrade(&packages);
+        // Subscribe before discovery so writes during the first read are queued.
         let mut writes = copies.document_writes();
+        let mut holds = copies.holds_changed();
+        let mut mounted = copies.search_copies();
+        let records = RecordIndex::start(reader, packages, Arc::clone(&index));
         let following = Arc::downgrade(&records);
         tilo_rt::part().handle().spawn(async move {
             loop {
-                match writes.recv().await {
+                let notice = tokio::select! {
+                    result = holds.changed() => {
+                        let (Ok(()), Some(packages), Some(records)) =
+                            (result, imports.upgrade(), following.upgrade()) else { return };
+                        let next = packages.copies.search_copies();
+                        for (name, copy) in &next {
+                            if mounted.get(name) != Some(copy) {
+                                records.rescan(name);
+                            }
+                        }
+                        for name in mounted.keys().filter(|name| !next.contains_key(*name)) {
+                            records.rescan(name);
+                        }
+                        mounted = next;
+                        continue;
+                    }
+                    write = writes.recv() => write,
+                };
+                match notice {
                     Ok(write) => match following.upgrade() {
                         Some(records) => {
                             records.changed(&write.workspace, &write.app, &write.record);
+                            if let Some(packages) = imports.upgrade() {
+                                for owner in
+                                    packages.copies.search_imports(&write.app, &write.record)
+                                {
+                                    if packages.reads(&owner) {
+                                        records.changed(&write.workspace, &owner, &write.record);
+                                    }
+                                }
+                            }
                         }
                         None => return,
                     },
-                    // A write missed is read with the record's next one.
+                    // The broadcast cannot name which copy lost a notice.
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
-                        tracing::debug!(missed, "search missed writes it reads with the next ones");
+                        tracing::debug!(missed, "refreshing held search publications");
+                        let Some(records) = following.upgrade() else {
+                            return;
+                        };
+                        for name in mounted.keys() {
+                            records.rescan(name);
+                        }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                 }
@@ -137,6 +171,15 @@ impl StoreReader for InstalledPackages {
     /// reads all of them from its workspaces' stores, with no window open.
     fn reads(&self, app: &str) -> bool {
         super::package_runs::runs_in_process(app) || self.copies.reads_record_here(app)
+    }
+
+    fn content_owner(
+        &self,
+        workspace: &str,
+        app: &str,
+        record: &str,
+    ) -> Result<Option<String>, String> {
+        self.copies.search_content_owner(workspace, app, record)
     }
 
     /// A workspace's files tree is one record per chunk, read as one tree: every chunk's write
