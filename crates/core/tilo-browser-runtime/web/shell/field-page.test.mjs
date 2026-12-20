@@ -12141,6 +12141,74 @@ test('long drafts and picker popovers fit a short Assistant split pane', async t
   assert.deepEqual(result, {compact:true, readable:true, touch:true, bottom:true, still:true, actions:true, fitsQueue:true, reachable:true, priority:true, wide:true, focused:true});
 });
 
+test('the phone keyboard leaves room for answers, tools and expanded work without losing draft selection', async t => {
+  const {tab, css} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const tool = name => '<div class="w-menu-wrap"><button class="w-btn plain" title="'+name+'">' +
+      '<svg class="tilo-glyph"></svg><span>'+name+'</span></button></div>';
+    document.body.innerHTML = '<main data-tl-app="so.tilo.assistant" class="w-nav-main" style="width:390px;height:275px;flex:none">' +
+      '<div class="w-docked"><div class="w-conversation"><div class="w-docked-content">' +
+      '<div class="w-vlist" data-page-column><div class="w-msg" data-agent>Friday works.' +
+      '<div class="w-col"><details class="w-disclosure dense"><summary class="w-disclosure-header">14 steps</summary>' +
+      '<div class="w-disclosure-body">Read the launch brief</div></details>' +
+      '<div class="w-row"><span class="w-icon"></span><span class="role-caption fill">1 workspace change</span>' +
+      '<button class="w-btn plain">Undo</button></div></div></div></div></div>' +
+      '<div class="w-history-jump" data-show="unread"><button class="w-btn" data-jump="unread">Jump to unread</button></div></div>' +
+      '<div class="w-docked-foot"><div class="w-col"><div class="w-row"><textarea class="w-input w-rich-input" rows="1"></textarea>' +
+      '<button class="w-btn icon-only" aria-label="Send"><svg class="tilo-glyph"></svg></button></div><div class="w-row"><button class="w-btn icon-only">+</button>' +
+      tool('Claude Sonnet 4') + tool('Effort: Default') + '<div class="w-spacer"></div></div></div></div></div></main>';
+  })()`);
+  for (const dir of ['ltr','rtl']) {
+    const result = await tab.evaluate(`(() => {
+      const main = document.querySelector('main');
+      main.dir = '${dir}';
+      main.style.width = '390px';
+      main.style.height = '275px';
+      const field = main.querySelector('textarea');
+      field.value = 'Send the note to Mia';
+      field.focus();
+      field.setSelectionRange(5,13);
+      const box = node => node.getBoundingClientRect();
+      const steps = main.querySelector('details');
+      const changes = main.querySelector('details + .w-row');
+      const caption = changes.querySelector('.role-caption');
+      const joined = box(changes).top < box(steps).bottom && box(steps).top < box(changes).bottom;
+      steps.open = true;
+      const expanded = box(changes).top >= box(steps).bottom;
+      steps.open = false;
+      const original = caption.textContent;
+      caption.textContent = 'Änderungen am gemeinsamen Arbeitsbereich';
+      const translated = box(changes).top >= box(steps).bottom && main.scrollWidth <= main.clientWidth;
+      caption.textContent = original;
+      main.style.width = '320px';
+      const pane = main.querySelector('.w-docked-content');
+      const tools = main.querySelector('.w-menu-wrap').parentElement;
+      const compact = pane.clientHeight >= 135 && box(field).width >= 90 && box(tools).top < box(field).bottom;
+      const touch = [...main.querySelectorAll('.w-docked-foot button')].every(button => {
+        const r = box(button);
+        return r.width >= 44 && r.height >= 44 &&
+          document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('button') === button;
+      });
+      const model = tools.querySelector('.w-menu-wrap');
+      model.classList.add('open');
+      model.insertAdjacentHTML('beforeend','<div class="w-popover-body" data-side="above"><div style="flex:none;height:480px">Models</div></div>');
+      const menu = model.lastElementChild;
+      const fits = box(menu).left >= box(main).left && box(menu).right <= box(main).right &&
+        box(menu).top >= box(main).top && box(menu).bottom <= box(field).top && menu.clientWidth >= 250;
+      menu.remove();
+      model.classList.remove('open');
+      main.style.height = '460px';
+      const restored = box(tools).top >= box(field).bottom && box(model.querySelector("span")).width > 50;
+      return {joined,expanded,translated,compact,touch,fits,restored,
+        kept:document.activeElement === field && field.selectionStart === 5 && field.selectionEnd === 13};
+    })()`);
+    assert.deepEqual(result,{joined:true,expanded:true,translated:true,compact:true,touch:true,fits:true,restored:true,kept:true},dir);
+  }
+});
+
 test('a landscape draft returns a line to the conversation without covering the picker or Send', async t => {
   const {tab, css} = await assistantReadingFixture(t);
   await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});

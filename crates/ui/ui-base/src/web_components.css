@@ -552,6 +552,45 @@ html, body {
   }
 }
 
+/* A phone keyboard can leave only a few lines for the conversation.
+   Keep one line of controls when every picker has a glyph. Keep their
+   names for assistive technology and the full draft width for extra tools. */
+@container draft-pane (height < 330px) and (320px <= width < 540px) {
+  .w-nav-main .w-conversation + .w-docked-foot { padding-inline: 12px; }
+  .w-conversation + .w-docked-foot .w-col:has(> .w-row > textarea.w-rich-input + .w-btn.icon-only:last-child):has(
+    > .w-row + .w-row > .w-menu-wrap
+  ):not(:has(
+    > .w-row + .w-row > :not(.w-menu-wrap,.w-spacer,.w-btn.icon-only),
+    > .w-row + .w-row > .w-menu-wrap ~ .w-menu-wrap ~ .w-menu-wrap,
+    > .w-row + .w-row > .w-menu-wrap > .w-btn > :first-child:not(.tilo-glyph),
+    > .w-row + .w-row > .w-btn ~ .w-btn
+  )) {
+    position: relative;
+    flex-direction: row;
+    align-items: flex-end;
+    & > .w-row:has(> textarea) {
+      flex: 1 1 0%;
+      min-width: 0;
+      gap: 2px !important;
+    }
+    & > .w-row + .w-row {
+      position: static;
+      flex: none;
+      flex-wrap: nowrap !important;
+      gap: 0 !important;
+      padding-inline-start: 2px;
+      border-inline-start: 1px solid var(--tilo-border);
+      & > .w-menu-wrap { flex: none; }
+      & > .w-menu-wrap > .w-btn {
+        width: 44px;
+        padding: 0;
+        & > .tilo-glyph { display: block; width: 18px; height: 18px; }
+        & > span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; }
+      }
+    }
+  }
+}
+
 /* ── Composer ── */
 /* Inline threads share the draft and trailing actions with chat.
    Keep standalone rich editors and their separate Save controls independent. */
@@ -4110,6 +4149,24 @@ button.w-change-mark {
     & .w-row > .w-text.role-caption { font-size: 13px; }
     & .w-spinner.inline { width: 16px; }
     & .w-spinner.inline + .w-text.role-caption { font-size: 14px; overflow-wrap: anywhere; }
+    /* The completed run and its workspace changes share one line when
+       both fit. Long translations wrap as a group. Open steps always get
+       the full reading column. */
+    & > .w-col:has(> .w-disclosure.dense:first-child:not([open]) + .w-row:last-child > .w-icon + .role-caption.fill + .w-btn) {
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      column-gap: 14px !important;
+      row-gap: 0 !important;
+      & > .w-disclosure { flex: 0 1 auto; }
+      & > .w-row { flex: 1 1 max-content; min-width: 0; }
+      @container conversation (width < 320px) {
+        column-gap: 8px !important;
+        & > .w-row > .w-icon { display: none; }
+        & > .w-row > .role-caption { border-inline-start: 1px solid var(--tilo-border); padding-inline-start: 8px; }
+        & > .w-row > .w-btn { padding-inline: 4px; }
+      }
+    }
     /* Keep the way back to the reply within reach on long runs. A
        short pane needs every line for the steps themselves. */
     @container draft-pane (height >= 420px) {
