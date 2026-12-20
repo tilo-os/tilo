@@ -3699,9 +3699,9 @@ view agenda(
             if rows.is_empty() {
                 ui.EmptyState(
                     if month_list {
-                        std.say("Nothing planned")
+                        std.say("No entries shown")
                     } else {
-                        std.say("Nothing scheduled in the next three weeks")
+                        std.say("No entries shown for the next three weeks")
                     },
                     icon: .calendar,
                 )
@@ -3800,7 +3800,7 @@ type AgendaRow {
 /// A day that holds nothing: one quiet row, so its band still stands in the week.
 view agenda_nothing() {
     row {
-        ui.Text(std.say("Nothing planned"), role: .caption, secondary: true)
+        ui.Text(std.say("No entries shown"), role: .caption, secondary: true)
     }
 }
 

@@ -200,3 +200,97 @@ test('direct feedback leaves the linked editor warning and unrelated Undo with t
   editor.close();
   assert.ok(!live.has(warning) && live.has(undo));
 });
+
+const calendar = 'so.tilo.calendar';
+const month = {resource:'tl:so.tilo.calendar:root-53uahg6d', action:'next_month', opens:false};
+
+for (const locale of ['en-US', 'de-DE']) {
+  test(`Calendar dates use the ${locale} local selection message only for unavailable navigation`, async () => {
+    const words = parseMessages(readFileSync(new URL(`../locales/${locale}.ftl`, import.meta.url), 'utf8'));
+    const check = async (press, error, expected, app = calendar) => {
+      const shown = [];
+      const report = pressReporter(() => true, pressReports(), app);
+      await report(press, error, async () => words, item => shown.push(item));
+      assert.ok(words.get('press-' + expected));
+      assert.deepEqual(shown, [{title:words.get('press-' + expected), pressFailure:true}]);
+    };
+    const absent = failedInvocation('not offered', 'not-offered');
+    // A report need not have a preview. Even an unusable date is not proof
+    // that the window moved. Never infer a local result from the arguments.
+    assert.equal(words.get('press-calendar-navigation'), locale === 'de-DE'
+      ? 'Der Arbeitsbereich konnte diese Datumsauswahl nicht übernehmen.'
+      : 'The workspace couldn’t apply this date selection.');
+    await check({...month, action:'go_to_day', argument:{at:'invalid'}}, absent, 'calendar-navigation');
+    for (const action of ['next_month', 'previous_day', 'go_to_day', 'next_week', 'show_today']) {
+      await check({...month, action}, absent, 'calendar-navigation');
+    }
+    for (const other of [
+      {action:'new_event'}, {action:'sync'}, {action:'go_to'}, {opens:true}, {call_id:'foreign'},
+      {app:calendar}, {provider:calendar}, {resource:month.resource + '/item'}, {resource:'tl:so.tilo.calendar'},
+      {resource:'tl:so.tilo.calendar:root-other'}, {resource:'tl:so.tilo.tasks:root-53uahg6d'},
+    ]) await check({...month, ...other}, absent, 'unavailable');
+    await check(month, absent, 'unavailable', 'so.tilo.tasks');
+    await check(month, new Error('not offered'), 'unconfirmed');
+    for (const [code, expected] of [
+      ['permission_denied', 'permission'], ['refused', 'refused'], ['declined', 'declined'],
+      ['action_confirmation_required', 'confirmation'], ['stale_revision', 'changed'],
+      ['cancelled', 'cancelled'], ['unanswered', 'unconfirmed'], ['invalid', 'failed'],
+    ]) await check(month, failedInvocation('not offered', code), expected);
+  });
+}
+
+test('Calendar navigation waits for the workspace outcome and drops stale feedback', async () => {
+  for (const result of ['succeeded', 'declined', 'unanswered', 'unavailable', 'hidden', 'replaced']) {
+    const client = fixture();
+    let calls = 0, visible = true, finish, observed;
+    const started = new Promise(resolve => { observed = resolve; });
+    client.peer.actions.once = async () => {
+      calls++;
+      return {state:'accepted', invocation:'test'};
+    };
+    client.peer.actions.observe = () => new Promise(resolve => { finish = resolve; observed(); });
+    const workspace = createWorkspaceClient(client.peer);
+    const current = pressRecipient(client);
+    const report = pressReporter(() => visible && current(), pressReports(), calendar);
+    const shown = [];
+    const target = {provider:calendar, address:{resource:month.resource, action:month.action}};
+    const send = workspace.invoke(target, {}).catch(error =>
+      report(month, error, async () => null, item => shown.push(item.title)));
+    await started;
+    assert.deepEqual(shown, []);
+    if (result === 'hidden') visible = false;
+    if (result === 'replaced') client.peer.actions = {};
+    if (result === 'succeeded') finish({state:'succeeded'});
+    else if (result === 'declined') finish({state:'cancelled', message:'declined'});
+    else finish({state:'failed', error:{code:result === 'unanswered' ? result : 'unknown_action'}});
+    await send;
+    assert.equal(calls, 1);
+    const expected = {
+      unavailable:'The workspace couldn’t apply this date selection.',
+      declined:'Approval for that request was declined.',
+      unanswered:'The outcome of that attempt could not be confirmed.',
+    }[result];
+    assert.deepEqual(shown, expected ? [expected] : []);
+    workspace.dispose();
+  }
+});
+
+test('a newer Calendar selection supersedes only an unavailable date notice', async () => {
+  for (const [action, code, count] of [
+    ['next_day', 'unknown_action', 0],
+    ['next_month', 'not-offered', 0],
+    ['next_day', 'permission_denied', 1],
+    ['next_day', 'cancelled', 1],
+    ['next_day', 'unanswered', 1],
+    ['new_event', 'unknown_action', 1],
+  ]) {
+    let current = true;
+    const report = pressReporter(() => true, pressReports(), calendar, () => current);
+    const shown = [];
+    await report({...month, action}, failedInvocation('test', code), async () => {
+      current = false;
+      return null;
+    }, message => shown.push(message));
+    assert.equal(shown.length, count);
+  }
+});

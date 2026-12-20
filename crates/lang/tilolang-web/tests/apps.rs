@@ -479,6 +479,86 @@ fn calendar_midnight_stays_on_the_selected_date_across_new_year() {
 }
 
 #[test]
+fn calendar_browses_the_root_and_describes_only_the_entries_shown() {
+    fn html(reply: &Json) -> &str {
+        reply["body"].as_str().expect("calendar")
+    }
+
+    let files = files_json(&app_files());
+    for (locale, month, day, empty, agenda) in [
+        (
+            "de-DE",
+            "Nächster Monat",
+            "Nächster Tag",
+            "Keine Einträge angezeigt",
+            "Für die nächsten drei Wochen werden keine Einträge angezeigt",
+        ),
+        (
+            "en-US",
+            "Next month",
+            "Next day",
+            "No entries shown",
+            "No entries shown for the next three weeks",
+        ),
+    ] {
+        for width in [340, 360] {
+            let options =
+                serde_json::json!({"scenario":"","locale":locale,"width":width,"height":760});
+            let start = open(&files, "apps/tl/calendar", &options.to_string());
+            let page = handle(&start);
+            let browse = |from: &Json, name: &str, action: &str| {
+                let before = html(from);
+                let button = button_with_label(before, &format!(r#"aria-label="{name}""#));
+                let after = fire(page, button);
+                let calls = after["pressed"].as_array().expect("commands");
+                assert_eq!(calls.len(), 1);
+                assert_eq!(calls[0]["resource"], "tl:so.tilo.calendar:root-53uahg6d");
+                assert!(calls[0]["action"] == action && calls[0]["opens"] == false);
+                let title = |body: &str| {
+                    body.split_once(r#"class="w-nav-title">"#)
+                        .expect("title")
+                        .1
+                        .split('<')
+                        .next()
+                        .unwrap()
+                        .to_owned()
+                };
+                assert_ne!(title(before), title(html(&after)));
+                after
+            };
+            let view = |from: &Json, key: &str| {
+                let body = html(from);
+                let item = button_with_label(body, &format!(r#"data-nav-key="{key}""#));
+                let changed = fire(page, item);
+                assert_eq!(changed["pressed"], serde_json::json!([]));
+                changed
+            };
+            assert!(html(&start).contains(empty));
+            let picker = html(&start)
+                .split_once(r#"class="w-mini-month""#)
+                .expect("mini month")
+                .1
+                .split_once("data-k=\"")
+                .expect("picker key")
+                .1
+                .split('"')
+                .next()
+                .unwrap();
+            let bad = serde_json::json!({"kind":"edit","key":picker,"text":"2027-02-30"});
+            let rejected: Json =
+                serde_json::from_str(&tilolang_web::web_act(page, &bad.to_string())).unwrap();
+            assert_eq!(rejected["pressed"], serde_json::json!([]));
+            assert_eq!(html(&start), html(&rejected));
+            let next = browse(&start, month, "next_month");
+            assert!(html(&next).contains(empty));
+            let tomorrow = browse(&view(&next, "day"), day, "next_day");
+            assert!(html(&view(&tomorrow, "agenda")).contains(agenda));
+            tilolang_web::app_close(page);
+        }
+    }
+}
+
+#[test]
 fn calendar_tasks_name_their_source_and_open_tasks_only_on_request() {
     let files = app_files();
     let tree = tilolang_web::files::Tree::read(files.clone()).expect("app sources");

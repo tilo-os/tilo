@@ -1019,7 +1019,7 @@ d-qfoc7u6b = Take invitation~present
 d-54cnby6r = Kalenderkonten
 
 d-nd2mftjh = Window
-    .w-nothing-planned = Nichts geplant
+    .w-no-entries-shown = Keine Einträge angezeigt
     .w-the-account-was-not-added = Das Konto wurde nicht hinzugefügt
     .w-calendar-accounts = Kalenderkonten
     .w-nobody-holds-this-connection = Niemand hält diese Verbindung
@@ -1188,7 +1188,7 @@ d-nd2mftjh = Window
     .w-syncing-2 = Synchronisiere { $who } …
     .w-is-no-longer-kept = { $name } wird nicht mehr geführt
     .w-its-account-is-not-configured-any = Ihr Konto ist nicht mehr eingerichtet. Richte es in den Einstellungen wieder ein, sonst bleiben die Termine, wie sie sind.
-    .w-nothing-scheduled-in-the-next-three = In den nächsten drei Wochen ist nichts geplant
+    .w-no-entries-shown-for-the-next = Für die nächsten drei Wochen werden keine Einträge angezeigt
     .w-what-is-coming = Was kommt
     .w-previous-day = Vorheriger Tag
     .w-next-day = Nächster Tag
@@ -1575,7 +1575,7 @@ d-ihrhmwdi = What the zone is called where a person picks it: the local time it 
     .w-local-time = Ortszeit
 
 d-qeg4563j = Agenda nichts
-    .w-nothing-planned = Nichts geplant
+    .w-no-entries-shown = Keine Einträge angezeigt
 
 d-aaijm6cm-name = Name
 

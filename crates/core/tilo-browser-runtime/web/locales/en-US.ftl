@@ -265,6 +265,7 @@ editor-unsaved = Your changes couldn’t be saved. Copy your changes before leav
 
 press-permission = That attempt was denied for lack of permission.
 press-unavailable = The action was unavailable for that attempt.
+press-calendar-navigation = The workspace couldn’t apply this date selection.
 press-find-refused = The page search was refused.
 press-find-failed = The page search failed.
 press-failed = That attempt failed.

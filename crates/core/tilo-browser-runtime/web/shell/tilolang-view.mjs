@@ -88,7 +88,17 @@ export function pressVisible(host, surface, windowBar) {
     (!windowBar || windowBar.selected());
 }
 
-export function pressReporter(current, first = pressReports()) {
+// These Calendar commands only move the view's date. The bridge renders
+// the local selection before it forwards the command on the Calendars root.
+function calendarNavigation(app, press) {
+  return app === 'so.tilo.calendar' && press.resource === 'tl:so.tilo.calendar:root-53uahg6d' &&
+    !press.app && !press.provider && !press.call_id && !press.opens && [
+      'next_day', 'previous_day', 'next_week', 'previous_week', 'next_month', 'previous_month',
+      'show_today', 'go_to_day',
+    ].includes(press.action);
+}
+
+export function pressReporter(current, first = pressReports(), app = '', currentDate = () => true) {
   const admitted = current();
   return async (press, error, messages, toast, {commandFailure, kind = invocationFailureKind(error)} = {}) => {
     if (!admitted || !current() || !first(press)) return;
@@ -97,7 +107,12 @@ export function pressReporter(current, first = pressReports()) {
     // Only a known unavailable operation can get the window's more specific
     // explanation. Diagnostic wording cannot establish a lost reply's outcome.
     const detail = kind === 'unavailable' ? commandFailure?.(press, error, words) : null;
-    toast({title: detail ?? localized(words, `press-${kind}`, failureText[kind]), pressFailure: true});
+    const navigation = kind === 'unavailable' && calendarNavigation(app, press);
+    if (navigation && !currentDate()) return;
+    const title = navigation
+      ? localized(words, 'press-calendar-navigation', 'The workspace couldn’t apply this date selection.')
+      : detail ?? localized(words, `press-${kind}`, failureText[kind]);
+    toast({title, pressFailure: true});
   };
 }
 
@@ -6799,6 +6814,11 @@ export function mountTilolangApp({
     if (!Array.isArray(pressedList) || pressedList.length === 0 || !client) {
       return forwardChain;
     }
+    // A later date is already visible before its workspace call leaves
+    // the queue. Retire only the earlier unavailable-navigation notice.
+    if (resolvedAppId === 'so.tilo.calendar' && pressedList.some(p => p && calendarNavigation(resolvedAppId, p))) {
+      calendarSelection++;
+    }
     const feedback = feedbackOwner();
     const drafts = pressedList.map(editOf).filter(Boolean);
     if (!drafts.length) return enqueueForward(() => runForwardPressed(pressedList, feedback));
@@ -6820,15 +6840,17 @@ export function mountTilolangApp({
     return next;
   }
 
+  let calendarSelection = 0;
   let visibilityEpoch = 0;
   let openingRecipient = () => false;
   let reportedPresses = pressReports();
   function feedbackOwner() {
+    const selection = calendarSelection;
     const opening = openingRecipient, page = handle, epoch = navEpoch, visible = visibilityEpoch;
     const recipient = pressRecipient(client, opening);
     return pressReporter(() => !disposed && opening === openingRecipient && recipient() &&
       page != null && page === handle && epoch === navEpoch && visible === visibilityEpoch &&
-      pressVisible(host, surface, windowBar), reportedPresses);
+      pressVisible(host, surface, windowBar), reportedPresses, resolvedAppId, () => selection === calendarSelection);
   }
 
   async function runForwardPressed(pressedList, feedback = feedbackOwner()) {
