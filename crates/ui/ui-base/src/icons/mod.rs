@@ -80,6 +80,27 @@ enum Part {
 }
 
 impl Part {
+    /// Browsers draw the source curves and primitives directly. Flattening them
+    /// through the native renderer expands relative coordinates and turns even
+    /// a small circle into a string of cubic curves.
+    fn write_svg(self, out: &mut String) -> std::fmt::Result {
+        use std::fmt::Write as _;
+        match self {
+            Self::Path(d) => write!(out, r#"<path d="{d}"/>"#),
+            Self::Rect(x, y, w, h, r) => write!(
+                out,
+                r#"<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}"/>"#
+            ),
+            Self::Circle(x, y, r) => write!(out, r#"<circle cx="{x}" cy="{y}" r="{r}"/>"#),
+            Self::Ellipse(x, y, rx, ry) => {
+                write!(out, r#"<ellipse cx="{x}" cy="{y}" rx="{rx}" ry="{ry}"/>"#)
+            }
+            Self::Line(x1, y1, x2, y2) => {
+                write!(out, r#"<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}"/>"#)
+            }
+        }
+    }
+
     fn outline(self) -> BezPath {
         match self {
             Self::Path(d) => path_from_d(d),
@@ -129,10 +150,18 @@ pub fn icon_svg(icon: Icon) -> String {
 /// 24 × 24 grid, in the ink of the words around it.
 #[must_use]
 pub fn glyph_svg(icon: Icon) -> String {
-    let paths: String = icon_subpaths(icon)
-        .iter()
-        .map(|path| format!("<path d=\"{}\"/>", path.to_svg()))
-        .collect();
+    static GLYPHS: [std::sync::OnceLock<String>; Icon::ALL.len()] =
+        [const { std::sync::OnceLock::new() }; Icon::ALL.len()];
+    GLYPHS[icon as usize]
+        .get_or_init(|| render_glyph(icon))
+        .clone()
+}
+
+fn render_glyph(icon: Icon) -> String {
+    let mut paths = String::new();
+    for part in icon.parts() {
+        let _ = part.write_svg(&mut paths);
+    }
     if icon.is_brand() {
         format!(
             "<svg class=\"tilo-glyph\" viewBox=\"0 0 24 24\" fill=\"currentColor\" \
