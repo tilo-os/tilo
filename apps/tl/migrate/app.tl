@@ -141,6 +141,9 @@ action reviewed(m: Migrations, source: Text, title: Text, device: Text, handle: 
     let found = m.migrations.filter(x -> x.source == source and x.device == device).first()
     if let g = found {
         if g.source == "disk" and g.handle != handle {
+            // Different homes can have the same browser and settings keys. Start
+            // with the new home's choices, keeping prior runs available for undo.
+            g.items.remove_where(i -> true)
             g.state = .reviewed
             g.failure = ""
             for c in g.brought {
@@ -151,7 +154,7 @@ action reviewed(m: Migrations, source: Text, title: Text, device: Text, handle: 
         g.title = title
         g.handle = handle
         g.refused = ""
-        if g.state == .offered {
+        if g.state == .offered or g.state == .complete {
             g.state = .reviewed
         }
         for what in g.unreadable {

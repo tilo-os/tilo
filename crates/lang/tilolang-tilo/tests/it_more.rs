@@ -35,6 +35,7 @@ mod levels;
 mod library;
 mod links;
 mod menu_routes;
+mod migration_review;
 mod naming;
 mod note_import;
 mod notes_checklist;
