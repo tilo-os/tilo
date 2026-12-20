@@ -510,6 +510,20 @@ function moveSelection(group, previous) {
   };
 }
 
+// A quick entry's icon and input share an unkeyed hint wrapper. Match that
+// sibling by its direct editor when a suggestion row comes or goes. Keep the
+// key local to reconciliation: the wrapper itself handles no events.
+function childKey(node) {
+  if (node.nodeType !== 1) return null;
+  if (node.dataset?.k) return controlKey(node);
+  if (node.tagName !== 'DIV' || !node.classList?.contains('w-input-hint')) return null;
+  const input = node.firstElementChild;
+  if (input?.tagName !== 'INPUT' || input.type !== 'text' || !input.classList.contains('entry')) return null;
+  const {k, lvl, workspace, record, field, a, entryCancel} = input.dataset;
+  if (!k || a !== 'edit' || entryCancel === undefined) return null;
+  return 'entry:' + JSON.stringify([workspace, lvl, k, record, field]);
+}
+
 /**
  * Lightweight, zero-dependency DOM morpher for `applyWebBody`.
  * Reuses live DOM nodes (preserving focus, caret, `<select>` popups, scroll, and CSS transitions)
@@ -520,17 +534,16 @@ export function morphChildren(parent, nextParent, activeEl, preserveInputValue) 
   const nextChildren = [...nextParent.childNodes];
   const keyedOld = new Map();
   for (const child of oldChildren) {
-    if (child.nodeType === 1 && child.dataset?.k) {
-      keyedOld.set(controlKey(child), child);
-    }
+    const key = childKey(child);
+    if (key !== null) keyedOld.set(key, child);
   }
 
   // When a row leaves a keyed list, moving every survivor in front of
   // it detaches live controls and can reload embedded views. Remove just
   // the departing rows first. Mixed lists still match unkeyed nodes by index.
   if (keyedOld.size === oldChildren.length && nextChildren.length < oldChildren.length &&
-      nextChildren.every(child => child.nodeType === 1 && child.dataset?.k)) {
-    const retained = new Set(nextChildren.map(controlKey));
+      nextChildren.every(child => childKey(child) !== null)) {
+    const retained = new Set(nextChildren.map(childKey));
     for (const [key,child] of keyedOld) {
       if (!retained.has(key)) child.remove();
     }
@@ -540,17 +553,16 @@ export function morphChildren(parent, nextParent, activeEl, preserveInputValue) 
     const nextChild = nextChildren[i];
     let match = null;
 
-    if (nextChild.nodeType === 1 && nextChild.dataset?.k) {
-      const k = controlKey(nextChild);
+    const k = childKey(nextChild);
+    if (k !== null) {
       match = keyedOld.get(k) || null;
       if (match) keyedOld.delete(k);
-    }
-    if (!match) {
+    } else {
       const candidate = parent.childNodes[i];
       if (
         candidate
         && candidate.nodeType === nextChild.nodeType
-        && (candidate.nodeType !== 1 || (candidate.tagName === nextChild.tagName && !candidate.dataset?.k && !nextChild.dataset?.k))
+        && (candidate.nodeType !== 1 || (candidate.tagName === nextChild.tagName && childKey(candidate) === null))
       ) {
         match = candidate;
       }

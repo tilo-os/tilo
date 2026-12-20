@@ -2002,3 +2002,46 @@ test('Browser labels can return without opening a frame or confirming a workspac
   assert.equal(root.workspace, 'Print Studio');
   restored.dispose();
 });
+
+test('a quick entry survives its suggestion row but never follows another target', () => {
+  const element = (tagName, cls, dataset, childNodes = []) => ({
+    nodeType:1, tagName, classList:{contains:name => name === cls}, dataset, childNodes,
+    firstElementChild:childNodes[0], matches:() => false, hasAttribute:() => false,
+    getAttributeNames:() => [],
+  });
+  const entry = changes => {
+    const input = element('INPUT', 'entry', {
+      k:'draft', a:'edit', entryCancel:'', lvl:'root', workspace:'a', record:'one', field:'title', ...changes,
+    });
+    input.type = 'text';
+    return element('DIV', 'w-input-hint', {}, [input]);
+  };
+  const hint = () => element('DIV', 'w-row', {k:'suggestion'});
+  const original = entry();
+  const editor = original.firstElementChild;
+  const children = [original];
+  const parent = {
+    childNodes:children,
+    get lastChild() { return children.at(-1); },
+    insertBefore(node, before) {
+      children.splice(before ? children.indexOf(before) : children.length, 0, node);
+      node.remove = () => children.splice(children.indexOf(node), 1);
+    },
+  };
+  original.remove = () => children.splice(children.indexOf(original), 1);
+  const paint = (...childNodes) => morphChildren(parent, {childNodes}, editor, false);
+  paint(hint(), entry());
+  assert.equal(children[1], original);
+  paint(entry());
+  assert.equal(children[0], original);
+  assert.equal(children[0].childNodes[0], editor);
+  for (const change of [{k:'other'}, {record:'two'}, {field:'body'}, {workspace:'b'}, {lvl:'detail'}]) {
+    const replacement = entry(change);
+    paint(replacement);
+    assert.equal(children[0], replacement);
+    paint(entry());
+    assert.notEqual(children[0], replacement);
+  }
+  paint();
+  assert.equal(children.length, 0);
+});
