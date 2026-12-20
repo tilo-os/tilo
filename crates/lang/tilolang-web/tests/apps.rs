@@ -3816,16 +3816,18 @@ fn mail_activates_only_a_thread_in_the_live_inbox() {
         .split('"')
         .next()
         .expect("inbox");
-    let row = rows
-        .split_once("class=\"w-list-item\"")
-        .expect("first conversation")
-        .1
-        .split_once("data-k=\"")
-        .expect("row key")
-        .1
-        .split('"')
-        .next()
-        .expect("row");
+    let row = |subject: &str| {
+        rows.split("class=\"w-list-item\"")
+            .skip(1)
+            .find(|item| item.contains(subject))
+            .expect("conversation")
+            .split_once("data-k=\"")
+            .expect("row key")
+            .1
+            .split('"')
+            .next()
+            .expect("row")
+    };
     let send = |cmd: Json| {
         let result: Json =
             serde_json::from_str(&tilolang_web::web_act(h, &cmd.to_string())).expect("response");
@@ -3836,10 +3838,33 @@ fn mail_activates_only_a_thread_in_the_live_inbox() {
         send(serde_json::json!({"kind":"fire","key":list,"event":"activate","row":key}))
     };
     assert!(!activate("missing").contains("Dear Sam,"));
-    assert!(activate(row).contains("Dear Sam,"));
+    assert!(activate(row("Your lease renewal")).contains("Dear Sam,"));
     let inbox = send(serde_json::json!({"kind":"back"}));
     assert!(!inbox.contains("Dear Sam,"));
     assert!(inbox.contains("Mill Lane Lettings") && inbox.contains("Mia Chen"));
+
+    let press = |html: &str, label: &str| {
+        fire(
+            h,
+            button_with_label(html, &format!("aria-label=\"{label}\"")),
+        )["body"]
+            .as_str()
+            .expect("updated thread")
+            .to_owned()
+    };
+    let thread = activate(row("Updated floor plans"));
+    assert!(thread.contains("Measurements.txt"));
+    assert!(!thread.contains("another arrangement"));
+    let older = press(&thread, "Expand message");
+    assert!(older.contains("another arrangement"));
+    let both = press(&older, "Expand all");
+    assert!(both.contains("another arrangement") && both.contains("Measurements.txt"));
+    let newest = press(&both, "Collapse older");
+    assert!(!newest.contains("another arrangement") && newest.contains("Measurements.txt"));
+    let closed = press(&newest, "Collapse message");
+    assert!(!closed.contains("Measurements.txt"));
+    let again = press(&closed, "Expand all");
+    assert!(again.contains("another arrangement") && again.contains("Measurements.txt"));
     assert!(tilolang_web::app_close(h));
 }
 
@@ -3852,7 +3877,8 @@ fn mail_opens_a_single_inbox_and_switches_to_the_accounts_archive() {
     );
     let h = handle(&initial);
     let body = initial["body"].as_str().expect("mail");
-    assert_eq!(body.matches("Mill Lane Lettings").count(), 1);
+    assert_eq!(body.matches(">Mill Lane Lettings</span>").count(), 1);
+    assert!(body.contains("aria-label=\"Mill Lane Lettings\">ML</span>"));
     assert!(body.contains("w-list-row emphasized"));
     assert!(body.contains(r#"aria-label="Unread, flagged""#));
     assert!(body.contains(r#"aria-label="Has attachments""#));

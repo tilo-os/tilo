@@ -2,6 +2,7 @@
 /// the conversations in it, and an archived one it leaves out.
 scenario "a mailbox on its own" -> Mailbox {
     let m = root Mail
+    stage(device.time, device.Time(year: 2026, month: 6, day: 30))
     let a = m.accounts.insert(
         Account(key: "sam@rivera.example", address: "sam@rivera.example", name: "Sam Rivera"),
     )
@@ -45,7 +46,7 @@ scenario "a mailbox on its own" -> Mailbox {
             key: "plans@studio.example",
             account: a.key,
             subject: "Updated floor plans for the studio",
-            latest: 2026-06-30T09:12,
+            latest: 2026-06-30T10:39,
             snippet: "I moved the shelves away from the window. Can you check the new layout before we order the desks?",
             senders: "Mia Chen",
             count: 2,

@@ -2816,13 +2816,21 @@ view thread_list(shown: List<Thread>, end: Action, nothing: Text) {
 /// when it came; flagged, unread, or carrying files.
 view thread_row(t: Thread) {
     let files = not t.flagged and t.messages.any(m -> not m.attachments.is_empty())
+    let last = t.messages.last()
+    let sender = if let m = last {
+        if m.from_name == "" { m.from } else { m.from_name }
+    } else { t.senders }
+    let day = t.latest.day()
+    let same_day = day.year() == device.time.year
+        and day.month() == device.time.month
+        and day.day() == device.time.day
     ui.ListRow(
         t.senders,
         emphasized: t.unread,
         subtitle: t.subject,
         secondary: t.snippet,
         secondary_lines: 2,
-        meta: "{t.latest}",
+        meta: if same_day { t.latest.clock() } else { "{day}" },
         meta_tone: if t.unread { .info } else { .neutral },
         count: if t.count > 1 { t.count } else { 0 },
         mark: if t.flagged { .flag } else if files { .paperclip } else if t.unread { .mail },
@@ -2832,7 +2840,11 @@ view thread_row(t: Thread) {
         } else if files {
             if t.unread { "Unread, has attachments" } else { "Has attachments" }
         } else if t.unread { "Unread" },
-    )
+    ) {
+        leading: {
+            ui.Avatar(name: sender)
+        }
+    }
 }
 
 /// A conversation's item in the list: its row, and the preview of its newest message, which
@@ -3022,6 +3034,8 @@ view conversation(t: Thread) {
     // When a conversation holds several messages, older ones start folded so the latest stands
     // ready; this toggle opens every message at once or folds the older ones back.
     state all_expanded: Bool = false
+    // Individual exceptions apply only until the next thread-wide command.
+    state exceptions: List<Text> = []
     let m = root Mail
     // A conversation no account of this workspace sent has nothing to reply from, so its window
     // keeps no reply bar rather than an empty one.
@@ -3095,7 +3109,7 @@ view conversation(t: Thread) {
                     icon_only: true,
                     toggled: all_expanded,
                 ) {
-                    on press: set(all_expanded, not all_expanded)
+                    on press: set(exceptions, []).then(set(all_expanded, not all_expanded))
                 }
             }
         }
@@ -3159,9 +3173,7 @@ view conversation(t: Thread) {
                     }
                     stack(fill, gap: .none) {
                         conversation_meta(t, is_snoozed)
-                        ui.Scroll(fill_height: true) {
-                            expandable_messages(t, all_expanded)
-                        }
+                        expandable_messages(t, all_expanded, exceptions)
                     }
                 }
             } else {
@@ -3170,9 +3182,7 @@ view conversation(t: Thread) {
                         trash_offer(t)
                     }
                     conversation_meta(t, is_snoozed)
-                    ui.Scroll(fill_height: true) {
-                        expandable_messages(t, all_expanded)
-                    }
+                    expandable_messages(t, all_expanded, exceptions)
                 }
             }
         }
@@ -3241,7 +3251,7 @@ view conversation_messages(t: Thread) {
     ui.VirtualList(page_column: true, at_measure: true) {
         for m in t.messages {
             ui.ListItem(item: m) {
-                message(m, true)
+                message(m, true, .none)
             }
         }
     }
@@ -3249,7 +3259,7 @@ view conversation_messages(t: Thread) {
 
 /// Multi-message conversation list where earlier messages start folded to a compact header row
 /// and expand on click, while the newest message starts expanded.
-template view expandable_messages(t: Thread, all_expanded: Bool) {
+template view expandable_messages(t: Thread, all_expanded: Bool, exceptions: State<List<Text>>) {
     let newest = t.messages.last()
     // Keep the resource row even for a single letter. Its system menu
     // supplies the message's export formats and other resource commands.
@@ -3257,12 +3267,20 @@ template view expandable_messages(t: Thread, all_expanded: Bool) {
         for m in t.messages {
             ui.ListItem(item: m) {
                 if t.messages.len() == 1 {
-                    message(m, false)
-                    ui.ContextMenu {
-                        message_actions(m)
-                    }
+                    message(m, true, .none)
                 } else {
-                    foldable_message(m, newest == .some(m), all_expanded)
+                    let changed = exceptions.contains(m.id())
+                    let expanded = (all_expanded or newest == .some(m)) != changed
+                    foldable_message(
+                        m,
+                        expanded,
+                        set(
+                            exceptions,
+                            if changed {
+                                exceptions.filter(id -> id != m.id())
+                            } else { exceptions + [m.id()] },
+                        ),
+                    )
                 }
             }
         }
@@ -3270,49 +3288,41 @@ template view expandable_messages(t: Thread, all_expanded: Bool) {
 }
 
 /// A message inside a multi-message conversation that can fold to a compact sender + preview row.
-view foldable_message(m: Message, initially_open: Bool, force_open: Bool) {
-    state toggled: Bool = false
-    let base = force_open or initially_open
-    let is_open = if toggled { not base } else { base }
+view foldable_message(m: Message, is_open: Bool, toggle: Action) {
     if is_open {
-        stack(gap: .tight) {
-            row(distribute: .end) {
-                ui.Button("Collapse message", icon: .chevron_up, role: .plain, size: .small) {
-                    on press: set(toggled, not toggled)
-                }
-            }
-            message(m, true)
-        }
+        message(m, true, collapse: .some(toggle))
     } else {
         let who = contacts.for_address(contacts.book, sender_address(m.from))
         let sender_label = if m.from_name == "" { m.from } else { m.from_name }
-        let preview = as_lines(m.body).trim().replace("\n", " ")
+        let preview = if m.snippet.trim() == "" { as_lines(m.body).trim() } else { m.snippet }
         row(gap: .related, align: .center) {
             ui.Avatar(name: sender_label, picture: who?.photo ?? "")
-            ui.Text(sender_label, role: .subheading)
-            ui.Text(
-                preview.slice(0, preview.len().min(80)),
-                role: .caption,
-                secondary: true,
-                fill: 1.0,
-                truncate,
-            )
+            stack(gap: .tight, fill) {
+                row(gap: .related, align: .center) {
+                    ui.Text(sender_label, role: .subheading, fill: 1.0, truncate)
+                    ui.Time(m.received, role: .caption, past: true, secondary: true)
+                }
+                ui.Text(
+                    preview.slice(0, preview.len().min(160)).replace("\n", " "),
+                    role: .caption,
+                    secondary: true,
+                    truncate,
+                )
+            }
             if not m.attachments.is_empty() {
                 ui.Icon(.paperclip, size: .small, secondary: true)
             }
-            ui.Time(m.received, role: .caption, past: true, secondary: true)
             ui.Button("Expand message", icon: .chevron_down, icon_only: true, role: .plain) {
-                on press: set(toggled, not toggled)
+                on press: toggle
             }
         }
     }
 }
 
 /// One message of a conversation: who wrote it, to whom, what it says and, folded under it,
-/// the message it quotes, as Gmail and Apple Mail fold a quotation; and what came with it. The
-/// hover toolbar and the menu are the list item's: wherever the message's layout places them,
-/// the list runs them.
-view message(m: Message, listed: Bool) {
+/// the message it quotes and what came with it. The header menu and the list item's
+/// context menu offer the same commands for this particular message.
+view message(m: Message, listed: Bool, collapse: Option<Action>) {
     state quoting: Bool
     // A message its sender formatted is shown as they wrote it, and as words at the press that
     // asks for it.
@@ -3341,26 +3351,12 @@ view message(m: Message, listed: Bool) {
             if not space.compact {
                 ui.Time(m.received, role: .caption, past: true, secondary: true)
             }
-            if listed {
-                ui.HoverToolbar {
-                    if let person = who {
-                        ui.Button("Open contact", icon: .user, icon_only: true) {
-                            on press: open(person)
-                        }
-                    }
-                    ui.Button("Reply", icon: .reply, icon_only: true) {
-                        on press: reply_to(m)
-                    }
-                    ui.Button("Reply all", icon: .reply_all, icon_only: true) {
-                        on press: reply_all_to(m)
-                    }
-                    ui.Button("Forward", icon: .forward, icon_only: true) {
-                        on press: forward_message(m)
-                    }
-                }
-            } else {
-                ui.MenuButton("Message actions", icon: .ellipsis, icon_only: true, role: .plain) {
-                    message_actions(m)
+            ui.MenuButton("Message actions", icon: .ellipsis, icon_only: true, role: .plain) {
+                message_actions(m)
+            }
+            if let fold = collapse {
+                ui.Button("Collapse message", icon: .chevron_up, icon_only: true, role: .plain) {
+                    on press: fold
                 }
             }
         }
@@ -3525,7 +3521,7 @@ view inspect(m: Message) {
                                 kind: .info,
                             )
                         }
-                        message(m, false)
+                        message(m, false, .none)
                     }
                 }
             }

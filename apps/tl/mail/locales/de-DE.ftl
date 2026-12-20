@@ -752,7 +752,6 @@ d-u43u7z6w = Unterhaltungszeile
 d-77noqogh = Entwurfszeile
 
 d-bbuecgsi = Unterhaltung
-    .w-open-contact = Kontakt öffnen
     .w-reply-to = Antwort auf { $subject }
     .w-send = Senden
     .w-reply = Antworten
@@ -783,6 +782,7 @@ d-bbuecgsi = Unterhaltung
 d-krn2y5tw = Nachrichten der Unterhaltung
 
 d-n2xgxnbw = Nachricht
+    .w-collapse-message = Nachricht einklappen
     .w-message-actions = Nachrichtenaktionen
     .w-open-contact = Kontakt öffnen
     .w-reply = Antworten
@@ -1119,7 +1119,6 @@ d-genqxxmf-name = Name
 d-ddkoe3c5 = Neues Label~present
 
 d-tucm6dnb = Einklappbare Nachricht
-    .w-collapse-message = Nachricht einklappen
     .w-expand-message = Nachricht aufklappen
 
 d-4uut333x = Mail einrichten
