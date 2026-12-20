@@ -1024,7 +1024,7 @@ d-dewj7mzg = Uhrzeit setzen
 d-dewj7mzg-at = Um
 
 d-x5xnqddo = Kein Datum
-    .doc = Nimmt den Tag, bis zu dem eine Aufgabe fällig ist, wieder weg: sie wartet undatiert im Eingang.
+    .doc = Entfernt Fälligkeitsdatum und Uhrzeit, behält aber die Erinnerung bei.
     .w-it-has-no-date = Sie hat kein Datum
 
 d-3qq23ybf = Erinnern

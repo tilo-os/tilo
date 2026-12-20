@@ -215,3 +215,77 @@ fn a_time_alone_uses_the_local_day_and_keeps_the_local_hour_when_moved() {
         Some("2025-12-23T19:45:00Z")
     );
 }
+
+#[test]
+fn no_date_keeps_a_matching_reminder_but_no_time_clears_it() {
+    let (ada, root) = workspace();
+    let when = "2026-11-18T17:00:00Z";
+    for clear_date in [true, false] {
+        let task = call(&ada, "new_task", create(&root, "Collect the lanterns"));
+        call(
+            &ada,
+            "set_time",
+            vec![task.clone(), Value::some(Value::text(when))],
+        );
+        call(&ada, "remind_at", vec![task.clone(), Value::text(when)]);
+        ada.commit();
+        assert_eq!(moment(&ada, &task, "at").as_deref(), Some(when));
+        assert_eq!(moment(&ada, &task, "remind").as_deref(), Some(when));
+        if clear_date {
+            call(&ada, "due_clear", vec![task.clone()]);
+        } else {
+            call(&ada, "set_time", vec![task.clone(), Value::none()]);
+        }
+        ada.commit();
+        assert_eq!(read(&ada, &task, "at"), Value::none());
+        if clear_date {
+            assert_eq!(read(&ada, &task, "due"), Value::none());
+            assert_eq!(moment(&ada, &task, "remind").as_deref(), Some(when));
+            call(&ada, "remind_clear", vec![task.clone()]);
+            ada.commit();
+        } else {
+            assert_eq!(moment(&ada, &task, "due").as_deref(), Some("2026-11-18"));
+        }
+        assert_eq!(read(&ada, &task, "remind"), Value::none());
+    }
+}
+
+#[test]
+fn no_date_explains_the_reminder_in_the_first_sentence() {
+    use std::sync::Arc;
+    use tilolang_tilo::meta::MetaExt as _;
+    use tilolang_tilo::publish::{Planner, action_type};
+
+    let (ada, _) = workspace();
+    let meta = ada.host.package(crate::tasks::APP).unwrap().meta;
+    let clear = meta.actions.iter().find(|a| a.name == "due_clear").unwrap();
+    let planner: Arc<dyn Planner> = Arc::new(crate::common::NoPlanner);
+    let kind = meta.kind_of("Task");
+    let english = action_type(
+        &meta,
+        &kind,
+        clear,
+        &planner,
+        &tilolang_runtime::SourceWords,
+    );
+    assert_eq!(english.label, "No date");
+    assert_eq!(
+        tilo_ui_graph::component::first_line(english.description.as_deref().unwrap()),
+        "Clears the due date and time but keeps any reminder."
+    );
+    let german = tilolang::messages::module_catalogue(include_str!(
+        "../../../../apps/tl/tasks/locales/de-DE.ftl"
+    ));
+    tilo_ui_base::i18n::I18nManager::install(
+        "en-US",
+        "de-DE",
+        &[("en-US", ""), ("de-DE", &german)],
+    )
+    .unwrap();
+    let translated = action_type(&meta, &kind, clear, &planner, &crate::common::ToolkitWords);
+    assert_eq!(translated.label, "Kein Datum");
+    assert_eq!(
+        tilo_ui_graph::component::first_line(translated.description.as_deref().unwrap()),
+        "Entfernt Fälligkeitsdatum und Uhrzeit, behält aber die Erinnerung bei."
+    );
+}

@@ -1825,7 +1825,7 @@ action set_time(t: Task, at: Option<Time>) uses time (
     }
 }
 
-/// Clears the day a task is due by: it waits in the inbox, undated.
+/// Clears the due date and time but keeps any reminder.
 action due_clear(t: Task) (label: "No date", group: "Due") {
     require t.due != .none "It has no date"
     t.at = .none

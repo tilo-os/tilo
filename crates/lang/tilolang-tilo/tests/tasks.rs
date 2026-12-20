@@ -871,6 +871,7 @@ fn task_pages_match_the_declared_status_after_each_move() {
         }
         assert_eq!(status_of(&ada, &task), state);
         assert_eq!(done(&ada, &task), matches!(state, "done" | "cancelled"));
+        assert_eq!(read(&ada, &task, "done"), Value::Bool(done(&ada, &task)));
         for wanted in states {
             let found = matches(json!({"status":wanted}));
             assert_eq!(
