@@ -11483,6 +11483,79 @@ test('only the visible focused sidebar destination follows a shrinking scroll pa
   }
 });
 
+test('a narrow inspector uses its own sheet or trailing drawer without moving the file list', async t => {
+  const {css,tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:1024,height:720,deviceScaleFactor:1,mobile:false});
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent=${JSON.stringify(css)};
+    await new Promise(onReady=>window.files=mountTilolangApp({container:document.body,appDir:'apps/tl/files',
+      appId:'so.tilo.file-explorer',client:{onChanges(){}},onReady}));
+    window.markup='<div class="w-nav-shell has-sidebar has-inspector" style="width:390px;height:600px">' +
+      '<div class="w-drawer-backdrop" data-drawer-close="true"></div><div class="w-nav-columns">' +
+      '<aside class="w-nav-sidebar"><button>Places</button></aside><main class="w-nav-main"><header class="w-nav-head">' +
+      '<button class="w-btn w-inspector-toggle" data-a="toggle_inspector">Inspector</button></header>' +
+      '<div class="w-scroll"><div style="height:1500px">Field notes</div></div></main>' +
+      '<aside class="w-nav-inspector" data-placement="sheet"><div class="w-inspector-handle">' +
+      '<button class="w-btn" data-drawer-close="true">Close</button></div><button>Open</button></aside></div></div>';
+    files.setReading('thread',markup);
+    window.shell=files.surface.querySelector('.w-nav-shell');
+    window.toggle=shell.querySelector('.w-inspector-toggle');
+    window.panel=shell.querySelector('.w-nav-inspector');
+    window.list=shell.querySelector('.w-scroll');
+    list.scrollTop=350;
+    window.settle=()=>Promise.all(shell.getAnimations({subtree:true}).map(a=>a.finished));
+  })()`);
+  for (const [placement,rtl,reduced] of [['sheet',false,false],['drawer',true,true],['drawer',false,true]]) {
+    await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion', value:reduced?'reduce':'no-preference'}]});
+    const result=await tab.evaluate(`(async()=>{
+      panel.dataset.placement='${placement}';
+      shell.dir='${rtl?'rtl':'ltr'}';
+      await settle();
+      toggle.click();
+      const moving=panel.getAnimations().some(a=>a.transitionProperty==='translate');
+      await settle();
+      const box=panel.getBoundingClientRect(), parent=shell.getBoundingClientRect();
+      const edge=panel.dataset.placement==='sheet'?box.bottom===parent.bottom:
+        (shell.dir==='rtl'?box.left===parent.left:box.right===parent.right);
+      const focused=document.activeElement.textContent;
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',shiftKey:true,bubbles:true,cancelable:true}));
+      const wrapped=document.activeElement.textContent;
+      const handle=panel.firstChild.getBoundingClientRect();
+      return {moving,edge,focused,wrapped,x:handle.left+handle.width/2,y:handle.top+20};
+    })()`);
+    const {x,y,...state}=result;
+    assert.deepEqual(state,{moving:!reduced,edge:true,focused:'Close',wrapped:'Open'});
+    const swipe=async (type,n)=>tab.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:
+      [{id:1,x:x+(placement==='sheet'?0:rtl?-n:n),y:y+(placement==='sheet'?n:0)}]});
+    await swipe('touchStart',0);
+    await swipe('touchMove',20);
+    await swipe('touchMove',230);
+    await swipe('touchEnd');
+    await tab.waitFor("!shell.dataset.drawerOpen && document.activeElement===toggle",{timeout:3000});
+    await tab.evaluate('settle()');
+    assert.equal(await tab.evaluate('list.scrollTop'),350);
+  }
+  const opened=await tab.evaluate(`(()=>{
+    window.requested=markup.replace('data-placement','data-inspector-requested data-placement')
+      .replace('<button class="w-btn w-inspector-toggle"', '<div class="w-nav-actions"><button data-icon="panel-right">Hide panel</button></div><button class="w-btn w-inspector-toggle"');
+    files.setReading('thread',requested);
+    window.shell=files.surface.querySelector('.w-nav-shell');
+    window.toggle=shell.querySelector('.w-inspector-toggle');
+    window.panel=shell.querySelector('.w-nav-inspector');
+    return [shell.dataset.drawerOpen,shell.querySelector('[data-icon]').offsetWidth];
+  })()`);
+  assert.deepEqual(opened,['inspector',0]);
+  await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await tab.evaluate("files.setReading('thread',requested.replace('Field notes','New title'))");
+  assert.ok(await tab.evaluate('!shell.dataset.drawerOpen && shell.isConnected'));
+  await tab.evaluate("toggle.click();shell.style.width='980px'");
+  await tab.waitFor("!shell.dataset.drawerOpen && getComputedStyle(panel).position!=='absolute'",{timeout:3000});
+  assert.ok(await tab.evaluate('!toggle.offsetWidth && panel.offsetWidth > 0'));
+  await tab.evaluate('files.dispose()');
+});
+
 test('a narrow pane opens its own sidebar, keeps focus inside and releases it on close', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const body = `<div class="w-nav-shell has-sidebar" style="width:390px;height:500px">

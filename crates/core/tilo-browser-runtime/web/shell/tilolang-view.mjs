@@ -6211,7 +6211,7 @@ export function settingSwitches(surface, current, notify) {
 // response. A full scan per absent widget is costly for large collections.
 // These are hints only. The adapters still check the actual controls.
 const pageMarkers = new RegExp([
-  'data-dialogue', 'data-reorder', 'data-follow-end', 'w-modal-backdrop', 'data-flight-to', 'data-landing',
+  'data-inspector-requested', 'data-dialogue', 'data-reorder', 'data-follow-end', 'w-modal-backdrop', 'data-flight-to', 'data-landing',
   'w-path-lines', 'w-magnify', 'w-block-editor', 'w-nav-head', 'w-view-tabs', 'w-toolbar-spacer', 'w-toolbar',
   'w-seg-group', 'data-opens-item', 'w-history-jump', 'w-timeline-month', 'w-autocomplete',
   'data-tree-toggle', 'w-tree-node', 'aria-checked="mixed"', 'w-board', 'w-map canvas',
@@ -8818,15 +8818,18 @@ export function mountTilolangApp({
   function drawerSwipe(shell, panel, backdrop, dismiss) {
     const controller = new AbortController();
     const on = (type, handler) => shell.addEventListener(type, handler, {signal:controller.signal});
+    const trailing = panel.classList.contains('w-nav-inspector');
+    const sheet = trailing && panel.dataset.placement === 'sheet';
     let drag;
     function refresh() {
-      if (!drag?.width) return;
+      if (!drag?.extent) return;
       panel.style.transition = backdrop.style.transition = 'none';
-      panel.style.translate = `${drag.sign * drag.progress * 100}% 0`;
+      const offset = drag.sign * drag.progress * 100;
+      panel.style.translate = sheet ? `0 ${offset}%` : `${offset}% 0`;
       backdrop.style.opacity = String(1 - drag.progress);
     }
     function reset() {
-      if (drag?.width) {
+      if (drag?.extent) {
         panel.style.removeProperty('translate');
         backdrop.style.removeProperty('opacity');
         panel.style.removeProperty('transition');
@@ -8839,25 +8842,28 @@ export function mountTilolangApp({
       reset();
       if (!e.isPrimary || !(panel.contains(e.target) || e.target === backdrop) ||
           e.target.closest('input,textarea,select,[contenteditable],[role="slider"],[draggable="true"]')) return;
+      // A preview can scroll in both directions. Only its handle and
+      // backdrop dismiss it, leaving tables and text alone.
+      if (trailing && e.target !== backdrop && !e.target.closest('.w-inspector-handle')) return;
       drag = {id:e.pointerId, x:e.clientX, y:e.clientY, time:e.timeStamp,
-        sign:panel.matches(':dir(rtl)') ? 1 : -1};
+        sign:sheet || panel.matches(':dir(rtl)') !== trailing ? 1 : -1};
     });
     on('pointermove', e => {
       if (drag?.id !== e.pointerId) return;
-      const dx = (e.clientX - drag.x) * drag.sign;
-      if (!drag.width) {
-        const dy = Math.abs(e.clientY - drag.y);
-        if (Math.max(Math.abs(dx), dy) < 8) return;
-        if (dx <= dy) return reset();
+      const travel = (sheet ? e.clientY - drag.y : e.clientX - drag.x) * drag.sign;
+      if (!drag.extent) {
+        const across = Math.abs(sheet ? e.clientX - drag.x : e.clientY - drag.y);
+        if (Math.max(Math.abs(travel), across) < 8) return;
+        if (travel <= across) return reset();
         // Capture on the shell so releasing over a chat cannot activate it.
         shell.setPointerCapture(e.pointerId);
         const rect = panel.getBoundingClientRect();
         const bounds = shell.getBoundingClientRect();
-        drag.width = rect.width;
-        drag.start = drag.sign > 0 ? rect.right - bounds.right : bounds.left - rect.left;
+        drag.extent = sheet ? rect.height : rect.width;
+        drag.start = sheet ? rect.bottom - bounds.bottom : drag.sign > 0 ? rect.right - bounds.right : bounds.left - rect.left;
       }
-      drag.distance = dx;
-      drag.progress = Math.max(0, Math.min(1, (drag.start + dx) / drag.width));
+      drag.distance = travel;
+      drag.progress = Math.max(0, Math.min(1, (drag.start + travel) / drag.extent));
       refresh();
     });
     on('pointerup', e => {
@@ -9027,22 +9033,40 @@ export function mountTilolangApp({
     observer.disconnect();
     swipe?.dispose();
     shell.removeAttribute('data-drawer-open');
-    trigger.removeAttribute('aria-expanded');
+    if (trigger.matches('.w-inspector-toggle')) trigger.setAttribute('aria-expanded', 'false');
+    else trigger.removeAttribute('aria-expanded');
     if (restore && current() && surface.contains(trigger) && doc.hasFocus() && openerKey(trigger) === key) {
       trigger.focus({preventScroll:true});
     }
   }
+  // Honour a view's open request once. A reply or a background refresh
+  // must not lift the sheet again after the person has dismissed it.
+  let requestedPanels = new Set();
+  function syncInspectors(requested) {
+    if (!requested && !requestedPanels.size) return;
+    const panels = new Set(requested ? surface.querySelectorAll('[data-inspector-requested]') : []);
+    for (const panel of panels) {
+      if (requestedPanels.has(panel) || drawer || modal) continue;
+      const shell = panel.closest('.w-nav-shell');
+      const toggle = shell?.querySelector(':scope > .w-nav-columns > .w-nav-main > .w-nav-head > .w-inspector-toggle');
+      if (toggle?.offsetWidth) openDrawer(shell, toggle);
+    }
+    requestedPanels = panels;
+  }
+
   function openDrawer(shell, trigger) {
     if (!shell) return;
     closeDrawer(false);
-    shell.dataset.drawerOpen = 'true';
+    const inspector = trigger.matches('.w-inspector-toggle');
+    const query = inspector ? ':scope > .w-nav-columns > .w-nav-inspector' : drawerQuery;
+    const panel = shell.querySelector(query);
+    shell.dataset.drawerOpen = inspector ? 'inspector' : 'true';
     trigger.setAttribute('aria-expanded', 'true');
     const observer = new ResizeObserver(([entry]) => {
       if (drawer?.shell === shell && entry.contentRect.width > 768) closeDrawer(false);
     });
-    drawer = {shell, trigger, observer, current:viewportOwner(), key:openerKey(trigger)};
+    drawer = {shell, trigger, observer, query, current:viewportOwner(), key:openerKey(trigger)};
     observer.observe(shell);
-    const panel = shell.querySelector(drawerQuery);
     if (!panel) return;
     const backdrop = shell.querySelector(':scope > .w-drawer-backdrop');
     if (backdrop) drawer.swipe = drawerSwipe(shell, panel, backdrop, closeDrawer);
@@ -9053,7 +9077,7 @@ export function mountTilolangApp({
     if (!item) panel.tabIndex = -1;
     (item ?? panel).focus({preventScroll:true});
     if (tree) revealOverviewRow(tree.row);
-    else item?.scrollIntoView({block:'nearest', inline:'nearest'});
+    else if (!inspector) item?.scrollIntoView({block:'nearest', inline:'nearest'});
   }
 
   const isBrowser = () => resolvedAppId === 'so.tilo.browser' || appDir === 'apps/tl/browser';
@@ -9382,13 +9406,14 @@ export function mountTilolangApp({
     }
     positionOpenMenus();
     if (drawer) {
-      if (!surface.contains(drawer.trigger) || !surface.contains(drawer.shell)) closeDrawer(false);
+      if (!surface.contains(drawer.trigger) || !surface.contains(drawer.shell) || (drawer.trigger.matches('.w-inspector-toggle') && !drawer.shell.querySelector(drawer.query))) closeDrawer(false);
       else {
         drawer.trigger.setAttribute('aria-expanded', 'true');
         drawer.swipe?.refresh();
         finishTree?.();
       }
     }
+    syncInspectors(features.has('data-inspector-requested'));
     followReplies();
     if (start !== null && firstDraft.isConnected) settleDraft(firstDraft, start);
     if (pendingSection && resolvedAppId === 'so.tilo.settings') {
@@ -9887,6 +9912,11 @@ export function mountTilolangApp({
       return;
     }
 
+    const inspectorToggle = ev.target?.closest?.('[data-a="toggle_inspector"]');
+    if (inspectorToggle) {
+      openDrawer(inspectorToggle.closest('.w-nav-shell.has-inspector'), inspectorToggle);
+      return;
+    }
     const drawerToggle = ev.target?.closest?.('[data-drawer-toggle="true"], [data-a="toggle_sidebar"]');
     if (drawerToggle) {
       const shell = drawerToggle.closest('.w-nav-shell.has-sidebar');
@@ -10947,7 +10977,7 @@ export function mountTilolangApp({
   surface.addEventListener('keydown', ev => {
     if (ev.key === 'Tab') {
       if (modal && (ev.defaultPrevented || ev.isComposing || ev.keyCode === 229 || modalTab(ev))) return;
-      const sidebar = !modal && drawer?.shell.querySelector(drawerQuery);
+      const sidebar = !modal && drawer?.shell.querySelector(drawer.query);
       if (sidebar) {
         const focusables = [...sidebar.querySelectorAll(focusable)].filter(el => el.getClientRects().length);
         if (focusables.length > 0) {

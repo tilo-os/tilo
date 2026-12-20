@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 use tilo_ui_base::component::{
     AndroidRender, PlatformNode, PlatformRenderCtx, WebRender, WebRenderCtx,
 };
+use tilo_ui_base::i18n::I18nManager;
 use tilo_ui_base::page_css::escape;
 
 use crate::{NavShell, NavShellProps};
@@ -58,7 +59,7 @@ impl WebRender for NavShell {
         }
         out.push('>');
 
-        if has_sidebar {
+        if has_sidebar || has_inspector {
             out.push_str(
                 "<div class=\"w-drawer-backdrop\" data-drawer-close=\"true\" aria-hidden=\"true\"></div>",
             );
@@ -144,7 +145,8 @@ impl WebRender for NavShell {
             || props.can_go_back
             || props.page
             || has_actions
-            || (has_sidebar && compact);
+            || (has_sidebar && compact)
+            || has_inspector;
         if show_head {
             out.push_str("<header class=\"w-nav-head\">");
             out.push_str("<div class=\"w-nav-head-lead\">");
@@ -208,6 +210,14 @@ impl WebRender for NavShell {
                 header_actions(ctx, "actions", compact, &commands, out);
                 out.push_str("</div>");
             }
+            if has_inspector {
+                let _ = write!(
+                    out,
+                    r#"<button type="button" class="w-btn plain icon-only w-inspector-toggle" data-a="toggle_inspector" aria-expanded="false" aria-label="{}">{}</button>"#,
+                    escape(&I18nManager::lookup_plain("window-toolbar-show-inspector")),
+                    ctx.icon_svg(tilo_ui_base::icons::Icon::PanelRight)
+                );
+            }
             out.push_str("</header>");
         }
         let kind_attr = match props.content_kind {
@@ -231,7 +241,21 @@ impl WebRender for NavShell {
 
         // 4. Inspector column
         if has_inspector {
-            out.push_str("<aside class=\"w-nav-inspector\" aria-label=\"Inspector\">");
+            let requested = if props.inspector_open == Some(true) {
+                " data-inspector-requested"
+            } else {
+                ""
+            };
+            let placement = match props.inspector_collapse {
+                crate::InspectorCollapse::Sheet => "sheet",
+                crate::InspectorCollapse::Drawer => "drawer",
+            };
+            let _ = write!(
+                out,
+                r#"<aside class="w-nav-inspector" aria-label="Inspector" data-placement="{placement}"{requested}><div class="w-inspector-handle"><button type="button" class="w-btn plain icon-only" data-drawer-close="true" aria-label="{}">{}</button></div>"#,
+                escape(&I18nManager::lookup_plain("window-toolbar-hide-inspector")),
+                ctx.icon_svg(tilo_ui_base::icons::Icon::X)
+            );
             ctx.render_part("inspector", out);
             out.push_str("</aside>");
         }

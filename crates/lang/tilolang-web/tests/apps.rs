@@ -3900,6 +3900,23 @@ fn files_keeps_source_read_only_and_scrollable_to_the_last_line() {
 }
 
 #[test]
+fn files_offers_the_selected_table_in_a_narrow_inspector() {
+    let page = open(
+        &files_json(&app_files()),
+        "apps/tl/files",
+        r#"{"scenario":"a table preview","width":720,"height":660}"#,
+    );
+    let body = page["body"].as_str().expect("Files");
+    assert!(body.contains(r#"data-a="toggle_inspector""#));
+    let panel = body.split_once("w-nav-inspector").expect("inspector").1;
+    assert!(panel.contains(r#"data-placement="sheet""#));
+    assert!(panel.contains(r#"scope="col">Depth (m)</th>"#));
+    assert!(panel.contains(r#"class="w-sheet-cell num" data-cell="B2">1.24</td>"#));
+    assert!(panel.contains("Pier, east"));
+    assert!(tilolang_web::web_close_app(handle(&page)));
+}
+
+#[test]
 fn files_marks_the_previewed_row_and_formats_its_modification_time() {
     let files = files_json(&app_files());
     let initial = open(

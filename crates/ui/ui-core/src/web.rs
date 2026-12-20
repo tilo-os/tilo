@@ -1776,7 +1776,8 @@ impl WebRender for Stepper {
 }
 
 impl WebRender for Sheet {
-    fn render_web(props: SheetProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+    fn render_web(mut props: SheetProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let (heading, numeric) = props.prepare_preview();
         let sel = props.selection.as_deref().unwrap_or("");
         let preview = props.preview && !props.editable;
         out.push_str("<div class=\"w-sheet\" role=\"grid\"");
@@ -1863,12 +1864,18 @@ impl WebRender for Sheet {
                     if cell.bold {
                         cls.push_str(" bold");
                     }
-                    if matches!(cell.kind, crate::widget::sheet::CellKind::Number) {
+                    if numeric & (1 << c) != 0
+                        || matches!(cell.kind, crate::widget::sheet::CellKind::Number)
+                    {
                         cls.push_str(" num");
                     }
                 }
                 let text = cell.map(|c| c.text.as_str()).unwrap_or("");
-                let _ = write!(out, "<td class=\"{cls}\" data-cell=\"{addr}\"");
+                let tag = if heading && r == 0 { "th" } else { "td" };
+                let _ = write!(out, "<{tag} class=\"{cls}\" data-cell=\"{addr}\"");
+                if heading && r == 0 {
+                    out.push_str(r#" scope="col""#);
+                }
                 if selectable {
                     let _ = write!(
                         out,
@@ -1876,7 +1883,7 @@ impl WebRender for Sheet {
                         escape(ctx.key())
                     );
                 }
-                let _ = write!(out, ">{}</td>", escape(text));
+                let _ = write!(out, ">{}</{tag}>", escape(text));
             }
             out.push_str("</tr>");
         }

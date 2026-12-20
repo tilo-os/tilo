@@ -593,6 +593,7 @@ view workspace_view(
             t.name
         } else if let t = archived_thread { t.name } else { main_title },
         sidebar_title: std.say("Assistant"),
+        inspector_open: inspector_open,
     ) {
         actions: {
             if in_chat {

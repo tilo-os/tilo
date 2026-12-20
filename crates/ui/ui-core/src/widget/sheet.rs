@@ -243,9 +243,69 @@ pub(crate) struct Events {
     paste: tilo_ui_base::component::Event,
 }
 
+impl super::SheetProps {
+    /// Style the bounded literal excerpt only. A complete row of labels
+    /// followed by repeated measurements is stronger evidence of a heading
+    /// than a single text row. Leave mixed columns and identifiers alone.
+    pub(crate) fn prepare_preview(&mut self) -> (bool, u32) {
+        if !self.preview || self.editable || !(1..=26).contains(&self.columns) {
+            return (false, 0);
+        }
+        let mut labels = 0_u32;
+        let mut numbers = 0_u32;
+        let mut repeated = 0_u32;
+        let mut mixed = 0_u32;
+        for cell in &self.cells {
+            let Some((column, row)) = cell.addr() else {
+                continue;
+            };
+            if column >= 26 || i64::from(column) >= self.columns || i64::from(row) >= self.rows {
+                continue;
+            }
+            let text = cell.text.trim();
+            if text.is_empty() {
+                continue;
+            }
+            let bit = 1 << column;
+            let digits = text.trim_start_matches(['+', '-']);
+            let leading_zero =
+                digits.starts_with('0') && digits.as_bytes().get(1).is_some_and(u8::is_ascii_digit);
+            if cell.kind == CellKind::Number
+                || (cell.kind == CellKind::Text
+                    && text.len() <= 64
+                    && !leading_zero
+                    && text.parse::<f64>().is_ok_and(f64::is_finite))
+            {
+                repeated |= numbers & bit;
+                numbers |= bit;
+            } else if row == 0
+                && cell.kind == CellKind::Text
+                && !text.starts_with('=')
+                && text.chars().any(char::is_alphabetic)
+            {
+                labels |= bit;
+            } else {
+                mixed |= bit;
+            }
+        }
+        let heading = i64::from(labels.count_ones()) == self.columns && repeated & !mixed != 0;
+        let numeric = numbers & !mixed & if heading { u32::MAX } else { !labels };
+        if heading {
+            for cell in &mut self.cells {
+                if matches!(cell.addr(), Some((_, 0))) {
+                    cell.bold = true;
+                }
+            }
+        }
+        (heading, numeric)
+    }
+}
+
 /// Natural widths survive scrolling and resizing. Only spare space changes on resize.
 #[derive(Default)]
 struct Preview {
+    heading: bool,
+    numeric: u32,
     style: Option<TextStyle>,
     padding: f64,
     widths: HashMap<u32, f64>,
@@ -356,7 +416,8 @@ impl Sheet {
     }
 
     /// Take a sheet's props, answering whether anything it draws changed.
-    pub(crate) fn take(&mut self, props: super::SheetProps) -> bool {
+    pub(crate) fn take(&mut self, mut props: super::SheetProps) -> bool {
+        let (heading, numeric) = props.prepare_preview();
         let super::SheetProps {
             name,
             columns,
@@ -398,6 +459,11 @@ impl Sheet {
             self.scroll_y = 0.0;
             self.preview = preview.then(Box::default);
             changed = true;
+        }
+        if let Some(preview) = &mut self.preview {
+            changed |= (preview.heading, preview.numeric) != (heading, numeric);
+            preview.heading = heading;
+            preview.numeric = numeric;
         }
         if self.name != name {
             self.name = name;
@@ -1294,6 +1360,11 @@ impl Widget for Sheet {
         ctx.fill_rect(self.rect, colors.surfaces.content);
         let body = self.body();
         let (columns, rows) = self.visible.clone();
+        if self.preview.as_ref().is_some_and(|p| p.heading) && rows.contains(&0) {
+            let mut strip = self.cell_rect((0, 0));
+            strip.x1 = body.x1;
+            ctx.fill_rect(strip.intersect(self.viewport()), colors.surfaces.raised);
+        }
         // Selection tint, then the cells, then the lines over them.
         let (start, end) = self.selection();
         for row in rows.clone() {
@@ -1342,7 +1413,7 @@ impl Widget for Sheet {
                 {
                     continue;
                 }
-                self.draw_text(&mut ctx, &cell.text, &style, cell, rect);
+                self.draw_text(&mut ctx, column, &style, cell, rect);
             }
         }
         ctx.scene.pop_layer();
@@ -1646,13 +1717,18 @@ impl Sheet {
     fn draw_text(
         &self,
         ctx: &mut PaintCtx<'_>,
-        text: &str,
+        column: u32,
         style: &TextStyle,
         cell: &SheetCell,
         rect: Rect,
     ) {
         let pad = self.metrics.cell_pad();
-        let right = matches!(cell.kind, CellKind::Number) || matches!(cell.kind, CellKind::Bool);
+        let text = &cell.text;
+        let right = matches!(cell.kind, CellKind::Number | CellKind::Bool)
+            || self
+                .preview
+                .as_ref()
+                .is_some_and(|p| column < 26 && p.numeric & (1 << column) != 0);
         let left = rect.x0 + pad;
         let room = rect.width() - 2.0 * pad;
         if room <= 1.0 {
@@ -1734,7 +1810,9 @@ impl Sheet {
         };
         // An excerpt uses internal separators only, without a partial outer frame.
         for column in columns.clone() {
-            if preview && column + 1 == self.columns {
+            if preview
+                && (column + 1 == self.columns || self.preview.as_ref().is_some_and(|p| p.heading))
+            {
                 break;
             }
             let x = (body.x0 + self.column_x(column) + self.column_w(column) - self.scroll_x)
@@ -2189,6 +2267,45 @@ mod window_tests {
             ..Default::default()
         });
         sheet
+    }
+
+    #[test]
+    fn a_table_excerpt_distinguishes_measurements_from_codes_and_formulas() {
+        let mut props = crate::widget::SheetProps {
+            preview: true,
+            columns: 3,
+            rows: 3,
+            cells: vec![
+                cell("A1", "Depth (m)"),
+                cell("B1", "Code"),
+                cell("C1", "Notes"),
+                cell("A2", "-1.20"),
+                cell("B2", "007"),
+                cell("C2", "=1+2"),
+                cell("A3", "12.00"),
+                cell("B3", "003"),
+                cell("C3", "Dock"),
+            ],
+            ..Default::default()
+        };
+        props.editable = true;
+        assert_eq!(props.prepare_preview(), (false, 0));
+        assert!(
+            props
+                .cells
+                .iter()
+                .all(|c| !c.bold && c.kind == CellKind::Text)
+        );
+        props.editable = false;
+        let mut sheet = Sheet::new();
+        sheet.take(props);
+        assert!(sheet.cells[&(0, 0)].bold);
+        let depth = &sheet.cells[&(0, 1)];
+        assert_eq!(sheet.preview.as_ref().unwrap().numeric, 1);
+        assert_eq!(depth.kind, CellKind::Text);
+        assert_eq!(depth.text, "-1.20");
+        assert_eq!(sheet.cells[&(1, 1)].kind, CellKind::Text);
+        assert_eq!(sheet.cells[&(2, 1)].text, "=1+2");
     }
 
     /// A window's search reaches a sheet where it stands: it finds the cells in reading order,

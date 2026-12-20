@@ -1081,7 +1081,7 @@ html, body {
   background: var(--tilo-sidebar, var(--tilo-raised));
   padding: 8px 16px;
 }
-.w-nav-shell.compact .w-nav-inspector { display: none; }
+
 .w-nav-shell.compact .w-nav-overview { flex: 1 1 100%; width: 100%; border-right: 0; }
 
 /* ── NavList / NavSection / NavItem ── */
@@ -5467,7 +5467,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
    reach without letting a pinned sidebar squeeze out the whole list. */
 .w-window-frame { position: relative; container: app-window / inline-size; }
 /* A split pane and an embedded window can both be narrower than the page. */
-.w-nav-shell:is(.has-sidebar, .has-overview) { container: navigation / inline-size; }
+.w-nav-shell:is(.has-sidebar, .has-overview, .has-inspector) { container: navigation / inline-size; }
 /* Keep the header at the same width across a board and a reading view.
    The text measure applies to the list and its entry field inside it. */
 .w-nav-content[data-kind] > .w-nav-shell[data-view-group] { max-width: none; }
@@ -5598,14 +5598,90 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
     }
   }
 }
+.w-inspector-handle, .w-btn.w-inspector-toggle { display: none; }
+.w-nav-head:has(> .w-inspector-toggle:only-child),
+.w-nav-head:has(> .w-nav-head-lead:empty + .w-inspector-toggle:last-child) { display: none; }
 @container navigation (width <= 768px) {
+  .w-nav-main > .w-nav-head:has(> .w-inspector-toggle) { display: flex; }
+  /* A view with a dedicated panel button uses the sheet control while narrow. */
+  .w-nav-columns:has(> [data-inspector-requested]) > .w-nav-main > .w-nav-head:has(> .w-inspector-toggle)
+    > .w-nav-actions > button[data-icon="panel-right"] { display: none; }
+  .w-btn.w-inspector-toggle, .w-inspector-handle > .w-btn {
+    display: inline-flex;
+    flex: none;
+    @media (any-pointer: coarse) { width: 44px; height: 44px; }
+  }
+  .w-nav-shell.has-inspector > .w-nav-columns > .w-nav-inspector {
+    display: flex;
+    position: absolute;
+    z-index: 55;
+    inset: auto 0 0;
+    width: min(100%, 560px);
+    height: min(82%, 560px);
+    margin-inline: auto;
+    padding: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--tilo-ground);
+    border: none;
+    border-radius: 20px 20px 0 0;
+    box-shadow: var(--tilo-floating-lift);
+    visibility: hidden;
+    translate: 0 100%;
+    & > .w-scroll { overscroll-behavior: contain; }
+    &[data-placement="drawer"] {
+      inset-block: 0;
+      inset-inline: auto 0;
+      width: min(360px, 90%);
+      height: auto;
+      border-radius: 0;
+      translate: 100% 0;
+      &:where(:dir(rtl)) { translate: -100% 0; }
+    }
+  }
+  .w-inspector-handle {
+    flex: none;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: inherit;
+    display: flex;
+    justify-content: end;
+    padding: 4px 8px 0;
+    touch-action: none;
+    user-select: none;
+  }
+  .w-nav-inspector[data-placement="sheet"] > .w-inspector-handle::before {
+    content: "";
+    position: absolute;
+    top: 12px;
+    left: calc(50% - 18px);
+    width: 36px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--tilo-text-dim);
+    opacity: .6;
+  }
+  .w-nav-shell.has-inspector[data-drawer-open="inspector"] > .w-nav-columns > .w-nav-inspector {
+    visibility: visible;
+    translate: 0 0;
+    transition-delay: 0s;
+  }
+  .w-nav-shell[data-drawer-open="inspector"] > .w-nav-columns > :not(.w-nav-inspector),
+  .w-nav-shell.has-inspector:not([data-drawer-open="inspector"]) > .w-nav-columns > .w-nav-inspector {
+    pointer-events: none;
+    interactivity: inert;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .w-nav-shell.has-inspector:not([data-drawer-open="inspector"]) > .w-nav-columns > .w-nav-inspector { display: none; }
+  }
   .w-nav-shell.has-sidebar > .w-nav-columns > .w-nav-sidebar,
   .w-nav-sidebar > .w-nav-pane-body,
   .w-nav-sidebar .w-nav-list,
-  .w-nav-shell.has-sidebar > .w-drawer-backdrop {
+  .w-nav-shell:is(.has-sidebar,.has-inspector) > .w-drawer-backdrop {
     touch-action: pan-y pinch-zoom;
   }
-  .w-nav-shell.has-sidebar > .w-drawer-backdrop {
+  .w-nav-shell:is(.has-sidebar,.has-inspector) > .w-drawer-backdrop {
     display: block;
     position: absolute;
     inset: 0;
@@ -5630,10 +5706,11 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
     visibility: visible;
     translate: 0 0;
   }
-  .w-nav-shell.has-sidebar[data-drawer-open="true"] > .w-drawer-backdrop {
+  .w-nav-shell:is(.has-sidebar,.has-inspector)[data-drawer-open] > .w-drawer-backdrop {
     visibility: visible;
     opacity: 1;
   }
+  .w-nav-shell[data-drawer-open="inspector"] > .w-drawer-backdrop { touch-action: pinch-zoom; }
   .w-nav-shell.has-sidebar:not([data-drawer-open="true"]) > .w-nav-columns > .w-nav-sidebar {
     pointer-events: none;
     interactivity: inert;
@@ -5647,20 +5724,21 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
      one frame. The drawer must accept keyboard focus in the opening press. */
   @media (prefers-reduced-motion: reduce) {
     .w-nav-shell.has-sidebar:not([data-drawer-open="true"]) > .w-nav-columns > .w-nav-sidebar,
-    .w-nav-shell.has-sidebar:not([data-drawer-open="true"]) > .w-drawer-backdrop {
+    .w-nav-shell:is(.has-sidebar,.has-inspector):not([data-drawer-open]) > .w-drawer-backdrop {
       display: none;
     }
   }
   @media (prefers-reduced-motion: no-preference) {
     .w-nav-shell.has-sidebar[data-drawer-open="true"] > .w-nav-columns > .w-nav-sidebar,
-    .w-nav-shell.has-sidebar[data-drawer-open="true"] > .w-drawer-backdrop {
+    .w-nav-shell:is(.has-sidebar,.has-inspector)[data-drawer-open] > .w-drawer-backdrop {
       transition-delay: 0s;
     }
+    .w-nav-shell.has-inspector > .w-nav-columns > .w-nav-inspector,
     .w-nav-shell.has-sidebar > .w-nav-columns > .w-nav-sidebar {
       transition: translate var(--tilo-move, 190ms) var(--tilo-settle, ease-out),
                   visibility 0s linear var(--tilo-move, 190ms);
     }
-    .w-nav-shell.has-sidebar > .w-drawer-backdrop {
+    .w-nav-shell:is(.has-sidebar,.has-inspector) > .w-drawer-backdrop {
       transition: opacity var(--tilo-fade, 130ms) ease, visibility 0s linear var(--tilo-fade, 130ms);
     }
   }
@@ -6200,6 +6278,19 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   max-width: 20em; overflow: hidden; text-overflow: ellipsis; cursor: text; user-select: text;
 }
 .w-sheet[data-preview] .w-sheet-cell { min-width: 3.5em; }
+.w-sheet[data-preview] .w-sheet-table:has(th[scope="col"]) {
+  border-collapse: separate;
+  border-spacing: 0;
+  & .w-sheet-cell { border: none; border-bottom: 1px solid var(--tilo-border); }
+  & tr:last-child .w-sheet-cell { border-bottom: none; }
+  & th.w-sheet-cell {
+    &:not(.num) { text-align: start; }
+    font-size: inherit;
+    color: var(--tilo-text);
+    padding-block: 5px;
+    z-index: 1;
+  }
+}
 .w-sheet-cell.bold { font-weight: 600; }
 .w-sheet-cell.num { text-align: right; font-variant-numeric: tabular-nums; }
 .w-sheet-cell.selected { outline: 2px solid var(--tilo-accent); outline-offset: -2px; background: var(--tilo-selected); }
@@ -7667,9 +7758,6 @@ dialog.w-emoji-pane {
   .w-notice {
     max-width: none;
     width: 100%;
-  }
-  .w-nav-shell .w-nav-inspector {
-    display: none;
   }
   .w-nav-shell.has-overview .w-nav-overview {
     flex: 1 1 100%;
