@@ -107,7 +107,7 @@ impl<'a> StillRenderer<'a> {
 
     /// Encode a single frame using the sessions already opened for this cut.
     pub fn png(&mut self, frame: &AgentFrameSettings) -> Result<Vec<u8>, String> {
-        thumbnail::encode_png(&self.picture(frame)?)
+        encode_picture(&self.picture(frame)?)
             .ok_or_else(|| "the still could not be encoded as PNG".to_owned())
     }
 
@@ -159,8 +159,17 @@ impl<'a> StillRenderer<'a> {
                     .copy_from_slice(src);
             }
         }
-        thumbnail::encode_png(&sheet).ok_or_else(|| "the contact sheet could not be encoded".into())
+        encode_picture(&sheet).ok_or_else(|| "the contact sheet could not be encoded".into())
     }
+}
+
+// The runtime already encodes packed RGBA. Borrow the frame directly so a
+// full contact sheet does not need another pixel buffer.
+fn encode_picture(frame: &thumbnail::RgbaThumb) -> Option<Vec<u8>> {
+    if !frame.is_valid() {
+        return None;
+    }
+    tilo_ui_base::png::encode_rgba8(frame.width, frame.height, &frame.rgba).ok()
 }
 
 /// Pure-CPU still compositor used when a sandboxed worker has no GPU/Vulkan

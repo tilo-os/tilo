@@ -272,6 +272,35 @@ fn sheet_seeks_backwards_and_leaves_unused_corners_transparent() {
         .contact_sheet(&[0.7, 0.2, 0.7], 2, (64, 48))
         .unwrap();
     let sheet = thumbnail::decode_png(&png).unwrap();
+    assert_eq!(png, thumbnail::encode_png(&sheet).unwrap());
+    assert_eq!(
+        png,
+        renderer
+            .contact_sheet(&[0.7, 0.2, 0.7], 2, (64, 48))
+            .unwrap()
+    );
+    let frame = AgentFrameSettings {
+        at: 0.7,
+        width: 64,
+        height: 48,
+    };
+    assert!(
+        renderer
+            .png(&AgentFrameSettings { width: 0, ..frame })
+            .is_err()
+    );
+    let still = renderer.png(&frame).unwrap();
+    assert_eq!(still, renderer.png(&frame).unwrap());
+    let decoded = thumbnail::decode_png(&still).unwrap();
+    assert_eq!(still, thumbnail::encode_png(&decoded).unwrap());
+    for (tile, row) in sheet
+        .rgba
+        .chunks_exact(128 * 4)
+        .take(48)
+        .zip(decoded.rgba.chunks_exact(64 * 4))
+    {
+        assert_eq!(&tile[..64 * 4], row);
+    }
     assert_eq!((sheet.width, sheet.height), (128, 96));
     let pixel = |x: usize, y: usize| sheet.rgba.chunks_exact(4).nth(128 * y + x).unwrap();
     assert!(pixel(32, 24).first().copied().unwrap() > 180);
