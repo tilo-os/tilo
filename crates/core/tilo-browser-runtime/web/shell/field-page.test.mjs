@@ -11737,6 +11737,16 @@ test('a draft picker opens at the chosen model and keeps its actions in reach', 
         document.elementFromPoint(r.left + r.width/2, r.top + r.height/2)?.closest('button') === button;
     });
     const small = reachable();
+    const pane = document.querySelector('.w-nav-main');
+    const initial = bounds(popup).height;
+    for (const height of [190,240,300]) {
+      pane.style.height = height + 'px';
+      await frame();
+      if (bounds(popup).top < bounds(pane).top + 3 || bounds(popup).bottom > bounds(pane).bottom) {
+        throw Error('Picker clipped on resize at ' + height);
+      }
+    }
+    if (Math.abs(bounds(popup).height - initial) > 1 || !reachable()) throw Error('Catalogue stayed compressed');
     const trigger = popup.parentElement.querySelector('button[data-a=menu_toggle]');
     trigger.focus();
     const keys = ['ArrowDown', 'ArrowUp', 'End', 'ArrowDown', 'Home'].map(key => {

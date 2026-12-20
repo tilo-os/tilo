@@ -413,7 +413,7 @@ html, body {
     left: 0;
     right: auto;
     left: clamp(0px, anchor(center) - min(160px, 50%), 100% - 320px);
-    max-height: min(360px, 65dvh, max(96px, 100cqh - 88px));
+    max-height: min(var(--draft-room, 360px), 360px, 65dvh, max(96px, 100cqh - 88px));
     overflow-wrap: anywhere;
     /* A short list of choices needs no section spacing between rows.
        Keep descriptions readable, including when translated onto two lines. */
@@ -546,7 +546,7 @@ html, body {
       & > .w-menu-wrap > .w-btn { padding-inline: 8px; }
       /* The picker now clears the entire draft, including wrapped lines. */
       & > .w-menu-wrap > .w-popover-body[data-side="above"] {
-        max-height: min(360px, 65dvh, max(96px, 100cqh - 100% - 26px));
+        max-height: min(var(--draft-room, 360px), 360px, 65dvh, max(96px, 100cqh - 100% - 26px));
       }
     }
   }

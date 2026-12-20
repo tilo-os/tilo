@@ -8129,24 +8129,35 @@ export function mountTilolangApp({
       const scale = area.height / pane.offsetHeight || 1;
       const above = (anchor.top - top) / scale - 6;
       const below = (bottom - anchor.bottom) / scale - 6;
-      const needed = Math.min(360, popover.scrollHeight + 2);
+      // Include rows hidden inside a scrolled catalogue so growing the
+      // pane restores the same panel size as opening it at that size.
+      const list = composer && popover.querySelector(':scope > .w-col > .w-scroll');
+      const hidden = list ? list.scrollHeight - list.clientHeight : 0;
+      const needed = Math.min(360, popover.scrollHeight + 2 + hidden);
       const flipped = popover.hasAttribute('data-flipped');
       const flip = draft ? below >= needed
         : above >= needed && below >= needed ? flipped : below > above;
-      const room = Math.max(0, flip ? below : above);
+      const room = Math.max(0, (flip ? below : above) - (composer ? 4 : 0));
       // Clear the entire draft whenever it fits. On a short screen allow
       // the catalogue to cover the field before hiding choices or actions.
       let clearance = 0;
       if (composer && base === row) {
         const box = composer.getBoundingClientRect();
         const inset = (flip ? box.bottom - anchor.bottom : anchor.top - box.top) / scale;
-        clearance = Math.max(0, Math.min(inset, room - needed));
+        clearance = Math.max(0, Math.min(inset, room - needed - 1));
       }
       popover.style.visibility = '';
       popover.toggleAttribute('data-flipped', flip);
-      if (composer) popover.style.setProperty('--draft-clearance', clearance + 'px');
-      // Avoid changing layout on every pixel of scroll when the panel fits.
-      popover.style.maxHeight = room >= needed ? '' : room + 'px';
+      if (composer) {
+        // A nested catalogue shrinks to the available height. Its integer
+        // scrollHeight can then look like a fit, even with more rows to
+        // show. Keep the cap through a resize instead of toggling it off.
+        popover.style.setProperty('--draft-clearance', clearance + 'px');
+        popover.style.setProperty('--draft-room', Math.floor(room - clearance) + 'px');
+      } else {
+        // Avoid changing layout on every pixel of scroll when the panel fits.
+        popover.style.maxHeight = room >= needed ? '' : room + 'px';
+      }
     };
     const observer = new ResizeObserver(place);
     observer.observe(pane);
