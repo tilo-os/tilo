@@ -174,13 +174,18 @@ fn a_dock_on_the_foot_magnifies_under_the_pointer() {
             / 40
     };
     // Follow the bottom of the window over this strip of wallpaper.
-    // The reserved dock clearance can change with the shelf's settings.
+    // A scrolled note's children can extend below its clip. Only the
+    // frame casts a shadow, even when those targets share its path.
     let bottom = shell
         .harness
-        .targets()
-        .iter()
-        .filter(|(path, r)| path.contains("WindowFrame") && r.x0 <= 900.0 && r.x1 >= 940.0)
-        .map(|(_, r)| usize_of_f64(r.y1.ceil()))
+        .inspection()
+        .root
+        .nodes()
+        .into_iter()
+        .filter(|node| node.widget == "WindowFrame")
+        .map(|node| node.rect)
+        .filter(|[x, _, width, _]| *x <= 900.0 && x + width >= 940.0)
+        .map(|[_, y, _, height]| usize_of_f64((y + height).ceil()))
         .max()
         .expect("a desktop window above the sample");
     let near = lightness(900, bottom + 2);
