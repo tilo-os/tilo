@@ -76,7 +76,16 @@ usr_bytes = 8_800_000_000
 [flavour.board-orangepi-5-ultra]
 usr_bytes = 8_800_000_000
 
+[flavour.board-rock-5a]
+usr_bytes = 8_800_000_000
+
 [flavour.board-rock-5b]
+usr_bytes = 8_800_000_000
+
+[flavour.board-rock-5c]
+usr_bytes = 8_800_000_000
+
+[flavour.board-rock-5-itx]
 usr_bytes = 8_800_000_000
 
 # The Pi development images share the other ARM boards' /usr limit.

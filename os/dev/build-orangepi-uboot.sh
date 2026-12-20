@@ -33,7 +33,7 @@ check_fit() {
   local fit=$1 selected compatible expected_board
   case "$board" in
     orangepi-5*) expected_board=xunlong,$board ;;
-    rock-5b) expected_board=radxa,$board ;;
+    rock-5a|rock-5b|rock-5c|rock-5-itx) expected_board=radxa,$board ;;
     *) return 0 ;; # Both 3B revisions share a loader.
   esac
   selected=$(fdtget -t s "$fit" /configurations default)

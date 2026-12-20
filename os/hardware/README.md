@@ -224,7 +224,7 @@ a 16 GiB disk. Set `board` to the profile in the matching table.
   with at least 4 GB of RAM. On Pi 5, confirm the processor revision first.
   On CM4, use the official IO Board and a Lite module without eMMC.
 - [Orange Pi 3B](#orange-pi-3b). Check the v1.1 or v2.1 marking on the board.
-- [Orange Pi 5, Plus, Max, Ultra or Radxa ROCK 5B](#orange-pi-5-family-and-radxa-rock-5b).
+- [Orange Pi 5, Plus, Max, Ultra or Radxa ROCK 5A, 5B, 5C or 5 ITX](#orange-pi-5-and-radxa-rock-5-families).
   Match the suffix exactly. The Orange Pi 5B and ROCK 5B+ are different boards.
 
 In a new empty directory on Linux, set `board` to the matching profile.
@@ -845,7 +845,7 @@ recovery with the original card. On v2.1 also verify Wi-Fi. Before using this di
 work, qualify cold boot and an authenticated update and rollback on the
 board, checking that the hardware profile, identity and data survive.
 
-## Orange Pi 5 family and Radxa ROCK 5B
+## Orange Pi 5 and Radxa ROCK 5 families
 
 Read the model printed on the board before downloading a disk. If the
 suffix differs, stop. For example, the ROCK 5B+ needs different boot
@@ -858,7 +858,18 @@ qualification or production update channel.
 | Orange Pi 5 Plus | `orangepi-5-plus` | RK3588 | `rk3588-orangepi-5-plus.dtb` |
 | Orange Pi 5 Max | `orangepi-5-max` | RK3588 | `rk3588-orangepi-5-max.dtb` |
 | Orange Pi 5 Ultra | `orangepi-5-ultra` | RK3588 | `rk3588-orangepi-5-ultra.dtb` |
+| Radxa ROCK 5A | `rock-5a` | RK3588S | `rk3588s-rock-5a.dtb` |
 | Radxa ROCK 5B | `rock-5b` | RK3588 | `rk3588-rock-5b.dtb` |
+| Radxa ROCK 5C | `rock-5c` | RK3588S2 | `rk3588s-rock-5c.dtb` |
+| Radxa ROCK 5 ITX | `rock-5-itx` | RK3588 | `rk3588-rock-5-itx.dtb` |
+
+The [ROCK 5A](https://dl.radxa.com/rock5/5a/docs/radxa_rock5a_product_brief.pdf#page=5)
+and [ROCK 5C](https://docs.radxa.com/en/rock5/rock5c/getting-started/introduction)
+use different bootloaders even though both kernel filenames start with
+`rk3588s`. Check the board and processor markings. The **5C Lite** uses an
+RK3582 and is outside this set. For the [ROCK 5 ITX](https://docs.radxa.com/en/rock5/rock5itx/hardware-design/hardware-interface),
+use the microSD slot and HDMI output. Leave SATA drives disconnected during
+the first boot and recovery test.
 
 The [5 Max](https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/rockchip/rk3588-orangepi-5-max.dts)
 and [5 Ultra](https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/rockchip/rk3588-orangepi-5-ultra.dts)
@@ -1199,7 +1210,7 @@ line makes a stuck CPU panic.
 
 Choose the exact profile from the Raspberry Pi table above, the
 [Orange Pi 3B table](#orange-pi-3b) or the
-[Orange Pi 5 and ROCK 5B table](#orange-pi-5-family-and-radxa-rock-5b).
+[Orange Pi 5 and ROCK 5 table](#orange-pi-5-and-radxa-rock-5-families).
 Use a spare card of at least
 32 GB for the 16 GiB disk. **Writing the image erases the card.** This is a
 development system that runs from the card. It has no production update channel.

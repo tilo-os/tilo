@@ -24,7 +24,10 @@ ROCKCHIP_BOARDS = {
     "orangepi-5-plus": "orangepi-5-plus-rk3588",
     "orangepi-5-max": "orangepi-5-max-rk3588",
     "orangepi-5-ultra": "orangepi-5-ultra-rk3588",
+    "rock-5a": "rock5a-rk3588s",
     "rock-5b": "rock5b-rk3588",
+    "rock-5c": "rock-5c-rk3588s",
+    "rock-5-itx": "rock-5-itx-rk3588",
 }
 BOARD_FILES = {
     "raspberry-pi-4b": ("start4.elf", "fixup4.dat", "bcm2711-rpi-4-b.dtb"),

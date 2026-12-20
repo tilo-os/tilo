@@ -22,7 +22,10 @@ suffix changes which boot files you need.
 | Orange Pi 5 Plus | `t outputs os-board-sd-orangepi-5-plus --to ./orange-5-plus` |
 | Orange Pi 5 Max | `t outputs os-board-sd-orangepi-5-max --to ./orange-5-max` |
 | Orange Pi 5 Ultra | `t outputs os-board-sd-orangepi-5-ultra --to ./orange-5-ultra` |
+| Radxa ROCK 5A | `t outputs os-board-sd-rock-5a --to ./rock-5a` |
 | Radxa ROCK 5B | `t outputs os-board-sd-rock-5b --to ./rock-5b` |
+| Radxa ROCK 5C | `t outputs os-board-sd-rock-5c --to ./rock-5c` |
+| Radxa ROCK 5 ITX | `t outputs os-board-sd-rock-5-itx --to ./rock-5-itx` |
 
 For a Raspberry Pi, choose the exact model and revision in
 `os/hardware/README.md` first.
