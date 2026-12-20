@@ -15,10 +15,13 @@ pub fn service_mark(service: &str) -> Option<Icon> {
 }
 
 impl Icon {
-    /// Artwork ink when a provider is the subject of a row. Compact controls
-    /// and monochrome marks keep the surrounding text ink.
+    /// Colour for a provider named beside its mark. Monochrome logos and
+    /// contrast themes use the ink chosen for the surrounding words.
     #[must_use]
-    pub const fn provider_ink(self) -> Option<[u8; 3]> {
+    pub fn provider_ink(self, theme: &crate::theme::Theme) -> Option<[u8; 3]> {
+        if theme.colors_are_forced() || theme.tokens.colors.palette.high_contrast {
+            return None;
+        }
         match self {
             Self::Claude => Some([209, 102, 70]),
             Self::Gemini => Some([66, 133, 244]),

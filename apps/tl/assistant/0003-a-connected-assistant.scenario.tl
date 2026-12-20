@@ -30,6 +30,8 @@ scenario "a connected assistant" -> Assistant {
                         models.OfferedModel(
                             id: "sonnet",
                             label: "Claude Sonnet 4",
+                            context_window: .some(200000),
+                            vision: true,
                             tool_calling: true,
                         ),
                     ],

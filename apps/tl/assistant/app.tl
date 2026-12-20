@@ -3349,12 +3349,15 @@ view ideas(a: Assistant, thread: Option<chat.Thread>, sent: Action) {
 /// Formats a model's subtitle cleanly: context window + real capabilities, without echoing
 /// a redundant lowercase copy of the label (e.g. never `gpt-6.3-astra` under `GPT-6.3-Astra`).
 fn model_subtitle(m: models.OfferedModel) -> Text {
-    let same_name = m.id.lower().replace("-", " ") == m.label.lower().replace("-", " ")
-    let base = if not same_name { m.id } else { "" }
+    // Ignore a short alias already visible as whole words in the name,
+    // but keep distinguishing version numbers and provider prefixes.
+    let key = m.id.trim().lower().replace("-", " ")
+    let name = m.label.trim().lower().replace("-", " ")
+    let base = if " {name} ".contains(" {key} ") { "" } else { m.id }
     let ctx = if let w = m.context_window {
-        let millions = w / 1000000
-        let thousands = w / 1000
-        if w >= 1000000 { "{millions}M" } else if w >= 1000 { "{thousands}K" } else { "" }
+        if w > 0 {
+            std.say("{format_token_count(w)} tokens")
+        } else { "" }
     } else { "" }
     let vis = if m.vision { std.say("Vision") } else { "" }
     let reason = if not m.supported_reasoning.is_empty() { std.say("Reasoning") } else { "" }
@@ -3438,7 +3441,7 @@ view model_controls(ag: workspace.Agent, place: State<Text>) {
                         } else { provider.models }
                         row(gap: .related, align: .center) {
                             if provider.icon != .none {
-                                ui.Icon(provider.icon, size: .small)
+                                ui.Icon(provider.icon)
                             }
                             ui.Text(provider.name, role: .label, lines: 1, truncate, fill)
                         }

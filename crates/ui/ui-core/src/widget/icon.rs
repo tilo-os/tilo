@@ -17,10 +17,7 @@ pub use component::IconProps;
 
 /// Provider artwork stays the same from a choice row to its heading.
 pub(crate) fn mark_ink(icon: Icon, theme: &Theme) -> Color {
-    if let Some([r, g, b]) = icon.provider_ink()
-        && !theme.colors_are_forced()
-        && !theme.tokens.colors.palette.high_contrast
-    {
+    if let Some([r, g, b]) = icon.provider_ink(theme) {
         return Color::from_rgb8(r, g, b);
     }
     theme.text_primary

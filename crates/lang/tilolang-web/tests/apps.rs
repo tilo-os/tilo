@@ -1856,6 +1856,47 @@ fn answer_pending_job(h: u32, page: &str) {
 }
 
 #[test]
+fn assistant_model_choice_keeps_the_provider_mark_from_trigger_to_picker() {
+    let app = open(
+        &files_json(&app_files()),
+        "apps/tl/assistant",
+        r#"{"scenario":"a connected assistant","viewerId":"ada","viewerName":"Ada","width":390,"height":844}"#,
+    );
+    let h = handle(&app);
+    let body = app["body"].as_str().expect("connected assistant");
+    let trigger = button_with_label(body, ">Claude Sonnet 4<");
+    let ink = trigger
+        .split_once("--provider-ink:")
+        .expect("provider colour")
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    assert!(!ink.is_empty());
+    let key = trigger
+        .split_once(r#"data-k=""#)
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    let cmd = serde_json::json!({"kind":"menu_toggle","key":key});
+    let opened: Json =
+        serde_json::from_str(&tilolang_web::web_act(h, &cmd.to_string())).expect("picker");
+    let picker = opened["body"]
+        .as_str()
+        .expect("open picker")
+        .split_once("w-popover-body")
+        .unwrap()
+        .1;
+    assert!(picker.contains(">Claude<") && picker.contains(ink));
+    assert!(!picker.contains(">sonnet<"));
+    assert!(picker.contains("200k tokens · Vision"));
+    assert!(picker.contains("Refresh models"));
+    assert!(tilolang_web::web_close_app(h));
+}
+
+#[test]
 fn assistant_setup_has_one_window_header_and_one_set_of_commands() {
     let files = files_json(&app_files());
     let assistant = open(&files, "apps/tl/assistant", r#"{"width":390,"height":720}"#);

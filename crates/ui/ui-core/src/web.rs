@@ -409,8 +409,8 @@ fn row_facts(props: &ListRowProps, ctx: &WebRenderCtx<'_>, out: &mut String) {
     );
 }
 
-fn write_mark_ink(out: &mut String, icon: tilo_ui_base::icons::Icon) {
-    if let Some([r, g, b]) = icon.provider_ink() {
+fn write_mark_ink(out: &mut String, icon: tilo_ui_base::icons::Icon, ctx: &WebRenderCtx<'_>) {
+    if let Some([r, g, b]) = icon.provider_ink(ctx.theme()) {
         let _ = write!(out, r#" style="--provider-ink:rgb({r} {g} {b})""#);
     }
 }
@@ -487,7 +487,7 @@ impl WebRender for ListRow {
                 tilo_ui_base::icons::tile::preview::write_svg(out, icon);
             } else {
                 out.push_str(r#"<span class="w-row-icon""#);
-                write_mark_ink(out, icon);
+                write_mark_ink(out, icon, ctx);
                 out.push('>');
             }
             out.push_str(&ctx.icon_svg(icon));
@@ -1421,7 +1421,7 @@ impl WebRender for IconWidget {
             }
             out.push('"');
         } else if tone.is_empty() && !preview && size != crate::widget::IconSize::Small {
-            write_mark_ink(out, icon);
+            write_mark_ink(out, icon, ctx);
         }
         ctx.write_key_attr(out);
         if let Some(desc) = props.description.as_deref().filter(|s| !s.is_empty()) {
@@ -1694,6 +1694,12 @@ impl WebRender for DeclaredPopoverButton {
             "<button type=\"button\" class=\"w-btn {role}{icon_only_cls}\" data-a=\"menu_toggle\" data-k=\"{}\" aria-haspopup=\"dialog\" aria-expanded=\"{open}\"",
             escape(&key)
         );
+        if !props.icon_only
+            && props.role == Some(tilo_ui_controls::widget::ButtonRole::Bar)
+            && let Some(icon) = props.icon
+        {
+            write_mark_ink(out, icon, ctx);
+        }
         if !props.label.is_empty() {
             let label = escape(&props.label);
             if props.icon_only {

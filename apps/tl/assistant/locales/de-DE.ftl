@@ -310,6 +310,7 @@ d-72nywlxm = Änderungen
     .w-1-workspace-change = 1 Änderung im Arbeitsbereich
 
 d-yepoa7rt = Modell-Untertitel
+    .w-tokens = { $format_token_count } Token
     .w-vision = Bildverständnis
     .w-reasoning = Denktiefe
 

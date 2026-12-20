@@ -414,8 +414,8 @@ html, body {
       & > :not(.w-scroll) { flex: none; }
       & > .w-rule { margin: 0; }
       & > .w-rule + .w-row > .w-btn {
-        flex: 1 1 0; min-width: 0; height: auto; min-height: 32px;
-        padding: 6px; white-space: normal;
+        flex: 1 1 auto; min-width: 0; height: auto; min-height: 32px;
+        gap: 4px; padding: 6px 4px; white-space: normal;
         @media (any-pointer: coarse) { min-height: 44px; }
       }
     }
@@ -3445,7 +3445,9 @@ button.w-change-mark {
   & > .tilo-glyph { width: 20px; height: 20px; flex: none; }
 }
 @media (forced-colors: none) and (prefers-contrast: no-preference) {
-  :is(.w-row-icon,.w-icon) > .tilo-glyph[fill="currentColor"] { color: var(--provider-ink, inherit); }
+  :is(.w-row-icon, .w-icon, .w-btn[aria-haspopup="dialog"]:enabled) > .tilo-glyph[fill="currentColor"] {
+    color: var(--provider-ink, inherit);
+  }
 }
 .w-row-icon.file-preview {
   width: 16px; height: 16px; align-items: center; justify-content: center;

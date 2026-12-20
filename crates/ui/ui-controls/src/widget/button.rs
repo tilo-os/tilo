@@ -1648,12 +1648,11 @@ impl FaceContent<'_> {
     fn paint(
         &self,
         ctx: &mut PaintCtx<'_>,
-        rect: Rect,
-        metrics: &FaceMetrics,
+        face: &FacePaint<'_>,
         ink: vello::peniko::Color,
         hint_ink: vello::peniko::Color,
-        role: ButtonRole,
     ) {
+        let (rect, metrics, role) = (face.rect, face.metrics, face.role);
         // The app's primary action says its whole words: a box the row planned narrower than
         // them clips nothing of what it does.
         let whole = role == ButtonRole::Primary;
@@ -1795,12 +1794,19 @@ impl FaceContent<'_> {
         };
         if let Some(icon) = self.icon {
             let iy = rect.center().y - icon_px / 2.0;
-            self.draw_icon(
-                ctx,
-                icon,
-                Rect::new(start_x, iy, start_x + icon_px, iy + icon_px),
-                ink,
-            );
+            let mut bounds = Rect::new(start_x, iy, start_x + icon_px, iy + icon_px);
+            // Leave the label and its measured advance alone. Use one pixel
+            // of the gap on each side for the fine detail in provider marks.
+            let mut glyph_ink = ink;
+            if role == ButtonRole::Bar && icon.is_brand() && self.tone.is_none() {
+                bounds = bounds.inset((start_x - rect.x0).clamp(0.0, 1.0));
+                if !face.interact.disabled
+                    && let Some([r, g, b]) = icon.provider_ink(ctx.theme)
+                {
+                    glyph_ink = vello::peniko::Color::from_rgb8(r, g, b);
+                }
+            }
+            self.draw_icon(ctx, icon, bounds, glyph_ink);
         }
         if let Some(who) = self.avatar {
             let iy = rect.center().y - avatar_px / 2.0;
@@ -2122,8 +2128,7 @@ impl FacePaint<'_> {
         let hit = painted.and_then(|painted| painted.hit);
         let hint = hint_ink(theme, self.role, ink, fill);
         if !light {
-            self.content
-                .paint(ctx, self.rect, self.metrics, ink, hint, self.role);
+            self.content.paint(ctx, self, ink, hint);
         }
         // Rest edge and focus ring share one half-pixel-inset outline. A disabled face's edge
         // dims with the face under the one group alpha, so it reads as the same button,
