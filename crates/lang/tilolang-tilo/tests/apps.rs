@@ -647,9 +647,22 @@ mod cases {
                 }
             }
             let mut v = w.view(&apps.todo, "home", vec![res(&list)]);
-            // The window opens on today, and neither task has a day: the person picks the inbox,
-            // where what is unsorted and open stands, and the task done with is in Done alone.
-            assert!(row_titles(v.tree()).is_empty(), "nothing is due today");
+            // Neither task is due today. The empty day previews only the open task in Inbox.
+            let today = v.tree();
+            let nav = of_kind(today, "ui.NavList");
+            assert_eq!(nav.len(), 1);
+            assert_eq!(text_prop(nav[0], "selected"), "today");
+            let empty = of_kind(today, "ui.EmptyState");
+            assert_eq!(empty.len(), 1);
+            assert_eq!(text_prop(empty[0], "title"), "Nothing planned for today");
+            assert!(of_kind(today, "ui.ListItem").is_empty(), "no tasks due today");
+
+            let cards = of_kind(today, "ui.Card");
+            assert_eq!(cards.len(), 1);
+            assert_eq!(text_prop(cards[0], "title"), "Inbox");
+            assert_eq!(row_titles(cards[0]), ["eggs"]);
+            assert_eq!(of_kind(today, "ui.ListRow").len(), 1, "only the preview has a row");
+
             choose(&v, "inbox");
             v.poll_patches().unwrap();
             assert_eq!(row_titles(v.tree()), ["eggs"]);

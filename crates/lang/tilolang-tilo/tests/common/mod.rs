@@ -77,6 +77,8 @@ pub const TASKS_SOURCE: &str = concat!(
     include_str!(
         "../../../../../apps/tl/tasks/0016-a-task-that-changed-since-you-looked.scenario.tl"
     ),
+    "\n",
+    include_str!("../../../../../apps/tl/tasks/0017-an-open-inbox.scenario.tl"),
 );
 
 #[derive(Default)]
