@@ -46,37 +46,12 @@ impl AppBrokerState {
             );
             return;
         }
-        // What moved, by address and by what it says differently: a surface that names the same
-        // actions and differs only in what one says is churn traced to the field, which a person
-        // reading the log can find.
-        let changed: Vec<String> = surface
-            .actions
-            .iter()
-            .filter(|action| !previous.is_some_and(|old| old.actions.contains(action)))
-            .take(8)
-            .map(|action| {
-                let moved = previous
-                    .and_then(|old| {
-                        old.actions
-                            .iter()
-                            .find(|held| held.address == action.address)
-                    })
-                    .map_or_else(
-                        || "new".to_owned(),
-                        |before| Self::difference(before, action),
-                    );
-                format!(
-                    "{}#{} {moved}",
-                    action.address.resource, action.address.action
-                )
-            })
-            .collect();
         tracing::debug!(
             target: "tilo::publications",
             peer,
             app = %surface.app_id,
             actions = surface.actions.len(),
-            changed = ?changed,
+            changed = ?Self::changed_actions(surface, previous),
             "action surface changed"
         );
         self.surfaces_changed();
@@ -109,6 +84,37 @@ impl AppBrokerState {
             tilo_workspace_service::workspaces::providers::Reach::Devices,
             Arc::new(super::action_provider::AppCalls::new(self.itself.clone())),
         );
+    }
+
+    /// Describe up to eight changes in publication order. Validated addresses are unique.
+    /// Build the index only when the debug event needs it: a removal can otherwise scan the
+    /// entire previous surface for every surviving action before the broker answers a read.
+    fn changed_actions(
+        surface: &PublishedSurface,
+        previous: Option<&PublishedSurface>,
+    ) -> Vec<String> {
+        let before: std::collections::HashMap<_, _> = previous
+            .into_iter()
+            .flat_map(|old| &old.actions)
+            .map(|action| (&action.address, action))
+            .collect();
+        surface
+            .actions
+            .iter()
+            .filter_map(|action| {
+                let old = before.get(&action.address).copied();
+                if old == Some(action) {
+                    return None;
+                }
+                let moved =
+                    old.map_or_else(|| "new".to_owned(), |held| Self::difference(held, action));
+                Some(format!(
+                    "{}#{} {moved}",
+                    action.address.resource, action.address.action
+                ))
+            })
+            .take(8)
+            .collect()
     }
 
     /// What `now` says differently from `before`, in the few words a reader needs: the labels it
@@ -161,4 +167,35 @@ impl AppBrokerState {
         drop(published);
         self.surface_republished(peer, &republished, previous.as_ref());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_surface_change_describes_only_current_rows_in_the_order_offered() {
+    use super::tests::catalogue_surface;
+
+    let mut old = catalogue_surface(9, "workspace", "gone");
+    old.actions
+        .extend(catalogue_surface(9, "workspace", "kept").actions);
+    old.actions
+        .extend(catalogue_surface(9, "workspace", "renamed").actions);
+    let mut now = catalogue_surface(9, "workspace", "new");
+    now.actions
+        .extend(old.actions.iter().skip(1).rev().cloned());
+    now.actions.get_mut(1).expect("renamed row").action_label = "Open here".into();
+    assert_eq!(
+        AppBrokerState::changed_actions(&now, Some(&old)),
+        [
+            "new#open new",
+            r#"renamed#open action "Open" -> "Open here""#
+        ],
+    );
+    assert!(AppBrokerState::changed_actions(&now, Some(&now)).is_empty());
+    for n in 0..10 {
+        now.actions
+            .extend(catalogue_surface(9, "workspace", &format!("added-{n}")).actions);
+    }
+    let changes = AppBrokerState::changed_actions(&now, Some(&old));
+    assert_eq!(changes.len(), 8);
+    assert_eq!(changes.last().map(String::as_str), Some("added-5#open new"));
 }
