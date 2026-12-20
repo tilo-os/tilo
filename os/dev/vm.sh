@@ -40,7 +40,7 @@
 #   ./os/dev/vm.sh login [USER PASS]           type both greeter fields
 #   ./os/dev/vm.sh login --passcode-only [PASS] type the installed one-user form
 #   ./os/dev/vm.sh shot NAME                   framebuffer -> $TILO_RUN/NAME.png
-#   ./os/dev/vm.sh type STRING                 type a string (sendkey); `type -` reads it from stdin
+#   ./os/dev/vm.sh type STRING                 type a string (QMP); `type -` reads it from stdin
 #   ./os/dev/vm.sh console                     print the installer/greeter console socket
 #                                             (os/dev/installer-console.py --socket PATH state)
 #   ./os/dev/vm.sh tool PROGRAM [ARGS...]      run a host tool where QEMU lives (distrobox)
@@ -107,25 +107,6 @@ cmd_init_cycle() {
   [ ! -e "$TILO_RUN" ] || rm -r "$TILO_RUN"
   install -d -m 0700 "$TILO_CYCLE_DIR" "$TILO_RUN"
   msg "fresh VM cycle: $TILO_VM_CYCLE ($TILO_CYCLE_DIR)"
-}
-
-# map a single character to a QEMU sendkey keyname
-char_key() {
-  case "$1" in
-    ' ') echo spc;; '-') echo minus;; '.') echo dot;; '/') echo slash;;
-    '_') echo shift-minus;; ':') echo shift-semicolon;; ';') echo semicolon;;
-    '@') echo shift-2;; '=') echo equal;; '+') echo shift-equal;;
-    '|') echo shift-backslash;; '\') echo backslash;;
-    '>') echo shift-dot;; '<') echo shift-comma;; ',') echo comma;;
-    '~') echo shift-grave_accent;; '`') echo grave_accent;;
-    '#') echo shift-3;; '*') echo shift-8;; '&') echo shift-7;;
-    '(') echo shift-9;; ')') echo shift-0;; '!') echo shift-1;;
-    '"') echo shift-apostrophe;; "'") echo apostrophe;;
-    '?') echo shift-slash;;
-    # A capital is its letter's key with Shift held, as on a real keyboard.
-    [[:upper:]]) echo "shift-$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')";;
-    *) echo "$1";;
-  esac
 }
 
 vm_running() { [ -f "$TILO_PIDFILE" ] && inenv "kill -0 \$(cat '$TILO_PIDFILE') 2>/dev/null"; }
@@ -417,22 +398,11 @@ cmd_shot() {
 }
 
 cmd_type() {
-  local s="$*" i c
+  local s="$*"
   # `type -` reads the text from stdin, so a secret typed at a boot prompt
   # never appears in a process list or a caller's logged command line.
   if [ "$s" = "-" ]; then IFS= read -r s || true; fi
-  # QEMU holds a sendkey for 100 ms by default. Sending the next character
-  # sooner makes adjacent keys overlap and the graphical greeter drops input;
-  # use an explicit short hold and leave a small release gap.
-  for ((i=0; i<${#s}; i++)); do
-    c="${s:$i:1}"
-    hmp "sendkey $(char_key "$c") 20" >/dev/null
-    # The installer is intentionally software-rendered in the full-cycle check;
-    # under load its event loop can miss the next key if the release gap is only
-    # 40 ms.  An 80 ms gap remains quick for credentials while making injected
-    # input match a human keyboard reliably.
-    sleep 0.08
-  done
+  printf '%s\n' "$s" | python3 "$TILO_OS_DIR/dev/type-keys.py" "$TILO_QMP"
 }
 
 cmd_keys() { local k; for k in "$@"; do hmp "sendkey $k" >/dev/null; sleep 0.12; done; }
