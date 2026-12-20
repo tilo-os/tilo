@@ -5145,9 +5145,11 @@ test('dock hover follows distance on both axes without moving its layout or swal
       let reads = 0;
       item.getBoundingClientRect = function() { reads++; return rect.call(this); };
       // Use real browser frames, but sample the wave at a known interval.
-      // Under load a single frame can span the entire return.
+      // Starting a fresh wave samples performance.now() between frames.
+      // Keep both clocks together even if a worker stalls during the sweep.
       const request = window.requestAnimationFrame;
       let now = performance.now();
+      Object.defineProperty(performance, 'now', {configurable:true, value:() => now});
       window.requestAnimationFrame = callback => request.call(window, () => callback(now));
       const tick = (step = 1000 / 60) => {
         now += step;
@@ -5181,6 +5183,7 @@ test('dock hover follows distance on both axes without moving its layout or swal
         const rested = sizes(${vertical})[2];
         return {sweepReads, returning, resumed, peak, rested, badge, exit, next};
       } finally {
+        delete performance.now;
         window.requestAnimationFrame = request;
         delete item.getBoundingClientRect;
         move('pointerover', 0);
