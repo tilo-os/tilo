@@ -4662,3 +4662,64 @@ fn calculator_key_states(h: u32, key: &str, receiver: &str, act: impl Fn(Json) -
     }
     cleared
 }
+
+#[test]
+fn settings_accent_names_follow_the_painted_choices() {
+    let files = files_json(&app_files());
+    for (locale, page, names) in [
+        (
+            "en-US",
+            ">Appearance<",
+            "Red|Orange|Amber|Olive|Green|Teal|Cyan|Sky blue|Blue|Violet|Magenta|Pink",
+        ),
+        (
+            "de-DE",
+            ">Erscheinungsbild<",
+            "Rot|Orange|Bernstein|Olivgrün|Grün|Türkis|Cyan|Himmelblau|Blau|Violett|Magenta|Rosa",
+        ),
+    ] {
+        for width in [355, 1280] {
+            let options = serde_json::json!({"width":width,"height":800,"locale":locale});
+            let app: Json = serde_json::from_str(&tilolang_web::web_open_app(
+                &files,
+                "apps/tl/settings",
+                &options.to_string(),
+            ))
+            .unwrap();
+            let h = handle(&app);
+            let initial: Json = serde_json::from_str(&tilolang_web::web_set_reading(
+                h,
+                "settings/appearance",
+                r#"{"text_scale":1.0,"ui_scale":1.0}"#,
+            ))
+            .unwrap();
+            let nav = button_with_label(initial["body"].as_str().unwrap(), page);
+            let key = nav
+                .split_once("data-k=\"")
+                .unwrap()
+                .1
+                .split('"')
+                .next()
+                .unwrap();
+            let cmd = serde_json::json!({"kind":"fire","event":"select","level":"root","key":key});
+            let pane: Json =
+                serde_json::from_str(&tilolang_web::web_act(h, &cmd.to_string())).unwrap();
+            let body = pane["body"].as_str().unwrap();
+            let choices: Vec<_> = body
+                .split("<button ")
+                .filter_map(|s| s.split_once('>'))
+                .map(|(tag, _)| tag)
+                .filter(|tag| tag.contains("class=\"w-swatch"))
+                .collect();
+            assert_eq!(choices.len(), 12, "{locale} {width}");
+            for (i, (tag, name)) in choices.iter().zip(names.split('|')).enumerate() {
+                assert!(
+                    tag.contains(&format!("title=\"{name}\" aria-label=\"{name}\"")),
+                    "{locale} {width} {tag}"
+                );
+                assert!(tag.contains(&format!("data-val=\"{i}\"")));
+            }
+            assert!(tilolang_web::web_close_app(h));
+        }
+    }
+}
