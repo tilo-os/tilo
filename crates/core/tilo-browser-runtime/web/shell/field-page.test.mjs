@@ -4646,15 +4646,19 @@ test('the compact shelf fits pins and a running app at both ends without losing 
 async function floatingDock(t, count, scales) {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const grip = '<div class="w-drawing" data-drag-start style="flex:none;width:12px;height:48px"></div>';
-  const body = scales.map(scale => '<div class="w-chrome-body rounded" data-edge="bottom" style="margin:10px;max-width:calc(100% - 20px)">' +
-    '<div class="w-scroll strip across"><div class="w-row" style="gap:0">' + grip + '<div class="w-drag-run" data-reorder>' +
+  // The editor leaves handles beside the strip even when the run overflows.
+  const body = editing => scales.map(scale => '<div class="w-chrome-body rounded" data-edge="bottom" style="margin:10px;max-width:calc(100% - 20px)">' +
+    '<div class="w-row" style="gap:0">' + (editing ? grip : '') +
+    '<div class="w-scroll strip across"><div class="w-row" style="gap:0">' + (editing ? '' : grip) +
+    '<div class="w-drag-run" data-reorder>' +
     Array.from({length:count}, (_,i) => '<div class="w-part" data-run-item><div class="w-layer">' +
       '<div class="w-magnify tiled" data-fixed style="zoom:' + scale + ';--grow:0">' +
       '<button class="w-btn tile large icon-only" aria-label="App ' + i + '">' + i + '<span class="w-badge">3</span></button></div></div></div>').join('') +
-    '</div>' + grip + '</div></div></div>').join('');
+    '</div>' + (editing ? '' : grip) + '</div></div>' + (editing ? grip : '') + '</div></div>').join('');
   const tab = await fixture(t, `
     export default function init() {}
-    export function web_open_app() { return JSON.stringify({ok:true, handle:1, body:${JSON.stringify(body)}}); }
+    export function web_open_app() { return JSON.stringify({ok:true, handle:1, body:${JSON.stringify(body(false))}}); }
+    export function web_set_reading() { return JSON.stringify({ok:true, body:${JSON.stringify(body(true))}}); }
     export function web_resize() { return '{}'; }
     export function web_close_app() {}
   `);
@@ -4663,7 +4667,7 @@ async function floatingDock(t, count, scales) {
   await tab.evaluate(`(async () => {
     const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
-    await new Promise(onReady => mountTilolangApp({container:document.body, appDir:'apps/tl/shell',
+    await new Promise(onReady => window.app = mountTilolangApp({container:document.body, appDir:'apps/tl/shell',
       appId:'so.tilo.shell', client:{onChanges(){return ()=>{};}}, onReady}));
     window.lane = document.querySelector('.w-scroll');
     window.face = () => lane.querySelector('button').getBoundingClientRect().width;
@@ -4687,6 +4691,27 @@ test('resizing the floating dock grows the artwork and keeps unread counts clear
   // At 145%, match the native 40px control with its 46px painted face.
   const [art,,,slot] = sizes[3];
   assert.ok(Math.abs(art - 46) < 1 && Math.abs(slot - 58) < 1);
+});
+
+test('a packed dock keeps its dimensions in the editor and never shrinks as the grip grows', async t => {
+  const scales = [1.1, 1.2, 1.3, 1.45, 1.6];
+  const {tab} = await floatingDock(t, 20, scales);
+  const measure = () => tab.evaluate(`Array.from(document.querySelectorAll('.w-scroll'), strip => {
+    const app = strip.querySelector('button');
+    return [app.getBoundingClientRect().width, app.parentElement.getBoundingClientRect().width,
+      app.querySelector('.w-badge').getBoundingClientRect().width, strip.scrollWidth > strip.clientWidth];
+  })`);
+  const sizes = await measure();
+  assert.equal(sizes.length, scales.length);
+  assert.equal(sizes[0][3], false);
+  assert.equal(sizes.at(-1)[3], true);
+  for (let i = 1; i < sizes.length; i++) {
+    assert.ok(sizes[i][0] > sizes[i-1][0], 'the artwork grows through the fit boundary');
+    assert.ok(sizes[i][1] >= sizes[i-1][1], 'the space per shortcut never contracts');
+  }
+  await tab.evaluate("app.setReading('layout', 'edit')");
+  await tab.waitFor("!document.querySelector('.w-scroll [data-drag-start]')", {timeout:3000});
+  assert.deepEqual(await measure(), sizes, 'editing keeps the same art, slot, badge and overflow');
 });
 
 test('a busy floating dock fits the last app and recovers its preferred size on a wider display', async t => {

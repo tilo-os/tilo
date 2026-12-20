@@ -2286,23 +2286,27 @@ function packageAudio(surface, read, send, notify) {
 // List rows get a dedicated grip so scrolling and nested actions (such as
 // Remove) remain independent. A dock tile is itself the handle.
 function prepareRuns(root) {
+  let desktopDocks;
   for (const run of root.querySelectorAll('.w-drag-run[data-reorder]')) {
     const vertical = run.hasAttribute('data-vertical');
-    // Share the available span between the tiles. A floating desktop
-    // shelf can spend its optical padding before it starts scrolling.
-    // Compact touch shelves omit the resize handles and keep full targets.
+    // Desktop grips move outside the scrolling strip in the editor.
+    // Secondary shelves borrow the same sizing even when their grips
+    // are hidden. Compact layouts keep their full touch targets.
     const lane = run.closest('.w-chrome-body.rounded .w-scroll');
-    if (lane?.querySelector('.w-drawing[data-drag-start]')) {
+    if (lane) {
+      desktopDocks ??= !!root.querySelector('.w-chrome-body .w-drawing[data-drag-start]');
+    }
+    if (lane && desktopDocks) {
       const tiles = lane.querySelectorAll('.w-magnify.tiled:not([data-landing])');
       const scale = Number(tiles[0]?.style.zoom);
       if (tiles.length && scale) {
         const span = vertical ? 'var(--dock-height, 100vh)' : 'var(--dock-width, 100vw)';
         const gap = 4 * (tiles.length - 1);
         lane.style.setProperty('--dock-scale', scale);
-        // Leave room for the frame, two grips and margins. The large
-        // tile can give up to ten pixels of its resting fifty.
-        lane.style.setProperty('--dock-trim',
-          `clamp(0px, 50px - (${span} - ${60 + gap}px) / ${tiles.length * scale}, 10px)`);
+        // Leave room for the frame, two grips and margins. The tile
+        // decides how much padding to spend before the strip scrolls.
+        lane.style.setProperty('--dock-room',
+          `calc((${span} - ${60 + gap}px) / ${tiles.length * scale})`);
       }
     }
     const shortcuts = vertical ? 'Alt+ArrowUp Alt+ArrowDown' : 'Alt+ArrowLeft Alt+ArrowRight';

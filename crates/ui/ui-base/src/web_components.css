@@ -6492,8 +6492,9 @@ dialog.w-emoji-pane {
 .w-chrome-body[data-edge="bottom"] .w-magnify:not(.tiled) { padding-bottom: 8px; }
 .w-chrome-body[data-edge="leading"] .w-magnify:not(.tiled) { padding-left: 8px; }
 .w-chrome-body[data-edge="trailing"] .w-magnify:not(.tiled) { padding-right: 8px; }
-.w-magnify.tiled { padding: var(--tile-inset, 2px 4px 6px); --half: 22px; }
-.w-magnify.tiled > .w-btn.tile {
+.w-magnify.tiled {
+  padding: var(--tile-inset, 2px 4px 6px);
+  --half: 22px;
   /* The shell budgets 26, 32 or 40px including the eight pixels of
      padding. Keep the roomier faces for compact and unscaled controls. */
   --preferred: 36px;
@@ -6501,8 +6502,10 @@ dialog.w-emoji-pane {
   /* Ease out the extra target area as zoom grows. Keep a quarter of
      the face scaling throughout the resize so it never stalls. */
   --target: calc(var(--preferred) * (.75 / var(--dock-scale, 1) + .25));
-  --face: clamp(var(--minimum), var(--target), min(var(--preferred), var(--available-face, 42px)));
-  width: var(--face); height: var(--face); border: 0;
+  --face: clamp(var(--minimum), var(--target), var(--preferred));
+  & > .w-btn.tile {
+    width: var(--art, var(--face)); height: var(--art, var(--face)); border: 0;
+  }
 }
 /* A lifted mark must never steal a click from the workspace above it. */
 .w-magnify.tiled::before, .w-magnify.tiled > .w-btn.tile > * { pointer-events: none; }
@@ -6510,14 +6513,16 @@ dialog.w-emoji-pane {
   border-radius: 25%;
   outline-offset: 1px;
 }
-.w-magnify.tiled > .w-btn.tile.small { --preferred: 30px; --minimum: 18px; }
-.w-magnify.tiled > .w-btn.tile.large { --preferred: 42px; --minimum: 32px; }
+.w-magnify.tiled:has(> .w-btn.tile.small) { --preferred: 30px; --minimum: 18px; }
+.w-magnify.tiled:has(> .w-btn.tile.large) { --preferred: 42px; --minimum: 32px; }
 @media not (any-pointer: coarse) {
-  /* Spend four of the ten pixels on the side insets so the artwork
-     stays legible. Keep the badge and running mark gutters intact. */
+  /* Fit the actual scaled face. Trimming a nominal 50px tile a second
+     time can make the shelf shrink as its resize handle grows. */
   .w-magnify.tiled:not([data-landing]):has(> .w-btn.tile.large) {
-    --space: calc(4px - .2 * var(--dock-trim, 0px));
-    --available-face: calc(42px - .6 * var(--dock-trim, 0px));
+    --slot: max(40px, var(--dock-room, 50px));
+    --trim: max(0px, var(--face) + 8px - var(--slot));
+    --space: max(2px, 4px - .25 * var(--trim));
+    --art: min(var(--face), var(--slot) - 2 * var(--space));
     --tile-inset: 2px var(--space) 6px;
     [data-edge="top"] & { --tile-inset: 6px var(--space) 2px; }
     [data-edge="leading"] & { --tile-inset: var(--space) 2px var(--space) 6px; }
