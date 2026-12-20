@@ -354,7 +354,7 @@ html, body {
     flex: none; margin: 0; width: 28px; height: 28px;
     &:focus-visible { outline-offset: -2px; }
   }
-  @media (pointer: coarse) {
+  @media (any-pointer: coarse) {
     & .w-chip { height: 46px; }
     & .w-chip-rm { width: 44px; height: 44px; }
   }
@@ -409,10 +409,10 @@ html, body {
       & > .w-rule + .w-row > .w-btn {
         flex: 1 1 0; min-width: 0; height: auto; min-height: 32px;
         padding: 6px; white-space: normal;
-        @media (pointer: coarse) { min-height: 44px; }
+        @media (any-pointer: coarse) { min-height: 44px; }
       }
     }
-    @media (pointer: coarse) {
+    @media (any-pointer: coarse) {
       & :is(.w-btn, .w-list-row.interactive) { min-height: 44px; }
     }
     @media (prefers-reduced-motion: no-preference) {
@@ -424,7 +424,7 @@ html, body {
   & > .w-btn.icon-only { width: 32px; height: 32px; }
   & > .w-spacer:last-child { display: none; }
   & > .w-text { min-width: 0; overflow-wrap: anywhere; }
-  @media (pointer: coarse) {
+  @media (any-pointer: coarse) {
     & > .w-menu-wrap > .w-btn, & > .w-btn.icon-only { height: 44px; }
     & > .w-btn.icon-only { width: 44px; }
   }
@@ -547,7 +547,7 @@ html, body {
   padding: 6px 0;
   line-height: 1.45;
   font-size: 15px;
-  @media (pointer: coarse) { font-size: 16px; }
+  @media (any-pointer: coarse) { font-size: 16px; }
   &:focus { border-color: transparent; box-shadow: none; }
   &::placeholder { color: var(--tilo-text-dim); opacity: 1; }
 }
@@ -597,7 +597,7 @@ html, body {
   & > .w-btn.primary:hover:not(:disabled) {
     opacity: 0.88;
   }
-  @media (pointer: coarse) {
+  @media (any-pointer: coarse) {
     & > .w-btn.icon-only {
       width: 44px;
       height: 44px;
@@ -3439,11 +3439,23 @@ button.w-change-mark {
   width: 44px; height: 44px; color: var(--tilo-text-dim);
 }
 @supports selector(:popover-open) {
-  @media (hover: none) {
+  /* A touchscreen can share a laptop with a trackpad. Keep a direct
+     route to actions even when the primary pointer can hover. */
+  @media (hover: none), (any-pointer: coarse) {
     .w-msg-head:has(> .w-msg-more) { padding-inline-end: 40px; min-height: 24px; }
     :is(.w-msg-head, .w-msg.grouped) > .w-msg-more { display: inline-flex; }
     .w-msg.grouped:has(> .w-msg-more) { padding-inline-end: 48px; min-height: 44px; }
     .w-msg:has(> .w-msg-head > .w-msg-more, > .w-msg-more) > .w-hover-toolbar:not(:popover-open) { display: none; }
+  }
+  @position-try --beside-message {
+    margin: 0;
+    inset: auto;
+    right: calc(anchor(left) + 8px);
+    top: clamp(12px, anchor(center) - 80px, 100% - 380px);
+  }
+  .w-msg:has(> .w-hover-toolbar:popover-open) {
+    anchor-scope: --message-actions;
+    & .w-msg-more { anchor-name: --message-actions; }
   }
   .w-msg > .w-hover-toolbar:popover-open {
     position: fixed; inset: auto 0 max(12px, env(safe-area-inset-bottom)); margin: 0 auto;
@@ -3511,6 +3523,24 @@ button.w-change-mark {
       &::backdrop {
         transition: background-color var(--tilo-fade, 110ms) ease;
         @starting-style { background-color: transparent; }
+      }
+    }
+    /* The native popover trigger is the anchor. On a large screen keep
+       actions next to the message, flipping above it near the bottom. */
+    @media (min-width: 720px) and (min-height: 480px) {
+      @supports (position-try-fallbacks: flip-block) and (anchor-scope: --message-actions) {
+        position-anchor: --message-actions;
+        inset: auto;
+        top: calc(anchor(bottom, 50%) + 8px);
+        left: clamp(12px, anchor(center, 50%) - 150px, 100% - 312px);
+        margin: 0 0 12px;
+        width: 300px;
+        max-height: 368px;
+        position-try-fallbacks: flip-block, --beside-message, --beside-message flip-inline;
+        &::backdrop { background: transparent; }
+        @media (prefers-reduced-motion: no-preference) {
+          @starting-style { translate: 0 3px; }
+        }
       }
     }
   }
@@ -3814,7 +3844,7 @@ button.w-change-mark {
         background: transparent;
       }
       &:hover:enabled { background: var(--tilo-hover); }
-      @media (pointer: coarse) {
+      @media (any-pointer: coarse) {
         width: 44px;
         height: 44px;
       }
@@ -3826,7 +3856,7 @@ button.w-change-mark {
         &:active:enabled > .tilo-glyph { transform: scale(.85); transition-duration: 65ms; }
       }
     }
-    @media (pointer: coarse) { margin-inline-start: -11px; }
+    @media (any-pointer: coarse) { margin-inline-start: -11px; }
   }
   /* Line up step descriptions with the disclosure labels, including
      the active step while completed work is collapsed. */
@@ -3867,7 +3897,7 @@ button.w-change-mark {
         min-height: 36px;
         gap: 8px;
         padding-inline-end: 6px;
-        @media (pointer: coarse) { min-height: 44px; }
+        @media (any-pointer: coarse) { min-height: 44px; }
         & > .w-row-icon {
           width: 16px;
           height: 16px;
@@ -3908,7 +3938,7 @@ button.w-change-mark {
   }
   & > .w-msg > .w-reading { font-size: 16px; line-height: 1.55; }
   @container conversation (width >= 480px) {
-    @media (hover: hover) {
+    @media (hover: hover) and (not (any-pointer: coarse)) {
       & > .w-msg:has(> .w-hover-toolbar) > .w-msg-head { max-width: 40%; }
       & > .w-msg[data-mine="1"]:not([data-agent]) > .w-msg-head { align-self: flex-end; }
       & > .w-msg.grouped[data-mine="1"]:not([data-agent]) > .grouped-time { margin-inline-end: 0; }
@@ -3954,7 +3984,7 @@ button.w-change-mark {
       /* On desktop keep single-click actions in a stable row under the
          prompt. The time remains visible when the pointer moves away. */
       @container conversation (width >= 480px) {
-        @media (hover: hover) {
+        @media (hover: hover) and (not (any-pointer: coarse)) {
           display: grid;
           grid-template-columns: minmax(0, 1fr) auto;
           align-items: center;

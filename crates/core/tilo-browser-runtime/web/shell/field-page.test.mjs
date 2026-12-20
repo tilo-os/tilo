@@ -7598,6 +7598,52 @@ test('own prompts keep actions beside the text on touch and below it on desktop'
   assert.deepEqual(result, {desktop:true,narrow:true,stamped:true,action:'reply-next'});
 });
 
+test('a touch laptop keeps message actions beside their prompt even with a mouse connected', async t => {
+  const tab = await fixture(t, null, {}, {
+    args: ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=6'],
+  });
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:800,height:600,deviceScaleFactor:1,mobile:false});
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    document.body.innerHTML = '<div data-tl-app="so.tilo.assistant"><div class="w-vlist" data-page-column data-dialogue>' +
+      '<div class="w-msg w-list-item" data-mine="1"><div class="w-msg-head"><time class="w-msg-time">10:00</time>' +
+      '<button class="w-btn icon-only w-msg-more">More</button></div><article class="w-reading">Update</article>' +
+      '<div class="w-hover-toolbar" popover="auto">' +
+      ['Copy','Reply','Fork','Edit','Pin','Delete'].map(label =>
+        '<button class="w-btn icon-only" aria-label="' + label + '"></button>').join('') + '</div></div>' +
+      '<div class="w-msg" data-agent><div class="w-row"><button class="w-btn icon-only" data-icon="copy"></button>' +
+      '<button class="w-btn icon-only" data-icon="reply"></button></div></div></div></div>';
+    window.more = document.querySelector('.w-msg-more');
+    window.menu = document.querySelector('.w-hover-toolbar');
+    more.popoverTargetElement = menu;
+    menu.dataset.excerpt = 'Update';
+    menu.dataset.stamp = '10:00';
+    window.list = document.querySelector('.w-vlist');
+    list.style.cssText='position:fixed;left:40px;width:690px';
+  })()`);
+  for (const [top,dir] of [[20,'ltr'],[275,'ltr'],[275,'rtl'],[470,'ltr']]) {
+    const result = await tab.evaluate(`(async()=>{
+      list.style.top = '${top}px';
+      list.dir = '${dir}';
+      const trigger = more.getBoundingClientRect();
+      const reply = document.querySelector('[data-icon="reply"]').getBoundingClientRect();
+      const reachable = document.elementFromPoint(trigger.x + 22, trigger.y + 22) === more;
+      more.focus();
+      more.click();
+      const box = menu.getBoundingClientRect();
+      await Promise.all(menu.getAnimations().map(a=>a.finished));
+      const last = menu.lastElementChild.getBoundingClientRect();
+      const gap = Math.max(trigger.top-box.bottom, box.top-trigger.bottom, trigger.left-box.right, box.left-trigger.right);
+      menu.hidePopover();
+      return {reachable, targets:[trigger,reply,last].every(r=>r.width>=44 && r.height>=44),
+        fits:box.left>=0 && box.top>=0 && box.right<=innerWidth && box.bottom<=innerHeight && last.bottom<=box.bottom,
+        adjacent:gap>=0 && gap<=12};
+    })()`);
+    assert.deepEqual(result, {reachable:true,targets:true,fits:true,adjacent:true}, `${top} ${dir}`);
+  }
+});
+
 test('touch actions open for one message and keep their target across a streaming update', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const more = '<button type="button" class="w-btn icon-only w-msg-more" data-stop-prop="true">…</button>';
