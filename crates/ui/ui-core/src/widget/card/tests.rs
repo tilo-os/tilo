@@ -308,7 +308,11 @@ fn a_draggable_tile_keeps_its_details_on_the_row_baseline() {
         Box::new(Card::from_props(
             name,
             CardProps {
-                body: vec![Box::new(DragSource::new("source", body, name, name))],
+                // Files explicitly fills the tile with its drag source.
+                body: vec![Box::new(crate::widget::Fitted::new(
+                    Box::new(DragSource::new("source", body, name, name)),
+                    Fit::fill(1.0),
+                ))],
                 tools: vec![Box::new(Button::new("pick", "Select"))],
                 ..CardProps::default()
             },

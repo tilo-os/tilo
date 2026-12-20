@@ -104,7 +104,6 @@ impl Described for Card {
         let column = body.into_iter().fold(
             crate::widget::arrange::Stack::stack()
                 .fill_width()
-                .stretch_content()
                 .gap(Rhythm::Related)
                 .with_id(key.to_owned()),
             |column, part| column.push_part(crate::widget::arrange::Part::new(part)),
