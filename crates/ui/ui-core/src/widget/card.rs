@@ -573,6 +573,7 @@ pub struct Card {
     header_count: Option<usize>,
     accessible_name: Option<String>,
     selected: bool,
+    compact: bool,
 }
 
 impl Card {
@@ -596,6 +597,7 @@ impl Card {
             header_count: None,
             accessible_name: None,
             selected: false,
+            compact: false,
         }
     }
 
@@ -866,7 +868,11 @@ impl Widget for Card {
         // A card with corner tools pads the content column inside the layers.
         // The toolbar can then reach the edges without covering the artwork
         // or making the card taller. Keep any header and footer inset.
-        let inset = tilo_ui_base::num::f32_of_f64(m.padding);
+        let inset = if self.compact && !self.has_tools {
+            theme.tokens.spacing.rhythm.related
+        } else {
+            tilo_ui_base::num::f32_of_f64(m.padding)
+        };
         let pad = if self.has_tools { 0.0 } else { inset };
         let stripe_pad = if self.stripe.is_some() {
             tilo_ui_base::num::f32_of_f64(m.stripe)

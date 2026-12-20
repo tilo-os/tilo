@@ -359,7 +359,8 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         let centered = s.preset == .windows and not fitting
         // Settings, time, notifications and profile need four touch targets
         // plus the clock label and gaps, even with a precise pointer attached.
-        let tray_room = reserve + 72.0
+        // The clock grows with text size even when the touch targets stay fixed.
+        let tray_room = reserve + (5.0 * space.rem).max(72.0)
         row(fill, gap: if fitting or centered { .none } else { .sibling }, align: .center) {
             // Balance the move and resize controls against the tray. Opening
             // the inspector must not move a centred app under the pointer.

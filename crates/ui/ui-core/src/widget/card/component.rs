@@ -30,6 +30,8 @@ pub struct CardProps {
     pub item: Option<ResourceId>,
     /// Whether it is the selected one among its peers.
     pub selected: bool,
+    /// Use smaller insets for short choices in a grid. Corner tools keep their clearance.
+    pub compact: bool,
     /// What the card shows, in order.
     #[component(part(default))]
     pub body: Vec<Element>,
@@ -95,6 +97,7 @@ impl Described for Card {
             icon,
             item: _,
             selected,
+            compact,
             body,
             tools,
             activate,
@@ -119,6 +122,7 @@ impl Described for Card {
         };
         let mut card = Self::new(body).selected(selected);
         card.has_tools = has_tools;
+        card.compact = compact;
         if let Some(name) = accessible_name.filter(|name| !name.is_empty()) {
             card = card.with_accessible_name(name);
         }
@@ -151,6 +155,7 @@ impl Described for Card {
             icon,
             item: _,
             selected,
+            compact,
             body: _,
             tools: _,
             activate,
@@ -161,6 +166,10 @@ impl Described for Card {
         self.hover = hover;
         self.middle = middle;
         self.set_selected(selected);
+        if self.compact != compact {
+            self.compact = compact;
+            self.dirty = true;
+        }
         self.set_icon(icon);
         let title = title.filter(|title| !title.is_empty());
         let count = count.map(|count| usize::try_from(count.max(0)).unwrap_or(0));

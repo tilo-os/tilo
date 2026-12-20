@@ -616,12 +616,17 @@ view dock_contents(s: Shell) {
 /// Compare the same controls in Settings and in the live inspector.
 /// These marks are inert. Pressing anywhere on a card chooses its style.
 view window_button_picker(s: Shell) {
+    let compact = space.compact and s.editing == "windows"
     stack(gap: .tight) {
         ui.Text("Window buttons", role: .caption, secondary: true)
-        grid(min: 8rem, gap: .sibling) {
+        grid(min: if compact { 7rem } else { 8rem }, gap: .sibling) {
             for style in cases(WindowButtons) {
                 let chosen = s.window_buttons == style
-                ui.Card(accessible_name: "Window buttons: {style.label()}", selected: chosen) {
+                ui.Card(
+                    accessible_name: "Window buttons: {style.label()}",
+                    selected: chosen,
+                    compact: compact,
+                ) {
                     on activate: set_window_buttons(s, style)
                     body: {
                         stack(gap: .related) {

@@ -234,6 +234,7 @@ fn card_body(
     Box::new(Card::from_props(
         key,
         CardProps {
+            compact: false,
             title: None,
             accessible_name: None,
             count: None,

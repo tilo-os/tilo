@@ -77,6 +77,9 @@ impl WebRender for Card {
         let sel = if props.selected { " selected" } else { "" };
         let click = if interactive { " interactive" } else { "" };
         let _ = write!(out, "<section class=\"w-card{sel}{click}\"");
+        if props.compact && !ctx.has_part("tools") {
+            out.push_str(" data-compact");
+        }
         ctx.write_key_attr(out);
         let drag_res = props
             .item

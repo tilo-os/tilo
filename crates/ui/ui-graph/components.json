@@ -431,6 +431,11 @@
           "name": "selected",
           "doc": "Whether it is the selected one among its peers.",
           "type": "bool"
+        },
+        {
+          "name": "compact",
+          "doc": "Use smaller insets for short choices in a grid. Corner tools keep their clearance.",
+          "type": "bool"
         }
       ],
       "parts": [

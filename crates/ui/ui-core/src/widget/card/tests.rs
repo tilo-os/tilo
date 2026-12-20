@@ -340,3 +340,30 @@ fn a_draggable_tile_keeps_its_details_on_the_row_baseline() {
         "{heights:?}"
     );
 }
+
+#[test]
+fn a_narrow_choice_can_fit_its_preview_without_replacing_the_content() {
+    use tilo_ui_base::component::Described as _;
+
+    let mut card = Card::from_props(
+        "style",
+        CardProps {
+            body: vec![Box::new(Text::new("Compact"))],
+            ..CardProps::default()
+        },
+    );
+    let mut widths = Vec::new();
+    for compact in [false, true, false] {
+        card.set_props(CardProps {
+            compact,
+            ..CardProps::default()
+        });
+        crate::test_support::host_solve(&mut card, 74.0, 72.0);
+        let body = card.parts.children[0].get_rect();
+        assert!(body.x0 >= card.get_rect().x0 && body.x1 <= card.get_rect().x1);
+        widths.push(body.width());
+    }
+    // Two 24-point tiles and their gap must fit on one line.
+    assert!(widths[1] >= 52.0 && widths[1] > widths[0], "{widths:?}");
+    assert_eq!(widths[0], widths[2]);
+}

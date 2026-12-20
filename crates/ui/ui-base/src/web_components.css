@@ -2321,6 +2321,7 @@ button.w-change-mark {
   border: 1px solid var(--tilo-content-edge, var(--tilo-border));
   min-width: 0;
 }
+.w-card[data-compact] { padding: 8px; }
 .w-card.interactive { cursor: pointer; }
 .w-grid > .w-card.interactive { scroll-margin: 4px; }
 @media (prefers-reduced-motion: no-preference) {

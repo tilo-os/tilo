@@ -160,11 +160,18 @@ action dock_look(s: Shell, element: Text, look: DockLook) (label: "Dock style") 
     s.tuned = true
 }
 
+// Two full tiles or three compact icons, with their caption, per column.
+fn style_samples_fit(width: Float, rem: Float) -> Bool {
+    if width < 320.0 { width >= 264.0 and rem <= 14.0 } else { rem <= 16.0 }
+}
+
 // Compare the same shortcuts in each style, without launching them.
 view dock_styles(s: Shell, extra: Option<ExtraDock>, width: Float, height: Float) {
     let current = extra?.look ?? s.dock_look
     // Keep the style names in view below the edge picker in a shallow window.
-    if width < 320.0 or height < 164.0 or space.rem > 16.0 {
+    let narrow = width < 320.0
+    let minimum = if not narrow { 164.0 } else if extra == .none { 428.0 } else { 280.0 }
+    if not style_samples_fit(width, space.rem) or height < minimum {
         ui.ToggleGroup(caption: "Dock style", fill: true) {
             for look in cases(DockLook) {
                 ui.Segment(look.label(), chosen: current == look) {
@@ -176,8 +183,8 @@ view dock_styles(s: Shell, extra: Option<ExtraDock>, width: Float, height: Float
         let edge = extra?.edge ?? s.dock_edge
         // Reserve the same space on all four edges so moving a dock
         // leaves the material picker under the pointer.
-        let roomy = height
-            >= if extra == .none { 440.0 } else { 280.0 } * (space.rem / 14.0).max(1.0)
+        let roomy = not narrow
+            and height >= if extra == .none { 440.0 } else { 280.0 } * (space.rem / 14.0).max(1.0)
         let items = saved_shortcuts(s, extra)
             .filter(i -> extra != .none or i.pinned or s.dock_running)
             .take(3)
@@ -185,7 +192,11 @@ view dock_styles(s: Shell, extra: Option<ExtraDock>, width: Float, height: Float
             ui.Text("Dock style", role: .caption, secondary: true)
             grid(columns: 3, gap: .tight) {
                 for look in cases(DockLook) {
-                    ui.Card(accessible_name: look.label(), selected: current == look) {
+                    ui.Card(
+                        accessible_name: look.label(),
+                        selected: current == look,
+                        compact: narrow,
+                    ) {
                         on activate: dock_look(s, s.editing, look)
                         body: {
                             stack(gap: .tight, align: .center) {
@@ -309,7 +320,8 @@ fn editor_preset_name(preset: ChromePreset) -> Text {
 
 view edit_windows(s: Shell, width: Float) {
     let presets = [ChromePreset.macos, ChromePreset.windows, ChromePreset.tilo]
-    if width < 320.0 or space.rem > 16.0 {
+    let narrow = width < 320.0
+    if not style_samples_fit(width, space.rem) {
         ui.ToggleGroup(caption: "Desktop style", fill: true) {
             for preset in presets {
                 ui.Segment(editor_preset_name(preset), chosen: s.preset == preset) {
@@ -327,7 +339,7 @@ view edit_windows(s: Shell, width: Float) {
                     } else if preset == .windows { "windows" } else { "tilo" }
                     let chosen = s.preset == preset
                     let name = editor_preset_name(preset)
-                    ui.Card(accessible_name: name, selected: chosen) {
+                    ui.Card(accessible_name: name, selected: chosen, compact: narrow) {
                         on activate: apply(s, preset)
                         body: {
                             stack(gap: .related, align: .center) {
@@ -335,8 +347,8 @@ view edit_windows(s: Shell, width: Float) {
                                     workspace_scene(key, chosen),
                                     meaning: .decoration,
                                     motion: .brisk,
-                                    width: .some(68.0),
-                                    height: .some(42.0),
+                                    width: .some(if narrow { 54.0 } else { 68.0 }),
+                                    height: .some(if narrow { 33.0 } else { 42.0 }),
                                 )
                                 ui.Text(name, role: .label, lines: 1, truncate)
                             }
