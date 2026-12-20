@@ -8557,6 +8557,59 @@ test('a touch laptop keeps message actions beside their prompt even with a mouse
   }
 });
 
+test('message sheets release the target while fading and reverse on a second tap', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const body = '<div class="w-list-item w-msg"><div class="w-msg-head">Ada' +
+    '<button class="w-btn w-msg-more">More</button></div><div class="w-reading">Team update</div>' +
+    '<div class="w-hover-toolbar"><button class="w-btn icon-only" aria-label="Reply"></button></div></div>';
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app(){return JSON.stringify({ok:true,handle:1,body:${JSON.stringify(body)}})}
+    export function web_close_app(){}
+  `);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:390,height:720,deviceScaleFactor:1,mobile:false});
+  await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    await new Promise(onReady=>window.app=mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    window.trigger = document.querySelector('.w-msg-more');
+    window.sheet = document.querySelector('.w-hover-toolbar');
+    trigger.focus();
+    trigger.click();
+  })()`);
+  const settle = () => tab.evaluate("Promise.all(sheet.getAnimations().map(a=>a.finished)).then(()=>true)");
+  await settle();
+  const result = await tab.evaluate(`(async()=>{
+    const rect = sheet.getBoundingClientRect();
+    sheet.firstElementChild.focus();
+    sheet.hidePopover();
+    for (const motion of sheet.getAnimations()) {
+      motion.pause();
+      motion.currentTime = motion.effect.getComputedTiming().duration / 2;
+    }
+    await new Promise(requestAnimationFrame);
+    const midway = Number(getComputedStyle(sheet).opacity);
+    const fading = midway > 0 && midway < 1 && sheet.offsetWidth === rect.width &&
+      getComputedStyle(sheet,'::before').content.includes('Team update');
+    const released = document.activeElement === trigger &&
+      !sheet.contains(document.elementFromPoint(rect.x+22,rect.bottom-22));
+    trigger.click();
+    const reversed = Math.abs(Number(getComputedStyle(sheet).opacity)-midway) < .01;
+    return {fading,released,reversed};
+  })()`);
+  assert.deepEqual(result,{fading:true,released:true,reversed:true});
+  await settle();
+  assert.equal(await tab.evaluate("sheet.matches(':popover-open') && getComputedStyle(sheet).opacity === '1'"),true);
+  await tab.evaluate("new Promise(done=>{sheet.addEventListener('toggle',()=>done(true),{once:true});sheet.hidePopover()})");
+  await settle();
+  assert.equal(await tab.evaluate("!sheet.hasAttribute('popover') && !sheet.offsetWidth"),true);
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  assert.equal(await tab.evaluate(`trigger.click(); sheet.getBoundingClientRect(); sheet.hidePopover(); sheet.offsetWidth`),0);
+  await tab.evaluate('app.dispose()');
+});
+
 test('touch actions open for one message and keep their target across a streaming update', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const more = '<button type="button" class="w-btn icon-only w-msg-more" data-stop-prop="true">…</button>';

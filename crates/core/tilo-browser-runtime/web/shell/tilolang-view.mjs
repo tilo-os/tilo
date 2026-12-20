@@ -9492,12 +9492,19 @@ export function mountTilolangApp({
       for (const group of tools.querySelectorAll('details.w-menu-group[open]')) group.open = false;
     }
     if (!tools.matches('.w-msg > .w-hover-toolbar[popover]')) return;
-    // Restore normal hover behavior if the primary input device changes.
-    tools.removeAttribute('aria-orientation');
-    delete tools.dataset.excerpt;
-    delete tools.dataset.stamp;
-    tools.removeAttribute('popover');
     if (tools.querySelector(':scope > .w-menu-wrap.open')) sendWebCmd({kind: 'menu_close'});
+    // Let native dismissal return focus immediately. Keep the excerpt and
+    // sheet layout for the exit, even if the app redraws the message.
+    function restoreToolbar() {
+      if (tools.matches(':popover-open')) return;
+      tools.removeAttribute('aria-orientation');
+      delete tools.dataset.excerpt;
+      delete tools.dataset.stamp;
+      tools.removeAttribute('popover');
+    }
+    const exit = tools.getAnimations().find(a => a.transitionProperty === 'overlay');
+    if (exit) exit.finished.then(restoreToolbar, restoreToolbar);
+    else restoreToolbar();
   }, true);
 
   // Clipboard writes must start in the click gesture. A streamed reply may
