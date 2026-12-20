@@ -2654,7 +2654,11 @@ button.w-change-mark {
     translate: 0 -50%;
     display: flex;
     flex-direction: column;
-    width: 32px;
+    --strip: 32px;
+    --reveal: inset(-24px -24px -24px calc(100% - var(--strip)) round 14px);
+    &:dir(rtl) { --reveal: inset(-24px calc(100% - var(--strip)) -24px -24px round 14px); }
+    @media (pointer: coarse) { --strip: 52px; }
+    width: var(--strip);
     max-height: 68%;
     padding: 6px 4px;
     border-radius: 14px;
@@ -2662,58 +2666,76 @@ button.w-change-mark {
     scrollbar-width: none;
     overscroll-behavior: contain;
     & > button {
-      display: flex;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) calc(var(--strip) - 8px);
       flex: none;
       align-items: center;
-      justify-content: center;
       min-height: 32px;
       background: transparent;
-      color: var(--tilo-text-dim);
+      color: var(--tilo-text);
+      font: inherit;
+      font-size: 13px;
       border: 0;
       border-radius: 9px;
       padding: 0;
       cursor: pointer;
       &:focus-visible { outline-offset: -2px; }
+      &::before {
+        content: attr(aria-label);
+        opacity: 0;
+        grid-row: 1;
+        grid-column: 1;
+        padding-inline: 10px 6px;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        text-align: start;
+      }
+      &[data-preview]::before { content: attr(data-preview); }
       &::after {
         content: "";
-        flex: none;
-        width: 12px;
+        grid-column: 2;
+        grid-row: 1;
+        justify-self: center;
+        width: 19px;
+        transform: scaleX(.63);
         height: 3px;
-        background: currentColor;
+        background: var(--tilo-text-dim);
         border-radius: 4px;
         opacity: .42;
       }
       &[aria-current], &:is(:hover,:focus-visible) {
         color: var(--tilo-accent-ink, var(--tilo-accent));
-        &::after { width: 19px; opacity: 1; }
+        &::after { background: currentColor; transform: none; opacity: 1; }
       }
+      &[aria-current] { font-weight: 600; }
       @media (pointer: coarse) { min-height: 44px; }
     }
-    @media (pointer: coarse) { width: 52px; }
     &:is(:hover:not([data-dismissed]), :has(:focus-visible), [data-touch]) {
       width: 300px;
       background: var(--tilo-ground);
       box-shadow: 0 0 0 1px var(--tilo-border), 0 6px 24px #0002;
       & > button {
-        padding-inline: 10px 3px;
-        gap: 12px;
-        font-size: 13px;
         &:is(:hover,:focus-visible) { background: var(--tilo-selected); }
-        &::before {
-          content: attr(aria-label);
-          overflow: hidden;
-          white-space: nowrap;
-          text-overflow: ellipsis;
-          flex: 1;
-          text-align: start;
-        }
+        &::before { opacity: 1; }
       }
     }
     @media (prefers-reduced-motion: no-preference) {
-      transition: background-color var(--tilo-fade) ease, box-shadow var(--tilo-fade) ease;
+      /* Uncover a panel of fixed measure. Only the visible strip takes
+         pointer input, and the marks stay centred throughout a reversal. */
+      width: 300px;
+      clip-path: var(--reveal);
+      /* Keep an opaque surface between the two sets of words until the
+         reveal has closed, including when the pointer changes direction. */
+      transition: clip-path var(--tilo-move, 160ms) var(--tilo-settle, ease-out),
+        background-color 0s var(--tilo-move, 160ms), box-shadow var(--tilo-fade, 120ms) ease;
+      &:is(:hover:not([data-dismissed]), :has(:focus-visible), [data-touch]) {
+        transition-delay: 0s;
+        clip-path: inset(-24px round 14px);
+      }
       & > button { transition: color var(--tilo-fade) ease, background-color var(--tilo-fade) ease; }
-      & > button::after { transition: width var(--tilo-fade) ease, opacity var(--tilo-fade) ease; }
-      & > button::before { animation: prompt-in var(--tilo-fade) ease-out; }
+      & > button::after { transition: transform var(--tilo-fade) ease, opacity var(--tilo-fade) ease; }
+      & > button::before { transition: opacity var(--tilo-fade, 120ms) ease; }
     }
   }
 }
@@ -2795,6 +2817,7 @@ button.w-change-mark {
         -webkit-box-orient: vertical;
         overflow: hidden;
       }
+      &[data-preview]::after { content: attr(data-preview); }
       &[aria-current] {
         color: var(--tilo-accent-ink);
         background: var(--tilo-selected);
@@ -2809,7 +2832,6 @@ button.w-change-mark {
     }
   }
 }
-@keyframes prompt-in { from { opacity: 0; translate: 6px 0; } }
 /* The running step borrows the return button's space. Keep its localized
    action name in the accessibility tree and leave unread navigation intact. */
 .w-conversation > .w-history-jump[data-show~="latest"] > .w-btn:has(.w-current-step) {

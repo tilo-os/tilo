@@ -1284,10 +1284,38 @@ function moveMonthFocus(ev) {
   target.focus();
 }
 
+// Repeated questions often differ only after the first line. Keep the
+// full accessible name and show the words that distinguish nearby drafts.
+function distinguishPrompts(rail) {
+  const shared = new Map();
+  for (const button of rail.children) shared.set(button.getAttribute('aria-label'), 0);
+  // In lexical order a longest common prefix is always beside its match.
+  // Compare distinct titles so repeated turns get the same preview.
+  const entries = [...shared.keys()].sort();
+  for (let i = 1; i < entries.length; i++) {
+    const a = entries[i-1], b = entries[i];
+    let n = 0;
+    while (n < a.length && a[n] === b[n]) n++;
+    if (n < 28) continue;
+    const end = a.lastIndexOf(' ', n - 1);
+    shared.set(a, Math.max(shared.get(a), end));
+    shared.set(b, Math.max(shared.get(b), end));
+  }
+  for (const button of rail.children) {
+    const text = button.getAttribute('aria-label');
+    const start = text.lastIndexOf(' ', 16), end = shared.get(text);
+    if (start > 0 && end - start >= 12) {
+      const preview = text.slice(0, start) + ' … ' + text.slice(end + 1);
+      if (button.dataset.preview !== preview) button.dataset.preview = preview;
+    } else button.removeAttribute('data-preview');
+  }
+}
+
 // Keep only prompts reachable in the loaded page. Reuse the controls as
 // text streams so the reader can keep exploring the index uninterrupted.
 function updatePrompts(list, rail) {
   const prompts = [];
+  let changed = false;
   for (const body of list.querySelectorAll(':scope > .w-msg[data-mine] > .w-reading')) {
     const text = body.textContent.trim().replace(/\s+/g, ' ');
     if (!text) continue;
@@ -1300,10 +1328,17 @@ function updatePrompts(list, rail) {
       rail.append(button);
     }
     const title = text.length > 160 ? text.slice(0, 159) + '…' : text;
-    if (button.getAttribute('aria-label') !== title) button.setAttribute('aria-label', title);
+    if (button.getAttribute('aria-label') !== title) {
+      button.setAttribute('aria-label', title);
+      changed = true;
+    }
     prompts.push(body.parentElement);
   }
-  while (rail.childElementCount > prompts.length) rail.lastElementChild.remove();
+  if (rail.childElementCount > prompts.length) {
+    while (rail.childElementCount > prompts.length) rail.lastElementChild.remove();
+    changed = true;
+  }
+  if (changed && prompts.length >= 3) distinguishPrompts(rail);
   return prompts;
 }
 

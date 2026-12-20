@@ -8416,6 +8416,57 @@ test('a streaming reply copies its visible code once and only confirms successfu
     writes:['const response = ' + 'value'.repeat(28) + ';',code,code,'return 42;','return 42;'], errors:['Fehler','Fehler']});
 });
 
+test('the Assistant question index reveals distinct drafts without moving its marks or covering the closed transcript', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:1080,height:800,deviceScaleFactor:1,mobile:false});
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    const prefix = 'Draft an update for the team that explains the changes to ';
+    const show = questions => app.setReading('thread',
+      '<main class="w-nav-main"><div class="w-docked" style="width:960px;height:680px;flex:none">' +
+      '<div class="w-docked-content"><div class="w-vlist" data-page-column data-follow-end="true">' +
+      questions.map(q=>'<div class="w-msg" data-mine="1"><article class="w-reading">'+q+'</article></div>').join('') +
+      '</div><div class="w-history-jump"><button data-jump="latest">Latest</button></div></div>' +
+      '<div class="w-docked-foot"><textarea class="w-rich-input">Draft</textarea></div></div></main>');
+    try {
+      show([prefix+'installation',prefix+'shortcuts',prefix+'installation']);
+      const rail = app.surface.querySelector('.w-prompts');
+      const [first,second,third] = rail.children;
+      const cases = [];
+      for (const dir of ['ltr','rtl']) {
+        rail.parentElement.dir = dir;
+        for (const a of rail.getAnimations()) a.finish();
+        const box = first.getBoundingClientRect();
+        const y = box.y + box.height / 2;
+        const mark = dir==='ltr' ? box.right-12 : box.left+12;
+        const text = box.left+box.width/2;
+        const hit = x=>document.elementFromPoint(x,y);
+        const idle = hit(mark) === first && !rail.contains(hit(text));
+        first.focus();
+        const reveal = rail.getAnimations().find(a=>a.transitionProperty==='clip-path');
+        reveal.pause();
+        reveal.currentTime = reveal.effect.getTiming().duration/2;
+        const steady = hit(mark) === first;
+        reveal.finish();
+        const label = button=>getComputedStyle(button,'::before').content;
+        cases.push(idle && steady && hit(text) === first && first.ariaLabel === prefix+'installation' &&
+          label(first).includes('installation') && label(first) === label(third) &&
+          label(second).includes('shortcuts') && label(first).length < prefix.length);
+        first.blur();
+        for (const a of rail.getAnimations()) a.finish();
+      }
+      show(['A different question', 'Another', 'Last']);
+      return [...cases, !first.hasAttribute('data-preview') && first.ariaLabel === 'A different question'];
+    } finally { app.dispose(); }
+  })()`);
+  assert.deepEqual(result,[true,true,true]);
+});
+
 test('Assistant jumps between questions without following a streaming reply or losing the draft', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.send('Emulation.setDeviceMetricsOverride',{width:1080,height:800,deviceScaleFactor:1,mobile:false});
