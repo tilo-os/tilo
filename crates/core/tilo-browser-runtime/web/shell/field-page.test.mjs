@@ -8460,11 +8460,17 @@ test('the Assistant question index reveals distinct drafts without moving its ma
         first.blur();
         for (const a of rail.getAnimations()) a.finish();
       }
+      const long = prefix.repeat(4);
+      show([long+'installation',long+'shortcuts','Last']);
+      cases.push(first.ariaLabel.endsWith('installation') && second.ariaLabel.endsWith('shortcuts') &&
+        first.dataset.preview.endsWith('installation') && first.ariaLabel.length <= 160);
+      show([long+'printing',long+'shortcuts','Last']);
+      cases.push(first.ariaLabel.endsWith('printing') && first.dataset.preview.endsWith('printing'));
       show(['A different question', 'Another', 'Last']);
       return [...cases, !first.hasAttribute('data-preview') && first.ariaLabel === 'A different question'];
     } finally { app.dispose(); }
   })()`);
-  assert.deepEqual(result,[true,true,true]);
+  assert.deepEqual(result,[true,true,true,true,true]);
 });
 
 test('Assistant jumps between questions without following a streaming reply or losing the draft', async t => {

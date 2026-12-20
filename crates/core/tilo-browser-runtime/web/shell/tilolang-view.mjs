@@ -1284,11 +1284,18 @@ function moveMonthFocus(ev) {
   target.focus();
 }
 
-// Repeated questions often differ only after the first line. Keep the
-// full accessible name and show the words that distinguish nearby drafts.
+// Compare before shortening. Keep long prompts out of the DOM attributes.
+const promptText = new WeakMap();
+function promptLabel(text) {
+  if (text.length <= 160) return text;
+  const stop = text.lastIndexOf(' ', 159);
+  return text.slice(0, stop >= 120 ? stop : /[\uD800-\uDBFF]/.test(text[158]) ? 158 : 159) + '…';
+}
+
+// Repeated questions often differ only after the first line.
 function distinguishPrompts(rail) {
   const shared = new Map();
-  for (const button of rail.children) shared.set(button.getAttribute('aria-label'), 0);
+  for (const button of rail.children) shared.set(promptText.get(button), 0);
   // In lexical order a longest common prefix is always beside its match.
   // Compare distinct titles so repeated turns get the same preview.
   const entries = [...shared.keys()].sort();
@@ -1302,12 +1309,15 @@ function distinguishPrompts(rail) {
     shared.set(b, Math.max(shared.get(b), end));
   }
   for (const button of rail.children) {
-    const text = button.getAttribute('aria-label');
+    const text = promptText.get(button);
+    let title = promptLabel(text);
     const start = text.lastIndexOf(' ', 16), end = shared.get(text);
     if (start > 0 && end - start >= 12) {
-      const preview = text.slice(0, start) + ' … ' + text.slice(end + 1);
+      const preview = promptLabel(text.slice(0, start) + ' … ' + text.slice(end + 1, end + 162));
+      if (text.length > 160) title = preview;
       if (button.dataset.preview !== preview) button.dataset.preview = preview;
     } else button.removeAttribute('data-preview');
+    if (button.getAttribute('aria-label') !== title) button.setAttribute('aria-label', title);
   }
 }
 
@@ -1327,9 +1337,8 @@ function updatePrompts(list, rail) {
       button.tabIndex = -1;
       rail.append(button);
     }
-    const title = text.length > 160 ? text.slice(0, 159) + '…' : text;
-    if (button.getAttribute('aria-label') !== title) {
-      button.setAttribute('aria-label', title);
+    if (promptText.get(button) !== text) {
+      promptText.set(button, text);
       changed = true;
     }
     prompts.push(body.parentElement);
@@ -1338,7 +1347,7 @@ function updatePrompts(list, rail) {
     while (rail.childElementCount > prompts.length) rail.lastElementChild.remove();
     changed = true;
   }
-  if (changed && prompts.length >= 3) distinguishPrompts(rail);
+  if (changed) distinguishPrompts(rail);
   return prompts;
 }
 
