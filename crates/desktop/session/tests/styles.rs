@@ -590,14 +590,21 @@ fn a_style_chosen_by_a_named_press_draws_within_a_frame_or_two() {
     );
 }
 
-/// Step 4 of shell.md §6, "Two ways to change a layout", without an agent: the layouttop style's
+// The desktop keeps the person's style menu. Wait for the desktop
+// surface and its dock together so a dock from the old layout cannot pass.
+fn desktop_dock(session: &Session) -> Option<(f64, f64, f64, f64)> {
+    crate::common::on_screen(session, "Desktop")?;
+    crate::common::on_screen(session, "Dock")
+}
+
+/// Step 4 of shell.md §6, "Two ways to change a layout", without an agent: the desktop style's
 /// dock rides the foot, and the style's own action `dock_on` — the one its settings control
 /// runs — moves it to the leading edge, and the layout draws the dock there. The settings are the
 /// style's own plain tilolang state with defaults, changed by typed actions, and the change
 /// applies live.
 ///
 /// This fails without the change: before it the desktop had no settings view of its own and no
-/// entry opened one from the layout, so a person could not change where the layouttop's dock rides
+/// entry opened one from the layout, so a person could not change where the desktop's dock rides
 /// from the place they pick the style.
 #[test]
 fn the_desktops_dock_edge_setting_moves_the_dock() {
@@ -608,21 +615,17 @@ fn the_desktops_dock_edge_setting_moves_the_dock() {
     until(&mut session, |session| {
         crate::common::preset_menu(session).is_some()
     });
-    // The layouttop, by the style switch's own action: `show_style` names the view the layout draws
-    // (`Viewing.style`), through the shell's API as the switch's row runs. The desktop's own
-    // bar drops the style menu, so a press on the bar cannot pick it back.
+    // The desktop, by the style switch's own action: `show_style` names the view the layout draws
+    // (`Viewing.style`), through the shell's API as the switch's row runs.
     let mut repl = crate::common::Api::open(&mut session, root.path());
     let (answer, failed) = repl.run(
         &mut session,
         "shell.show_style(shell.viewing, style: \"so.tilo.shell:desktop\")",
     );
-    assert!(!failed, "the layout shows the layouttop: {answer}");
-    until(&mut session, |session| {
-        crate::common::preset_menu(session).is_none()
-    });
+    assert!(!failed, "the layout shows the desktop: {answer}");
     // The dock rides the foot before the setting: its control stands across the bottom edge.
-    let before = crate::common::wait_for(&mut session, "the dock on the foot", |session| {
-        crate::common::on_screen(session, "Dock")
+    let before = crate::common::wait_for(&mut session, "the desktop dock on the foot", |session| {
+        desktop_dock(session)
     });
     assert!(
         before.1 > f64::from(HEIGHT) / 2.0,
@@ -634,7 +637,7 @@ fn the_desktops_dock_edge_setting_moves_the_dock() {
         .run_shell_action("dock_on", vec![serde_json::json!("left")])
         .unwrap_or_else(|why| panic!("the dock moves to the leading edge: {why}"));
     let after = crate::common::wait_for(&mut session, "the dock on the leading edge", |session| {
-        let held = crate::common::on_screen(session, "Dock")?;
+        let held = desktop_dock(session)?;
         (held.0 < f64::from(WIDTH) / 4.0).then_some(held)
     });
     assert!(
@@ -668,11 +671,8 @@ fn the_repl_moves_the_desktops_dock_by_the_styles_own_action() {
         "shell.show_style(shell.viewing, style: \"so.tilo.shell:desktop\")",
     );
     assert!(!failed, "the REPL shows the desktop: {answer}");
-    until(&mut session, |session| {
-        crate::common::preset_menu(session).is_none()
-    });
-    let before = crate::common::wait_for(&mut session, "the dock on the foot", |session| {
-        crate::common::on_screen(session, "Dock")
+    let before = crate::common::wait_for(&mut session, "the desktop dock on the foot", |session| {
+        desktop_dock(session)
     });
     assert!(
         before.1 > f64::from(HEIGHT) / 2.0,
@@ -686,7 +686,7 @@ fn the_repl_moves_the_desktops_dock_by_the_styles_own_action() {
     );
     assert!(!failed, "the REPL moves the dock: {answer}");
     let after = crate::common::wait_for(&mut session, "the dock on the leading edge", |session| {
-        let held = crate::common::on_screen(session, "Dock")?;
+        let held = desktop_dock(session)?;
         (held.0 < f64::from(WIDTH) / 4.0).then_some(held.0)
     });
     assert!(
