@@ -151,7 +151,9 @@ pub fn stream_copy_bound(
             .get(..n)
             .ok_or_else(|| io::Error::other("read() returned a length past the buffer end"))?;
         writer.write_all(chunk)?;
-        hash.update(chunk);
+        if expected_sha256.is_some() {
+            hash.update(chunk);
+        }
         written = written
             .checked_add(u64::try_from(n).map_err(io::Error::other)?)
             .ok_or_else(|| io::Error::other("Source copy length overflows"))?;

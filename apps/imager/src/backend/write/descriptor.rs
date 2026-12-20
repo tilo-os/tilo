@@ -106,7 +106,9 @@ pub fn copy_verify_descriptor(
         if let Err(error) = device.write_all(chunk) {
             return JobResult::WriteFailed(error.to_string());
         }
-        digest.update(&*chunk);
+        if expected_sha256.is_some() {
+            digest.update(&*chunk);
+        }
         written = written.saturating_add(want as u64);
         on_progress(CopyProgress::Writing {
             bytes: written,
