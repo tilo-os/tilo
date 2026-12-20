@@ -883,7 +883,8 @@ pub(crate) fn expand_local_image(
         HeldImage::from(tempfile::tempfile_in(root)?)
     };
     // Bound untrusted input to the largest disk we distribute.
-    expand_image(archive, &mut image.file, 64 << 30, control, progress)?;
+    let size = expand_image(archive, &mut image.file, 64 << 30, control, progress)?;
+    crate::backend::probe::check_image_gpt(&mut image.file, size)?;
     image.file.rewind()?;
     Ok(image)
 }

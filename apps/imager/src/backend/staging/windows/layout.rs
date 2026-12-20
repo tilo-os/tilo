@@ -344,8 +344,13 @@ impl GptHeader {
 
 /// Decodes and CRC-checks the primary GPT header (the sector at LBA 1).
 pub fn parse_gpt_header(sector_buf: &[u8]) -> ParseResult<GptHeader> {
+    parse_gpt_header_at(sector_buf, 1).map(|(header, _)| header)
+}
+
+/// Decode either copy at its actual location and return the other copy's LBA.
+pub(crate) fn parse_gpt_header_at(sector_buf: &[u8], lba: u64) -> ParseResult<(GptHeader, u64)> {
     if sector_buf.get(0..8) != Some(b"EFI PART".as_slice()) {
-        return Err("LBA 1 does not hold a GPT header".into());
+        return Err(format!("LBA {lba} does not hold a GPT header"));
     }
     let header_bytes = usize::try_from(u32_at(sector_buf, 12)?).map_err(|_| "header size")?;
     if header_bytes < 92 || header_bytes > sector_buf.len() {
@@ -362,8 +367,10 @@ pub fn parse_gpt_header(sector_buf: &[u8]) -> ParseResult<GptHeader> {
     if crc32fast::hash(&header) != stored_crc {
         return Err("GPT header checksum mismatch".into());
     }
-    if u64_at(sector_buf, 24)? != 1 {
-        return Err("the GPT header at LBA 1 is not the primary header".into());
+    if u64_at(sector_buf, 24)? != lba {
+        return Err(format!(
+            "the GPT header at LBA {lba} points to a different location"
+        ));
     }
     let entry_bytes = u32_at(sector_buf, 84)?;
     if entry_bytes < 128 || entry_bytes % 8 != 0 || entry_bytes > 4096 {
@@ -373,15 +380,18 @@ pub fn parse_gpt_header(sector_buf: &[u8]) -> ParseResult<GptHeader> {
     if entry_count == 0 || entry_count > 1024 {
         return Err(format!("implausible GPT entry count {entry_count}"));
     }
-    Ok(GptHeader {
-        disk_guid: guid_at(sector_buf, 56)?,
-        first_usable_lba: u64_at(sector_buf, 40)?,
-        last_usable_lba: u64_at(sector_buf, 48)?,
-        entries_lba: u64_at(sector_buf, 72)?,
-        entry_count,
-        entry_bytes,
-        entries_crc: u32_at(sector_buf, 88)?,
-    })
+    Ok((
+        GptHeader {
+            disk_guid: guid_at(sector_buf, 56)?,
+            first_usable_lba: u64_at(sector_buf, 40)?,
+            last_usable_lba: u64_at(sector_buf, 48)?,
+            entries_lba: u64_at(sector_buf, 72)?,
+            entry_count,
+            entry_bytes,
+            entries_crc: u32_at(sector_buf, 88)?,
+        },
+        u64_at(sector_buf, 32)?,
+    ))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

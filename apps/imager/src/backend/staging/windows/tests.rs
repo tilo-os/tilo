@@ -326,6 +326,56 @@ impl Fixture {
     }
 }
 
+#[test]
+fn local_archive_needs_both_partition_tables_even_at_a_clean_frame_boundary() {
+    use crate::release::{DownloadControl, expand_local_image};
+    use ruzstd::encoding::{CompressionLevel, compress_to_vec};
+    use std::io::{Seek, Write};
+
+    for sector in [512, 4096] {
+        let (primary, entries) = gpt(sector, 128, &[]);
+        let mut backup = primary.clone();
+        put(&mut backup, 24, &127_u64.to_le_bytes());
+        put(&mut backup, 32, &1_u64.to_le_bytes());
+        let backup_entries = 127 - entries.len() as u64 / sector;
+        put(&mut backup, 72, &backup_entries.to_le_bytes());
+        put(&mut backup, 16, &[0; 4]);
+        let crc = crc32fast::hash(&backup[..92]);
+        put(&mut backup, 16, &crc.to_le_bytes());
+
+        let mut disk = vec![0; (128 * sector) as usize];
+        disk[450] = 0xee;
+        put(&mut disk, 510, &[0x55, 0xaa]);
+        put(&mut disk, sector as usize, &primary);
+        put(&mut disk, (2 * sector) as usize, &entries);
+        put(&mut disk, (backup_entries * sector) as usize, &entries);
+        put(&mut disk, (127 * sector) as usize, &backup);
+
+        let review = |disk: &[u8]| {
+            let mut archive = tempfile::tempfile().unwrap();
+            archive
+                .write_all(&compress_to_vec(disk, CompressionLevel::Fastest))
+                .unwrap();
+            archive.rewind().unwrap();
+            expand_local_image(archive, &DownloadControl::default(), |_| {})
+        };
+        review(&disk).unwrap();
+        assert!(review(&disk[..512]).is_err());
+        assert!(review(&disk[..(64 * sector) as usize]).is_err());
+        for offset in [
+            sector,
+            sector + 56,
+            2 * sector,
+            backup_entries * sector,
+            127 * sector + 56,
+        ] {
+            disk[offset as usize] ^= 1;
+            assert!(review(&disk).is_err());
+            disk[offset as usize] ^= 1;
+        }
+    }
+}
+
 tilo_test_env::scenario! {
     /// The Windows adapter's pure layer over byte and JSON fixtures.
     /// Each phase was a test of its own and builds its own fixture.

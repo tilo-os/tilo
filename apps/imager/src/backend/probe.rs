@@ -408,6 +408,89 @@ pub fn inspect_source_file(file: &mut std::fs::File, path: &Path) -> Option<Sour
     inspect_expanded_file(file, path)
 }
 
+/// An archive can end between two valid zstd frames and still be missing
+/// the end of the disk. For GPT disks check both copies before drive review.
+/// Other formats have no GPT length to check. This does not establish trust.
+pub(crate) fn check_image_gpt(file: &mut std::fs::File, size: u64) -> std::io::Result<()> {
+    use super::staging::windows::layout::{parse_gpt_entries, parse_gpt_header_at};
+    use std::io::{Error, ErrorKind, Read, Seek, SeekFrom};
+
+    let invalid = ErrorKind::InvalidData;
+    let corrupt = |why: String| Error::new(invalid, why);
+    for sector in [512_u64, 4096] {
+        if size < sector + 8 {
+            continue;
+        }
+        file.seek(SeekFrom::Start(sector))?;
+        let mut signature = [0; 8];
+        file.read_exact(&mut signature)?;
+        if &signature != b"EFI PART" {
+            continue;
+        }
+
+        let mut read_at = |lba: u64, len: u64| {
+            let offset = lba.checked_mul(sector).ok_or(invalid)?;
+            if offset.checked_add(len).is_none_or(|end| end > size) {
+                return Err(Error::from(invalid));
+            }
+            file.seek(SeekFrom::Start(offset))?;
+            let mut bytes = vec![0; usize::try_from(len).map_err(|_| invalid)?];
+            file.read_exact(&mut bytes)?;
+            Ok(bytes)
+        };
+        let mut table = |lba| {
+            let (header, other) =
+                parse_gpt_header_at(&read_at(lba, sector)?, lba).map_err(corrupt)?;
+            // Header parsing bounds this allocation to 1024 entries of at most 4096 bytes.
+            let len = header.entries_read_bytes(sector).map_err(corrupt)?;
+            let end = header
+                .entries_lba
+                .checked_add(len / sector)
+                .ok_or(invalid)?;
+            let fits = if lba == 1 {
+                header.entries_lba > 1 && end <= header.first_usable_lba
+            } else {
+                header.entries_lba > header.last_usable_lba && end <= lba
+            };
+            if !fits || header.first_usable_lba > header.last_usable_lba {
+                return Err(invalid.into());
+            }
+            let entries = read_at(header.entries_lba, len)?;
+            parse_gpt_entries(&entries, &header).map_err(corrupt)?;
+            Ok::<_, Error>((header, other))
+        };
+        let (primary, last) = table(1)?;
+        if last <= primary.last_usable_lba || last <= 1 {
+            return Err(invalid.into());
+        }
+        let (mut backup, first) = table(last)?;
+        if first != 1 {
+            return Err(invalid.into());
+        }
+        // Each header points at its own array. The other fields, including
+        // the checked entry CRC, must agree.
+        backup.entries_lba = primary.entries_lba;
+        if primary != backup {
+            return Err(invalid.into());
+        }
+        return Ok(());
+    }
+
+    // A protective MBR still announces GPT if the primary signature was
+    // damaged or the archive ended before the first header.
+    if size >= 512 {
+        let mut mbr = [0; 512];
+        file.rewind()?;
+        file.read_exact(&mut mbr)?;
+        if mbr[510..] == [0x55, 0xaa]
+            && mbr[446..510].chunks_exact(16).any(|entry| entry[4] == 0xee)
+        {
+            return Err(invalid.into());
+        }
+    }
+    Ok(())
+}
+
 /// Inspect raw bytes, including a temporary file after decompression. The
 /// chooser reference may name an archive, so it is never opened here.
 pub(crate) fn inspect_expanded_file(file: &mut std::fs::File, path: &Path) -> Option<Source> {
