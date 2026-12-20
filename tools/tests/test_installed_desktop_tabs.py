@@ -14,6 +14,18 @@ with patch.object(sys, "path", [str(ROOT / "tools"), *sys.path]):
 
 
 class InstalledDesktopTabs(unittest.TestCase):
+    def test_editor_failure_survives_a_blocked_close(self):
+        with (
+            patch.object(client, "package_id_for", return_value="so.tilo.notes"),
+            patch.object(client, "open_in_session", return_value=("session@notes", 0)),
+            patch.object(client, "click_in_app", side_effect=client.CheckError("no focus")),
+            patch.object(client, "close_window", side_effect=client.CheckError("no Close")),
+            self.assertRaises(client.CheckError) as caught,
+        ):
+            client.prepare_typing("bus", "Notes", "New note", Path("unused"))
+        self.assertIn("no focus", str(caught.exception))
+        self.assertIn("no Close", str(caught.exception))
+
     def check_tabs(self, windows, expected, clicks):
         # Drive the actual strip assertion and both close waits. The clock advances
         # between polls, so an unchanged window list reaches the real deadline.

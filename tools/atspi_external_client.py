@@ -1396,8 +1396,13 @@ def prepare_typing(
                     f"session log: {app_log(app_name)}"
                 )
             time.sleep(POLL_SECONDS * 4)
-    except CheckError:
-        close_window(client, pid)
+    except CheckError as failure:
+        # A prompt can cover the window controls. Keep the cause of the
+        # failed edit even when the shell cannot close the window either.
+        try:
+            close_window(client, pid)
+        except CheckError as cleanup:
+            raise CheckError(f"{failure}\nClosing {app_name} also failed: {cleanup}") from failure
         raise
     state.write_text(f"{bus_name} {pid}\n")
     print(f"{app_name}: a new document has keyboard focus; type into it now")
