@@ -2080,8 +2080,27 @@ action entry_of(path: Text) -> Result<Option<Entry>, Text> uses files {
     }
 }
 
+// Availability is shared by the window and the commands the shell adds to its bar.
+// A place can be a folder without a current reading of its contents.
+fn destination_ready(f: Files) -> Bool {
+    if let s = f.sessions.first() {
+        if not folder_place(s.here) {
+            return false
+        }
+        if workspace_place(s.here) {
+            if let folder = workspace_folder(s.here) {
+                return folder.error == ""
+            }
+        } else if let l = place_listing(s) {
+            return l.read and l.error == ""
+        }
+    }
+    false
+}
+
 /// Makes a folder named `name` in the place shown.
 action new_folder(f: Files, name: Text = "New folder") uses files, time (icon: .folder_plus) {
+    applies destination_ready(f) "Open an available folder"
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     if not folder_place(s.here) {
         s.notice = "Open a folder to make a folder in it"
@@ -2118,6 +2137,7 @@ action new_folder(f: Files, name: Text = "New folder") uses files, time (icon: .
 
 /// Reads the person's `~/Templates`, so naming a new file can offer them.
 action start_new_file(f: Files) uses files {
+    applies destination_ready(f) "Open an available folder"
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     match File.list("~/Templates") {
         .ok(found) => {
@@ -2131,6 +2151,7 @@ action start_new_file(f: Files) uses files {
 
 /// Copies the template `template` into the place shown under `typed`'s name, or the template's.
 action new_from_template(f: Files, template: Text, typed: Text) uses files, time {
+    applies destination_ready(f) "Open an available folder"
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     if not folder_place(s.here) {
         s.notice = "Open a folder to make a file in it"
@@ -2171,6 +2192,7 @@ action new_from_template(f: Files, template: Text, typed: Text) uses files, time
 /// Makes a starter file from a built-in template (`markdown`, `text`, `csv`, `json`, `html`)
 /// under a non-colliding name in the current folder.
 action new_starter_file(f: Files, kind: Text) uses files, time (icon: .file_plus) {
+    applies destination_ready(f) "Open an available folder"
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     if not folder_place(s.here) {
         s.notice = "Open a folder to make a file in it"
@@ -2217,6 +2239,7 @@ action new_starter_file(f: Files, kind: Text) uses files, time (icon: .file_plus
 
 /// Makes a text file named `name` in the place shown, for the person to fill.
 action new_file(f: Files, name: Text = "New file.txt") uses files, time (icon: .file_plus) {
+    applies destination_ready(f) "Open an available folder"
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     if not folder_place(s.here) {
         s.notice = "Open a folder to make a file in it"
@@ -2262,6 +2285,7 @@ action new_file(f: Files, name: Text = "New file.txt") uses files, time (icon: .
 /// Writes the files a person dropped on the window into the folder shown, each under its own
 /// name; a name the folder already holds is kept both, so nothing is replaced.
 action import_dropped(f: Files, files: List<File>) uses files, time {
+    applies destination_ready(f) "Open an available folder"
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     if not folder_place(s.here) {
         s.notice = "Open a folder to drop files into it"
@@ -2527,6 +2551,7 @@ action compress_selection(f: Files, zip: Bool) uses files, time {
 /// far it has got. A name the folder already holds is kept both: what arrives lands as
 /// “name (2)”, so nothing is overwritten.
 action paste(f: Files) uses files, time (icon: .clipboard_paste, label: "Paste", key: "Ctrl+V") {
+    applies destination_ready(f) "Open an available folder"
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     if not folder_place(s.here) or s.carrying.is_empty() {
         s.notice = if s.carrying.is_empty() {
@@ -3112,7 +3137,16 @@ fn workspace_folder(path: Text) -> Option<workspace.Folder> {
     let folder = resource("files/folder~{path}", of: workspace.Folder)
     // unreadable also covers a first reading that has yet to arrive. Only a
     // matching folder can report a human-readable error or an empty list.
-    if unreadable(folder) != .none or folder.folder != path { .none } else { .some(folder) }
+    if unreadable(folder) != .none or folder.folder != path {
+        return .none
+    }
+    // A later page, or a gap before the first rows, cannot establish an empty folder.
+    if folder.error == ""
+        and (folder.from != 0
+            or folder.entries.is_empty() and (folder.total > 0 or folder.next != .none)) {
+        return .none
+    }
+    .some(folder)
 }
 
 /// What the workspace's trash holds, as the workspace publishes it from its tree: each entry by
@@ -3237,7 +3271,7 @@ view folder_contents(f: Files) {
         if previews_waiting(s, entries) {
             every 1s: preview_step(f)
         }
-        if tree {
+        if tree and not unavailable {
             every 1s: sync_tree(f, s.here)
         }
         // The list supplies its own column gutters, including the space above its first row.
@@ -3404,10 +3438,13 @@ view files(f: Files) {
         // The entries of the workspace's folder in front follow the tree while the window shows
         // it, and the transfers between this device and the nearby ones follow Nearby Send's
         // reading: an offer that arrives stands here as its own row.
-        if tree {
+        if tree and not unavailable {
             every 1s: sync_tree(f, s.here)
         }
-        every 2s: sync_nearby(f)
+        if unreadable(device.nearby_send) == .none {
+            every 2s: sync_nearby(f)
+        }
+        let destination = destination_ready(f)
         let wide = space.width_class == .wide
         ui.NavShell(
             content_key: s.here,
@@ -3465,36 +3502,38 @@ view files(f: Files) {
                 }
             }
             actions: {
-                ui.Button("New folder", icon: .folder_plus, icon_only: true, role: .plain) {
-                    on press: set(naming, "new").then(set(name, ""))
-                }
-                ui.MenuButton("New file", icon: .file_plus, icon_only: true) {
-                    ui.MenuItem("New empty file…", icon: .file_plus) {
-                        on choose: start_new_file(f)
-                            .then(set(naming, "new-file"))
-                            .then(set(name, ""))
+                if destination {
+                    ui.Button("New folder", icon: .folder_plus, icon_only: true, role: .plain) {
+                        on press: set(naming, "new").then(set(name, ""))
                     }
-                    ui.MenuSeparator()
-                    ui.MenuItem("Markdown document (.md)", icon: .file_text) {
-                        on choose: new_starter_file(f, "markdown")
-                    }
-                    ui.MenuItem("Plain text (.txt)", icon: .file_text) {
-                        on choose: new_starter_file(f, "text")
-                    }
-                    ui.MenuItem("CSV spreadsheet (.csv)", icon: .table) {
-                        on choose: new_starter_file(f, "csv")
-                    }
-                    ui.MenuItem("JSON file (.json)", icon: .code) {
-                        on choose: new_starter_file(f, "json")
-                    }
-                    ui.MenuItem("HTML page (.html)", icon: .code) {
-                        on choose: new_starter_file(f, "html")
-                    }
-                    if not s.templates.is_empty() {
+                    ui.MenuButton("New file", icon: .file_plus, icon_only: true) {
+                        ui.MenuItem("New empty file…", icon: .file_plus) {
+                            on choose: start_new_file(f)
+                                .then(set(naming, "new-file"))
+                                .then(set(name, ""))
+                        }
                         ui.MenuSeparator()
-                        for template in s.templates {
-                            ui.MenuItem("From “{template}”", icon: .file_plus) {
-                                on choose: new_from_template(f, template, "")
+                        ui.MenuItem("Markdown document (.md)", icon: .file_text) {
+                            on choose: new_starter_file(f, "markdown")
+                        }
+                        ui.MenuItem("Plain text (.txt)", icon: .file_text) {
+                            on choose: new_starter_file(f, "text")
+                        }
+                        ui.MenuItem("CSV spreadsheet (.csv)", icon: .table) {
+                            on choose: new_starter_file(f, "csv")
+                        }
+                        ui.MenuItem("JSON file (.json)", icon: .code) {
+                            on choose: new_starter_file(f, "json")
+                        }
+                        ui.MenuItem("HTML page (.html)", icon: .code) {
+                            on choose: new_starter_file(f, "html")
+                        }
+                        if not s.templates.is_empty() {
+                            ui.MenuSeparator()
+                            for template in s.templates {
+                                ui.MenuItem("From “{template}”", icon: .file_plus) {
+                                    on choose: new_from_template(f, template, "")
+                                }
                             }
                         }
                     }
@@ -4010,6 +4049,7 @@ view path_bar(f: Files, s: Session, typing: State<Bool>, typed: State<Text>) {
 
 /// How the folder is read: as rows or cards, in which order, and which names show.
 view view_options(f: Files, s: Session, naming: State<Text>, name: State<Text>) {
+    let destination = destination_ready(f)
     ui.MenuButton("View options", icon: .sliders_horizontal, icon_only: true) {
         let paths = acted_on(f)
         let has_selection = not paths.is_empty()
@@ -4045,7 +4085,7 @@ view view_options(f: Files, s: Session, naming: State<Text>, name: State<Text>) 
             on choose: ascending(f, false)
         }
         ui.MenuSeparator()
-        if folder_place(s.here) and not s.carrying.is_empty() {
+        if destination and not s.carrying.is_empty() {
             ui.MenuItem("Paste", icon: .clipboard_paste, key: "Ctrl+V") {
                 on choose: paste(f)
             }
@@ -4064,11 +4104,13 @@ view view_options(f: Files, s: Session, naming: State<Text>, name: State<Text>) 
             on choose: zoom_reset(f)
         }
         ui.MenuSeparator()
-        ui.MenuItem("New folder", icon: .folder_plus) {
-            on choose: set(naming, "new").then(set(name, ""))
-        }
-        ui.MenuItem("New file", icon: .file_plus) {
-            on choose: start_new_file(f).then(set(naming, "new-file")).then(set(name, ""))
+        if destination {
+            ui.MenuItem("New folder", icon: .folder_plus) {
+                on choose: set(naming, "new").then(set(name, ""))
+            }
+            ui.MenuItem("New file", icon: .file_plus) {
+                on choose: start_new_file(f).then(set(naming, "new-file")).then(set(name, ""))
+            }
         }
         ui.MenuItem("Refresh", icon: .refresh) {
             on choose: refresh(f)
@@ -4928,7 +4970,7 @@ view applications(f: Files) {
 view recent_files(f: Files, s: Session) {
     if f.recent.is_empty() {
         ui.EmptyState(
-            "No recent files yet",
+            "No recent files shown",
             icon: .clock,
             message: "Files you open stand here, one press away.",
         )

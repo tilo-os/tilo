@@ -4031,3 +4031,246 @@ fn workspace_refresh_keeps_only_live_targets_and_the_path_draft() {
         Value::List(vec![Files::text("walk.pdf"), Files::text("guide.pdf")])
     );
 }
+
+#[test]
+fn workspace_folder_creation_needs_a_destination() {
+    check_creation(
+        &Files::new(),
+        ["New folder", "New file", "This folder is empty"],
+        "No recent files shown",
+    );
+}
+
+#[test]
+fn workspace_folder_creation_in_german() {
+    use tilo_ui_base::i18n::I18nManager;
+    let german = tilolang::messages::module_catalogue(include_str!(
+        "../../../../apps/tl/files/locales/de-DE.ftl"
+    ));
+    I18nManager::install("en-US", "de-DE", &[("en-US", ""), ("de-DE", &german)]).unwrap();
+    let app = Files::new();
+    app.host.set_words(crate::common::ToolkitWords);
+    check_creation(
+        &app,
+        ["Neuer Ordner", "Neue Datei", "Dieser Ordner ist leer"],
+        "Keine zuletzt geöffneten Dateien angezeigt",
+    );
+}
+
+fn check_creation(app: &Files, labels: [&str; 3], recent: &str) {
+    app.call("arrive", vec![app.root_value()]);
+    let mut window = app.window();
+    for width in [22.5, 80.0] {
+        window.set_space("", tilolang_runtime::Space::from_rem(width, 40.0));
+        for (answer, ready) in [
+            (
+                serde_json::json!({tilolang_runtime::store::UNREADABLE: "unavailable"}),
+                false,
+            ),
+            (serde_json::json!({"folder":"Other","entries":[]}), false),
+            (
+                serde_json::json!({"folder":"","error":"Unavailable"}),
+                false,
+            ),
+            (
+                serde_json::json!({"folder":"","total":2,"next":1,"entries":[]}),
+                false,
+            ),
+            (
+                serde_json::json!({"folder":"","total":0,"entries":[]}),
+                true,
+            ),
+        ] {
+            app.host
+                .runtime()
+                .set_reading(&reading("workspace_folder"), &answer.to_string())
+                .unwrap();
+            window.poll_patches().unwrap();
+            for label in labels {
+                assert_eq!(
+                    has(&mut window, label),
+                    ready,
+                    "{label} at {width} for {answer}"
+                );
+            }
+        }
+    }
+    app.call("go", vec![app.root_value(), Files::text("recent")]);
+    window.poll_patches().unwrap();
+    for width in [22.5, 80.0] {
+        window.set_space("", tilolang_runtime::Space::from_rem(width, 40.0));
+        window.poll_patches().unwrap();
+        assert!(has(&mut window, recent));
+        for label in labels {
+            assert!(!has(&mut window, label));
+        }
+    }
+}
+
+fn check_destination_commands(
+    app: &Files,
+    calls: &RefCell<Vec<(String, serde_json::Value)>>,
+    commands: &[(&str, Vec<Value>, Option<&str>)],
+    stage: &str,
+    ready: bool,
+) {
+    let runtime = app.host.runtime();
+    for (name, tail, verb) in commands {
+        let id = &app.actions.iter().find(|(n, _)| n == name).unwrap().1;
+        let mut args = vec![app.root_value()];
+        args.extend_from_slice(tail);
+        let before = calls.borrow().len();
+        let result = runtime.invoke_action(&me(), (id.as_str(), args));
+        if ready {
+            assert!(
+                matches!(result, Ok(InvokeOutcome::Done(_))),
+                "{stage} {name}"
+            );
+        } else {
+            assert!(
+                result.is_err_and(|e| e.to_string().contains("Open an available folder")),
+                "{stage} {name}"
+            );
+        }
+        let log = calls.borrow();
+        let sent = &log[before..];
+        if let Some(expected) = verb.filter(|_| ready) {
+            assert_eq!(sent.len(), 1, "{stage} {name}");
+            assert!(sent[0].0 == expected, "{stage} {name}");
+        } else {
+            assert!(sent.is_empty(), "{stage} {name}");
+        }
+    }
+}
+
+/// Invoke the compiled actions without rendering a menu. `TreeAnswers` records
+/// dispatch in memory, not durable storage or the workspace's permission decision.
+#[test]
+fn workspace_destination_admission() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let app = Files::new().answering(TreeAnswers {
+        held: Rc::default(),
+        calls: Rc::clone(&calls),
+    });
+    let dropped = app.store.keeping("proof.md", "text/markdown", b"Proof");
+    let commands = [
+        (
+            "new_folder",
+            vec![Files::text("Proofs")],
+            Some("files#new-folder"),
+        ),
+        (
+            "new_file",
+            vec![Files::text("Proof.txt")],
+            Some("files#write-file"),
+        ),
+        (
+            "new_starter_file",
+            vec![Files::text("markdown")],
+            Some("files#write-file"),
+        ),
+        ("start_new_file", vec![], None),
+        (
+            "new_from_template",
+            vec![Files::text("Absent"), Files::text("Copy")],
+            None,
+        ),
+        (
+            "import_dropped",
+            vec![Value::List(vec![Value::file(dropped)])],
+            Some("files#write-file"),
+        ),
+        ("paste", vec![], None),
+    ];
+    let runtime = app.host.runtime();
+    let check = |stage: &str, ready: bool| {
+        check_destination_commands(&app, &calls, &commands, stage, ready);
+    };
+    check("cold", false);
+    app.call("arrive", vec![app.root_value()]);
+    check("pending", false);
+    publish_root_files(&app.host, &[]);
+    check("empty", true);
+    for (stage, reading_value) in [
+        (
+            "withdrawn",
+            serde_json::json!({tilolang_runtime::store::UNREADABLE:"unavailable"}),
+        ),
+        ("other", serde_json::json!({"folder":"Other","entries":[]})),
+        (
+            "failed",
+            serde_json::json!({"folder":"","error":"Unavailable","entries":[]}),
+        ),
+        (
+            "partial",
+            serde_json::json!({"folder":"","entries":[],"total":1,"next":1}),
+        ),
+        (
+            "later",
+            serde_json::json!({"folder":"","from":1,"entries":[]}),
+        ),
+    ] {
+        runtime
+            .set_reading(&reading("workspace_folder"), &reading_value.to_string())
+            .unwrap();
+        check(stage, false);
+    }
+    publish_root_files(&app.host, &[]);
+    check("recovered", true);
+    // A populated first page is a destination even when more entries follow.
+    runtime
+        .set_reading(
+            &reading("workspace_folder"),
+            &serde_json::json!({
+                "folder":"","from":0,"next":1,"total":2,"error":"",
+                "entries":[{"id":"n1","name":"Guide","path":"Guide","kind":"file",
+                    "size":10,"changed":"2026-12-01T23:07:36.351Z"}]
+            })
+            .to_string(),
+        )
+        .unwrap();
+    check("first page", true);
+
+    // The fixture's own empty home uses a local listing. Only inspect offers here.
+    app.call("go", vec![app.root_value(), Files::text("~")]);
+    for (name, _, _) in &commands {
+        let id = &app.actions.iter().find(|(n, _)| n == name).unwrap().1;
+        assert!(
+            runtime
+                .applies_reading(id, &app.root, &me())
+                .unwrap()
+                .0
+                .is_none(),
+            "local {name}"
+        );
+    }
+}
+
+#[test]
+fn workspace_destination_reading_does_not_authorize_a_write() {
+    struct RefusingTree(Rc<std::cell::Cell<usize>>);
+    impl Invoker for RefusingTree {
+        fn invoke(&self, _: &Invocation) -> Invoked {
+            Invoked::Done(Value::Unit)
+        }
+        fn call(&self, address: &str, _: &serde_json::Value) -> Invoked {
+            assert_eq!(address, "files#new-folder");
+            self.0.set(self.0.get() + 1);
+            Invoked::Refused("Folder unavailable".to_owned())
+        }
+    }
+    let count = Rc::new(std::cell::Cell::new(0));
+    let app = Files::new().answering(RefusingTree(Rc::clone(&count)));
+    publish_root_files(&app.host, &[]);
+    app.call("arrive", vec![app.root_value()]);
+    let mut window = app.window();
+    assert!(has(&mut window, "New folder"));
+    app.call("new_folder", vec![app.root_value(), Files::text("Proofs")]);
+    window.poll_patches().unwrap();
+    assert!(has(
+        &mut window,
+        "Couldn’t make the folder: Folder unavailable"
+    ));
+    assert!(!has(&mut window, "Proofs"));
+    assert_eq!(count.get(), 1);
+}

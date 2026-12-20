@@ -293,6 +293,7 @@ d-3nuuco40-path = Pfad
 
 d-tjvt3ycq = Neuer Ordner
     .doc = Legt einen Ordner namens `name` an dem gezeigten Ort an.
+    .w-open-an-available-folder = Öffne einen verfügbaren Ordner
 
 d-tjvt3ycq-name = Name
 
@@ -301,9 +302,11 @@ d-kljwn54u = Vorlagen
 
 d-2p5d6k2y = Neue Datei beginnen
     .doc = Liest die Vorlagen der Person in `~/Templates`, damit das Benennen einer neuen Datei sie anbieten kann.
+    .w-open-an-available-folder = Öffne einen verfügbaren Ordner
 
 d-xc7thuvo = Aus einer Vorlage
     .doc = Kopiert die Vorlage `template` an den gezeigten Ort unter dem Namen `typed` oder dem der Vorlage.
+    .w-open-an-available-folder = Öffne einen verfügbaren Ordner
 
 d-xc7thuvo-template = Vorlage
 
@@ -311,11 +314,13 @@ d-xc7thuvo-typed = Getippt
 
 d-o4nc1mt2 = Neue Datei
     .doc = Legt eine Textdatei namens `name` an dem gezeigten Ort an, damit die Person sie füllt.
+    .w-open-an-available-folder = Öffne einen verfügbaren Ordner
 
 d-o4nc1mt2-name = Name
 
 d-eaysxl23 = Abgelegte importieren
     .doc = Schreibt die Dateien, die eine Person auf dem Fenster abgelegt hat, in den gezeigten Ordner, jede unter ihrem eigenen Namen; ein Name, den der Ordner schon enthält, bleibt doppelt, damit nichts ersetzt wird.
+    .w-open-an-available-folder = Öffne einen verfügbaren Ordner
 
 d-eaysxl23-files = Dateien
 
@@ -361,6 +366,7 @@ d-tfg0v0s6-cut = Ausschneiden
 
 d-241p3hv1 = Einfügen
     .doc = Fügt das, was die Person mitführt, an dem gezeigten Ort ein.
+    .w-open-an-available-folder = Öffne einen verfügbaren Ordner
 
 d-q2qhukz6 = Taste auf
     .doc = Eine Taste, gedrückt auf der Zeile `focused`, während die Einträge `paths` gewählt sind: was Dateien mit einem Kopieren, einem Ausschneiden oder einem Löschen tut.
@@ -578,7 +584,7 @@ d-z6cheebf = Orte
     .w-nearby = In der Nähe
 
 d-wsk8uwkt = Zuletzt geöffnete Dateien
-    .w-no-recent-files-yet = Noch keine zuletzt geöffneten Dateien
+    .w-no-recent-files-shown = Keine zuletzt geöffneten Dateien angezeigt
     .w-files-you-open-stand-here-one = Dateien, die du öffnest, stehen hier, einen Druck entfernt.
     .w-recent-files = Zuletzt geöffnete Dateien
     .w-gone-it-was-moved-renamed-or = Verschwunden: Sie wurde verschoben, umbenannt oder gelöscht, seit du sie geöffnet hast.
@@ -1634,6 +1640,7 @@ d-cegkaxna-columns = Spalten
 
 d-es74cuxd = Neue Vorlagendatei
     .doc = Erstellt eine Datei aus einer integrierten Vorlage (Markdown, Text, CSV, JSON, HTML) im aktuellen Ordner.
+    .w-open-an-available-folder = Öffne einen verfügbaren Ordner
 
 d-es74cuxd-kind = Art
 
