@@ -5482,6 +5482,17 @@ test('crowded docks keep both ends reachable when magnified on every edge', asyn
       return size > 46 && [...strip.querySelectorAll('button')].every(b => b.getBoundingClientRect().width <= size);
     })()`);
     assert.ok(await tab.evaluate('slotReads <= strip.querySelectorAll(".w-layer").length + offsets.length * 2'), edge + ': remeasured the whole dock while scrolling');
+    // Queue several detents in the same frame, then reverse before
+    // any of that travel becomes visible. The first step back must win.
+    await tab.evaluate(`(() => {
+      for (const deltaY of [100,100,100,-100]) {
+        strip.dispatchEvent(new WheelEvent('wheel',{bubbles:true,cancelable:true,
+          clientX:${start.x},clientY:${start.y},deltaY}));
+      }
+    })()`);
+    await tab.waitFor('offsets.at(-1) === 100', {timeout:4000});
+    await wheel();
+    await tab.waitFor('offsets.at(-1) === 200', {timeout:4000});
     await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
     await tab.evaluate('offsets.length = 0');
     await wheel();
@@ -5680,7 +5691,8 @@ test('dock samples and standalone status glyphs follow live icon metrics without
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const result = await tab.evaluate(`(async () => {
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
-    const glyph = '<svg class="tilo-glyph" stroke="currentColor" viewBox="0 0 24 24"><path d="M2 2L22 22"/></svg>';
+    const glyph = '<svg class="tilo-glyph" stroke="currentColor" viewBox="0 0 24 24">' +
+      '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>';
     const icon = (size, tone) => '<span class="w-icon ' + tone + '" data-icon-size="' + size + '">' + glyph + '</span>';
     const row = document.body.appendChild(document.createElement('div'));
     row.className = 'w-row';
@@ -5694,9 +5706,11 @@ test('dock samples and standalone status glyphs follow live icon metrics without
     const changed = widths();
     await Promise.all(row.getAnimations({subtree:true}).map(a => a.finished));
     const ink = [...row.querySelectorAll('svg')].map(svg => getComputedStyle(svg));
-    return [initial, changed.pop() === button, changed, ink[0].strokeWidth, ink[0].color, ink[2].color];
+    const clock = [...row.querySelector('svg').children].every(part =>
+      getComputedStyle(part).vectorEffect === 'non-scaling-stroke');
+    return [initial, changed.pop() === button, changed, clock, ink[0].strokeWidth, ink[0].color, ink[2].color];
   })()`);
-  assert.deepEqual(result, [[14,20,24,20],true,[17,22,28,22],'1.4px','rgb(103, 103, 103)','rgb(163, 84, 0)']);
+  assert.deepEqual(result, [[14,20,24,20],true,[17,22,28,22],true,'1.4px','rgb(103, 103, 103)','rgb(163, 84, 0)']);
 });
 
 test('an inspector keeps short facts inline and a long path clear of Copy in either direction', async t => {

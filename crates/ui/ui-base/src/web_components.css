@@ -6177,7 +6177,7 @@ dialog.w-emoji-pane {
 .w-icon[data-icon-size] {
   & > .tilo-glyph[stroke] {
     stroke-width: var(--glyph-stroke, var(--tilo-icon-stroke, 1.5px));
-    & path { vector-effect: non-scaling-stroke; }
+    & > * { vector-effect: non-scaling-stroke; }
   }
   &.secondary, &.tone-neutral { color: var(--tilo-text-dim); }
   &.tone-accent { color: var(--tilo-accent-ink); }

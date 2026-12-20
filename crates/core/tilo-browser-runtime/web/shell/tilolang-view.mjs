@@ -4209,7 +4209,9 @@ function dockMotion(surface, followDock) {
     // accumulate against their destination so a fast spin loses no steps.
     const detent = !event.deltaX && Math.abs(delta) >= 48;
     const smooth = detent && !reduced.matches;
-    if (rolling && (rolling.lane !== lane || !smooth)) interrupt();
+    // Reversing means going back from the visible icons. Discard the
+    // unfinished travel, including a fling still waiting for its first frame.
+    if (rolling && (rolling.lane !== lane || !smooth || (rolling.to - at) * delta < 0)) interrupt();
     const from = smooth && rolling?.smooth ? rolling.to : at;
     const to = Math.min(range, Math.max(0, from + delta));
     if (to === from) {
