@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {parseMessages} from '../arrival.mjs';
 import {createWorkspaceClient, failedInvocation} from './client.mjs';
-import {directPressFeedback, pressVisible, pressOpening, pressReporter, pressRecipient, pressReports} from './tilolang-view.mjs';
+import {pressOptions, directPressFeedback, pressVisible, pressOpening, pressReporter, pressRecipient, pressReports} from './tilolang-view.mjs';
 
 for (const language of ['en-US', 'de-DE']) {
   const words = parseMessages(readFileSync(new URL(`../locales/${language}.ftl`, import.meta.url), 'utf8'));
@@ -294,3 +294,109 @@ test('a newer Calendar selection supersedes only an unavailable date notice', as
     assert.equal(shown.length, count);
   }
 });
+
+for (const language of ['en-US', 'de-DE']) {
+  test('Calculator history feedback follows the exact lookup and receipt in ' + language, async () => {
+    const words = parseMessages(readFileSync(new URL('../locales/' + language + '.ftl', import.meta.url), 'utf8'));
+    const app = 'so.tilo.calculator', resource = 'tl:so.tilo.calculator:root-4ny5ora6';
+    const target = {provider:app, address:{resource, action:'calculate'}};
+    for (const [mode, expected] of [
+      ['absent', 'calculator-unsent'], ['unavailable', 'unavailable'],
+      ['unknown', 'calculator-unconfirmed'], ['success', null], ['replaced', null],
+      ['not_supported', 'unavailable'], ['not_permitted', 'permission'], ['stale_revision', 'changed'],
+      ['redirect', 'unconfirmed'], ['other', 'unconfirmed'], ['provider', 'unconfirmed'],
+    ]) {
+      const {peer} = fixture();
+      const press = {invocation:'local', resource, action:'calculate', opens:false,
+        argument:{expr:'17*4', in_degrees:false, answer:39, memory:0}};
+      if (mode === 'provider') press.provider = app;
+      const opening = mode === 'other' ? 'so.tilo.notes' : app;
+      const options = pressOptions(opening, press, resource);
+      const receiver = mode === 'redirect' ? {provider:app, address:{resource:'tl:' + app, action:'calculate'}} : target;
+      const calls = [], shown = [];
+      peer.actions.catalogue = async () => ({rows:mode === 'absent' ? [] : [{target:receiver}]});
+      peer.actions.once = async (to, arg, opts) => {
+        calls.push({to, arg, opts});
+        return ['redirect','other','provider','unknown'].includes(mode) ? {state:'unknown'} : {state:'accepted', invocation:'remote'};
+      };
+      peer.actions.observe = async () => {
+        if (mode === 'success') return {state:'succeeded'};
+        if (mode === 'replaced') peer.workspace = 'next';
+        const code = ['not_supported','not_permitted','stale_revision'].includes(mode) ? mode : 'unavailable';
+        return {state:'failed', error:{code}};
+      };
+      const client = createWorkspaceClient(peer);
+      const report = pressReporter(pressRecipient(client), pressReports(), opening);
+      try {
+        let succeeded = false;
+        try {
+          await client.invoke(app, press.action, press.argument, options);
+          succeeded = true;
+        } catch (error) {
+          await report(press, error, async () => words, item => shown.push(item.title), {options});
+        }
+        assert.equal(succeeded, mode === 'success', mode);
+        assert.deepEqual(calls, mode === 'absent' ? [] : [{to:receiver, arg:press.argument, opts:{resource}}]);
+        if (expected) assert.ok(words.get('press-' + expected));
+        assert.deepEqual(shown, expected ? [words.get('press-' + expected)] : [], mode);
+      } finally { client.dispose(); }
+    }
+  });
+}
+
+for (const language of ['en-US', 'de-DE']) {
+  test('Calculator feedback after delivery and during translation in ' + language, async () => {
+    const words = parseMessages(readFileSync(new URL('../locales/' + language + '.ftl', import.meta.url), 'utf8'));
+    const app = 'so.tilo.calculator', resource = 'tl:so.tilo.calculator:root-4ny5ora6';
+    const target = {provider:app, address:{resource, action:'calculate'}};
+    const {peer} = fixture();
+    const calls = [], completed = [], notices = [];
+    peer.actions.catalogue = async () => ({rows:[{target}]});
+    const outcomes = ['succeeded', 'unknown', 'succeeded', 'unknown'];
+    peer.actions.once = async to => {
+      calls.push(to);
+      return {state:outcomes.shift()};
+    };
+    const client = createWorkspaceClient(peer);
+    client.onEvent(event => completed.push(event.type));
+    let latest;
+    const report = pressReporter(pressRecipient(client, pressOpening(client)), pressReports(),
+      app, undefined, press => press.invocation !== latest);
+    const show = item => notices.push(item.title);
+    function attempt(invocation) {
+      latest = invocation;
+      const press = {invocation, resource, action:'calculate', opens:false,
+        argument:{expr:'17*4', in_degrees:false, answer:39, memory:0}};
+      const options = pressOptions(app, press, resource);
+      return {press, options, result:client.invoke(app, press.action, press.argument, options)};
+    }
+    async function delayed(id) {
+      const {press, options, result} = attempt(id);
+      const gate = Promise.withResolvers();
+      const error = await result.then(() => assert.fail('expected uncertainty'), err => err);
+      let loading = false;
+      const done = report(press, error, () => { loading = true; return gate.promise; }, show, {options});
+      assert.ok(loading);
+      return async () => { gate.resolve(words); await done; };
+    }
+    try {
+      const first = attempt('first');
+      await first.result;
+      assert.deepEqual(completed, ['action']);
+      await report(first.press, null, async () => words, show, {options:first.options, kind:'calculator-display'});
+      assert.deepEqual(notices.splice(0), [words.get('press-calculator-display')]);
+      const finish = await delayed('second');
+      await attempt('third').result;
+      assert.deepEqual(completed, ['action','action']);
+      assert.deepEqual(notices, []);
+      await finish();
+      const prefix = language === 'de-DE' ? 'Frühere Berechnung' : 'Earlier calculation';
+      assert.deepEqual(notices.splice(0), [prefix + ' — ' + words.get('press-calculator-unconfirmed')]);
+      const stale = await delayed('fourth');
+      peer.actions = {};
+      await stale();
+      assert.deepEqual(notices, []);
+      assert.deepEqual(calls, [target,target,target,target]);
+    } finally { client.dispose(); }
+  });
+}

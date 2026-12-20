@@ -4664,6 +4664,60 @@ fn calculator_calls(r: &Json) -> &[Json] {
         .expect("workspace calls")
 }
 
+fn calculator_earlier_results(h: u32, key: &str, receiver: &str, act: &impl Fn(Json) -> Json) {
+    use serde_json::json;
+
+    let next = act(json!({"kind":"edit","mode":"edit","key":key,"text":"17*4"}));
+    let second = fire(h, button_with_label(calculator_body(&next), ">=<"));
+    let [request]: &[Json; 1] = calculator_calls(&second)
+        .try_into()
+        .expect("one Equals request");
+    assert_eq!(
+        request.get("resource").and_then(Json::as_str),
+        Some(receiver)
+    );
+    assert_eq!(
+        request.get("action").and_then(Json::as_str),
+        Some("calculate")
+    );
+    assert_eq!(receiver, "tl:so.tilo.calculator:root-4ny5ora6");
+    assert!(
+        request
+            .get("invocation")
+            .and_then(Json::as_str)
+            .is_some_and(|id| !id.is_empty())
+    );
+    assert_eq!(request.get("opens").and_then(Json::as_bool), Some(false));
+    assert!(
+        ["app", "provider", "call_id"]
+            .iter()
+            .all(|k| request.get(*k).is_none())
+    );
+    assert_eq!(
+        request
+            .get("argument")
+            .and_then(|arg| arg.get("expr"))
+            .and_then(Json::as_str),
+        Some("17*4")
+    );
+    let hydrated: Json =
+        serde_json::from_str(&tilolang_web::web_hydrate(h, "[]")).expect("hydrated Calculator");
+    // Non-opening presentation may leave the page unchanged. Use only the
+    // real current receiver, without inventing a remote calculation ID.
+    let empty = act(json!({"kind":"show_made","resources":[],"opens":false}));
+    let shown = act(json!({"kind":"show_made","resources":[receiver],"opens":false}));
+    assert!(calculator_calls(&empty).is_empty());
+    assert!(calculator_calls(&shown).is_empty());
+    for page in [&second, &hydrated, &empty, &shown] {
+        let earlier = calculator_body(page)
+            .split_once("Earlier")
+            .expect("Earlier")
+            .1;
+        assert!(earlier.contains("13*3"), "prior expression");
+        assert!(earlier.contains("17*4"), "next expression");
+    }
+}
+
 #[test]
 fn calculator_workspace_actions() {
     use serde_json::json;
@@ -4713,6 +4767,7 @@ fn calculator_workspace_actions() {
         call.get("argument"),
         Some(&json!({"expr":"13*3","in_degrees":false,"answer":0.0,"memory":0.0}))
     );
+    calculator_earlier_results(h, key, &receiver, &act);
     let cleared = calculator_key_states(h, key, &receiver, act);
     let mut page = fire(h, button_with_label(calculator_body(&cleared), ">Convert<"));
     assert!(calculator_calls(&page).is_empty());

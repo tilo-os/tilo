@@ -265,6 +265,10 @@ editor-unsaved = Your changes couldn’t be saved. Copy your changes before leav
 
 press-permission = That attempt was denied for lack of permission.
 press-unavailable = The action was unavailable for that attempt.
+press-calculator-display = Couldn’t refresh the Calculator display.
+press-calculator-earlier = Earlier calculation — { $notice }
+press-calculator-unsent = This calculation wasn’t sent to the workspace.
+press-calculator-unconfirmed = Saving this calculation to workspace history could not be confirmed.
 press-calendar-navigation = The workspace couldn’t apply this date selection.
 press-find-refused = The page search was refused.
 press-find-failed = The page search failed.

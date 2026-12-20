@@ -13,6 +13,19 @@ const TERMINAL = new Set(['succeeded', 'failed', 'cancelled']);
 // Presentation only. Leave the error and its public code unchanged for all callers.
 const failureKinds = new WeakMap();
 
+// Only the view holding these fresh options can inspect this lookup. No
+// tracking fields go to the peer, and a failed lookup is not a missing offer.
+const lookups = new WeakMap();
+export function trackLookup(options, press, app) {
+  lookups.set(options, {press, app});
+  return options;
+}
+
+export function lookupFor(options, press) {
+  const lookup = lookups.get(options);
+  return lookup?.press === press ? lookup.state : null;
+}
+
 function failureKind(code, fallback) {
   const kind = String(code ?? '').toLowerCase().replaceAll('_', '-');
   if (['not-permitted', 'permission-denied', 'forbidden', 'denied'].includes(kind)) return 'permission';
@@ -448,7 +461,14 @@ export function createWorkspaceClient(peer, {route = null, entry = null} = {}) {
     let argument;
     let opts;
     if (typeof targetOrApp === 'string') {
+      const lookup = lookups.get(maybeOpts);
       target = await resolveTarget(targetOrApp, actionOrArg, maybeOpts);
+      if (lookup?.app === targetOrApp && lookup.press.argument === maybeArg && lookup.press.action === actionOrArg &&
+          lookup.press.resource === maybeOpts.resource) {
+        if (!target) lookup.state = 'unsent';
+        else if (target.provider === targetOrApp && target.address?.resource === maybeOpts.resource &&
+            target.address.action === actionOrArg) lookup.state = 'matched';
+      }
       if (!target) {
         throw failedInvocation(`Action "${actionOrArg}" is not offered on "${targetOrApp}" for this caller`, 'not-offered');
       }

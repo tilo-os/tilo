@@ -258,6 +258,10 @@ editor-unsaved = Deine Änderungen konnten nicht gespeichert werden. Kopiere sie
 
 press-permission = Dieser Versuch wurde wegen fehlender Berechtigung abgelehnt.
 press-unavailable = Die Aktion war bei diesem Versuch nicht verfügbar.
+press-calculator-display = Die Rechneranzeige konnte nicht aktualisiert werden.
+press-calculator-earlier = Frühere Berechnung — { $notice }
+press-calculator-unsent = Diese Berechnung wurde nicht an den Arbeitsbereich gesendet.
+press-calculator-unconfirmed = Ob diese Berechnung im Verlauf des Arbeitsbereichs gespeichert wurde, ist unklar.
 press-calendar-navigation = Der Arbeitsbereich konnte diese Datumsauswahl nicht übernehmen.
 press-find-refused = Die Seitensuche wurde abgelehnt.
 press-find-failed = Die Seitensuche ist fehlgeschlagen.

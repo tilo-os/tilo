@@ -11,7 +11,7 @@
 import {localized, localeMessagesSoon, parseMessages} from '../arrival.mjs';
 import {windowPictures} from './window-pictures.mjs';
 import {browserSiteAddress, keepsBrowserPage, prepareBrowserPage} from './browser-page.mjs';
-import {failedInvocation, invocationFailureKind, isAuthoritativeAccessRefusal, normalizeActionName} from './client.mjs';
+import {failedInvocation, invocationFailureKind, lookupFor, trackLookup, isAuthoritativeAccessRefusal, normalizeActionName} from './client.mjs';
 import {paintSlider, sliderSnapshot, syncSlider} from './slider.mjs';
 import {readingCopies} from './reading-copy.mjs';
 import {replyMotion, selectedReply} from './reply-motion.mjs';
@@ -26,6 +26,9 @@ const failureText = {
   declined: 'Approval for that request was declined.',
   permission: 'That attempt was denied for lack of permission.',
   unavailable: 'The action was unavailable for that attempt.',
+  'calculator-display': 'Couldn’t refresh the Calculator display.',
+  'calculator-unsent': 'This calculation wasn’t sent to the workspace.',
+  'calculator-unconfirmed': 'Saving this calculation to workspace history could not be confirmed.',
   failed: 'That attempt failed.',
   'find-refused': 'The page search was refused.',
   'find-failed': 'The page search failed.',
@@ -98,9 +101,26 @@ function calendarNavigation(app, press) {
     ].includes(press.action);
 }
 
-export function pressReporter(current, first = pressReports(), app = '', currentDate = () => true) {
+function calculatorPress(app, press, resource) {
+  const arg = press.argument;
+  return app === 'so.tilo.calculator' && resource === 'tl:so.tilo.calculator:root-4ny5ora6' &&
+      press.resource === resource && press.action === 'calculate' && press.opens === false &&
+      !press.app && !press.provider && directPressFeedback(press) &&
+      typeof press.invocation === 'string' && press.invocation && typeof arg?.expr === 'string' &&
+      typeof arg.in_degrees === 'boolean' && Number.isFinite(arg.answer) && Number.isFinite(arg.memory);
+}
+
+export function pressOptions(app, press, resource) {
+  const options = resource ? {resource} : {};
+  if (calculatorPress(app, press, resource)) {
+    return trackLookup(options, press, app);
+  }
+  return options;
+}
+
+export function pressReporter(current, first = pressReports(), app = '', currentDate = () => true, earlier = () => false) {
   const admitted = current();
-  return async (press, error, messages, toast, {commandFailure, kind = invocationFailureKind(error)} = {}) => {
+  return async (press, error, messages, toast, {commandFailure, options, kind = invocationFailureKind(error)} = {}) => {
     if (!admitted || !current() || !first(press)) return;
     const words = await messages().catch(() => null);
     if (!current()) return;
@@ -109,10 +129,16 @@ export function pressReporter(current, first = pressReports(), app = '', current
     const detail = kind === 'unavailable' ? commandFailure?.(press, error, words) : null;
     const navigation = kind === 'unavailable' && calendarNavigation(app, press);
     if (navigation && !currentDate()) return;
+    const lookup = app === 'so.tilo.calculator' && lookupFor(options, press);
+    if (lookup === 'unsent' && kind === 'unavailable') kind = 'calculator-unsent';
+    if (lookup === 'matched' && kind === 'unconfirmed') kind = 'calculator-unconfirmed';
     const title = navigation
       ? localized(words, 'press-calendar-navigation', 'The workspace couldn’t apply this date selection.')
       : detail ?? localized(words, `press-${kind}`, failureText[kind]);
-    toast({title, pressFailure: true});
+    const message = lookup && earlier(press)
+      ? localized(words, 'press-calculator-earlier', 'Earlier calculation — { $notice }', {notice:title})
+      : title;
+    toast({title:message, pressFailure: true});
   };
 }
 
@@ -7075,7 +7101,7 @@ export function mountTilolangApp({
     if (isBrowser()) {
       for (const press of pressedList) prepareLibrary(press);
     }
-    const feedback = feedbackOwner();
+    const feedback = feedbackOwner(pressedList);
     const drafts = pressedList.map(editOf).filter(Boolean);
     if (!drafts.length) return enqueueForward(() => runForwardPressed(pressedList, feedback));
     for (const draft of drafts) sendingEdits.add(draft);
@@ -7096,6 +7122,7 @@ export function mountTilolangApp({
     return next;
   }
 
+  let latestCalculation;
   let calendarSelection = 0;
   let visibilityEpoch = 0;
   let openingRecipient = () => false;
@@ -7108,9 +7135,18 @@ export function mountTilolangApp({
       pressVisible(host, surface, windowBar);
   }
 
-  function feedbackOwner() {
+  function feedbackOwner(pressedList) {
+    const current = currentPress();
+    // Translation can outlive the queue slot. Remember only the invocation,
+    // never the expression, and only for a press admitted by this opening.
+    if (resolvedAppId === 'so.tilo.calculator' && pressedList && current()) {
+      for (const p of pressedList) {
+        if (p && calculatorPress(resolvedAppId, p, p.resource)) latestCalculation = p.invocation;
+      }
+    }
     const selection = calendarSelection;
-    return pressReporter(currentPress(), reportedPresses, resolvedAppId, () => selection === calendarSelection);
+    return pressReporter(current, reportedPresses, resolvedAppId,
+      () => selection === calendarSelection, p => latestCalculation && latestCalculation !== p.invocation);
   }
 
   // Direct Library presses share the normal forwarding chain. Only adjacent
@@ -7564,6 +7600,11 @@ export function mountTilolangApp({
         ? provisionalMap.get(p.resource)
         : (p.resource || '');
 
+      const options = pressOptions(resolvedAppId, p, invokeResource);
+      let completedCalculation = false;
+      const displayFailure = () => feedback(p, null,
+        () => localeMessagesSoon(1500, globalThis, locale || undefined), onToast,
+        {options, kind:'calculator-display'});
       try {
         // A turn's controls address one workspace invocation, even when
         // the action was declared by the host package.
@@ -7598,7 +7639,9 @@ export function mountTilolangApp({
           ? await invokeText(edit, p, invokeResource)
           : target
             ? await client.invoke(target, {...invokeArg, draft: null})
-            : await client.invoke(targetApp, p.action, invokeArg, invokeResource ? {resource: invokeResource} : {});
+            : await client.invoke(targetApp, p.action, invokeArg, options);
+        // A later presentation or read error cannot undo a successful receipt.
+        completedCalculation = lookupFor(options, p) === 'matched';
         if (setting && !switches.live(setting)) continue;
         // Dispatch completion alone never establishes the stored value.
         switches.finish(setting, false);
@@ -7699,11 +7742,16 @@ export function mountTilolangApp({
                 if (followUp.length > 0) await runForwardPressed(followUp, feedback);
               }
             } catch (showErr) {
+              if (completedCalculation) void displayFailure();
               console.warn('tilolang-web show_made failed:', showErr);
             }
           }
         }
       } catch (err) {
+        if (completedCalculation) {
+          void displayFailure();
+          continue;
+        }
         if (setting && !switches.live(setting)) continue;
         invokedWorkspace = true;
         if (p._creator && !currentOwner(p._creator)) continue;
@@ -7726,7 +7774,7 @@ export function mountTilolangApp({
         }
         const commandFailure = targetApp === 'so.tilo.browser' ? windowBar?.commandFailure : null;
         if (directPressFeedback(p, setting)) {
-          void feedback(p, err, () => localeMessagesSoon(1500, globalThis, locale || undefined), onToast, {commandFailure});
+          void feedback(p, err, () => localeMessagesSoon(1500, globalThis, locale || undefined), onToast, {commandFailure, options});
           continue;
         }
         console.error(`tilolang-web invoke ${targetApp} ${p.action} failed:`, err);
@@ -10889,6 +10937,7 @@ export function mountTilolangApp({
       handle = opened.handle;
       openingRecipient = recipient;
       reportedPresses = pressReports();
+      latestCalculation = undefined;
       resolvedAppId = opened.app?.app || resolvedAppId || appDir;
       if (documentView && opened.app?.app !== appId) {
         documentView.failed();
