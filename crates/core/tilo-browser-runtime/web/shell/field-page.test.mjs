@@ -4792,6 +4792,45 @@ test('a jump across the dock transfers lift directly and reverses without a flas
   await tab.evaluate('pane.dispose()');
 });
 
+test('dock captions ease onto adjacent faces and stay anchored with reduced motion', async t => {
+  const tab = await dockFixture(t);
+  for (const vertical of [false, true]) {
+    const move = async index => {
+      const point = await tab.evaluate(`(() => {
+        window.row = document.querySelectorAll('.w-drag-run')[+${vertical}];
+        const r = row.children[${index}].getBoundingClientRect();
+        return {x:r.x+r.width/2, y:r.y+r.height/2};
+      })()`);
+      await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+      await tab.waitFor(`document.querySelector('.w-dock-label')?.textContent === 'App ${index}'`, {timeout:3000});
+    };
+    await move(1);
+    await settledDock(tab, vertical);
+    await tab.evaluate(`(() => {
+      const hint = document.querySelector('.w-dock-label');
+      window.offsets = [];
+      window.observe = new MutationObserver(() => {
+        const face = row.children[2].querySelector('.w-magnify').getBoundingClientRect();
+        const label = hint.firstElementChild.getBoundingClientRect();
+        const center = box => ${vertical} ? box.top + box.height/2 : box.left + box.width/2;
+        offsets.push([center(label) - center(hint.getBoundingClientRect()), face.${vertical ? 'height' : 'width'}]);
+      });
+      observe.observe(hint, {childList:true, subtree:true});
+    })()`);
+    await move(2);
+    const [start, size] = await tab.evaluate('offsets[0]');
+    assert.ok(start < -1 && start > -size/2, 'caption starts over the incoming face on the side of the previous app');
+    await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+    await move(1);
+    await tab.evaluate('offsets.length = 0');
+    await move(2);
+    assert.ok(Math.abs(await tab.evaluate('offsets[0][0]')) < 1);
+    await tab.evaluate('observe.disconnect()');
+    await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:2, y:2});
+    await tab.send('Emulation.setEmulatedMedia', {features:[]});
+  }
+});
+
 test('a dock label follows motion across a raised face during a layout change', async t => {
   const tab = await dockFixture(t);
   for (const vertical of [false, true]) {

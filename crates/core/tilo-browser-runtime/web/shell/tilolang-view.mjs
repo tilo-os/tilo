@@ -4679,6 +4679,11 @@ function dockMotion(surface, followDock) {
   const laneOf = node => node?.closest?.('.w-chrome-body .w-scroll:has(.w-magnify)')
     ?? node?.closest?.('.w-drag-run') ?? null;
   let target, shownTarget, delay, restoreTitle, hintFrame, metrics, keyboard, crossing, discoverAt;
+  const glides = new Set();
+  function stopGlide() {
+    for (const motion of glides) motion.cancel();
+    glides.clear();
+  }
   let resumeHover = false;
   const discover = 190;
   const gutterGrace = 90;
@@ -4693,6 +4698,7 @@ function dockMotion(surface, followDock) {
     if (active?.pointer) active.pointer.handoff = false;
     releaseTarget();
     if (hintFrame) win.cancelAnimationFrame(hintFrame);
+    stopGlide();
     hintFrame = metrics = null;
     hint.remove();
     shownTarget = null;
@@ -4704,7 +4710,7 @@ function dockMotion(surface, followDock) {
   function scaleOf(node, bounds) {
     return node.offsetWidth && bounds.width ? bounds.width / node.offsetWidth : 1;
   }
-  function placeHint(item, offset) {
+  function placeHint(item, offset, previous) {
     if (!target || !surface.contains(target)) return hideHint();
     const host = surface.parentElement;
     if (!metrics) {
@@ -4756,6 +4762,17 @@ function dockMotion(surface, followDock) {
       const edgeAt = side ? metrics.y : metrics.x;
       const limit = (side ? height : width) - span - margin;
       const from = edgeAt + Math.max(margin, Math.min(center - span / 2 - edgeAt, limit));
+      // Keep the pointer exactly on the new face. Ease only the contents
+      // inside the padding, in the direction of travel along the dock.
+      metrics.index = item.index;
+      if (previous && Math.abs(previous.index - item.index) === 1 && lane.duration > 0) {
+        const sign = Math.sign(previous.center - center);
+        const translate = side ? '0px ' + sign * 2 + 'px' : sign * 5 + 'px 0px';
+        const timing = {duration:Math.min(120, lane.duration), easing:'cubic-bezier(.2,.75,.3,1)'};
+        for (const line of hint.children) {
+          glides.add(line.animate([{translate, opacity:.7}, {translate:'0px 0px', opacity:1}], timing));
+        }
+      }
       const pick = near ? Math.max : Math.min;
       const sign = near ? 1 : -1;
       // Walk only the adjacent slots touched by the label.
@@ -4801,6 +4818,7 @@ function dockMotion(surface, followDock) {
         }
       }
     }
+    metrics.center = center;
     const left = (side ? tip + (near ? gap : -w - gap) : center - w / 2) - metrics.x;
     const top = (side ? center - h / 2 : tip + (near ? gap : -h - gap)) - metrics.y;
     const dx = sx + Math.max(margin, Math.min(left, width - w - margin));
@@ -4848,6 +4866,9 @@ function dockMotion(surface, followDock) {
       const space = edge === 'leading' ? bounds.right - slot.right : slot.left - bounds.left;
       hint.style.setProperty('--label-room', Math.max(0, (space - slot.width * grow) / scaleOf(surface.parentElement, bounds) - 16) + 'px');
     } else hint.style.removeProperty('--label-room');
+    const previous = !keyboard && !reduced.matches && shownTarget !== target &&
+      shownTarget?.matches(shortcut) && metrics?.edge === edge ? metrics : null;
+    stopGlide();
     shownTarget = target;
     hint.dataset.edge = edge;
     if (caption.textContent !== label) caption.textContent = label;
@@ -4858,7 +4879,7 @@ function dockMotion(surface, followDock) {
     } else destination.remove();
     if (!hint.isConnected) surface.parentElement.appendChild(hint);
     metrics = null;
-    placeHint(item, offset);
+    placeHint(item, offset, previous);
   }
   // A captured divider owns the caption, including on touch and in the
   // editor. Use the shell's actual preview, never an estimate from motion.
@@ -5692,6 +5713,7 @@ function dockMotion(surface, followDock) {
   // the cursor off the button. Resume on actual input, even when there
   // is no new pointerover. A preference event can follow that input.
   function suspend(event) {
+    stopGlide();
     if (event.type === 'blur' || reduced.matches) stop();
     if (event.type === 'change') {
       // The resting face has a different edge. Restore a keyboard lift
