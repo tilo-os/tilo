@@ -1802,7 +1802,7 @@ fn assistant_setup_has_one_window_header_and_one_set_of_commands() {
     let html = picker["body"].as_str().expect("model dialog");
     assert!(html.contains("Connect a model"));
     for (name, method) in [
-        ("Continue with ChatGPT", ""),
+        ("ChatGPT", "Sign in"),
         ("GitHub Copilot", "Sign in"),
         ("Claude", "API key"),
         ("Gemini", "API key"),
@@ -1813,9 +1813,7 @@ fn assistant_setup_has_one_window_header_and_one_set_of_commands() {
         assert!(row.contains(r#"role="button""#));
         assert!(row.contains(r#"tabindex="0""#));
         let choice = after.split_once("w-row-chevron").expect("next step").0;
-        if !method.is_empty() {
-            assert!(choice.contains(&format!(">{method}</span>")));
-        }
+        assert!(choice.contains(&format!(">{method}</span>")));
     }
     let key = assistant_models(h, false);
     assert!(key.contains("Your Test API key") && key.contains(r#"type="password""#));

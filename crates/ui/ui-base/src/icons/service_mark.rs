@@ -14,6 +14,19 @@ pub fn service_mark(service: &str) -> Option<Icon> {
     }
 }
 
+impl Icon {
+    /// Artwork ink when a provider is the subject of a row. Compact controls
+    /// and monochrome marks keep the surrounding text ink.
+    #[must_use]
+    pub const fn provider_ink(self) -> Option<[u8; 3]> {
+        match self {
+            Self::Claude => Some([209, 102, 70]),
+            Self::Gemini => Some([66, 133, 244]),
+            _ => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

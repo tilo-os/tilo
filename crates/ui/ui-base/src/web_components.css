@@ -3371,6 +3371,9 @@ button.w-change-mark {
   justify-content: center;
   &:not([class*="tone-"]) { color: var(--tilo-text); }
   & > .tilo-glyph { width: 20px; height: 20px; flex: none; }
+  @media (forced-colors: none) and (prefers-contrast: no-preference) {
+    & > .tilo-glyph { color: var(--provider-ink, inherit); }
+  }
 }
 .w-row-icon.file-preview {
   width: 16px; height: 16px; align-items: center; justify-content: center;
@@ -4477,9 +4480,15 @@ button.w-change-mark {
   & .w-modal-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
   & .w-card:has(.w-list-row) { padding: 0; border: 0; background: transparent; }
   & .w-list-row.interactive { min-height: 50px; padding-inline: 8px; }
+  @media (max-height: 380px) {
+    padding-block: 12px;
+    & .w-list-row.interactive { min-height: 44px; }
+  }
   /* The leading artwork gets the full square. Keep the trailing arrow
      at its usual size and avoid squeezing filled marks into a 16px slot. */
   & .w-list-row > .w-row-icon {
+    flex: 0 0 24px;
+    justify-content: center;
     &:not([class*="tone-"]) { color: var(--tilo-text); }
     & > .tilo-glyph { width: 24px; height: 24px; flex-basis: 24px; }
   }

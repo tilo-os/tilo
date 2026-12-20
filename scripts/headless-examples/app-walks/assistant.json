@@ -24,7 +24,7 @@
         {"wait_for": "actions"},
         {"must": {"see": ["What would you like to do?", "Ask anything", "Choose a model"], "within": 20}},
         {"click_any": [{"prefix": "Choose a model"}]},
-        {"must": {"see": ["Connect a model", "Continue with ChatGPT", "GitHub Copilot", "Claude", "Gemini", "Other provider or API key"], "within": 20}},
+        {"must": {"see": ["Connect a model", "ChatGPT", "GitHub Copilot", "Claude", "Gemini", "Other provider or API key"], "within": 20}},
         {"key": "Escape"},
         {"must": {"see": ["Ask anything", "Choose a model"], "within": 20}},
         {"targets": true}

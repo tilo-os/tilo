@@ -250,7 +250,7 @@ fn a_reading_that_arrives_later_offers_the_providers_it_names() {
     let choose = button_in(&mut open, "Choose a model");
     open.fire(&choose, "press").unwrap();
     open.poll_patches().unwrap();
-    assert_shows(&mut open, "Continue with ChatGPT");
+    assert_shows(&mut open, "ChatGPT");
     models_with_presets(&ada);
     open.poll_patches().expect("the reading reaches the window");
     assert_shows(&mut open, "Other provider or API key");

@@ -43,7 +43,7 @@ fn the_setup_follows_the_providers_the_host_lists_after_the_window_opened() {
     session.window.press_named("Choose a model");
     session.settle();
     assert!(
-        session.window.node_named("Continue with ChatGPT").is_some(),
+        session.window.node_named("ChatGPT").is_some(),
         "sign-in is available before the provider listing arrives"
     );
     assert!(
@@ -65,12 +65,7 @@ fn the_setup_follows_the_providers_the_host_lists_after_the_window_opened() {
     );
 
     // A late listing must leave all four choices inside the open dialog.
-    for name in [
-        "Continue with ChatGPT",
-        "GitHub Copilot",
-        "Claude",
-        "Gemini",
-    ] {
+    for name in ["ChatGPT", "GitHub Copilot", "Claude", "Gemini"] {
         let (_, node) = session.window.node_named(name).expect("provider");
         let bounds = node.bounds().expect("laid out provider");
         assert!(
@@ -82,7 +77,7 @@ fn the_setup_follows_the_providers_the_host_lists_after_the_window_opened() {
     platform.models(&keyed());
     session.settle();
     assert!(
-        session.window.node_named("Continue with ChatGPT").is_none(),
+        session.window.node_named("ChatGPT").is_none(),
         "a workspace with a model is past choosing one"
     );
     // A model set up elsewhere leaves the assistant for the person to make: the window offers
@@ -114,7 +109,7 @@ fn signing_in_asks_the_models_provider_naming_the_persons_press() {
     session.window.press_named("Choose a model");
     session.settle();
     // The compositor's serial of the person's click, as the window reads it with the event.
-    session.window.press_named("Continue with ChatGPT");
+    session.window.press_named("ChatGPT");
     let issued = tilo_ui_base::press::current().expect("the harness issued the press a serial");
     session.settle();
     tilo_ui_base::press::forget();

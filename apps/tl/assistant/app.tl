@@ -4094,7 +4094,7 @@ view setup(a: Assistant, p: models.ModelProviders, sign_in: State<Text>, onboard
                 }
             } else {
                 row(distribute: .center) {
-                    stack(gap: .related, align: .stretch, max: 26rem, fill) {
+                    stack(gap: .related, align: .stretch, max: 34rem, fill) {
                         for provider in unfinished {
                             ui.ListRow(
                                 provider.name,
@@ -4107,87 +4107,80 @@ view setup(a: Assistant, p: models.ModelProviders, sign_in: State<Text>, onboard
                                 on activate: clear_key.then(set(resume, provider.id))
                             }
                         }
-                        ui.Card {
-                            stack(gap: .tight) {
-                                ui.ListRow(
-                                    "Continue with ChatGPT",
-                                    icon: .openai,
-                                    disclosure: true,
-                                    wrap_title: true,
-                                ) {
-                                    on activate: {
-                                        let step = models.begin_sign_in(using: .subscription)
-                                        set(sign_in, step.sign_in)
-                                            .then(
-                                                set(sign_in_code, step.code),
-                                            )
-                                            .then(
-                                                set(sign_in_page, step.page),
-                                            )
-                                            .then(
-                                                set(note, ""),
-                                            )
-                                    }
-                                }
-                                ui.ListRow(
-                                    "GitHub Copilot",
-                                    icon: .github_copilot,
-                                    value: "Sign in",
-                                    disclosure: true,
-                                    wrap_title: true,
-                                ) {
-                                    on activate: {
-                                        let step = models.begin_sign_in(service: "github-copilot")
-                                        set(sign_in, step.sign_in)
-                                            .then(
-                                                set(sign_in_code, step.code),
-                                            )
-                                            .then(
-                                                set(sign_in_page, step.page),
-                                            )
-                                            .then(
-                                                set(note, ""),
-                                            )
-                                    }
-                                }
-                                ui.ListRow(
-                                    "Claude",
-                                    icon: .claude,
-                                    value: "API key",
-                                    disclosure: true,
-                                    wrap_title: true,
-                                ) {
-                                    on activate: if onboarding {
-                                        clear_key
-                                            .then(
-                                                set(preset_id, "anthropic"),
-                                            )
-                                            .then(
-                                                set(preset_name, std.say("Claude")),
-                                            )
-                                    } else {
-                                        models.add_preset(preset: "anthropic").then(set(note, ""))
-                                    }
-                                }
-                                ui.ListRow(
-                                    "Gemini",
-                                    icon: .gemini,
-                                    value: "API key",
-                                    disclosure: true,
-                                    wrap_title: true,
-                                ) {
-                                    on activate: if onboarding {
-                                        clear_key
-                                            .then(
-                                                set(preset_id, "gemini"),
-                                            )
-                                            .then(
-                                                set(preset_name, std.say("Gemini")),
-                                            )
-                                    } else {
-                                        models.add_preset(preset: "gemini").then(set(note, ""))
-                                    }
-                                }
+                        ui.ListRow(
+                            "ChatGPT",
+                            icon: .openai,
+                            value: "Sign in",
+                            disclosure: true,
+                            wrap_title: true,
+                        ) {
+                            on activate: {
+                                let step = models.begin_sign_in(using: .subscription)
+                                set(sign_in, step.sign_in)
+                                    .then(
+                                        set(sign_in_code, step.code),
+                                    )
+                                    .then(
+                                        set(sign_in_page, step.page),
+                                    )
+                                    .then(set(note, ""))
+                            }
+                        }
+                        ui.ListRow(
+                            "GitHub Copilot",
+                            icon: .github_copilot,
+                            value: "Sign in",
+                            disclosure: true,
+                            wrap_title: true,
+                        ) {
+                            on activate: {
+                                let step = models.begin_sign_in(service: "github-copilot")
+                                set(sign_in, step.sign_in)
+                                    .then(
+                                        set(sign_in_code, step.code),
+                                    )
+                                    .then(
+                                        set(sign_in_page, step.page),
+                                    )
+                                    .then(set(note, ""))
+                            }
+                        }
+                        ui.ListRow(
+                            "Claude",
+                            icon: .claude,
+                            value: "API key",
+                            disclosure: true,
+                            wrap_title: true,
+                        ) {
+                            on activate: if onboarding {
+                                clear_key
+                                    .then(
+                                        set(preset_id, "anthropic"),
+                                    )
+                                    .then(
+                                        set(preset_name, std.say("Claude")),
+                                    )
+                            } else {
+                                models.add_preset(preset: "anthropic").then(set(note, ""))
+                            }
+                        }
+                        ui.ListRow(
+                            "Gemini",
+                            icon: .gemini,
+                            value: "API key",
+                            disclosure: true,
+                            wrap_title: true,
+                        ) {
+                            on activate: if onboarding {
+                                clear_key
+                                    .then(
+                                        set(preset_id, "gemini"),
+                                    )
+                                    .then(
+                                        set(preset_name, std.say("Gemini")),
+                                    )
+                            } else {
+                                models.add_preset(preset: "gemini").then(set(note, ""))
                             }
                         }
                         let others = p.presets.filter(

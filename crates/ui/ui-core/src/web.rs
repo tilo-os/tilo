@@ -476,6 +476,11 @@ impl WebRender for ListRow {
             if props.file_icon {
                 out.push_str(r#"<span class="w-row-icon file-preview">"#);
                 tilo_ui_base::icons::tile::preview::write_svg(out, icon);
+            } else if let Some([r, g, b]) = icon.provider_ink() {
+                let _ = write!(
+                    out,
+                    r#"<span class="w-row-icon" style="--provider-ink:rgb({r} {g} {b})">"#
+                );
             } else {
                 out.push_str(r#"<span class="w-row-icon">"#);
             }

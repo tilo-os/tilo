@@ -859,12 +859,16 @@ impl ListRowFace<'_> {
                 // Filled marks have small counters. Use the row's spare
                 // inset for detail without moving the text column.
                 if icon.is_brand() {
-                    icon.draw(
-                        ctx.scene,
-                        ctx.transform,
-                        r.inset(m.icon / 8.0),
-                        theme.text_primary,
-                    );
+                    let ink = match icon.provider_ink() {
+                        Some([r, g, b])
+                            if !theme.colors_are_forced()
+                                && !theme.tokens.colors.palette.high_contrast =>
+                        {
+                            Color::from_rgb8(r, g, b)
+                        }
+                        _ => theme.text_primary,
+                    };
+                    icon.draw(ctx.scene, ctx.transform, r.inset(m.icon / 8.0), ink);
                 } else {
                     self.paint_row_icon(ctx, icon, r, theme.text_dim);
                 }
