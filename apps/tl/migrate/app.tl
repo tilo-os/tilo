@@ -801,15 +801,25 @@ view accounts_to_connect(g: Migration) {
 /// The browser can identify a provider without knowing the mailbox. An account with the
 /// same provider alone cannot tell us whether this is already the workspace's mail.
 view account_to_connect(x: Item) {
-    state editing: Bool = false
+    // Rows share the window's form. Only the item that opened it owns the draft and sign-in.
+    state editing: Option<Item> = .none
     state pending: Text = ""
     state open: Text = ""
     state code: Text = ""
-    state typed: Text = x.note
+    state typed: Text = ""
+    let active = editing == .some(x)
+    let clear = set(editing, .none)
+        .then(set(typed, ""))
+        .then(set(pending, ""))
+        .then(set(open, ""))
+        .then(set(code, ""))
+    let close = if pending != "" {
+        clear.then(accounts.cancel_sign_in(signIn: pending))
+    } else { clear }
     let provider = if x.key.ends_with("/google") {
         "google"
     } else if x.key.ends_with("/microsoft") { "microsoft" } else { "" }
-    let address = typed.trim()
+    let address = if active { typed.trim() } else { x.note.trim() }
     let added = provider != ""
         and address != ""
         and accounts.accounts.accounts.any(
@@ -832,14 +842,14 @@ view account_to_connect(x: Item) {
                     ui.Link("settings://accounts", label: "Manage mail")
                 }
             }
-        } else if provider != "" and not editing {
+        } else if provider != "" and not active {
             ui.ListRow("Add {x.title} mail", secondary: x.note, icon: .mail, mark: .chevron_right) {
-                on activate: set(editing, true)
+                on activate: close.then(set(typed, x.note)).then(set(editing, .some(x)))
             }
-        } else if editing {
+        } else if active {
             ui.ListRow(x.title, secondary: if pending != "" { address } else { "" }, icon: .mail)
         }
-        if editing and pending == "" {
+        if active and pending == "" {
             ui.TextInput(bind: typed, placeholder: "Email address")
             if added {
                 text("This mailbox is already in the workspace.", secondary: true)
@@ -878,10 +888,10 @@ view account_to_connect(x: Item) {
                     }
                 }
                 ui.Button("Cancel", role: .plain) {
-                    on press: set(typed, x.note).then(set(editing, false))
+                    on press: close
                 }
             }
-        } else if pending != "" and not added {
+        } else if active and pending != "" and not added {
             if open != "" {
                 ui.Link(open, label: "Sign in on {x.title}'s page")
             }
@@ -889,13 +899,7 @@ view account_to_connect(x: Item) {
                 text(code, role: .caption, secondary: true)
             }
             ui.Button("Cancel sign-in", role: .plain) {
-                on press: accounts
-                    .cancel_sign_in(signIn: pending)
-                    .then(set(pending, ""))
-                    .then(set(open, ""))
-                    .then(set(code, ""))
-                    .then(set(typed, x.note))
-                    .then(set(editing, false))
+                on press: close
             }
         }
     }

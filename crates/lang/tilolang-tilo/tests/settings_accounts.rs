@@ -579,9 +579,24 @@ fn migration_signs_in_only_the_mailbox_chosen() {
     view.set_lazy_rows(false).unwrap();
     view.poll_patches().unwrap();
 
+    // A provider with no mailbox hint must not inherit the other provider's address.
+    let microsoft = control(&view, "ui.ListRow", "title", "Add Microsoft mail");
+    view.fire(&microsoft, "activate").unwrap();
+    view.poll_patches().unwrap();
+    let address = control(&view, "ui.TextInput", "placeholder", "Email address");
+    assert_eq!(view.bound_value(&address), Some(Value::text("")));
+    assert_eq!(view.tree().of_kind("ui.TextInput").len(), 1);
+    type_into(&mut view, "Email address", "ada@work.example");
+    assert!(service.calls().is_empty());
+
     let google = control(&view, "ui.ListRow", "title", "Add Google mail");
     view.fire(&google, "activate").unwrap();
     view.poll_patches().unwrap();
+    let address = control(&view, "ui.TextInput", "placeholder", "Email address");
+    assert_eq!(
+        view.bound_value(&address),
+        Some(Value::text("sam.rivera@gmail.com"))
+    );
     press(&mut view, "Cancel");
     assert!(service.calls().is_empty());
     view.fire(&google, "activate").unwrap();
@@ -589,10 +604,28 @@ fn migration_signs_in_only_the_mailbox_chosen() {
     press(&mut view, "Sign in with Google");
     control(&view, "ui.Link", "label", "Sign in on Google's page");
     assert_eq!(service.calls(), ["begin_sign_in"]);
-    press(&mut view, "Cancel sign-in");
+    // Changing providers retires the first link and starts no new provider flow.
+    view.fire(&microsoft, "activate").unwrap();
+    view.poll_patches().unwrap();
+    let address = control(&view, "ui.TextInput", "placeholder", "Email address");
+    assert_eq!(view.bound_value(&address), Some(Value::text("")));
     assert_eq!(
         service.calls(),
         ["begin_sign_in", "cancel_sign_in sign-in-1"]
     );
+    type_into(&mut view, "Email address", "ada@work.example");
+    press(&mut view, "Sign in with Microsoft");
+    control(&view, "ui.Link", "label", "Sign in on Microsoft's page");
+    press(&mut view, "Cancel sign-in");
+    assert_eq!(
+        service.calls(),
+        [
+            "begin_sign_in",
+            "cancel_sign_in sign-in-1",
+            "begin_sign_in",
+            "cancel_sign_in sign-in-2"
+        ]
+    );
+    control(&view, "ui.ListRow", "title", "Add Microsoft mail");
     control(&view, "ui.ListRow", "title", "Add Google mail");
 }
