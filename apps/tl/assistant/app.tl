@@ -3179,39 +3179,9 @@ view working_hint(
     scope: Text,
     place: State<Text>,
 ) {
-    state wait_secs: Int = 0
-    if let t = turn {
-        if t.state == "waiting" and t.calls.is_empty() {
-            row(gap: .tight, align: .center, padding: .related) {
-                ui.Icon(.hand, size: .small, tone: .warning)
-                ui.Text("Waiting for your answer", role: .caption, secondary: true)
-                if t.duration_ms >= 1000 {
-                    ui.Text(chat.format_duration(t.duration_ms), role: .caption, secondary: true)
-                }
-            }
-        } else if t.state == "running"
-            and t.calls.is_empty()
-            and match last {
-                .some(lm) => lm.body.is_empty(),
-                .none => true,
-            } {
-            every 1s: set(wait_secs, wait_secs + 1)
-            let live_ms = if t.duration_ms >= 1000 { t.duration_ms } else { wait_secs * 1000 }
-            let model_name = if t.model != "" {
-                friendly_model_name(t.provider, t.model)
-            } else { active_model_display(ag) }
-            let status_copy = if live_ms >= 12000 and model_name != "" {
-                std.say("{model_name} is still working…")
-            } else if model_name != "" {
-                std.say("Thinking… ({model_name})")
-            } else { std.say("Thinking…") }
-            row(gap: .tight, align: .center, padding: .related) {
-                chat.pending_status(status_copy)
-                if live_ms >= 2000 {
-                    ui.Text(chat.format_duration(live_ms), role: .caption, secondary: true)
-                }
-            }
-        }
+    // Every active turn already has a message. Its inline status follows
+    // the reply even when another question arrives or the reader scrolls.
+    if turn != .none {
     } else if let ft = failed_turn {
         // The reply already owns retry, the failure reason and its recovery actions.
         let shown_in_reply = if let message = last {
@@ -3284,7 +3254,7 @@ view working_hint(
                     }
                 } else {
                     after 45s: set(pending_timed_out, scope)
-                    ui.Text("Waiting for a reply", role: .caption, secondary: true)
+                    chat.pending_status(std.say("Waiting for a reply"))
                 }
             }
         }

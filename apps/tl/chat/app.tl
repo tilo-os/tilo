@@ -5003,11 +5003,26 @@ view reasoning(m: Message) {
         }
     } else if let t = active_turn {
         if m.body.is_empty() and m.sent_view == "" and t.calls.is_empty() {
-            pending_status(
-                if t.state == "waiting" {
-                    std.say("Waiting for your answer")
-                } else { std.say("Thinking…") },
-            )
+            if t.state == "waiting" {
+                row(gap: .tight, align: .center) {
+                    ui.Icon(.hand, size: .small, tone: .warning)
+                    ui.Text("Waiting for your answer", role: .caption, secondary: true)
+                }
+            } else {
+                thinking()
+            }
+        }
+    }
+}
+
+/// Keep the timer with the message that is waiting for its first token.
+view thinking() {
+    state seconds: Int = 0
+    every 1s: set(seconds, seconds + 1)
+    row(gap: .tight, align: .center) {
+        pending_status(std.say("Thinking…"))
+        if seconds >= 2 {
+            ui.Text(format_duration(seconds * 1000), role: .caption, secondary: true, numeric: true)
         }
     }
 }

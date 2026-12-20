@@ -2782,6 +2782,40 @@ fn model_picker_effort_picker_model_switches_live_reasoning_and_no_plain_reply_s
     else {
         panic!("reply2 created");
     };
+    runtime.set_invoked(
+        "turn-handoff",
+        Some(&Invoked {
+            provider: "anthropic".to_owned(),
+            model: "claude-sonnet-4".to_owned(),
+            ..invoked(
+                "turn-handoff",
+                "running",
+                "agents.agent:assistant#answer",
+                "",
+                &[],
+            )
+        }),
+    );
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "Thinking…");
+    // A realized list item can also be present in the window tree.
+    let progress: std::collections::BTreeSet<_> = drawn_all(&mut open)
+        .iter()
+        .flat_map(|tree| tree.of_kind("ui.Spinner"))
+        .map(|spinner| spinner.key.clone())
+        .collect();
+    assert_eq!(progress.len(), 1, "pending indicators: {progress:?}");
+    for _ in 0..2 {
+        let clock = rows(&mut open)
+            .iter()
+            .find_map(|row| row.first_of_kind("ui.Timer"))
+            .expect("the wait runs on the pending reply")
+            .key
+            .clone();
+        open.fire(&clock, "tick").unwrap();
+        open.poll_patches().unwrap();
+    }
+    assert_shows(&mut open, "2s");
     let _ = runtime
         .invoke_action(
             &assistant(),
@@ -2798,24 +2832,14 @@ fn model_picker_effort_picker_model_switches_live_reasoning_and_no_plain_reply_s
         .unwrap();
     answering.store(false, Ordering::Relaxed);
 
-    runtime.set_invoked(
-        "turn-handoff",
-        Some(&Invoked {
-            provider: "anthropic".to_owned(),
-            model: "claude-sonnet-4".to_owned(),
-            ..invoked(
-                "turn-handoff",
-                "running",
-                "agents.agent:assistant#answer",
-                "",
-                &[],
-            )
-        }),
-    );
     open.poll_patches().unwrap();
     assert_shows(&mut open, "Switched to Claude Sonnet 4");
     assert_shows(&mut open, "Reasoning…");
     assert_shows(&mut open, "Comparing schedule options carefully…");
+    assert!(
+        !shown(&mut open).iter().any(|s| s.starts_with("Thinking")),
+        "the live reasoning already shows progress"
+    );
     let live_reasoning = drawn_all(&mut open)
         .iter()
         .flat_map(|t| t.of_kind("ui.DisclosureRow"))

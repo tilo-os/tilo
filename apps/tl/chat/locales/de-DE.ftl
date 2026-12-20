@@ -1166,6 +1166,8 @@ d-vghhlimb = Überlegung
     .w-reasoning = Überlegung
     .w-reasoning-2 = Überlegt …
     .w-waiting-for-your-answer = Wartet auf deine Antwort
+
+d-l6lakccr = Nachdenken
     .w-thinking = Denkt nach …
 
 d-bous5cgd = Aufsicht
