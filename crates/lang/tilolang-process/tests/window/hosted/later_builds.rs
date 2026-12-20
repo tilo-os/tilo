@@ -85,21 +85,31 @@ fn a_later_build_that_changes_a_field_type_starts_over_on_the_same_data() {
                     }
                 },
             );
+        // Integers have one spelling. Keep exact removal and the absent-tag no-op,
+        // replacing only Untag's text disambiguation inside its own declaration.
+        let source = if let Some((head, action)) = source.split_once("action untag(") {
+            let (signature, body) = action.split_once(" {\n").expect("Untag body");
+            let (_, tail) = body.split_once("\n}").expect("end of Untag");
+            format!(
+                "{head}action untag({signature} {{\n    if n.tags.contains(tag) {{ n.tags.remove(tag) }}\n}}{tail}"
+            )
+        } else {
+            source
+        };
         source
             // A note's tags are numbers now: what its actions write and compare is one, while
             // the notebook still lists each tag by the name a person reads.
             .replace("    require tag.trim() != \"\" \"A tag needs a name\"\n", "")
             .replace(
                 "nb.tags.find(t -> t.name.lower() == tag.trim().lower())",
-                "nb.tags.find(t -> t.name == \"0\")",
+                "nb.tags.find(t -> t.name == \"{tag}\")",
             )
             .replace(
                 "let listed = known?.name ?? tag.trim()",
-                "let listed = known?.name ?? \"0\"",
+                "let listed = known?.name ?? \"{tag}\"",
             )
-            .replace("n.tags.add(listed)", "n.tags.add(0)")
-            .replace("made.tags.add(listed)", "made.tags.add(0)")
-            .replace("n.tags.remove(tag.trim())", "n.tags.remove(0)")
+            .replace("n.tags.add(listed)", "n.tags.add(tag)")
+            .replace("made.tags.add(listed)", "made.tags.add(tag)")
             .replace(
                 "if n.tags.any(t -> t == before) {",
                 "if n.tags.any(t -> t == 0) {",
@@ -119,6 +129,9 @@ fn a_later_build_that_changes_a_field_type_starts_over_on_the_same_data() {
                 "nb.tags.any(x -> x.name == t)",
                 "nb.tags.any(x -> x.name == \"{t}\")",
             )
+            .replace("n.tags.contains(t.name)", "n.tags.contains(0)")
+            .replace("untag(n, t.name)", "untag(n, 0)")
+            .replace("tag(n, t.name)", "tag(n, 0)")
             .replace("ui.Chip(t)", "ui.Chip(\"{t}\")")
             .replace("invoke(tag(plan, \"planning\"))", "invoke(tag(plan, 0))")
     }));
