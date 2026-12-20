@@ -4392,6 +4392,46 @@ test('a fixed taskbar keeps counters inside the band and touch targets clear of 
   }
 });
 
+test('plain and compact dock badges never shift neighbouring shortcuts or collapse a dot', async t => {
+  const tab = await dockFixture(t);
+  const results = await tab.evaluate(`(async()=>{
+    const {morphChildren} = await import('/shell/tilolang-view.mjs');
+    const docks = [...document.querySelectorAll('.w-drag-run')];
+    const results = [];
+    for (const run of docks) {
+      const [slot, next] = run.querySelectorAll('.w-magnify');
+      slot.classList.remove('tiled');
+      const button = slot.querySelector('button');
+      button.classList.remove('tile');
+      button.classList.add('small');
+      const pos = () => [button, next].flatMap(el=>{
+        const b=el.getBoundingClientRect();
+        return [b.x,b.y,b.width,b.height];
+      }).join();
+      const rest=pos();
+      const patch=(value,attention=false)=>{
+        const copy=slot.cloneNode(true);
+        const face=copy.querySelector('button');
+        face.dataset.unread=value;
+        face.toggleAttribute('data-attention',attention);
+        face.innerHTML='M<span class="'+(value==='dot'?'w-dot':'w-badge')+'">'+(value==='dot'?'':'99+')+'</span>';
+        morphChildren(slot,copy,document.activeElement,false);
+        return button.lastElementChild;
+      };
+      const dot=patch('dot');
+      const r=dot.getBoundingClientRect();
+      const round=pos()===rest && r.width===r.height && r.width>=8;
+      const count=patch('120');
+      await Promise.all(count.getAnimations().map(a=>a.finished));
+      const alert=patch('120',true);
+      const motion=alert.getAnimations().filter(a=>a.constructor===Animation);
+      results.push([round,pos()===rest,alert===count,motion.length]);
+    }
+    return results;
+  })()`);
+  assert.deepEqual(results,[[true,true,true,1],[true,true,true,1]]);
+});
+
 test('new dock mail pulses once on the held shortcut without moving its hit target', async t => {
   const tab = await dockFixture(t);
   const point = await tab.evaluate(`(async () => {

@@ -165,7 +165,10 @@ impl WebRender for Button {
             let _ = write!(out, " data-icon=\"{}\"", icon.name());
         }
         // Compare the live count even while both faces read 99+.
-        if props.role == Some(ButtonRole::Tile) && props.icon_only {
+        if props.icon_only && matches!(props.role, Some(ButtonRole::Tile | ButtonRole::Plain)) {
+            if props.alert {
+                out.push_str(" data-attention");
+            }
             if let Some(count) = props.count.filter(|count| *count > 0) {
                 let _ = write!(out, " data-unread=\"{count}\"");
             } else if props.dot {

@@ -1662,7 +1662,7 @@ html, body {
 .w-btn.icon-only.small { width: 26px; }
 .w-btn.icon-only.large { width: 38px; }
 /* Keep the notification count and bell inside the same press target. */
-.w-chrome-body .w-btn.icon-only:not(.tile):has(> .w-badge) {
+.w-chrome-body .w-btn.icon-only:not(.tile, .w-magnify > *):has(> .w-badge) {
   width: max-content; gap: 4px; padding-inline: 4px;
 }
 .w-btn:is(.plain,.secondary):active:not(:disabled) { background: var(--tilo-pressed, var(--tilo-selected)); }
@@ -6967,6 +6967,24 @@ dialog.w-emoji-pane {
 .w-chrome-body[data-edge="top"] { --tile-inset: 6px 4px 2px; }
 .w-chrome-body[data-edge="leading"] { --tile-inset: 4px 2px 4px 6px; }
 .w-chrome-body[data-edge="trailing"] { --tile-inset: 4px 6px 4px 2px; }
+/* A dock count never participates in the shortcut's intrinsic width.
+   The button, focus ring and running mark share the same centre. */
+.w-magnify:not(.tiled) > .w-btn.icon-only {
+  position: relative;
+  & > :is(.w-badge, .w-dot) {
+    position: absolute; pointer-events: none; box-sizing: border-box;
+    inset-block-start: -3px; inset-inline-end: -1px;
+    box-shadow: 0 0 0 1px var(--tilo-raised);
+    transform-origin: 75% 25%;
+    &:dir(rtl) { transform-origin: 25% 25%; }
+    transform: scale(calc(min(1, 1.125 / var(--edge-zoom, 1)) / (1 + var(--dock-lift, 0))));
+  }
+  & > .w-dot { width: 8px; height: 8px; }
+  & > .w-badge {
+    min-width: 12px; height: 12px; padding-inline: 2.5px;
+    font-size: 10px; line-height: 12px; letter-spacing: -.2px;
+  }
+}
 /* A plain button still needs the running mark's gutter. Keep the
    spacing between adjacent buttons unchanged along the run. */
 .w-chrome-body[data-edge="top"] .w-magnify:not(.tiled) { padding-top: 8px; }

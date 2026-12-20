@@ -3207,26 +3207,15 @@ impl Widget for Button {
         self.shown_fill = shown;
         self.face = cached;
         if let (Some(count), Some(rect)) = (&self.count, self.count_rect()) {
+            let scale = self
+                .count_pulse
+                .as_ref()
+                .map_or(1.0, |pulse| pulse.scale(now));
+            let transform = Affine::scale_about(scale, rect.center());
             if self.role == ButtonRole::Tile {
-                let scale = self
-                    .count_pulse
-                    .as_ref()
-                    .map_or(1.0, |pulse| pulse.scale(now));
-                count.paint_tile(
-                    self.face.scene_mut(),
-                    Affine::scale_about(scale, rect.center()),
-                    rect,
-                    text_renderer,
-                    theme,
-                );
+                count.paint_tile(self.face.scene_mut(), transform, rect, text_renderer, theme);
             } else {
-                count.paint(
-                    self.face.scene_mut(),
-                    Affine::IDENTITY,
-                    rect,
-                    text_renderer,
-                    theme,
-                );
+                count.paint(self.face.scene_mut(), transform, rect, text_renderer, theme);
             }
         }
         self.painted_hit = hit.map(|hit| Affine::translate(-self.rect.origin().to_vec2()) * hit);

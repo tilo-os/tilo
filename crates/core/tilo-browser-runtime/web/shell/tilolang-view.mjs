@@ -650,9 +650,9 @@ function revealSwap(node, duration) {
 // A new count belongs to the corner of the live button. Keep a burst
 // to one pulse and leave launch travel and the magnifier's transform alone.
 const badgePulses = new WeakMap();
-function updateBadge(button, before, after) {
+function updateBadge(button, before, after, escalated = false) {
   const previous = badgePulses.get(button);
-  const arrived = after && (!before || after === 'alert' || Number(after) > (Number(before) || 0));
+  const arrived = after && (!before || escalated || after === 'alert' || Number(after) > (Number(before) || 0));
   if (!arrived) {
     previous?.cancel();
     return;
@@ -783,8 +783,10 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   const isFocusedInput = activeEl === existing && (
     existing.tagName === 'INPUT' || existing.tagName === 'TEXTAREA' || existing.tagName === 'SELECT'
   );
-  const changedBadge = existing.tagName === 'BUTTON' && existing.dataset.unread !== next.dataset.unread &&
-    existing.dataset.icon === next.dataset.icon;
+  const escalated = existing.tagName === 'BUTTON' && next.hasAttribute('data-attention') &&
+    !existing.hasAttribute('data-attention');
+  const changedBadge = existing.tagName === 'BUTTON' && existing.dataset.icon === next.dataset.icon &&
+    (escalated || existing.dataset.unread !== next.dataset.unread);
   const reactionCount = existing.tagName === 'BUTTON' && existing.classList.contains('w-reaction')
     && existing.lastElementChild?.textContent;
   const priorCount = changedBadge && existing.dataset.unread;
@@ -910,7 +912,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   if (reactionCount && reactionCount !== existing.lastElementChild?.textContent) {
     updateBadge(existing, reactionCount, existing.lastElementChild?.textContent);
   }
-  if (changedBadge) updateBadge(existing, priorCount, existing.dataset.unread);
+  if (changedBadge) updateBadge(existing, priorCount, existing.dataset.unread, escalated);
 }
 
 // Use the same signed workspace action as desktop. A display name does not bind a recipient.

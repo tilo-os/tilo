@@ -3199,6 +3199,28 @@ fn quick_settings_keeps_the_note_under_the_panel() {
 }
 
 #[test]
+fn dock_alerts_name_the_app_and_explain_the_attention_dot() {
+    let page = open(
+        &files_json(&app_files()),
+        "apps/tl/shell",
+        r#"{"scenario":"a full dock","root":"layout","width":1280,"height":800}"#,
+    );
+    let body = page["body"].as_str().expect("desktop");
+    let shortcut = |name: &str| {
+        body.split('<')
+            .find(|tag| {
+                tag.starts_with("button ") && tag.contains(&format!(r#"aria-label="{name}""#))
+            })
+            .expect("named dock shortcut")
+    };
+    let chat = shortcut("Chat needs attention");
+    assert!(chat.contains("data-attention") && chat.contains(r#"data-unread="alert""#));
+    let mail = shortcut("Mail, 12 new");
+    assert!(mail.contains(r#"data-unread="12""#) && !mail.contains("data-attention"));
+    assert!(tilolang_web::web_close_app(handle(&page)));
+}
+
+#[test]
 fn minimizing_the_front_window_reveals_the_recent_app_and_updates_dock_descriptions() {
     let files = files_json(&app_files());
     // The two Notes places precede Chat in storage, but Chat was used more

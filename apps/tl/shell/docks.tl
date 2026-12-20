@@ -748,7 +748,11 @@ view dock_tile(
     let focused = if s.editing != "" {
         s.editing == (extra?.id() ?? "dock") and s.editing_shortcut == item.key
     } else { front != "" and current != .none }
-    let name = if unread {
+    let name = if attention {
+        if count > 0 {
+            "{title}, {item.badge} new, needs attention"
+        } else { "{title} needs attention" }
+    } else if unread {
         "{title}, new activity"
     } else if count == 0 { title } else { "{title}, {item.badge} new" }
     let edge = extra?.edge ?? s.dock_edge
@@ -815,7 +819,7 @@ view dock_tile(
                 name,
                 icon: item.icon,
                 icon_only: true,
-                role: if look == .tiles { .tile } else if focused { .primary } else { .plain },
+                role: if look == .tiles { .tile } else { .plain },
                 toggled: focused and look != .tiles,
                 description: if s.editing == ""
                     and (not focused or multiple)

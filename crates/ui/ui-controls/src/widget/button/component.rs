@@ -268,10 +268,10 @@ impl Described for Button {
             .map(tilo_ui_base::platform::Shortcut::from);
         let count = count_content(props.count, props.dot);
         let changed = !self.shows_count(count.as_ref(), props.alert);
-        // The shell includes the live count in the accessible name. Keep
-        // the tile mounted across an update, including during a press.
+        // The shell includes the live count in both the accessible name
+        // and the tooltip. A count change must not interrupt a held press.
         let update_count = changed
-            && role == ButtonRole::Tile
+            && matches!(role, ButtonRole::Tile | ButtonRole::Plain)
             && props.icon_only
             && props.icon.is_some()
             && !faces
@@ -290,7 +290,7 @@ impl Described for Button {
             && (!changed || update_count)
             && props.in_menu == self.is_menu_only()
             && props.group == self.menu_group
-            && props.description == self.description
+            && (update_count || props.description == self.description)
             && props.live == self.live
             && props.press.is_none() == (self.action.is_none() && self.on_click.is_none())
             && match (props.opens, self.opening) {
@@ -303,7 +303,7 @@ impl Described for Button {
             return false;
         }
         if update_count {
-            self.update_tile_count(&props, count);
+            self.update_icon_count(&props, count);
         }
         // The face takes a new size in place, growing there through the shared motion: the bar
         // and the dock it stands in make room in frames rather than in one jump.
@@ -323,10 +323,16 @@ impl Described for Button {
 }
 
 impl Button {
-    fn update_tile_count(&mut self, props: &ButtonProps, count: Option<BadgeContent>) {
+    fn update_icon_count(&mut self, props: &ButtonProps, count: Option<BadgeContent>) {
         let old = self.count.as_ref().map(|badge| &badge.content);
+        let escalated = props.alert
+            && self
+                .count
+                .as_ref()
+                .is_some_and(|badge| !matches!(badge.style, ChipStyle::Tinted(_)));
         self.count_arrived = match (old, &count) {
             (_, None) => false,
+            _ if escalated => true,
             (Some(BadgeContent::Count(a)), Some(BadgeContent::Count(b))) => b > a,
             (Some(_), Some(BadgeContent::Dot)) => props.alert,
             _ => true,
@@ -341,6 +347,7 @@ impl Button {
         });
         let name = props.accessible_name.as_deref().unwrap_or(&props.label);
         self.set_accessible_name(name);
+        self.set_description(props.description.clone().filter(|s| !s.trim().is_empty()));
         let tooltip = props
             .description
             .as_deref()
