@@ -127,6 +127,7 @@ type Tally {
     skipped: Int = 0
     /// The card a piece of the file left unfinished, which the next batch reads whole.
     carry: Text = ""
+    problem: Text = ""
 }
 
 /// One piece of a file read as text: the words it holds, and how many of its bytes they are.
@@ -251,7 +252,7 @@ action favorite(c: Contact, on: Bool = not c.favorite) (on: c.favorite) {
 /// cards they starred, with the addresses their messages come from, so those messages may break
 /// through focus and Do Not Disturb. It reads the stars from the book itself, so the question
 /// it asks names what leaves the book and nothing else.
-action publish_priority(book: Book) (
+agents action publish_priority(book: Book) (
     icon: .bell,
     label: "Tell notifications who your favorites are",
 ) {
@@ -289,7 +290,10 @@ fn priority_signature(stars: List<Contact>) -> Text {
 
 /// Republishes the priority contacts after a starred card's name or an address changed, as the
 /// record is now: what follows the record rather than the press that starred it.
-action refresh_priority(book: Book, c: Contact) (icon: .bell, label: "Refresh priority contacts") {
+agents action refresh_priority(book: Book, c: Contact) (
+    icon: .bell,
+    label: "Refresh priority contacts",
+) {
     if c.favorite { publish_priority(book) }
 }
 
@@ -722,7 +726,7 @@ action export_book_v3(book: Book) -> File (
 /// Every contact as the text of one card file, or the one `name` calls: for an agent or a script
 /// that hands the cards on where a person's file chooser cannot, as the address its bytes are
 /// kept at. A name the book holds twice is refused rather than guessed.
-action export_vcard_content(book: Book, name: Text = "") -> File (
+agents action export_vcard_content(book: Book, name: Text = "") -> File (
     icon: .download,
     label: "Export the vCard text",
 ) {
@@ -804,7 +808,7 @@ action import_vcard(book: Book, file: File) -> Option<Text> (
 /// path: the one way an import starts, whether a person opens a file or a paste holds more cards
 /// than one call files. The report is this import's from its start, so the job's last batch adds
 /// the rest to it.
-action start_import(book: Book, file: File) -> Option<Text> {
+agents action start_import(book: Book, file: File) -> Option<Text> {
     if let running = book.import { engine.cancel(running.job) }
     report_import(book, 0, 0, 0, 0)
     let started: Option<Text> = match engine.start(
@@ -822,7 +826,7 @@ action start_import(book: Book, file: File) -> Option<Text> {
 }
 
 /// Why an import did not start, kept for the banner to say: answers none, as the start did.
-action import_did_not_start(book: Book, why: Text) -> Option<Text> {
+agents action import_did_not_start(book: Book, why: Text) -> Option<Text> {
     book.last_import.problem = why
     book.last_import.seen = false
     return .none
@@ -831,11 +835,16 @@ action import_did_not_start(book: Book, why: Text) -> Option<Text> {
 /// One batch of an import: reads the file from where the last batch stopped and files the cards
 /// the piece holds whole, so a file of any size comes in a piece at a time. The job calls it
 /// again and again, with no window and whatever the window does.
-action take_cards(book: Book, file: File, j: host.Job) -> Text uses time, random (
+agents action take_cards(book: Book, file: File, j: host.Job) -> Text uses time, random (
     label: "Take the next cards of an import",
 ) {
     let before = tally_of(j.detail)
-    let answer = match file.chunk(before.done, chunk_of_bytes()) {
+    let read = file.chunk(before.done, chunk_of_bytes())
+    let problem = match read {
+        .ok(_) => "",
+        .err(why) => why,
+    }
+    let answer = match read {
         .ok(piece) => piece,
         .err(_) => "",
     }
@@ -856,8 +865,7 @@ action take_cards(book: Book, file: File, j: host.Job) -> Text uses time, random
     let carry = if holds { "" } else { "BEGIN:VCARD{tail}" }
     let filed = file_cards(book, complete)
     let filed_cards = filed.imported + filed.unchanged + filed.awaiting + filed.skipped
-    // A file whose bytes cannot be read at all is one card this app could not take.
-    let lost: Int = if before.done == 0 and piece.read == 0 { 1 } else { 0 }
+    let lost: Int = if before.done == 0 and piece.read == 0 and problem.is_empty() { 1 } else { 0 }
     json.encode(
         Tally(
             done: at,
@@ -869,17 +877,16 @@ action take_cards(book: Book, file: File, j: host.Job) -> Text uses time, random
             awaiting: before.awaiting + filed.awaiting,
             skipped: before.skipped + filed.skipped + lost,
             carry: carry,
+            problem: problem,
         ),
     )
 }
 
 /// Writes what the import did, once its last batch ran: the report the window's banner reads.
-action imported(book: Book, j: host.Job) {
+agents action imported(book: Book, j: host.Job) {
     let tally = tally_of(j.detail)
     report_import(book, tally.imported, tally.unchanged, tally.awaiting, tally.skipped)
-    if j.state == .failed {
-        book.last_import.problem = j.error
-    }
+    book.last_import.problem = if j.state == .failed { j.error } else { tally.problem }
     book.import = .none
 }
 
@@ -897,12 +904,12 @@ action add_contacts(book: Book, cards: Text) -> Option<Text> uses time, random (
 
 /// The report of an import of `skipped` cards, and no others: what a file that could not be read
 /// answers.
-action refuse_import(book: Book, skipped: Int) -> ImportReport {
+agents action refuse_import(book: Book, skipped: Int) -> ImportReport {
     report_import(book, 0, 0, 0, skipped)
 }
 
 /// What an import did, kept on the book for the window's banner to read and answer.
-action report_import(
+agents action report_import(
     book: Book,
     imported: Int,
     unchanged: Int,
@@ -919,7 +926,7 @@ action report_import(
 }
 
 /// The person has read what the last import did: the banner stops showing it.
-action dismiss_import(book: Book) (icon: .x, label: "Dismiss the import report") {
+agents action dismiss_import(book: Book) (icon: .x, label: "Dismiss the import report") {
     book.last_import.seen = true
 }
 
@@ -929,7 +936,7 @@ action dismiss_import(book: Book) (icon: .x, label: "Dismiss the import report")
 /// about the person waits in the book's review, and the contact stays as it is until someone says
 /// which card is theirs. `id` is the id a call that files one card gives it, where its words name
 /// none, so the caller can find the contact it makes.
-action file_cards(book: Book, cards: Text, id: Text = "") -> Tally uses time, random (
+agents action file_cards(book: Book, cards: Text, id: Text = "") -> Tally uses time, random (
     label: "File a vCard's cards",
     did: "filed cards",
 ) {
@@ -1042,7 +1049,7 @@ action file_cards(book: Book, cards: Text, id: Text = "") -> Tally uses time, ra
 
 /// Brings one card of a vCard file to the book, as `file_cards` does for a batch. `uid` is the id
 /// the caller gives a card whose words name none, so the caller can find the contact it makes.
-action file_card(book: Book, card: Text, uid: Text = "") -> CardFate uses time, random (
+agents action file_card(book: Book, card: Text, uid: Text = "") -> CardFate uses time, random (
     icon: .file_plus,
     label: "File a vCard's card",
     did: "filed a card",
@@ -1062,7 +1069,7 @@ action file_card(book: Book, card: Text, uid: Text = "") -> CardFate uses time, 
 
 /// The contact a vCard card says, made in the book, or none for a card that names nobody and for
 /// one the book already holds: the single-card form of importing a file.
-action add_card(book: Book, card: Text) -> Option<Contact> uses time, random (
+agents action add_card(book: Book, card: Text) -> Option<Contact> uses time, random (
     icon: .file_plus,
     label: "Add a vCard's card",
     did: "added a card",
@@ -1074,7 +1081,7 @@ action add_card(book: Book, card: Text) -> Option<Contact> uses time, random (
 /// Takes a card that waited for review as a contact of its own, beside the one the book holds
 /// under the id it named: the file's card is the person's, and the card the book kept keeps
 /// everything of its own. Its id is new, because the two cards are two now.
-action import_as_new(book: Book, p: ImportCard) -> Option<Contact> uses time, random (
+agents action import_as_new(book: Book, p: ImportCard) -> Option<Contact> uses time, random (
     icon: .file_plus,
     label: "Import as a new contact",
     did: "imported a card as a new contact",
@@ -1086,7 +1093,7 @@ action import_as_new(book: Book, p: ImportCard) -> Option<Contact> uses time, ra
 }
 
 /// Leaves the card the book holds as it is, and takes the file's card out of the review.
-action keep_existing(book: Book, p: ImportCard) (
+agents action keep_existing(book: Book, p: ImportCard) (
     icon: .check,
     label: "Keep the existing contact",
     did: "kept an existing contact",
@@ -1769,9 +1776,9 @@ view book_window(book: Book) {
         overview: {
             ui.Docked {
                 foot: {
-                    if not reviewing and not all.is_empty() {
+                    if not reviewing {
                         stack {
-                            std.add_entry("New contact", new_contact(book))
+                            std.add_entry("Contact name", new_contact(book))
                         }
                     }
                 }
@@ -1805,7 +1812,8 @@ view book_window(book: Book) {
                             ui.Banner(
                                 import_title(book.last_import),
                                 message: import_words(book.last_import),
-                                kind: if book.last_import.skipped > 0 {
+                                kind: if book.last_import.skipped > 0
+                                    or book.last_import.problem != "" {
                                     .warning
                                 } else if book.last_import.imported > 0 {
                                     .success
@@ -1824,9 +1832,10 @@ view book_window(book: Book) {
                             }
                         }
                     } else if all.is_empty() {
+                        spacer()
                         ui.EmptyState(
                             "No contacts yet",
-                            message: "Create a contact or import a vCard file from another address book.",
+                            message: "Type a name below or import a vCard.",
                             icon: .users,
                             action: "Import vCards…",
                         ) {
@@ -1835,6 +1844,7 @@ view book_window(book: Book) {
                                 accept: ["text/vcard", "text/x-vcard"],
                             )
                         }
+                        spacer()
                     } else if found.is_empty() {
                         ui.EmptyState("Nobody here", icon: .users)
                     } else {

@@ -70,6 +70,9 @@
           },
           {
             "key": "Enter"
+          },
+          {
+            "wait_for": "Ada Lovelace"
           }
         ]
       }
@@ -119,6 +122,11 @@
             ]
           },
           {
+            "press_any": [
+              "Edit"
+            ]
+          },
+          {
             "wait_for": "Enter organization"
           },
           {
@@ -161,6 +169,27 @@
           },
           {
             "type": "Analytical Engines"
+          },
+          {
+            "scroll": {
+              "dy": 160,
+              "at": "Analytical Engines",
+              "to": "Done"
+            }
+          },
+          {
+            "press_any": [
+              "Done"
+            ]
+          },
+          {
+            "wait_for": "Edit"
+          },
+          {
+            "wait_for": "ada@example.org"
+          },
+          {
+            "wait_for": "Analytical Engines"
           }
         ]
       },
@@ -240,10 +269,7 @@
             ]
           },
           {
-            "answer": {
-              "action": "so.tilo.contacts#publish_priority",
-              "resolution": "approve"
-            }
+            "questions": true
           },
           {
             "press_any": [
@@ -251,7 +277,11 @@
             ]
           },
           {
-            "wait_for": "Ada Lovelace"
+            "wait_for": {
+              "shown": {
+                "prefix": "Ada Lovelace"
+              }
+            }
           }
         ]
       }
@@ -261,6 +291,14 @@
       "said": "Put the contact in a group, which the sidebar then offers as a place",
       "ops": {
         "tl": [
+          {
+            "press_any": [
+              "Edit"
+            ]
+          },
+          {
+            "wait_for": "Organization"
+          },
           {
             "scroll": {
               "dy": -160,
@@ -285,6 +323,28 @@
           },
           {
             "wait_for": "Work"
+          },
+          {
+            "scroll": {
+              "dy": 160,
+              "at": {
+                "prefix": "Add to a group"
+              },
+              "to": "Done"
+            }
+          },
+          {
+            "press_any": [
+              "Done"
+            ]
+          },
+          {
+            "wait_for": "Edit"
+          },
+          {
+            "press_any": [
+              "All contacts"
+            ]
           }
         ]
       }
@@ -297,7 +357,7 @@
           {
             "file": {
               "name": "Grace.vcf",
-              "text": "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Grace Hopper\r\nORG:US Navy\r\nEMAIL;TYPE=work:grace@example.org\r\nPHOTO;ENCODING=b;TYPE=JPEG:QUJD\r\nEND:VCARD\r\n"
+              "text": "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Grace Hopper\r\nORG:US Navy\r\nEMAIL;TYPE=work:grace@example.org\r\nPHOTO;ENCODING=b;TYPE=PNG:iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAATUlEQVR4nJXLuQ0AIAwEsGzDftRswH5UDEMB4gl5LpJbU209hFIu4RA6K+DnBPA8ATk8uEcI9pGDcdSgHSuIxwn/8QM7ULgPGvYJhHkGcQGyUMnxxZAAAAAASUVORK5CYII=\r\nEND:VCARD\r\n"
             }
           },
           {
@@ -395,7 +455,7 @@
           {
             "click_any": [
               {
-                "prefix": "New contact"
+                "prefix": "Contact name"
               }
             ]
           },
@@ -412,6 +472,21 @@
             "press_any": [
               "Ada Duplicate"
             ]
+          },
+          {
+            "press_any": [
+              "Edit"
+            ]
+          },
+          {
+            "wait_for": "Enter organization"
+          },
+          {
+            "scroll": {
+              "dy": -160,
+              "at": "Enter organization",
+              "to": "Add email"
+            }
           },
           {
             "press_any": [
@@ -482,6 +557,11 @@
           {
             "press_any": [
               "Ada Lovelace"
+            ]
+          },
+          {
+            "press_any": [
+              "Edit"
             ]
           },
           {

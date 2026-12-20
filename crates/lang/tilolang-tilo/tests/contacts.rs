@@ -369,6 +369,15 @@ fn all(view: &ViewInstance, kind: &str) -> Vec<UiNode> {
     view.tree().of_kind(kind).into_iter().cloned().collect()
 }
 
+fn edit_card(page: &mut ViewInstance) {
+    let edit = all(page, "ui.Button")
+        .into_iter()
+        .find(|node| word(node, "label").as_deref() == Some("Edit"))
+        .expect("a saved profile offers Edit");
+    page.fire(&edit.key, "press").expect("editing the contact");
+    page.poll_patches().unwrap();
+}
+
 /// The rows the window's list builds, each as the row node the person reads.
 fn rows(view: &mut ViewInstance) -> Vec<UiNode> {
     view.poll_patches().unwrap();
@@ -465,6 +474,7 @@ fn a_starred_cards_new_address_is_published_as_the_record_stands() {
     ada.commit();
     let mut page = ada.host.open_resource(&made, None).unwrap();
     page.poll_patches().unwrap();
+    edit_card(&mut page);
     let field = all(&page, "ui.TextInput")
         .into_iter()
         .find(|node| word(node, "placeholder").as_deref() == Some("Phone number"))
@@ -812,10 +822,18 @@ fn an_empty_book_says_so_and_the_entry_makes_the_first_card() {
         empty.iter().any(|title| title == "No contacts yet"),
         "{empty:?}"
     );
+    assert!(
+        all(&window, "ui.TextInput").iter().any(|field| {
+            word(field, "placeholder").as_deref() == Some("Contact name")
+                && matches!(field.props.get("entry"), Some(Value::Bool(true)))
+        }),
+        "the first name is entered in the book"
+    );
     // The card's page writes what is bound to it: the name, an organization and a note.
     let made = contact(&ada, &root, "Ada Lovelace");
     let mut page = ada.host.open_resource(&made, None).unwrap();
     page.poll_patches().unwrap();
+    edit_card(&mut page);
     let fields: Vec<String> = all(&page, "ui.TextInput")
         .iter()
         .filter_map(|field| word(field, "placeholder"))
@@ -842,7 +860,7 @@ fn an_empty_book_says_so_and_the_entry_makes_the_first_card() {
             Value::text("Mobile"),
         ],
     );
-    let mut page = ada.host.open_resource(&made, None).unwrap();
+    ada.commit();
     page.poll_patches().unwrap();
     let kinds: Vec<String> = all(&page, "ui.Suggestion")
         .iter()
@@ -1150,6 +1168,17 @@ fn twenty_thousand_cards_import_with_no_window_open() {
     );
 }
 
+#[test]
+fn an_unavailable_file_is_explained_separately_from_malformed_cards() {
+    let device = Device::default();
+    let (ada, root, _) = book(&device);
+    let file = device.keeping("Missing.vcf", "text/vcard", b"BEGIN:VCARD");
+    device.content.borrow_mut().remove(&file.hash);
+    let report = import(&ada, &device, &root, Value::file(file));
+    assert_eq!(count(&ada, &report, "skipped"), 0);
+    assert!(text(&ada, &report, "problem").contains("Missing.vcf"));
+}
+
 /// A card that names nobody is counted as one the app could not read, and the rest of the file
 /// still comes in.
 #[test]
@@ -1353,9 +1382,15 @@ fn the_window_sorts_by_organization_and_counts_its_places() {
         let package = ada.host.package(APP).expect("the contacts package");
         crate::fixtures::field_id(&package.meta, "Contact", "org")
     };
-    ada.edit(&zoe, &org, &Value::text("Zeta Labs"));
     let grace = contact(&ada, &root, "Grace Hopper");
-    ada.edit(&grace, &org, &Value::text("Alpha Works"));
+    for (person, name) in [(&zoe, "Zeta Labs"), (&grace, "Alpha Works")] {
+        let mut page = ada.host.open_resource(person, None).unwrap();
+        page.poll_patches().unwrap();
+        edit_card(&mut page);
+        let key = crate::fixtures::bound_key(&page, &org);
+        page.edit(&key, &Value::text(name)).unwrap();
+        ada.commit();
+    }
     call(
         &ada,
         "group",
@@ -1427,6 +1462,7 @@ fn a_number_is_handed_to_a_call_or_a_message_and_one_with_nothing_to_dial_is_not
     ada.commit();
     let mut page = ada.host.open_resource(&made, None).unwrap();
     page.poll_patches().unwrap();
+    edit_card(&mut page);
     let links: Vec<(String, Option<String>)> = all(&page, "ui.Link")
         .iter()
         .map(|link| (word(link, "url").unwrap_or_default(), word(link, "label")))
@@ -1466,6 +1502,7 @@ fn a_mailbox_is_handed_to_the_mail_app_and_one_that_is_not_an_address_is_not() {
     ada.commit();
     let mut page = ada.host.open_resource(&made, None).unwrap();
     page.poll_patches().unwrap();
+    edit_card(&mut page);
     let links: Vec<(String, Option<String>)> = all(&page, "ui.Link")
         .iter()
         .map(|link| (word(link, "url").unwrap_or_default(), word(link, "label")))

@@ -342,9 +342,9 @@ d-6o6vmpkz = Adressbuchfenster
     .w-all-contacts = Alle Kontakte
     .w-file = Datei
     .w-import-vcards = vCards importieren…
-    .w-new-contact = Neuer Kontakt
+    .w-contact-name = Name des Kontakts
     .w-no-contacts-yet = Noch keine Kontakte
-    .w-create-a-contact-or-import-a = Erstelle einen Kontakt oder importiere eine vCard-Datei aus einem anderen Adressbuch.
+    .w-type-a-name-below-or-import = Gib unten einen Namen ein oder importiere eine vCard.
     .w-nobody-here = Niemand hier
     .w-other = Sonstige
 
@@ -730,6 +730,8 @@ d-oemtfdnj = Unverändert
 d-oqvv36r3 = Zu prüfen
 
 d-fu6erjag = Übersprungen
+
+d-rvezx6sk = Problem
 
 d-ttsqug2q-filter-done = Erledigt
 
