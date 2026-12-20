@@ -4309,6 +4309,109 @@ mod store {
     }
 
     #[test]
+    fn reloading_content_lists_each_change_once_in_either_merge_order() {
+        let (left, right) = edited_on_two_devices();
+        for source in [&left, &right] {
+            let expected = source.versions(ISSUE, "a");
+            // The same creation stamp describes two distinct changes. Both survive.
+            assert_eq!(expected.len(), 4);
+            assert_eq!(
+                expected
+                    .iter()
+                    .filter(|v| v.stamp.as_ref().is_some_and(|s| s.invocation == "i1"))
+                    .count(),
+                2
+            );
+            let docs: Vec<_> = source.index().documents().collect();
+            assert_eq!(docs.len(), 2);
+            for order in [docs.clone(), docs.iter().copied().rev().collect()] {
+                let mut cold = issues();
+                let replica = tilo_resource_store::LocalPort::in_memory();
+                for first in [true, false] {
+                    for doc in &order {
+                        let bytes = source.document(doc).unwrap().save();
+                        assert_eq!(replica.merge(doc, &bytes).unwrap(), first);
+                        cold.load(doc, &bytes).unwrap();
+                        assert!(
+                            replica
+                                .heads(doc)
+                                .eq(&cold.document(doc).unwrap().get_heads())
+                        );
+                    }
+                    let heads = || {
+                        docs.iter()
+                            .map(|doc| cold.document(doc).unwrap().get_heads())
+                            .collect::<Vec<_>>()
+                    };
+                    let before = heads();
+                    let actual = cold.versions(ISSUE, "a");
+                    assert!(actual.iter().all(|v| expected.contains(v)));
+                    assert_eq!(actual.len(), expected.len());
+                    assert!(
+                        expected
+                            .iter()
+                            .all(|v| actual.iter().filter(|other| *other == v).count() == 1)
+                    );
+                    assert!(cold.versions(ISSUE, "a").eq(&actual));
+                    assert!(content_of(&cold).eq(&content_of(source)));
+                    assert!(heads().eq(&before));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reopening_moved_content_keeps_each_earlier_and_live_change_once() {
+        use automerge::transaction::Transactable as _;
+        let mut source = issues();
+        let mut writes = put(&mut source, "a", resource("board", "a0", "Draft", "open"));
+        let edit = |store: &mut Store, step: &str| {
+            store
+                .edit_content(ISSUE, "a", &stamp("edit", step), |tx, root| {
+                    tx.put(root, "body", step)?;
+                    Ok(())
+                })
+                .unwrap()
+                .1
+                .unwrap()
+        };
+        writes.push(edit(&mut source, "first"));
+        writes.extend(put(
+            &mut source,
+            "a",
+            read_by("ada-only", "board", "a0", "Draft", "open"),
+        ));
+        writes.push(edit(&mut source, "second"));
+        let content: Vec<_> = writes
+            .iter()
+            .filter(|w| content_resource(&w.doc).is_some())
+            .collect();
+        assert_eq!(content.len(), 4);
+        let docs: BTreeSet<_> = writes.iter().map(|w| &w.doc).collect();
+        for reverse in [false, true] {
+            let mut cold = issues();
+            let mut order: Vec<_> = docs.iter().copied().collect();
+            if reverse {
+                order.reverse();
+            }
+            for doc in order {
+                cold.load(doc, &source.document(doc).unwrap().save())
+                    .unwrap();
+            }
+            let versions = cold.versions(ISSUE, "a");
+            for write in &content {
+                assert_eq!(
+                    versions
+                        .iter()
+                        .filter(|v| v.content && v.change == write.change.hash().to_string())
+                        .count(),
+                    1
+                );
+            }
+            assert!(content_of(&cold).eq(&content_of(&source)));
+        }
+    }
+    #[test]
     fn an_apps_commands_write_content_as_one_and_read_back_its_versions() {
         use collab_types::history::{Version, VersionKind};
         use collab_types::store::wire::{Command, Reply};

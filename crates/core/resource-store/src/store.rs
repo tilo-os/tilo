@@ -3012,8 +3012,13 @@ impl Store {
         if let Some(doc) = self.docs.get(&held) {
             versions.extend(touches.entry(held.clone()).or_default().of(doc, &held, id));
         }
-        // Where it was held before its readers moved it.
+        // On load, a content document has history but no indexed records, so it can
+        // also appear among previous holders. Read the live one just once below.
+        let content = content_id(&readers, kind, id);
         for (doc_id, doc) in self.earlier(id, &held, may_read) {
+            if doc_id == content {
+                continue;
+            }
             versions.extend(
                 touches
                     .entry(doc_id.to_owned())
@@ -3021,7 +3026,6 @@ impl Store {
                     .of(doc, doc_id, id),
             );
         }
-        let content = content_id(&readers, kind, id);
         if let Some(doc) = self.docs.get(&content) {
             versions.extend(
                 touches
