@@ -207,16 +207,18 @@ print(args[args.index("--scenario") + 1], Path(args[args.index("--imager") + 1])
     def test_every_platform_is_built_and_installed_before_a_tag_publishes(self):
         found = checks()
         for arch in ARCHES:
-            for platform in ("linux", "windows", "macos"):
+            for platform in ("linux", "flatpak", "windows", "macos"):
                 self.assertIn(f"package/{platform}-{arch}", found["release-assets/imager"]["needs"])
             self.assertIn(f"medium/imager-{arch}", found["release-assets/imager"]["needs"])
-            self.assertIn(f"package/linux-{arch}", found[f"install/linux-{arch}"]["needs"])
-            # Only the tag's build holds the capture identities, and only it is signed.
-            self.assertNotIn("secrets", found[f"package/linux-{arch}"])
-            self.assertEqual(["tag:imager-v*"], found[f"release/linux-{arch}"]["on"])
-            self.assertIn(f"release/linux-{arch}", found[f"sign/linux-{arch}"]["needs"])
-            # A tag's installer offers the media that tag built.
-            self.assertIn("release-catalog/imager", found[f"release/linux-{arch}"]["needs"])
+            for kind in ("linux", "flatpak"):
+                package = f"package/{kind}-{arch}"
+                release = f"release/{kind}-{arch}"
+                self.assertIn(package, found[f"install/linux-{arch}"]["needs"])
+                self.assertNotIn("secrets", found[package])
+                self.assertEqual(["tag:imager-v*"], found[release]["on"])
+                self.assertIn(release, found[f"sign/linux-{arch}"]["needs"])
+                self.assertIn("release-catalog/imager", found[release]["needs"])
+            self.assertNotIn("secrets", found[f"release/flatpak-{arch}"])
             self.assertIn(f"medium/imager-{arch}", found["release-catalog/imager"]["needs"])
             for platform in ("windows", "macos"):
                 self.assertEqual(["tag:imager-v*"], found[f"release/{platform}-{arch}"]["on"])

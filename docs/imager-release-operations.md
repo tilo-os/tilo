@@ -10,9 +10,13 @@ Launch the installed app on Windows to check its interface.
 
 | Platform | Built and packaged | Installation check |
 |---|---|---|
-| Linux x86-64, ARM64 | `package/linux-{arch}`: tarball, AppImage, Flatpak (`tools/ci/linux-imager/package.sh`) | `install/linux-{arch}`: each one in a clean image (`tools/ci/linux-imager/install.sh`) |
+| Linux x86-64, ARM64 | `package/linux-{arch}`: tarball and AppImage, `package/flatpak-{arch}` for Flatpak | `install/linux-{arch}`: each one in a clean image (`tools/ci/linux-imager/install.sh`) |
 | Windows x86-64, ARM64 | `build/windows-{arch}`, `package/windows-{arch}`: portable `.exe`, `.zip`, setup `.exe` | `wine/windows-x86_64-install` |
 | macOS Apple silicon, Intel | `package/macos-{arch}`: `.zip`, `.dmg` (Intel cross-built on Apple silicon) | `install/macos-{arch}` (Intel under Rosetta) |
+
+The native and Flatpak builds run in parallel. Use `t test package/flatpak-aarch64`
+to exercise just the ARM64 sandbox and its device probe. Use `t test install/linux-aarch64`
+to install all three packages together in a separate VM.
 
 `medium/disk-{arch}` builds and verifies the bootable installer disk.
 `medium/cycle-{arch}` boots that disk directly. In parallel,

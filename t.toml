@@ -6479,18 +6479,16 @@ default = false
 [check.matrix]
 arch = ["x86_64", "aarch64"]
 
-# The tarball, AppImage and Flatpak a person downloads, built natively for each architecture: the
-# only thing that keeps them building, so main's newest head gets it whenever t has room,
-# bisected when it breaks. A micro-VM: Flatpak's builder sandboxes each step and the packagers
-# install their tools, which a job container's read-only system does not allow.
+# The native and Flatpak installers link against different runtimes. Build them in
+# parallel in separate VMs so each can reuse its own result and install its own tools.
 [[check]]
 name = "package/linux-{arch}"
 # Fetches from mirrors, registries and Flathub: no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/linux-imager/package.sh {arch} /target/linux/{arch}/package"
+run = "bash tools/ci/linux-imager/package.sh {arch} /target/linux/{arch}/package native"
 needs = ["os-assets-appimage-{arch}"]
 requires = ["arch={arch}"]
-outputs = ["/target/linux/{arch}/package/*"]
+outputs = ["/target/linux/{arch}/package/*.tar.gz*", "/target/linux/{arch}/package/*.AppImage*"]
 isolation = "vm"
 timeout_secs = 7200
 on = ["idle:120m"]
@@ -6502,11 +6500,39 @@ arch = ["x86_64", "aarch64"]
 [[check]]
 name = "release/linux-{arch}"
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/linux-imager/package.sh {arch} /target/linux/{arch}/release"
+run = "bash tools/ci/linux-imager/package.sh {arch} /target/linux/{arch}/release native"
 needs = ["os-assets-appimage-{arch}", "release-catalog/imager", "release/internal-rehearsal-{arch}"]
 requires = ["arch={arch}"]
-outputs = ["/target/linux/{arch}/release/*"]
+outputs = ["/target/linux/{arch}/release/*.tar.gz*", "/target/linux/{arch}/release/*.AppImage*"]
 secrets = ["TILO_CAPTURE_RUNTIME_IDENTITY_KEY", "TILO_CAPTURE_SERVICE_IDENTITY_KEY", "TILO_CAPTURE_QUALIFIER_BASE", "TILO_CAPTURE_SOURCE_ASSETS"]
+cache = false
+isolation = "vm"
+timeout_secs = 7200
+on = ["tag:imager-v*"]
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
+[[check]]
+name = "package/flatpak-{arch}"
+# Fetches from mirrors, registries and Flathub: no fixed host list.
+egress = { to = ["0.0.0.0/0", "::/0"] }
+run = "bash tools/ci/linux-imager/package.sh {arch} /target/linux/{arch}/package flatpak"
+requires = ["arch={arch}"]
+outputs = ["/target/linux/{arch}/package/*.flatpak*"]
+isolation = "vm"
+timeout_secs = 7200
+on = ["idle:120m"]
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
+# Flatpak has no privileged helper. It needs the release catalog alone.
+[[check]]
+name = "release/flatpak-{arch}"
+egress = { to = ["0.0.0.0/0", "::/0"] }
+run = "bash tools/ci/linux-imager/package.sh {arch} /target/linux/{arch}/release flatpak"
+needs = ["release-catalog/imager"]
+requires = ["arch={arch}"]
+outputs = ["/target/linux/{arch}/release/*.flatpak*"]
 cache = false
 isolation = "vm"
 timeout_secs = 7200
@@ -6516,22 +6542,32 @@ arch = ["x86_64", "aarch64"]
 
 # Each Linux download installed and started on a machine that did not build it.
 [[check]]
-name = "{lane}/linux-{arch}"
+name = "install/linux-{arch}"
 # Fetches the Flatpak runtime from Flathub: no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/linux-imager/install.sh {arch} /target/linux/{arch}/{directory}"
-needs = ["{producer}/linux-{arch}"]
+run = "bash tools/ci/linux-imager/install.sh {arch} /target/linux/{arch}/package"
+needs = ["package/linux-{arch}", "package/flatpak-{arch}"]
 # Use the same clean Fedora base on ARM64 and x86-64. ci-fast is x86-64 only.
 image = "registry.fedoraproject.org/fedora:44@sha256:55159f5c92b7baf5f1c1ca1d727c95e77a4cb77c0829b2c11740a700ff4ea02b"
 requires = ["arch={arch}"]
 isolation = "vm"
-on = ["{trigger}"]
+on = ["idle:120m"]
 [check.matrix]
 arch = ["x86_64", "aarch64"]
-lane = [
-    { lane = "install", producer = "package", directory = "package", trigger = "idle:120m" },
-    { lane = "release/install", producer = "sign", directory = "signed", trigger = "tag:imager-v*" },
-]
+
+[[check]]
+name = "release/install/linux-{arch}"
+# Fetches the Flatpak runtime from Flathub: no fixed host list.
+egress = { to = ["0.0.0.0/0", "::/0"] }
+run = "bash tools/ci/linux-imager/install.sh {arch} /target/linux/{arch}/signed"
+needs = ["sign/linux-{arch}"]
+# Use the same clean Fedora base on ARM64 and x86-64. ci-fast is x86-64 only.
+image = "registry.fedoraproject.org/fedora:44@sha256:55159f5c92b7baf5f1c1ca1d727c95e77a4cb77c0829b2c11740a700ff4ea02b"
+requires = ["arch={arch}"]
+isolation = "vm"
+on = ["tag:imager-v*"]
+[check.matrix]
+arch = ["x86_64", "aarch64"]
 
 [[check]]
 name = "package/windows-winget"
@@ -6568,7 +6604,7 @@ name = "sign/linux-{arch}"
 run = "bash tools/ci/linux-imager/sign.sh {arch} /target/linux/{arch}/release /target/linux/{arch}/signed"
 # It signs bytes its needs left; the node adds nothing of its own architecture.
 requires = ["arch=any"]
-needs = ["release/linux-{arch}"]
+needs = ["release/linux-{arch}", "release/flatpak-{arch}"]
 image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
 outputs = ["/target/linux/{arch}/signed/*"]
 cache = false
@@ -6613,7 +6649,7 @@ on = ["tag:imager-v*"]
 [[check]]
 name = "release-assets/imager"
 run = "bash tools/ci/imager-release/assets.sh gather /target/imager-release/assets 0.0.0"
-needs = ["package/linux-x86_64", "package/linux-aarch64", "package/windows-x86_64", "package/windows-aarch64", "package/macos-x86_64", "package/macos-aarch64", "medium/imager-x86_64", "medium/imager-aarch64"]
+needs = ["package/linux-x86_64", "package/linux-aarch64", "package/flatpak-x86_64", "package/flatpak-aarch64", "package/windows-x86_64", "package/windows-aarch64", "package/macos-x86_64", "package/macos-aarch64", "medium/imager-x86_64", "medium/imager-aarch64"]
 image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
 requires = ["arch=x86_64"]
 outputs = ["/target/imager-release/assets/**"]
