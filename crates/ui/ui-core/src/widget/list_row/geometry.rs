@@ -535,11 +535,13 @@ impl ListRowFace<'_> {
             }
         }
         geo.title_right = right;
-        // A timestamp and its marks sit on the sender's baseline. Let the
-        // subject and preview use the space below them. Keep a separate
-        // column for centred portraits, controls and wrapped titles.
-        let under_facts = self.subtitle.is_some()
-            && self.title_lines == 1
+        // Timestamps sit on the first baseline. A preview starts below
+        // the entire title, even when it wraps. Never borrow control space.
+        let under_facts = ((self.subtitle.is_some() && self.title_lines == 1)
+            || (self.multiline_preview
+                && self.secondary.is_some()
+                && self.meta.is_some()
+                && !matches!(self.leading, Some(RowLeading::Checkbox { .. }))))
             && self.avatar.is_none()
             && self.author.is_none();
         geo.text_right = right;

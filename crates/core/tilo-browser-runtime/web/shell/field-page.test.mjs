@@ -11302,6 +11302,41 @@ test('a dialog keeps key entry reachable above the keyboard and returns to the c
   assert.equal(await tab.evaluate("document.querySelector('.w-modal-body').scrollTop"), 0);
 });
 
+test('banner stacks respect their corner, motion settings and gaps between cards', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, 'export default function init() {}');
+  await tab.evaluate(`(()=>{
+    document.head.appendChild(document.createElement('style')).textContent=${JSON.stringify(css)} +
+      '*{box-sizing:border-box}.w-col{display:flex;flex-direction:column;gap:10px}';
+    document.body.innerHTML='<div class="w-layer" style="height:340px"><main></main></div>';
+  })()`);
+  for (const reduce of [false,true]) {
+    await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:reduce?'reduce':'no-preference'}]});
+    for (const compact of [false,true]) {
+      const pose = await tab.evaluate(`(async()=>{
+        const layer=document.querySelector('.w-layer'), compact=${compact};
+        layer.style.width=compact?'390px':'720px';
+        layer.querySelector(':scope > .w-col')?.remove();
+        const panel='<div class="w-panel" style="height:68px;--panel-width:360px" '+(compact?'data-fill':'data-sized')+'>Message</div>';
+        const slot=document.createElement('div');
+        slot.className='w-col';
+        slot.dataset.at=compact?'top':'top_trailing';
+        if (!compact) slot.style.padding='10px';
+        slot.innerHTML='<div class="w-col">'+panel+panel+'</div>';
+        layer.append(slot);
+        const first=slot.querySelector('.w-panel');
+        const motion=first.getAnimations().filter(a=>a.transitionProperty==='translate');
+        await Promise.all(motion.map(a=>a.finished));
+        const box=first.getBoundingClientRect(), band=layer.getBoundingClientRect();
+        return [box.width,box.top-band.top,band.right-box.right,motion.length,
+          document.elementFromPoint(box.left+20,box.top+20)===first,
+          document.elementFromPoint(box.left+20,box.bottom+5)===layer.firstElementChild];
+      })()`);
+      assert.deepEqual(pose,[compact?366:360,compact?12:10,compact?12:10,reduce?0:1,true,true]);
+    }
+  }
+});
+
 test('a utility panel opens above its trigger and dismisses without touching the window underneath', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `

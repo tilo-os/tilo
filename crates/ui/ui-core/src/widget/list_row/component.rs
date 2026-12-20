@@ -667,6 +667,12 @@ mod tests {
         // The preview still fits under the date, even though it wouldn't fit beside it.
         assert!(row.set_props(conversation("Please check the new layout today.", 2)));
         assert_eq!(height(&mut row, 260.0), compact);
+        let mut notice = conversation("Please check the new layout today.", 2);
+        notice.subtitle = None;
+        notice.wrap_title = true;
+        assert!(row.set_props(notice));
+        let short = height(&mut row, 720.0);
+        assert_eq!(height(&mut row, 260.0), short);
         assert!(row.set_props(conversation(preview, 0)));
         assert_eq!(height(&mut row, 260.0), compact);
     }

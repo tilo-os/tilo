@@ -729,7 +729,7 @@ view banners_over(roomy: Bool) {
     // open in full or a list on another screen leaves this corner available.
     let listed = device.overlays.here == "centre" and sheet_here() and reading_notice() == .none
     let questions = not listed and not asked_elsewhere().is_empty()
-    let rising = (device.notifications.banner ?? -1) != -1 or questions
+    let rising = questions or not standing_banners(device.notifications).is_empty()
     if rising and on_primary() {
         if not roomy {
             stack(at: .top, fill, padding: .sibling, motion: .standard) {

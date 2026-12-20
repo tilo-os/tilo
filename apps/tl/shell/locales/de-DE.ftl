@@ -855,6 +855,8 @@ d-ytz24ncc = Rückgängig-Leiste
 d-wud3t5ro = Hinweisgruppe
 
 d-t3ywtwqj = Hinweiszeile
+    .w-unread = Ungelesen
+    .w-actions-for = Aktionen für { $title }
     .w-hand-to-agent = An Agent übergeben
     .w-dismiss = Verwerfen
 

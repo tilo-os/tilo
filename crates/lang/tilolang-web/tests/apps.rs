@@ -3258,6 +3258,58 @@ fn switcher_uses_window_keys_as_picture_sources_only() {
 }
 
 #[test]
+fn notification_actions_and_preview_privacy_across_shell_sizes() {
+    let files = files_json(&app_files());
+    for width in [390, 1280] {
+        let scenario = |name: &str| {
+            open(
+                &files,
+                "apps/tl/shell",
+                &format!(r#"{{"scenario":"{name}","root":"layout","width":{width},"height":844}}"#),
+            )
+        };
+        for (name, visible) in [("a banner", false), ("the banners", true)] {
+            let page = scenario(name);
+            let body = page["body"].as_str().expect("banner");
+            assert!(body.contains("Build failed"));
+            assert_eq!(
+                body.contains("The link check found 4 broken links."),
+                visible
+            );
+            assert!(tilolang_web::web_close_app(handle(&page)));
+        }
+
+        let page = scenario("the notification centre");
+        let shell = handle(&page);
+        let body = page["body"].as_str().expect("centre");
+        assert_eq!(body.matches(r#"aria-label="Unread""#).count(), 7);
+        assert!(body.contains("Fieldwork filed 3 threads into Receipts."));
+        assert!(!body.contains(">Hand to agent<"));
+        let key = body
+            .split('<')
+            .find(|tag| tag.contains(r#"aria-label="Actions for Three threads filed""#))
+            .and_then(|tag| tag.split_once(r#"data-k=""#))
+            .and_then(|(_, key)| key.split('"').next())
+            .expect("notice actions");
+        let cmd = serde_json::json!({"kind":"menu_toggle","key":key});
+        let opened: Json =
+            serde_json::from_str(&tilolang_web::web_act(shell, &cmd.to_string())).expect("menu");
+        let menu = opened["body"].as_str().expect("open menu");
+        assert!(menu.contains(">Hand to agent<") && menu.contains(">Dismiss<"));
+        assert!(tilolang_web::web_close_app(shell));
+
+        let read = scenario("the notification centre, all read");
+        assert!(
+            !read["body"]
+                .as_str()
+                .unwrap()
+                .contains(r#"aria-label="Unread""#)
+        );
+        assert!(tilolang_web::web_close_app(handle(&read)));
+    }
+}
+
+#[test]
 fn minimize_lands_on_its_restore_tile_and_releases_the_frame() {
     for (width, height) in [(1280, 800), (390, 844), (320, 640)] {
         minimize_and_restore(width, height);

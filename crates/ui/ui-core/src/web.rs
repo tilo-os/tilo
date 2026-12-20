@@ -373,14 +373,18 @@ fn status_mark(
     tone: Tone,
 ) {
     let Some(icon) = mark else { return };
-    let _ = write!(out, r#"<span class="w-row-icon {}""#, tone_cls(tone));
+    let dot = icon == tilo_ui_base::icons::Icon::Circle && tone != Tone::Neutral;
+    let shape = if dot { " status-dot" } else { "" };
+    let _ = write!(out, r#"<span class="w-row-icon {}{shape}""#, tone_cls(tone));
     if let Some(label) = label.filter(|label| !label.is_empty()) {
         let _ = write!(out, " role=\"img\" aria-label=\"{}\"", escape(label));
     } else {
         out.push_str(" aria-hidden=\"true\"");
     }
     out.push('>');
-    out.push_str(&ctx.icon_svg(icon));
+    if !dot {
+        out.push_str(&ctx.icon_svg(icon));
+    }
     out.push_str("</span>");
 }
 
@@ -419,9 +423,13 @@ impl WebRender for ListRow {
     fn render_web(props: ListRowProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let digits = props.column_digits();
         let interactive = ctx.has_event("activate") || props.item.is_some();
-        let under_facts = props.subtitle.as_deref().is_some_and(|s| !s.is_empty())
-            && !props.wrap_title
-            && props.avatar.is_none();
+        let preview = props.preview_lines() > 1
+            && props.secondary.as_deref().is_some_and(|s| !s.is_empty())
+            && props.meta.as_deref().is_some_and(|s| !s.is_empty())
+            && props.checkbox.is_none();
+        let under_facts = props.avatar.is_none()
+            && (preview
+                || (props.subtitle.as_deref().is_some_and(|s| !s.is_empty()) && !props.wrap_title));
         let mut cls = String::from("w-list-row");
         if props.emphasized {
             cls.push_str(" emphasized");

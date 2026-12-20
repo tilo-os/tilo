@@ -244,6 +244,7 @@ pub struct ListRowFace<'a> {
     /// facts are their own components, never one string joined by a separator glyph.
     facts: &'a [Fact],
     secondary_lines: u8,
+    multiline_preview: bool,
     note: Option<&'a str>,
     /// The note stands on a line of its own under the row ([`ListRow`]'s note line), so the face
     /// neither paints it nor makes room for it; it still says it.
@@ -358,6 +359,7 @@ impl<'a> ListRowFace<'a> {
             note: None,
             note_under: false,
             secondary_lines: 1,
+            multiline_preview: false,
             meta: None,
             meta_spans: &[],
             value: None,
@@ -2490,6 +2492,8 @@ impl ListRow {
                 .secondary(secondary)
                 .secondary_lines(secondary_lines.unwrap_or(self.secondary_line_count).max(1));
         }
+        // Retain the requested capacity even after fitting the preview to one line.
+        face.multiline_preview = self.secondary_line_count > 1;
         if let Some(within) = &self.within {
             face = face.within(within);
         }

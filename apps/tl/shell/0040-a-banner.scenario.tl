@@ -33,6 +33,7 @@ scenario "a banner" {
                     number: 4,
                     title: "Build failed",
                     body: "The link check found 4 broken links.",
+                    preview: false,
                     from: "Forgejo",
                     kind: "error",
                     seen: false,

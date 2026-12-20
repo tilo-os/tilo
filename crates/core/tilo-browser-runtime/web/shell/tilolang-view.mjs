@@ -3230,7 +3230,7 @@ function edgeGestures(surface, send) {
   function observeInspector(lane) {
     layout.disconnect();
     layer = lane?.closest('.w-layer');
-    inspector = layer?.querySelector(':scope > [data-at] .w-panel[data-sized]');
+    inspector = layer?.querySelector(':scope > :is([data-at="leading"],[data-at="center"],[data-at="trailing"]) .w-panel[data-sized]');
     if (!inspector) return;
     // The style cards render real chrome at miniature scale. Measuring
     // them as screen edges would feed the panel's size back into itself.

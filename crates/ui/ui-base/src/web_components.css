@@ -3494,6 +3494,16 @@ button.w-change-mark {
   display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto;
   max-width: 55%; min-width: 0; flex: none;
 }
+.w-row-title.multiline ~ .w-row-facts { align-self: flex-start; min-height: 1lh; }
+.w-row-icon.status-dot {
+  width: 16px; height: 16px; align-items: center; justify-content: center;
+  &::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  @media (forced-colors: active) { &::before { background: CanvasText; } }
+  @media (prefers-reduced-motion: no-preference) {
+    transition: scale var(--tilo-move) var(--tilo-settle);
+    @starting-style { scale: .6; }
+  }
+}
 .w-row-facts > .w-row-meta { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .w-row-icon.tone-warning, .w-row-meta.tone-warning { color: var(--tilo-warning); }
 .w-row-icon.tone-info, .w-row-meta.tone-info { color: var(--tilo-info); }
@@ -7448,6 +7458,27 @@ dialog.w-emoji-pane {
 }
 .w-layer > [data-at="top"] { top: 12px; left: 12px; right: 64px; }
 .w-layer > [data-at="bottom"] { bottom: 38px; left: 12px; right: 64px; }
+/* Banner stacks carry their own gutter. Only the cards intercept input,
+   so gaps between them still belong to the workspace. */
+.w-layer > .w-col:is([data-at="top_trailing"],[data-at="top"]):has(> .w-col > .w-panel) {
+  inset: 12px 12px auto;
+  max-height: calc(100% - 24px);
+  &[data-at="top_trailing"] { inset: 0 0 auto auto; max-width: 100%; max-height: 100%; }
+  & > .w-col {
+    pointer-events: none;
+    min-height: 0;
+    & > .w-panel {
+      pointer-events: auto;
+      margin: 0;
+      min-height: 0;
+      @media (prefers-reduced-motion: no-preference) {
+        transition: translate var(--tilo-move, 190ms) var(--tilo-settle, ease-out),
+                    opacity var(--tilo-fade, 130ms) ease-out;
+        @starting-style { translate: 0 -8px; opacity: 0; }
+      }
+    }
+  }
+}
 /* Dock rows already include the shell's edge padding. Keep the rest of
    their width available to the canvas underneath. */
 .w-layer > .w-row[data-at="bottom"]:has(> .w-chrome-body[data-edge="bottom"]) { inset: auto 0 0; }
@@ -7482,7 +7513,7 @@ dialog.w-emoji-pane {
     &[data-at="bottom"] { bottom: 0; left: 50%; translate: -50% 0; }
   }
 }
-.w-layer > [data-at]:is(:has(> .w-col > .w-panel[data-sized]), :has(> .w-row > .w-col > .w-panel[data-sized]), :has(> .w-panel[data-sized])) {
+.w-layer > :is([data-at="leading"],[data-at="center"],[data-at="trailing"]):is(:has(> .w-col > .w-panel[data-sized]), :has(> .w-row > .w-col > .w-panel[data-sized]), :has(> .w-panel[data-sized])) {
   inset: 0; max-width: 100%; justify-content: center;
   &[data-at="leading"] { right: auto; }
   &[data-at="trailing"] { left: auto; }

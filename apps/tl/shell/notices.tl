@@ -194,34 +194,41 @@ view notice_group(sender: Text, notices: List<device.Notice>) {
     }
 }
 
-/// One notice: its title, what it says, its sender, its actions, the way to hand it to the
-/// person's agent and the way to dismiss it. An unread one is lifted and bears a dot in the
-/// person's colour, toned by its kind, so a failure reads as one at a glance. Pressing it opens
-/// what it names.
+/// Each section already names the sender. Use the title and a small
+/// mark for unread notices, keeping the selection wash for selection.
+/// Only actions supplied by the sender take space below the preview.
 view notice_row(n: device.Notice) {
+    let actions = n.actions.filter(a -> a.key != "inline-reply")
     ui.ListRow(
         n.title,
-        secondary: n.body,
-        meta: n.from,
-        selected: not n.seen,
-        value: std.ago(n.age_seconds),
+        wrap_title: true,
+        emphasized: not n.seen,
+        secondary: if n.body != "" { n.body },
+        secondary_lines: 2,
+        meta: std.ago(n.age_seconds),
+        mark: if not n.seen { .circle },
+        mark_label: if not n.seen { "Unread" },
+        tone: if n.kind == "error" {
+            .danger
+        } else if n.kind == "warning" {
+            .warning
+        } else if n.kind == "success" { .success } else { .info },
     ) {
         trailing: {
-            if n.kind == "error" {
-                ui.Badge(dot: not n.seen, tone: .danger)
-            } else if n.kind == "warning" {
-                ui.Badge(dot: not n.seen, tone: .warning)
-            } else if n.kind == "success" {
-                ui.Badge(dot: not n.seen, tone: .success)
-            } else {
-                ui.Badge(dot: not n.seen)
+            ui.MenuButton("Actions for {n.title}", icon: .ellipsis, icon_only: true, role: .plain) {
+                ui.MenuItem("Hand to agent", icon: .sparkles) {
+                    on choose: device.hand_to_agent(device.notifications, notification: n.number)
+                }
+                ui.MenuItem("Dismiss", icon: .x) {
+                    on choose: device.dismiss(device.notifications, notification: n.number)
+                }
             }
         }
         on activate: device.open_notice(device.notifications, notification: n.number)
     }
-    row(gap: .related, align: .center, wrap: true) {
-        for a in n.actions {
-            if a.key != "inline-reply" {
+    if not actions.is_empty() {
+        row(gap: .tight, align: .center, wrap: true) {
+            for a in actions {
                 ui.Button(a.label, size: .small) {
                     on press: device.act(
                         device.notifications,
@@ -230,12 +237,6 @@ view notice_row(n: device.Notice) {
                     )
                 }
             }
-        }
-        ui.Button("Hand to agent", icon: .sparkles, size: .small, role: .plain) {
-            on press: device.hand_to_agent(device.notifications, notification: n.number)
-        }
-        ui.Button("Dismiss", icon: .x, icon_only: true, size: .small, role: .plain) {
-            on press: device.dismiss(device.notifications, notification: n.number)
         }
     }
 }
@@ -272,16 +273,18 @@ view banner(roomy: Bool, questions: Bool) {
                 }
                 if more > 0 {
                     ui.FloatingPanel(width: if roomy { 360.0 }, fill: not roomy, slide: true) {
-                        ui.Button(
-                            if more == 1 {
-                                "1 more notification"
-                            } else { "{more} more notifications" },
-                            icon: .bell,
-                            size: .small,
-                            role: .plain,
-                            fill,
-                        ) {
-                            on press: device.show_surface(device.overlays, surface: "centre")
+                        row(align: .center, distribute: .center) {
+                            ui.Button(
+                                if more == 1 {
+                                    "1 more notification"
+                                } else { "{more} more notifications" },
+                                icon: .bell,
+                                size: .small,
+                                role: .plain,
+                                fill,
+                            ) {
+                                on press: device.show_surface(device.overlays, surface: "centre")
+                            }
                         }
                     }
                 }
@@ -307,8 +310,8 @@ fn standing_banners(centre: device.Notifications) -> List<Int> {
 /// it has is the part it shows: a notice that says nothing puts no line under the title, and one
 /// with no sender names none above it.
 view banner_full(n: device.Notice) {
-    let actions = n.actions
-    let can_reply = actions.any(a -> a.key == "inline-reply")
+    let actions = n.actions.filter(a -> a.key != "inline-reply")
+    let can_reply = n.actions.any(a -> a.key == "inline-reply")
     ui.FloatingPanel(width: 360.0, slide: true) {
         ui.Banner(
             n.title,
@@ -339,7 +342,9 @@ view banner_row(n: device.Notice) {
         stack(gap: .related) {
             ui.ListRow(
                 n.title,
-                secondary: if n.body != "" { n.body },
+                wrap_title: true,
+                secondary: if n.preview and n.body != "" { n.body },
+                secondary_lines: 2,
                 meta: if n.from != "" { n.from },
                 selected: n.number == (device.banners.focused ?? 0),
             ) {

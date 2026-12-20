@@ -553,6 +553,7 @@ fn build_failed() -> device.Notice {
         number: 4,
         title: "Build failed",
         body: "The link check found 4 broken links.",
+        preview: true,
         from: "Forgejo",
         kind: "error",
         seen: false,
