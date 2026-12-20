@@ -357,6 +357,45 @@ fn a_rows_part_below_is_read_once_within_it() {
     }
 }
 
+#[test]
+fn inline_actions_preserve_the_height_of_a_wrapped_message_and_its_attachment() {
+    let build = |_: &VecListModel<u32, u32>, _: usize, key: &u32| -> Element {
+        let body = tilo_ui_app::widget::arrange::Stack::stack()
+            .push(Box::new(Text::new(
+                "Here are the measurements from the north inlet. Please check the final reading before sending the report.",
+            )))
+            .push(Box::new(Button::new(&format!("file{key}"), "Measurements.txt")));
+        if *key == 0 {
+            Box::new(body)
+        } else {
+            Box::new(HoverToolbar::inline_trailing(
+                Box::new(body),
+                vec![Box::new(Button::new("reply", "Reply"))],
+            ))
+        }
+    };
+    let list = VirtualList::new(
+        VecListModel::new(vec![0_u32, 1], |item| *item).expect("the rows"),
+        40.0,
+        build,
+    )
+    .with_viewport_height(568.0);
+    let mut window = Driver::for_root(tilo_ui_app::State::new(), list, (256, 568), Theme::light());
+    window.relayout();
+    let list = window
+        .root_widget_mut()
+        .as_any_mut()
+        .and_then(|any| any.downcast_mut::<VirtualList<VecListModel<u32, u32>>>())
+        .expect("the list");
+    let plain = list.test_row_box(0).expect("plain message");
+    let decorated = list.test_row_box(1).expect("message with actions");
+    assert!(plain.height() > 80.0, "the message wraps: {plain:?}");
+    assert!(
+        (plain.height() - decorated.height()).abs() <= 1.0,
+        "the whole attachment must fit with actions: {plain:?}, {decorated:?}"
+    );
+}
+
 /// A message under its hover toolbar is a row that layers its parts. Its editor opens in place,
 /// the row is built again taller, and the list stands it at the height it comes to: the rows
 /// after it move down, the list's end with them, and a press on the editor's Save, below where

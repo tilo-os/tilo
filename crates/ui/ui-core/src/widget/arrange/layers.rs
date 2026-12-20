@@ -5,12 +5,12 @@ use taffy::{Size, Style};
 
 use super::Side;
 use super::arranged::{Arranged, Layout, Part, Resolved, lead_container, wrapper_style};
-use super::units::{Axis, Direction};
+use super::units::{At, Axis, Direction};
 
 pub struct LayersLayout {
     direction: Direction,
     straddling: Vec<usize>,
-    toolbar: bool,
+    toolbar: Option<At>,
 }
 
 impl Layout for LayersLayout {
@@ -19,11 +19,16 @@ impl Layout for LayersLayout {
     }
 
     fn container(&self, _resolved: &Resolved, lead: f32) -> Style {
-        // A floating toolbar has one in-flow child. Measure it at the actual
-        // column width, so wrapping contributes to the row's natural height.
+        // Measure the body at the actual column width so wrapping contributes
+        // to the row's natural height.
         // An intrinsic grid pass can instead return the unwrapped height.
-        if self.toolbar {
-            return lead_container(wrapper_style(), lead, self.leading());
+        if self.toolbar.is_some() {
+            let mut style = wrapper_style();
+            if self.toolbar == Some(At::Trailing) {
+                // Inline controls also contribute their height, even on a one-line row.
+                style.flex_direction = self.direction.row();
+            }
+            return lead_container(style, lead, self.leading());
         }
         lead_container(
             Style {
@@ -73,7 +78,23 @@ impl Layout for LayersLayout {
             style.min_size.height = length(0.0_f32);
             style.justify_content = Some(taffy::JustifyContent::Center);
         }
-        if self.toolbar {
+        if self.toolbar == Some(At::Trailing) {
+            // Both wrappers span the same column. Overlap them by one column so
+            // the actions reserve height without taking width from the text.
+            style.size.width = percent(1.0_f32);
+            style.flex_shrink = 0.0;
+            if part.at.is_some() {
+                let (edge, _) = At::Trailing.aligns(self.direction);
+                style.align_items = Some(edge);
+                style.justify_content = Some(taffy::JustifyContent::Center);
+                match self.direction {
+                    Direction::Ltr => style.margin.left = percent(-1.0_f32),
+                    Direction::Rtl => style.margin.right = percent(-1.0_f32),
+                }
+            }
+            return style;
+        }
+        if self.toolbar.is_some() {
             if part.at.is_none() && self.straddling.is_empty() {
                 style.flex_grow = 1.0;
             }
@@ -120,7 +141,7 @@ impl Arranged<LayersLayout> {
         Self::with_layout(LayersLayout {
             direction: Direction::Ltr,
             straddling: Vec::new(),
-            toolbar: false,
+            toolbar: None,
         })
     }
 
@@ -138,17 +159,21 @@ impl Arranged<LayersLayout> {
         self
     }
 
-    /// Corner controls sit inside a card without contributing to its height.
+    /// Controls sit inside the trailing edge without changing how the body wraps.
     #[must_use]
-    pub(crate) fn with_corner_toolbar(mut self, child: tilo_ui_base::widget::Element) -> Self {
-        self.layout.toolbar = true;
-        self.push_at(child, super::units::At::TopTrailing)
+    pub(crate) fn with_inset_toolbar(
+        mut self,
+        child: tilo_ui_base::widget::Element,
+        at: At,
+    ) -> Self {
+        self.layout.toolbar = Some(at);
+        self.push_at(child, at)
     }
 
     /// A transcript row sets the height. The hover controls float over its top edge.
     #[must_use]
     pub(crate) fn with_toolbar(mut self, child: tilo_ui_base::widget::Element) -> Self {
-        self.layout.toolbar = true;
+        self.layout.toolbar = Some(At::TopTrailing);
         self.push_straddling(child, super::units::At::TopTrailing)
     }
 
