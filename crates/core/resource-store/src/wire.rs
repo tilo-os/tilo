@@ -221,13 +221,7 @@ fn write_into(
         } => written.extend(store.put(&kind, &id, resource, &stamp)?),
         Command::Remove { kind, id, stamp } => written.push(store.remove(&kind, &id, &stamp)?),
         Command::Undo { invocation, stamp } => {
-            // A fresh named Undo must not acknowledge a reversal that wrote nothing.
-            // Count only this command, even when earlier batch members wrote.
-            let changes = store.undo(&invocation, &stamp)?;
-            if changes.is_empty() {
-                return Err(StoreError::History("nothing to undo".to_owned()));
-            }
-            written.extend(changes);
+            written.extend(store.undo_named(&invocation, &stamp)?);
         }
         Command::UndoMany { invocations, stamp } => {
             let steps: Vec<_> = invocations.iter().map(String::as_str).collect();
