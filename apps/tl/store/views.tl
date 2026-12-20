@@ -20,8 +20,7 @@ view catalogue(s: Store) {
     // The app a package was just reviewed into opens as its own page, with the step that
     // installs this exact file: the window's answer to what the press made.
     on show(a: App): open(a)
-    let places = places_of()
-    let place = places.find(f -> f.query == chosen)
+    let place = places_of().find(f -> f.query == chosen)
     let category = if chosen.starts_with("category:") {
         chosen.slice("category:".len(), chosen.len())
     } else { "" }
@@ -53,7 +52,7 @@ view catalogue(s: Store) {
                 catalogue_actions(s, page)
             }
             sidebar: {
-                catalogue_sidebar(s, places, chosen)
+                catalogue_sidebar(s, chosen)
             }
             overview: {
                 stack(gap: .related) {
@@ -126,7 +125,7 @@ view catalogue(s: Store) {
                 catalogue_actions(s, page)
             }
             sidebar: {
-                catalogue_sidebar(s, places, chosen)
+                catalogue_sidebar(s, chosen)
             }
             content: {
                 if page == "remotes" {
@@ -171,9 +170,9 @@ view catalogue_actions(s: Store, page: State<Text>) {
 
 /// The places a person browses: what is new, what updates, what runs here, the bots, and each
 /// category the catalogue names.
-view catalogue_sidebar(s: Store, places: List<Filter<App>>, chosen: State<Text>) {
+view catalogue_sidebar(s: Store, chosen: State<Text>) {
     let categories = categories_of(browsable(s))
-    std.places(chosen, places, "All apps", icon: "package") {
+    std.places(chosen, places_of(), "All apps", icon: "package") {
         if s.flathub_next == 1 {
             ui.NavItem("flathub", "Flathub", icon: .box) {
                 on select: set(chosen, "flathub").then(read_flathub(s))
@@ -937,7 +936,7 @@ fn evidence_json(r: Report) -> Text {
 /// The places a person browses, named from the type's own filters and the categories the
 /// catalogue holds.
 fn places_of() -> List<Filter<App>> {
-    [App.discover, App.updates, App.on_this_device, App.bots]
+    filters(App).filter(f -> f.toggle)
 }
 
 /// How many apps this workspace runs here, and what they take in all.

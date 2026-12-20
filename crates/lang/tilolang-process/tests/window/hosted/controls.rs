@@ -9,6 +9,40 @@
 use super::packages::{package, package_of};
 use super::{ShownControl, Window, find};
 
+/// Reading a category from the catalogue keeps the built-in places beside it.
+#[test]
+fn the_store_can_browse_updates_and_installed_apps_on_first_open() {
+    let _settled = ui::motion::testing::settled();
+    let mut store = super::Session::open("so.tilo.store", "ada", Window::live);
+    let root = format!(
+        "tl:so.tilo.store:{}",
+        super::root_id(&store, "so.tilo.store")
+    );
+    let item = serde_json::json!({
+        "identity": "so.tilo.notes", "name": "Notes", "categories": ["Office"],
+        "installed": "1.0.0", "available": "2.0.0", "updatable": true,
+        "screenshots": [], "versions": [], "bot_triggers": [], "bot_apps": [], "bot_connectors": []
+    });
+    let args = serde_json::json!({"text": item.to_string()});
+    store
+        .invoke(None, None, &root, "absorb_text", args.as_object().unwrap())
+        .unwrap();
+    store.settle();
+    assert!(store.says("Office"), "{:?}", store.a11y_labels());
+    for label in ["Updates", "On this device"] {
+        assert!(
+            store.says(label),
+            "missing {label}: {:?}",
+            store.a11y_labels()
+        );
+        let place = store.view_control_starting(label);
+        store.press_from_the_shell_role(label, ui::accesskit::Role::TreeItem);
+        store.settle();
+        assert!(store.chosen(&place), "the Store opened {label}");
+        assert!(store.says("Notes"), "Notes is listed under {label}");
+    }
+}
+
 /// A control of a window is invoked by what it does, at the API a tool or another app calls: the
 /// identity the window publishes is the app's own action, so what a person presses and what a
 /// caller names are one.
