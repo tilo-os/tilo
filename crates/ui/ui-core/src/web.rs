@@ -1287,16 +1287,20 @@ impl WebRender for Avatar {
             Some(who) => AvatarFace::of(who),
             None => AvatarFace::new(&name, &identity),
         };
-        if let Some(colour) = props
+        let colour = props
             .colour
             .as_deref()
-            .and_then(crate::widget::avatar::colour_of)
-        {
+            .and_then(crate::widget::avatar::colour_of);
+        if let Some(colour) = colour {
             face = face.presence(colour);
         }
         if let Some(glyph) = props.glyph {
             face = face.glyph(glyph).neutral();
         }
+        let status = props
+            .status
+            .as_deref()
+            .and_then(crate::widget::avatar::status_of);
         let theme = ctx.theme();
         let side = props.size.side(theme);
         let fill = face.colour(theme);
@@ -1308,24 +1312,63 @@ impl WebRender for Avatar {
         };
         let _ = write!(
             out,
-            r#"<span class="w-avatar{sq}" style="--face-side:{side}px;--face-fill:{};--face-ink:{}""#,
+            r#"<span class="w-avatar{sq}" style="--face-side:{side}px;--face-fill:{};--face-ink:{}"#,
             swatch_css_color(fill),
             swatch_css_color(ink)
         );
+        let ring = props.ring && colour.is_some() && sq.is_empty();
+        if ring || props.call || status.is_some() {
+            let _ = write!(
+                out,
+                ";--face-ring:{}",
+                swatch_css_color(face.ring_colour(theme))
+            );
+        }
+        out.push('"');
         ctx.write_key_attr(out);
         if props.placeholder {
             out.push_str(r#" aria-hidden="true" data-placeholder></span>"#);
             return;
         }
-        if !name.is_empty() {
-            let _ = write!(
-                out,
-                " title=\"{}\" aria-label=\"{}\"",
-                escape(&name),
-                escape(&name)
-            );
+        if props.call {
+            out.push_str(" data-call");
+        }
+        if ring {
+            out.push_str(" data-ring");
+        }
+        let mut label = escape(&name);
+        if let Some(status) = status {
+            let _ = write!(out, r#" data-status="{}""#, status.spoken());
+            if !label.is_empty() {
+                label.push_str(", ");
+            }
+            label.push_str(status.spoken());
+        }
+        if !label.is_empty() {
+            let _ = write!(out, r#" role="img" title="{label}" aria-label="{label}""#);
         }
         out.push('>');
+        // Imported contact cards can name tracking URLs. Only decode embedded
+        // pictures here. The page resolves local content by control key.
+        if let Some(src) = props
+            .portrait()
+            .filter(|src| src.starts_with("data:image/"))
+        {
+            let _ = write!(
+                out,
+                r#"<img class="w-portrait" alt="" decoding="async" loading="lazy" src="{}">"#,
+                escape(src)
+            );
+        } else if let Some(hash) = props
+            .portrait()
+            .and_then(|src| src.strip_prefix("tilo-blob://"))
+        {
+            let _ = write!(
+                out,
+                r#"<img class="w-portrait" alt="" decoding="async" data-portrait="{}">"#,
+                escape(hash)
+            );
+        }
         if let Some(icon) = props.glyph {
             out.push_str(&ctx.icon_svg(icon));
         } else {

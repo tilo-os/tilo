@@ -356,7 +356,8 @@ impl<'a> AvatarFace<'a> {
     /// initials read on. Every ring a face wears (its presence ring, a call's sweeping arc, a
     /// speaking halo) is painted in this, as a face in a stack paints it, so a face drawn alone
     /// and one in a stack ring the same person the same.
-    fn ring_colour(&self, theme: &Theme) -> Color {
+    #[must_use]
+    pub fn ring_colour(&self, theme: &Theme) -> Color {
         let presence = &theme.tokens.colors.presence;
         let person = match self.tint {
             Tint::Identity(id) => presence.hue(PresenceHue::of_identity(id)),

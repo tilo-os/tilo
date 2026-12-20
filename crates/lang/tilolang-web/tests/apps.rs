@@ -249,6 +249,46 @@ fn a_song_playing_plays_the_tone_the_package_ships() {
 }
 
 #[test]
+fn contacts_reads_a_kept_portrait_only_through_the_live_avatar() {
+    use base64::Engine as _;
+    let mut files = app_files();
+    let card = files
+        .get_mut("apps/tl/contacts/0005-a-contact.scenario.tl")
+        .expect("scenario");
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9X8AAAAASUVORK5CYII=";
+    *card = card.replace(
+        "Contact(",
+        &format!(r#"Contact(photo: File.of_bytes("avatar.png", Bytes.from_base64("{png}")).url, "#),
+    );
+    let answer = open(
+        &files_json(&files),
+        "apps/tl/contacts",
+        r#"{"scenario":"a contact","width":390,"height":844}"#,
+    );
+    let page = handle(&answer);
+    let body = answer["body"].as_str().expect("contact card");
+    let (before, after) = body.split_once("data-portrait=\"").expect("portrait");
+    let hash = after.split('"').next().expect("hash");
+    let key = before
+        .rsplit_once("data-k=\"")
+        .expect("avatar key")
+        .1
+        .split('"')
+        .next()
+        .expect("key");
+    assert!(!body.contains(png));
+    assert!(tilolang_web::web_media(page, hash).is_empty());
+    assert_eq!(
+        tilolang_web::web_media(page, key),
+        base64::engine::general_purpose::STANDARD
+            .decode(png)
+            .expect("png")
+    );
+    assert!(tilolang_web::app_close(page));
+    assert!(tilolang_web::web_media(page, key).is_empty());
+}
+
+#[test]
 fn contacts_offers_real_call_text_and_email_destinations_on_the_web() {
     let answer = open(
         &files_json(&app_files()),

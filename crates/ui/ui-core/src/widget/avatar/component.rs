@@ -62,7 +62,7 @@ pub fn colour_of(hex: &str) -> Option<Color> {
 }
 
 /// The presence dot a `status` text names.
-fn status_of(status: &str) -> Option<PresenceStatus> {
+pub(crate) fn status_of(status: &str) -> Option<PresenceStatus> {
     Some(match status.trim() {
         "online" | "available" => PresenceStatus::Online,
         "away" => PresenceStatus::Away,

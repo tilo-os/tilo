@@ -729,6 +729,16 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     return;
   }
   if (existing.nodeType !== 1 || next.nodeType !== 1) return;
+  // The decoder owns the ready flag. A fresh element for a changed
+  // portrait prevents the previous person's image persisting during decode.
+  if (existing.tagName === 'IMG' && existing.classList.contains('w-portrait') &&
+      next.classList.contains('w-portrait')) {
+    if (existing.dataset.portrait !== next.dataset.portrait ||
+        (!next.hasAttribute('data-portrait') && existing.getAttribute('src') !== next.getAttribute('src'))) {
+      existing.replaceWith(next);
+    }
+    return;
+  }
   if (keepsBrowserPage(existing, next)) return;
   if (existing.dataset.viewBody && next.dataset.viewBody &&
       existing.dataset.viewBody !== next.dataset.viewBody) {
@@ -6206,7 +6216,7 @@ const pageMarkers = new RegExp([
   'w-seg-group', 'data-opens-item', 'w-history-jump', 'w-timeline-month', 'w-autocomplete',
   'data-tree-toggle', 'w-tree-node', 'aria-checked="mixed"', 'w-board', 'w-map canvas',
   'data-window-picture', 'w-drawing', 'data-in-view', 'data-drop-ev', 'w-drag-source',
-  'data-guide-for', 'data-medium', 'w-card-body', 'data-swap="choose"',
+  'data-guide-for', 'data-portrait', 'data-medium', 'w-card-body', 'data-swap="choose"',
 ].join('|'), 'g');
 
 /**
@@ -6804,6 +6814,9 @@ export function mountTilolangApp({
 
   const styleEl = doc.createElement('style');
   const surface = doc.createElement('div');
+  surface.addEventListener('load', ({target}) => {
+    if (target.matches?.('img.w-portrait') && target.naturalWidth) target.dataset.ready = '';
+  }, true);
   const switches = settingSwitches(surface, edit =>
     edit.epoch === navEpoch && edit.handle === handle && sameSession(edit) &&
       (!edit.range || (currentOwner(edit) && !edit.actions?.retired?.aborted)), async edit => {
@@ -9304,6 +9317,16 @@ export function mountTilolangApp({
     } else if (edges) {
       edges.dispose();
       edges = null;
+    }
+    if (features.has('data-portrait') && engine?.mod.web_media) {
+      for (const img of surface.querySelectorAll('img.w-portrait[data-portrait]:not([src])')) {
+        const bytes = engine.mod.web_media(handle, img.parentElement.dataset.k);
+        if (!bytes?.length) continue;
+        const url = URL.createObjectURL(new Blob([bytes]));
+        img.src = url;
+        const release = () => URL.revokeObjectURL(url);
+        img.decode().then(release, release);
+      }
     }
     if (!audio && features.has('data-medium') && engine?.mod.web_media) {
       audio = packageAudio(surface, key => engine.mod.web_media(handle, key), sendWebCmd, onToast);

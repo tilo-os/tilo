@@ -3747,6 +3747,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_portrait_keeps_its_fallback_and_never_fetches_an_imported_address() {
+        crate::i18n::ensure();
+        let window = WebWindow::new((320, 568), Theme::dark());
+        let mut avatar = Node::empty("ui.Avatar", "member");
+        avatar
+            .props
+            .insert("name".into(), WireVal::text("Ada Lovelace"));
+        avatar
+            .props
+            .insert("status".into(), WireVal::text("focusing"));
+        avatar.props.insert("call".into(), WireVal::Bool(true));
+        for address in [
+            "https://example.org/pixel",
+            "tilo-blob://missing",
+            "data:image/png;base64,AA==",
+        ] {
+            avatar
+                .props
+                .insert("picture".into(), WireVal::text(address));
+            let mut html = String::new();
+            window.render_node(Level::Root, &avatar, &mut html);
+            assert!(
+                html.contains(r#"aria-label="Ada Lovelace, busy""#),
+                "{html}"
+            );
+            assert!(
+                html.contains("data-call") && html.contains("AL</span>"),
+                "{html}"
+            );
+            assert_eq!(
+                html.contains(" src="),
+                address.starts_with("data:"),
+                "{html}"
+            );
+        }
+    }
+
+    #[test]
     fn a_field_names_its_controls_and_only_follows_an_explicit_destination() {
         use tilo_render_protocol::patch::Event;
         crate::i18n::ensure();

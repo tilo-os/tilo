@@ -803,3 +803,4 @@ mod tests {
 mod component;
 pub use component::AvatarProps;
 pub use component::colour_of;
+pub(crate) use component::status_of;

@@ -3646,6 +3646,46 @@ test('a channel title shares one draggable row with its menu and window controls
   assert.deepEqual(failures,[]);
 });
 
+test('a portrait stays through status changes and clears immediately on a failed replacement', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const body = '<span class="w-avatar" data-k="member" data-call data-status="online">' +
+    '<img class="w-portrait" alt="" data-portrait="first">AL</span>';
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_media(handle, key) {
+      if (handle !== 1 || key !== 'member') throw Error('wrong portrait');
+      return Uint8Array.from(atob('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='), c => c.charCodeAt(0));
+    }
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, css:${JSON.stringify(css)}, body:${JSON.stringify(body)}});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp, morphChildren} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/contacts',appId:'so.tilo.contacts',onReady}));
+    window.face = pane.surface.querySelector('.w-avatar');
+    window.photo = face.firstElementChild;
+    window.paintFace = html => {
+      const template = document.createElement('template');
+      template.innerHTML = html;
+      morphChildren(face.parentNode, template.content, null);
+    };
+  })()`);
+  await tab.waitFor('photo.naturalWidth && getComputedStyle(photo).opacity === "1"');
+  assert.equal(await tab.evaluate(`(() => {
+    paintFace(${JSON.stringify(body.replace('online','away'))});
+    return face.dataset.status === 'away' && face.firstElementChild === photo && photo.hasAttribute('data-ready');
+  })()`), true);
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  assert.equal(await tab.evaluate("getComputedStyle(face,'::before').animationName"), 'none');
+  await tab.evaluate(`paintFace(${JSON.stringify(body.replace('data-portrait="first"', 'src="data:image/png;base64,AA=="').replace('AL','EB'))})`);
+  await tab.waitFor('face.firstElementChild.complete');
+  assert.equal(await tab.evaluate(`!photo.isConnected && face.textContent === 'EB' &&
+    getComputedStyle(face.firstElementChild).opacity === '0'`), true);
+});
+
 test('an overview shares its title row with window controls and leaves every action reachable', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const buttons = ['Close','Minimize','Maximize','Menu'].map(label =>

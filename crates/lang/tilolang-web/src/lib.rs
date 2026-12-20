@@ -1013,7 +1013,7 @@ pub fn web_answer_call(handle: u32, call_id: &str, result_json: &str) -> String 
     })
 }
 
-/// The packaged sound of a currently rendered control. Addressed by
+/// The packaged sound or local portrait of a currently rendered control. Addressed by
 /// control key, never by an arbitrary file name from the browser.
 #[wasm_bindgen]
 pub fn web_media(handle: u32, key: &str) -> Vec<u8> {
@@ -1023,7 +1023,6 @@ pub fn web_media(handle: u32, key: &str) -> Vec<u8> {
             .get(&handle)
             .and_then(|page| page.media_for(key))
             .unwrap_or_default()
-            .to_vec()
     })
 }
 

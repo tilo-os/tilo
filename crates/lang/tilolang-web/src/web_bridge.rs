@@ -285,6 +285,7 @@ pub struct WebUiPage {
     /// Only a signed workspace page forwards a resource composer's submission.
     workspace_calls: Option<Rc<Cell<u64>>>,
     pub(crate) media: BTreeMap<String, Vec<u8>>,
+    packages: Rc<Packages>,
     protocol: ProtocolWindow,
     window: WebWindow,
     list_windows: BTreeMap<ListId, (u32, u32)>,
@@ -587,6 +588,7 @@ impl WebUiPage {
                 .filter(|id| !id.is_empty())
                 .map(|_| next_call),
             media: BTreeMap::new(),
+            packages: Rc::clone(packages),
             protocol,
             window,
             list_windows: BTreeMap::new(),
@@ -614,17 +616,35 @@ impl WebUiPage {
         Ok(page)
     }
 
-    pub(crate) fn media_for(&self, key: &str) -> Option<&[u8]> {
+    pub(crate) fn media_for(&self, key: &str) -> Option<Vec<u8>> {
         let (_, node) = self.window.find_node(key)?;
+        if node.kind == "ui.Avatar" {
+            use tilolang_runtime::blob::{SCHEME, media_of_file};
+            use tilolang_tilo::instance::Platform as _;
+            const LIMIT: u64 = 8 * 1024 * 1024;
+            let picture = node.props.get("picture")?;
+            let WireVal::Text(address) = (match picture {
+                WireVal::Opt(inner) => inner.as_deref()?,
+                value => value,
+            }) else {
+                return None;
+            };
+            // A contact can name a file of any size. Bound the read before
+            // copying it into the page, and never return non-image content.
+            let bytes =
+                self.packages
+                    .read_content_range(address.strip_prefix(SCHEME)?, 0, LIMIT + 1)?;
+            return (u64::try_from(bytes.len()).ok()? <= LIMIT
+                && media_of_file("", &bytes).starts_with("image/"))
+            .then_some(bytes);
+        }
         if !node.events.contains_key("act_play_pause") {
             return None;
         }
         let WireVal::Text(address) = node.props.get("source")? else {
             return None;
         };
-        self.media
-            .get(address.strip_prefix("pkg:")?)
-            .map(Vec::as_slice)
+        self.media.get(address.strip_prefix("pkg:")?).cloned()
     }
 
     /// Resume a suspended foreign call (`Invoked::Pending(call_id)`) once the daemon answers.
