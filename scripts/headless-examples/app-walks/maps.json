@@ -41,6 +41,33 @@
       "Zoom in",
       "Zoom out",
       "Use my location",
+      "Map tools"
+     ]
+    },
+    {
+     "must_not": [
+      "What is nearby",
+      "Show traffic",
+      "Offline maps",
+      "Attribution"
+     ]
+    },
+    {
+     "press": "Map tools"
+    },
+    {
+     "must": [
+      "What is nearby",
+      "Show traffic",
+      "Offline maps",
+      "Attribution"
+     ]
+    },
+    {
+     "key": "Escape"
+    },
+    {
+     "must_not": [
       "What is nearby",
       "Show traffic",
       "Offline maps",
@@ -111,6 +138,9 @@
    "said": "The offline maps open and close",
    "ops": [
     {
+     "press": "Map tools"
+    },
+    {
      "press": "Offline maps"
     },
     {
@@ -133,6 +163,9 @@
    "id": "attribution",
    "said": "The map says who its data belongs to",
    "ops": [
+    {
+     "press": "Map tools"
+    },
     {
      "press": "Attribution"
     },
