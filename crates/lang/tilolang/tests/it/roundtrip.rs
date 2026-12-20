@@ -111,6 +111,36 @@ tilo_test_env::scenario! {
     /// The printer: canonical text that parses back, with ids, spans and the app header's facts.
     fn printing_is_canonical_and_parses_back_to_the_same_tree;
 
+    phase a_root_field_is_not_a_qualified_type;
+    {
+        let src = r#"app test.shelf "Shelf"
+
+type Shelf {
+    labels: List<Text>
+}
+
+root Shelf
+default view shelf_view for Shelf
+
+view shelf_view(s: Shelf) {
+    ui.Text("Shelf")
+}
+
+fn labels() -> List<Text> {
+    let shelf = (root Shelf)
+    let names = (shelf.labels)
+    return ((root Shelf).labels.filter(s -> s != "")).map(s -> s)
+}
+"#;
+        crate::common::compile(src);
+        let printed = print_of(src);
+        crate::common::compile(&printed);
+        assert!(printed.contains("let shelf = root Shelf\n"));
+        assert!(printed.contains("let names = shelf.labels\n"));
+        assert!(printed.contains("(root Shelf).labels.filter"));
+        assert_eq!(print_of(&printed), printed);
+    }
+
     phase printing_is_idempotent_on_the_demo;
     {
         let once = print_of(DEMO);

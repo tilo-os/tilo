@@ -527,7 +527,11 @@ fn prec_of(e: &Expr) -> u8 {
         ExprKind::Lambda { .. } | ExprKind::Range { .. } => 0,
         ExprKind::Binary { op, .. } => op.prec(),
         ExprKind::Unary { op: UnOp::Not, .. } => 3,
-        ExprKind::Unary { op: UnOp::Neg, .. } | ExprKind::Try(_) | ExprKind::Suggest(_) => 7,
+        // Without parentheses the type parser consumes a following field as part of the path.
+        ExprKind::Root(_)
+        | ExprKind::Unary { op: UnOp::Neg, .. }
+        | ExprKind::Try(_)
+        | ExprKind::Suggest(_) => 7,
         _ => 9,
     }
 }
