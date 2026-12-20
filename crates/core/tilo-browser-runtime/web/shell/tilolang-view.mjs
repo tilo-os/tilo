@@ -3149,7 +3149,7 @@ function canvasMotion(surface, send) {
     const accepts = event => map.hasAttribute('data-' + event);
     const points = new Map();
     const initialScale = fixed ? 1 : Number(map.dataset.zoom) || 1;
-    let gesture, raf, outline, flight, pendingTouch, opening;
+    let gesture, raf, outline, flight, pendingTouch, opening, chip, fade;
     const reduced = win.matchMedia('(prefers-reduced-motion: reduce)');
     const pins = ':scope > .w-map-pins > .canvas-pin';
     const fits = pin => !fixed && (pin?.hasAttribute('data-grows') ||
@@ -3242,6 +3242,12 @@ function canvasMotion(surface, send) {
       const plane = map.querySelector(':scope > .w-map-pins');
       if (!plane) return;
       plane.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0) scale(' + scale + ')';
+      // Keep the resize area usable when zoomed out without covering a
+      // scrollbar inside the card. Extra reach goes outside the edge.
+      const reach = scale < 1 ? String(1 / scale) : '';
+      if (plane.style.getPropertyValue('--grip-scale') !== reach) {
+        plane.style.setProperty('--grip-scale', reach);
+      }
       const reading = readingScale === 1 ? '' : String(readingScale);
       if (plane.style.getPropertyValue('--place-reading-scale') !== reading) {
         plane.style.setProperty('--place-reading-scale', reading);
@@ -3257,6 +3263,23 @@ function canvasMotion(surface, send) {
       } else if (mode === 'resize') {
         pin.style.width = rect[2] + 'px';
         pin.style.height = rect[3] + 'px';
+        pin.style.maxHeight = 'none';
+        // Keep the readout in screen pixels, outside the zoomed plane and
+        // the app's patch tree, so it can finish fading after the commit.
+        if (!chip) {
+          chip = map.ownerDocument.createElement('div');
+          chip.className = 'w-pin-size';
+          chip.dataset.axis = gesture.axis;
+          chip.setAttribute('aria-hidden', 'true');
+          surface.parentElement.appendChild(chip);
+        }
+        const {left, top, band, axis} = gesture;
+        const label = rect[2] + ' × ' + (rect[3] - band);
+        if (chip.textContent !== label) chip.textContent = label;
+        const cx = left + rect[2] * scale * (axis === 'y' ? .5 : 1);
+        const cy = top + rect[3] * scale * (axis === 'x' ? .5 : 1);
+        chip.style.setProperty('--edge-x', Math.round(cx) + 'px');
+        chip.style.setProperty('--edge-y', Math.round(cy) + 'px');
       } else if (mode === 'frame') {
         if (!outline) {
           outline = map.ownerDocument.createElement('div');
@@ -3274,11 +3297,24 @@ function canvasMotion(surface, send) {
       scale = next;
       schedule();
     }
-    function cancel() {
+    function cancel(released = false) {
       if (gesture?.pin && gesture.moved) gesture.pin.style.cssText = gesture.style;
+      if (gesture?.grip) {
+        delete gesture.grip.dataset.resizing;
+        delete map.dataset.resizing;
+        if (chip && released && !reduced.matches) {
+          fade = chip.animate([{opacity:1}, {opacity:0}], {duration:160, easing:'ease-out'});
+          fade.onfinish = event => { if (event.target === fade) removeChip(); };
+        } else removeChip();
+      }
       gesture = pendingTouch = null;
       outline?.remove();
       points.clear();
+    }
+    function removeChip() {
+      fade?.cancel();
+      chip?.remove();
+      fade = chip = null;
     }
     listen('wheel', e => {
       if (fixed || e.target.closest('.w-map') !== map) return;
@@ -3350,6 +3386,16 @@ function canvasMotion(surface, send) {
         if ((pin && !accepts(mode)) || (fixed && !pin && !accepts('press'))) return;
         gesture = {mode, pin, handle, start, style:pin?.style.cssText,
           width:pin?.offsetWidth, height:pin?.offsetHeight, tap:e.button === 0};
+        if (resize) {
+          removeChip();
+          const box = pin.getBoundingClientRect();
+          const host = surface.parentElement;
+          const bounds = host.getBoundingClientRect();
+          const axis = resize.dataset.axis || 'xy';
+          Object.assign(gesture, {axis, grip:resize, band:band(pin),
+            left:box.left - bounds.left + host.scrollLeft, top:box.top - bounds.top + host.scrollTop});
+          resize.dataset.resizing = map.dataset.resizing = axis;
+        }
         if (fixed && pin) {
           // Cache the available travel before translating the window. This
           // avoids measuring each pin during motion or snapping back on drop.
@@ -3368,7 +3414,8 @@ function canvasMotion(surface, send) {
       if (!prev) return;
       const at = position(e);
       const g = gesture;
-      const dx = at[0]-g.start[0], dy = at[1]-g.start[1];
+      const dx = g.axis === 'y' ? 0 : at[0]-g.start[0];
+      const dy = g.axis === 'x' ? 0 : at[1]-g.start[1];
       if (!g.moved && Math.hypot(dx,dy) < 4) return;
       if (opening && g.mode !== 'frame') leaveOpening();
       g.moved = true;
@@ -3390,7 +3437,8 @@ function canvasMotion(surface, send) {
       }
       const [u,v] = logical(g.start), [a,b] = logical(at);
       g.rect = g.mode === 'resize'
-        ? [0,0,Math.max(120,g.width+g.delta[0]),Math.max(88,g.height+g.delta[1])]
+        ? [0,0,g.axis === 'y' ? g.width : Math.max(120,g.width+g.delta[0]),
+          g.axis === 'x' ? g.height : Math.max(88 + g.band,g.height+g.delta[1])]
         : [Math.min(u,a),Math.min(v,b),Math.abs(a-u),Math.abs(b-v)];
       if (g.room && g.mode === 'resize') {
         g.rect[2] = Math.min(g.room.width, g.rect[2]);
@@ -3405,13 +3453,13 @@ function canvasMotion(surface, send) {
       move(e);
       points.delete(e.pointerId);
       if (points.size) return;
-      const {mode, moved, handle, pin, rect, delta, tap, start} = gesture;
-      cancel();
+      const {mode, moved, handle, pin, rect, delta, tap, start, band:reserved} = gesture;
+      cancel(true);
       if (!moved) {
         if (handle?.dataset.ev) send({kind:'fire',key:handle.dataset.k,event:handle.dataset.ev});
         else if (!pin && tap) commit('press', logical(start));
       } else if (mode === 'frame') commit('frame', rect);
-      else if (mode === 'resize') commit('resize', [pin.dataset.item, [rect[2], rect[3]-band(pin)]]);
+      else if (mode === 'resize') commit('resize', [pin.dataset.item, [rect[2], rect[3]-reserved]]);
       else if (mode === 'drop') commit('drop',
         [pin.offsetLeft + delta[0], pin.offsetTop + band(pin) + delta[1]], handle.dataset.carries);
     });
@@ -3420,7 +3468,7 @@ function canvasMotion(surface, send) {
       if (pendingTouch?.id === e.pointerId) pendingTouch = null;
       if (points.has(e.pointerId) && (e.type === 'pointercancel' || e.target === map)) cancel();
     });
-    return {paint, dispose() { leaveOpening(); stopFlight(); cancel(); controller.abort(); win.cancelAnimationFrame(raf); }};
+    return {paint, dispose() { leaveOpening(); stopFlight(); cancel(); removeChip(); controller.abort(); win.cancelAnimationFrame(raf); }};
   }
   return {
     refresh() {

@@ -6259,7 +6259,8 @@ test('fixed desktop drags stop at the work area and commit the visible geometry'
       '<div class="w-map canvas" data-fixed data-k="desk" tabindex="0" data-drop data-resize>' +
       '<div class="w-map-pins"><div class="w-map-pin canvas-pin" data-item="note" style="left:40px;top:30px;width:150px;height:110px">' +
       '<section class="w-window-frame focused"><header class="w-window-bar" data-carries="frame">Note</header>' +
-      '<div class="w-window-body"></div></section><div class="w-pin-grip"></div></div></div></div></div>';
+      '<div class="w-window-body"></div></section><div class="w-pin-grip" data-axis="x"></div>' +
+      '<div class="w-pin-grip" data-axis="y"></div><div class="w-pin-grip"></div></div></div></div></div>';
     export function web_open_app() {
       window.commands = [];
       return JSON.stringify({ok:true, handle:1, body});
@@ -6295,6 +6296,22 @@ test('fixed desktop drags stop at the work area and commit the visible geometry'
   assert.deepEqual(await tab.evaluate('frameRect()'), [0,0,150,110]);
   await mouse('mouseReleased', 1, 1);
   assert.deepEqual(await tab.evaluate('commands.at(-1).value'), [0,0]);
+  // Moving diagonally from an edge only resizes its own axis. Escape
+  // restores the original geometry and sends no resize to the app.
+  await mouse('mousePressed', 189, 80);
+  await mouse('mouseMoved', 239, 120);
+  assert.deepEqual(await tab.evaluate('frameRect()'), [40,30,240,140]);
+  assert.equal(await tab.evaluate("document.querySelector('.w-pin-size').textContent"), '200 × 110');
+  await tab.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Escape',code:'Escape'});
+  await mouse('mouseReleased', 239, 120);
+  assert.deepEqual(await tab.evaluate('frameRect()'), [40,30,190,140]);
+  assert.equal(await tab.evaluate("document.querySelector('.w-pin-size') === null && commands.length === 1"), true);
+  await mouse('mousePressed', 100, 139);
+  await mouse('mouseMoved', 150, 179);
+  assert.deepEqual(await tab.evaluate('frameRect()'), [40,30,190,180]);
+  await mouse('mouseReleased', 150, 179);
+  assert.deepEqual(await tab.evaluate('commands.at(-1).value'), ['note',[150,150]]);
+  await tab.waitFor("!document.querySelector('.w-pin-size')");
   await mouse('mousePressed', 188, 138);
   await mouse('mouseMoved', 500, 350);
   assert.deepEqual(await tab.evaluate('frameRect()'), [40,30,460,300]);
@@ -6302,21 +6319,24 @@ test('fixed desktop drags stop at the work area and commit the visible geometry'
   assert.deepEqual(await tab.evaluate('commands.at(-1).value'), ['note',[420,270]]);
 });
 
-test('canvas names stay draggable and only repeat a heading when the view changes', async t => {
+test('canvas names follow the view and their header stays outside the resized resource', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `
     export default function init() {}
     function page(title) {
-      const body = '<div class="w-map canvas ground" data-k="room" style="width:640px;height:400px">' +
+      const body = '<div class="w-map canvas ground" data-k="room" data-resize data-zoom="0.5" style="width:640px;height:400px">' +
         '<div class="w-map-pins"><div class="w-map-pin canvas-pin" data-item="folder" style="width:500px;height:360px">' +
         '<section class="w-canvas-place" aria-label="Field guide">' +
         '<header class="w-place-controls" data-carries="folder"><div class="w-row">Actions</div></header>' +
         '<div class="w-place-body"><h3 style="margin:0">' + title + '</h3>' +
-        '<button data-k="up" data-a="fire" data-ev="press">Up</button></div></section></div></div></div>';
+        '<button data-k="up" data-a="fire" data-ev="press">Up</button></div></section><div class="w-pin-grip" data-axis="y"></div></div></div></div>';
       return JSON.stringify({ok:true, handle:1, body});
     }
     export function web_open_app() { return page('Field guide'); }
-    export function web_act() { return page('Documents'); }
+    export function web_act(handle, raw) {
+      window.lastCommand = JSON.parse(raw);
+      return page('Documents');
+    }
     export function web_close_app() {}
   `);
   await tab.evaluate(`(async () => {
@@ -6338,6 +6358,25 @@ test('canvas names stay draggable and only repeat a heading when the view change
   await tab.evaluate("document.querySelector('[data-k=up]').click()");
   await tab.waitFor("document.querySelector('.w-place-body h3').textContent === 'Documents'");
   assert.deepEqual(await tab.evaluate('caption()'), ['Field guide','folder',44,true]);
+  // At half zoom a 20px drag adds 40 logical pixels. The header belongs
+  // to the canvas and stays out of both the size chip and the action.
+  const {x,y} = await tab.evaluate(`(() => {
+    const r = document.querySelector('.canvas-pin').getBoundingClientRect();
+    return {x:r.x + r.width/2, y:r.bottom + 1};
+  })()`);
+  const pointer = (type, dy) => tab.send('Input.dispatchMouseEvent', {
+    type, x, y:y+dy, button:'left', buttons:type==='mouseReleased'?0:1, clickCount:1,
+  });
+  await pointer('mousePressed', 0);
+  await pointer('mouseMoved', 20);
+  const size = await tab.evaluate(`(async () => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const chip = document.querySelector('.w-pin-size');
+    return [chip.textContent, chip.getBoundingClientRect().height / chip.offsetHeight];
+  })()`);
+  assert.deepEqual(size, ['500 × 356', 1]);
+  await pointer('mouseReleased', 20);
+  assert.deepEqual(await tab.evaluate('lastCommand.value'), ['folder',[500,356]]);
 });
 
 test('canvas fits the settled viewport until navigation and Home uses the current size', async t => {

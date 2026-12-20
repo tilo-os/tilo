@@ -5301,11 +5301,52 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-window-body, .w-place-body, .w-window-well {
   flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: auto; overscroll-behavior: contain;
 }
-.w-pin-grip { position: absolute; bottom: -4px; right: -4px; width: 22px; height: 22px; cursor: nwse-resize; }
-.w-map[data-fixed] > .w-map-pins > .canvas-pin > .w-pin-grip { bottom: 0; right: 0; }
-.canvas-pin:is(:hover,:focus-within) > .w-pin-grip::after {
-  content: ""; position: absolute; inset: 4px; border: solid var(--tilo-accent); border-width: 0 2px 2px 0;
-  border-bottom-right-radius: 12px;
+/* Keep the edge targets outside the scrollbars as far as possible.
+   The corner comes last, so it wins where the two axes meet. */
+.w-pin-grip {
+  --reach: calc(4px * var(--grip-scale, 1));
+  @media (pointer: coarse) { --reach: calc(10px * var(--grip-scale, 1)); }
+  position: absolute; bottom: calc(-1 * var(--reach)); right: calc(-1 * var(--reach));
+  width: calc(18px + var(--reach)); height: calc(18px + var(--reach));
+  cursor: nwse-resize; touch-action: none;
+}
+.w-map[data-fixed] > .w-map-pins > .canvas-pin > .w-pin-grip:not([data-axis]) { bottom: 0; right: 0; }
+.w-pin-grip[data-axis="x"] { top: 0; bottom: 0; height: auto; width: calc(3px + var(--reach)); cursor: ew-resize; }
+.w-pin-grip[data-axis="y"] { left: 0; right: 0; width: auto; height: calc(3px + var(--reach)); cursor: ns-resize; }
+.w-map.canvas[data-resizing="x"] { cursor: ew-resize; }
+.w-map.canvas[data-resizing="y"] { cursor: ns-resize; }
+.w-map.canvas[data-resizing="xy"] { cursor: nwse-resize; }
+.w-pin-grip[data-axis]::after {
+  content: ""; position: absolute; pointer-events: none; border-radius: 2px;
+  opacity: 0; background: var(--tilo-text-dim);
+  @media (prefers-reduced-motion: no-preference) { transition: opacity var(--tilo-fade, 120ms); }
+}
+.w-pin-grip[data-axis="x"]::after { inset: 12px var(--reach) 12px auto; width: 2px; }
+.w-pin-grip[data-axis="y"]::after { inset: auto 12px var(--reach); height: 2px; }
+@media (hover: hover) {
+  .w-pin-grip[data-axis]:hover::after,
+  .w-pin-grip[data-axis]:has(~ .w-pin-grip:not([data-axis]):hover)::after {
+    opacity: 1; transition-delay: 300ms;
+  }
+}
+.w-pin-grip[data-axis][data-resizing]::after,
+.w-pin-grip[data-axis]:has(~ .w-pin-grip[data-resizing="xy"])::after {
+  opacity: 1; background: var(--tilo-text); transition: none;
+}
+.w-pin-size {
+  position: absolute; z-index: 1000; pointer-events: none;
+  width: 9em; max-width: calc(100% - 8px); box-sizing: border-box;
+  font-size: 13px; font-weight: 500; line-height: 18px; font-variant-numeric: tabular-nums;
+  text-align: center; direction: ltr; white-space: nowrap;
+  padding: 5px 0; border-radius: 10px; border: 1px solid var(--tilo-border);
+  color: var(--tilo-text); background: var(--tilo-raised, Canvas); box-shadow: 0 3px 12px #0002;
+  left: clamp(4px, var(--edge-x) - 9em - 12px, 100% - 9em - 4px);
+  top: clamp(4px, var(--edge-y) - 42px, 100% - 34px);
+  &[data-axis="x"] { top: clamp(4px, var(--edge-y) - 15px, 100% - 34px); }
+  &[data-axis="y"] { left: clamp(4px, var(--edge-x) - 4.5em, 100% - 9em - 4px); }
+}
+@media (forced-colors: active) {
+  .w-pin-grip[data-axis]::after { forced-color-adjust: none; background: CanvasText !important; }
 }
 
 .w-timeline { display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 0; }

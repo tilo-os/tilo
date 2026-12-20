@@ -237,6 +237,9 @@ impl WebRender for Map {
                     out.push_str(&escape(name));
                 }
                 if ctx.has_event("resize") && pin.item.is_some() && !pin.leaving {
+                    if pin.latitude.is_none() || pin.longitude.is_none() {
+                        out.push_str(r#"<div class="w-pin-grip" data-axis="x"></div><div class="w-pin-grip" data-axis="y"></div>"#);
+                    }
                     out.push_str(r#"<div class="w-pin-grip"></div>"#);
                 }
                 out.push_str("</div>");
