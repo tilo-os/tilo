@@ -73,19 +73,30 @@ pub struct WriteRequest {
     pub profile: InstallProfile,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff_stage: Option<std::path::PathBuf>,
-    /// The image as the person's choice opened it: what the writer copies, never a path it opens
-    /// again. Only this process holds it, so it never crosses the privilege boundary.
+    /// Keeps the reviewed bytes alive through the entire write, including elevation.
     #[serde(skip)]
-    pub source_file: Option<Arc<std::fs::File>>,
+    pub source_file: Option<Arc<crate::release::HeldImage>>,
 }
 
 impl WriteRequest {
     /// Drop values which are intentionally never transported to installation
     /// media before this request crosses the privilege boundary.
-    fn without_secrets(mut self) -> Self {
+    fn into_helper_request(mut self) -> io::Result<Self> {
         self.profile.user.password.clear();
         self.profile.encryption_passphrase.clear();
-        self
+        // Only the private helper message can refer to the expanded file.
+        // The helper still checks the reviewed identity and length before writing.
+        if let Some(path) = self
+            .source_file
+            .as_ref()
+            .and_then(|image| image.helper_path.as_ref())
+        {
+            self.source.path = path
+                .to_str()
+                .ok_or_else(|| io::Error::other("invalid temporary image path"))?
+                .to_owned();
+        }
+        Ok(self)
     }
 }
 
@@ -547,7 +558,7 @@ fn reviewed_source(
     req: &WriteRequest,
 ) -> io::Result<crate::backend::write::helper::ReviewedSource> {
     let file = match &req.source_file {
-        Some(file) => file.try_clone()?,
+        Some(image) => image.file.try_clone()?,
         None if crate::model::is_image_archive(Path::new(&req.source.path)) => {
             return Err(io::Error::other(
                 "Reopen the compressed image before writing.",
@@ -590,7 +601,9 @@ fn run_privileged_helper(
     tx: &Sender<Progress>,
 ) -> io::Result<()> {
     let source = reviewed_source(&req)?;
-    let bytes = serde_json::to_vec(&req.without_secrets())?;
+    // Keep the temporary name alive until the elevated child exits.
+    let request = req.into_helper_request()?;
+    let bytes = serde_json::to_vec(&request)?;
     crate::backend::write::helper::run_privileged_helper(
         &source,
         &bytes,
@@ -843,7 +856,7 @@ mod tests {
                 let mut request = req();
                 request.profile.user.password = "account-secret".into();
                 request.profile.encryption_passphrase = "encryption-secret".into();
-                let encoded = serde_json::to_string(&request.without_secrets()).unwrap();
+                let encoded = serde_json::to_string(&request.into_helper_request().unwrap()).unwrap();
                 assert!(!encoded.contains("account-secret"));
                 assert!(!encoded.contains("encryption-secret"));
                 assert!(encoded.contains("\"password\":\"\""));
@@ -1007,6 +1020,87 @@ mod tests {
             handoff_stage: None,
             source_file: None,
         }
+    }
+
+    #[test]
+    fn local_archive_write_can_restart_after_partial_copy() {
+        use crate::release::{DownloadControl, expand_local_image};
+        use ruzstd::encoding::{CompressionLevel, compress_to_vec};
+
+        let disk = sample_bytes(CHUNK + 917);
+        let bytes = compress_to_vec(disk.as_slice(), CompressionLevel::Fastest);
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("test.img.zst");
+        std::fs::write(&archive, &bytes).unwrap();
+        let mut image = expand_local_image(
+            std::fs::File::open(&archive).unwrap(),
+            &DownloadControl::default(),
+            |_| {},
+        )
+        .unwrap();
+        let mut request = req();
+        request.source =
+            crate::backend::probe::inspect_expanded_file(&mut image.file, &archive).unwrap();
+        request.source_file = Some(Arc::new(image));
+        let mut target = tmp_with(&vec![0xff; disk.len() + 1]);
+        request.target.size = target.as_file().metadata().unwrap().len();
+        let cancel = std::cell::Cell::new(false);
+        let result = run_job_file_bound(&request, target.as_file_mut(), &|| cancel.get(), |p| {
+            if p.phase == JobPhase::Writing && p.write_frac > 0.0 {
+                cancel.set(true);
+            }
+        });
+        assert_eq!(result, JobResult::Cancelled);
+        let partial = std::fs::read(target.path()).unwrap();
+        assert!(partial.starts_with(&disk[..CHUNK]));
+        assert!(partial[CHUNK..].iter().all(|b| *b == 0xff));
+        assert_eq!(std::fs::read(&archive).unwrap(), bytes);
+        std::fs::rename(&archive, dir.path().join("moved.img.zst")).unwrap();
+        let result = run_job_file_bound(&request, target.as_file_mut(), &|| false, |_| {});
+        assert_eq!(result, JobResult::Verified);
+        let written = std::fs::read(target.path()).unwrap();
+        assert!(written.starts_with(&disk));
+        assert_eq!(&written[disk.len()..], &[0xff]);
+    }
+
+    #[test]
+    fn local_archive_helper_reopens_only_the_reviewed_expansion() {
+        use crate::backend::write::job::run_job_source_bound;
+        let dir = tempfile::tempdir().unwrap();
+        let mut image = crate::release::HeldImage::named(dir.path()).unwrap();
+        image.file.write_all(b"reviewed").unwrap();
+        let mut request = req();
+        request.source = crate::backend::probe::inspect_expanded_file(
+            &mut image.file,
+            Path::new("original.img.zst"),
+        )
+        .unwrap();
+        request.source_file = Some(Arc::new(image));
+        let target = tmp_with(b"sentinel");
+        let parent = request.into_helper_request().unwrap();
+        let message = serde_json::to_vec(&parent).unwrap();
+        let child: WriteRequest = serde_json::from_slice(&message).unwrap();
+        let path = Path::new(&child.source.path);
+        let write = || {
+            run_job_source_bound(
+                &reviewed_source(&child).unwrap(),
+                target.path(),
+                None,
+                &|| false,
+                |_| {},
+            )
+        };
+        assert_eq!(write(), JobResult::Verified);
+        assert_eq!(std::fs::read(target.path()).unwrap(), b"reviewed");
+        let moved = dir.path().join("moved.img");
+        std::fs::rename(path, &moved).unwrap();
+        std::fs::write(path, b"switched").unwrap();
+        assert!(matches!(write(), JobResult::WriteFailed(_)));
+        assert_eq!(std::fs::read(target.path()).unwrap(), b"reviewed");
+        std::fs::remove_file(path).unwrap();
+        std::fs::rename(moved, path).unwrap();
+        drop(parent);
+        assert!(!path.exists());
     }
 
     #[test]

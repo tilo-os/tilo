@@ -839,19 +839,52 @@ fn unpack_image(
     Ok(staging)
 }
 
-// A local archive never enters the verified release cache. The temporary file is
-// anonymous, and only its held descriptor goes to the writer after review.
+/// The open image and, only for elevation APIs that cannot inherit a file,
+/// the temporary name needed to reopen it. Drop the handle before unlinking.
+#[derive(Debug)]
+pub struct HeldImage {
+    pub(crate) file: File,
+    pub(crate) helper_path: Option<tempfile::TempPath>,
+}
+
+impl From<File> for HeldImage {
+    fn from(file: File) -> Self {
+        Self {
+            file,
+            helper_path: None,
+        }
+    }
+}
+
+impl HeldImage {
+    pub(crate) fn named(root: &Path) -> io::Result<Self> {
+        let (file, path) = tempfile::Builder::new()
+            .suffix(".img")
+            .tempfile_in(root)?
+            .into_parts();
+        Ok(Self {
+            file,
+            helper_path: Some(path),
+        })
+    }
+}
+
+// Local archives never enter the verified release cache.
 pub(crate) fn expand_local_image(
     archive: File,
     control: &DownloadControl,
     progress: impl FnMut(u64),
-) -> io::Result<File> {
+) -> io::Result<HeldImage> {
     let root = cache_root().join("local");
     Cache::open(&root)?;
-    let mut image = tempfile::tempfile_in(root)?;
+    let mut image = if cfg!(any(windows, target_os = "macos")) {
+        HeldImage::named(&root)?
+    } else {
+        HeldImage::from(tempfile::tempfile_in(root)?)
+    };
     // Bound untrusted input to the largest disk we distribute.
-    expand_image(archive, &mut image, 64 << 30, control, progress)?;
-    image.rewind()?;
+    expand_image(archive, &mut image.file, 64 << 30, control, progress)?;
+    image.file.rewind()?;
     Ok(image)
 }
 

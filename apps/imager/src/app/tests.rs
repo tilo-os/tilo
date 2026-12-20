@@ -1246,7 +1246,7 @@ fn local_archive_review_uses_the_expanded_file_and_never_offers_installation() {
         crate::write::begin_job(&request, ""),
         crate::write::JobStart::TooSmall
     );
-    let mut reviewed = request.source_file.unwrap().try_clone().unwrap();
+    let mut reviewed = request.source_file.unwrap().file.try_clone().unwrap();
     reviewed.rewind().unwrap();
     let mut bytes = Vec::new();
     reviewed.read_to_end(&mut bytes).unwrap();

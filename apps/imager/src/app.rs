@@ -68,7 +68,7 @@ pub struct ImagerApp {
     source: Option<Source>,
     /// The chosen image's descriptor, under the id of the choice it opened: what the writer
     /// copies, and what a window shows when it says the image is held.
-    source_file: Option<(String, std::sync::Arc<std::fs::File>)>,
+    source_file: Option<(String, std::sync::Arc<crate::release::HeldImage>)>,
     recent: Vec<Source>,
     profile: InstallProfile,
     /// The host session's Wi-Fi passphrase: it never enters the document.
@@ -1542,7 +1542,7 @@ impl ImagerApp {
             return Err(CATALOG.t("imager-status-download-busy"));
         }
         if !crate::model::is_image_archive(&path) {
-            return self.review_file(file, &path);
+            return self.review_file(file.into(), &path);
         }
         if !file
             .metadata()
@@ -1584,7 +1584,11 @@ impl ImagerApp {
         Ok(())
     }
 
-    fn finish_archive(&mut self, path: &std::path::Path, result: std::io::Result<std::fs::File>) {
+    fn finish_archive(
+        &mut self,
+        path: &std::path::Path,
+        result: std::io::Result<crate::release::HeldImage>,
+    ) {
         let Some(job) = self.preparation.take() else {
             return;
         };
@@ -1607,18 +1611,18 @@ impl ImagerApp {
 
     fn review_file(
         &mut self,
-        mut file: std::fs::File,
+        mut image: crate::release::HeldImage,
         path: &std::path::Path,
     ) -> Result<(), String> {
         // Preserve the original chooser reference for reopening. Only the
         // expanded descriptor's size and identity go to drive review.
         let source = if crate::model::is_image_archive(path) {
-            crate::backend::probe::inspect_expanded_file(&mut file, path)
+            crate::backend::probe::inspect_expanded_file(&mut image.file, path)
         } else {
-            crate::backend::probe::inspect_source_file(&mut file, path)
+            crate::backend::probe::inspect_source_file(&mut image.file, path)
         }
         .ok_or_else(|| CATALOG.t("imager-image-unreadable"))?;
-        self.source_file = Some((source.id(), std::sync::Arc::new(file)));
+        self.source_file = Some((source.id(), std::sync::Arc::new(image)));
         self.select_source(&source);
         Ok(())
     }
@@ -1852,7 +1856,7 @@ impl ImagerApp {
         self.dirty = true;
         Ok(())
     }
-    fn held_image(&self, source: &Source) -> Option<&std::sync::Arc<std::fs::File>> {
+    fn held_image(&self, source: &Source) -> Option<&std::sync::Arc<crate::release::HeldImage>> {
         self.source_file
             .as_ref()
             .filter(|(id, _)| *id == source.id())
