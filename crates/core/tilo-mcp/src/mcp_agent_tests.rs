@@ -2673,3 +2673,67 @@ fn partial_batch_operational_failure_keeps_only_confirmed_history() {
         }
     });
 }
+
+#[test]
+fn empty_search_reports_its_scope_without_claiming_absence() {
+    waited(async {
+        let host = Notes::new(true);
+        let server = agent(&host);
+        let query = "unlisted \"orchid\"";
+        for args in [
+            json!({"query":query}),
+            json!({"query":query,"app":APP,"read":1}),
+        ] {
+            let (text, failed) = tool(&server, "tilo_find", args.clone()).await;
+            assert!(!failed, "{text}");
+            assert!(text.starts_with(&format!(
+                "No matches to show for {} in this scope.",
+                json!(query)
+            )));
+            for part in [
+                "Recent edits may take time to appear.",
+                "workspace files",
+                "the web",
+                "mail still on its server",
+                "conversations you take no part in",
+                "tilo_ls",
+            ] {
+                assert!(text.contains(part), "{text}");
+            }
+            let (body, failed) = answer(&server, "tilo_find", args).await;
+            assert!(!failed);
+            assert_eq!(body, json!({"query":query,"hits":[]}));
+        }
+        for args in [
+            json!({"query":"  "}),
+            json!({"query":query,"app":"unknown-example"}),
+        ] {
+            let (text, failed) = tool(&server, "tilo_find", args).await;
+            assert!(failed && !text.contains("Recent edits"), "{text}");
+        }
+        let (text, failed) = tool(
+            &agent(&host.without_search()),
+            "tilo_find",
+            json!({"query":query}),
+        )
+        .await;
+        assert!(
+            failed && text.contains("keeps no search of its workspace"),
+            "{text}"
+        );
+        let stopped = tilo_actions::remote::TestProvider::new().answering(|_, request| {
+            assert!(tilo_workspace_records::search::is_search(&request.target));
+            tilo_actions::remote::pending().1
+        });
+        let (text, failed) = tool(
+            &agent(&Arc::new(stopped)),
+            "tilo_find",
+            json!({"query":query}),
+        )
+        .await;
+        assert!(
+            failed && text.contains("search stopped answering"),
+            "{text}"
+        );
+    });
+}

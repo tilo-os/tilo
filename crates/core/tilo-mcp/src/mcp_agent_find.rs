@@ -145,10 +145,10 @@ fn opened_by(found: &Found) -> Option<(String, String, String)> {
 /// that silence about something search does not reach is not taken for an answer.
 fn nothing_matches(query: &str) -> String {
     format!(
-        "nothing matches {} in what you may read here (what the apps keep and the workspace's \
-         files); the web, mail still on its server and conversations you take no part in are \
-         not searched. tilo_ls shows the apps and what is in them",
-        query.trim()
+        "No matches to show for {} in this scope. Recent edits may take time to appear. \
+         Search covers readable app content and workspace files. It excludes the web, mail still \
+         on its server and conversations you take no part in. Use tilo_ls to browse the apps.",
+        json!(query.trim())
     )
 }
 
@@ -160,8 +160,12 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             needle: needle.to_owned(),
             within: (!within.is_everything()).then(|| within.clone()),
         });
+        let expected = request.invocation;
         let found = match self.host.invoke(&self.caller, request).await {
-            Some(Ok(receipt)) => found(receipt),
+            Some(Ok(receipt)) => {
+                crate::confirm::check_receipt(expected, &receipt)?;
+                found(receipt)
+            }
             Some(Err(error)) => Err(error),
             None => return Err("the host's search stopped answering".into()),
         };
@@ -550,3 +554,7 @@ fn finish_find_reply(
     }
     if labelled { reply.labelled() } else { reply }
 }
+
+#[cfg(test)]
+#[path = "search_receipts.rs"]
+mod search_receipts;
