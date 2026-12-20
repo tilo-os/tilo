@@ -714,6 +714,7 @@ d-52n4fgbt-said = Gemeldet
 
 d-oxoopdwb = Aufzeichnen
     .doc = Zeichnet einen Lauf in der Sitzung auf und im Verlauf des Arbeitsbereichs, wenn eine Person ihn getippt hat. Was er ausgab, ist die Ausgabe des Laufs, oder `printed`, wenn sie an ihrer Stelle auf diesem Gerät aufbewahrt wurde.
+    .w-a-command-line = eine Befehlszeile
 
 d-oxoopdwb-run = Lauf
 
@@ -935,6 +936,8 @@ d-x32t27ry = Link öffnen~present
 d-xwyw3ibu = Befehl aufzeichnen~present
 
 d-lmrwcgrd = Karte hinzufügen~present
+
+d-77k2dlpp = Aufzeichnen~present
 
 d-dtbgc3fa = Merken~present
 

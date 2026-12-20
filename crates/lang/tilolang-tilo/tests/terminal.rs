@@ -9,7 +9,9 @@ mod cases {
     use std::rc::Rc;
 
     use crate::common::*;
+    use collab_types::{SurfaceSource as _, WrittenDocument, surface::ContentSurfaces};
     use serde_json::{Value as Json, json};
+    use tilolang_runtime::Store as _;
     use tilolang_runtime::files::{Entry, FilesHost};
     use tilolang_runtime::host_work::{EngineHost, JobHandlers};
     use tilolang_runtime::{
@@ -598,6 +600,41 @@ mod cases {
             }
         }
 
+        fn check_producers(&self, items: &[&ResourceRef]) {
+            // The in-memory store accepts a local insert even when a receiving device
+            // cannot identify its producer. Check the actual stamps against the package.
+            let bytes = tilolang_tilo::surface::surface_bytes(
+                &[self.app.meta()],
+                &tilolang_runtime::SourceWords,
+            )
+            .unwrap();
+            let hash = blake3::hash(&bytes);
+            let surfaces = ContentSurfaces::new(move |_, _| Some(bytes.clone()));
+            let kinds = self.store.kinds();
+            for item in items {
+                let ty = kinds.get(&item.ty).unwrap();
+                let document = WrittenDocument {
+                    workspace: "test",
+                    app: &ty.app,
+                    document: &item.doc,
+                };
+                let surface = surfaces
+                    .surface(&document, Some(&ty.kind), Some(hash.as_bytes()))
+                    .unwrap();
+                let versions = self.store.versions(item).unwrap();
+                let created = versions
+                    .iter()
+                    .find(|v| v.kind == tilolang_runtime::store::VersionKind::Created)
+                    .unwrap();
+                assert!(
+                    surface.produced_by(&created.action),
+                    "{} cannot place {}",
+                    created.action,
+                    ty.kind
+                );
+            }
+        }
+
         /// The resources the collection `field` of `r` holds, in order.
         fn items(&self, r: &ResourceRef, field: &str) -> Vec<ResourceRef> {
             match self.read(r, field) {
@@ -977,6 +1014,8 @@ mod cases {
             );
             assert_eq!(t.int(&history[0], "exit"), 101);
             assert_eq!(t.text(&history[0], "session"), t.session.id_string());
+
+            t.check_producers(&[run, &history[0]]);
         }
 
         phase a_command_row_shows_how_it_ended_and_runs_its_failing_test_again;

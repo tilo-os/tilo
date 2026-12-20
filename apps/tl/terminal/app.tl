@@ -692,7 +692,9 @@ action run_in_shell(s: Session, command: Text) -> Finished {
 action ran(s: Session, j: host.Job) -> Finished uses time {
     require j.state == .done "{j.error}"
     let run = finished_of(j)
-    record(s, run, "", printed: printed_of(j))
+    if run.command.trim() != "" {
+        record(s, run, "", printed: printed_of(j))
+    }
     run
 }
 
@@ -999,23 +1001,29 @@ action open_item(s: Session, prior: Command, position: Int) uses files (
 /// A run the shell marked finished, as the grid reported it: the person typed it.
 action finished(s: Session, said: Text) uses time {
     match json.decode<Finished>(said) {
-        .ok(run) => { record(s, run, "") }
+        .ok(run) => {
+            if run.command.trim() != "" { record(s, run, "") }
+        }
         .err(_) => {}
     }
 }
 
 /// Records a run on the session, and in the workspace's history when a person typed it. What it
 /// printed is `run`'s output, or `printed` when it was kept on this device in its place.
-action record(s: Session, run: Finished, id: Text, printed: Option<File> = .none) uses time {
-    if run.command.trim() == "" {
-        return
-    }
+action record(
+    s: Session,
+    run: Finished,
+    id: Text,
+    printed: Option<File> = .none,
+) -> Command uses time {
+    require run.command.trim() != "" "a command line"
     let made = command_of(run, printed, s.target, .some(invoker))
-    if id == "" {
+    let recorded = if id == "" {
         s.commands.insert(made)
     } else {
         let kept = s.commands.insert(made, key: id)
         kept.run = id
+        kept
     }
     if s.commands.len() > max_commands() {
         if let oldest = s.commands.first() { s.commands.remove(oldest) }
@@ -1032,6 +1040,7 @@ action record(s: Session, run: Finished, id: Text, printed: Option<File> = .none
             environment: s.target,
         )
     }
+    recorded
 }
 
 fn command_of(
@@ -1221,9 +1230,9 @@ action remember(
     session: Text,
     run: Text,
     environment: Option<Text> = .none,
-) {
+) -> Remembered {
     require command.trim() != "" "a command line"
-    t.history.insert(
+    let entry = t.history.insert(
         Remembered(
             command: command,
             cwd: cwd,
@@ -1238,6 +1247,7 @@ action remember(
     if t.history.len() > max_remembered() {
         if let oldest = t.history.first() { t.history.remove(oldest) }
     }
+    entry
 }
 
 /// Keeps a run another device recorded in the history, once: importing it again keeps nothing.
