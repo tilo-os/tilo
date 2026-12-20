@@ -145,7 +145,7 @@ view catalogue_actions(s: Store, page: State<Text>) {
     ui.Button("Refresh apps", icon: .refresh, keys: ["Ctrl+R"]) {
         on press: refresh(s)
     }
-    if page == "apps" {
+    if page == "apps" and not listed(s, App.updates).is_empty() {
         ui.Button("Update all apps", icon: .arrow_down) {
             on press: update_all(s)
         }
@@ -168,11 +168,18 @@ view catalogue_actions(s: Store, page: State<Text>) {
     }
 }
 
-/// The places a person browses: what is new, what updates, what runs here, the bots, and each
-/// category the catalogue names.
+/// Keep the built-in places available while sources refresh and categories come and go.
 view catalogue_sidebar(s: Store, chosen: State<Text>) {
     let categories = categories_of(browsable(s))
-    std.places(chosen, places_of(), "All apps", icon: "package") {
+    let pending = listed(s, App.updates).len()
+    ui.NavList(selected: if chosen == "" { "all" } else { chosen }) {
+        ui.NavItem("all", "All apps", icon: .package) {
+            on select: set(chosen, "")
+        }
+        catalogue_place(App.discover, chosen)
+        catalogue_place(App.updates, chosen, count: pending)
+        catalogue_place(App.on_this_device, chosen)
+        catalogue_place(App.bots, chosen)
         if s.flathub_next == 1 {
             ui.NavItem("flathub", "Flathub", icon: .box) {
                 on select: set(chosen, "flathub").then(read_flathub(s))
@@ -191,6 +198,12 @@ view catalogue_sidebar(s: Store, chosen: State<Text>) {
                 }
             }
         }
+    }
+}
+
+template view catalogue_place(place: Filter<App>, chosen: State<Text>, count: Int = 0) {
+    ui.NavItem(place.query, place.label, icon: place.icon, count: if count > 0 { count }) {
+        on select: set(chosen, place.query)
     }
 }
 
@@ -333,7 +346,9 @@ view app_row(a: App) {
     let why = refusal(a, s.flatpak)
     ui.ListRow(
         a.name,
-        secondary: if verb != "" and verb != "open" {
+        secondary: if verb == "update" {
+            "{action_label(a, s.flatpak)} · {a.installed} → {a.available}"
+        } else if verb != "" and verb != "open" {
             "{action_label(a, s.flatpak)} · {device_words(a)}"
         } else if a.summary != "" { a.summary } else { device_words(a) },
         meta: if why != "" {
