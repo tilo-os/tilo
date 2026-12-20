@@ -1356,6 +1356,62 @@ fn new_mail_while_pressing_a_tile_preserves_its_press_and_settles() {
 }
 
 #[test]
+fn plain_mail_keeps_the_counter_corner_and_exposes_the_icon_as_it_rises() {
+    let mail = |count| ButtonProps {
+        role: Some(ButtonRole::Plain),
+        icon: Some(Icon::Mail),
+        label: format!("Mail, {count} new"),
+        count: Some(count),
+        ..tile_props(ControlSize::Small)
+    };
+    let item = Magnify::from_props(
+        "item",
+        MagnifyProps {
+            scale: Some(1.45),
+            zoom: 0.65,
+            body: Some(Box::new(<Button as Described>::from_props("mail", mail(9)))),
+            ..Default::default()
+        },
+    );
+    let mut host = Driver::for_root(
+        tilo_ui_app::State::new(),
+        Row::new().push(Box::new(item)),
+        (400, 220),
+        Theme::dark().with_reduce_motion(false),
+    );
+    let geometry = |host: &mut Driver| {
+        let button = host.widget_mut::<Button>().unwrap();
+        let parts: BTreeMap<_, _> = button.test_rects().into_iter().collect();
+        let count = parts["count"];
+        assert_eq!(count.intersect(button.get_rect()), count);
+        (button.get_rect(), parts["icon"], count)
+    };
+    host.relayout();
+    let (rest, icon, single) = geometry(&mut host);
+    assert!(single.height() >= 12.0, "{single:?}");
+    for n in [10, 128] {
+        assert!(host.widget_mut::<Button>().unwrap().set_props(mail(n)));
+        host.relayout();
+        let (face, glyph, badge) = geometry(&mut host);
+        assert_eq!((face, glyph), (rest, icon));
+        assert_eq!(badge.x1, single.x1);
+        assert_eq!(badge.y0, single.y0);
+        assert!(badge.x0 < single.x0);
+    }
+    let before = geometry(&mut host);
+    let at = rest.center();
+    host.hover_at(at.x, at.y);
+    assert!(settle(&mut host, &mut Vec::new()));
+    let (_, grown, badge) = geometry(&mut host);
+    assert!(grown.height() > icon.height());
+    assert_eq!(badge.size(), before.2.size());
+    assert!(badge.y1 <= grown.y0, "{badge:?} covers {grown:?}");
+    host.hover_at(395., 215.);
+    assert!(settle(&mut host, &mut Vec::new()));
+    assert_eq!(geometry(&mut host), before);
+}
+
+#[test]
 fn the_mail_counter_leaves_more_of_the_enlarged_icon_visible() {
     let mail = <Button as Described>::from_props(
         "mail",

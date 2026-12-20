@@ -594,7 +594,7 @@ impl Button {
     }
 
     fn count_rect(&self) -> Option<Rect> {
-        self.count.as_ref()?;
+        let badge = self.count.as_ref()?;
         if !self.label.is_empty() || self.icon.is_none() || self.count_size.width <= 0.0 {
             return None;
         }
@@ -602,10 +602,18 @@ impl Button {
         // On enlarged controls use the room around the glyph. The badge
         // stays inside the button without covering the icon's top corner.
         let offset = (self.visual_scale - 1.0).clamp(0.0, 1.0) * self.count_size.height * 0.5;
-        let corner = Point::new(
+        // Let the digits grow left from a fixed corner as 9 turns into 10.
+        // Keep the envelope's top stroke clear wherever the face has room.
+        let mut corner = Point::new(
             self.rect.center().x + icon / 2.0 + offset,
             self.rect.center().y - icon / 2.0 - offset,
         );
+        if self.role == ButtonRole::Plain
+            && matches!(badge.content, crate::widget::BadgeContent::Count(_))
+        {
+            corner.x -= (self.count_size.width - self.count_size.height) / 2.0;
+            corner.y = self.rect.center().y - (icon + self.count_size.height) / 2.0 - 1.0;
+        }
         if self.role == ButtonRole::Tile {
             // Leave room for the separator and for the artwork's optical
             // shift toward the workspace, whichever edge the dock is on.
@@ -2725,9 +2733,14 @@ impl Button {
     /// and stay as the parent gave them.
     fn measure_count(&mut self, text: &mut TextRenderer) {
         let tile = self.role == ButtonRole::Tile;
-        let width = (tile && self.count.is_some()).then(|| {
+        let plain = self.role == ButtonRole::Plain;
+        let width = ((tile || plain) && self.count.is_some()).then(|| {
             let side = self.face_height();
-            side - 2.0 * Self::tile_count_inset(side)
+            if tile {
+                side - 2.0 * Self::tile_count_inset(side)
+            } else {
+                side
+            }
         });
         let scale = self.current_scale();
         let Some(count) = self.count.as_mut() else {
@@ -2744,10 +2757,28 @@ impl Button {
                 scale
             };
             scale * 1.25
+        } else if plain {
+            // At desktop sizes let the line icon rise around a readable
+            // counter. A dot already has its full size at rest.
+            if matches!(count.content, crate::widget::BadgeContent::Count(_)) {
+                scale.clamp(1.0, 1.2)
+            } else {
+                1.0
+            }
         } else {
             scale
         };
-        count.metrics = self.count_base.clone().map(|badge| badge.scaled(scale));
+        let metrics = self.count_base.clone().map(|badge| badge.scaled(scale));
+        if plain
+            && count.metrics.is_some()
+            && count.metrics == metrics
+            && width.is_some_and(|room| self.count_size.width <= room)
+        {
+            // A new count clears its metrics. The same count can follow
+            // the wave without reshaping its digits on every layout pass.
+            return;
+        }
+        count.metrics = metrics;
         self.count_size = match width {
             Some(width) => count.size_on_tile(text, width),
             None => count.size(text),
