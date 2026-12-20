@@ -906,12 +906,10 @@ fn a_window_alone_in_the_shell_takes_the_shell() {
     the_window_fills_the_room_between_the_bar_and_the_dock(&staged, 1280.0);
 }
 
-/// A window whose app's save the workspace refused says why in its bar, in the workspace's own
-/// long words, and keeps everything else as it stood: the window the strip's width, what it shows
-/// where it was, and the bar's own controls inside the window. The notice takes the room the bar
-/// has; it never widens the window, which would carry the app's toolbar and page past the screen.
+/// A long refusal leaves the editor and its toolbar anchored. Only the bottom
+/// of the viewport yields space to the warning and its recovery button.
 #[test]
-fn a_refused_save_says_so_in_the_bar_and_moves_nothing() {
+fn a_refused_save_keeps_retry_below_the_editor_without_moving_the_toolbar() {
     tilo_app_window::i18n::ensure();
     let (app, packages) = packages();
     let stand = |scenario: &str| {
@@ -935,49 +933,43 @@ fn a_refused_save_says_so_in_the_bar_and_moves_nothing() {
             panic!("one app in the window, not {}", shells.len());
         };
         let content = shell.get_rect();
-        let close = named(frame, "Button")
-            .iter()
-            .map(|button| button.get_rect())
-            .max_by(|a, b| a.x1.total_cmp(&b.x1))
-            .expect("the window's close");
-        let mut said = tilo_ui_base::a11y::texts(staged.harness().root_widget());
-        let mut controls = Vec::new();
-        named_with_rect(&staged.harness().inspection().root, &mut controls);
-        said.extend(
-            controls
+        let control = |name: &str| {
+            named(frame, "Button")
                 .into_iter()
-                .filter(|(_, [x, y, w, h])| {
-                    *w > 0.0
-                        && *h > 0.0
-                        && *x >= window.x0 - 0.5
-                        && x + w <= window.x1 + 0.5
-                        && *y < window.y0 + 56.0
+                .find(|button| {
+                    button
+                        .accessibility()
+                        .is_some_and(|node| node.answers_to(name))
                 })
-                .map(|(name, _)| format!("in the bar: {name}")),
-        );
-        (window, content, close, said)
+                .map(Widget::get_rect)
+        };
+        let close = control("Close").expect("the window's close");
+        let said = tilo_ui_base::a11y::texts(staged.harness().root_widget());
+        (window, content, close, control("Try again"), said)
     };
-    let (window, content, _, _) = stand("a window alone in the shell");
-    let (refused, refused_content, close, said) = stand("a window whose save was refused");
+    let (window, content, close, retry, _) = stand("a window alone in the shell");
+    assert!(retry.is_none());
+    let (refused, editor, refused_close, retry, said) = stand("a window whose save was refused");
     assert!(
         said.iter().any(|words| words.starts_with("Save failed")),
-        "the bar says the save failed: {said:?}"
+        "the window says the save failed: {said:?}"
+    );
+    assert_eq!(refused, window, "the window keeps the strip's width");
+    assert_eq!(refused_close, close, "the window controls stay put");
+    assert!(window.contains_rect(close) && close.area() > 0.0 && close.x1 <= 1280.0);
+    assert_eq!(editor.origin(), content.origin(), "the toolbar stays put");
+    assert!(
+        (editor.width() - content.width()).abs() < 0.5,
+        "the editor keeps its width: {editor:?} vs {content:?}"
+    );
+    let retry = retry.expect("the refusal offers Try again");
+    assert!(
+        window.contains_rect(retry) && retry.area() > 0.0 && retry.y0 >= editor.y1,
+        "Try again {retry:?} must fit below {editor:?} inside {window:?}"
     );
     assert!(
-        said.iter().any(|words| words == "in the bar: Try again"),
-        "Try again stands in the bar, inside the window: {said:?}"
-    );
-    assert_eq!(
-        refused, window,
-        "the window keeps the strip's width with the notice in its bar"
-    );
-    assert_eq!(
-        refused_content, content,
-        "what the window shows keeps its place with the notice in its bar"
-    );
-    assert!(
-        close.x1 <= refused.x1 + 0.5 && close.x1 <= 1280.0,
-        "the window's close stands inside it and on the screen: {close:?} in {refused:?}"
+        content.y1 - editor.y1 <= 64.0,
+        "a two-line warning should only take one compact row: {editor:?} in {content:?}"
     );
 }
 
