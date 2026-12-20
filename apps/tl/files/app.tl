@@ -4593,7 +4593,7 @@ view entry_grid(f: Files, s: Session, entries: List<Entry>, chosen: List<Text>) 
                     body: {
                         // The menu attaches to the whole stack. Let the filename wrap at
                         // the card's actual width before the grid measures this row.
-                        stack {
+                        stack(fill) {
                             ui.ContextMenu {
                                 ui.MenuItem(
                                     if selected { "Deselect" } else { "Select" },
