@@ -243,22 +243,6 @@ fn drive(link: &StagingLink, request: &Request, cancelled: &dyn Fn() -> bool) ->
     }
 }
 
-fn manifest_requirements(selected: &SelectedManifest) -> Result<(u64, u64), String> {
-    let manifest: serde_json::Value = serde_json::from_slice(selected.bytes())
-        .map_err(|error| format!("The verified manifest could not be read: {error}"))?;
-    let components = manifest["components"]
-        .as_array()
-        .ok_or("The verified manifest lists no components.")?;
-    let minimum = |role: &str| {
-        components
-            .iter()
-            .find(|component| component["role"] == role)
-            .and_then(|component| component["minimum_partition_bytes"].as_u64())
-            .ok_or_else(|| format!("The verified manifest has no {role} size."))
-    };
-    Ok((minimum("staging-esp")?, minimum("staging-root")?))
-}
-
 fn partition_bytes(plan: &Plan, first_lba: u64, last_lba: u64) -> u64 {
     last_lba
         .saturating_sub(first_lba)
@@ -272,8 +256,9 @@ fn stage_request(
     intent: Intent,
     manifest_dir: &Path,
 ) -> Result<Request, Outcome> {
-    let (esp_min, root_min) =
-        manifest_requirements(selected).map_err(|error| refusal("manifest", error))?;
+    let bundle = super::internal_bundle::BundleFacts::from(selected.bundle());
+    let esp_min = bundle.esp.minimum_partition_bytes;
+    let root_min = bundle.root.minimum_partition_bytes;
     link.lock().requirements = Some((esp_min, root_min));
     let reviewed = intent.plan;
     let aligned = |bytes: u64| bytes.div_ceil(ALIGN_BYTES) * ALIGN_BYTES;
@@ -309,11 +294,7 @@ fn stage_request(
         };
         let replanned = (link.runtime.compute)(
             &reviewed.basis,
-            Requirements {
-                staging_esp_bytes: esp_min,
-                staging_root_bytes: root_min,
-                target_bytes: reviewed.target_extent.lbas() * sector,
-            },
+            bundle.requirements(reviewed.target_extent.lbas() * sector),
         )
         .map(|p| plan::with_loader_path(p, &reviewed.boot_entry.loader_path.replace('\\', "/")))
         .map_err(|_| stale())?;
@@ -337,15 +318,14 @@ fn stage_request(
             format!("The manifest could not be saved: {error}"),
         )
     })?;
-    let bundle = selected.bundle();
     Ok(Request {
         schema: 1,
         operation_id: intent.operation_id,
         action: Action::Stage,
         release: ReleaseRef {
-            release_id: bundle.release_id().into(),
+            release_id: bundle.release_id,
             manifest_sha256: selected.manifest_sha256().into(),
-            architecture: bundle.architecture().into(),
+            architecture: bundle.architecture,
         },
         manifest_path: manifest_path
             .to_str()

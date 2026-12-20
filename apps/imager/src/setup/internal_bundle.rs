@@ -154,25 +154,30 @@ impl BundleFacts {
 
 /// The staging facts of `manifest`, validated once and read from that same view.
 pub fn facts(manifest: &[u8]) -> Result<BundleFacts, String> {
-    let bundle = validate_internal_bundle(manifest)?;
-    let component = |role: &str| -> ComponentFacts {
-        let view = bundle
-            .component_by_role(role)
-            .expect("a validated bundle has exactly one component per role");
-        ComponentFacts {
-            byte_size: view.byte_size,
-            sha256: view.sha256.to_owned(),
-            minimum_partition_bytes: view.minimum_partition_bytes,
-            filesystem_uuid: view.filesystem_uuid.to_owned(),
+    Ok(BundleFacts::from(&validate_internal_bundle(manifest)?))
+}
+
+impl From<&InternalBundle> for BundleFacts {
+    fn from(bundle: &InternalBundle) -> Self {
+        let component = |role: &str| -> ComponentFacts {
+            let view = bundle
+                .component_by_role(role)
+                .expect("a validated bundle has exactly one component per role");
+            ComponentFacts {
+                byte_size: view.byte_size,
+                sha256: view.sha256.to_owned(),
+                minimum_partition_bytes: view.minimum_partition_bytes,
+                filesystem_uuid: view.filesystem_uuid.to_owned(),
+            }
+        };
+        Self {
+            release_id: bundle.release_id().to_owned(),
+            architecture: bundle.architecture().to_owned(),
+            esp: component("staging-esp"),
+            root: component("staging-root"),
+            efi_path: bundle.efi_path().to_owned(),
         }
-    };
-    Ok(BundleFacts {
-        release_id: bundle.release_id().to_owned(),
-        architecture: bundle.architecture().to_owned(),
-        esp: component("staging-esp"),
-        root: component("staging-root"),
-        efi_path: bundle.efi_path().to_owned(),
-    })
+    }
 }
 
 fn require(condition: bool, message: &str) -> Result<(), String> {
