@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use taffy::{NodeId, TaffyTree};
-use vello::kurbo::{Point, Rect, RoundedRect, Stroke};
+use vello::kurbo::{Affine, Point, Rect, RoundedRect, Stroke};
 use vello::peniko::Fill;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 
@@ -13,8 +13,9 @@ use tilo_ui_base::dnd::DRAG_START_THRESHOLD_PX;
 
 use tilo_ui::widget::virtual_list::ListModel as _;
 use tilo_ui::widget::{CardWidth, Scrollable};
+use tilo_ui_base::motion::{Thumb, frame_now};
 use tilo_ui_base::theme::Theme;
-use tilo_ui_base::tokens::Rhythm;
+use tilo_ui_base::tokens::{MotionSource, Rhythm};
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{widget::Element, widget::EventCtx, widget::Widget};
 use tilo_ui_controls::{widget::Column, widget::Container, widget::Row};
@@ -78,6 +79,10 @@ impl Board {
 
 struct Drag {
     card: String,
+    source: usize,
+    lift: Thumb,
+    // Record just the picked card once. Scrolling may unmount its row.
+    preview: Option<Box<vello::Scene>>,
     rect: Rect,
     grab: Point,
     start: Point,
@@ -341,27 +346,22 @@ impl Board {
             .collect()
     }
 
-    /// Each card shown in list `list`, with its key, in order: the list's
-    /// header stands above them, and its cards scroll under it.
+    /// A column stacks its optional header, the card scroller and its optional footer.
+    fn card_scroll(&self, list: usize) -> Option<&dyn Widget> {
+        let column = self.row.children().into_iter().nth(list)?;
+        let stack = column.children().into_iter().next()?;
+        stack
+            .children()
+            .into_iter()
+            .nth(usize::from(self.lists.get(list)?.heading))
+    }
+
+    /// Each card shown in list order, excluding rows hidden behind the header or footer.
     fn shown_cards(&self, list: usize) -> Vec<(String, Rect)> {
-        let Some(keys) = self.lists.get(list) else {
+        let (Some(keys), Some(scrolling)) = (self.lists.get(list), self.card_scroll(list)) else {
             return Vec::new();
         };
-        let children = self.row.children();
-        let Some(container) = children.get(list) else {
-            return Vec::new();
-        };
-        let band = container.get_rect();
-        let list_children = container.children();
-        let Some(stack) = list_children.first() else {
-            return Vec::new();
-        };
-        // The stack holds the list's heading where it has one, then the view that scrolls its
-        // cards, whose only child holds them.
-        let stack_children = stack.children();
-        let Some(scrolling) = stack_children.get(usize::from(keys.heading)) else {
-            return Vec::new();
-        };
+        let band = scrolling.get_rect();
         let scrolled = scrolling.children();
         let Some(cards) = scrolled.first() else {
             return Vec::new();
@@ -401,12 +401,44 @@ impl Board {
             .collect()
     }
 
-    fn card_at(&self, point: Point) -> Option<(String, Rect)> {
+    fn card_at(&self, point: Point) -> Option<(usize, String, Rect)> {
         (0..self.lists.len()).find_map(|list| {
             self.shown_cards(list)
                 .into_iter()
                 .find(|(_, rect)| rect.contains(point))
+                .map(|(key, rect)| (list, key, rect))
         })
+    }
+
+    /// Find the same card in the mounted children of an ordinary or virtual list.
+    /// For a long list only the mounted rows participate, in mounted order.
+    fn picked<'a>(
+        row: &'a mut Row,
+        list: &ListKeys,
+        drag: &Drag,
+    ) -> Option<&'a mut (dyn Widget + 'a)> {
+        let column = row.children_mut().into_iter().nth(drag.source)?;
+        let stack = column.children_mut().into_iter().next()?;
+        let scroll = stack
+            .children_mut()
+            .into_iter()
+            .nth(usize::from(list.heading))?;
+        let cards = scroll.children_mut().into_iter().next()?;
+        let slot = if list.listed {
+            let mounted = cards.as_any()?.downcast_ref::<ListedCards>()?;
+            mounted
+                .mounted_rows()
+                .position(|i| list.cards.get(i) == Some(&drag.card))?
+        } else {
+            list.cards.iter().position(|key| *key == drag.card)?
+        };
+        let card = cards.children_mut().into_iter().nth(slot)?;
+        // A virtual row also holds the gap after the card.
+        if list.listed {
+            card.children_mut().into_iter().next()
+        } else {
+            Some(card)
+        }
     }
 
     fn target_at(&self, point: Point, dragged: &str) -> Option<(usize, Option<String>)> {
@@ -483,15 +515,13 @@ impl Board {
     }
 
     fn line_rect(&self, (list, before): &(usize, Option<String>), theme: &Theme) -> Option<Rect> {
-        let band = *self.list_rects().get(*list)?;
+        let band = self.card_scroll(*list)?.get_rect();
         let shown = self.shown_cards(*list);
         let gap = f64::from(theme.tokens.spacing.s2);
         let line = f64::from(theme.tokens.metrics.drag_line_px);
         let y = match before {
             Some(before) => shown.iter().find(|(key, _)| key == before)?.1.y0 - gap / 2.0,
-            None => shown
-                .last()
-                .map_or(band.y0 + gap, |(_, row)| row.y1 + gap / 2.0),
+            None => shown.last().map_or(band.y0, |(_, row)| row.y1 + gap / 2.0),
         };
         Some(Rect::new(band.x0, y - line / 2.0, band.x1, y + line / 2.0))
     }
@@ -618,7 +648,12 @@ impl tilo_ui_base::widget::Decorator for Board {
     }
 
     fn needs_redraw(&self) -> bool {
-        self.dirty || Widget::needs_redraw(&self.row)
+        self.dirty
+            || self
+                .drag
+                .as_ref()
+                .is_some_and(|d| d.active && d.lift.is_moving(frame_now()))
+            || Widget::needs_redraw(&self.row)
     }
 
     fn touch_claim(&self, point: Point) -> tilo_ui_base::interaction::TouchClaim {
@@ -663,6 +698,11 @@ impl tilo_ui_base::widget::Decorator for Board {
         theme: &Theme,
         node_map: &mut HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
+        if let Some(drag) = &mut self.drag
+            && self.theme.as_ref() != Some(theme)
+        {
+            drag.preview = None;
+        }
         self.theme = Some(theme.clone());
         #[allow(clippy::cast_possible_truncation, reason = "a list width fits f32")]
         let width = self.sized.unwrap_or(Self::comfortable_list(theme) as f32);
@@ -750,9 +790,12 @@ impl tilo_ui_base::widget::Decorator for Board {
                 button: MouseButton::Left,
                 ..
             } => {
-                if let Some((card, rect)) = self.card_at(self.cursor) {
+                if let Some((source, card, rect)) = self.card_at(self.cursor) {
                     self.drag = Some(Drag {
                         card,
+                        source,
+                        lift: Thumb::at(0.0),
+                        preview: None,
                         rect,
                         grab: Point::new(self.cursor.x - rect.x0, self.cursor.y - rect.y0),
                         start: self.cursor,
@@ -809,56 +852,104 @@ impl tilo_ui_base::widget::Decorator for Board {
     }
 
     fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
-        #[allow(
-            unused_variables,
-            unused_mut,
-            reason = "a draw binds only the parts it uses"
-        )]
         let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
+        // Paint the destination behind the cards, leaving the header and
+        // its controls at full contrast.
+        if let Some((index, _)) = self.drag.as_ref().and_then(|drag| drag.target.as_ref())
+            && let Some(column) = self.row.children().into_iter().nth(*index)
+            && let Some(scroll) = self.card_scroll(*index)
+        {
+            let mut band = column.get_rect();
+            band.y0 = scroll.get_rect().y0;
+            scene.fill(
+                Fill::NonZero,
+                transform,
+                theme.tokens.colors.intent.selection.with_alpha_factor(0.35),
+                None,
+                &RoundedRect::from_rect(band, theme.radius_standard),
+            );
+        }
         DrawChild::draw_child(&mut self.row, scene, transform, text_renderer, theme, &env);
         self.dirty = false;
         let Some(drag) = self.drag.as_ref().filter(|drag| drag.active) else {
             return;
         };
         let colors = &theme.tokens.colors.intent;
-        let radius = f64::from(theme.tokens.radii.control);
+        let radius = theme.radius_standard;
         let line_px = f64::from(theme.tokens.metrics.drag_line_px);
-        if let Some(target) = &drag.target {
-            if let Some(band) = self.list_rects().get(target.0) {
-                scene.fill(
-                    Fill::NonZero,
-                    transform,
-                    colors.selection.with_alpha_factor(0.35),
-                    None,
-                    &RoundedRect::from_rect(*band, radius),
-                );
-            }
-            if let Some(line) = self.line_rect(target, theme) {
-                scene.fill(
-                    Fill::NonZero,
-                    transform,
-                    colors.accent,
-                    None,
-                    &RoundedRect::from_rect(line, line_px / 2.0),
-                );
-            }
+        // The source remains in the layout to reserve its place until the
+        // drop is accepted. Soften only the part visible inside its lane.
+        if let Some(scroll) = self.card_scroll(drag.source)
+            && let Some((_, rect)) = self
+                .shown_cards(drag.source)
+                .into_iter()
+                .find(|(key, _)| key == &drag.card)
+        {
+            scene.fill(
+                Fill::NonZero,
+                transform,
+                theme.tokens.colors.surfaces.content.with_alpha_factor(0.65),
+                None,
+                &RoundedRect::from_rect(rect.intersect(scroll.get_rect()), radius),
+            );
+        }
+        if let Some(target) = &drag.target
+            && let Some(line) = self.line_rect(target, theme)
+        {
+            scene.fill(
+                Fill::NonZero,
+                transform,
+                colors.accent,
+                None,
+                &RoundedRect::from_rect(line, line_px / 2.0),
+            );
+        }
+        let Some(drag) = self.drag.as_mut() else {
+            return;
+        };
+        let now = frame_now();
+        if theme.motion().reduced() {
+            drag.lift.snap(1.0);
+        } else if drag.lift.target() == 0.0 {
+            drag.lift
+                .go(1.0, theme.motion(), MotionSource::Pointer, now);
+        }
+        if drag.preview.is_none()
+            && let Some(list) = self.lists.get(drag.source)
+            && let Some(card) = Self::picked(&mut self.row, list, drag)
+        {
+            // Keep text, icons and badges in the card's own coordinate space.
+            let mut preview = vello::Scene::new();
+            let bounds = card.get_rect();
+            env.viewport = Some(bounds);
+            card.draw_child(
+                &mut preview,
+                Affine::translate(-bounds.origin().to_vec2()),
+                text_renderer,
+                theme,
+                &env,
+            );
+            drag.preview = Some(Box::new(preview));
         }
         let origin = Point::new(self.cursor.x - drag.grab.x, self.cursor.y - drag.grab.y);
         let ghost = Rect::from_origin_size(origin, drag.rect.size());
         let shape = RoundedRect::from_rect(ghost, radius);
+        // Raise about the grab point so the card follows every pointer sample exactly.
+        let lift = drag.lift.get(now);
+        let raised = transform * Affine::scale_about(1.0 + 0.018 * lift, self.cursor);
+        tilo_ui_base::surface::floating_shadow(scene, raised, ghost, radius, 1.0, theme);
         scene.fill(
             Fill::NonZero,
-            transform,
-            colors.selection.with_alpha_factor(0.6),
+            raised,
+            theme.tokens.colors.surfaces.content,
             None,
             &shape,
         );
-        scene.stroke(
-            &Stroke::new(line_px),
-            transform,
-            colors.accent,
-            None,
-            &shape,
-        );
+        if let Some(preview) = &drag.preview {
+            tilo_ui_base::surface::push_card_clip(scene, raised, ghost, radius);
+            scene.append(preview, Some(raised * Affine::translate(origin.to_vec2())));
+            scene.pop_layer();
+        }
+        scene.stroke(&Stroke::new(line_px), raised, colors.accent, None, &shape);
     }
 }

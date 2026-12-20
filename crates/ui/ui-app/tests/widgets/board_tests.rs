@@ -252,6 +252,63 @@ fn a_list_of_ten_thousand_cards_builds_the_few_it_shows_and_more_as_it_scrolls()
     );
 }
 
+/// Carry the picked title even when no other card stands in the destination.
+/// Test the painted interior so a tinted outline alone cannot pass.
+#[test]
+fn a_drag_carries_the_cards_contents_until_escape() {
+    use tilo_ui_base::num::usize_of_f64;
+    for virtualized in [false, true] {
+        let labeled = || -> Element {
+            Box::new(
+                Container::new()
+                    .with_size(200., 60.)
+                    .with_child(Box::new(Text::new("Order boxes and tape"))),
+            )
+        };
+        let mut board = if virtualized {
+            Board::new().long_list(
+                "todo".into(),
+                None,
+                (0..10_000).map(|i| format!("task-{i}")).collect(),
+                Box::new(move |_| labeled()),
+                None,
+            )
+        } else {
+            Board::new().list("todo", None, vec![("task".into(), labeled())], None)
+        };
+        board = board.list("done", Some(Box::new(Text::new("Done"))), vec![], None);
+        let mut host = harness(board);
+        let first = host.root::<Board>().card_rects_for_tests(0)[0];
+        let to = host.root::<Board>().list_rects_for_tests()[1];
+        let ink = |host: &Driver| {
+            host.render_rgba()
+                .chunks_exact(900 * 4)
+                .skip(240)
+                .take(120)
+                .flat_map(|row| {
+                    row.chunks_exact(4)
+                        .take(usize_of_f64(to.x1) - 8)
+                        .skip(usize_of_f64(to.x0) + 8)
+                })
+                .filter(|pixel| pixel[0] > 150 && pixel[1] > 150 && pixel[2] > 150)
+                .count()
+        };
+        let idle = ink(&host);
+        host.press_and_hold_at(first.center().x, first.center().y);
+        host.hover_at(to.center().x, 300.);
+        host.settle();
+        assert!(
+            ink(&host) > idle + 30,
+            "the title should travel with the card, virtualized={virtualized}"
+        );
+        host.key("Escape");
+        host.release_here();
+        host.settle();
+        assert_eq!(ink(&host), idle);
+        assert!(!host.root::<Board>().is_dragging());
+    }
+}
+
 #[test]
 fn a_card_dragged_between_long_lists_drops_before_the_card_under_it() {
     let built = Rc::new(std::cell::Cell::new(0));
