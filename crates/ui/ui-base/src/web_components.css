@@ -2588,6 +2588,37 @@ button.w-change-mark {
   flex-basis: 20px;
   stroke-width: 1.8;
 }
+/* Soften clipped lines only where the conversation continues. Sticky
+   strips leave the scrollbar outside the fade. Their negative margins
+   keep the message offsets and the last reachable scroll position intact. */
+@supports (container-type: scroll-state) {
+  @media (forced-colors: none) and (prefers-contrast: no-preference) and (prefers-reduced-transparency: no-preference) {
+    .w-conversation > .w-docked-content {
+      container-type: scroll-state;
+      scroll-padding-block: 12px;
+      &::before, &::after {
+        content: "";
+        position: sticky;
+        pointer-events: none;
+        flex: none;
+        height: 12px;
+        opacity: 0;
+        background: linear-gradient(var(--tilo-ground), transparent);
+        @media (prefers-reduced-motion: no-preference) {
+          transition: opacity var(--tilo-fade, 120ms) ease;
+        }
+      }
+      &::before { top: 0; margin-bottom: -12px; z-index: 1; }
+      &::after { bottom: 0; margin-top: -12px; background: linear-gradient(transparent, var(--tilo-ground)); }
+      @container scroll-state(scrollable: top) {
+        &::before { opacity: 1; }
+      }
+      @container scroll-state(scrollable: bottom) {
+        &::after { opacity: 1; }
+      }
+    }
+  }
+}
 /* Navigation gets a separate row above the draft. Only standalone
    lists outside a dock need the floating return arrow. */
 .w-conversation {
@@ -3820,7 +3851,7 @@ button.w-change-mark {
         width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%);
       }
       & .w-msg-more {
-        display: inline-flex; position: sticky; inset: 0 auto auto; flex: none;
+        display: inline-flex; position: sticky; inset: 0 auto auto; z-index: 1; flex: none;
         width: 44px; height: 44px; border-radius: 50%;
       }
       & > .w-reading {

@@ -8075,6 +8075,8 @@ test('conversation history keeps the reading position and offers unread and late
     const row = n => pane.querySelector('[data-k="m' + n + '"]');
     const offset = el => box(el).top - box(pane).top;
     const visible = el => offset(el) >= 0 && offset(el) < pane.clientHeight;
+    const edges = [];
+    const readEdges = () => edges.push(['::before','::after'].map(edge => getComputedStyle(pane, edge).opacity));
     const jump = () => app.surface.querySelector('.w-history-jump').dataset.show;
     const wait = async () => {
       for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
@@ -8082,6 +8084,7 @@ test('conversation history keeps the reading position and offers unread and late
     try {
       await wait();
       const unread = app.surface.querySelector('[data-jump=unread]');
+      readEdges();
       const first = jump() === 'unread' && box(unread).bottom <= box(app.surface.querySelector('textarea')).top;
       const undo = row(99).querySelector('button');
       const action = box(undo);
@@ -8090,6 +8093,7 @@ test('conversation history keeps the reading position and offers unread and late
       // Scroll until Undo would sit directly under a floating button.
       pane.scrollTop -= 24;
       await wait();
+      readEdges();
       const moved = box(undo);
       const separate = box(unread).top >= box(pane).bottom &&
         document.elementFromPoint(moved.right - 12, moved.top + 6) === undo;
@@ -8114,7 +8118,8 @@ test('conversation history keeps the reading position and offers unread and late
       const held = row(60) === anchor && Math.abs(offset(anchor)) <= 1 && !!row(59);
       pane.scrollTop = 0;
       await wait();
-      const earliest = visible(row(0)) && !row(99);
+      readEdges();
+      const earliest = pane.scrollTop === 0 && visible(row(0)) && !row(99);
       const target = box(latest);
       const clickable = document.elementFromPoint(target.x + target.width/2, target.y + target.height/2) === latest;
       latest.click();
@@ -8126,11 +8131,13 @@ test('conversation history keeps the reading position and offers unread and late
         Math.abs(offset(pane.querySelector('[data-unread]')) - 12) <= 1 && jump() === 'latest';
       latest.click();
       await wait();
-      return {first, clear, separate, paired, pinned, focus, reached, held, earliest, clickable, returned, direct, back:visible(row(99)),
+      return {edges, first, clear, separate, paired, pinned, focus, reached, held, earliest, clickable, returned, direct, back:visible(row(99)),
         pages:requests.length, still:latest.getAnimations().length === 0};
     } finally { app.dispose(); }
   })()`);
-  assert.deepEqual(result, {first:true, clear:true, separate:true, paired:true, pinned:true, focus:"latest", reached:true, held:true, earliest:true, clickable:true, returned:true, direct:true, back:true, pages:5, still:true});
+  const {edges, ...navigation} = result;
+  assert.deepEqual(edges, [['1','0'], ['1','1'], ['0','1']]);
+  assert.deepEqual(navigation, {first:true, clear:true, separate:true, paired:true, pinned:true, focus:"latest", reached:true, held:true, earliest:true, clickable:true, returned:true, direct:true, back:true, pages:5, still:true});
 });
 
 test('a selection keeps its controls in reach through scrolling, paging and changing folders', async t => {

@@ -5039,9 +5039,14 @@ function pageHistory(list, pane, send) {
   }
   const anchor = rows[lo];
   const before = anchor?.getBoundingClientRect().top;
+  const atStart = next === 0 && pane.scrollTop <= 0;
   send({kind:'history', key:list.dataset.k, start:next});
   if (!list.isConnected || Number(list.dataset.rowStart) === start) return;
-  if (anchor?.isConnected && before < view.bottom) {
+  // At the very start keep the date and padding above the first message.
+  // Aligning that row to the viewport would move the thumb off the end.
+  if (atStart && Number(list.dataset.rowStart) === 0) {
+    pane.scrollTop = 0;
+  } else if (anchor?.isConnected && before < view.bottom) {
     pane.scrollTop += anchor.getBoundingClientRect().top - before;
   } else {
     const loaded = list.querySelectorAll(':scope > .w-list-item');
