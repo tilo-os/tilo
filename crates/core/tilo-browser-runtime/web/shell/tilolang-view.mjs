@@ -27,6 +27,8 @@ const failureText = {
   permission: 'That attempt was denied for lack of permission.',
   unavailable: 'The action was unavailable for that attempt.',
   'calculator-display': 'Couldn’t refresh the Calculator display.',
+  'calculator-earlier-unsent': 'An earlier calculation wasn’t sent to the workspace.',
+  'calculator-earlier-unconfirmed': 'It’s unclear whether an earlier calculation was saved to workspace history.',
   'calculator-unsent': 'This calculation wasn’t sent to the workspace.',
   'calculator-unconfirmed': 'Saving this calculation to workspace history could not be confirmed.',
   failed: 'That attempt failed.',
@@ -130,13 +132,16 @@ export function pressReporter(current, first = pressReports(), app = '', current
     const navigation = kind === 'unavailable' && calendarNavigation(app, press);
     if (navigation && !currentDate()) return;
     const lookup = app === 'so.tilo.calculator' && lookupFor(options, press);
-    if (lookup === 'unsent' && kind === 'unavailable') kind = 'calculator-unsent';
-    if (lookup === 'matched' && kind === 'unconfirmed') kind = 'calculator-unconfirmed';
+    const prior = lookup && earlier(press);
+    const unsent = lookup === 'unsent' && kind === 'unavailable';
+    const uncertain = lookup === 'matched' && kind === 'unconfirmed';
+    if (unsent) kind = prior ? 'calculator-earlier-unsent' : 'calculator-unsent';
+    if (uncertain) kind = prior ? 'calculator-earlier-unconfirmed' : 'calculator-unconfirmed';
     const title = navigation
       ? localized(words, 'press-calendar-navigation', 'The workspace couldn’t apply this date selection.')
       : detail ?? localized(words, `press-${kind}`, failureText[kind]);
-    const message = lookup && earlier(press)
-      ? localized(words, 'press-calculator-earlier', 'Earlier calculation — { $notice }', {notice:title})
+    const message = prior && !unsent && !uncertain
+      ? localized(words, 'press-calculator-earlier', 'This notice concerns an earlier calculation. { $notice }', {notice:title})
       : title;
     toast({title:message, pressFailure: true});
   };

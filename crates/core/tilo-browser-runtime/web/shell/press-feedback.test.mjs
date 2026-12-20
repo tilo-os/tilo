@@ -334,6 +334,12 @@ for (const language of ['en-US', 'de-DE']) {
           succeeded = true;
         } catch (error) {
           await report(press, error, async () => words, item => shown.push(item.title), {options});
+          if (mode === 'absent') {
+            const late = pressReporter(pressRecipient(client), pressReports(), opening, undefined, () => true);
+            const notices = [];
+            await late(press, error, async () => words, item => notices.push(item.title), {options});
+            assert.deepEqual(notices, [words.get('press-calculator-earlier-unsent')]);
+          }
         }
         assert.equal(succeeded, mode === 'success', mode);
         assert.deepEqual(calls, mode === 'absent' ? [] : [{to:receiver, arg:press.argument, opts:{resource}}]);
@@ -390,8 +396,7 @@ for (const language of ['en-US', 'de-DE']) {
       assert.deepEqual(completed, ['action','action']);
       assert.deepEqual(notices, []);
       await finish();
-      const prefix = language === 'de-DE' ? 'Frühere Berechnung' : 'Earlier calculation';
-      assert.deepEqual(notices.splice(0), [prefix + ' — ' + words.get('press-calculator-unconfirmed')]);
+      assert.deepEqual(notices.splice(0), [words.get('press-calculator-earlier-unconfirmed')]);
       const stale = await delayed('fourth');
       peer.actions = {};
       await stale();
