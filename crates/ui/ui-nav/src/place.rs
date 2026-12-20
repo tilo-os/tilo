@@ -379,27 +379,39 @@ fn place_header(
     let line_avail = (g.line_trail(column, m) - line_lead).max(0.0);
     // A leading toolbar can fold every command, but its overflow button must
     // still have a full hit target beside Back and the primary action.
-    let toolbar = index_of(Part::Leading(column))
+    let strip = index_of(Part::Leading(column))
         .and_then(|part| ctx.widget(part))
-        .and_then(super::hosted_toolbar)
-        .is_some();
+        .and_then(super::hosted_toolbar);
+    let toolbar = strip.is_some();
     let reserved = if toolbar { m.chip + gap } else { 0.0 };
-    let given = give_way(
-        &RowWidths {
-            title: title_whole,
-            primary: primary_words,
-            icon: main_action
-                .filter(|&i| fit.capable.get(i).copied().unwrap_or(false))
-                .and_then(|i| compact.get(i).copied()),
-            switch: switch_whole,
-            switch_least,
-            others: &others,
-            menu: if menu_kept { more_w } else { 0.0 },
-            gap,
-        },
-        (avail - reserved).max(0.0),
-        line_avail,
-    );
+    let widths = RowWidths {
+        title: title_whole,
+        primary: primary_words,
+        icon: main_action
+            .filter(|&i| fit.capable.get(i).copied().unwrap_or(false))
+            .and_then(|i| compact.get(i).copied()),
+        switch: switch_whole,
+        switch_least,
+        others: &others,
+        menu: if menu_kept { more_w } else { 0.0 },
+        gap,
+    };
+    let mut given = give_way(&widths, (avail - reserved).max(0.0), line_avail);
+    // Keep the most important editing command on the bar if the
+    // primary action can make room by dropping just its label.
+    if let Some(strip) = strip
+        && !given.primary_line
+        && !given.primary_icon
+        && widths.icon.is_some()
+        && tabs.is_none()
+    {
+        let tools = strip.least_length().unwrap_or_else(|| strip.length());
+        if tools > m.chip
+            && give_way(&widths, (avail - tools - gap).max(0.0), line_avail).primary_icon
+        {
+            given.primary_icon = true;
+        }
+    }
     let fold_for_toolbar = toolbar
         && given.primary_line
         && main_action.is_some_and(|i| {

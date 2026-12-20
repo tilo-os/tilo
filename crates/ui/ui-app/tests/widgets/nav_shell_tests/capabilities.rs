@@ -1317,6 +1317,47 @@ fn a_hosted_toolbar_stands_in_the_row_and_folds_only_what_does_not_fit() {
     }
 }
 
+#[test]
+fn a_narrow_editor_keeps_its_first_tool_beside_the_new_document_button() {
+    use tilo_ui_app::widget::toolbar::{Orientation, Toolbar};
+
+    let tools = Toolbar::new(Orientation::Horizontal)
+        .push_icon(Icon::Eye, "Preview", || {})
+        .with_priority(3)
+        .push_icon(Icon::Pin, "Pin", || {})
+        .with_priority(2)
+        .push_icon(Icon::Send, "Send", || {});
+    let new = Button::new("new", "Create new document")
+        .role(tilo_ui_app::widget::ButtonRole::Primary)
+        .with_icon(Icon::Plus)
+        .on_open(|| {});
+    let shell = NavShell::new()
+        .content(TestLeaf::fill("content").boxed().0)
+        .content_header("", vec![Box::new(new)])
+        .content_header_leading(Box::new(tools));
+    let mut h = harness(shell, 230, 600, Theme::light());
+    for width in [230, 800, 230] {
+        settle(&mut h, width, 600);
+        let primary = part_rect(&h, Part::Action(Column::Content, 0));
+        let strip = h
+            .root::<NavShell>()
+            .test_part(Part::Leading(Column::Content))
+            .and_then(Widget::as_any)
+            .and_then(|any| any.downcast_ref::<Toolbar>())
+            .expect("editor toolbar");
+        let first = strip
+            .item_rect(0)
+            .expect("Preview stays directly reachable");
+        assert!(first.width() > 0.0 && first.x1 <= primary.x0);
+        assert!(primary.width() > 0.0);
+        assert_eq!(
+            primary.width() > primary.height() * 1.5,
+            width == 800,
+            "{primary:?}"
+        );
+    }
+}
+
 /// A hosted toolbar longer than the whole row (a word processor's formatting) gives way, not the
 /// row's own menu beside it: the File menu stands, and the strip folds what does not fit into its
 /// own menu in the room the File menu leaves.
