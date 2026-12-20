@@ -2017,8 +2017,12 @@ function navigateStrip(event, lane, shortcut, vertical = false, select = false, 
     select ? (index + (rtl ? -step : step) + buttons.length) % buttons.length :
     Math.max(0, Math.min(buttons.length - 1, index + jump + (rtl ? -step : step)));
   event.preventDefault();
-  buttons[next].focus();
+  // The dock reveals the resting slot itself. Browser focus scrolling
+  // centres the moving face and can skip several neighbours in one step.
+  const dock = lane.matches('.w-chrome-body .strip') && buttons[next].matches('.w-magnify > button');
+  buttons[next].focus({preventScroll:dock});
   if (select && !buttons[next].classList.contains('active')) buttons[next].click();
+  return buttons[next];
 }
 
 // The server splits a filename near its middle. When even the first
@@ -4157,7 +4161,7 @@ function landingRect(tile, fallback) {
 // A new restore button can be entirely outside a crowded dock. Move
 // only its strip and aim at the settled position, clear of the edge fade.
 // scrollIntoView would also move the desktop or the embedding page.
-function revealDockTile(tile, instant, shifts) {
+function revealDockTile(tile, instant, shifts, grow = null) {
   if (!tile) return;
   const rect = tile.getBoundingClientRect();
   const landing = shifts ? landingRect(tile, rect) : rect;
@@ -4172,15 +4176,24 @@ function revealDockTile(tile, instant, shifts) {
   if (!scale) return landing;
   const position = (across ? rect.left - bounds.left : rect.top - bounds.top) / scale;
   const length = (across ? rect.width : rect.height) / scale;
-  const fade = Math.min(24, Math.max(0, (span - length) / 2));
+  // A focused button expands on both sides of its resting slot. Allow
+  // for that peak and the focus ring before the strip's 24px fade.
+  const margin = grow == null ? 24 : 28 + length * grow / 2;
+  const fade = Math.min(margin, Math.max(0, (span - length) / 2));
   const delta = position < fade ? position - fade : Math.max(0, position + length + fade - span);
   const at = across ? lane.scrollLeft : lane.scrollTop;
   const min = across && lane.matches(':dir(rtl)') ? -range : 0;
   const to = Math.max(min, Math.min(min + range, at + delta));
   const shift = to - at;
-  if (Math.abs(shift) < .5) return landing;
-  // Avoid a long tour of the launcher that outlasts the window flight.
-  const smooth = !instant && Math.abs(shift) <= span;
+  if (Math.abs(shift) < .5) {
+    // A reversal can land on an already visible neighbour before the
+    // previous key's smooth scroll has even painted its first frame.
+    if (grow != null) lane.scrollBy({left:0, top:0, behavior:'instant'});
+    return landing;
+  }
+  // A distant keyboard jump must expose its face before the first
+  // caption frame. Window flights can wait for up to one screen of travel.
+  const smooth = !instant && (grow == null ? Math.abs(shift) <= span : position < span && position + length > 0);
   lane.scrollTo({[across ? 'left' : 'top']:to, behavior:smooth ? 'smooth' : 'instant'});
   if (smooth && shifts) {
     shifts.set(lane, {to, across, scale});
@@ -4935,10 +4948,19 @@ function dockMotion(surface, followDock) {
   surface.addEventListener('pointerover', event => {
     if (active?.pressed == null && !(keyboard && target) && !active?.pointer?.layer) offerHint(event);
   });
+  function focusShortcut(button) {
+    const tile = button.parentElement;
+    const slot = tile.closest('.w-layer');
+    if (slot) {
+      const grow = reduced.matches || tile.hasAttribute('data-fixed') ? 0 : Number(tile.style.getPropertyValue('--grow'));
+      revealDockTile(slot, reduced.matches, null, grow);
+    }
+    const focus = {type:'focusin', target:button};
+    move(focus);
+    offerHint(focus);
+  }
   surface.addEventListener('focusin', event => {
-    if (!event.target.matches?.(shortcut) || !event.target.matches(':focus-visible')) return;
-    move(event);
-    offerHint(event);
+    if (event.target.matches?.(shortcut) && event.target.matches(':focus-visible')) focusShortcut(event.target);
   });
   surface.addEventListener('focusout', event => {
     exitHint(event);
@@ -5017,7 +5039,10 @@ function dockMotion(surface, followDock) {
     if (event.key === 'Escape') return hideHint();
     if (!event.target.matches?.(shortcut)) return;
     const lane = laneOf(event.target);
-    if (lane) navigateStrip(event, lane, shortcut, event.target.parentElement.classList.contains('vertical'));
+    if (!lane) return;
+    const next = navigateStrip(event, lane, shortcut, event.target.parentElement.classList.contains('vertical'));
+    // Home at the first icon after a wheel scroll won't fire focusin.
+    if (next === event.target) focusShortcut(next);
   });
   win.addEventListener('blur', hideHint);
   // A split or a viewport resize can move a focused shortcut without

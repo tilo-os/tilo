@@ -6341,6 +6341,41 @@ test('crowded docks keep both ends reachable when magnified on every edge', asyn
     await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:2,y:2});
     await tab.waitFor("!strip.querySelector('.w-layer[style*=dock-lift]')");
     assert.deepEqual(await tab.evaluate('[document.activeElement.textContent,hit(19),range()]'), ['19',true,start.range], edge);
+    // Reclaim the already focused endpoint after scrolling it out of sight.
+    // Run the top strip in reverse to exercise negative scrollLeft too.
+    const rtl = edge === 'top';
+    await tab.evaluate(`strip.dir = '${rtl ? 'rtl' : 'ltr'}'; strip.scrollTo({left:0,top:0,behavior:'instant'})`);
+    await page('End',35);
+    await tab.waitFor("hit(19) && document.querySelector('.w-dock-label')?.textContent === 'App 19'", {timeout:3000});
+    await page('Home',36);
+    await tab.waitFor('hit(0) && at() === 0', {timeout:3000});
+    const forward = side ? 'ArrowDown' : rtl ? 'ArrowLeft' : 'ArrowRight';
+    const back = side ? 'ArrowUp' : rtl ? 'ArrowRight' : 'ArrowLeft';
+    const width = await tab.evaluate(`(() => {
+      const side = ${side};
+      window.clearance = () => {
+        const b = document.activeElement.getBoundingClientRect(), r = strip.getBoundingClientRect();
+        return side ? Math.min(b.top-r.top,r.bottom-b.bottom) : Math.min(b.left-r.left,r.right-b.right);
+      };
+      const slot = strip.querySelector('.w-layer');
+      return side ? slot.offsetHeight : slot.offsetWidth;
+    })()`);
+    const advance = () => page(forward, side ? 40 : rtl ? 37 : 39);
+    for (let i = 0; i < 4; i++) await advance();
+    await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 4' && clearance() > 24", {timeout:3000});
+    // Reverse before the compositor can move. The abandoned key must
+    // not pull the focus ring towards the middle afterwards.
+    await tab.evaluate(`(() => {
+      for (const key of ['${forward}','${back}']) document.activeElement.dispatchEvent(
+        new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+    })()`);
+    await tab.evaluate('new Promise(resolve=>setTimeout(resolve,240))');
+    assert.deepEqual(await tab.evaluate('[document.activeElement.textContent,at()]'), ['4',0], edge);
+    await advance();
+    await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 5' && clearance() >= 24", {timeout:3000});
+    await tab.evaluate('new Promise(resolve=>setTimeout(resolve,240))');
+    const [distance, gap, size] = await tab.evaluate('[Math.abs(at()),clearance(),document.activeElement.getBoundingClientRect().width]');
+    assert.ok(distance > 0 && distance <= width + 1 && gap >= 24 && size > width, edge + ': ' + [distance, gap, size]);
   }
   await tab.evaluate('pane.dispose()');
 });
