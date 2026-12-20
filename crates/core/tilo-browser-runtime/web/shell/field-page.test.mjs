@@ -11645,6 +11645,63 @@ test('Send follows the local draft without moving the touch target or animating 
   assert.deepEqual(result, {stable:true, still:true, changed:true, reset:true});
 });
 
+test('draft choices clear the field and open from its edge as the available space changes', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:760, height:940, deviceScaleFactor:1, mobile:false});
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.evaluate(`(async()=>{
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    await new Promise(onReady => window.app = mountTilolangApp({container:document.body, appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant', client:{onChanges() {}}, onReady}));
+    const options = ['Default','Low','Medium','High'].map(label =>
+      '<div class="w-list-row interactive" tabindex="0" data-ev="activate"><div class="w-row-main">' +
+      '<span class="w-row-title">' + label + '</span><span class="w-row-sub">Description</span></div></div>').join('');
+    window.showPicker = (height, scale, open) => app.setReading('thread',
+      '<main class="w-nav-main" style="flex:none;width:320px;height:' + height + 'px;transform-origin:top left;transform:scale(' + scale + ')">' +
+      '<div class="w-docked" data-centre><div class="w-docked-content"><div class="w-col"><div class="w-col">' +
+      '<div class="w-empty inline introduction"><div class="w-empty-icon"></div><div class="w-empty-title">Start here</div></div>' +
+      '<div class="w-col"></div></div></div></div><div class="w-docked-foot"><div class="w-col">' +
+      '<div class="w-row"><textarea class="w-input w-rich-input" data-submit rows="1">My draft</textarea></div>' +
+      '<div class="w-row"><div class="w-menu-wrap' + (open?' open':'') + '"><button class="w-btn" data-a="menu_toggle">Effort</button>' +
+      (open?'<div class="w-popover-body" data-side="above"><div class="w-col" style="gap:6px">' + options + '</div></div>':'') +
+      '</div></div></div></div></div></main>');
+  })()`);
+  for (const reduced of [false,true]) {
+    await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:reduced?'reduce':'no-preference'}]});
+    for (const [height,scale,below] of [[515,1.2,false],[780,.75,true]]) {
+      const result = await tab.evaluate(`(async()=>{
+        showPicker(${height}, ${scale}, false);
+        app.surface.getAnimations({subtree:true}).forEach(a => a.finish());
+        const box = el => el.getBoundingClientRect();
+        const button = () => app.surface.querySelector('.w-menu-wrap > button');
+        const start = box(button()).top;
+        showPicker(${height}, ${scale}, true);
+        const panel = app.surface.querySelector('.w-popover-body');
+        const field = app.surface.querySelector('textarea').closest('.w-col');
+        const pane = app.surface.querySelector('main');
+        const moves = panel.getAnimations();
+        for (const a of moves) { a.pause(); a.currentTime = 0; }
+        const first = box(panel);
+        for (const a of moves) a.finish();
+        const last = box(panel);
+        const down = last.top > box(field).bottom;
+        const enters = down ? first.top < last.top : first.bottom > last.bottom;
+        const clear = down || last.bottom < box(field).top;
+        const fits = last.top >= box(pane).top && last.bottom <= box(pane).bottom &&
+          [...panel.querySelectorAll('.w-list-row')].every(row => row.offsetHeight >= 44 && box(row).bottom <= last.bottom);
+        const stable = Math.abs(box(button()).top - start) < 1;
+        pane.style.height = (${below} ? 515 : 740) + 'px';
+        await new Promise(r => requestAnimationFrame(()=>requestAnimationFrame(r)));
+        const switched = down ? box(panel).bottom < box(field).top : box(panel).top > box(field).bottom;
+        return {down, clear, fits, stable, switched, enters, animated:moves.length > 0};
+      })()`);
+      assert.deepEqual(result, {down:below, clear:true, fits:true, stable:true, switched:true, enters:!reduced, animated:!reduced});
+    }
+  }
+  await tab.evaluate('app.dispose()');
+});
+
 test('a draft picker opens at the chosen model and keeps its actions in reach', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.send('Emulation.setDeviceMetricsOverride', {width:390, height:720, deviceScaleFactor:1, mobile:false});

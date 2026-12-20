@@ -8110,27 +8110,41 @@ export function mountTilolangApp({
   const panels = new Map();
   function watchPanel(popover, pane, row) {
     const draft = !!popover.closest('.w-docked-foot');
+    const composer = draft && row.matches('.w-row:has(> textarea.w-rich-input) + .w-row')
+      ? row.parentElement : null;
     const place = () => {
       const area = pane.getBoundingClientRect();
-      const anchor = row.getBoundingClientRect();
+      // In landscape the tools sit alongside the field. The whole composer
+      // then positions the popup, even as the field grows to several lines.
+      const base = composer && popover.offsetParent === composer ? composer : row;
+      const anchor = base.getBoundingClientRect();
       const top = Math.max(0, area.top);
       const bottom = Math.min(doc.defaultView.innerHeight, area.bottom);
-      const outside = anchor.bottom <= top || anchor.top >= bottom;
-      if (outside) {
+      if (anchor.bottom <= top || anchor.top >= bottom) {
         popover.style.visibility = 'hidden';
         return;
       }
-      const above = anchor.top - top - 6;
-      const below = bottom - anchor.bottom - 6;
+      // Pane edges are viewport coordinates. Keep the panel's constraints
+      // in local pixels, including in a zoomed workspace.
+      const scale = area.height / pane.offsetHeight || 1;
+      const above = (anchor.top - top) / scale - 6;
+      const below = (bottom - anchor.bottom) / scale - 6;
       const needed = Math.min(360, popover.scrollHeight + 2);
-      // Keep a reply panel on its current side while it fits. Prefer to
-      // leave the typed text visible when a draft picker can fit below.
       const flipped = popover.hasAttribute('data-flipped');
       const flip = draft ? below >= needed
         : above >= needed && below >= needed ? flipped : below > above;
       const room = Math.max(0, flip ? below : above);
+      // Clear the entire draft whenever it fits. On a short screen allow
+      // the catalogue to cover the field before hiding choices or actions.
+      let clearance = 0;
+      if (composer && base === row) {
+        const box = composer.getBoundingClientRect();
+        const inset = (flip ? box.bottom - anchor.bottom : anchor.top - box.top) / scale;
+        clearance = Math.max(0, Math.min(inset, room - needed));
+      }
       popover.style.visibility = '';
       popover.toggleAttribute('data-flipped', flip);
+      if (composer) popover.style.setProperty('--draft-clearance', clearance + 'px');
       // Avoid changing layout on every pixel of scroll when the panel fits.
       popover.style.maxHeight = room >= needed ? '' : room + 'px';
     };

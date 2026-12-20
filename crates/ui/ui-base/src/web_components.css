@@ -372,6 +372,12 @@ html, body {
   }
 }
 
+/* Placement is resolved after the first layout. Read the direction in
+   the running animation so a flipped panel starts beside its trigger. */
+@keyframes tilo-panel-enter {
+  from { opacity: 0; transform: translateY(var(--panel-entry, 4px)) scale(.985); }
+}
+
 /* Let tool labels share the remaining line. Keep popovers outside the
    clipping span so an open picker can still extend beyond its trigger. */
 .w-docked-foot .w-row:has(> textarea.w-rich-input) + .w-row {
@@ -394,6 +400,13 @@ html, body {
   & > .w-menu-wrap.open > .w-btn { anchor-name: --active-tool; }
   & > .w-menu-wrap > .w-popover-body[data-side="above"] {
     position-anchor: --active-tool;
+    bottom: calc(100% + 6px + var(--draft-clearance, 0px));
+    &[data-flipped] {
+      top: calc(100% + 6px + var(--draft-clearance, 0px));
+      bottom: auto;
+      transform-origin: top;
+      --panel-entry: -4px;
+    }
     width: min(320px, 100%);
     min-width: 0;
     max-width: 100%;
@@ -402,6 +415,19 @@ html, body {
     left: clamp(0px, anchor(center) - min(160px, 50%), 100% - 320px);
     max-height: min(360px, 65dvh, max(96px, 100cqh - 88px));
     overflow-wrap: anywhere;
+    /* A short list of choices needs no section spacing between rows.
+       Keep descriptions readable, including when translated onto two lines. */
+    & > .w-col:has(> .w-list-row):not(:has(> :not(.w-list-row))) {
+      gap: 2px !important;
+      & > .w-list-row {
+        flex: none;
+        min-height: 40px;
+        padding-block: 4px;
+        line-height: 1.25;
+        @media (any-pointer: coarse) { min-height: 44px; }
+        & .w-row-sub { white-space: normal; overflow-wrap: anywhere; }
+      }
+    }
     /* Let the catalogue yield space before its actions. Shrinking the
        action row leaves its buttons overflowing into a second scroller. */
     & > .w-col:has(> .w-scroll) {
@@ -424,8 +450,7 @@ html, body {
     }
     @media (prefers-reduced-motion: no-preference) {
       transform-origin: bottom;
-      transition: opacity var(--tilo-fade, 120ms) ease, transform var(--tilo-move, 160ms) var(--tilo-settle, ease);
-      @starting-style { opacity: 0; transform: translateY(4px) scale(.985); }
+      animation: tilo-panel-enter var(--tilo-move, 160ms) var(--tilo-settle, ease);
     }
   }
   & > .w-btn.icon-only { width: 32px; height: 32px; }
@@ -1398,7 +1423,14 @@ html, body {
   margin-block-start: auto;
   & > .w-col, & > .w-col > .w-col { display: contents; }
   & .w-spacer, & .w-empty.inline + .w-col { display: none; }
+  /* Keep the greeting's space while an upward picker occupies it. */
+  &:has(+ .w-docked-foot .w-popover-body[data-side="above"]:not([data-flipped])) .w-empty.inline {
+    opacity: 0;
+  }
   & .w-empty.inline {
+    @media (prefers-reduced-motion: no-preference) {
+      transition: opacity var(--tilo-fade, 120ms) ease;
+    }
     padding: 0 16px clamp(4px, 6cqh - 16px, 14px);
     gap: clamp(0px, 12cqh - 28px, 16px);
     flex: none;
@@ -1415,7 +1447,13 @@ html, body {
   }
   & + .w-docked-foot {
     margin-block-end: auto;
-    padding-block: clamp(4px, 4cqh - 4px, 12px);
+    --draft-inset: clamp(4px, 4cqh - 4px, 12px);
+    padding-block: var(--draft-inset);
+    /* Balance the greeting above the first draft and leave room for a
+       small picker below it, without moving the trigger when it opens. */
+    &:has(.w-menu-wrap) {
+      padding-block-end: calc(var(--draft-inset) + clamp(0px, 40cqh - 140px, 72px));
+    }
     & textarea.w-rich-input { min-height: clamp(36px, 20cqh - 30px, 60px); }
     & textarea.w-rich-input ~ .w-btn.icon-only { align-self: flex-start; }
   }
@@ -1499,11 +1537,6 @@ html, body {
 }
 
 .w-docked-content:has(.w-empty.inline + .w-col) + .w-docked-foot {
-  & .w-popover-body[data-side="above"][data-flipped] {
-    top: calc(100% + 6px);
-    bottom: auto;
-    transform-origin: top;
-  }
   @media (prefers-reduced-motion: no-preference) {
     transition: opacity var(--tilo-fade) ease, translate var(--tilo-move) var(--tilo-settle);
     @starting-style { opacity: 0; translate: 0 6px; }
@@ -3256,11 +3289,10 @@ button.w-change-mark {
       left: clamp(0px, anchor(center) - 146px, 100% - 292px);
       overflow-wrap: anywhere;
       padding: 12px;
-      &[data-flipped] { top: calc(100% + 6px); bottom: auto; transform-origin: top; }
+      &[data-flipped] { top: calc(100% + 6px); bottom: auto; transform-origin: top; --panel-entry: -4px; }
       @media (prefers-reduced-motion: no-preference) {
         transform-origin: bottom;
-        transition: opacity var(--tilo-fade, 120ms) ease, transform var(--tilo-move, 160ms) var(--tilo-settle, ease);
-        @starting-style { opacity: 0; transform: translateY(4px) scale(.985); }
+        animation: tilo-panel-enter var(--tilo-move, 160ms) var(--tilo-settle, ease);
       }
     }
   }
