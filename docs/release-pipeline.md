@@ -307,6 +307,18 @@ checks the embedded device tree against the ARM64 kernel build and exports
 the compressed disk with its checksums. [Booting the matching board](../os/hardware/README.md#development-sd-images)
 is still necessary to check display, input and networking.
 
+For Lenovo 83ED and Orange Pi 3B v2.1, the development publisher takes
+the QCOW2 and its USB or SD export from one installation. Two installations
+of the same commit can have different filesystem IDs. Before moving any
+tags, the publisher checks the source disk hash, board, revision, OCI digest
+and export checksums. The package includes the Orange Pi bootloader sources
+and license where applicable. It uploads `revision` last. While that file is
+missing, the package is incomplete.
+
+The development signature covers the OCI image. The downloadable disk
+checksums detect corruption but do not authenticate the disks. These builds
+stay outside the signed Imager release catalogue.
+
 An OCI image describes the system files. Installing it creates partitions
 and filesystems and binds the boot image to the installed filesystem digest.
 The live installer is itself a bootable system. Its target is the OS the

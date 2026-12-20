@@ -8581,15 +8581,18 @@ board = ["lenovo-83ed", "orangepi-3b-v2-1"]
 name = "publish-os-board-{board}"
 # Takes an identity token from t (at its deployment's own address) to registries and AWS STS/KMS: no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/publish/os-board-publish.sh {board} /target/publish/os-board/{board}"
-needs = ["os-board-{board}", "os-board-size-{board}", "os-dev-check-aarch64", "sign-dev-os-board-{board}", "signing-tools"]
+run = "bash tools/ci/publish/os-board-publish.sh {board} /target/publish/os-board/{board} /target/publish/os-board-{medium}/{board}"
+needs = ["os-board-{board}", "os-board-{medium}-{board}", "os-dev-check-aarch64", "sign-dev-os-board-{board}", "signing-tools"]
 image = "registry.tilo.so/tilo/skopeo@sha256:7e735527d9d64c7456fc82d7f954c380b4a5dd1a8173115ce2ed7b3442ef36e0"
 outputs = ["/target/publish/os-board/{board}/receipt.json"]
 on = ["idle:240m", "dispatch"]
 secrets = ["TILO_PACKAGES_TOKEN"]
 id_token = ["registry.tilo.so"]
 [check.matrix]
-board = ["lenovo-83ed", "orangepi-3b-v2-1"]
+board = [
+  { board = "lenovo-83ed", medium = "usb" },
+  { board = "orangepi-3b-v2-1", medium = "sd" },
+]
 
 [[check]]
 name = "os-assets"

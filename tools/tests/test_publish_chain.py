@@ -482,7 +482,7 @@ class ScriptTests(unittest.TestCase):
                     self.assertTrue((self.out / output).is_file(), output)
                 self.assertEqual((self.out / "dry-run.pub").read_bytes(), b"")
 
-    def board(self, revision: str = COMMIT, board: str = "lenovo-83ed") -> subprocess.CompletedProcess:
+    def prepare_board(self, revision: str = COMMIT, board: str = "lenovo-83ed") -> None:
         """os-board-publish.sh on what `os-image.sh board` and its signing leave in OUT: the image as
         an OCI layout."""
         if (self.out / "image.oci.tar").exists():
@@ -498,7 +498,39 @@ class ScriptTests(unittest.TestCase):
         (self.out / "revision").write_text(revision + "\n")
         (self.out / "disk").mkdir(exist_ok=True)
         (self.out / "disk/disk.qcow2").write_bytes(b"flashable disk")
-        return self.run_script("os-board-publish.sh", "lenovo-83ed", str(self.out), ref="main")
+        media = self.tmp / "media"
+        media.mkdir(exist_ok=True)
+        for name in ("board", "revision", "digest"):
+            (media / name).write_bytes((self.out / name).read_bytes())
+        (media / f"tilo-dev-{board}.img.zst").write_bytes(b"compressed disk")
+        (media / f"tilo-dev-{board}.img.sha256").write_text(
+            f"{hashlib.sha256(b'raw disk').hexdigest()}  tilo-dev-{board}.img\n")
+        (media / f"tilo-vm-{board}.qcow2.sha256").write_text(
+            f"{hashlib.sha256(b'flashable disk').hexdigest()}  tilo-vm-{board}.qcow2\n")
+        (media / "SHA256SUMS").write_text("".join(
+            f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
+            for path in sorted(media.iterdir()) if path.name != "SHA256SUMS"))
+
+    def publish_board(self, ref: str = "main") -> subprocess.CompletedProcess:
+        return self.run_script("os-board-publish.sh", "lenovo-83ed", str(self.out), str(self.tmp / "media"), ref=ref)
+
+    def board(self, **kwargs) -> subprocess.CompletedProcess:
+        self.prepare_board(**kwargs)
+        return self.publish_board()
+
+    def test_media_from_another_install_of_the_same_revision_is_refused(self):
+        self.prepare_board()
+        (self.out / "disk/disk.qcow2").write_bytes(b"other installation")
+        result = self.publish_board()
+        self.assertIn("different disk", result.stderr)
+        self.assertFalse((self.out / "receipt.json").exists())
+
+    def test_corrupt_media_stops_the_push_before_tagging(self):
+        self.prepare_board()
+        (self.tmp / "media/tilo-dev-lenovo-83ed.img.zst").write_bytes(b"truncated")
+        result = self.publish_board()
+        self.assertIn("media checksums differ", result.stderr)
+        self.assertFalse((self.out / "receipt.json").exists())
 
     def moving_tag_names(self, revision: str) -> None:
         """tilo-vm:lenovo-83ed-ci holds an image of REVISION."""
@@ -520,6 +552,8 @@ class ScriptTests(unittest.TestCase):
         disks = self.tmp / "registry/packages/aarch64-lenovo-83ed"
         self.assertEqual((disks / "tilo-vm-lenovo-83ed.qcow2").read_bytes(), b"flashable disk")
         self.assertTrue((disks / "tilo-vm-lenovo-83ed.qcow2.sha256").read_text().endswith("  tilo-vm-lenovo-83ed.qcow2\n"))
+        for path in (self.tmp / "media").iterdir():
+            self.assertEqual((disks / path.name).read_bytes(), path.read_bytes())
         self.assertEqual((disks / "revision").read_text(), COMMIT + "\n")
 
     def test_the_board_moving_tag_moves_only_forward_along_main(self):
@@ -547,7 +581,7 @@ class ScriptTests(unittest.TestCase):
     def test_a_board_image_is_published_only_signed(self):
         self.board()
         (self.out / "signature").unlink()
-        result = self.run_script("os-board-publish.sh", "lenovo-83ed", str(self.out), ref="main")
+        result = self.publish_board("main")
         self.assertIn("holds no signature", result.stderr)
 
     def test_a_board_publication_refuses_another_build_and_branch(self):
@@ -557,7 +591,7 @@ class ScriptTests(unittest.TestCase):
         self.assertIn("the run is for", result.stderr)
         (self.out / "board").write_text("lenovo-83ed\n")
         (self.out / "revision").write_text(COMMIT + "\n")
-        result = self.run_script("os-board-publish.sh", "lenovo-83ed", str(self.out), ref="tag:v1.2.3")
+        result = self.publish_board("tag:v1.2.3")
         self.assertIn("from main only", result.stderr)
         self.assertFalse((self.out / "receipt.json").exists())
 

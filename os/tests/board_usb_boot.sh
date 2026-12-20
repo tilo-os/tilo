@@ -43,6 +43,8 @@ check_variants() {
   qemu-img convert -f raw -O qcow2 "$raw" "$work/disk/disk.qcow2"
   echo "$board" > "$work/board"
   bash tools/ci/publish/board-media.sh usb "$board" "$work" "$work/$board" "$work"
+  ln -f "$work/disk/disk.qcow2" "$work/tilo-vm-$board.qcow2"
+  (cd "$work" && sha256sum -c "$board/tilo-vm-$board.qcow2.sha256")
   zstd -dc "$work/$board/tilo-dev-$board.img.zst" | cmp "$raw" -
   echo "$other" > "$work/board"
   if bash tools/ci/publish/board-media.sh usb "$other" "$work" "$work/$other" "$work" 2>"$work/error"; then

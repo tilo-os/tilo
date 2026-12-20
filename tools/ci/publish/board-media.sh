@@ -59,6 +59,11 @@ fi
 mkdir -p "$(dirname "$out")"
 mkdir "$out"
 cp "${sources[@]}" "$input"/{board,digest,revision} "$out/"
+# Different installations of the same revision can have different disk bytes.
+# Bind this export to the exact input the development channel will distribute.
+disk=tilo-vm-$board.qcow2
+disk_hash=$(sha256sum < "$input/disk/disk.qcow2" | cut -d' ' -f1)
+printf '%s  %s\n' "$disk_hash" "$disk" > "$out/$disk.sha256"
 hash=$(bash apps/imager/packaging/compress-raw.sh "$work/$raw" "$out/$raw.zst" -T4 -6)
 printf '%s  %s\n' "$hash" "$raw" > "$out/$raw.sha256"
-(cd "$out" && sha256sum -- * > SHA256SUMS)
+(cd "$out" && export LC_ALL=C && sha256sum -- * > SHA256SUMS)
