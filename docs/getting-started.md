@@ -39,21 +39,44 @@ your device. You can also search by model without making a report.
   ThinkPad T14s Gen 6 (21N1) and Dell XPS 13 (9345). The T14s has separate
   LCD and OLED images. If you’re unsure which display you have, stop before
   writing a disk. Windows on Arm runs the ARM64 version of Imager.
-- **Apple silicon (M1 through M4)**. To try Tilo without changing your Mac’s
-  partitions, run the [ARM64 installer in a virtual machine](../tools/tilo-vm/guide/scenarios.md).
-  This developer path requires an ARM64 installer disk. The macOS download
-  runs Imager to prepare media for another computer. It does not install
-  Tilo natively on your Mac.
+- **Apple silicon (M1 through M4)**. In macOS, open **System Information →
+  Hardware** and enter the **Model Identifier** in the install finder.
+  If you already boot Linux with m1n1 and U-Boot on that Mac, the finder can
+  match an M1 or M2 to its external SSD test image. Keep macOS and Recovery
+  intact. If you only have macOS or use an M3 or M4, try
+  [Tilo in your browser](https://tilo.sh/) or use an
+  [ARM64 installer disk in a virtual machine](../tools/tilo-vm/guide/scenarios.md).
 - **Single-board computers**. Check the model and revision printed on the
-  board. Development profiles cover Raspberry Pi 4 Model B, Pi 400,
-  Compute Module 4 Lite on the IO Board, Pi 5 and Orange Pi 3B v1.1 and v2.1.
-  Each Orange Pi revision needs its own disk.
-  Pi 5 has a separate image for BCM2712 D0. Follow the
-  [board identification guide](../os/hardware/README.md) before choosing a card.
+  board. Test images cover Raspberry Pi 4B, 400, CM4 Lite on the IO Board
+  and Pi 5, Orange Pi 3B and several Orange Pi 5 models, and Radxa ROCK 5B.
+  Check the [board identification guide](../os/hardware/README.md#download-a-development-disk)
+  before choosing a card. Pi 5 has a separate image for BCM2712 D0.
+  Orange Pi 3B v1.1 and v2.1 also need different images.
 
-A [hardware profile](../os/hardware/README.md) describes build inputs. Only
-a published release for that model establishes availability. If the model is
-missing, leave the disk alone. A generic ARM64 image is no substitute.
+A hardware profile describes build inputs. Only a published release for
+that model establishes release support. A generic ARM64 disk cannot replace
+a missing model-specific image.
+
+### Trying a development disk
+
+Use a spare drive, an isolated network and disposable data. The test disks
+are unsigned and unencrypted and use a shared login. Keep your regular
+system and recovery media intact. **Writing erases the entire spare drive.**
+
+In the [install finder](https://tilo.so/docs/install/?mode=os), choose your
+exact model and expand **Test from a spare drive** or **Already boot Linux
+on this Mac?** Download the disk image. Under **Check your download**, choose
+the saved `.img.zst` file. The browser reads it locally. If the guide asks
+for two files, download `SHA256SUMS` from the same section and select both
+together. Stop if the check fails. A checksum detects damage. It cannot
+confirm who published the disk.
+
+If Tilo Installer lists **IMG.ZST** under **Drop a disk image here**,
+drop the checked archive there. It unpacks to temporary storage before
+you choose the destination drive. With a raw disk writer, unpack the
+archive first and choose the resulting `.img`. Follow the
+[drive size, startup and recovery instructions](../os/hardware/README.md#download-a-development-disk)
+for your model.
 
 ## Before you start
 
