@@ -753,6 +753,11 @@ view shelf(s: Shelf) {
                 "the \"…\" holds the actions on the task:\n{}",
                 dump(tree)
             );
+            assert_eq!(
+                commands.last().and_then(|item| item.props.get("label")),
+                Some(&Value::text("Delete")),
+                "the task's title menu ends with Delete"
+            );
             assert!(
                 of_kind(tree, "ui.ViewTabs").is_empty(),
                 "the task has one view to show it through:\n{}",
@@ -768,8 +773,8 @@ view shelf(s: Shelf) {
         }
 
         phase a_project_is_deleted_from_behind_its_pages_dots;
-        // A project is deleted from its own page: "Delete project" stands behind the "…" beside its
-        // name, and choosing it takes the project away and sends its tasks back to the inbox.
+        // Choosing Delete project from the window bar removes the project
+        // and returns its tasks to the inbox.
         {
             let w = tasks();
             let root = w.root("Tasks");
@@ -781,12 +786,13 @@ view shelf(s: Shelf) {
             );
             let window = w.window("project_page", &project);
             let tree = window.tree();
-            let delete = of_kind(tree, "ui.MenuButton")
+            one_bar(tree);
+            let delete = bar(of_kind(tree, "ui.NavShell")[0])
                 .into_iter()
-                .filter(|button| button.key.ends_with("~more"))
-                .flat_map(|more| more.children.iter())
                 .find(|item| {
-                    item.kind == "ui.MenuItem"
+                    item.kind == "ui.Button"
+                        && item.props.get("in_menu") == Some(&Value::Bool(true))
+                        && item.props.get("role") == Some(&Value::text("destructive"))
                         && item.props.get("label") == Some(&Value::text("Delete project"))
                 })
                 .unwrap_or_else(|| panic!("the page offers to delete the project:\n{}", dump(tree)))
@@ -797,7 +803,7 @@ view shelf(s: Shelf) {
             window
                 .fire_held(
                     &delete,
-                    "choose",
+                    "press",
                     None,
                     None,
                     tilolang_runtime::Held {
@@ -827,11 +833,9 @@ view shelf(s: Shelf) {
             let project = w.project(&root, "Website launch");
             let window = w.window("project_page", &project);
             let tree = window.tree();
-            let labels: Vec<String> = of_kind(tree, "ui.MenuButton")
+            let labels: Vec<String> = bar(of_kind(tree, "ui.NavShell")[0])
                 .into_iter()
-                .filter(|button| button.key.ends_with("~more"))
-                .flat_map(|more| more.children.iter())
-                .filter(|item| item.kind == "ui.MenuItem")
+                .filter(|item| item.props.get("in_menu") == Some(&Value::Bool(true)))
                 .filter_map(|item| {
                     item.props
                         .get("label")
@@ -845,8 +849,9 @@ view shelf(s: Shelf) {
                 "the page's commands end with the one that destroys it: {labels:?}"
             );
             assert!(
-                labels.len() >= 2,
-                "the rule says nothing of a menu with one row: {labels:?}"
+                labels.iter().any(|label| label == "Rename…")
+                    && labels.iter().any(|label| label == "Export…"),
+                "the same menu offers Rename and the system's Export: {labels:?}"
             );
         }
 

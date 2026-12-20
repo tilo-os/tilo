@@ -966,17 +966,26 @@ impl Core {
         }
         // Commands from both passes share a single fallback section after named groups.
         let mut fallback = Vec::new();
-        let mut append = |mut node: NodeBuild| {
-            if node.props.contains_key("in_menu")
-                && let Some(group) = &other
-                && !node.props.contains_key("group")
-            {
-                node.props.insert("group".to_owned(), Value::text(group));
-                fallback.push(node);
-                Ok(())
-            } else {
-                self.put_in_part(shell, part, node)
+        let mut destructive = Vec::new();
+        let mut append = |mut node: NodeBuild, explicitly_placed: bool| {
+            if !node.props.contains_key("in_menu") || node.props.contains_key("group") {
+                return self.put_in_part(shell, part, node);
             }
+            if let Some(group) = &other {
+                node.props.insert("group".to_owned(), Value::text(group));
+            }
+            // Default menus end with destructive commands, as beside an editable
+            // title. Respect the order a view explicitly chose for its actions.
+            if !explicitly_placed
+                && node.props.get("role").and_then(Value::as_text) == Some("destructive")
+            {
+                destructive.push(node);
+            } else if other.is_some() {
+                fallback.push(node);
+            } else {
+                return self.put_in_part(shell, part, node);
+            }
+            Ok(())
         };
         for (index, action) in by_place.into_iter().flatten().enumerate() {
             let primary = flag(&action, PRIMARY);
@@ -991,7 +1000,7 @@ impl Core {
             if primary {
                 self.put_in_part_front(shell, part, node)?;
             } else {
-                append(node)?;
+                append(node, placed.is_some())?;
             }
         }
         // What the view left unplaced stands in the bar's own "…", beside what does not fit in
@@ -1006,9 +1015,9 @@ impl Core {
             if let Some(group) = opt_text(action, GROUP) {
                 node.props.insert("group".to_owned(), Value::text(group));
             }
-            append(node)?;
+            append(node, false)?;
         }
-        for node in fallback {
+        for node in fallback.into_iter().chain(destructive) {
             self.put_in_part(shell, part, node)?;
         }
         self.costs
