@@ -1,5 +1,14 @@
 # Media codecs
 
+To play H.264 or HEVC video, open **Settings → Compatibility → Media codecs**.
+Next to **H.264 and HEVC**, choose **Install**. If you already chose **Play more
+video and audio formats** during setup, check the status here first.
+
+If a matching pack isn't available yet, choose **Check again** when you're
+online. To disable the pack, choose **Remove**. You can install it again later.
+
+## What the device downloads
+
 The Tilo image ships no patented codecs. Its Mesa is Fedora's, built with
 H.264/HEVC disabled: VA-API offers AV1/VP9 decode (and AV1 encode on AMD), but
 no H.264 or HEVC. GStreamer is Tilo's only media stack, and without the
@@ -8,9 +17,7 @@ the stock libav build allows.
 
 `media-codecs` is the first downloaded Tilo extension; the mechanism, its
 trust chain and its state are described in
-`/usr/share/tilo/system-extensions/README.md`. The owner turns it on with one
-button ("Play more video and audio formats") in first-login setup, in the
-installer, in Settings, or from a video that cannot be played. The device then
+`/usr/share/tilo/system-extensions/README.md`. When the owner opts in, the device
 downloads the packages itself, directly from the third parties that publish
 them, under their licences. Tilo does not host, mirror or redistribute them:
 the image's catalogue entry (`sysext.d/media-codecs.json`) allows artifacts
@@ -27,9 +34,8 @@ only from these publishers' hosts.
 
 OpenH264 Video Codec provided by Cisco Systems, Inc.
 
-Settings → Updates → Additional codecs provides Install, Remove and Install
-again controls. Removing the pack disables its Cisco library; installing it
-again re-enables it. These are explicit owner actions, also available through
+Removing the pack disables its Cisco library. Installing it again re-enables
+it. These are explicit owner actions, also available through
 Settings' public actions. No application accepts terms on the owner's behalf.
 Cisco's binary is downloaded separately to the device from Cisco, never
 bundled into Tilo's image, CI artifacts or application downloads.
@@ -41,7 +47,7 @@ information, not a statement that all uses or other codecs have patent coverage.
 
 ## How a manifest is made
 
-Tilo CI resolves the extension inside every published image, against the
+Tilo CI resolves the extension inside each selected OS image against the
 publishers' repositories (`tools/extensions/`): it checks each package's
 upstream OpenPGP signature against pinned fingerprints, excludes every package
 the image already has (nothing in the extension may replace a base package),
