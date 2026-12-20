@@ -18,7 +18,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, Cursor, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -71,22 +71,7 @@ pub fn rpm_with(name: &str, version: &str, files: &[(&str, &str)]) -> (String, V
     (nvra, data)
 }
 
-struct Body {
-    data: Cursor<Vec<u8>>,
-    status: u16,
-}
-
-impl Read for Body {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.data.read(buf)
-    }
-}
-
-impl Response for Body {
-    fn status(&self) -> u16 {
-        self.status
-    }
-}
+mod response;
 
 struct RealVerify(PathBuf);
 
@@ -155,11 +140,7 @@ impl Host for Fake {
                 reason: "Not Found".to_owned(),
             });
         };
-        let start = usize::try_from(offset).unwrap().min(data.len());
-        Ok(Box::new(Body {
-            data: Cursor::new(data[start..].to_vec()),
-            status: if offset > 0 { 206 } else { 200 },
-        }))
+        Ok(response::from_bytes(data, offset))
     }
 
     fn verify_signature(

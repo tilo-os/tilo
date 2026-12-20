@@ -34,7 +34,6 @@ case ${1:-} in
     out=${3:?}
     [[ $(uname -m) == "$arch" ]] || die "extensions resolve natively, not $arch on $(uname -m)"
     case $arch in x86_64) platform=amd64 ;; aarch64) platform=arm64 ;; *) die "no job for $arch" ;; esac
-    dnf install -y --setopt=install_weak_deps=False podman skopeo fuse-overlayfs jq python3 >/dev/null
     read -r -a images <<< "${T_INPUT_IMAGES:-}"
     explicit=true
     if ((${#images[@]} == 0)); then

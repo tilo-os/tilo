@@ -9770,12 +9770,45 @@ dispatch_inputs = { revision = "" }
 [check.matrix]
 arch = ["x86_64", "aarch64"]
 
+# Native software playback of an isolated, signed codec candidate. The VM
+# gets no publishing credentials, and exports no package content.
+[[check]]
+name = "codec-consumer-{arch}"
+requires = ["arch={arch}"]
+egress = { to = ["code.tilo.so:443"], pinned = true }
+cargo = "build --locked -p tilo-extension --example qualify_codecs -p tilo-crypto --bin tilo-crypto"
+run = """
+cargo build --locked -p tilo-extension --example qualify_codecs -p tilo-crypto --bin tilo-crypto
+install -D "$CARGO_TARGET_DIR/debug/examples/qualify_codecs" /target/codec-consumer/{arch}/qualify
+install -D "$CARGO_TARGET_DIR/debug/tilo-crypto" /target/codec-consumer/{arch}/tilo-crypto
+"""
+outputs = ["/target/codec-consumer/{arch}/**"]
+default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
+[[check]]
+name = "codec-playback-{arch}"
+requires = ["disk-100g", "arch={arch}"]
+needs = ["codec-consumer-{arch}"]
+image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
+isolation = "vm"
+egress = { to = ["0.0.0.0/0", "::/0"] }
+run = "bash tools/extensions/qualify.sh {arch}"
+dispatch_inputs = { source = "candidate", manifest_gzip_base64 = "", signature = "" }
+cache = false
+default = false
+timeout_secs = 1200
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
 [[check]]
 name = "extension-manifests-{arch}"
-# dnf installs from Fedora's mirrors, which are no fixed host list.
+# The pinned assembler supplies the container tools. The OS inside the
+# container resolves the packages from the publishers' changing mirrors.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/extension-manifests.sh resolve {arch} /target/extension-manifests/{arch}"
-needs = ["signing-tools"]
+image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 # The extensions resolve with the native package manager, so each architecture's manifests are
 # resolved on a node of that architecture.
 requires = ["disk-100g", "arch={arch}"]

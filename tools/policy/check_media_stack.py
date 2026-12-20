@@ -53,6 +53,7 @@ CISCO_ENVIRONMENTS = {
     "os/Containerfile.builder": "the CI builder image; runs install-build-deps.sh's test profile",
     "dist/dev/Containerfile.fedora44": "the developer distrobox, built on the developer's own machine",
     "os/dev/linux-vm-e2e.sh": "installs into the throwaway CI container of the Linux VM test",
+    "tools/extensions/qualify.sh": "the isolated playback VM tests a signed opt-in pack and exports no image",
 }
 # Shipped images whose final stage installs from live Fedora repositories
 # rather than the frozen snapshot. Every entry must exist.

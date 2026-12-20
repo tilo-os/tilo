@@ -387,10 +387,31 @@ signature are retained as outputs of that CI run. Download the pair with
 `media-codecs.json.sig`. A normal publication exports only the checksums of
 the resolved inputs.
 
-Qualification must use the real
-consumer's signature, upstream-package and compatibility checks before a
-synthetic encode/decode or encrypted-session test; a test key is not evidence
-of image admission. A passing HEVC or VP8 test does not qualify H.264 or AirPlay.
+Run the playback check with the exact pair. It downloads packages from
+their publishers into a disposable container in a native test VM. Use only
+the signed public manifest and its detached signature as inputs. They
+appear in the run log.
+
+```sh
+arch=aarch64
+file=candidate/target/extension-results/$arch/media-codecs.json
+t test "codec-playback-$arch" \
+  --input "manifest_gzip_base64=$(gzip -nc "$file" | base64 | tr -d '\n')" \
+  --input "signature=$(cat "$file.sig")"
+```
+
+The check verifies the manifest before pulling the pinned OS image. In that
+image, the test supplies the pair at the catalogue URL to the current
+extension helper. The helper checks the signature with the image's trust
+key, matches the RPM base and fetches the packages. The check merges the
+extension, plays a synthetic H.264 clip, exercises an encrypted AirPlay
+session over loopback and checks removal. The VM discards the packages.
+After publication, download the public pair and repeat with those files
+and `--input source=feed`. This invokes the image's own installer against
+the public feed and checks the installed bytes against the supplied pair.
+
+This covers software playback. Qualify hardware decoding on the device
+itself and check activation across a reboot before a device release.
 
 Later promotion is a separate explicit run of the same immutable image
 and the same reviewed hash with publishing turned on (the default), so
