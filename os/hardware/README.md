@@ -11,6 +11,31 @@ of a vendor's laptops gets its own profile. See
 [Snapdragon X laptop generations](../../docs/snapdragon-x-laptop-generation.md)
 for the firmware identifiers and upstream dependencies to check.
 
+## Write a downloaded test image
+
+Choose the exact model and board revision first. Check the downloaded
+`.img.zst` against its published SHA-256 before opening it. Stop if the
+checksum differs. These are development disks. Keep your original boot
+media and use a spare card or external drive you can erase.
+
+With Imager built from this checkout, you can skip the separate unpacking
+step in the examples below. From the repository root on Linux, run
+
+```sh
+t build --locked --profile lounge-local -p imager --bin imager
+./target/lounge-local/imager
+```
+
+Choose **Browse** and open the `.img.zst` file. Imager unpacks a temporary
+copy on this computer before you choose a drive. Allow up to 16 GiB for a
+board image or 64 GiB for a laptop image. Cancelling here leaves the drive
+untouched. Check the expanded size, drive model and capacity before confirming.
+**Writing erases the entire destination.**
+
+Local images can only be written as supplied. Opening one does not enable
+guided installation or establish who published it. To check the expanded
+SHA-256 independently, follow the manual unpacking steps below.
+
 ## Apple silicon development
 
 M1–M4 Macs have no qualified Tilo installer. The standard ARM64 kernel uses

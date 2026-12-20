@@ -949,8 +949,8 @@ fn usb_images_with_the_same_version_keep_the_target_through_review() {
 fn release_download_is_local_visible_and_cancellable() {
     {
         let (mut app, _doc) = seeded_app();
-        app.release_download = Some(ReleaseDownload {
-            index: 0,
+        app.preparation = Some(ImagePreparation {
+            source: Preparing::Release(0),
             control: crate::release::DownloadControl::default(),
         });
 
@@ -1006,9 +1006,9 @@ fn release_download_is_local_visible_and_cancellable() {
             "the download is published with its cancel"
         );
 
-        app.cancel_release_download().unwrap();
+        app.cancel_preparation().unwrap();
         assert!(
-            app.release_download
+            app.preparation
                 .as_ref()
                 .is_some_and(|download| download.control.is_cancelled())
         );
@@ -1018,8 +1018,8 @@ fn release_download_is_local_visible_and_cancellable() {
         let mut host = TestHost::capture(Some("source"));
         host.with_widget::<ImagerApp, _>(|app| {
             app.releases = crate::model::sample_releases();
-            app.release_download = Some(ReleaseDownload {
-                index: 0,
+            app.preparation = Some(ImagePreparation {
+                source: Preparing::Release(0),
                 control: crate::release::DownloadControl::default(),
             });
         })
@@ -1042,12 +1042,12 @@ fn release_download_is_local_visible_and_cancellable() {
         };
         assert!(ImagerApp::download_status(&progress).contains("25%"));
 
-        app.release_download = Some(ReleaseDownload {
-            index: 0,
+        app.preparation = Some(ImagePreparation {
+            source: Preparing::Release(0),
             control: crate::release::DownloadControl::default(),
         });
         app.finish_release_download(Err("Tilo installer download cancelled.".into()));
-        assert!(app.release_download.is_none());
+        assert!(app.preparation.is_none());
         assert!(app.status.contains("cancelled"));
         assert!(
             !app.published_rows()
@@ -1175,6 +1175,65 @@ fn erase_and_write_presses_the_drives_name_confirmed_write() {
     assert_eq!(app.step, Step::Confirm);
     assert_eq!(app.progress.phase, JobPhase::Idle);
     assert!(app.job_control.is_none());
+}
+
+#[test]
+fn local_archive_review_uses_the_expanded_file_and_never_offers_installation() {
+    use ruzstd::encoding::{CompressionLevel, compress_to_vec};
+    use std::io::{Read, Seek};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tilo.img.zst");
+    let mut disk = vec![0_u8; 3 * 1024 * 1024];
+    disk[..4].copy_from_slice(b"Tilo");
+    let archive = compress_to_vec(disk.as_slice(), CompressionLevel::Fastest);
+    std::fs::write(&path, &archive).unwrap();
+    let mut host = TestHost::capture(Some("source"));
+    let settle = |host: &mut TestHost| {
+        assert!(
+            host.harness()
+                .wait_until(tilo_test_env::hang_bound(), |driver| {
+                    driver.targets().contains_key("imager.browse")
+                })
+        );
+    };
+    // A late worker answer after Cancel cannot replace the reviewed source.
+    host.with_widget::<ImagerApp, _>(|app| {
+        app.apply_command(Command::Dropped(path.clone()));
+        assert!(!app.can_advance(Step::Source));
+        app.cancel_preparation().unwrap();
+    })
+    .unwrap();
+    settle(&mut host);
+    assert!(host.state().source.is_none());
+
+    host.with_widget::<ImagerApp, _>(|app| {
+        app.take_chosen_image(Some(chosen_handle(&path))).unwrap();
+    })
+    .unwrap();
+    settle(&mut host);
+    let source = host.state().source.unwrap();
+    assert_eq!(source.size, disk.len() as u64);
+    assert_eq!(source.name, "tilo.img.zst");
+    assert!(!source.installable);
+    assert!(source.expected_sha256.is_none());
+    std::fs::write(&path, b"replaced").unwrap();
+    let app = host.surface_mut::<ImagerApp>();
+    assert!(!app.customizable());
+    app.advance();
+    assert_eq!(app.step, Step::Drive);
+    let mut target = crate::model::sample_targets().remove(0);
+    target.size = archive.len() as u64;
+    let request = app.write_request(source, target, None).unwrap();
+    assert_eq!(
+        crate::write::begin_job(&request, ""),
+        crate::write::JobStart::TooSmall
+    );
+    let mut reviewed = request.source_file.unwrap().try_clone().unwrap();
+    reviewed.rewind().unwrap();
+    let mut bytes = Vec::new();
+    reviewed.read_to_end(&mut bytes).unwrap();
+    assert_eq!(bytes.len(), disk.len());
+    assert_eq!(bytes.iter().zip(&disk).position(|(a, b)| a != b), None);
 }
 
 fn chosen_handle(path: &std::path::Path) -> tilo_process_services::portal::ChosenHandle {

@@ -124,7 +124,7 @@ tar.workspace = true
 reqwest = { workspace = true, features = ["blocking"] }
 tilo-net = { path = "../../crates/platform/tilo-net", features = ["blocking"] }
 # Pure Rust, so no C decoder has to link.
-ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
+ruzstd = { version = "0.9.1", default-features = false, features = ["std", "hash"] }
 vello.workspace = true
 winit.workspace = true
 taffy.workspace = true

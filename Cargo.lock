@@ -12917,6 +12917,9 @@ name = "ruzstd"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
+dependencies = [
+ "twox-hash",
+]
 
 [[package]]
 name = "ryu"
@@ -27798,6 +27801,7 @@ dependencies = [
  "rustix 1.1.6",
  "rustls",
  "rustls-pki-types",
+ "ruzstd",
  "scopeguard",
  "sec1 0.7.3",
  "sec1 0.8.1",

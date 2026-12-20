@@ -183,6 +183,7 @@ rustix-d585fab2519d2d1 = { package = "rustix", version = "0.38", features = ["fs
 rustix-dff4ba8e3ae991db = { package = "rustix", version = "1", features = ["event", "fs", "mm", "mount", "net", "param", "pipe", "process", "stdio", "system", "termios", "thread", "time"] }
 rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
 rustls-pki-types = { version = "1", features = ["std"] }
+ruzstd = { version = "0.9", default-features = false, features = ["hash", "std"] }
 scopeguard = { version = "1" }
 sec1-c38e5c1d305a1b54 = { package = "sec1", version = "0.8", features = ["ctutils", "pem", "std", "subtle"] }
 sec1-ca01ad9e24f5d932 = { package = "sec1", version = "0.7", features = ["pem", "std", "subtle"] }
@@ -422,6 +423,7 @@ rustix-d585fab2519d2d1 = { package = "rustix", version = "0.38", features = ["fs
 rustix-dff4ba8e3ae991db = { package = "rustix", version = "1", features = ["event", "fs", "mm", "mount", "net", "param", "pipe", "process", "stdio", "system", "termios", "thread", "time"] }
 rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
 rustls-pki-types = { version = "1", features = ["std"] }
+ruzstd = { version = "0.9", default-features = false, features = ["hash", "std"] }
 scopeguard = { version = "1" }
 sec1-c38e5c1d305a1b54 = { package = "sec1", version = "0.8", features = ["ctutils", "pem", "std", "subtle"] }
 sec1-ca01ad9e24f5d932 = { package = "sec1", version = "0.7", features = ["pem", "std", "subtle"] }

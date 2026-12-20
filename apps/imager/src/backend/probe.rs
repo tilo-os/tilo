@@ -373,6 +373,11 @@ fn collect_parts(children: &[BlockDevice], out: &mut Vec<TargetPartition>, is_sy
 /// One opened file: its on-disk size, identity and, for an ISO, the volume label read from the
 /// file. `None` if the path does not exist or cannot be read.
 pub fn inspect_source(path: &Path) -> Option<Source> {
+    let mut file = open_image(path)?;
+    inspect_source_file(&mut file, path)
+}
+
+pub(crate) fn open_image(path: &Path) -> Option<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -381,14 +386,31 @@ pub fn inspect_source(path: &Path) -> Option<Source> {
         // The path may be a FIFO: reach the held-file type check without waiting for a writer.
         options.custom_flags(libc::O_NONBLOCK);
     }
-    let mut file = options.open(path).ok()?;
-    inspect_source_file(&mut file, path)
+    options.open(path).ok()
 }
 
 /// [`inspect_source`] for a file the host already opened for the app, named by `path`: the
 /// descriptor is what the host handed it, so a sandboxed app reads the chosen image without a
 /// path its own kernel could resolve.
 pub fn inspect_source_file(file: &mut std::fs::File, path: &Path) -> Option<Source> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    // Local files have no release-catalog provenance, so even a Tilo-looking name is write-only.
+    let looks_like_image = matches!(ext.as_str(), "iso" | "img" | "raw" | "bin" | "dd");
+    if !looks_like_image {
+        return None;
+    }
+
+    inspect_expanded_file(file, path)
+}
+
+/// Inspect raw bytes, including a temporary file after decompression. The
+/// chooser reference may name an archive, so it is never opened here.
+pub(crate) fn inspect_expanded_file(file: &mut std::fs::File, path: &Path) -> Option<Source> {
     let meta = file.metadata().ok()?;
     if !meta.is_file() {
         return None;
@@ -399,12 +421,6 @@ pub fn inspect_source_file(file: &mut std::fs::File, path: &Path) -> Option<Sour
         .and_then(|n| n.to_str())
         .unwrap_or("image")
         .to_string();
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-
     let label = read_iso_label_file(file)
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| {
@@ -413,12 +429,6 @@ pub fn inspect_source_file(file: &mut std::fs::File, path: &Path) -> Option<Sour
                 .unwrap_or("image")
                 .to_string()
         });
-
-    // Local files have no release-catalog provenance, so even a Tilo-looking name is write-only.
-    let looks_like_image = matches!(ext.as_str(), "iso" | "img" | "raw" | "bin" | "dd");
-    if !looks_like_image {
-        return None;
-    }
 
     Some(Source {
         kind: SourceKind::IsoFile,

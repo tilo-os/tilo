@@ -868,7 +868,7 @@ doc = false
 "rusty-fork-0_3_1" = { package = "rusty-fork", version = "^0.3.1", default-features = false, features = ["timeout", "wait-timeout"] }
 "rustybuzz-0_20_1" = { package = "rustybuzz", version = "^0.20.1", default-features = false, features = ["default", "std"] }
 "rustypipe-0_11_4" = { package = "rustypipe", path = "../../vendor/rustypipe", default-features = false, features = ["rustls-no-provider"] }
-"ruzstd-0_9_1" = { package = "ruzstd", version = "^0.9.1", default-features = false, features = ["std"] }
+"ruzstd-0_9_1" = { package = "ruzstd", version = "^0.9.1", default-features = false, features = ["hash", "std"] }
 "ryu-1_0_23" = { package = "ryu", version = "^1.0.23", default-features = false, features = [] }
 "safe_arch-0_7_4" = { package = "safe_arch", version = "^0.7.4", default-features = false, features = ["bytemuck", "default"] }
 "salsa20-0_10_2" = { package = "salsa20", version = "^0.10.2", default-features = false, features = [] }
@@ -2179,6 +2179,7 @@ doc = false
 "rustls-webpki-0_103_17" = { package = "rustls-webpki", version = "^0.103.17", default-features = false, features = ["alloc", "ring", "std"] }
 "rustversion-1_0_22" = { package = "rustversion", version = "^1.0.22", default-features = false, features = [] }
 "rustybuzz-0_20_1" = { package = "rustybuzz", version = "^0.20.1", default-features = false, features = ["default", "std"] }
+"ruzstd-0_9_1" = { package = "ruzstd", version = "^0.9.1", default-features = false, features = ["hash", "std"] }
 "ryu-1_0_23" = { package = "ryu", version = "^1.0.23", default-features = false, features = [] }
 "safe_arch-0_7_4" = { package = "safe_arch", version = "^0.7.4", default-features = false, features = ["bytemuck", "default"] }
 "salsa20-0_11_0" = { package = "salsa20", version = "^0.11.0", default-features = false, features = [] }
@@ -2408,6 +2409,7 @@ doc = false
 "try-lock-0_2_5" = { package = "try-lock", version = "^0.2.5", default-features = false, features = [] }
 "ttf-parser-0_25_1" = { package = "ttf-parser", version = "^0.25.1", default-features = false, features = ["apple-layout", "core_maths", "default", "glyph-names", "gvar-alloc", "no-std-float", "opentype-layout", "std", "variable-fonts"] }
 "tungstenite-0_28_0" = { package = "tungstenite", version = "^0.28.0", default-features = false, features = ["__rustls-tls", "data-encoding", "handshake", "http", "httparse", "rustls", "rustls-pki-types", "sha1"] }
+"twox-hash-2_1_4" = { package = "twox-hash", version = "^2.1.4", default-features = false, features = ["xxhash64"] }
 "type-map-0_5_1" = { package = "type-map", version = "^0.5.1", default-features = false, features = [] }
 "typed-path-0_12_3" = { package = "typed-path", version = "^0.12.3", default-features = false, features = ["default", "std"] }
 "typeid-1_0_3" = { package = "typeid", version = "^1.0.3", default-features = false, features = [] }
@@ -6135,6 +6137,7 @@ doc = false
 "rustls-webpki-0_103_17" = { package = "rustls-webpki", version = "^0.103.17", default-features = false, features = ["alloc", "ring", "std"] }
 "rustversion-1_0_22" = { package = "rustversion", version = "^1.0.22", default-features = false, features = [] }
 "rustybuzz-0_20_1" = { package = "rustybuzz", version = "^0.20.1", default-features = false, features = ["default", "std"] }
+"ruzstd-0_9_1" = { package = "ruzstd", version = "^0.9.1", default-features = false, features = ["hash", "std"] }
 "ryu-1_0_23" = { package = "ryu", version = "^1.0.23", default-features = false, features = [] }
 "salsa20-0_11_0" = { package = "salsa20", version = "^0.11.0", default-features = false, features = [] }
 "same-file-1_0_6" = { package = "same-file", version = "^1.0.6", default-features = false, features = [] }
@@ -6256,6 +6259,7 @@ doc = false
 "try-lock-0_2_5" = { package = "try-lock", version = "^0.2.5", default-features = false, features = [] }
 "ttf-parser-0_25_1" = { package = "ttf-parser", version = "^0.25.1", default-features = false, features = ["apple-layout", "core_maths", "default", "glyph-names", "gvar-alloc", "no-std-float", "opentype-layout", "std", "variable-fonts"] }
 "tungstenite-0_28_0" = { package = "tungstenite", version = "^0.28.0", default-features = false, features = ["__rustls-tls", "data-encoding", "handshake", "http", "httparse", "rustls", "rustls-pki-types", "sha1"] }
+"twox-hash-2_1_4" = { package = "twox-hash", version = "^2.1.4", default-features = false, features = ["xxhash64"] }
 "typeid-1_0_3" = { package = "typeid", version = "^1.0.3", default-features = false, features = [] }
 "typenum-1_20_1" = { package = "typenum", version = "^1.20.1", default-features = false, features = ["const-generics"] }
 "typetag-0_2_23" = { package = "typetag", version = "^0.2.23", default-features = false, features = [] }

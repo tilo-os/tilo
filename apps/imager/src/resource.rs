@@ -60,7 +60,12 @@ impl Imager {
 }
 
 impl Imager {
-    fn remember(&mut self, source: Source) {
+    fn remember(&mut self, mut source: Source) {
+        // An anonymous expansion has no lasting identity. Reopen the archive
+        // through the chooser and review a fresh expansion on every use.
+        if crate::model::is_image_archive(std::path::Path::new(&source.path)) {
+            source.identity = None;
+        }
         let rank = self
             .recent
             .iter()
@@ -182,7 +187,7 @@ pub enum ImagerEffect {
         #[param("Absolute paths of folders on this computer, each brought under its own name")]
         folders: Vec<tilo_resource::AbsolutePath>,
     },
-    /// Cancel the installer download; what was verified is kept for resume.
+    /// Cancel image preparation. Verified download data stays available for resume.
     #[effect(kind = "outside", on = InstallerDownload)]
     CancelDownload,
     /// Choose a Tilo release to write; one not on this machine yet is downloaded and verified first.

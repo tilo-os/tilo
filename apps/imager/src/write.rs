@@ -548,6 +548,11 @@ fn reviewed_source(
 ) -> io::Result<crate::backend::write::helper::ReviewedSource> {
     let file = match &req.source_file {
         Some(file) => file.try_clone()?,
+        None if crate::model::is_image_archive(Path::new(&req.source.path)) => {
+            return Err(io::Error::other(
+                "Reopen the compressed image before writing.",
+            ));
+        }
         None if tilo_process_services::portal::is_document_reference(Path::new(
             &req.source.path,
         )) =>

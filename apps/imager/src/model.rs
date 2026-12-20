@@ -64,6 +64,12 @@ pub struct Source {
     pub expected_sha256: Option<String>,
 }
 
+pub(crate) fn is_image_archive(path: &std::path::Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.to_ascii_lowercase().ends_with(".img.zst"))
+}
+
 impl Source {
     /// Stable identity of a reviewed source. Prefer immutable digest, then
     /// platform identity, then the canonical path/name fallback.

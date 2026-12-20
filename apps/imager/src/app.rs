@@ -92,7 +92,7 @@ pub struct ImagerApp {
     close_intent: bool,
     write_mark: Option<(u64, tilo_process_services::time::Instant)>,
     write_reply: Option<Reply>,
-    release_download: Option<ReleaseDownload>,
+    preparation: Option<ImagePreparation>,
     export_dialog: ExportDialog,
     export_after_sync: bool,
     shot_confirmation_ready: bool,
@@ -158,7 +158,7 @@ impl ImagerApp {
             close_intent: false,
             write_mark: None,
             write_reply: None,
-            release_download: None,
+            preparation: None,
             export_dialog: ExportDialog::new(),
             export_after_sync: false,
             shot_confirmation_ready: false,
@@ -206,7 +206,13 @@ impl ImagerApp {
 
     fn can_advance_with_writer(&self, from: Step, writer_available: bool) -> bool {
         match from {
-            Step::Source => self.source.is_some(),
+            Step::Source => {
+                self.preparation.is_none()
+                    && self.source.as_ref().is_some_and(|source| {
+                        !crate::model::is_image_archive(std::path::Path::new(&source.path))
+                            || self.held_image(source).is_some()
+                    })
+            }
             Step::Drive => self.selected.is_some() && self.image_fits(),
             Step::Customize => true,
             Step::Confirm => {
@@ -417,15 +423,8 @@ impl ImagerApp {
                 let name = opened.display_name().to_owned();
                 let (file, reference) = opened.into_parts();
                 let reference = reference.unwrap_or_else(|| std::path::PathBuf::from(&name));
-                let mut file = file.into_std();
-                if let Some(source) =
-                    crate::backend::probe::inspect_source_file(&mut file, &reference)
-                {
-                    app.source_file = Some((source.id(), std::sync::Arc::new(file)));
-                    app.select_source(&source);
-                } else {
-                    let message = crate::setup::strings::t("imager-image-unreadable");
-                    app.fail_status(&message);
+                if let Err(error) = app.open_image(file.into_std(), reference) {
+                    app.fail_status(&error);
                 }
                 app.dirty = true;
             },
@@ -596,10 +595,13 @@ impl ImagerApp {
                 self.profile.enroll_local_identity
             ),
         };
-        let download = self
-            .release_progress()
-            .and_then(|progress| progress.completed.zip(progress.total))
-            .map(|(done, total)| done.saturating_mul(100).checked_div(total).unwrap_or(0));
+        let download = self.preparation_progress().and_then(|progress| {
+            let done = progress.completed?;
+            Some(match progress.total {
+                Some(total) => done.saturating_mul(100).checked_div(total).unwrap_or(0),
+                None => done,
+            })
+        });
         format!(
             "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:.0}|{:?}|{}|{}|{}|{}|{}|{}",
             self.step,
@@ -615,11 +617,11 @@ impl ImagerApp {
                 .collect::<Vec<_>>(),
             self.selected,
             self.downloading_release(),
-            self.release_progress()
+            self.preparation_progress()
                 .as_ref()
                 .map(|progress| progress.phase.as_str()),
             download,
-            self.release_download
+            self.preparation
                 .as_ref()
                 .map(|download| &download.control)
                 .map(crate::release::DownloadControl::is_cancelled),
@@ -695,6 +697,12 @@ impl ImagerApp {
 
     fn footer(&self) -> Row {
         let mut row = Row::new().no_wrap();
+        if self.step == Step::Source && self.preparation.is_none() {
+            row = row.push(Box::new(
+                self.button("imager.browse", "imager-browse", Command::PickFile)
+                    .control_size(ControlSize::Large),
+            ));
+        }
         if matches!(self.step, Step::Drive | Step::Customize | Step::Confirm) {
             row = row.push(Box::new(
                 self.button("imager.back", "installer-preview-back", Command::Back)
@@ -793,6 +801,14 @@ impl ImagerApp {
         self.recent
             .iter()
             .enumerate()
+            // Archived entries describe the previous expansion. Show the new
+            // review (and its actual size) instead when the path is reused.
+            .filter(|(_, recent)| {
+                !self.source.as_ref().is_some_and(|current| {
+                    current.path == recent.path
+                        && crate::model::is_image_archive(std::path::Path::new(&current.path))
+                })
+            })
             .filter(|(_, recent)| !self.releases().iter().any(|r| r.matches_source(recent)))
             .map(|(i, _)| i)
             .take(3)
@@ -832,6 +848,31 @@ impl ImagerApp {
 
     fn source_body(&self) -> Column {
         let mut body = layout::body(&CATALOG.t("imager-page-choose-image"));
+        if let Some(ImagePreparation {
+            source: Preparing::Archive(name),
+            control,
+        }) = &self.preparation
+        {
+            let detail = if control.is_cancelled() {
+                CATALOG.t("imager-unpack-stopping")
+            } else {
+                self.preparation_progress()
+                    .as_ref()
+                    .map_or_else(|| CATALOG.t("imager-unpacking"), Self::download_status)
+            };
+            return body.push(Box::new(
+                ListRow::new("imager.unpack", name)
+                    .two_line_title()
+                    .icon(Icon::Disc3)
+                    .secondary(detail)
+                    .action(
+                        Icon::X,
+                        CATALOG.t("installer-preview-cancel"),
+                        self.presses(ImagerEffect::CancelDownload),
+                    )
+                    .with_enabled(!control.is_cancelled()),
+            ));
+        }
         if let Some(source) = &self.source
             && !self.source_listed(source)
         {
@@ -840,6 +881,7 @@ impl ImagerApp {
                 CATALOG.t("imager-section-selected-image"),
                 vec![Box::new(
                     ListRow::new("imager.selected", &source.name)
+                        .two_line_title()
                         .icon(Icon::Disc3)
                         .secondary(&secondary)
                         .meta(fmt_size(source.size))
@@ -851,9 +893,10 @@ impl ImagerApp {
         let mixed = self
             .releases()
             .windows(2)
-            .any(|pair| pair[0].architecture != pair[1].architecture);
+            .any(|pair| pair[0].target_name() != pair[1].target_name());
         if self.media_destination == crate::release::MediaDestination::Unspecified
             && !self.releases().is_empty()
+            && (mixed || cfg!(target_os = "macos"))
         {
             let hint = if cfg!(target_os = "macos") {
                 "imager-usb-target-mac"
@@ -877,10 +920,9 @@ impl ImagerApp {
         )));
         let sink = Rc::clone(&self.commands);
         body = body.push(Box::new(
-            DropZone::new("imager.drop", crate::setup::strings::t("imager-drop-title"))
+            DropZone::new("imager.drop", CATALOG.t("imager-drop-here"))
                 .message(crate::setup::strings::t("imager-drop-message"))
                 .icon(Icon::Download)
-                .with_action(self.button("imager.browse", "imager-browse", Command::PickFile))
                 .on_files(move |files| {
                     if let Some(file) = files.into_iter().next() {
                         sink.borrow_mut().push(Command::Dropped(file));
@@ -905,6 +947,7 @@ impl ImagerApp {
                     let secondary = self.source_secondary(source);
                     Some(Box::new(
                         ListRow::new(format!("imager.recent.{index}"), &source.name)
+                            .two_line_title()
                             .icon(Icon::Disc3)
                             .secondary(&secondary)
                             .meta(fmt_size(source.size))
@@ -933,7 +976,7 @@ impl ImagerApp {
         };
         let downloading = self.downloading_release() == Some(index);
         let secondary = if downloading {
-            let progress = self.release_progress();
+            let progress = self.preparation_progress();
             let stage = progress.as_ref().map_or_else(
                 || crate::setup::strings::t("imager-stage-preparing"),
                 |progress| {
@@ -945,7 +988,7 @@ impl ImagerApp {
                 },
             );
             match self
-                .release_progress()
+                .preparation_progress()
                 .and_then(|progress| progress.completed.zip(progress.total))
             {
                 Some((done, total)) if total > 0 => CATALOG.t_args(
@@ -978,16 +1021,18 @@ impl ImagerApp {
             )
         };
         let mut row = ListRow::new(format!("imager.release.{}", release.selection_id()), title)
+            .two_line_title()
             .icon(if release.local_path.is_empty() {
                 Icon::CloudDownload
             } else {
                 Icon::Disc3
             })
             .secondary(secondary)
+            .secondary_lines(3)
             .meta(fmt_size(release.size))
             .selected(self.release_selected(index))
             .checked(self.release_selected(index))
-            .with_enabled(self.release_download.is_none() || downloading);
+            .with_enabled(self.preparation.is_none() || downloading);
         row = if downloading {
             row.on_activate(self.presses(ImagerEffect::CancelDownload))
                 .action(
@@ -1396,16 +1441,31 @@ impl ImagerApp {
 }
 
 const WRITE_JOB: &str = "image-write";
-const RELEASE_DOWNLOAD: &str = "release-download";
-struct ReleaseDownload {
-    index: usize,
+const IMAGE_PREPARATION: &str = "release-download";
+enum Preparing {
+    Release(usize),
+    Archive(String),
+}
+
+struct ImagePreparation {
+    source: Preparing,
     control: crate::release::DownloadControl,
 }
+
+impl Drop for ImagePreparation {
+    fn drop(&mut self) {
+        self.control.cancel();
+    }
+}
+
 impl ImagerApp {
     fn downloading_release(&self) -> Option<usize> {
-        self.release_download
+        self.preparation
             .as_ref()
-            .map(|download| download.index)
+            .and_then(|download| match download.source {
+                Preparing::Release(index) => Some(index),
+                Preparing::Archive(_) => None,
+            })
     }
     fn writer(&self) -> crate::write::WriteBackend {
         crate::write::WriteBackend::for_window(self.live)
@@ -1416,6 +1476,13 @@ impl ImagerApp {
         }
     }
     fn select_source(&mut self, src: &Source) {
+        if self
+            .source_file
+            .as_ref()
+            .is_some_and(|(id, _)| *id != src.id())
+        {
+            self.source_file = None;
+        }
         if !self.source_is_official(src) {
             self.action = Action::Flash;
         }
@@ -1448,6 +1515,7 @@ impl ImagerApp {
             FileFilter::new(&crate::setup::strings::t("imager-picker-images"))
                 .glob("*.iso")
                 .glob("*.img")
+                .glob("*.img.zst")
                 .glob("*.raw")
                 .mimetype("application/x-iso9660-image"),
         )
@@ -1462,20 +1530,100 @@ impl ImagerApp {
             return Ok(Effected::done());
         };
         let reference = chosen.reference().to_path_buf();
-        let mut file = chosen.into_file().into_std();
-        if let Some(source) = crate::backend::probe::inspect_source_file(&mut file, &reference) {
-            self.source_file = Some((source.id(), std::sync::Arc::new(file)));
-            self.select_source(&source);
-            Ok(Effected::done())
-        } else {
-            let message = crate::setup::strings::t("imager-image-unreadable");
-            self.set_status(&message);
-            Err(message)
+        if let Err(reason) = self.open_image(chosen.into_file().into_std(), reference) {
+            self.fail_status(&reason);
+            return Err(reason);
         }
+        Ok(Effected::done())
+    }
+    fn open_image(&mut self, file: std::fs::File, path: PathBuf) -> Result<(), String> {
+        if self.preparation.is_some() {
+            return Err(CATALOG.t("imager-status-download-busy"));
+        }
+        if !crate::model::is_image_archive(&path) {
+            return self.review_file(file, &path);
+        }
+        if !file
+            .metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+        {
+            return Err(CATALOG.t("imager-image-unreadable"));
+        }
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        self.submit(Imager::CLEAR_SOURCE.invoke());
+        self.source = None;
+        self.source_file = None;
+        self.selected = None;
+        self.status_is_error = false;
+        self.set_status(&CATALOG.t("imager-unpacking"));
+        let control = crate::release::DownloadControl::default();
+        let worker = control.clone();
+        self.port.start_job(
+            IMAGE_PREPARATION,
+            move |progress| {
+                let mut reported = 0;
+                crate::release::expand_local_image(file, &worker, |bytes| {
+                    if bytes - reported >= 16 * 1024 * 1024 {
+                        reported = bytes;
+                        progress.report("unpacking", Some(bytes), None);
+                    }
+                })
+            },
+            move |app: &mut Self, result| app.finish_archive(&path, result),
+        );
+        self.preparation = Some(ImagePreparation {
+            source: Preparing::Archive(name),
+            control,
+        });
+        self.dirty = true;
+        Ok(())
+    }
+
+    fn finish_archive(&mut self, path: &std::path::Path, result: std::io::Result<std::fs::File>) {
+        let Some(job) = self.preparation.take() else {
+            return;
+        };
+        self.dirty = true;
+        if job.control.is_cancelled() {
+            self.set_status(&CATALOG.t("imager-unpack-cancelled"));
+            return;
+        }
+        let result = result.map_err(|error| {
+            CATALOG.t(match error.kind() {
+                std::io::ErrorKind::FileTooLarge => "imager-unpack-too-large",
+                std::io::ErrorKind::StorageFull => "imager-unpack-space",
+                _ => "imager-unpack-failed",
+            })
+        });
+        if let Err(error) = result.and_then(|image| self.review_file(image, path)) {
+            self.fail(&error);
+        }
+    }
+
+    fn review_file(
+        &mut self,
+        mut file: std::fs::File,
+        path: &std::path::Path,
+    ) -> Result<(), String> {
+        // Preserve the original chooser reference for reopening. Only the
+        // expanded descriptor's size and identity go to drive review.
+        let source = if crate::model::is_image_archive(path) {
+            crate::backend::probe::inspect_expanded_file(&mut file, path)
+        } else {
+            crate::backend::probe::inspect_source_file(&mut file, path)
+        }
+        .ok_or_else(|| CATALOG.t("imager-image-unreadable"))?;
+        self.source_file = Some((source.id(), std::sync::Arc::new(file)));
+        self.select_source(&source);
+        Ok(())
     }
     fn download_release(&mut self, index: usize, release: TiloRelease) {
         self.dirty = true;
-        if self.release_download.is_some() {
+        if self.preparation.is_some() {
             self.set_status(&crate::setup::strings::t("imager-status-download-busy"));
             return;
         }
@@ -1489,7 +1637,7 @@ impl ImagerApp {
         let control = crate::release::DownloadControl::default();
         let worker = control.clone();
         self.port.start_job(
-            RELEASE_DOWNLOAD,
+            IMAGE_PREPARATION,
             move |progress| {
                 crate::release::verified_image_observed(&release, &worker, &mut |event| match event
                 {
@@ -1506,21 +1654,25 @@ impl ImagerApp {
             },
             |app: &mut Self, result| app.finish_release_download(result),
         );
-        self.release_download = Some(ReleaseDownload { index, control });
+        self.preparation = Some(ImagePreparation {
+            source: Preparing::Release(index),
+            control,
+        });
     }
-    fn cancel_release_download(&mut self) -> Result<(), String> {
-        let Some(download) = &self.release_download else {
+    fn cancel_preparation(&mut self) -> Result<(), String> {
+        let Some(download) = &self.preparation else {
             return Err(crate::setup::strings::t("imager-status-no-download"));
         };
         download.control.cancel();
-        self.set_status(&crate::setup::strings::t(
-            "imager-status-download-cancelling",
-        ));
+        self.set_status(&CATALOG.t(match download.source {
+            Preparing::Release(_) => "imager-status-download-cancelling",
+            Preparing::Archive(_) => "imager-unpack-stopping",
+        }));
         self.dirty = true;
         Ok(())
     }
-    fn release_progress(&self) -> Option<JobProgress> {
-        self.port.job(RELEASE_DOWNLOAD)
+    fn preparation_progress(&self) -> Option<JobProgress> {
+        self.port.job(IMAGE_PREPARATION)
     }
     fn download_status(progress: &JobProgress) -> String {
         match progress.phase.as_str() {
@@ -1535,12 +1687,19 @@ impl ImagerApp {
                     &[("percent", tilo_ui_base::i18n::ArgValue::from(percent))],
                 )
             }
+            "unpacking" => CATALOG.t_args(
+                "imager-unpacked",
+                &[(
+                    "size",
+                    ArgValue::Text(fmt_size(progress.completed.unwrap_or(0))),
+                )],
+            ),
             "verifying" => crate::setup::strings::t("imager-status-download-verifying"),
             _ => crate::setup::strings::t("imager-status-download-preparing"),
         }
     }
     fn finish_release_download(&mut self, result: Result<Source, String>) {
-        self.release_download = None;
+        self.preparation = None;
         match result {
             Ok(source) => {
                 if let Some(release) = self
@@ -1692,6 +1851,13 @@ impl ImagerApp {
         self.dirty = true;
         Ok(())
     }
+    fn held_image(&self, source: &Source) -> Option<&std::sync::Arc<std::fs::File>> {
+        self.source_file
+            .as_ref()
+            .filter(|(id, _)| *id == source.id())
+            .map(|(_, file)| file)
+    }
+
     pub(crate) fn write_request(
         &self,
         source: Source,
@@ -1701,11 +1867,7 @@ impl ImagerApp {
         if self.source_is_official(&source) {
             self.profile.validate_media_profile()?;
         }
-        let source_file = self
-            .source_file
-            .as_ref()
-            .filter(|(id, _)| *id == source.id())
-            .map(|(_, file)| std::sync::Arc::clone(file));
+        let source_file = self.held_image(&source).cloned();
         Ok(WriteRequest {
             source,
             target,
@@ -2194,6 +2356,9 @@ impl ImagerApp {
                 Ok(Effected::done())
             }
             ImagerEffect::ChooseImage => {
+                if self.preparation.is_some() {
+                    return Err(CATALOG.t("imager-status-download-busy"));
+                }
                 self.set_status(&crate::setup::strings::t("imager-status-opening-picker"));
                 self.dirty = true;
                 Ok(
@@ -2203,11 +2368,11 @@ impl ImagerApp {
                 )
             }
             ImagerEffect::CancelDownload => {
-                self.cancel_release_download()?;
+                self.cancel_preparation()?;
                 Ok(Effected::done())
             }
             ImagerEffect::ChooseRelease { release } => {
-                if self.release_download.is_some() {
+                if self.preparation.is_some() {
                     return Err(crate::setup::strings::t("imager-status-download-busy"));
                 }
                 let Some(index) = self
@@ -2329,18 +2494,23 @@ impl ImagerApp {
                 }),
             ));
         }
-        if self.release_download.is_none() {
+        if self.preparation.is_none() {
             statuses.push(EffectStatus::unavailable(
                 ImagerEffect::CANCEL_DOWNLOAD,
                 "no_download",
                 crate::setup::strings::t("imager-status-no-download"),
             ));
-        }
-        if self.release_download.is_some() {
+        } else {
+            let reason = CATALOG.t("imager-status-download-busy");
+            statuses.push(EffectStatus::unavailable(
+                ImagerEffect::CHOOSE_IMAGE,
+                "download_busy",
+                reason.clone(),
+            ));
             statuses.push(EffectStatus::unavailable(
                 ImagerEffect::CHOOSE_RELEASE,
                 "download_busy",
-                crate::setup::strings::t("imager-status-download-busy"),
+                reason,
             ));
         }
         if self.job_control.is_none() {
@@ -2383,13 +2553,18 @@ impl ImagerApp {
                 )],
             ),
         ));
-        if let Some(download) = &self.release_download {
-            let name = self
-                .releases
-                .get(download.index)
-                .map(TiloRelease::display_name)
-                .unwrap_or_default();
-            let detail = self.release_progress().map_or_else(
+        if let Some(download) = &self.preparation {
+            let (title, name) = match &download.source {
+                Preparing::Release(index) => (
+                    "imager-row-download",
+                    self.releases
+                        .get(*index)
+                        .map(TiloRelease::display_name)
+                        .unwrap_or_default(),
+                ),
+                Preparing::Archive(name) => ("imager-row-unpack", name.clone()),
+            };
+            let detail = self.preparation_progress().map_or_else(
                 || crate::setup::strings::t("imager-stage-preparing"),
                 |progress| Self::download_status(&progress),
             );
@@ -2397,7 +2572,7 @@ impl ImagerApp {
                 LiveRow::typed::<InstallerDownload>(
                     "imager.download",
                     crate::setup::strings::t_args(
-                        "imager-row-download",
+                        title,
                         &[("name", tilo_ui_base::i18n::ArgValue::Text(name))],
                     ),
                 )
@@ -2529,13 +2704,21 @@ impl ImagerApp {
             Command::PickFile => {
                 self.port.presses().press(ImagerEffect::ChooseImage);
             }
-            Command::Dropped(path) => match crate::backend::probe::inspect_source(&path) {
-                Some(source) => self.select_source(&source),
-                None => self.fail(&crate::setup::strings::t("imager-image-unreadable")),
-            },
+            Command::Dropped(path) => {
+                let result = crate::backend::probe::open_image(&path)
+                    .ok_or_else(|| CATALOG.t("imager-image-unreadable"))
+                    .and_then(|file| self.open_image(file, path));
+                if let Err(message) = result {
+                    self.fail(&message);
+                }
+            }
             Command::Recent(index) => {
                 if let Some(source) = self.recent.get(index).cloned() {
-                    self.select_source(&source)
+                    if crate::model::is_image_archive(std::path::Path::new(&source.path)) {
+                        self.restore(std::path::Path::new(&source.path));
+                    } else {
+                        self.select_source(&source);
+                    }
                 }
             }
             Command::Back => self.back(),
@@ -2640,7 +2823,7 @@ impl Widget for ImagerApp {
             self.seeded = true;
         }
 
-        if let Some(progress) = self.release_progress() {
+        if let Some(progress) = self.preparation_progress() {
             self.status = Self::download_status(&progress);
         }
         self.drain_job();
@@ -2841,7 +3024,7 @@ impl Widget for ImagerApp {
     fn needs_animation_frame(&self) -> bool {
         self.close_requested
             || self.job_control.is_some()
-            || self.release_download.is_some()
+            || self.preparation.is_some()
             || self
                 .composed
                 .element()
@@ -2852,7 +3035,7 @@ impl Widget for ImagerApp {
         self.report_export.pending()
             || self.close_requested
             || self.job_control.is_some()
-            || self.release_download.is_some()
+            || self.preparation.is_some()
     }
 }
 

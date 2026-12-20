@@ -802,44 +802,78 @@ fn unpack_image(
     let mut staging = cache
         .staging()
         .map_err(|error| cache_message("Tilo installer", error))?;
-    let expanded = &mut staging.file;
-    let sparse = enable_sparse(expanded);
-    let mut decoder = ZstdFrames::new(BufReader::new(compressed)).take(size.saturating_add(1));
-    let mut buffer = vec![0_u8; 1024 * 1024].into_boxed_slice();
-    let mut written = 0_u64;
-    let mismatch = "The expanded Tilo installer did not match its signed catalog.";
-    let unpack_error = |error| format!("Could not unpack the Tilo installer: {error}");
-    loop {
-        if control.is_cancelled() {
-            return Err("Tilo installer download cancelled.".into());
-        }
-        let read = decoder.read(&mut buffer).map_err(unpack_error)?;
-        if read == 0 {
-            break;
-        }
-        let chunk = buffer.get(..read).ok_or(mismatch)?;
-        written = written
-            .checked_add(read as u64)
-            .filter(|&n| n <= size)
-            .ok_or(mismatch)?;
-        if sparse && chunk.iter().all(|&byte| byte == 0) {
-            expanded
-                .seek(SeekFrom::Start(written))
-                .map_err(unpack_error)?;
-        } else {
-            expanded.write_all(chunk).map_err(unpack_error)?;
-        }
+    let written = expand_image(compressed, &mut staging.file, size, control, |written| {
         notify(DownloadEvent::Expanding {
             written,
             total: size,
         });
-    }
+    })
+    .map_err(|error| match error.kind() {
+        io::ErrorKind::Interrupted => "Tilo installer download cancelled.".to_owned(),
+        io::ErrorKind::FileTooLarge => {
+            "The expanded Tilo installer did not match its signed catalog.".to_owned()
+        }
+        _ => format!("Could not unpack the Tilo installer: {error}"),
+    })?;
     if written != size {
-        return Err(mismatch.into());
+        return Err("The expanded Tilo installer did not match its signed catalog.".into());
+    }
+    Ok(staging)
+}
+
+// A local archive never enters the verified release cache. The temporary file is
+// anonymous, and only its held descriptor goes to the writer after review.
+pub(crate) fn expand_local_image(
+    archive: File,
+    control: &DownloadControl,
+    progress: impl FnMut(u64),
+) -> io::Result<File> {
+    let root = cache_root().join("local");
+    Cache::open(&root)?;
+    let mut image = tempfile::tempfile_in(root)?;
+    // Bound untrusted input to the largest disk we distribute.
+    expand_image(archive, &mut image, 64 << 30, control, progress)?;
+    image.rewind()?;
+    Ok(image)
+}
+
+fn expand_image(
+    compressed: impl Read,
+    expanded: &mut File,
+    limit: u64,
+    control: &DownloadControl,
+    mut progress: impl FnMut(u64),
+) -> io::Result<u64> {
+    let sparse = enable_sparse(expanded);
+    let mut decoder = ZstdFrames::new(BufReader::new(compressed)).take(limit.saturating_add(1));
+    let mut buffer = vec![0_u8; 1024 * 1024].into_boxed_slice();
+    let mut written = 0_u64;
+    loop {
+        if control.is_cancelled() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let read = decoder.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        let chunk = &buffer[..read];
+        written = written
+            .checked_add(read as u64)
+            .filter(|&n| n <= limit)
+            .ok_or(io::ErrorKind::FileTooLarge)?;
+        if sparse && chunk.iter().all(|&byte| byte == 0) {
+            expanded.seek(SeekFrom::Start(written))?;
+        } else {
+            expanded.write_all(chunk)?;
+        }
+        progress(written);
+    }
+    if written == 0 {
+        return Err(io::ErrorKind::UnexpectedEof.into());
     }
     // A seek through the final zeroes alone does not extend the file.
-    expanded.set_len(size).map_err(unpack_error)?;
-    Ok(staging)
+    expanded.set_len(written)?;
+    Ok(written)
 }
 
 #[cfg(not(windows))]
@@ -884,6 +918,7 @@ fn source_for(release: &TiloRelease, image: &Path) -> Result<Source, String> {
 struct ZstdFrames<R> {
     source: R,
     frame: ruzstd::decoding::FrameDecoder,
+    decoded: u64,
     open: bool,
 }
 
@@ -892,6 +927,7 @@ impl<R: BufRead> ZstdFrames<R> {
         Self {
             source,
             frame: ruzstd::decoding::FrameDecoder::new(),
+            decoded: 0,
             open: false,
         }
     }
@@ -923,8 +959,19 @@ impl<R: BufRead> Read for ZstdFrames<R> {
             }
             let read = self.frame.read(buf)?;
             if read > 0 {
+                self.decoded += read as u64;
                 return Ok(read);
             }
+            let size = self.frame.content_size();
+            if (size != 0 && size != self.decoded)
+                || self
+                    .frame
+                    .get_checksum_from_data()
+                    .is_some_and(|expected| self.frame.get_calculated_checksum() != Some(expected))
+            {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            self.decoded = 0;
             self.open = false;
         }
     }
@@ -1620,6 +1667,25 @@ mod internal_catalog_tests {
             assert_eq!(fs::read(path).unwrap(), image);
             assert!(unpack(size, &mut |_| control.cancel()).is_err());
             assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
+
+        phase local_archive_rejects_damage_and_excess_output_before_drive_review;
+        {
+            // head -c 4096 /dev/zero | zstd -q -c --check
+            let frame = [
+                40_u8, 181, 47, 253, 4, 88, 77, 0, 0, 16, 0, 0, 1, 0, 251, 247, 1, 22,
+                219, 187, 216, 50,
+            ];
+            let expand = |input: &[u8], limit| {
+                expand_image(input, &mut tempfile::tempfile().unwrap(), limit, &DownloadControl::default(), |_| {})
+            };
+            assert_eq!(expand(&frame, 4096).unwrap(), 4096);
+            assert_eq!(expand(&frame, 4095).unwrap_err().kind(), io::ErrorKind::FileTooLarge);
+            assert!(expand(&[], 4096).is_err());
+            assert!(expand(&frame[..20], 4096).is_err());
+            let mut damaged = frame;
+            damaged[21] ^= 1;
+            assert!(expand(&[frame, damaged].concat(), 8192).is_err());
         }
 
         phase zstd_frames_decode_back_to_back_frames_in_small_reads;
