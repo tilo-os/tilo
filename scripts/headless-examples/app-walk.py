@@ -2169,14 +2169,22 @@ def press_live_row(session, window_of, name, identity, list_identity, verify, co
             raise Failed("the list window is not visible")
         return window
 
-    def sample():
+    def sample(phase="scroll"):
         window = current_window()
         area = window["surface"]["geometry"]
         offered, guard = client_targets(session, window)
         rows = [t for t in offered if t.get("name") == name and t.get("identity") == identity]
         lists = [t for t in offered if t.get("identity") == list_identity and drawn(t)]
         if len(rows) != 1 or len(lists) != 1 or rows[0].get("pressable") is not True:
-            raise Failed(f"expected one enabled row for {name}")
+            # The same sample explains the refusal without naming the entry.
+            shown_rows = [t for t in rows if drawn(t)]
+            matching_lists = sum(t.get("identity") == list_identity for t in offered)
+            raise Failed(
+                f"expected one enabled row (phase={phase}, rows={len(rows)}, "
+                f"drawn_rows={len(shown_rows)}, pressable_drawn_rows={sum(t['pressable'] for t in shown_rows)}, "
+                f"lists={matching_lists}, drawn_lists={len(lists)}, "
+                f"pressable_drawn_lists={sum(t['pressable'] for t in lists)})"
+            )
         row, listing = rows[0], lists[0]
         if not intersection(row.get("rect")) or not intersection(listing.get("shown")):
             raise Failed("missing row or list bounds")
@@ -2205,7 +2213,7 @@ def press_live_row(session, window_of, name, identity, list_identity, verify, co
     def ready():
         nonlocal scrolled, previous
         try:
-            window, row = sample()
+            window, row = sample("initial" if previous is None else "stabilizing")
         except Refused as error:
             # The shell can be placing the client again as a menu closes. Only the
             # initial observations may wait for placement. A final check or press is final.
@@ -2228,7 +2236,7 @@ def press_live_row(session, window_of, name, identity, list_identity, verify, co
 
     anchor = until_shown(f"stable bounds for {name}", ready, 10)
     verify()
-    window, row = sample()
+    window, row = sample("final")
     final = bounds(window, row)
     if final != anchor:
         if final is None:

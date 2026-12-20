@@ -1382,6 +1382,55 @@ class LiveRows(unittest.TestCase):
         self.session.click_at.assert_not_called()
         self.session.guarded.assert_not_called()
 
+    def test_row_failure_reports_only_the_sample_phase_and_counts(self):
+        good = [self.listing, self.row]
+        disabled = dict(self.row, actions=[], pressable=False)
+        for phase, before, targets, counts in [
+            ("initial", 0, [self.listing], (0, 0, 0, 1, 1, 1)),
+            ("initial", 0, [*good, dict(self.row, shown=None)], (2, 1, 1, 1, 1, 1)),
+            ("initial", 0, [self.listing, disabled], (1, 1, 0, 1, 1, 1)),
+            ("initial", 0, [dict(self.listing, shown=None), self.row], (1, 1, 1, 1, 0, 0)),
+            ("stabilizing", 1, [self.row], (1, 1, 1, 0, 0, 0)),
+            ("final", 2, [*good, dict(self.listing)], (1, 1, 1, 2, 2, 2)),
+        ]:
+            with self.subTest(phase=phase, counts=counts):
+                self.session.targets.reset_mock()
+                self.session.targets.side_effect = [good] * before + [targets]
+                verify = mock.Mock()
+                with self.assertRaises(walk.Failed) as failure:
+                    self.press(verify)
+                expected = (
+                    f"expected one enabled row (phase={phase}, rows={counts[0]}, "
+                    f"drawn_rows={counts[1]}, pressable_drawn_rows={counts[2]}, "
+                    f"lists={counts[3]}, drawn_lists={counts[4]}, pressable_drawn_lists={counts[5]})"
+                )
+                self.assertTrue(str(failure.exception) == expected, "unexpected diagnostic shape")
+                self.assertEqual(self.session.targets.call_count, before + 1)
+                self.assertEqual(verify.call_count, int(phase == "final"))
+                self.session.guarded.assert_not_called()
+                self.session.click_at.assert_not_called()
+
+    def test_missing_row_during_scroll_reports_the_refresh(self):
+        self.row.update(rect=[220, 425, 440, 30], shown=None)
+        self.session.targets.side_effect = [[self.listing, self.row], [self.listing]]
+
+        def scroll(request):
+            if request["op"] != "scroll":
+                return client_control(self.session, request)
+            self.window["frames"] += 1
+            return {"ok": {}}
+
+        self.session.control.side_effect = scroll
+        with self.assertRaises(walk.Failed) as failure:
+            self.press()
+        self.assertTrue(str(failure.exception) == (
+            "expected one enabled row (phase=scroll, rows=0, drawn_rows=0, "
+            "pressable_drawn_rows=0, lists=1, drawn_lists=1, pressable_drawn_lists=1)"
+        ), "unexpected scroll diagnostic shape")
+        self.assertEqual(self.session.targets.call_count, 2)
+        self.session.guarded.assert_not_called()
+        self.session.click_at.assert_not_called()
+
     def test_last_sample_must_still_show_the_same_enabled_unobstructed_row(self):
         for change in ({"shown": None}, {"name": "other"}, {"identity": "other"},
                        {"rect": [220, 325, 470, 60]}, {"pressable": False, "actions": []},
