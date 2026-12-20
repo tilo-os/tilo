@@ -81,7 +81,7 @@ pub(crate) enum Opened<'a> {
 
 impl Opened<'_> {
     pub(crate) fn is_live(self) -> bool {
-        matches!(self, Self::Live { .. })
+        matches!(self, Self::Live { demo: false, .. })
     }
 }
 

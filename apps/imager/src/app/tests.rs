@@ -1082,8 +1082,7 @@ fn owner_ssh_key_can_be_typed_before_the_complete_key_is_validated() {
 }
 
 #[test]
-#[cfg(not(feature = "host-media-writer"))]
-fn clicking_through_the_wizard_refuses_a_fake_write_when_backend_is_disabled() {
+fn clicking_through_the_sample_wizard_cannot_start_a_write() {
     let mut host = TestHost::capture(Some("source"));
     host.harness().click_named("imager.next").unwrap();
     assert_eq!(
@@ -1155,6 +1154,30 @@ fn stopping_a_write_and_ejecting_are_the_published_effects() {
     assert!(
         format!("{refused:?}").contains("no-such-release"),
         "{refused:?}"
+    );
+}
+
+#[test]
+fn a_live_writer_requires_confirmation_before_starting_a_job() {
+    let mut host = sample_host();
+    host.invoke(Imager::SELECT_SOURCE.with(crate::model::sample_source()))
+        .unwrap();
+    host.with_widget(|app: &mut ImagerApp| {
+        app.show_customize_for_test();
+        app.live = true;
+    })
+    .unwrap();
+    let result = host.call_on(
+        "imager.target:demo-sandisk-ultra",
+        "write",
+        serde_json::json!({}),
+    );
+    assert!(
+        matches!(
+            result,
+            Err(ui::tilo_actions::ApiError::ConfirmationRequired)
+        ),
+        "{result:?}"
     );
 }
 

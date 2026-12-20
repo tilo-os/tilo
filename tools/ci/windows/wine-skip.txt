@@ -3,11 +3,8 @@
 app::tests::owner_ssh_key_can_be_typed_before_the_complete_key_is_validated	app state publishes only to volumes with local-disk evidence, which Wine's lack
 app::tests::wizard_semantics_labels_live_regions_and_keyboard_order	app state publishes only to volumes with local-disk evidence, which Wine's lack
 app::tests::step_body_and_footer_reflow_without_overlap	app state publishes only to volumes with local-disk evidence, which Wine's lack
-app::tests::wizard_advance_and_confirm_require_valid_choices_and_capability	the media writer does not start under Wine
-app::tests::write_setup_wifi_and_owner_key_stage_without_identity_enrollment	the media writer does not start under Wine
 handoff::tests::handoff_writes_wifi_and_a_certified_device_without_the_root_secret	local identity enrollment needs Windows' identity services
 resource::tests::every_scenario_captures_its_flow_without_touching_the_machine	app state publishes only to volumes with local-disk evidence, which Wine's lack
-resource::tests::one_tree_holds_the_profile_actions_effects_drives_and_job	no privileged writer under Wine
 setup::import_view::tests::continuation_batches_retarget_and_retry_without_duplicate_operations	Wine cannot protect a directory ACL
 setup::import_view::tests::copy_action_completes_only_after_the_reviewed_worker_finishes	Wine cannot protect a directory ACL
 setup::import_view::tests::every_import_scenario_stages_real_worker_results_in_fixture_folders	crashes Wine with a page fault

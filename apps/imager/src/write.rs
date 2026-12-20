@@ -43,16 +43,18 @@ pub enum WriteBackend {
 
 impl WriteBackend {
     pub fn for_window(live: bool) -> Self {
+        // A shot can name a real drive (e.g. sdb) even though its targets are samples.
+        if !live {
+            return Self::Disabled;
+        }
         if cfg!(all(target_os = "linux", feature = "flatpak-media-writer"))
             && std::env::var("TILO_IMAGER_FLATPAK").as_deref() == Ok("1")
         {
             WriteBackend::Udisks2
         } else if allow_write() {
             WriteBackend::System
-        } else if cfg!(feature = "host-media-writer") || live {
-            WriteBackend::PrivilegedHelper
         } else {
-            WriteBackend::Disabled
+            WriteBackend::PrivilegedHelper
         }
     }
 
@@ -779,28 +781,11 @@ mod tests {
 
         phase backend_selection_is_guarded_and_never_simulates_writes;
         {
-            #[cfg(not(feature = "host-media-writer"))]
             {
                 let mut env = tilo_test_env::ScopedEnv::new();
-                env.remove("TILO_IMAGER_ALLOW_WRITE");
-                assert_eq!(WriteBackend::for_window(false), WriteBackend::Disabled);
+                env.remove("TILO_IMAGER_ALLOW_WRITE").remove("TILO_IMAGER_FLATPAK");
                 assert!(!allow_write());
-            }
-
-            #[cfg(feature = "host-media-writer")]
-            {
-                let mut env = tilo_test_env::ScopedEnv::new();
-                env.remove("TILO_IMAGER_ALLOW_WRITE");
-                assert_eq!(
-                    WriteBackend::for_window(false),
-                    WriteBackend::PrivilegedHelper
-                );
-                assert!(WriteBackend::for_window(false).is_available());
-            }
-
-            {
-                let mut env = tilo_test_env::ScopedEnv::new();
-                env.remove("TILO_IMAGER_ALLOW_WRITE");
+                assert_eq!(WriteBackend::for_window(false), WriteBackend::Disabled);
                 assert_eq!(
                     WriteBackend::for_window(true),
                     WriteBackend::PrivilegedHelper
@@ -812,7 +797,8 @@ mod tests {
                 let mut env = tilo_test_env::ScopedEnv::new();
                 env.remove("TILO_IMAGER_ALLOW_WRITE")
                     .set("TILO_IMAGER_FLATPAK", "1");
-                assert_eq!(WriteBackend::for_window(false), WriteBackend::Udisks2);
+                assert_eq!(WriteBackend::for_window(true), WriteBackend::Udisks2);
+                assert_eq!(WriteBackend::for_window(false), WriteBackend::Disabled);
                 assert!(!allow_write(), "the sandbox never gains direct /dev access");
             }
 
@@ -825,22 +811,10 @@ mod tests {
 
             {
                 let mut env = tilo_test_env::ScopedEnv::new();
-                env.set("TILO_IMAGER_ALLOW_WRITE", "1");
+                env.remove("TILO_IMAGER_FLATPAK").set("TILO_IMAGER_ALLOW_WRITE", "1");
                 assert!(allow_write());
-                assert_eq!(WriteBackend::for_window(false), WriteBackend::System);
-                env.remove("TILO_IMAGER_ALLOW_WRITE");
-                let expected = if cfg!(feature = "host-media-writer") {
-                    WriteBackend::PrivilegedHelper
-                } else {
-                    WriteBackend::Disabled
-                };
-                assert_eq!(WriteBackend::for_window(false), expected);
-            }
-
-            #[cfg(not(feature = "host-media-writer"))]
-            {
-                let mut env = tilo_test_env::ScopedEnv::new();
-                env.remove("TILO_IMAGER_ALLOW_WRITE");
+                assert_eq!(WriteBackend::for_window(true), WriteBackend::System);
+                assert_eq!(WriteBackend::for_window(false), WriteBackend::Disabled);
                 let r = req();
                 assert_eq!(begin_job(&r, "sdb"), JobStart::Started);
                 let (start, rx, control) = spawn_job(r, "sdb", WriteBackend::for_window(false));

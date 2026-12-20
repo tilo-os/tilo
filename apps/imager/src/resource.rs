@@ -809,39 +809,16 @@ mod tests {
                 .iter()
                 .find(|action| action.id == "write")
                 .unwrap();
-            if cfg!(feature = "host-media-writer") {
-                assert!(
-                    write.contract.availability.is_available(),
-                    "this build ships its host's media writer"
-                );
-            } else {
-                assert!(
-                    !write.contract.availability.is_available(),
-                    "no privileged writer in tests"
-                );
-            }
-            let unconfirmed = app.call_on(
+            assert!(!write.contract.availability.is_available());
+            let refused = app.call_on(
                 "imager.target:demo-sandisk-ultra",
                 "write",
                 serde_json::json!({}),
             );
-            if cfg!(feature = "host-media-writer") {
-                assert!(
-                    matches!(
-                        unconfirmed,
-                        Err(ui::tilo_actions::ApiError::ConfirmationRequired)
-                    ),
-                    "a write erases the drive only once its name is typed: {unconfirmed:?}"
-                );
-            } else {
-                assert!(
-                    matches!(
-                        unconfirmed,
-                        Err(ui::tilo_actions::ApiError::Unavailable { .. })
-                    ),
-                    "a build without the writer refuses the write: {unconfirmed:?}"
-                );
-            }
+            assert!(
+                matches!(refused, Err(ui::tilo_actions::ApiError::Unavailable { .. })),
+                "a sample drive must never offer a real write: {refused:?}"
+            );
 
             let device = |name: &str| {
                 crate::model::sample_targets()
