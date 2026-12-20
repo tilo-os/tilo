@@ -285,3 +285,52 @@ fn phone_inbox_keeps_compose_in_reach_on_the_first_line() {
     settle(&mut h, 768, 568);
     assert!(rect_named(&h, "compose").unwrap().width() > side);
 }
+
+#[test]
+fn phone_calendar_keeps_new_event_beside_the_title_and_moves_sync_to_more() {
+    let opened = SharedRc::new(Cell::new(false));
+    let record = SharedRc::clone(&opened);
+    let shell = NavShell::new()
+        .sidebar_collapse(SidebarCollapse::Drawer)
+        .sidebar(TestLeaf::fill("sidebar").boxed().0)
+        .content(TestLeaf::fill("content").boxed().0)
+        .content_header(
+            "Jun 1 – Jun 30",
+            vec![
+                Box::new(
+                    Button::icon_only("new-event", Icon::Plus, "New event")
+                        .role(ButtonRole::Primary)
+                        .on_open(move || record.set(true)),
+                ),
+                Box::new(Button::icon_only("help", Icon::Star, "Help").on_open(|| {})),
+                Box::new(Button::icon_only("sync", Icon::ArrowUpDown, "Sync").on_open(|| {})),
+            ],
+        );
+    let mut h = harness(shell, 320, 568, Theme::light());
+    h.set_interaction_environment(InteractionEnvironment::TOUCH);
+    h.present_in_window_bar();
+    h.resize((320, 568)).expect("phone window");
+    settle(&mut h, 320, 568);
+    let event = rect_named(&h, "new-event").expect("new event visible");
+    let side = f64::from(InteractionEnvironment::TOUCH.minimum_target());
+    let rect = |part| h.root::<NavShell>().test_part(part).unwrap().get_rect();
+    let title = rect(Part::Title(Column::Content));
+    let more = rect(Part::More(Column::Content));
+    assert!(title.width() > 0.0 && title.x1 <= event.x0 && event.x1 <= more.x0);
+    assert!(
+        event.width() >= side
+            && event.height() >= side
+            && (event.center().y - title.center().y).abs() < 1.0
+    );
+    h.tap_at(event.center().x, event.center().y);
+    assert!(opened.get());
+    h.tap_at(more.center().x, more.center().y);
+    settle(&mut h, 320, 568);
+    let doc = automerge::AutoCommit::new();
+    h.root_mut::<NavShell>().sync(&doc, &automerge::ROOT);
+    let labels = at(h.root::<NavShell>().test_headers(), Column::Content)
+        .more
+        .menu_labels();
+    assert!(labels.iter().any(|label| label == "Sync"), "{labels:?}");
+    assert!(!labels.iter().any(|label| label == "New event"));
+}

@@ -397,6 +397,35 @@ fn place_header(
         gap,
     };
     let mut given = give_way(&widths, (avail - reserved).max(0.0), line_avail);
+    // On a phone, try the same title forms as the narrow bar below
+    // before spending a whole second row on a single icon. Only trailing
+    // commands can move to More, and hosted controls need their own room.
+    if given.primary_line
+        && inputs.window_controls.is_some()
+        && !toolbar
+        && tabs.is_none()
+        && main_action == Some(0)
+        && fit.controls.is_empty()
+        && !others.is_empty()
+        && more_w > 0.0
+    {
+        let icon = widths.icon.unwrap_or(primary_words);
+        let room = avail - icon - more_w - 2.0 * gap;
+        let forms = if avail < NARROW_BAR {
+            alternatives
+        } else {
+            (0.0, 0.0)
+        };
+        if icon > 0.0
+            && (widths.icon.is_some() || icon <= m.chip)
+            && [title_whole, forms.0, forms.1]
+                .into_iter()
+                .any(|width| width > 0.5 && width <= room)
+        {
+            given.primary_line = false;
+            given.primary_icon = widths.icon.is_some();
+        }
+    }
     // Keep the most important editing command on the bar if the
     // primary action can make room by dropping just its label.
     if let Some(strip) = strip
