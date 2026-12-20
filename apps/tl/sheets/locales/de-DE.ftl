@@ -345,6 +345,7 @@ d-rpgrbjdp = Zellen schreiben
     .did = schrieb Zellen
     .w-rows-columns-or-sheets-moved-since = Zeilen, Spalten oder Blätter wurden verschoben, seit diese Eingabe entstand; lies das Blatt neu und schreibe gegen das, was es jetzt antwortet
     .w-no-sheet-is-called = Kein Blatt heißt { $sheet }
+    .w-could-not-verify-every-cell-address = Nicht alle Zelladressen konnten geprüft werden. Verwende pro Eintrag eine Zelladresse wie A1 oder B2
 
 d-rpgrbjdp-sheet = Blatt
 

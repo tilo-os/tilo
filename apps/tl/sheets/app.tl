@@ -514,6 +514,17 @@ action write_cells(
 ) (icon: .pencil, label: "Write cells", did: "wrote cells") {
     require seen == "" or seen == w.structure.to_text() "Rows, columns or sheets moved since this write was made from; read the sheet again and write against what it answers now"
     require w.sheets.any(x -> x.name == sheet) "No sheet is called {sheet}"
+    // A set-cells change moves no rows or columns. The engine parses each
+    // reference as A1 and returns empty for an invalid address. Keep the
+    // existing empty placeholders, and reject ranges even if both ends match.
+    require not refs.any(r -> r.contains(":"))
+        and texts_of(
+                "\{\"op\": \"set-cells\", \"sheet\": {quoted(sheet)}, \"start\": \"A1\", \"rows\": []\}"
+                    .sheet_ranges(sheet, refs),
+            )
+            .filter(r -> r != "")
+            .len()
+            == refs.filter(r -> r != "").len() "Could not verify every cell address. Use one cell address per entry, such as A1 or B2"
     if let s = w.sheets.find(x -> x.name == sheet) {
         for i in refs.map((r, i) -> i) {
             let reference = refs.at(i) ?? ""

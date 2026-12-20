@@ -183,6 +183,178 @@ view member_row(p: Member) {
         }
     }
 
+    #[test]
+    fn cell_batch_rejects_invalid_addresses_before_any_change() {
+        let sheets = Sheets::new();
+        let book = Value::resource(&sheets.book);
+        let other =
+            returned_ref(sheets.call("new_sheet", vec![book.clone(), Value::text("Reserve")]));
+        sheets.one(
+            "write_cells",
+            vec![
+                book.clone(),
+                Value::text("Reserve"),
+                Value::List(vec![Value::text("A1")]),
+                Value::List(vec![Value::text("19")]),
+            ],
+        );
+        sheets.write(&[("A1", "25%"), ("B1", "=1+2")]);
+        sheets.one(
+            "toggle_bold",
+            vec![
+                book.clone(),
+                Value::resource(&sheets.sheet()),
+                Value::text("A1"),
+            ],
+        );
+        let snapshot = || {
+            let mut fields = Vec::new();
+            for sheet in [&sheets.sheet(), &other] {
+                for field in [
+                    "name", "cells", "formats", "bold", "italic", "fills", "borders",
+                ] {
+                    fields.push(sheets.rt.read(sheet, field).unwrap());
+                }
+            }
+            (fields, sheets.rt.history(&sheets.book.doc).unwrap())
+        };
+        let before = snapshot();
+        for bad in [
+            "not-a-cell",
+            "A0",
+            "A000",
+            "A1:B2",
+            "A1:A1",
+            "AAAA1",
+            "A4294967296",
+            "1A",
+            "A-1",
+            "A１",
+            "Å1",
+        ] {
+            let args = vec![
+                book.clone(),
+                Value::text("Sheet1"),
+                Value::List(vec![Value::text("A1"), Value::text(bad)]),
+                Value::List(vec![Value::text(""), Value::text("31%")]),
+            ];
+            let result = sheets
+                .rt
+                .invoke_action(&me(), (sheets.app.action("write_cells").as_str(), args));
+            assert!(
+                result.is_err_and(|e| format!("{e:?}").contains("one cell address")),
+                "expected an address refusal for {bad}"
+            );
+            assert!(snapshot() == before, "mixed batch changed state");
+        }
+    }
+
+    #[test]
+    fn cell_batch_keeps_valid_spellings_and_formulas() {
+        let sheets = Sheets::new();
+        sheets.write(&[("A1", "3"), ("A2", "4"), ("B1", "=SUM(A1:A2)")]);
+        assert_eq!(sheets.read("A1:B2"), ["3", "7", "4", ""]);
+        assert_eq!(sheets.read_with("B1", true), ["=SUM(A1:A2)"]);
+        sheets.write(&[("", "ignored"), ("A2", "")]);
+        assert_eq!(sheets.cell("A1"), "3");
+        assert_eq!(sheets.cell("A2"), "");
+        for reference in ["a3", "$C$2", "D$03", " $e4 ", "XFD1048576", "ZZZ4294967295"] {
+            sheets.write(&[(reference, "8")]);
+            assert_eq!(sheets.cell(reference), "8");
+        }
+    }
+
+    #[test]
+    fn cell_batch_keeps_positional_inputs_and_original_keys() {
+        let sheets = Sheets::new();
+        sheets.write(&[("A1", "1"), ("A1", "2"), ("a1", "3"), ("$A$1", "4")]);
+        assert_eq!(sheets.cell("A1"), "2");
+        assert_eq!(sheets.cell("a1"), "3");
+        assert_eq!(sheets.cell("$A$1"), "4");
+        let before = sheets.rt.history(&sheets.book.doc).unwrap();
+        sheets.write(&[("", "5"), ("", "")]);
+        assert!(
+            sheets.rt.history(&sheets.book.doc).unwrap() == before,
+            "empty cell placeholders must leave history unchanged"
+        );
+        for inputs in [vec![], vec![Value::text("6"), Value::text("7")]] {
+            let expected = if inputs.is_empty() { "" } else { "6" };
+            sheets.one(
+                "write_cells",
+                vec![
+                    Value::resource(&sheets.book),
+                    Value::text("Sheet1"),
+                    Value::List(vec![Value::text("A1")]),
+                    Value::List(inputs),
+                ],
+            );
+            assert_eq!(sheets.cell("A1"), expected);
+            assert_eq!(sheets.cell("a1"), "3");
+        }
+    }
+
+    #[test]
+    fn cell_batch_refusal_uses_the_workbook_actions_words() {
+        let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
+        let workspace = App::compile(WORKSPACE, &[]);
+        workspace.load(&rt);
+        let mut imports = vec![workspace.meta().clone()];
+        let platform = platform_named(SOURCE, &imports);
+        imports.extend(platform.iter().cloned());
+        let ids = tilolang::IdsLock::parse(include_str!("../../../../apps/tl/sheets/app.ids"))
+            .expect("Sheets ids");
+        let compiled = tilolang::compile_package(SOURCE, &ids, &imports).unwrap();
+        let app = App { compiled, platform };
+        app.load(&rt);
+        let book = rt.create_root("Workbook").unwrap();
+        let sheets = Sheets { rt, app, book };
+        sheets.one("start", vec![Value::resource(&sheets.book)]);
+        let source = tilolang::messages::source_catalogue(sheets.app.meta());
+        let german = include_str!("../../../../apps/tl/sheets/locales/de-DE.ftl");
+        let key = "d-rpgrbjdp.w-could-not-verify-every-cell-address";
+        let before = sheets.rt.history(&sheets.book.doc).unwrap();
+        for (locale, catalogue, expected) in [
+            (
+                "en-US",
+                source.as_str(),
+                "Could not verify every cell address. Use one cell address per entry, such as A1 or B2",
+            ),
+            (
+                "de-DE",
+                german,
+                "Nicht alle Zelladressen konnten geprüft werden. Verwende pro Eintrag eine Zelladresse wie A1 oder B2",
+            ),
+        ] {
+            assert!(
+                tilolang::messages::one_line_words(catalogue)
+                    .contains(&(key.to_owned(), expected.to_owned()))
+            );
+            let english = tilolang::messages::module_catalogue(&source);
+            let translated = tilolang::messages::module_catalogue(german);
+            tilo_ui_base::i18n::I18nManager::install(
+                "en-US",
+                locale,
+                &[("en-US", &english), ("de-DE", &translated)],
+            )
+            .expect("Sheets words");
+            sheets.rt.set_words(ToolkitWords);
+            let args = vec![
+                Value::resource(&sheets.book),
+                Value::text("Sheet1"),
+                Value::List(vec![Value::text("A0")]),
+                Value::List(vec![Value::text("9")]),
+            ];
+            let result = sheets
+                .rt
+                .invoke_action(&me(), (sheets.app.action("write_cells").as_str(), args));
+            assert!(result.is_err_and(|e| format!("{e:?}").contains(expected)));
+            assert!(
+                sheets.rt.history(&sheets.book.doc).unwrap() == before,
+                "the address refusal must leave history unchanged in either language"
+            );
+        }
+    }
+
     fn workbook_part<'a>(
         tree: &'a tilolang_runtime::UiNode,
         name: &str,
