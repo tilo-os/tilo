@@ -428,7 +428,7 @@ pub fn test_root() -> Option<PathBuf> {
 }
 
 /// What the reading `id` answers with `arguments`, when it is one of the device's package cache
-/// serves ([`crate::readings`]).
+/// serves.
 ///
 /// # Errors
 /// The reading failed, as the person is told.

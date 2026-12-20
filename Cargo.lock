@@ -496,6 +496,7 @@ dependencies = [
  "tilo-advisory-lock",
  "tilo-app-package",
  "tilo-app-registry",
+ "tilo-bounded-command",
  "tilo-clock",
  "tilo-control",
  "tilo-desktop-entry",
@@ -510,6 +511,7 @@ dependencies = [
  "tilo-settings-store",
  "tilo-test-env",
  "toml 1.0.6+spec-1.1.0",
+ "tracing",
  "workspace-hack",
 ]
 
@@ -10203,7 +10205,6 @@ dependencies = [
  "tilo-actions",
  "tilo-app-package",
  "tilo-app-registry",
- "tilo-bounded-command",
  "tilo-clock",
  "tilo-control",
  "tilo-files",
@@ -21390,7 +21391,6 @@ dependencies = [
  "blake3",
  "getrandom 0.4.3",
  "hex",
- "package-actions",
  "reqwest",
  "serde",
  "serde_json",

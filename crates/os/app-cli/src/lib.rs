@@ -26,6 +26,7 @@ pub mod client;
 pub mod config;
 #[cfg(any(unix, windows))]
 pub mod device;
+pub mod flatpak;
 pub mod install;
 
 use serde::{Deserialize, Serialize};

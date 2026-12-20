@@ -18,7 +18,7 @@ pub mod catalogue;
 pub mod compiled;
 #[cfg(any(unix, windows))]
 pub mod device;
-pub mod flatpak;
+pub use app_cli::flatpak;
 mod offered;
 mod published;
 pub mod rows;

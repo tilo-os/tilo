@@ -18,6 +18,9 @@ path = "src/lib.rs"
 dev-overrides = ["package-store/dev-overrides"]
 
 [dependencies]
+# The Store and installer share one bounded Flatpak client.
+bounded-command = { package = "tilo-bounded-command", path = "../../platform/bounded-command" }
+tracing.workspace = true
 tilo-action-line = { version = "0.1.0", path = "../../core/action-line" }
 tilo-clock = { path = "../../platform/tilo-clock" }
 tilo-advisory-lock = { path = "../../platform/advisory-lock" }

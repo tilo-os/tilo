@@ -9,7 +9,6 @@ description = "The App Store's device work: the catalogues it reads and the chan
 [dependencies]
 app-cli = { path = "../../os/app-cli" }
 package-store = { package = "tilo-package-store", path = "../../core/package-store" }
-package-actions = { path = "../../core/package-actions" }
 registry-types = { package = "tilo-registry-types", path = "../../core/registry-types" }
 tilo-app-package = { path = "../../core/tilo-app-package" }
 tilo-automation = { path = "../../core/automation" }

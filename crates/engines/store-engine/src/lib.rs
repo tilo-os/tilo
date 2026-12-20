@@ -240,12 +240,12 @@ fn read_catalogue() -> Result<CatalogueAnswer, String> {
         items.push(record(&tilo_bot_item(bot))?);
     }
 
-    let flatpak = package_actions::flatpak::Flatpak::from_env();
+    let flatpak = app_cli::flatpak::Flatpak::from_env();
     let status = match flatpak.status() {
         Ok(status) => status,
         Err(error) => {
             answer.flatpak_trouble = error;
-            package_actions::flatpak::Status::default()
+            app_cli::flatpak::Status::default()
         }
     };
     answer.flatpak = status.available;
@@ -266,7 +266,7 @@ fn read_catalogue() -> Result<CatalogueAnswer, String> {
                     }
                     items.push(record(&flathub_item(&offer, &installed))?);
                 }
-                for app in package_actions::flatpak::cached_flathub(Some(&rows)) {
+                for app in app_cli::flatpak::cached_flathub(Some(&rows)) {
                     if blocks.is_blocked(&app.id)
                         || installed.version.contains_key(&app.id)
                         || !seen.insert(app.id.clone())
@@ -342,7 +342,7 @@ fn installed_rows() -> Result<Installed, String> {
     }
     // A Flatpak this computer runs is installed here too: what Flathub's catalogue offers reads
     // beside the version the device has, so it says it is installed and whether it may update.
-    if let Ok(listed) = package_actions::flatpak::Flatpak::from_env().installed() {
+    if let Ok(listed) = app_cli::flatpak::Flatpak::from_env().installed() {
         rows.flatpak = true;
         for app in listed {
             rows.version.entry(app.app).or_insert(app.version);
@@ -498,7 +498,7 @@ fn tilo_bot_item(bot: &app_cli::bots::CatalogueBot) -> Item {
     }
 }
 
-fn installed_flatpak_item(app: &package_actions::flatpak::Installed) -> Item {
+fn installed_flatpak_item(app: &app_cli::flatpak::Installed) -> Item {
     Item {
         identity: app.app.clone(),
         name: app.app.clone(),
@@ -526,7 +526,7 @@ fn installed_flatpak_item(app: &package_actions::flatpak::Installed) -> Item {
     }
 }
 
-fn unavailable_item(app: package_actions::flatpak::FlathubApp) -> Item {
+fn unavailable_item(app: app_cli::flatpak::FlathubApp) -> Item {
     Item {
         identity: app.id,
         trouble: format!(
@@ -556,7 +556,7 @@ fn cached_flathub_item(id: &str, installed: &Installed, rows: &str) -> Option<It
     if installed.version.contains_key(id) {
         return None;
     }
-    package_actions::flatpak::cached_flathub(Some(rows))
+    app_cli::flatpak::cached_flathub(Some(rows))
         .into_iter()
         .find(|app| app.id == id)
         .map(unavailable_item)
@@ -634,7 +634,7 @@ fn flathub_item(offer: &FlatpakOffer, installed: &Installed) -> Item {
     }
 }
 
-fn remote_item(remote: &package_actions::flatpak::Remote) -> Item {
+fn remote_item(remote: &app_cli::flatpak::Remote) -> Item {
     Item {
         identity: remote.name.clone(),
         name: if remote.title.is_empty() {
@@ -686,7 +686,7 @@ fn one(input: &str) -> Result<String, String> {
             return Err("That is not a Flathub application id.".to_owned());
         }
         let item = if ask.x86_only && std::env::consts::ARCH != "x86_64" {
-            unavailable_item(package_actions::flatpak::FlathubApp {
+            unavailable_item(app_cli::flatpak::FlathubApp {
                 name: id.clone(),
                 id,
                 other_processor_only: true,
@@ -721,7 +721,7 @@ fn one(input: &str) -> Result<String, String> {
     {
         return writes(&json!({ "item": record(&tilo_bot_item(&bot))? }));
     }
-    let rows = package_actions::flatpak::cached_native_flathub();
+    let rows = app_cli::flatpak::cached_native_flathub();
     if let Some(item) = cached_flathub_item(&ask.identity, &installed, &rows) {
         return writes(&json!({ "item": record(&item)?, "flatpak": installed.flatpak }));
     }
@@ -810,7 +810,7 @@ fn browse(input: &str) -> Result<String, String> {
         name: String,
     }
     let ask: Ask = reads(input)?;
-    let flatpak = package_actions::flatpak::Flatpak::from_env();
+    let flatpak = app_cli::flatpak::Flatpak::from_env();
     let rows = flatpak.catalogue(&ask.name)?;
     let installed = installed_rows()?;
     let mut items = Vec::new();
@@ -868,7 +868,7 @@ fn browse(input: &str) -> Result<String, String> {
 }
 
 fn remotes() -> Result<String, String> {
-    let flatpak = package_actions::flatpak::Flatpak::from_env();
+    let flatpak = app_cli::flatpak::Flatpak::from_env();
     match flatpak.status() {
         Ok(status) => Ok(writes(&json!({
             "remotes": status
@@ -1375,7 +1375,7 @@ fn remote_change(op: &str, input: &str) -> Result<String, String> {
         enabled: bool,
     }
     let ask: Ask = reads(input)?;
-    let flatpak = package_actions::flatpak::Flatpak::from_env();
+    let flatpak = app_cli::flatpak::Flatpak::from_env();
     match op {
         "remote-add" => flatpak.remote_add(&ask.name, &ask.url)?,
         "remote-enable" => flatpak.remote_set_enabled(&ask.name, ask.enabled)?,
@@ -2138,6 +2138,17 @@ mod bot_tests {
         ] {
             assert!(review(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_flatpak_reference_takes_the_app_only_from_its_own_section() {
+        assert!(flatpak_ref("[Other]\nName=org.example.Other").is_none());
+        assert!(flatpak_ref("[Flatpak Ref]\nName=").is_none());
+        let app =
+            flatpak_ref("[Flatpak Ref]\nName=org.example.Editor\n[Other]\nBranch=beta").unwrap();
+        assert_eq!(app.app_id, "org.example.Editor");
+        assert_eq!(app.title, app.app_id);
+        assert_eq!(app.branch, "stable");
     }
 
     #[test]

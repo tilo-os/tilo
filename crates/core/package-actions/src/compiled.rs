@@ -253,3 +253,15 @@ pub(crate) fn installed_ids(target: &crate::Target<'_>) -> std::collections::BTr
         })
         .unwrap_or_default()
 }
+
+#[test]
+fn the_installer_keeps_a_compiled_module_after_refusing_invalid_input() {
+    let home = tempfile::tempdir().unwrap();
+    let cache = compiler_in(home.path()).expect("the installer has its compiler");
+    let module = b"\0asm\x01\0\0\0";
+    assert!(cache.ensure(b"not wasm").is_err());
+    let entry = cache.ensure(module).unwrap();
+    assert!(tilo_wasm_aot::open_for(&entry, module).is_ok());
+    assert!(tilo_wasm_aot::open_for(&entry, b"another module").is_err());
+    assert_eq!(cache.kept(module), Some(entry));
+}
