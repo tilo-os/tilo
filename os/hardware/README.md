@@ -160,8 +160,8 @@ shows where the hardware files enter the image.
 
 ### Download a development disk
 
-Use these disks to test booting from removable storage. Neither model has
-passed installation and recovery testing. The images are **unsigned and
+Use these disks to test booting from removable storage. Physical
+installation and recovery are unverified. The images are **unsigned and
 unencrypted**, with a shared test account. Use an isolated network and
 disposable data. Keep your working system and recovery media intact.
 
@@ -169,6 +169,12 @@ disposable data. Keep your working system and recovery media intact.
 | --- | --- | --- | --- |
 | Yoga Slim 7x, model 83ED on the laptop label | `lenovo-83ed` | External USB SSD, 128 GB or larger | 64 GiB |
 | Orange Pi 3B, v2.1 printed on the board | `orangepi-3b-v2-1` | microSD card, 32 GB or larger | 16 GiB |
+| Raspberry Pi 4 Model B, 4 or 8 GB RAM | `raspberry-pi-4b` | microSD card, 32 GB or larger | 16 GiB |
+| Raspberry Pi 5 Model B, original BCM2712, at least 4 GB RAM | `raspberry-pi-5` | microSD card, 32 GB or larger | 16 GiB |
+| Raspberry Pi 5 Model B, BCM2712 D0, at least 4 GB RAM | `raspberry-pi-5-d0` | microSD card, 32 GB or larger | 16 GiB |
+
+On Raspberry Pi 5, [confirm the processor revision](#raspberry-pi-4b-400-compute-module-4-and-pi-5)
+before downloading. RAM size alone cannot distinguish the two images.
 
 In a new empty directory on Linux, set `board` to the value in the table.
 For example, run `board=orangepi-3b-v2-1` for the v2.1 board. Then run this
@@ -200,8 +206,8 @@ blocks. Your destination drive still needs to fit the full image.
 Look for `OK` next to the revision, the two downloaded image files and
 the expanded `.img`. **Stop if any are missing or a step fails.** A build
 might have changed during the download. Start again in a fresh directory.
-Checksums detect damage. They cannot prove who made a disk. The Orange Pi
-package also lists bootloader sources and the firmware license in `SHA256SUMS`.
+Checksums detect damage. They cannot prove who made a disk. The SD card
+packages also list bootloader sources and licenses in `SHA256SUMS`.
 
 In your disk writer select the expanded `.img` and verify the destination
 by model and capacity. **Writing erases the whole drive.** Never select
@@ -209,7 +215,7 @@ the internal drive. The `.qcow2` file is for virtual disk tools.
 
 - **Yoga** — Use the one-time boot menu to select the SSD. If firmware
   refuses it, keep the security settings in place and return to Windows.
-- **Orange Pi** — Power off before swapping cards. Keep the original card
+- **Single-board computer** — Power off before swapping cards. Keep the original card
   for recovery. The development session signs in automatically.
 
 To return to your system, shut down, remove the test drive and restore
