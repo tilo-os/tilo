@@ -7746,18 +7746,28 @@ default = false
 [check.matrix]
 arch = ["x86_64", "aarch64"]
 
-# These guests run their installed CLI and daemon. The host only needs tilo-vm
-# for QEMU, so app changes need not rebuild either executable on the host.
+# The static registry binary from the same distribution image as os/scratch-registry.env.
+# Running it on loopback leaves KVM directly available to the installed guest.
+[[check]]
+name = "os-update-registry-{arch}"
+image = "registry.tilo.so/tilo/registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373"
+run = "mkdir -p /target/os-update-registry/{arch} && cp /bin/registry /target/os-update-registry/{arch}/registry"
+requires = ["arch={arch}"]
+outputs = ["/target/os-update-registry/{arch}/registry"]
+default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
 [[check]]
 name = "os-dev-check-{arch}"
-# Fetch the published disk and the pinned scratch registry. The VM image carries QEMU.
+# Fetch the published disk. The sandbox runs the registry and QEMU.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-dev-check.sh {arch} /target/publish/os-dev/{arch} /target/publish/os-dev-check/{arch}"
-needs = ["os-dev-baseline-{arch}", "os-dev-image-{arch}", "tilo-vm-tool-{arch}"]
+needs = ["os-update-registry-{arch}", "os-dev-baseline-{arch}", "os-dev-image-{arch}", "tilo-vm-tool-{arch}"]
 image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
 env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
 requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
-isolation = "vm"
+isolation = "nested"
 outputs = ["/target/publish/os-dev-check/{arch}/**"]
 evidence = ["/target/publish/os-dev-check/{arch}/**"]
 git = true

@@ -3,9 +3,8 @@
 # device takes it: the dev disk published last (os/dev/publish-dev-disk.sh) boots, stages this
 # image with bootc and applies it with `tilo-extension live:system` (live, or recording that a
 # restart applies it), restarts into it to a greeter that takes input and the device's own boot
-# assessment (tilo-boot-health) accepts, and from there takes the next update live. As root in a
-# micro-VM step with a /dev/kvm of its own: its scratch registry is a podman container, which the
-# job sandbox cannot start. Nothing here holds a secret or publishes.
+# assessment (tilo-boot-health) accepts, and from there takes the next update live.
+# The sandbox runs QEMU and a private registry directly. Nothing here publishes.
 #
 #   os-dev-check.sh ARCH DEV OUT   DEV: os-dev-image-ARCH's layout; the logs into OUT
 #
@@ -16,9 +15,6 @@
 set -euo pipefail
 . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
 cd "$repo_root"
-# The scratch registry the updates below are served from.
-# shellcheck source=os/scratch-registry.env
-. "$repo_root/os/scratch-registry.env"
 
 arch=${1:?usage: os-dev-check.sh ARCH DEV OUT}
 dev=${2:?}
@@ -27,9 +23,6 @@ out=${3:?}
 [[ -f $dev/oci/index.json ]] || die "$dev holds no image layout (oci/)"
 [[ -c /dev/kvm ]] || die 'no /dev/kvm: the check needs requires = ["/dev/kvm"]'
 
-# image-os-vm carries the same firmware and emulator as os-acceptance,
-# plus Podman for the local update registry.
-modprobe fuse 2>/dev/null || true
 rm -rf "$out"
 mkdir -p "$out"
 revision=$(git rev-parse --verify HEAD) || die 'the check names its commit: git = true'
@@ -40,18 +33,40 @@ old_digest=$(jq -r .imageDigest <<< "$manifest")
 read -r url sha256 < <(jq -r '.disks[] | select(.format == "qcow2") | "\(.url) \(.sha256)"' <<< "$manifest")
 printf 'updating from %s (%s, %s)\n' "$(jq -r .tag <<< "$manifest")" "$(jq -r .sourceRevision <<< "$manifest")" "$old_digest"
 old=$scratch/published.qcow2
-curl -fsSL --retry 3 -o "$old" "$url"
+curl -fsSL --retry 3 -o "$old" -w 'downloaded %{size_download} bytes in %{time_total}s\n' "$url"
 [[ $(sha256sum "$old" | cut -d' ' -f1) == "$sha256" ]] || die "$url is not the disk its manifest names"
 
 # The updates, served by a registry on the host, which the guest reaches as 10.0.2.2: this dev
 # image (staged with the guest-side os/tests/live-update-check.sh, which vm.sh copies in from this
 # checkout), and the next update, the same image with one file added.
-podman run -d --name tilo-check-registry -p 127.0.0.1::5000 "$SCRATCH_REGISTRY_IMAGE" >/dev/null
-trap 'podman rm -f tilo-check-registry >/dev/null 2>&1 || true' EXIT
-port=$(podman port tilo-check-registry 5000/tcp | head -n 1)
-port=${port##*:}
-[[ $port =~ ^[0-9]+$ ]] || die 'the update registry has no port'
-for _ in $(seq 30); do curl -fs "http://127.0.0.1:$port/v2/" >/dev/null && break; sleep 1; done
+# The job has its own network namespace. Keep the registry on loopback.
+port=5000
+cat > "$scratch/registry.yml" <<EOF
+version: 0.1
+log:
+  level: warn
+  accesslog:
+    disabled: true
+storage:
+  filesystem:
+    rootdirectory: $scratch/registry-data
+http:
+  addr: 127.0.0.1:$port
+EOF
+# Skopeo probes hundreds of blobs before uploading them. The registry
+# logs every expected miss as an error, so keep its log off the console.
+"/target/os-update-registry/$arch/registry" serve "$scratch/registry.yml" >"$scratch/registry.log" 2>&1 &
+registry_pid=$!
+stop_registry() {
+  kill "$registry_pid" 2>/dev/null || true
+  wait "$registry_pid" || true
+}
+trap stop_registry EXIT
+if ! curl -fs --retry-connrefused --retry 5 --retry-delay 1 "http://127.0.0.1:$port/v2/" >/dev/null; then
+  tail -20 "$scratch/registry.log" >&2
+  die 'the update registry did not start'
+fi
+echo "serving updates after ${SECONDS}s"
 update=check-${revision:0:12}
 next=live-update-check
 probe=/usr/share/tilo/live-update-probe
@@ -81,6 +96,8 @@ L.write_layout(root, {"mediaType": L.MANIFEST, "digest": digest, "size": size})
 PY
 skopeo copy -q --preserve-digests --dest-tls-verify=false "oci:$dev/oci" "docker://127.0.0.1:$port/tilo-vm:$update"
 skopeo copy -q --preserve-digests --dest-tls-verify=false "oci:$scratch/next" "docker://127.0.0.1:$port/tilo-vm:$next"
+
+echo "updates staged in the registry after ${SECONDS}s"
 
 # What this image's /usr/share/tilo-vm/base.json holds (its topmost layer writes it), which the
 # live update must leave in place.
@@ -118,7 +135,7 @@ finish() {
   "$vm" stop >/dev/null 2>&1 || true
   cp -f "$TILO_RUN/serial.log" "$out/" 2>/dev/null || true
   rm -rf -- "$TILO_RUN"
-  podman rm -f tilo-check-registry >/dev/null 2>&1 || true
+  stop_registry
   exit "$rc"
 }
 trap finish EXIT

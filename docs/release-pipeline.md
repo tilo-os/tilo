@@ -493,12 +493,19 @@ without building an image or starting a VM. A new architecture needs its
 first disk from `publish-os-dev-disk-{arch}` after `os-acceptance-{arch}`
 passes. Acceptance boots a fresh disk and can run before publication.
 
-`tools/ci/publish/os-dev-publish.sh image` publishes main's dev image for one architecture,
-the dev channel, once `tools/ci/publish/os-dev-check.sh` passed on it: the dev image (os/Containerfile.dev) on the
-OS image of the same commit. The check is what a dev device needs, checked on the path a device
-takes: the dev disk published last boots, stages the image with bootc and applies it live,
-restarts into it to a greeter that takes input with its boot assessment passed, and takes the
-next update live. A device falls back by itself from an image that does not boot, so the heavier
+Run `t test os-dev-check-aarch64 os-dev-check-x86_64` to test upgrades.
+Each job verifies the published disk's checksum and boots a disposable overlay
+on native KVM. The job runs the pinned registry on loopback beside QEMU.
+The log reports download and registry preparation times separately from boot.
+
+The guest stages the new image with bootc. It can apply the first update live
+or defer it until restart. After restart, the check verifies the booted digest,
+greeter input and the device's boot assessment. A second update adds a probe
+file that must appear with the expected checksum without another restart.
+
+Once the upgrade passes, `tools/ci/publish/os-dev-publish.sh image` can publish
+that architecture's development image to its channel.
+A device falls back by itself from an image that does not boot, so the heavier
 `tools/ci/publish/os-acceptance.sh` (devices, the desktop's journeys, the splash) checks a
 release without holding back the dev channel. It boots overlays of the disk
 `tools/ci/publish/os-dev-disk.sh` installed (a 64 GiB sparse disk, `os/dev/build-image.sh`,
