@@ -1389,6 +1389,7 @@ d-i2mhsb3h = Startseite
     .w-tasks = Aufgaben
     .w-projects = Projekte
     .w-labels = Etiketten
+    .w-upcoming-shows-open-tasks-due-after = Anstehend zeigt offene Aufgaben ab morgen. Offene Aufgaben ohne Datum und ohne Projekt stehen im Eingang.
     .w-no-tasks-yet = Noch keine Aufgaben
     .w-no-matches-in = Keine Treffer in „{ $title }“
     .w-try-a-different-search-or-choose = Versuche eine andere Suche oder wähle eine andere Liste.
@@ -1437,6 +1438,7 @@ d-mikudv5u = Board
     .w-tasks = Aufgaben
     .w-projects = Projekte
     .w-labels = Etiketten
+    .w-upcoming-shows-open-tasks-due-after = Anstehend zeigt offene Aufgaben ab morgen. Offene Aufgaben ohne Datum und ohne Projekt stehen im Eingang.
     .w-new-task = Neue Aufgabe
 
 d-oepagzoi = Gespräche

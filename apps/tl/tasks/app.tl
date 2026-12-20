@@ -2860,6 +2860,13 @@ view home(t: Tasks) {
                         if all_done {
                             task_list(shown, by_day, done_place, folds, opened, project, showing)
                         }
+                        if chosen == "upcoming" {
+                            ui.Text(
+                                "Upcoming shows open tasks due after today. Open tasks with no date and no project go to Inbox.",
+                                role: .caption,
+                                secondary: true,
+                            )
+                        }
                         std.add_entry(
                             entry_placeholder,
                             new_task(
@@ -2997,27 +3004,38 @@ view board(t: Tasks) {
             places_side(t, chosen)
         }
         content: {
-            ui.Scroll(across: true, fill_height: true) {
-                ui.Board(name: "Tasks") {
-                    for s in cases(Status) {
-                        // A step under a task of the same place stands with it, never
-                        // as a card of its own.
-                        let cards = found.filter(x -> x.status == s and x.parent == .none)
-                        ui.BoardList(title: s.label(), count: cards.counted()) {
-                            on drop(moved: Task, at: Int): set_status(moved, s, at)
-                            foot: {
-                                std.add_entry(
-                                    "New task",
-                                    new_task(
-                                        t,
-                                        p: project,
-                                        status: .some(s),
-                                        due: if chosen == "today" { today },
-                                    ),
-                                )
-                            }
-                            for x in cards {
-                                task_card(x, project)
+            ui.Docked {
+                foot: {
+                    if chosen == "upcoming" {
+                        ui.Text(
+                            "Upcoming shows open tasks due after today. Open tasks with no date and no project go to Inbox.",
+                            role: .caption,
+                            secondary: true,
+                        )
+                    }
+                }
+                ui.Scroll(across: true, fill_height: true) {
+                    ui.Board(name: "Tasks") {
+                        for s in cases(Status) {
+                            // A step under a task of the same place stands with it, never
+                            // as a card of its own.
+                            let cards = found.filter(x -> x.status == s and x.parent == .none)
+                            ui.BoardList(title: s.label(), count: cards.counted()) {
+                                on drop(moved: Task, at: Int): set_status(moved, s, at)
+                                foot: {
+                                    std.add_entry(
+                                        "New task",
+                                        new_task(
+                                            t,
+                                            p: project,
+                                            status: .some(s),
+                                            due: if chosen == "today" { today },
+                                        ),
+                                    )
+                                }
+                                for x in cards {
+                                    task_card(x, project)
+                                }
                             }
                         }
                     }

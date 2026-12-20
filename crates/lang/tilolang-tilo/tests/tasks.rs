@@ -3729,3 +3729,159 @@ fn project_pages_match_the_declared_kind() {
     assert!(ask(json!({"kind":low.variant})).is_err());
     assert!(ask(json!({"kind":"unknown"})).is_err());
 }
+
+#[test]
+fn home_and_board_keep_entry_destinations() {
+    for board in [false, true] {
+        let (ada, root) = workspace();
+        let project = call(&ada, "new_project", vec![root]);
+        call(
+            &ada,
+            "rename",
+            vec![project.clone(), Value::text("Harbour")],
+        );
+        ada.commit();
+        let mut view = if board {
+            at_view(&ada, 1)
+        } else {
+            ada.view(APP)
+        };
+        go_to(&mut view, "Today");
+        enter(&mut view, "Pack");
+        enter(&mut view, "Collect tomorrow");
+        ada.commit();
+        view.poll_patches().unwrap();
+        let pack = task(&ada, "Pack");
+        let collect = task(&ada, "Collect");
+        assert_eq!(
+            read(&ada, &pack, "due"),
+            Value::some(Value::text("2026-10-29")),
+            "board={board}"
+        );
+        assert_eq!(
+            read(&ada, &collect, "due"),
+            Value::some(Value::text("2026-10-30"))
+        );
+        let visible = |view: &mut ViewInstance, item: &Value| {
+            if board {
+                lists(view)[0].2.contains(&target(item))
+            } else {
+                home_list_rows(view)
+                    .iter()
+                    .any(|(_, _, id, _)| Some(id.clone()) == target(item))
+            }
+        };
+        assert!(visible(&mut view, &pack));
+        assert!(!visible(&mut view, &collect));
+        go_to(&mut view, "Upcoming");
+        assert!(visible(&mut view, &collect));
+        let hint = "Upcoming shows open tasks due after today. Open tasks with no date and no project go to Inbox.";
+        assert!(texts(view.tree()).iter().any(|s| s == hint));
+        enter(&mut view, "Stow");
+        ada.commit();
+        view.poll_patches().unwrap();
+        let stow = task(&ada, "Stow");
+        assert_eq!(read(&ada, &stow, "due"), Value::none());
+        assert!(!visible(&mut view, &stow));
+        assert!(texts(view.tree()).iter().any(|s| s == hint));
+        go_to(&mut view, "Inbox");
+        assert!(!texts(view.tree()).iter().any(|s| s == hint));
+        assert!(visible(&mut view, &stow));
+        go_to(&mut view, "Upcoming");
+        assert!(!visible(&mut view, &stow));
+        assert!(visible(&mut view, &collect));
+        go_to(&mut view, "Harbour");
+        enter(&mut view, "Load");
+        ada.commit();
+        view.poll_patches().unwrap();
+        let load = task(&ada, "Load");
+        assert_eq!(target(&read(&ada, &load, "project")), target(&project));
+        assert_eq!(read(&ada, &load, "due"), Value::none());
+        assert!(visible(&mut view, &load));
+        assert_eq!(items(&ada).len(), 4);
+    }
+}
+
+#[test]
+fn german_board_keeps_entry_destinations() {
+    let german = tilolang::messages::module_catalogue(include_str!(
+        "../../../../apps/tl/tasks/locales/de-DE.ftl"
+    ));
+    tilo_ui_base::i18n::I18nManager::install(
+        "en-US",
+        "de-DE",
+        &[("en-US", ""), ("de-DE", &german)],
+    )
+    .unwrap();
+    let (ada, _) = workspace();
+    ada.host.set_words(crate::common::ToolkitWords);
+    let mut board = at_view(&ada, 1);
+    go_to(&mut board, "Anstehend");
+    let hint = "Anstehend zeigt offene Aufgaben ab morgen. Offene Aufgaben ohne Datum und ohne Projekt stehen im Eingang.";
+    assert!(texts(board.tree()).iter().any(|s| s == hint));
+    enter(&mut board, "Kisten");
+    enter(&mut board, "Abholen morgen");
+    ada.commit();
+    board.poll_patches().unwrap();
+    let boxes = task(&ada, "Kisten");
+    let collect = task(&ada, "Abholen");
+    assert_eq!(items(&ada).len(), 2);
+    assert_eq!(read(&ada, &boxes, "due"), Value::none());
+    assert_eq!(
+        read(&ada, &collect, "due"),
+        Value::some(Value::text("2026-10-30"))
+    );
+    assert_eq!(lists(&board)[0].2, [target(&collect)]);
+    go_to(&mut board, "Eingang");
+    assert_eq!(lists(&board)[0].2, [target(&boxes)]);
+}
+
+#[test]
+fn a_board_entry_leaves_the_other_column_and_the_checked_task_alone() {
+    let (ada, root) = workspace();
+    let original = call(&ada, "new_task", create(&root, "Crates"));
+    ada.commit();
+    let mut home = ada.view(APP);
+    go_to(&mut home, "Inbox");
+    let (_, key, _) = home_row_of(&mut home, &target(&original).unwrap());
+    home.fire_with(&key, "check", None).unwrap();
+    ada.commit();
+    assert!(done(&ada, &original));
+    let mut board = at_view(&ada, 1);
+    go_to(&mut board, "Upcoming");
+    let first = entry(&board);
+    let second = board.tree().of_kind("ui.BoardList")[1].of_kind("ui.TextInput")[0]
+        .key
+        .clone();
+    board
+        .edit(&first, &Value::text("Leave this draft"))
+        .unwrap();
+    board.poll_patches().unwrap();
+    board.edit(&second, &Value::text("Crates")).unwrap();
+    board.poll_patches().unwrap();
+    board
+        .fire_with(&second, "submit", Some(&Value::text("Crates")))
+        .unwrap();
+    ada.commit();
+    board.poll_patches().unwrap();
+    assert_eq!(
+        board.bound_value(&first),
+        Some(Value::text("Leave this draft"))
+    );
+    assert_eq!(board.bound_value(&second), Some(Value::text("")));
+    assert_eq!(items(&ada).len(), 2);
+    assert!(done(&ada, &original));
+    let made = items(&ada)
+        .into_iter()
+        .find(|t| target(t) != target(&original))
+        .unwrap();
+    assert_eq!(status_of(&ada, &made), "todo");
+    assert_eq!(read(&ada, &made, "due"), Value::none());
+    assert!(lists(&board)[1].2.is_empty());
+    board.fire(&first, "cancel").unwrap();
+    board.poll_patches().unwrap();
+    assert_eq!(board.bound_value(&first), Some(Value::text("")));
+    go_to(&mut board, "Inbox");
+    assert_eq!(lists(&board)[1].2, [target(&made)]);
+    assert_eq!(items(&ada).len(), 2);
+}

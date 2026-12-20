@@ -2018,3 +2018,66 @@ mod writer_confirmation {
         }
     }
 }
+
+#[test]
+fn task_entry_refusal_and_retry() {
+    use tilolang_runtime::Value;
+    for interrupted in [false, true] {
+        let (mut instance, mut far, writes) = priority_window();
+        let view = instance.view(Level::Root).unwrap();
+        let key = instance
+            .root_tree()
+            .unwrap()
+            .of_kind("ui.TextInput")
+            .into_iter()
+            .find(|n| n.props.get("entry") == Some(&Value::Bool(true)))
+            .unwrap()
+            .key
+            .clone();
+        let text = "Sort parcels";
+        view.borrow_mut().edit(&key, &Value::text(text)).unwrap();
+        instance.update();
+        assert_eq!(view.borrow().bound_value(&key), Some(Value::text(text)));
+        let count = |instance: &Instance| {
+            let host = instance.host().unwrap();
+            let Value::List(rows) = host
+                .runtime()
+                .read(&host.root_of(TASKS).unwrap(), "items")
+                .unwrap()
+            else {
+                panic!("items")
+            };
+            rows.len()
+        };
+        assert_eq!(count(&instance), 0);
+        let _ = told(&mut far);
+        writes.refuse.set(!interrupted);
+        writes.break_off.set(interrupted);
+        tell(
+            &mut instance,
+            &mut far,
+            ToApp::Fire {
+                level: Level::Root,
+                key: key.clone(),
+                event: "submit".into(),
+                value: Some(tilo_render_protocol::patch::Value::Text(text.into())),
+                gesture: None,
+            },
+        );
+        assert!(matches!(
+            saves(&told(&mut far)).as_slice(),
+            [SaveStatus::Saving, SaveStatus::Failed(_)]
+        ));
+        assert_eq!(count(&instance), 0);
+        let draft = view.borrow().bound_value(&key);
+        writes.refuse.set(false);
+        writes.break_off.set(false);
+        tell(&mut instance, &mut far, ToApp::SaveAgain);
+        assert_eq!(
+            saves(&told(&mut far)),
+            [SaveStatus::Saving, SaveStatus::Saved]
+        );
+        assert_eq!(count(&instance), 1);
+        assert_eq!(draft, Some(Value::text(text)));
+    }
+}
