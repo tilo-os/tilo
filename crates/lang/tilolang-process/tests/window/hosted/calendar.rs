@@ -226,12 +226,25 @@ fn a_phones_week_reads_as_the_days_it_holds() {
         7,
         "each band names the day it stands for, so today is found among them: {dates:?}"
     );
-    // Nothing is scheduled in the test's workspace: every day says so, quietly.
-    let quiet = words_of(&tree, "ui.Text", "value")
-        .into_iter()
-        .filter(|words| words == "Nothing planned")
-        .count();
-    assert_eq!(quiet, 7, "each day says it holds nothing");
+    // Each day describes the visible entries. A hidden calendar can
+    // still hold plans, and one day's message cannot stand in for another.
+    for day in tree.of_kind("ui.ListItem") {
+        let quiet = day
+            .of_kind("ui.Text")
+            .into_iter()
+            .filter(|text| {
+                text.props
+                    .get("value")
+                    .and_then(tilolang_runtime::Value::as_text)
+                    == Some("No entries shown")
+                    && matches!(
+                        text.props.get("secondary"),
+                        Some(tilolang_runtime::Value::Bool(true))
+                    )
+            })
+            .count();
+        assert_eq!(quiet, 1, "empty day {:?}", day.props.get("group_date"));
+    }
     assert!(
         !words_of(&tree, "ui.MenuButton", "label")
             .iter()
