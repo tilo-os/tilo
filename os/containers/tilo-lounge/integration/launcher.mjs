@@ -299,7 +299,11 @@ async function railMenus(tab, url) {
   await key(tab, 'k', 2);
   await until(tab, 'document.activeElement.matches(".w-autocomplete input") && !menu()', 'Search takes focus');
   await key(tab, 'Escape');
-  assert.ok(await tab.evaluate('!menu() && !rail.querySelector(".w-autocomplete")'));
+  assert.deepEqual(await tab.evaluate(`({
+    menu: !!menu(), search: !!rail.querySelector(".w-autocomplete"),
+    overlay: rail.hasAttribute('data-launcher'),
+    editing: document.activeElement.matches(".w-autocomplete input")
+  })`), {menu:false, search:false, overlay:false, editing:false}, 'Escape dismisses Search and releases the keyboard');
   await open('profile()');
   await key(tab, 'ArrowUp');
   await nativeKey('Tab');

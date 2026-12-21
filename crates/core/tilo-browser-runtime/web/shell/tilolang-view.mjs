@@ -12230,6 +12230,11 @@ export function mountTilolangApp({
 
   function setReading(resource, value) {
     if (!engine || handle == null || disposed) return false;
+    // Search and Apps replace the strip before focusin can dismiss its
+    // menu. Clear the engine's open key while the trigger still exists.
+    if (railMenu && resource === 'desktop:overlays' && value?.here !== 'none') {
+      sendWebCmd({kind:'menu_close'});
+    }
     const windows = resource === 'session:windows' && windowSource && resolvedAppId === 'so.tilo.shell';
     if (windows) sources.clear();
     if (typeof engine.mod.web_set_reading !== 'function') return false;
