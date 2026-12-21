@@ -4144,6 +4144,51 @@ function canvasMotion(surface, send) {
     // typesetting stable while the person pans or pinches the canvas.
     let readingScale = 1;
     const cards = pins + '[data-grows][data-item]:not([inert])';
+    // A list and its preview can be a whole screen apart on a phone.
+    // Offer the other card by name in the empty gutter, outside the plane
+    // so the control stays finger-sized at any zoom.
+    let pair, jump, neighbour, settled;
+    function hideJump() {
+      win.clearTimeout(settled);
+      jump?.remove();
+      neighbour = null;
+    }
+    function showJump() {
+      if (!pair || gesture || flight) return;
+      const width = map.clientWidth, height = map.clientHeight;
+      const [a,b] = pair;
+      const left = pin => x + pin.offsetLeft * scale;
+      const right = pin => left(pin) + pin.offsetWidth * scale;
+      const [here, other] = right(a) <= 0 || left(a) >= width ? [b,a] : [a,b];
+      const bottom = y + (here.offsetTop + here.offsetHeight) * scale;
+      const name = other.querySelector(':scope > .w-canvas-place')?.getAttribute('aria-label')?.trim();
+      if (!name || (left(other) < width && right(other) > 0) ||
+          left(here) < 0 || right(here) > width || bottom < 44 || bottom + 68 > height) {
+        hideJump();
+        return;
+      }
+      if (!jump) {
+        jump = map.ownerDocument.createElement('button');
+        jump.type = 'button';
+        jump.className = 'w-canvas-neighbour';
+        const label = map.ownerDocument.createElement('span');
+        label.dir = 'auto';
+        jump.append(label);
+        jump.addEventListener('click', e => {
+          e.stopPropagation();
+          const target = neighbour;
+          if (!target || !map.contains(target)) return;
+          map.focus({preventScroll:true});
+          glide(home(target),target);
+        });
+      }
+      neighbour = other;
+      if (jump.firstChild.textContent !== name) jump.firstChild.textContent = name;
+      jump.dataset.side = left(other) >= width ? 'right' : 'left';
+      jump.style.top = Math.round(bottom + 12) + 'px';
+      if (!jump.isConnected) map.appendChild(jump);
+    }
+    const resized = fixed ? null : new win.ResizeObserver(showJump);
     function home(first = map.querySelector(pins)) {
       readingScale = 1;
       if (!fits(first) || !map.clientWidth || !map.clientHeight) return [0,0,initialScale];
@@ -4203,12 +4248,14 @@ function canvasMotion(surface, send) {
     function glide(target, destination) {
       leaveOpening();
       stopFlight();
+      hideJump();
       const start = [x,y,scale], began = win.performance.now();
       function tick(now) {
         const t = reduced.matches ? 1 : Math.max(0, Math.min(1, (now-began)/200));
         [x,y,scale] = target.map((end,i) => end + (start[i]-end) * (1-t)**3);
         paint();
         flight = t < 1 ? {target, destination, frame:win.requestAnimationFrame(tick)} : null;
+        if (!flight) showJump();
       }
       tick(began);
     }
@@ -4256,15 +4303,29 @@ function canvasMotion(surface, send) {
         // never recenter the canvas. Only reveal the last new place.
         const current = new Set();
         let added;
-        for (const pin of map.querySelectorAll(cards)) {
+        const places = map.querySelectorAll(cards);
+        for (const pin of places) {
           const key = pin.dataset.item;
           current.add(key);
           if (known && !known.has(key)) added = pin;
         }
         known = current;
+        // A caret or departing card can occupy the same gutter.
+        const paired = places.length === 2 && map.querySelectorAll(pins).length === 2;
+        if (pair && (!paired || pair[0] !== places[0] || pair[1] !== places[1])) {
+          resized.disconnect();
+          pair = null;
+          hideJump();
+        }
+        if (!pair && paired) {
+          pair = places;
+          resized.observe(map);
+          for (const pin of pair) resized.observe(pin);
+        }
         if (added) reveal(added);
       }
       paint();
+      showJump();
     }
     listen('focusin', e => {
       if (fixed || !e.target.matches(':focus-visible')) return;
@@ -4352,7 +4413,14 @@ function canvasMotion(surface, send) {
         [outline.style.left, outline.style.top, outline.style.width, outline.style.height] = rect.map(n => n + 'px');
       }
     }
-    const schedule = () => { if (!raf) raf = win.requestAnimationFrame(paint); };
+    const schedule = () => {
+      if (raf) return;
+      raf = win.requestAnimationFrame(paint);
+      if (pair) {
+        hideJump();
+        if (!gesture) settled = win.setTimeout(showJump, 120);
+      }
+    };
     function zoom(from, to, factor) {
       const next = Math.min(3, Math.max(.2, scale * factor));
       x = to[0] - (from[0] - x) * next/scale;
@@ -4371,6 +4439,7 @@ function canvasMotion(surface, send) {
         } else removeChip();
       }
       gesture = pendingTouch = null;
+      if (pair && map.isConnected) showJump();
       outline?.remove();
       points.clear();
     }
@@ -4409,13 +4478,13 @@ function canvasMotion(surface, send) {
       e.preventDefault();
     });
     listen('contextmenu', e => {
-      if (!accepts('context') || e.target.closest('.w-map') !== map || e.target.closest('input,textarea,[contenteditable]')) return;
+      if (jump?.contains(e.target) || !accepts('context') || e.target.closest('.w-map') !== map || e.target.closest('input,textarea,[contenteditable]')) return;
       e.preventDefault();
       cancel();
       commit('context', [e.target.closest('.w-map-pin')?.dataset.item || '', logical(position(e))]);
     });
     listen('pointerdown', e => {
-      if (e.button > 1 || e.target.closest('.w-map') !== map) return;
+      if (e.button > 1 || e.target.closest('.w-map') !== map || jump?.contains(e.target)) return;
       stopFlight();
       const start = position(e);
       // A single touch inside an app belongs to the app. Only take
@@ -4531,7 +4600,17 @@ function canvasMotion(surface, send) {
       if (pendingTouch?.id === e.pointerId) pendingTouch = null;
       if (points.has(e.pointerId) && (e.type === 'pointercancel' || e.target === map)) cancel();
     });
-    return {refresh, dispose() { leaveOpening(); stopFlight(); cancel(); removeChip(); controller.abort(); win.cancelAnimationFrame(raf); }};
+    return {refresh, dispose() {
+      leaveOpening();
+      stopFlight();
+      resized?.disconnect();
+      pair = null;
+      hideJump();
+      cancel();
+      removeChip();
+      controller.abort();
+      win.cancelAnimationFrame(raf);
+    }};
   }
   return {
     refresh() {

@@ -8321,7 +8321,7 @@ test('the canvas reveals a new preview, preserves manual zoom and follows keyboa
     function card(key, x, width) {
       return '<div class="w-map-pin canvas-pin" data-k="'+key+'" data-grows data-item="'+key+'" ' +
         'style="left:'+x+'px;top:50px;width:'+width+'px;height:360px">' +
-        '<section class="w-canvas-place"><div class="w-place-body"><button>'+key+'</button></div></section></div>';
+        '<section class="w-canvas-place" aria-label="'+(key==='folder'?'Field guide':'Preview')+'"><div class="w-place-body"><button>'+key+'</button></div></section></div>';
     }
     export function web_set_reading(_,name,mode) {
       const body = '<div class="w-map canvas ground" data-k="room" tabindex="0" style="width:100%;height:600px;flex:none">' +
@@ -8351,8 +8351,27 @@ test('the canvas reveals a new preview, preserves manual zoom and follows keyboa
   assert.deepEqual(await tab.evaluate("bounds('folder')"), [12,378]);
   await tab.evaluate("read('two')");
   assert.deepEqual(await tab.evaluate("bounds('preview')"), [12,378]);
+  await tab.evaluate(`window.jump = () => room.querySelector('.w-canvas-neighbour')`);
+  assert.deepEqual(await tab.evaluate(`[jump().textContent, jump().dataset.side,
+    jump().offsetHeight >= 44, jump().getBoundingClientRect().top >
+      room.querySelector('[data-item=preview]').getBoundingClientRect().bottom]`),
+    ['Field guide','left',true,true]);
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  const point = await tab.evaluate(`(() => {
+    const r = jump().getBoundingClientRect();
+    return {x:r.left+r.width/2, y:r.top+r.height/2};
+  })()`);
+  await tab.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
+  await tab.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:false});
+  assert.deepEqual(await tab.evaluate("[bounds('folder'),jump().textContent,jump().dataset.side]"),
+    [[12,378],'Preview','right']);
+  await tab.evaluate('jump().click()');
+  assert.deepEqual(await tab.evaluate("bounds('preview')"), [12,378]);
   assert.equal(await tab.evaluate("document.querySelector('[data-item=preview]').getAnimations().length"), 0);
-  await tab.evaluate("document.querySelector('[data-item=folder] button').focus({preventScroll:true})");
+  await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+  await tab.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+  assert.equal(await tab.evaluate("document.activeElement.textContent"), 'folder');
   assert.ok(await tab.evaluate("bounds('folder')[0]>=0 && bounds('folder')[1]<=390"));
   const held = await tab.evaluate("bounds('folder')");
   await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
@@ -8362,10 +8381,12 @@ test('the canvas reveals a new preview, preserves manual zoom and follows keyboa
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   })()`);
   await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
-  await tab.evaluate("read('caret'); read('two')");
+  assert.equal(await tab.evaluate("read('caret'); jump() === null"), true);
+  await tab.evaluate("read('two')");
   assert.deepEqual(await tab.evaluate("bounds('folder')"), held);
   await tab.evaluate(`document.body.style.width='768px';
     room.dispatchEvent(new KeyboardEvent('keydown',{key:'Home'}))`);
+  assert.equal(await tab.evaluate("jump() === null"), true);
   assert.deepEqual(await tab.evaluate("[bounds('folder')[0],bounds('preview')[1]]"), [12,756]);
   await tab.evaluate(`document.body.style.width='960px';
     room.dispatchEvent(new KeyboardEvent('keydown',{key:'Home'}))`);

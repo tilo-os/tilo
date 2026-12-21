@@ -5890,6 +5890,34 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   background-image: radial-gradient(circle, color-mix(in srgb, var(--tilo-text) 14%, transparent) .85px, transparent 1px);
   background-size: 24px 24px;
 }
+/* A paired view beyond the horizontal edge. Keep the gesture target in
+   the clear space below the card, away from the dock and resize handles. */
+.w-map.canvas > .w-canvas-neighbour {
+  direction: ltr;
+  position: absolute; display: flex; align-items: center; gap: 10px;
+  min-height: 44px; max-width: min(72%, 22rem); box-sizing: border-box;
+  padding: 0 16px; border-radius: 24px; cursor: pointer;
+  font: inherit; font-size: 14px; font-weight: 550;
+  color: var(--tilo-text); background: var(--tilo-raised, Canvas);
+  border: 1px solid var(--tilo-border); box-shadow: 0 2px 6px #0001;
+  & > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &::after {
+    content: ""; width: 7px; height: 7px; flex: none;
+    border: solid currentColor; border-width: 1.75px 1.75px 0 0; rotate: 45deg;
+  }
+  &[data-side="right"] { right: 12px; }
+  &[data-side="left"] { left: 12px; flex-direction: row-reverse; }
+  &[data-side="left"]::after { rotate: 225deg; }
+  &:hover { color: var(--tilo-accent); }
+  &:active { scale: .96; }
+  @media (prefers-reduced-motion: no-preference) {
+    transition: scale 120ms ease-out, color 120ms ease-out;
+    animation: canvas-neighbour-in 160ms ease-out;
+  }
+}
+@keyframes canvas-neighbour-in {
+  from { opacity: 0; transform: translateY(-3px); }
+}
 .w-map.canvas > .w-map-empty { pointer-events: none; user-select: none; }
 .w-map-pins { transform-origin: top left; --place-reading-scale: 1; }
 .w-map-pin { position: absolute; pointer-events: auto; box-sizing: border-box; cursor: auto; }
