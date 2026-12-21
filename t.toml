@@ -2251,7 +2251,17 @@ arch = ["x86_64", "aarch64"]
 name = "imager-tests-build-{arch}"
 on = ["idle:120m", "stable"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
-run = "set -eu\nmkdir -p \"$CARGO_TARGET_DIR/vm\"\n# nextest keeps its store at the repository's target/nextest unless told otherwise, and the\n# sources are read-only: a tool config moves it into the build directory.\nprintf '[store]\\ndir = \"%s/nextest\"\\n' \"$CARGO_TARGET_DIR\" > \"$CARGO_TARGET_DIR/vm/nextest-store.toml\"\ncargo nextest archive --locked --profile ci --tests -p imager -p workspace-unify \\\n  --tool-config-file \"t:$CARGO_TARGET_DIR/vm/nextest-store.toml\" \\\n  --archive-file \"$CARGO_TARGET_DIR/vm/imager-tests-{arch}.tar.zst\"\n"
+run = '''
+set -eu
+. tools/ci/fleet-inputs.sh
+mkdir -p "$CARGO_TARGET_DIR/vm"
+# nextest keeps its store at the repository's target/nextest unless told otherwise, and the
+# sources are read-only: a tool config moves it into the build directory.
+printf '[store]\ndir = "%s/nextest"\n' "$CARGO_TARGET_DIR" > "$CARGO_TARGET_DIR/vm/nextest-store.toml"
+cargo nextest archive --locked --profile ci --tests -p imager -p workspace-unify \
+  --tool-config-file "t:$CARGO_TARGET_DIR/vm/nextest-store.toml" \
+  --archive-file "$CARGO_TARGET_DIR/vm/imager-tests-{arch}.tar.zst"
+'''
 requires = ["arch={arch}"]
 outputs = ["/target/vm/imager-tests-{arch}.tar.zst"]
 [check.matrix]
@@ -4571,8 +4581,7 @@ egress = { to = ["code.tilo.so:443"], pinned = true }
 # Key discovery by the list of entry paths, so edits to app views alone
 # don't cause Cargo to rebuild the tool that reads them at run time.
 run = '''
-TILO_FLEET_ENTRY_NAMES=$(bash -O nullglob -O dotglob -c 'printf "%q " apps/*/fleet.json apps/tl/*/fleet.json')
-export TILO_FLEET_ENTRY_NAMES
+. tools/ci/fleet-inputs.sh
 bash tools/test-env.sh --build cargo build --locked -p tilo-layout-check --bin tilo-layout-check
 mkdir -p /target/layout-check-tool/{arch}
 cp "$CARGO_TARGET_DIR/debug/tilo-layout-check" /target/layout-check-tool/{arch}/tilo-layout-check
