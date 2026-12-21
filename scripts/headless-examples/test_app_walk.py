@@ -3197,8 +3197,10 @@ class ChoosingFiles(unittest.TestCase):
             if old:
                 path.write_bytes(b"older deck")
             self.press()
-            with mock.patch.object(walk.time, "sleep", side_effect=walk.Failed("no export")):
-                with self.assertRaises(walk.Failed):
+            reason = "destination already exists" if old else "export was not created"
+            timeout = walk.Failed(walk.TIMED_OUT + "the file chooser")
+            with mock.patch.object(walk.time, "sleep", side_effect=timeout):
+                with self.assertRaisesRegex(walk.Failed, reason):
                     self.driver.op_choose({"name": path.name, "mode": "save"})
             self.assertEqual(len(self.session.calls), 0 if old else 1)
             if old:

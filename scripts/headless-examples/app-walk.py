@@ -6788,7 +6788,10 @@ class Walk:
         deadline = sent + 60
         self.answered[ident] = "approve"
 
+        waiting = "the chooser has not delivered the answer"
+
         def taken():
+            nonlocal waiting
             # Resolve admits the call again. Only ProgramAsks.answer can complete
             # that call. A synthetic question may leave no listing row behind.
             done = choice_delivered(self.session, workspace, ident)
@@ -6807,9 +6810,20 @@ class Walk:
                         raise Failed("the recorded file call changed")
                     if row["status"] != "ended":
                         done = False
-            return done and (mode == "open" or self.export_size(path))
+            if not done:
+                return False
+            if mode == "open":
+                return True
+            size = self.export_size(path)
+            waiting = "the export was not created" if size is None else "the export is empty"
+            return size
 
-        until(f"the file chooser to take {path.name!r}", taken, 60)
+        try:
+            until(f"the file chooser to take {path.name!r}", taken, 60)
+        except Failed as error:
+            if str(error).startswith(TIMED_OUT):
+                raise Failed(f"{error}: {waiting}") from error
+            raise
         if (time.monotonic() >= deadline or held_workspace(self.session) != workspace
                 or session_person(self.session) != person or chooser_device(self.session, person) != device):
             raise Failed("late or misplaced file choice")

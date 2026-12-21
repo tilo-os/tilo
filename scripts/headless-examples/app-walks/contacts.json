@@ -31,6 +31,7 @@
     },
     {
       "id": "add",
+      "requires": ["open"],
       "said": "Add a contact named Ada Lovelace",
       "ops": {
         "rust": [
@@ -79,6 +80,7 @@
     },
     {
       "id": "edit",
+      "requires": ["add"],
       "said": "Open the contact and give it an email address and where they work",
       "ops": {
         "rust": [
@@ -197,6 +199,7 @@
     },
     {
       "id": "edit-stuck",
+      "requires": ["edit"],
       "said": "The organization and the address are on the contact after typing, with nothing to save",
       "ops": {
         "tl": [
@@ -215,6 +218,7 @@
     },
     {
       "id": "search",
+      "requires": ["add"],
       "said": "Find the contact through the system's search",
       "ops": [
         {
@@ -227,6 +231,7 @@
     },
     {
       "id": "search-open",
+      "requires": ["search"],
       "said": "Open the contact the search found",
       "ops": [
         {
@@ -241,6 +246,7 @@
     },
     {
       "id": "from-mail",
+      "requires": ["edit"],
       "said": "In Mail, open the person who wrote a message in Contacts",
       "ops": {
         "tl": [
@@ -254,6 +260,7 @@
     },
     {
       "id": "favorite",
+      "requires": ["edit"],
       "said": "Make the contact a favorite and find it under Favorites",
       "ops": {
         "tl": [
@@ -288,6 +295,7 @@
     },
     {
       "id": "group",
+      "requires": ["edit"],
       "said": "Put the contact in a group, which the sidebar then offers as a place",
       "ops": {
         "tl": [
@@ -363,6 +371,7 @@
     },
     {
       "id": "import-vcard-with-photo",
+      "requires": ["open"],
       "said": "Import a vCard whose PHOTO is written inline, and the card it makes shows the picture",
       "ops": {
         "tl": [
@@ -413,6 +422,7 @@
     },
     {
       "id": "export-vcard",
+      "requires": ["add"],
       "said": "Export the book as a vCard through the system's Export…, saved where the person says",
       "ops": [
         {
@@ -461,6 +471,7 @@
     },
     {
       "id": "merge-duplicate",
+      "requires": ["edit"],
       "said": "A second card with the same mailbox is offered as the same person, and merging keeps one card and both cards' rows",
       "ops": {
         "tl": [
@@ -563,6 +574,7 @@
     },
     {
       "id": "connected-accounts",
+      "requires": ["edit"],
       "said": "The contact's Connected accounts section offers the review that binds a service account, and its share controls",
       "ops": {
         "tl": [
@@ -610,6 +622,7 @@
     },
     {
       "id": "connected-accounts-row",
+      "requires": ["connected-accounts"],
       "said": "A directory entry the workspace already holds shows its account with the controls that change and forget it (needs a person the workspace's apps know; offered controls are recorded)",
       "ops": {
         "tl": [
@@ -638,6 +651,7 @@
     },
     {
       "id": "import-progress",
+      "requires": ["open"],
       "said": "Importing ten thousand cards runs as the book's own job, and the row shows how far it has got while it runs",
       "ops": [
         {
@@ -689,6 +703,7 @@
     },
     {
       "id": "dark",
+      "requires": ["edit"],
       "said": "The same contact in the dark theme",
       "ops": [
         {
