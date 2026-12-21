@@ -7,9 +7,9 @@ import json
 import os
 from pathlib import Path
 import stat
+import sys
 import tempfile
-
-from hardware_profile import PROFILES_DIR, load_definition
+import zipfile
 
 
 def raise_walk_error(error):
@@ -17,32 +17,57 @@ def raise_walk_error(error):
     raise error
 
 
-def stage(profile: str, source: Path, root: Path) -> Path:
+def required_files(profile: str) -> tuple[str, ...]:
+    # Only the builder needs the checkout and its hardware definitions.
+    from hardware_profile import load_definition
+
     definition = load_definition(profile)
     names = definition["firmware"]
     if not names or not (definition["devicetree"] or "").startswith("qcom/x1e80100-"):
         raise ValueError(f"{profile} does not take local Snapdragon firmware")
+    return tuple(names)
+
+
+def stage(profile: str, source: Path, root: Path) -> Path:
+    return select_files(profile, required_files(profile), source, root)
+
+
+def linked(info: os.stat_result) -> bool:
+    # Python 3.11 can descend into Windows directory junctions in os.walk.
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def select_files(profile: str, names: tuple[str, ...], source: Path, root: Path) -> Path:
     destination = root / profile
     if destination.exists() or destination.is_symlink():
         raise ValueError(f"already staged at {destination}, move it aside before replacing it")
-    if source.is_symlink() or not source.is_dir():
-        raise ValueError(f"expected an exported driver directory at {source}")
+    if not source.is_dir() or linked(source.lstat()):
+        raise ValueError(f"expected a driver directory at {source}")
+
+    if root.resolve().is_relative_to(source.resolve()):
+        raise ValueError("choose an output directory outside the driver directory")
 
     # One Windows export can contain the same firmware in several driver
     # packages. Compare their contents before accepting a shared filename.
     wanted = {name.casefold(): name for name in names}
     found = {}
-    for directory, _, files in os.walk(source, onerror=raise_walk_error):
+    for directory, children, files in os.walk(source, onerror=raise_walk_error):
+        for child in children:
+            path = Path(directory) / child
+            if linked(path.lstat()):
+                raise ValueError(f"cannot verify drivers through a linked directory: {path}")
         for filename in files:
             name = wanted.get(filename.casefold())
             if name is None:
                 continue
             path = Path(directory) / filename
             info = path.lstat()
-            if not stat.S_ISREG(info.st_mode) or not info.st_size:
+            if not stat.S_ISREG(info.st_mode) or not info.st_size or linked(info):
                 raise ValueError(f"expected a nonempty regular file at {path}")
             found.setdefault(name, []).append(path)
-    missing = names.keys() - found.keys()
+    missing = set(names) - found.keys()
     if missing:
         raise ValueError("missing firmware: " + ", ".join(sorted(missing)))
 
@@ -64,14 +89,50 @@ def stage(profile: str, source: Path, root: Path) -> Path:
     return destination
 
 
+def collect(profile: str, names: tuple[str, ...]):
+    """Entry point for the portable archive. No profile selection on the laptop."""
+    parser = argparse.ArgumentParser(description=f"Collect local firmware for {profile}")
+    parser.add_argument("--source", type=Path, help="use a driver export instead of the Windows Driver Store")
+    args = parser.parse_args()
+    source = args.source
+    if source is None:
+        if os.name != "nt" or not os.environ.get("SystemRoot"):
+            parser.error("run on the Windows laptop or select a driver export with --source")
+        source = Path(os.environ["SystemRoot"]) / "System32/DriverStore/FileRepository"
+    try:
+        output = select_files(profile, names, source, Path(sys.argv[0]).resolve().parent)
+    except (ValueError, OSError) as error:
+        parser.exit(1, f"Cannot collect firmware for {profile}: {error}\n")
+    print(f"Copy this folder to the private builder: {output}")
+
+
+def make_collector(profile: str, root: Path) -> Path:
+    names = required_files(profile)
+    path = root / f"collect-{profile}.pyz"
+    # Include only the selector and the validated basenames, never an export.
+    with zipfile.ZipFile(path, "x") as archive:
+        archive.write(__file__, "stage_board_firmware.py")
+        archive.writestr("__main__.py", "from stage_board_firmware import collect\n"
+                                        f"collect({profile!r}, {names!r})\n")
+    return path
+
+
 if __name__ == "__main__":
+    from hardware_profile import PROFILES_DIR
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("profile")
-    parser.add_argument("source", type=Path, help="driver export from this exact laptop")
-    parser.add_argument("--output-dir", type=Path, default=PROFILES_DIR.parent / "firmware",
-                        help="existing private directory for the profile folder (default: os/hardware/firmware)")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("source", nargs="?", type=Path, help="driver export from this exact laptop")
+    mode.add_argument("--collector", action="store_true", help="create a portable .pyz for this model")
+    parser.add_argument("--output-dir", type=Path,
+                        help="existing private directory (default: current directory for a collector, "
+                             "os/hardware/firmware for staged files)")
     args = parser.parse_args()
     try:
-        print(stage(args.profile, args.source, args.output_dir))
+        if args.collector:
+            print(make_collector(args.profile, args.output_dir or Path.cwd()))
+        else:
+            print(stage(args.profile, args.source, args.output_dir or PROFILES_DIR.parent / "firmware"))
     except (ValueError, OSError) as error:
         parser.exit(1, f"cannot stage firmware: {error}\n")

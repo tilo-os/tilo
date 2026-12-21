@@ -277,8 +277,14 @@ def main() -> None:
         if args.check_export:
             definition = load_definition(args.profile, args.profiles_dir)
             names = definition["firmware"]
-            if not names or not args.firmware_dir.is_dir():
-                raise ValueError(f"stage the driver export with os/dev/stage_board_firmware.py {args.profile} first")
+            if not names:
+                raise ValueError(f"{args.profile} does not require a local driver export")
+            if not args.firmware_dir.is_dir():
+                raise ValueError(
+                    f"missing firmware for {args.profile}. Create the collector with "
+                    f"‘python3 os/dev/stage_board_firmware.py {args.profile} --collector --output-dir ..’, "
+                    f"run it on that Windows laptop and copy the resulting folder to {args.firmware_dir}"
+                )
             if args.firmware_dir.is_symlink() or {p.name for p in args.firmware_dir.iterdir()} != {"manifest.json", *names}:
                 raise ValueError("driver export must contain exactly the declared firmware and manifest")
             firmware_payload(args.profile, names, args.firmware_dir)

@@ -546,10 +546,38 @@ Surface Aggregator and HID drivers. Bring a USB keyboard and mouse for
 recovery. The pinned firmware package lacks matching audio topology files
 for the EliteBook, Medion and Surface Pro OLED. Leave audio unqualified.
 
-To obtain the missing GPU and DSP files, export the drivers on the exact
-Windows machine you plan to test. Use [PnPUtil](https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/pnputil-command-syntax#export-driver)
-in an elevated PowerShell window. Choose a
-new directory on a drive you control.
+### Collect firmware on the laptop
+
+Choose the exact model in the table, including screen size and panel.
+The collector uses this choice. It cannot identify a laptop by its driver
+filenames. Keep the files and the resulting image private.
+
+On the private ARM64 builder, set the profile once in the Tilo checkout.
+For example, for a Latitude 7455, run
+
+```sh
+export TILO_HARDWARE_PROFILE=x1e80100-dell-latitude-7455
+python3 os/dev/stage_board_firmware.py "$TILO_HARDWARE_PROFILE" --collector --output-dir ..
+```
+
+Copy the resulting `collect-x1e80100-dell-latitude-7455.pyz` into an empty
+private folder on that laptop. Use only a collector from your own builder.
+With Python 3.11 or later installed, open a regular PowerShell window in
+that folder and run
+
+```powershell
+py -3 -I .\collect-x1e80100-dell-latitude-7455.pyz
+```
+
+The collector reads the Windows Driver Store and writes the selected
+firmware and `manifest.json` beside the collector in a folder named after
+the profile. Nothing is uploaded. Copy **only that folder** into
+`os/hardware/firmware/` on the builder. Keep an existing folder separate.
+The builder verifies the profile and SHA-256 hashes before using the files.
+
+If Windows denies access or files are missing, use
+[PnPUtil](https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/pnputil-command-syntax#export-driver)
+in an elevated PowerShell window to export drivers to a new private folder.
 
 ```powershell
 $destination = New-Item -ItemType Directory -Path "$env:USERPROFILE\TiloDrivers" -ErrorAction Stop
@@ -557,32 +585,14 @@ pnputil.exe /export-driver * $destination.FullName
 if ($LASTEXITCODE -ne 0) { throw "Driver export failed. Stop here." }
 ```
 
-Keep the full export on the laptop. From a Tilo checkout on Windows, use
-Python 3.11 or later to collect just the files for your model. For example,
-on a Latitude 7455 run the following in a regular PowerShell window.
+Return to the regular window in the collector folder. Run the same
+collector with `--source "$env:USERPROFILE\TiloDrivers"` added. Keep the
+full export on the laptop. If a filename has conflicting versions, select
+a single matching driver release in a separate folder and use that as
+`--source`. Keep each DSP with its device tree.
 
-```powershell
-$board = "x1e80100-dell-latitude-7455"
-$transfer = New-Item -ItemType Directory -Path "$env:USERPROFILE\TiloFirmware" -ErrorAction Stop
-py -3 os/dev/stage_board_firmware.py $board "$env:USERPROFILE\TiloDrivers" --output-dir $transfer.FullName
-if ($LASTEXITCODE -ne 0) { throw "Firmware selection failed. Stop here." }
-```
-
-Copy the resulting `TiloFirmware\x1e80100-dell-latitude-7455` folder,
-including `manifest.json`, into `os/hardware/firmware/` in the private
-ARM64 builder's checkout. Do not merge it with an older folder. Set the
-matching profile on that builder.
-
-```sh
-export TILO_HARDWARE_PROFILE=x1e80100-dell-latitude-7455
-```
-
-If the export is already on the builder, run
-`python3 os/dev/stage_board_firmware.py "$TILO_HARDWARE_PROFILE" /path/to/export`
-there instead. Both paths accept identical copies. If two files with the
-same name differ, isolate one driver revision and keep each DSP with its
-device tree. The SHA-256 hashes detect changes after selection. They cannot
-prove which laptop the drivers came from. Keep the files and images private.
+If you already have a private export on the builder, skip the collector
+and run `python3 os/dev/stage_board_firmware.py "$TILO_HARDWARE_PROFILE" /path/to/export`.
 
 ### Build a private external SSD image
 

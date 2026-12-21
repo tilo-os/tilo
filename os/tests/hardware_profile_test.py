@@ -57,7 +57,12 @@ class HardwareProfileTest(unittest.TestCase):
             with self.subTest(profile=path.stem):
                 profile = hardware_profile.load_definition(path.stem)
                 command = ["bash", publish / "board-firmware.sh", path.stem]
-                staged = stage_board_firmware.stage(path.stem, export.parent, firmware_root)
+                # Run the portable collector outside the checkout with no import path.
+                collector = stage_board_firmware.make_collector(path.stem, self.work)
+                subprocess.run([sys.executable, "-I", collector, "--source", export.parent],
+                               cwd=export, check=True)
+                staged = firmware_root / path.stem
+                (self.work / path.stem).rename(staged)
                 subprocess.run(command, check=True)
                 self.assertEqual({p.name for p in staged.iterdir()}, {"manifest.json", *profile["firmware"]})
                 (self.kernel / "dtb" / profile["devicetree"]).write_bytes(self.dtb.read_bytes())
@@ -101,6 +106,25 @@ class HardwareProfileTest(unittest.TestCase):
         self.assertEqual({path.name for path in staged.iterdir()}, {"manifest.json", *required})
         subprocess.run([sys.executable, SCRIPT, "--check-export",
                         "--profile", profile, "--firmware-dir", staged], check=True)
+
+    def test_collector_fails_without_publishing_a_partial_folder(self):
+        profile = "x1e80100-asus-vivobook-s15"
+        tool = SCRIPT.parent / "stage_board_firmware.py"
+        make = [sys.executable, tool, profile, "--collector", "--output-dir", self.work]
+        result = subprocess.run(make, check=True, capture_output=True, text=True)
+        collector = Path(result.stdout.strip())
+        self.assertNotEqual(subprocess.run(make, capture_output=True).returncode, 0)
+        run = [sys.executable, "-I", collector, "--source", self.firmware]
+        (self.firmware / "old").symlink_to(self.root, target_is_directory=True)
+        result = subprocess.run(run, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("linked directory", result.stderr)
+        self.assertFalse((self.work / profile).exists())
+
+    def test_firmware_collection_never_writes_in_the_driver_store(self):
+        with self.assertRaisesRegex(ValueError, "outside the driver directory"):
+            stage_board_firmware.stage("x1e80100-dell-latitude-7455", self.firmware, self.firmware)
+        self.assertFalse((self.firmware / "x1e80100-dell-latitude-7455").exists())
 
     def test_surface_export_requires_the_correct_dsp_pair_and_display_tree(self):
         # The Laptop and Pro driver sets share the GPU filename. A Laptop
