@@ -28,8 +28,10 @@ ok()  { printf 'ok    %s\n' "$*"; }
 die() { printf 'FAIL  %s\n' "$*" >&2; exit 1; }
 
 press() {
-  on "$ATSPI click '$store_bus' '$1' --focus-only --timeout 60" \
-    || die "Cannot focus $1 on the Store page: $(on "$ATSPI names '$store_bus'" | tail -30)"
+  if ! on "$ATSPI click '$store_bus' '$1' --focus-only --timeout 60"; then
+    "$VM_KEYS" shot store-failure >/dev/null || true
+    die "Cannot focus $1 on the Store page: $(on "timeout 15 $ATSPI names '$store_bus'" | tail -30)"
+  fi
   "$VM_KEYS" keys ret || die "Could not press $1"
 }
 

@@ -744,14 +744,15 @@ def click_in_app(
     last_error = CheckError(f"no node named {name!r} appeared")
     while time.monotonic() < deadline:
         try:
-            candidates = [
-                path for path, label in app_labels(client).items()
-                if label == name and client.offers_click(path)
-            ]
+            matches = [path for path, label in app_labels(client).items() if label == name]
+            candidates = [path for path in matches if client.offers_click(path)]
             if focus_only:
                 visible = [path for path in candidates if client.has_bounds(path)]
                 if len(visible) != 1:
-                    raise CheckError(f"expected one visible control named {name!r}")
+                    raise CheckError(
+                        f"expected one visible control named {name!r} in {client.root}, "
+                        f"found {len(matches)} named, {len(candidates)} clickable, {len(visible)} with bounds"
+                    )
                 target = visible[0]
                 if not client.focused(target):
                     client.call(target, "org.a11y.atspi.Component.GrabFocus")

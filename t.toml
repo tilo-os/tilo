@@ -7925,6 +7925,7 @@ evidence = [
     "/target/publish/os-acceptance/{arch}/*/failure.txt",
     "/target/publish/os-acceptance/{arch}/installed-desktop/store-failure.png",
     "/target/publish/os-acceptance/{arch}/updates/store-failure.png",
+    "/target/publish/os-acceptance/{arch}/flatpak/store-failure.png",
     "/target/publish/os-acceptance/{arch}/joined-device/b-final.png",
     "/target/publish/os-acceptance/{arch}/joined-device/joined-notes.png",
 ]
@@ -7950,7 +7951,11 @@ env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
 requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
 isolation = "nested"
 outputs = ["/target/os/{arch}/published-tests/**"]
-evidence = ["/target/os/{arch}/published-tests/*/failure.txt"]
+evidence = [
+    "/target/os/{arch}/published-tests/*/failure.txt",
+    "/target/os/{arch}/published-tests/flatpak/store-failure.png",
+    "/target/os/{arch}/published-tests/updates/store-failure.png",
+]
 timeout_secs = 3600
 default = false
 dispatch_inputs = { tracks = "notes" }
@@ -7975,6 +7980,7 @@ evidence = [
     "/target/publish/os-acceptance-lean/{arch}/*/failure.txt",
     "/target/publish/os-acceptance-lean/{arch}/installed-desktop/store-failure.png",
     "/target/publish/os-acceptance-lean/{arch}/updates/store-failure.png",
+    "/target/publish/os-acceptance-lean/{arch}/flatpak/store-failure.png",
     "/target/publish/os-acceptance-lean/{arch}/joined-device/b-final.png",
     "/target/publish/os-acceptance-lean/{arch}/joined-device/joined-notes.png",
 ]
