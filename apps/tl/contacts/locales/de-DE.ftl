@@ -808,6 +808,13 @@ d-z4nmbjdb = vCard-Version
     .doc = Die Versionen des Kartenformats, die ein anderes Adressbuch liest.
 
 d-z4nmbjdb-file = Datei
+d-kps45fad = Kontaktbezeichnung
+    .w-mobile = Mobil
+    .w-work = Geschäftlich
+    .w-home = Zuhause
+    .w-main = Haupt
+    .w-other = Andere
+
 d-gecyuzup = Erreichbare Arten
     .w-mobile = Mobil
     .w-home = Zuhause

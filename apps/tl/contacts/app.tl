@@ -2076,8 +2076,8 @@ view contact_page(c: Contact) {
     }
 }
 
-template view contact_heading(c: Contact) {
-    stack(gap: .tight, align: if space.compact { .center } else { .start }) {
+template view contact_heading(c: Contact, centered: Bool = false) {
+    stack(gap: .tight, align: if centered { .center } else { .start }) {
         text(if c.name.trim().is_empty() { "Name" } else { c.name }, role: .title)
         if not c.org.trim().is_empty() or not c.role.trim().is_empty() {
             if let line = about(c) {
@@ -2113,10 +2113,20 @@ view contact_page_body(c: Contact) {
     stack(gap: .group) {
         stack(gap: .related) {
             if portrait {
-                stack(gap: .related, align: .center) {
-                    ui.Avatar(name: c.name, picture: c.photo, size: .large)
-                    contact_heading(c)
+                if space.height < 42.0 {
+                    row(gap: .related, align: .center) {
+                        ui.Avatar(name: c.name, picture: c.photo)
+                        stack(fill, gap: .none) {
+                            contact_heading(c)
+                        }
+                    }
                     contact_commands(c, editing)
+                } else {
+                    stack(gap: .related, align: .center) {
+                        ui.Avatar(name: c.name, picture: c.photo, size: .large)
+                        contact_heading(c, centered: true)
+                        contact_commands(c, editing)
+                    }
                 }
             } else {
                 row(gap: .related, align: .center, wrap: true) {
@@ -2150,15 +2160,47 @@ view contact_page_body(c: Contact) {
     }
 }
 
-template view contact_fact(label: Text, content: View) {
-    if space.compact {
-        stack(gap: .none) {
-            text(label, role: .caption, secondary: true)
-            content
-        }
-    } else {
-        field(label) {
-            content
+/// Show familiar vCard kinds in the language of the book. Keep custom labels intact.
+fn reach_label(label: Text, fallback: Text) -> Text {
+    let kind = label.trim().lower()
+    if kind == "" {
+        return fallback
+    }
+    if kind == "mobile" or kind == "cell" {
+        return std.say("Mobile")
+    }
+    if kind == "work" {
+        return std.say("Work")
+    }
+    if kind == "home" {
+        return std.say("Home")
+    }
+    if kind == "main" {
+        return std.say("Main")
+    }
+    if kind == "other" {
+        return std.say("Other")
+    }
+    label
+}
+
+/// The value column stays in place across short and long labels. A phone
+/// keeps the full line for the value and puts its label above it.
+template view contact_fact(label: Text, icon: View, content: View) {
+    row(gap: .related, align: if space.compact { .start } else { .center }) {
+        icon
+        if space.compact {
+            stack(fill, gap: .none) {
+                text(label, role: .caption, secondary: true)
+                content
+            }
+        } else {
+            stack(min: 7rem, max: 7rem, gap: .none) {
+                text(label, secondary: true)
+            }
+            stack(fill, gap: .none) {
+                content
+            }
         }
     }
 }
@@ -2166,69 +2208,96 @@ template view contact_fact(label: Text, content: View) {
 /// Use the same link resolvers as the editor. Keep invalid values visible for correction.
 view profile(c: Contact) {
     let book = root Book
-    std.body() {
-        for p in c.phones {
-            let label = if p.label.trim().is_empty() { "Phone number" } else { p.label }
-            if space.compact {
-                row(gap: .related, align: .center, wrap: true) {
-                    stack(fill, min: 9rem, gap: .tight) {
-                        text(label, role: .caption, secondary: true)
-                        text(p.value)
+    stack(gap: .group) {
+        stack(gap: if space.compact { .related } else { .sibling }) {
+            for p in c.phones {
+                contact_fact(reach_label(p.label, std.say("Phone number"))) {
+                    icon: {
+                        ui.Icon(.phone, secondary: true)
                     }
-                    if not tel_uri(p.value).is_empty() {
-                        row(gap: .tight, align: .center) {
-                            ui.Link(tel_uri(p.value), label: "Call")
-                            ui.Link(sms_uri(p.value), label: "Text")
-                        }
-                    }
-                }
-            } else {
-                field(label) {
-                    row(gap: .related, align: .center, wrap: true) {
-                        text(p.value)
-                        if not tel_uri(p.value).is_empty() {
-                            ui.Link(tel_uri(p.value), label: "Call")
-                            ui.Link(sms_uri(p.value), label: "Text")
+                    content: {
+                        row(gap: .related, align: .center, wrap: true) {
+                            text(p.value)
+                            if not tel_uri(p.value).is_empty() {
+                                row(
+                                    gap: if space.compact { .tight } else { .sibling },
+                                    align: .center,
+                                ) {
+                                    ui.Link(tel_uri(p.value), label: "Call")
+                                    ui.Link(sms_uri(p.value), label: "Text")
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
-        for e in c.emails {
-            contact_fact(if e.label.trim().is_empty() { "Email" } else { e.label }) {
-                if not mailto_uri(e.value).is_empty() {
-                    ui.Link(mailto_uri(e.value), label: e.value)
-                } else {
-                    text(e.value)
+            for e in c.emails {
+                contact_fact(reach_label(e.label, std.say("Email"))) {
+                    icon: {
+                        ui.Icon(.mail, secondary: true)
+                    }
+                    content: {
+                        if not mailto_uri(e.value).is_empty() {
+                            ui.Link(mailto_uri(e.value), label: e.value)
+                        } else {
+                            text(e.value)
+                        }
+                    }
                 }
             }
-        }
-        if not c.website.trim().is_empty() {
-            contact_fact("Website") {
-                ui.Link(c.website, label: c.website)
-            }
-        }
-        for a in c.addresses {
-            contact_fact(if a.label.trim().is_empty() { "Addresses" } else { a.label }) {
-                let line = [a.city, a.region, a.postal]
-                    .filter(v -> not v.trim().is_empty())
-                    .join(" ")
-                text([a.street, line, a.country].filter(v -> not v.trim().is_empty()).join("\n"))
-            }
-        }
-        if let day = c.birthday {
-            contact_fact("Birthday") {
-                let month = month_word(day.month())
-                if c.birthday_year {
-                    text("{month} {day.day()}, {day.year()}")
-                } else {
-                    text("{month} {day.day()}")
+            if not c.website.trim().is_empty() {
+                contact_fact("Website") {
+                    icon: {
+                        ui.Icon(.globe, secondary: true)
+                    }
+                    content: {
+                        ui.Link(c.website, label: c.website)
+                    }
                 }
             }
-        }
-        if not c.groups.is_empty() {
-            contact_fact("Groups") {
-                text(c.groups.sort_by(n -> n.lower()).join(", "))
+            for a in c.addresses {
+                contact_fact(reach_label(a.label, std.say("Addresses"))) {
+                    icon: {
+                        ui.Icon(.map_pin, secondary: true)
+                    }
+                    content: {
+                        let line = [a.city, a.region, a.postal]
+                            .filter(v -> not v.trim().is_empty())
+                            .join(" ")
+                        text(
+                            [a.street, line, a.country]
+                                .filter(
+                                    v -> not v.trim().is_empty(),
+                                )
+                                .join("\n"),
+                        )
+                    }
+                }
+            }
+            if let day = c.birthday {
+                contact_fact("Birthday") {
+                    icon: {
+                        ui.Icon(.calendar, secondary: true)
+                    }
+                    content: {
+                        let month = month_word(day.month())
+                        if c.birthday_year {
+                            text("{month} {day.day()}, {day.year()}")
+                        } else {
+                            text("{month} {day.day()}")
+                        }
+                    }
+                }
+            }
+            if not c.groups.is_empty() {
+                contact_fact("Groups") {
+                    icon: {
+                        ui.Icon(.tag, secondary: true)
+                    }
+                    content: {
+                        text(c.groups.sort_by(n -> n.lower()).join(", "))
+                    }
+                }
             }
         }
         if not c.notes.text.trim().is_empty() {
