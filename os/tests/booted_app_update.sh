@@ -300,11 +300,25 @@ while :; do
 done
 # The catalogue can expose its filters only after the first successful read.
 on "$ATSPI click '$store_bus' 'Updates' --timeout 30" || die "could not browse updates"
-deadline=$((SECONDS + 60))
-until on "$ATSPI names '$store_bus'" | tr -d '\r' | grep -Fx "$APP_NAME" >/dev/null; do
-  [ "$SECONDS" -lt "$deadline" ] || die "the App Store did not offer an update for $APP_NAME"
-  sleep 1
-done
+# A package can already be installed while the Store is still replacing
+# the Updates rows. Follow the same row in the rendered list on both sides
+# of the update. A failed snapshot or a missing sidebar proves neither.
+wait_for_update_row() {
+  local want=$1 names deadline=$((SECONDS + 60))
+  while ((SECONDS < deadline)); do
+    if names=$(on "$ATSPI names '$store_bus'" | tr -d '\r') &&
+       grep -Fxq 'On this device' <<<"$names"; then
+      if grep -Fxq "$APP_NAME" <<<"$names"; then
+        [[ $want == present ]] && return 0
+      else
+        [[ $want == absent ]] && return 0
+      fi
+    fi
+    sleep 1
+  done
+  die "expected $APP_NAME to be $want under Updates"
+}
+wait_for_update_row present
 ok "$APP_NAME appears under Updates"
 # Use the keyboard on the actual button. Invoking an application command
 # over AT-SPI alone does not carry a press from the logged-in person.
@@ -314,6 +328,7 @@ press_store_control() {
 }
 press_store_control 'Update all apps'
 expect_installed "$NEWER user" 180
+wait_for_update_row absent
 ok "the App Store updated $APP to $NEWER"
 
 on "$ATSPI click '$store_bus' 'On this device' --timeout 60" || die "could not browse installed apps"
