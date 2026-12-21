@@ -7715,10 +7715,15 @@ dialog.w-emoji-pane {
    run as a minimum so clipping lift at its edges never hides shortcuts
    from the scroll range. */
 .w-chrome-body .w-scroll.across:has(.w-magnify) > .w-row { min-width: max-content; }
-/* Prepare only the coloured backs of the first pinned and running
-   shortcuts. The SVG marks need to rasterize at their magnified size.
-   Cap the layer count independently of how many apps are open. */
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  /* The first lift stretches the entire rim. Keep it separate from the
+     workspace so that starting the wave doesn't repaint the desktop. */
+  .w-chrome-body.rounded:has(.w-magnify:not([data-fixed]))::before {
+    will-change: transform;
+  }
+  /* Prepare only the coloured backs of the first pinned and running
+     shortcuts. The SVG marks need to rasterize at their magnified size.
+     Cap the layer count independently of how many apps are open. */
   .w-chrome-body.rounded .w-scroll > :first-child {
     & > .w-drag-run > [data-run-item]:nth-child(-n+6) > .w-layer,
     & > .w-layer:nth-child(-n+4) {
