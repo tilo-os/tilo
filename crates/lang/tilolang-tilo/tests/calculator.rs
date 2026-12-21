@@ -483,9 +483,9 @@ mod cases {
             );
             selection.clear();
             let (copy_calculation, calculation_key) =
-                keyed(&view, "ui.Button", "Copy calculation");
+                keyed(&view, "ui.MenuItem", "Copy calculation");
             assert_eq!(calculation_key, "Ctrl+Shift+C");
-            view.fire(&copy_calculation, "press").unwrap();
+            view.fire(&copy_calculation, "choose").unwrap();
             view.poll_patches().unwrap();
             assert_eq!(
                 selection.held(),
@@ -759,11 +759,11 @@ mod cases {
             for (typed, why) in [
                 ("(1,8)", "Use a decimal point. Commas separate arguments."),
                 ("1,8", "Use a decimal point. Commas separate arguments."),
-                ("(2+3", "A bracket is not closed"),
-                ("2 +", "The expression ends where a value belongs"),
-                ("nope(2)", "There is no function by that name"),
-                ("$2", "There is a character a calculation does not use"),
-                ("2)", "There is more after the calculation"),
+                ("(2+3", "Close the bracket"),
+                ("2 +", "Enter the next value"),
+                ("nope(2)", "Unknown function"),
+                ("$2", "Unsupported character"),
+                ("2)", "Check the end of the expression"),
             ] {
                 view.edit(&field, &Value::text(typed)).unwrap();
                 view.poll_patches().unwrap();
@@ -973,7 +973,7 @@ mod calculator_history {
         /// taken as they are.
         const EXCHANGES: usize = 24;
 
-        fn opened() -> (Instance, Driver) {
+        fn opened(size: (u32, u32)) -> (Instance, Driver) {
             let (app_end, window_end) = pair();
             let mut instance = Instance::new(
                 Config {
@@ -1002,7 +1002,7 @@ mod calculator_history {
             let mut theme = tilo_ui_base::Theme::light();
             theme.reduce_motion = true;
             let mut harness =
-                Driver::new_with_theme(ui::State::new(), Box::new(window), SIZE, theme);
+                Driver::new_with_theme(ui::State::new(), Box::new(window), size, theme);
             harness.send(&ui::winit::event::WindowEvent::Focused(true));
             harness.present_in_window_bar();
             harness.host_window_controls();
@@ -1029,7 +1029,7 @@ mod calculator_history {
                 .is_some_and(|b| b.x1 > b.x0 && b.y1 > b.y0)
         }
 
-        fn press(instance: &mut Instance, harness: &mut Driver, name: &str) {
+        fn key_center(harness: &Driver, name: &str) -> (f64, f64) {
             let Some(id) = harness.a11y_node_named(name) else {
                 let said: Vec<String> = harness
                     .a11y_nodes()
@@ -1038,13 +1038,17 @@ mod calculator_history {
                     .collect();
                 panic!("the window draws {name}: it reads {said:?}");
             };
-            let at = harness
+            harness
                 .a11y_nodes()
                 .into_iter()
                 .find(|(node, _)| *node == id)
                 .and_then(|(_, node)| node.bounds())
                 .map(|b| (b.x0.midpoint(b.x1), b.y0.midpoint(b.y1)))
-                .expect("the control stands somewhere");
+                .expect("the control stands somewhere")
+        }
+
+        fn press(instance: &mut Instance, harness: &mut Driver, name: &str) {
+            let at = key_center(harness, name);
             harness.click_at(at.0, at.1);
             exchange(instance, harness);
         }
@@ -1057,8 +1061,25 @@ mod calculator_history {
         }
 
         #[test]
+        fn unfinished_sums_keep_the_phone_keys_under_the_finger() {
+            for size in [(320, 568), (390, 844)] {
+                let (mut instance, mut harness) = opened(size);
+                let seven = key_center(&harness, "7");
+                let plus = key_center(&harness, "+");
+                for at in [seven, plus, seven] {
+                    harness.click_at(at.0, at.1);
+                    exchange(&mut instance, &mut harness);
+                    assert_eq!(key_center(&harness, "7"), seven);
+                    assert_eq!(key_center(&harness, "+"), plus);
+                }
+                press(&mut instance, &mut harness, "=");
+                assert!(drawn(&harness, "7+7"));
+            }
+        }
+
+        #[test]
         fn the_keys_fill_the_pane_of_earlier_calculations() {
-            let (mut instance, mut harness) = opened();
+            let (mut instance, mut harness) = opened(SIZE);
             work_out(&mut instance, &mut harness, &["AC", "7", "×", "8", "="]);
             assert!(
                 drawn(&harness, "Earlier"),

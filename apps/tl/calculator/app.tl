@@ -285,14 +285,38 @@ view window(
         // (Ctrl+1..4), the strip holds its choices whole, and where the row has no room for one
         // its menu names it.
         header: {
-            ui.ViewTabs(selected: mode, label: "Mode") {
-                ui.Segment("Calculator", key: "Ctrl+1")
-                ui.Segment("Convert", key: "Ctrl+2")
-                ui.Segment("2D graph", key: "Ctrl+3")
-                ui.Segment("3D graph", key: "Ctrl+4")
-                on change(i): set(mode, i)
+            if space.compact {
+                let active = if mode == 0 {
+                    "Calculator"
+                } else if mode == 1 {
+                    "Convert"
+                } else if mode == 2 { "2D graph" } else { "3D graph" }
+                ui.MenuButton(active, role: .plain) {
+                    ui.MenuItem("Calculator", key: "Ctrl+1", checked: mode == 0) {
+                        on choose: set(mode, 0)
+                    }
+                    ui.MenuItem("Convert", key: "Ctrl+2", checked: mode == 1) {
+                        on choose: set(mode, 1)
+                    }
+                    ui.MenuItem("2D graph", key: "Ctrl+3", checked: mode == 2) {
+                        on choose: set(mode, 2)
+                    }
+                    ui.MenuItem("3D graph", key: "Ctrl+4", checked: mode == 3) {
+                        on choose: set(mode, 3)
+                    }
+                }
+            } else {
+                ui.ViewTabs(selected: mode, label: "Mode") {
+                    ui.Segment("Calculator", key: "Ctrl+1")
+                    ui.Segment("Convert", key: "Ctrl+2")
+                    ui.Segment("2D graph", key: "Ctrl+3")
+                    ui.Segment("3D graph", key: "Ctrl+4")
+                    on change(i): set(mode, i)
+                }
             }
-            unit(deg)
+            if mode != 1 {
+                unit(deg)
+            }
         }
         if mode == 0 {
             calculator_face(c, expr, answer, memory, deg, fresh)
@@ -397,12 +421,10 @@ view display(
         ui.TextInput(bind: expr, placeholder: "Type a calculation", autofocus: true, lines: 1) {
             on submit: commit
         }
-        let explain = not valid and typed != "" and space.width_class != .wide
-        if explain {
-            ui.Text(why, role: .body)
-        }
-        row(gap: .related, align: .center) {
-            if not explain {
+        // An operator is an ordinary intermediate step. Keep the feedback
+        // beside the copy controls so the next key stays under the finger.
+        row(gap: .related, align: .center, height: 4rem) {
+            if valid or typed == "" or space.width_class == .wide {
                 ui.TextInput(
                     text: if valid { out } else if typed == "" { "0" } else { why },
                     read_only: true,
@@ -410,6 +432,8 @@ view display(
                     placeholder: "Result",
                     fill: 1.0,
                 )
+            } else {
+                ui.Text(why, role: .body, secondary: true, fill)
             }
             row(gap: .tight) {
                 copy_keys(out, typed, valid, answer)
@@ -418,22 +442,13 @@ view display(
     }
 }
 
-/// The keys that put what is shown on the clipboard, each the same small square.
+/// Give the live result a direct copy key. Keep the expression and previous
+/// answer together with their names so they cannot be mistaken for it.
 template view copy_keys(out: Text, typed: Text, valid: Bool, answer: Float) {
-    ui.Button(
-        "Copy calculation",
-        icon: .copy,
-        icon_only: true,
-        key: "Ctrl+Shift+C",
-        role: .plain,
-        size: .small,
-    ) {
-        on press: copy_text(typed)
-    }
     if valid {
         ui.Button(
             "Copy result",
-            icon: .clipboard,
+            icon: .copy,
             icon_only: true,
             key: "Ctrl+C",
             role: .plain,
@@ -442,8 +457,18 @@ template view copy_keys(out: Text, typed: Text, valid: Bool, answer: Float) {
             on press: copy_text(out)
         }
     }
-    ui.Button("Copy answer", icon: .history, icon_only: true, role: .plain, size: .small) {
-        on press: copy_text(said(answer))
+    ui.MenuButton("Copy", icon: .ellipsis, icon_only: true, role: .plain) {
+        ui.MenuItem(
+            "Copy calculation",
+            icon: .clipboard,
+            key: "Ctrl+Shift+C",
+            disabled: typed == "",
+        ) {
+            on choose: copy_text(typed)
+        }
+        ui.MenuItem("Copy answer", icon: .history) {
+            on choose: copy_text(said(answer))
+        }
     }
 }
 
@@ -464,7 +489,7 @@ view keys(
     // keep the one pad and the Numbers/Functions switch.
     let side_by_side = space.width_class == .wide
     if not side_by_side {
-        ui.ToggleGroup(selected: if functions { 1 } else { 0 }, label: "Pad") {
+        ui.ToggleGroup(selected: if functions { 1 } else { 0 }, label: "Pad", fill: true) {
             ui.Segment("Numbers", short: "123") {
                 on press: set(functions, false)
             }
@@ -560,114 +585,114 @@ template view memory_row(
 /// smaller face a cell that narrow holds whole.
 template view function_columns(expr: State<Text>, fresh: State<Bool>, quiet: Bool) {
     row(gap: .tight) {
-        ui.Button("(", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("(", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, begun(expr, "(", fresh)).then(set(fresh, false))
         }
-        ui.Button(")", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button(")", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, expr + ")").then(set(fresh, false))
         }
-        ui.Button("π", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("π", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, begun(expr, "pi", fresh)).then(set(fresh, false))
         }
-        ui.Button("e", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("e", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, begun(expr, "e", fresh)).then(set(fresh, false))
         }
     }
     row(gap: .tight) {
-        ui.Button("sin", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("sin", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, begun(expr, "sin(", fresh)).then(set(fresh, false))
         }
-        ui.Button("cos", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("cos", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, begun(expr, "cos(", fresh)).then(set(fresh, false))
         }
-        ui.Button("tan", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("tan", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, begun(expr, "tan(", fresh)).then(set(fresh, false))
         }
-        ui.Button("ln", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("ln", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, begun(expr, "ln(", fresh)).then(set(fresh, false))
         }
     }
     row(gap: .tight) {
-        ui.Button("log", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("log", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, begun(expr, "log10(", fresh)).then(set(fresh, false))
         }
-        ui.Button("√", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("√", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, begun(expr, "sqrt(", fresh)).then(set(fresh, false))
         }
-        ui.Button("asin", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("asin", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, begun(expr, "asin(", fresh)).then(set(fresh, false))
         }
-        ui.Button("acos", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("acos", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, begun(expr, "acos(", fresh)).then(set(fresh, false))
         }
     }
     row(gap: .tight) {
-        ui.Button("atan", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("atan", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, begun(expr, "atan(", fresh)).then(set(fresh, false))
         }
-        ui.Button("^", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("^", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, expr + "^").then(set(fresh, false))
         }
-        ui.Button("x²", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("x²", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, squared(expr)).then(set(fresh, false))
         }
-        ui.Button("1/x", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("1/x", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, reciprocal(expr)).then(set(fresh, false))
         }
     }
     row(gap: .tight) {
-        ui.Button("|x|", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("|x|", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, begun(expr, "abs(", fresh)).then(set(fresh, false))
         }
-        ui.Button("ⁿ√", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("ⁿ√", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, begun(expr, "root(", fresh)).then(set(fresh, false))
         }
-        ui.Button("eˣ", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("eˣ", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, begun(expr, "exp(", fresh)).then(set(fresh, false))
         }
-        ui.Button("sinh", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("sinh", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, begun(expr, "sinh(", fresh)).then(set(fresh, false))
         }
     }
     row(gap: .tight) {
-        ui.Button("cosh", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("cosh", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, begun(expr, "cosh(", fresh)).then(set(fresh, false))
         }
-        ui.Button("tanh", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("tanh", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, begun(expr, "tanh(", fresh)).then(set(fresh, false))
         }
-        ui.Button("Γ", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("Γ", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, begun(expr, "gamma(", fresh)).then(set(fresh, false))
         }
-        ui.Button("∫", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("∫", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, begun(expr, "int(", fresh)).then(set(fresh, false))
         }
     }
     row(gap: .tight) {
-        ui.Button("mod", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("mod", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, begun(expr, "mod(", fresh)).then(set(fresh, false))
         }
-        ui.Button("!", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("!", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, expr + "!").then(set(fresh, false))
         }
-        ui.Button("±", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("±", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, negated(expr)).then(set(fresh, false))
         }
-        ui.Button(",", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button(",", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, expr + ",").then(set(fresh, false))
         }
     }
     row(gap: .tight) {
-        ui.Button("ans", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("ans", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, begun(expr, "ans", fresh)).then(set(fresh, false))
         }
-        ui.Button("log₂", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("log₂", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, begun(expr, "log2(", fresh)).then(set(fresh, false))
         }
-        ui.Button("∛", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("∛", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, begun(expr, "cbrt(", fresh)).then(set(fresh, false))
         }
-        ui.Button("⌊x⌋", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+        ui.Button("⌊x⌋", role: .key, size: if quiet { .small } else { .regular }, fill: 1.0) {
             on press: set(expr, begun(expr, "floor(", fresh)).then(set(fresh, false))
         }
     }
@@ -677,20 +702,13 @@ template view function_columns(expr: State<Text>, fresh: State<Bool>, quiet: Boo
 /// in the same columns as the digits.
 template view keypad(expr: State<Text>, fresh: State<Bool>, valid: Bool, commit: Action) {
     row(gap: .tight) {
-        ui.Button("AC", key: "Escape", role: .secondary, size: .large, fill: 1.0) {
+        ui.Button("AC", key: "Escape", role: .key, size: .large, fill: 1.0) {
             on press: set(expr, "").then(set(fresh, false))
         }
-        ui.Button(
-            "Delete",
-            icon: .delete,
-            icon_only: true,
-            role: .secondary,
-            size: .large,
-            fill: 1.0,
-        ) {
+        ui.Button("Delete", icon: .delete, icon_only: true, role: .key, size: .large, fill: 1.0) {
             on press: set(expr, backspace(expr)).then(set(fresh, false))
         }
-        ui.Button("%", role: .secondary, size: .large, fill: 1.0) {
+        ui.Button("%", role: .key, size: .large, fill: 1.0) {
             on press: set(expr, expr + "%").then(set(fresh, false))
         }
         ui.Button("÷", role: .key, size: .large, fill: 1.0) {
@@ -1301,24 +1319,24 @@ fn trouble_words(text: Text, degrees: Bool, answer: Float, memory: Float) -> Tex
 /// What a parse that failed at `code` says happened.
 fn fail_words(code: Float) -> Text {
     if code == 1.0 {
-        std.say("The expression ends where a value belongs")
+        std.say("Enter the next value")
     } else if code == 2.0 {
-        std.say("A bracket is not closed")
+        std.say("Close the bracket")
     } else if code == 3.0 {
-        std.say("There is a character a calculation does not use")
+        std.say("Unsupported character")
     } else if code == 4.0 {
-        std.say("There is nothing by that name here")
+        std.say("Unknown name")
     } else if code == 5.0 {
-        std.say("There is no function by that name")
+        std.say("Unknown function")
     } else if code == 6.0 {
-        std.say("That function is given the wrong number of values")
+        std.say("Check the number of arguments")
     } else if code == 7.0 {
-        std.say("The integral is written in a way this calculator cannot read")
+        std.say("Check the integral syntax")
     } else if code == 8.0 {
-        std.say("There is more after the calculation")
+        std.say("Check the end of the expression")
     } else if code == 10.0 {
         std.say("Use a decimal point. Commas separate arguments.")
-    } else { std.say("That is not a calculation") }
+    } else { std.say("Check the expression") }
 }
 
 /// Ends a parse that failed at `why`, keeping the first reason it met.
