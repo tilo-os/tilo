@@ -129,7 +129,7 @@ cmd_seal() {
   install_for_boot "$out"
   echo 'ok    the image installs onto a disk, which sealed its UKI'
   save_archive localhost/tilo:release "$out"
-  bash os/dev/sign-target-prediction.sh prepare localhost/tilo:release "$out/boot"
+  bash os/dev/sign-target-prediction.sh prepare-install localhost/tilo:release "$out/boot"
 }
 
 # A board's image, as a board gets it: its profile and update origin, the Lenovo's sound stack, and
