@@ -8199,15 +8199,39 @@ arch = ["x86_64", "aarch64"]
 name = "os-release-recompile-{arch}"
 # Fetches from mirrors, registries and release hosts no fixed list names.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-# /tmp lives in RAM. Keep Cargo's intermediates on disk, outside the exported
-# tree, and fail if the independent build would reuse an existing directory.
-run = "mkdir /target/recompile && env -u RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER -u T_COMPILE_CACHE -u T_COMPILE_CACHE_TOKEN CARGO_TARGET_DIR=/target/recompile TILO_COMPILER_CACHE=off bash os/image/compile.sh /target/os/{arch}/recompiled-release"
+# Use the same output path in a separate sandbox, then expose only the
+# second tree. Chromium is built from the SDK here, never taken from the first.
+run = """
+bash os/image/compile.sh --cold /target/os/{arch}/compiled-release &&
+  mv -T /target/os/{arch}/compiled-release /target/os/{arch}/recompiled-release
+"""
 needs = ["os-assets", "test-assets", "font-seed"]
 image = { check = "os-builder-{arch}", path = "/target/os/{arch}/builder/builder-base/oci" }
 requires = ["arch={arch}", "disk-100g"]
-env = { TILO_RUST_LTO = "thin", TILO_RUST_DEBUGINFO = "0", TILO_WITH_BROWSER = "1", TILO_CARGO_BUILD_JOBS = "8", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
+env = { TILO_APP_SOURCES = "apart", TILO_BOOT_GREETER = "apart", TILO_RUST_LTO = "thin", TILO_RUST_DEBUGINFO = "0", TILO_WITH_BROWSER = "1", TILO_CARGO_BUILD_JOBS = "8", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
 outputs = ["/target/os/{arch}/recompiled-release/**"]
 timeout_secs = 10800
+default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
+[[check]]
+name = "os-release-recompile-boot-{arch}"
+# Resolve the initramfs in its own cold build so packaging the apps
+# never waits for fat LTO. Only the independent image needs this binary.
+egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
+run = """
+out=/target/os/{arch}/recompiled-boot
+bash os/image/compile.sh --cold --boot "$out" &&
+  os/scripts/trim-symbols.sh "$out" &&
+  os/scripts/verify-elf-hardening.sh "$out"
+"""
+needs = ["font-seed", "test-assets"]
+image = { check = "os-builder-{arch}", path = "/target/os/{arch}/builder/builder-base/oci" }
+env = { TILO_RUST_LTO = "thin", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
+requires = ["arch={arch}"]
+outputs = ["/target/os/{arch}/recompiled-boot/tilo-greeter-boot"]
+timeout_secs = 5400
 default = false
 [check.matrix]
 arch = ["x86_64", "aarch64"]
@@ -8218,14 +8242,16 @@ name = "os-release-reproduce-{arch}"
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-release.sh reproduce {arch} /target/os/{arch}/recompiled-release /target/publish/os-release/{arch}/reproduce"
 needs = [
-    "os-fonts", "os-release-recompile-{arch}", "os-release-image-{arch}", "os-payload-release-{arch}",
+    "os-fonts", "os-release-recompile-{arch}", "os-release-recompile-boot-{arch}",
+    "os-release-image-{arch}", "os-payload-release-{arch}",
     "image-rpms-{arch}", "rpm-snapshot-{arch}",
     "os-assets", "signing-tools",
 ]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 requires = ["arch={arch}", "disk-100g"]
 isolation = "vm"
-outputs = ["/target/publish/os-release/{arch}/reproduce/**"]
+outputs = ["/target/publish/os-release/{arch}/reproduce/digest"]
+evidence = ["/target/publish/os-release/{arch}/reproduce/diff.txt"]
 git = true
 timeout_secs = 10800
 default = false
@@ -8380,14 +8406,16 @@ name = "os-release-reproduce-{board}"
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-release.sh reproduce {board} /target/os/aarch64/recompiled-release /target/publish/os-release/{board}/reproduce"
 needs = [
-    "os-fonts", "os-release-recompile-aarch64", "os-release-image-{board}", "os-payload-release-aarch64",
+    "os-fonts", "os-release-recompile-aarch64", "os-release-recompile-boot-aarch64",
+    "os-release-image-{board}", "os-payload-release-aarch64",
     "image-rpms-aarch64", "rpm-snapshot-aarch64",
     "os-assets", "signing-tools",
 ]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 requires = ["arch=arm64", "disk-100g"]
 isolation = "vm"
-outputs = ["/target/publish/os-release/{board}/reproduce/**"]
+outputs = ["/target/publish/os-release/{board}/reproduce/digest"]
+evidence = ["/target/publish/os-release/{board}/reproduce/diff.txt"]
 git = true
 timeout_secs = 10800
 default = false
@@ -9107,19 +9135,21 @@ outputs = ["/target/os/x86_64/compiled/**"]
 timeout_secs = 10800
 
 [[check]]
-name = "os-compile-release-x86_64"
+name = "os-compile-release-{arch}"
 # Pinned: the build image comes by digest and the crates by Cargo.lock. The font catalog's faces
 # come from the font-seed check, fetched once by the SHA-256 the catalog pins (tools/font-catalog.py),
 # so a store that does not answer fails that small step, not an hour of compile.
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
-run = "bash os/image/compile.sh /target/os/x86_64/compiled-release"
-needs = ["font-seed", "test-assets", "os-chromium-x86_64"]
-image = { check = "os-builder-x86_64", path = "/target/os/x86_64/builder/builder-base/oci" }
-env = { TILO_APP_SOURCES = "apart", TILO_BOOT_GREETER = "apart", TILO_RUST_LTO = "thin", TILO_RUST_DEBUGINFO = "0", TILO_WITH_BROWSER = "1", TILO_CHROMIUM_ENGINE = "/target/os/x86_64/chromium", TILO_CARGO_BUILD_JOBS = "8", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
-requires = ["arch=x86_64"]
-outputs = ["/target/os/x86_64/compiled-release/**"]
+run = "bash os/image/compile.sh --cold /target/os/{arch}/compiled-release"
+needs = ["font-seed", "test-assets", "os-chromium-{arch}"]
+image = { check = "os-builder-{arch}", path = "/target/os/{arch}/builder/builder-base/oci" }
+env = { TILO_APP_SOURCES = "apart", TILO_BOOT_GREETER = "apart", TILO_RUST_LTO = "thin", TILO_RUST_DEBUGINFO = "0", TILO_WITH_BROWSER = "1", TILO_CHROMIUM_ENGINE = "/target/os/{arch}/chromium", TILO_CARGO_BUILD_JOBS = "8", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
+requires = ["arch={arch}"]
+outputs = ["/target/os/{arch}/compiled-release/**"]
 timeout_secs = 10800
 default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
 
 [[check]]
 name = "os-compile-dev-x86_64"
@@ -9143,7 +9173,7 @@ name = "os-compile-boot-release-{arch}"
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = """
 out=/target/os/{arch}/boot-release
-bash os/image/compile.sh --boot "$out" &&
+bash os/image/compile.sh --cold --boot "$out" &&
   os/scripts/trim-symbols.sh "$out" &&
   os/scripts/verify-elf-hardening.sh "$out"
 """
@@ -9642,20 +9672,6 @@ image = { check = "os-builder-aarch64", path = "/target/os/aarch64/builder/build
 env = { TILO_RUST_LTO = "off", TILO_RUST_DEBUGINFO = "0", TILO_WITH_BROWSER = "1", TILO_CHROMIUM_ENGINE = "apart", TILO_BOOT_GREETER = "apart", TILO_TEST_ASSET_SEED = "/target/test-assets" }
 requires = ["arch=arm64"]
 outputs = ["/target/os/aarch64/compiled/**"]
-timeout_secs = 10800
-default = false
-
-[[check]]
-name = "os-compile-release-aarch64"
-# Pinned: the build image comes by digest, the crates by Cargo.lock, and the font catalog's faces
-# from tilo's package store by the SHA-256 the catalog pins (tools/font-catalog.py).
-egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
-run = "bash os/image/compile.sh /target/os/aarch64/compiled-release"
-needs = ["font-seed", "test-assets", "os-chromium-aarch64"]
-image = { check = "os-builder-aarch64", path = "/target/os/aarch64/builder/builder-base/oci" }
-env = { TILO_APP_SOURCES = "apart", TILO_BOOT_GREETER = "apart", TILO_RUST_LTO = "thin", TILO_RUST_DEBUGINFO = "0", TILO_WITH_BROWSER = "1", TILO_CHROMIUM_ENGINE = "/target/os/aarch64/chromium", TILO_CARGO_BUILD_JOBS = "8", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
-requires = ["arch=arm64"]
-outputs = ["/target/os/aarch64/compiled-release/**"]
 timeout_secs = 10800
 default = false
 

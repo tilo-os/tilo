@@ -352,15 +352,17 @@ cmd_reproduce() {
   expected=$(cat "/target/os/$arch/$(image_dir)/digest")
   rm -rf "$out" "$root"
   mkdir -p "$out" "$root/$arch"
-  # The independent compile includes the greeter. Its apps and browser
-  # were packed by os-payload-release in the same guest as the first set.
+  # Assemble only the independent builds here. The cold apps and browser
+  # were packed alongside the originals by os-payload-release.
   compiled=$(realpath -e "$compiled")
   ln -s "$compiled" "$root/$arch/compiled-release"
   bash os/image/compile.sh --image "$compiled" "$root/$arch/compiled-release-image"
+  cp -a "/target/os/$arch/recompiled-boot/tilo-greeter-boot" "$root/$arch/compiled-release-image/"
   TILO_OS_ROOT=$root TILO_OS_FLAVOUR=release TILO_OS_BOARD=$board \
     bash os/image/build-layer.sh rebuild "$arch" "$out/image"
   built=$(cat "$out/image/digest")
-  if [[ $built == "$expected" ]]; then
+  if [[ $built =~ ^sha256:[0-9a-f]{64}$ && $built == "$expected" ]]; then
+    printf '%s\n' "$built" > "$out/digest"
     printf 'ok    the independent rebuild of the %s release image is %s, byte for byte\n' "${board:-$arch}" "$built"
     rm -rf "$out/image"
     return
@@ -368,7 +370,8 @@ cmd_reproduce() {
   printf 'FAIL  the independent rebuild is %s, os-release-image-%s %s\n' "$built" "${board:-$arch}" "$expected"
   python3 os/scripts/oci-image-diff.py "/target/os/$arch/$(image_dir)/oci" "$out/image/oci" > "$out/diff.txt" 2>&1 || true
   rm -rf "$out/image"
-  head -n 200 "$out/diff.txt"
+  # The matching layers alone can fill the log before the file differences.
+  awk '!/^[[:space:]]*[0-9]+ same +/ && ++shown <= 200' "$out/diff.txt"
   exit 1
 }
 

@@ -6,7 +6,7 @@
 # build compiles: this runs as an ordinary build action, with the compiler
 # cache, warm build directories and keys every other build of the workspace has.
 #
-# usage: compile.sh OUT | --dev OUT | --chromium OUT | --boot OUT | --apps FROM OUT | --image FROM OUT
+# usage: compile.sh [--cold] [--boot] OUT | --dev OUT | --chromium OUT | --apps FROM OUT | --image FROM OUT
 #   CARGO_TARGET_DIR   the build directory (default target/)
 #   TILO_RUST_LTO      thin (published images) or off (integration and development)
 #   TILO_WITH_BROWSER  1 to build the browser's engine host, 0 not to
@@ -28,6 +28,27 @@
 # sccache over SCCACHE_DIR, which os/dev/build-image.sh keeps between local builds;
 # TILO_COMPILER_CACHE=off compiles with none and refuses any it is given.
 set -euo pipefail
+
+# Release and reproduction run in separate t sandboxes. Use identical
+# absolute paths (Rust and CEF embed them) and identical compiler wrappers
+# (Cargo hashes them into the runtime). Never accept an existing build.
+release_config=()
+if [[ ${1:-} == --cold ]]; then
+  shift
+  unset RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER T_COMPILE_CACHE T_COMPILE_CACHE_TOKEN
+  export TILO_COMPILER_CACHE=off CARGO_TARGET_DIR=/target
+  if [[ ${1:-} == --boot ]]; then
+    mkdir /target/initrd
+  else
+    # Splitting Canvas across codegen units gave the same functions
+    # different ThinLTO suffixes in tilolang-process's symbol table.
+    release_config=(--config profile.release.package.tilo-canvas-engine.codegen-units=1)
+    mkdir /target/release /target/thin-app
+    if [[ -z ${TILO_CHROMIUM_ENGINE:-} ]]; then
+      mkdir /target/cef-sdk /target/chromium-build /target/chromium
+    fi
+  fi
+fi
 
 # The browser's engine host and its runtime tree (scripts/browser/build-host.py) into
 # DEST/chromium-engine, built in WORK from the pinned CEF SDK in ASSETS.
@@ -459,7 +480,7 @@ case "$TILO_RUST_LTO" in \
     && CARGO_PROFILE_RELEASE_LTO="$TILO_RUST_LTO" \
        CARGO_PROFILE_RELEASE_CODEGEN_UNITS="$release_units" \
        CARGO_PROFILE_RELEASE_DEBUG="$TILO_RUST_DEBUGINFO" \
-       cargo build --release ${TILO_CARGO_TIMINGS:+--timings} ${RELEASE_ARGS} ${RELEASE_BINS} --features tilo-model-gateway/local-models,tilo-model-gateway/host-backend,imager/installation,imager/destination \
+       cargo build --release "${release_config[@]}" ${TILO_CARGO_TIMINGS:+--timings} ${RELEASE_ARGS} ${RELEASE_BINS} --features tilo-model-gateway/local-models,tilo-model-gateway/host-backend,imager/installation,imager/destination \
     && { [ -z "$TILO_CARGO_TIMINGS" ] || python3 -I os/scripts/cargo-timings-summary.py $target/cargo-timings/cargo-timing.html; } \
     && build_phase rust-windows-vm \
     && CARGO_PROFILE_RELEASE_LTO="$TILO_RUST_LTO" \
