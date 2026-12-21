@@ -9789,12 +9789,18 @@ export function mountTilolangApp({
     const panel = shell.querySelector(query);
     shell.dataset.drawerOpen = inspector ? 'inspector' : 'true';
     trigger.setAttribute('aria-expanded', 'true');
-    const observer = new ResizeObserver(([entry]) => {
-      if (drawer?.shell === shell && entry.contentRect.width > 768) closeDrawer(false);
+    // The sidebar and inspector can dock at different widths. Follow
+    // the rendered placement even if a pane comes and goes without a resize.
+    const observer = new ResizeObserver(() => {
+      if (drawer?.shell === shell && shell.clientWidth > 768 &&
+          (!panel || doc.defaultView.getComputedStyle(panel).position !== 'absolute')) {
+        closeDrawer(false);
+      }
     });
     drawer = {shell, trigger, observer, query, current:viewportOwner(), key:openerKey(trigger)};
     observer.observe(shell);
     if (!panel) return;
+    observer.observe(panel);
     const backdrop = shell.querySelector(':scope > .w-drawer-backdrop');
     if (backdrop) drawer.swipe = drawerSwipe(shell, panel, backdrop, closeDrawer);
     const tree = drawer.current() && treeDocument(panel);
@@ -10693,7 +10699,8 @@ export function mountTilolangApp({
     if (drawerToggle) {
       const shell = drawerToggle.closest('.w-nav-shell.has-sidebar');
       if (shell) {
-        if (shell.clientWidth <= 768) {
+        const sidebar = shell.querySelector(drawerQuery);
+        if (shell.clientWidth <= 768 || (sidebar && doc.defaultView.getComputedStyle(sidebar).position === 'absolute')) {
           if (drawer?.shell === shell) closeDrawer();
           else openDrawer(shell, drawerToggle);
         } else {

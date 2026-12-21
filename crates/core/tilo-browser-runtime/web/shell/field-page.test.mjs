@@ -12855,6 +12855,63 @@ test('a narrow inspector uses its own sheet or trailing drawer without moving th
   await tab.evaluate('files.dispose()');
 });
 
+test('a file list keeps its preview and selection while Locations moves into a drawer', async t => {
+  const {css,tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:1280,height:720,deviceScaleFactor:1,mobile:false});
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent=${JSON.stringify(css)};
+    await new Promise(onReady=>window.files=mountTilolangApp({container:document.body,appDir:'apps/tl/files',
+      appId:'so.tilo.file-explorer',client:{onChanges(){}},onReady}));
+    const button='<button class="w-btn plain icon-only">+</button>';
+    const views=['List','Grid','Columns'].map(label=>
+      '<button class="w-seg"><svg class="tilo-glyph"></svg><span>'+label+'</span></button>').join('');
+    files.setReading('thread','<div class="w-nav-shell has-sidebar has-inspector" style="width:810px;height:600px">' +
+      '<div class="w-drawer-backdrop" data-drawer-close="true"></div><div class="w-nav-columns">' +
+      '<aside class="w-nav-sidebar"><button>Home</button></aside><main class="w-nav-main">' +
+      '<header class="w-nav-head"><button class="w-btn w-sidebar-toggle" data-a="toggle_sidebar">Locations</button></header>' +
+      '<div class="w-nav-content" data-kind="list"><div class="w-col"><div class="w-row">'+button.repeat(2)+
+      '<button class="w-btn plain">Home</button><div class="w-spacer"></div>'+button+
+      '<div class="w-seg-group w-toggle-group">'+views+'</div></div>'+
+      '<div class="w-scroll" style="height:240px"><div style="height:1500px">North inlet.csv</div></div></div></div>'+
+      '</main><aside class="w-nav-inspector">Preview</aside></div></div>');
+    window.shell=files.surface.querySelector('.w-nav-shell');
+    window.toggle=shell.querySelector('.w-sidebar-toggle');
+    window.sidebar=shell.querySelector('.w-nav-sidebar');
+    window.list=shell.querySelector('.w-scroll');
+    window.panel=shell.querySelector('.w-nav-inspector');
+    list.scrollTop=350;
+  })()`);
+  for (const [width,rtl,reduced] of [[810,false,false],[769,true,true]]) {
+    await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion', value:reduced?'reduce':'no-preference'}]});
+    const layout=await tab.evaluate(`(async()=>{
+      shell.style.width='${width}px';
+      shell.dir='${rtl?'rtl':'ltr'}';
+      const left=panel.getBoundingClientRect().left;
+      const width=list.clientWidth;
+      const row=shell.querySelector('.w-row');
+      const fits=row.scrollWidth<=row.clientWidth && [...row.querySelectorAll('.w-seg')].every(button=>{
+        const box=button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));
+      });
+      toggle.click();
+      const moving=sidebar.getAnimations().some(a=>a.transitionProperty==='translate');
+      await Promise.all(sidebar.getAnimations().map(a=>a.finished));
+      return {fits,moving,focused:sidebar.contains(document.activeElement),wide:width>=400,
+        stable:width===list.clientWidth && panel.offsetWidth>0 && left===panel.getBoundingClientRect().left};
+    })()`);
+    assert.deepEqual(layout,{fits:true,moving:!reduced,focused:true,wide:true,stable:true});
+    await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+    await tab.waitFor('document.activeElement===toggle && !shell.dataset.drawerOpen',{timeout:3000});
+    assert.equal(await tab.evaluate('list.scrollTop'),350);
+  }
+  await tab.evaluate("toggle.click(); shell.style.width='1024px'");
+  await tab.waitFor("!shell.dataset.drawerOpen && sidebar.offsetWidth>0 && getComputedStyle(sidebar).position!=='absolute'",{timeout:3000});
+  assert.ok(await tab.evaluate('panel.offsetWidth>0 && list.clientWidth>=400 && list.scrollTop===350'));
+  await tab.evaluate('files.dispose()');
+});
+
 test('a narrow pane opens its own sidebar, keeps focus inside and releases it on close', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const body = `<div class="w-nav-shell has-sidebar" style="width:390px;height:500px">

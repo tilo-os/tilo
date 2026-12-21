@@ -5386,8 +5386,22 @@ button.w-change-mark {
   padding: 0 !important;
   gap: 4px !important;
 }
+/* Give the entire path the next line before its view switcher wraps
+   on its own between the sidebar button and the folder actions. */
+.w-nav-head:has(> .w-row > .w-col > .w-breadcrumb) {
+  flex-wrap: wrap;
+  reading-flow: flex-visual;
+  row-gap: 4px;
+}
+@container nav-head (width < 680px) {
+  .w-nav-head > .w-row:has(> .w-col > .w-breadcrumb) {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
 /* Compact the view switcher against the actual navigation row. */
-.w-row:has(> .w-col > .w-breadcrumb) {
+.w-row:has(> .w-col > .w-breadcrumb),
+.w-nav-content > .w-col > .w-row:has(> .w-spacer + .w-btn.icon-only + .w-toggle-group) {
   container: path-bar / inline-size;
   flex-wrap: wrap;
   & > .w-col:has(> .w-breadcrumb) { min-width: min(100%, 7rem); }
@@ -5400,10 +5414,14 @@ button.w-change-mark {
   }
 }
 @container path-bar (width < 560px) {
+  @media (pointer: coarse) {
+    .w-toggle-group > .w-seg { min-width: 44px; min-height: 44px; }
+  }
   .w-toggle-group > .w-seg:has(> .tilo-glyph) > span {
     position: absolute;
     width: 1px;
     height: 1px;
+    overflow: hidden;
     clip-path: inset(50%);
   }
 }
@@ -5956,7 +5974,11 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
    reach without letting a pinned sidebar squeeze out the whole list. */
 .w-window-frame { position: relative; container: app-window / inline-size; }
 /* A split pane and an embedded window can both be narrower than the page. */
-.w-nav-shell:is(.has-sidebar, .has-overview, .has-inspector) { container: navigation / inline-size; }
+.w-nav-shell:is(.has-sidebar, .has-overview, .has-inspector) {
+  container: navigation / inline-size;
+  --nav-has-inspector: 0;
+}
+.w-nav-shell.has-inspector { --nav-has-inspector: 1; }
 /* Keep the header at the same width across a board and a reading view.
    The text measure applies to the list and its entry field inside it. */
 .w-nav-content[data-kind] > .w-nav-shell[data-view-group] { max-width: none; }
@@ -6164,6 +6186,16 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   @media (prefers-reduced-motion: reduce) {
     .w-nav-shell.has-inspector:not([data-drawer-open="inspector"]) > .w-nav-columns > .w-nav-inspector { display: none; }
   }
+  @media (prefers-reduced-motion: no-preference) {
+    .w-nav-shell.has-inspector > .w-nav-columns > .w-nav-inspector {
+      transition: translate var(--tilo-move, 190ms) var(--tilo-settle, ease-out),
+                  visibility 0s linear var(--tilo-move, 190ms);
+    }
+  }
+}
+/* Keep at least 464px between a 260px sidebar and a 300px inspector.
+   The inspector follows the selection, so put navigation in the drawer first. */
+@container navigation (width <= 768px) or ((width < 1024px) and style(--nav-has-inspector: 1)) {
   .w-nav-shell.has-sidebar > .w-nav-columns > .w-nav-sidebar,
   .w-nav-sidebar > .w-nav-pane-body,
   .w-nav-sidebar .w-nav-list,
@@ -6222,7 +6254,6 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
     .w-nav-shell:is(.has-sidebar,.has-inspector)[data-drawer-open] > .w-drawer-backdrop {
       transition-delay: 0s;
     }
-    .w-nav-shell.has-inspector > .w-nav-columns > .w-nav-inspector,
     .w-nav-shell.has-sidebar > .w-nav-columns > .w-nav-sidebar {
       transition: translate var(--tilo-move, 190ms) var(--tilo-settle, ease-out),
                   visibility 0s linear var(--tilo-move, 190ms);
