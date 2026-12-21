@@ -12881,6 +12881,10 @@ test('a file list keeps its preview and selection while Locations moves into a d
     window.sidebar=shell.querySelector('.w-nav-sidebar');
     window.list=shell.querySelector('.w-scroll');
     window.panel=shell.querySelector('.w-nav-inspector');
+    // A theme can let controls land immediately while a panel still travels.
+    shell.style.setProperty('--tilo-move','0ms');
+    shell.style.setProperty('--tilo-panel-time','240ms');
+    shell.style.setProperty('--tilo-panel-curve','linear');
     list.scrollTop=350;
   })()`);
   for (const [width,rtl,reduced] of [[810,false,false],[769,true,true]]) {
@@ -12896,7 +12900,17 @@ test('a file list keeps its preview and selection while Locations moves into a d
         return button.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));
       });
       toggle.click();
-      const moving=sidebar.getAnimations().some(a=>a.transitionProperty==='translate');
+      const slide=sidebar.getAnimations().find(a=>a.transitionProperty==='translate');
+      const moving=!!slide;
+      if (slide) {
+        slide.pause();
+        slide.currentTime=120;
+        const box=sidebar.getBoundingClientRect();
+        const bounds=shell.getBoundingClientRect();
+        const visible=Math.min(box.right,bounds.right)-Math.max(box.left,bounds.left);
+        if (Math.abs(visible-box.width/2)>1) throw Error('Sidebar missed the theme’s halfway point');
+        slide.play();
+      }
       await Promise.all(sidebar.getAnimations().map(a=>a.finished));
       return {fits,moving,focused:sidebar.contains(document.activeElement),wide:width>=400,
         stable:width===list.clientWidth && panel.offsetWidth>0 && left===panel.getBoundingClientRect().left};

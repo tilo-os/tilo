@@ -314,6 +314,7 @@ pub fn theme_css(theme: &Theme) -> String {
     let motion = theme.motion();
     let fast = motion.tokens().durations.fast();
     let (_, settle) = crate::motion::ControlChange::SHOW.css_entrance(motion, |p| p);
+    let (panel_time, panel_curve) = crate::motion::PanelSlide::SPEC.css_entrance(motion, |p| p);
     let appear = crate::motion::Appear::SPEC;
     let (appear_time, appear_curve, appear_props, held_curve, held_rise) = if motion.still()
         || motion.reduced()
@@ -333,9 +334,10 @@ pub fn theme_css(theme: &Theme) -> String {
         )
     };
     let motion_props = format!(
-        "--tilo-fade:{}ms;--tilo-move:{}ms;--tilo-settle:{settle};--tilo-appear-time:{}ms;--tilo-appear-curve:{appear_curve};--tilo-appear-props:{appear_props};--tilo-held-curve:{held_curve};--tilo-held-rise:{held_rise}px;",
+        "--tilo-fade:{}ms;--tilo-move:{}ms;--tilo-settle:{settle};--tilo-panel-time:{}ms;--tilo-panel-curve:{panel_curve};--tilo-appear-time:{}ms;--tilo-appear-curve:{appear_curve};--tilo-appear-props:{appear_props};--tilo-held-curve:{held_curve};--tilo-held-rise:{held_rise}px;",
         motion.fade(fast).as_millis(),
         motion.fast().as_millis(),
+        panel_time.as_millis(),
         appear_time.as_millis(),
     );
     let tokens = &theme.tokens;

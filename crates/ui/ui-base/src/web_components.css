@@ -6188,8 +6188,8 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   }
   @media (prefers-reduced-motion: no-preference) {
     .w-nav-shell.has-inspector > .w-nav-columns > .w-nav-inspector {
-      transition: translate var(--tilo-move, 190ms) var(--tilo-settle, ease-out),
-                  visibility 0s linear var(--tilo-move, 190ms);
+      transition: translate var(--tilo-panel-time, 210ms) var(--tilo-panel-curve, ease-out),
+                  visibility 0s linear var(--tilo-panel-time, 210ms);
     }
   }
 }
@@ -6255,8 +6255,8 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
       transition-delay: 0s;
     }
     .w-nav-shell.has-sidebar > .w-nav-columns > .w-nav-sidebar {
-      transition: translate var(--tilo-move, 190ms) var(--tilo-settle, ease-out),
-                  visibility 0s linear var(--tilo-move, 190ms);
+      transition: translate var(--tilo-panel-time, 210ms) var(--tilo-panel-curve, ease-out),
+                  visibility 0s linear var(--tilo-panel-time, 210ms);
     }
     .w-nav-shell:is(.has-sidebar,.has-inspector) > .w-drawer-backdrop {
       transition: opacity var(--tilo-fade, 130ms) ease, visibility 0s linear var(--tilo-fade, 130ms);
