@@ -55,6 +55,10 @@ export function followVisibleViewport(win) {
 // few pixels of bottom padding out of view.
 export function followDraftEnd(field, {fitWidth, reveal, pane} = {}) {
   const doc = field.ownerDocument;
+  // A keyboard can hide an edit in the middle of a long question.
+  // Follow the selection inside the field, leaving the surrounding chat
+  // still. The last line has its own end and padding rule below.
+  const releaseCaret = field.createValueRange && followPaneFocus(field, field, () => true);
   let width, height, atEnd;
   const rememberEnd = () => {
     atEnd = field.scrollHeight - field.clientHeight - field.scrollTop <= 12;
@@ -78,6 +82,7 @@ export function followDraftEnd(field, {fitWidth, reveal, pane} = {}) {
     bounds.observe(pane);
   }
   function release() {
+    releaseCaret?.();
     bounds.disconnect();
     field.removeEventListener('scroll', rememberEnd);
     field.removeEventListener('blur', release);
@@ -137,6 +142,9 @@ export function followPaneFocus(field, pane, current) {
     wrap = field.clientWidth;
     const follow = resized && seen;
     seen = false;
+    // Record the field dimensions even at the end. Moving the caret
+    // back into the text can happen without another layout pass.
+    if (field === pane && field.selectionStart === field.textLength) return;
     const caret = editor ? caretLine(field) : field.getBoundingClientRect();
     if (!caret?.height || !height) return;
     const view = pane.getBoundingClientRect(), scale = view.height / pane.offsetHeight;

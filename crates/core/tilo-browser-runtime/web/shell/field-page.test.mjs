@@ -10881,6 +10881,32 @@ test('a new Assistant chat keeps the first question together as the keyboard ope
           throw Error('Lost first draft context or picker at ' + height);
         }
       }
+      // Start editing a line in the middle while the whole question fits.
+      // Shrinking the field should follow that line, until we scroll away.
+      const paint = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      pane.style.height = '720px';
+      field.setSelectionRange(field.textLength, field.textLength);
+      await paint();
+      const middle = field.value.indexOf('Question 8');
+      field.setSelectionRange(middle, middle);
+      await paint();
+      if (field.scrollHeight > field.clientHeight + 1) throw Error('Tall pane clipped the question');
+      for (const height of [410, 265, 212]) {
+        pane.style.height = height + 'px';
+        await paint();
+        const range = field.createValueRange(middle, middle);
+        const caret = rect(range);
+        range.disconnect();
+        if (field.selectionStart !== middle || field.selectionEnd !== middle ||
+            caret.top < rect(field).top || caret.bottom > rect(field).bottom) {
+          throw Error('Lost the edit inside the question at ' + height);
+        }
+      }
+      field.scrollTop = 0;
+      await paint();
+      pane.style.height = '320px';
+      await paint();
+      if (field.scrollTop !== 0) throw Error('Scrolled away from the lines being read');
       field.value = original;
       field.blur();
       return {kept,moves};

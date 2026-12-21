@@ -1653,11 +1653,10 @@ html, body {
       padding-block-end: calc(var(--draft-inset) + clamp(0px, 40cqh - 140px, 72px));
     }
     & textarea.w-rich-input { min-height: clamp(36px, 20cqh - 30px, 60px); }
-    /* Before the first reply there's no transcript to keep visible above
-       the keyboard. Let a long question use that space, keeping room for
-       the greeting and tools. Attachments still need their own strip. */
+    /* With no replies or attachments, longer questions can use the spare
+       room below the greeting. Keep the tools reachable above the keyboard. */
     &:not(:has(.w-scroll.strip.across .w-chip-rm)) textarea.w-rich-input {
-      --draft-limit: min(180px, 44cqh, 100cqh - 116px);
+      --draft-limit: min(18lh, max(100cqh - 300px, min(180px, 44cqh, 100cqh - 116px)));
     }
     & textarea.w-rich-input ~ .w-btn.icon-only { align-self: flex-start; }
   }
