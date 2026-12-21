@@ -61,7 +61,7 @@
           {
             "click_any": [
               {
-                "prefix": "New contact"
+                "prefix": "Contact name"
               }
             ]
           },
@@ -340,6 +340,18 @@
           },
           {
             "wait_for": "Edit"
+          },
+          {
+            "press_any": [
+              "Work"
+            ]
+          },
+          {
+            "wait_for": {
+              "shown": {
+                "prefix": "Ada Lovelace"
+              }
+            }
           },
           {
             "press_any": [

@@ -56,21 +56,14 @@ fn press_drawn(session: &mut Session, name: &str, role: Option<ui::accesskit::Ro
     session.settle();
 }
 
-/// The first card makes the list's inline entry available.
+/// Start with a name in the empty address book, as in the app walk.
 fn new_contact() -> Session {
     let mut session = Session::open("so.tilo.contacts", "ada", Window::live);
     press_drawn(
         &mut session,
-        "New contact",
-        Some(ui::accesskit::Role::Button),
-    );
-    // The list's own field that names a new contact, as the walk types into it.
-    press_drawn(
-        &mut session,
-        "New contact",
+        "Contact name",
         Some(ui::accesskit::Role::TextInput),
     );
-    session.settle();
     session.window.type_text("Ada Lovelace");
     session
         .window
