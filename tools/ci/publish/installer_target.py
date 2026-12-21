@@ -1,6 +1,8 @@
 """Choose the signed OS carried by both installer downloads and internal bundles."""
 
 import argparse
+import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,6 +11,7 @@ import subprocess
 import tempfile
 
 PIN = Path(__file__).with_name("installer-target.json")
+PROOFS = PIN.with_suffix(".rekor.json")
 REPOSITORY = "registry.tilo.so/tilo/tilo"
 ARCHES = ("aarch64", "x86_64")
 TRUST = "unsigned-live-signed-target"
@@ -73,6 +76,47 @@ def target(pin, arch):
                 hardware_profile="generic", update_origin=f"{REPOSITORY}:gen{pin['generation']}")
 
 
+def rekor_proofs(root):
+    """Keep the log proof for each exact DSSE envelope from sign-os-release."""
+    proofs = {}
+    for arch in ARCHES:
+        bundle = read(root / arch / "attestation.bundle.json")
+        envelope = base64.b64decode(bundle["base64Signature"], validate=True)
+        if envelope != (root / arch / "attestation.json").read_bytes().strip():
+            raise ValueError(f"{arch} log bundle does not contain the signed attestation")
+        proofs["sha256:" + hashlib.sha256(envelope).hexdigest()] = bundle["rekorBundle"]
+    return proofs
+
+
+def include_rekor_proof(layout, proofs):
+    # cosign attach attestation publishes the envelope alone. Restore its
+    # log proof on the attachment descriptor, leaving the OS and DSSE bytes
+    # untouched. Cosign verifies the proof before the transport can ship.
+    index = read(layout / "index.json")
+    attachments = [m for m in index["manifests"]
+                   if m.get("annotations", {}).get("kind") == "dev.cosignproject.cosign/atts"]
+    if len(attachments) != 1:
+        raise ValueError("expected one Cosign attestations manifest")
+    descriptor = attachments[0]
+    blobs = layout / "blobs" / "sha256"
+    old = blobs / descriptor["digest"].removeprefix("sha256:")
+    manifest = read(old)
+    matches = [layer for layer in manifest["layers"] if layer["digest"] in proofs]
+    if len(matches) != 1:
+        raise ValueError("missing or ambiguous offline provenance proof for this release")
+    layer = matches[0]
+    layer.setdefault("annotations", {})["dev.sigstore.cosign/bundle"] = json.dumps(proofs[layer["digest"]])
+    data = json.dumps(manifest, separators=(",", ":")).encode()
+    digest = hashlib.sha256(data).hexdigest()
+    new = blobs / digest
+    if new != old:
+        with new.open("xb") as output:
+            output.write(data)
+        descriptor.update(size=len(data), digest="sha256:" + digest)
+        (layout / "index.json").write_text(json.dumps(index))
+        old.unlink()
+
+
 def prepare(pin, arch, root):
     root.mkdir(parents=True, exist_ok=True)
     if pin is None:
@@ -90,6 +134,12 @@ def prepare(pin, arch, root):
             subprocess.run(["bash", "os/dev/prepare-ci-installer-target.sh", "generic",
                             f"{REPOSITORY}@{pin[arch]}", root / "target",
                             f"{REPOSITORY}@{pin['index']}", arch], env=env, check=True)
+            layout = root / "target" / "oci"
+            include_rekor_proof(layout, read(PROOFS))
+            env.update(HOME="/sys", SIGSTORE_REKOR_PUBLIC_KEY=str(Path("keys/release/rekor.pub").resolve()))
+            for command in (["verify"], ["verify-attestation", "--type", "slsaprovenance1"]):
+                subprocess.run(["cosign", *command, "--offline", "--key", "keys/cosign.pub",
+                                "--local-image", layout], env=env, check=True, stdout=subprocess.DEVNULL)
     (root / "selection.json").write_text(json.dumps(pin, sort_keys=True) + "\n")
     select(pin, arch, root)
 
@@ -118,11 +168,14 @@ def check(pin, root):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("prepare", "select", "check", "from-receipts"))
+    parser.add_argument("action", choices=("prepare", "select", "check", "from-receipts", "rekor-proofs"))
     parser.add_argument("root", type=Path)
     parser.add_argument("--arch", choices=ARCHES)
     args = parser.parse_args()
     try:
+        if args.action == "rekor-proofs":
+            print(json.dumps(rekor_proofs(args.root), indent=2, sort_keys=True))
+            raise SystemExit(0)
         if args.action == "from-receipts":
             print(json.dumps(from_receipts(args.root), indent=2, sort_keys=True))
             raise SystemExit(0)
