@@ -10678,6 +10678,50 @@ test('a reply opens for typing and a live patch leaves focus in the subject', as
   assert.deepEqual(result,[true,true,true]);
 });
 
+test('reply tables keep short row labels while scrolling, then release a wide first column', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    window.answer = (name,dir='ltr') => app.setReading('thread',
+      '<article class="w-reading" dir="'+dir+'" style="width:264px"><div class="w-table-wrap">' +
+      '<table class="w-table"><thead><tr><th>Run</th><th>Before</th><th>After</th><th>Difference</th></tr></thead>' +
+      '<tbody><tr><td>'+name+'</td><td>380 milliseconds</td><td>205 milliseconds</td><td>−46%</td></tr></tbody></table></div>' +
+      '<pre class="w-reading-code"><code>' + 'long'.repeat(60) + '</code></pre></article>');
+    window.wrap = () => app.surface.querySelector('.w-table-wrap');
+    window.panAnswer = () => {
+      const lane = wrap();
+      const code = app.surface.querySelector('pre');
+      const rtl = lane.parentElement.dir === 'rtl';
+      const bounds = el => el.getBoundingClientRect();
+      const edges = () => [...lane.querySelectorAll('th:first-child,td:first-child,td:last-child')]
+        .map(cell => bounds(cell)[rtl ? 'right' : 'left']);
+      code.scrollLeft = lane.scrollLeft = 0;
+      const start = edges();
+      code.scrollLeft = lane.scrollLeft = rtl ? -9999 : 9999;
+      return edges().map((x,i) => Math.abs(x - start[i]));
+    };
+    answer('Cold');
+  })()`);
+  for (const dir of ['ltr','rtl']) {
+    await tab.evaluate(`answer('Cold','${dir}'); true`);
+    await tab.waitFor("getComputedStyle(wrap().querySelector('td')).position === 'sticky'", {timeout:3000});
+    const [heading, label, value] = await tab.evaluate('panAnswer()');
+    assert.ok(heading < 1 && label < 1 && value > 40, JSON.stringify({dir,heading,label,value}));
+    await tab.waitFor(`parseFloat(getComputedStyle(document.querySelector('pre')).getPropertyValue('--strip-start-fade')) > 0`, {timeout:3000});
+    await tab.evaluate(`answer('build'.repeat(30),'${dir}'); true`);
+    await tab.waitFor("getComputedStyle(wrap().querySelector('td')).position !== 'sticky'", {timeout:3000});
+    assert.ok((await tab.evaluate('panAnswer()')).every(shift => shift > 100));
+  }
+  await tab.evaluate("answer('Warm'); wrap().parentElement.style.width='700px'");
+  await tab.waitFor("wrap().scrollWidth === wrap().clientWidth && getComputedStyle(wrap().querySelector('td')).position !== 'sticky'", {timeout:3000});
+  await tab.evaluate("wrap().parentElement.style.width='264px'");
+  await tab.waitFor("getComputedStyle(wrap().querySelector('td')).position === 'sticky'", {timeout:3000});
+});
+
 test('a long reply keeps Copy with its sample and scrolls only genuinely wide tables', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});

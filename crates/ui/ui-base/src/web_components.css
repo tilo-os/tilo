@@ -7143,6 +7143,33 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 /* Short values should leave room for the row label. A long identifier
    keeps its natural width and scrolls with the table alone. */
 .w-reading .w-table td { min-width: 7ch; white-space: pre-wrap; }
+/* The first column stays opaque as the other cells pass behind it.
+   Keep the header and each row's divider with the pinned cells. */
+.w-reading .w-table-wrap[data-pin-first] {
+  & :is(td, th):first-child {
+    position: sticky;
+    inset-inline-start: 0;
+    background: var(--tilo-raised, Canvas);
+    /* Leave the measured text metrics alone as the table resizes. */
+    &::after {
+      content: "";
+      pointer-events: none;
+      position: absolute;
+      inset-block: 0;
+      inset-inline-start: 100%;
+      width: 7px;
+      background: linear-gradient(to right, var(--tilo-raised, Canvas) 4px, transparent);
+    }
+    &:dir(rtl)::after { scale: -1 1; }
+  }
+  & tr:not(:last-child) td:first-child, & th:first-child {
+    border-block-end-color: transparent;
+    background-image: linear-gradient(var(--tilo-border) 0 0);
+    background-position: bottom;
+    background-repeat: no-repeat;
+    background-size: 100% 1px;
+  }
+}
 .w-reading .w-table [data-align="left"] { text-align: left; }
 .w-reading .w-table [data-align="right"] { text-align: right; }
 .w-reading .w-table [data-align="center"] { text-align: center; }
@@ -8178,22 +8205,28 @@ dialog.w-emoji-pane {
   }
 }
 @supports (animation-timeline: scroll(self inline)) {
+  .w-reading :is(.w-table-wrap, .w-reading-code),
   .w-board:not([data-moving]),
   .document-tools:not([data-slots]) > .w-toolbar,
   .w-docked-foot .w-scroll.strip.across:has(.w-chip-rm),
   .w-chrome-body .w-scroll.strip:has(.w-magnify):not([data-wave-room],[data-sliding]) {
     --run-direction: to bottom;
-    mask-image: linear-gradient(var(--run-direction), transparent, black var(--strip-start-fade),
+    mask-image: linear-gradient(var(--run-direction), transparent, black var(--label-edge, var(--strip-start-fade)),
       black calc(100% - var(--strip-end-fade)), transparent);
     animation: strip-start linear both, strip-end linear both;
     animation-timeline: scroll(self block);
     animation-range: 0px 24px, calc(100% - 24px) 100%;
-    &:is(.across, .w-toolbar, .w-board) {
-      &:not(.w-board) { scroll-padding-inline: 24px; }
+    &:is(.across, .w-toolbar, .w-board, .w-table-wrap, .w-reading-code) {
+      &:is(.across, .w-toolbar) { scroll-padding-inline: 24px; }
       --run-direction: to right;
       animation-timeline: scroll(self inline);
+      &:dir(rtl) { --run-direction: to left; }
     }
-    &:is(.across, .w-toolbar, .w-board):dir(rtl) { --run-direction: to left; }
+    /* An opaque first column already marks the leading edge. */
+    &[data-pin-first] { --label-edge: 0px; }
+    @media (forced-colors: active), (prefers-contrast: more) {
+      &:is(.w-table-wrap, .w-reading-code) { animation: none; mask-image: none; }
+    }
   }
 }
 /* Scroll position lives in the rim, clear of the running marks. The

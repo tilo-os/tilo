@@ -836,6 +836,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     if (attr === 'data-brief' && next.matches('.w-row:has(> button[data-icon="reply"])')) continue;
     if (attr === 'data-copied' && next.dataset.icon === 'copy' && existing.dataset.k === next.dataset.k) continue;
     if (attr === 'disabled' && existing.classList.contains('w-tool-page')) continue;
+    if (attr === 'data-pin-first' && next.classList.contains('w-table-wrap')) continue;
     if ((attr === 'data-paged' || attr === 'data-slots') && existing.classList.contains('document-tools')) continue;
     if ((attr === 'data-show' || attr === 'data-step-visible') && existing.classList.contains('w-history-jump')) continue;
     if (attr === 'popover' && (existing.matches('.w-msg > .w-hover-toolbar') ||
@@ -2109,6 +2110,50 @@ function navigateStrip(event, lane, shortcut, vertical = false, select = false, 
   buttons[next].focus({preventScroll:dock});
   if (select && !buttons[next].classList.contains('active')) buttons[next].click();
   return buttons[next];
+}
+
+// Keep a short row label in view when reading across a wide answer. A
+// long first column (a URL, for instance) must itself remain scrollable.
+// Observe the first cell as well as the table: streaming can redistribute
+// column widths without changing the overall width.
+function readingTables(surface) {
+  const win = surface.ownerDocument.defaultView;
+  let watched = new Set();
+  const observer = new win.ResizeObserver(entries => {
+    const wraps = new Set();
+    for (const {target} of entries) {
+      const wrap = target.closest('.w-table-wrap');
+      if (wrap && watched.has(wrap)) wraps.add(wrap);
+    }
+    const changes = [];
+    for (const wrap of wraps) {
+      const first = wrap.firstElementChild?.rows?.[0]?.cells[0];
+      const width = wrap.clientWidth;
+      const pin = first && wrap.scrollWidth > width && first.offsetWidth <= width * .4;
+      changes.push([wrap, !!pin]);
+    }
+    for (const [wrap, pin] of changes) wrap.toggleAttribute('data-pin-first', pin);
+  });
+  return {
+    refresh() {
+      const next = new Set();
+      for (const wrap of surface.querySelectorAll('.w-reading > .w-table-wrap')) {
+        const table = wrap.firstElementChild;
+        const first = table?.rows?.[0]?.cells[0];
+        if (!first) {
+          wrap.removeAttribute('data-pin-first');
+          continue;
+        }
+        next.add(wrap);
+        next.add(table);
+        next.add(first);
+      }
+      for (const node of watched) if (!next.has(node)) observer.unobserve(node);
+      for (const node of next) if (!watched.has(node)) observer.observe(node);
+      watched = next;
+    },
+    disconnect() { observer.disconnect(); watched.clear(); },
+  };
 }
 
 // The server splits a filename near its middle. When even the first
@@ -6900,7 +6945,7 @@ export function settingSwitches(surface, current, notify) {
 // These are hints only. The adapters still check the actual controls.
 const pageMarkers = new RegExp([
   'data-panel-dismiss', 'data-positioned', 'data-inspector-requested', 'data-dialogue', 'data-reorder', 'data-centre', 'data-follow-end', 'w-modal-backdrop', 'data-flight-to', 'data-landing',
-  'w-path-lines', 'w-magnify', 'w-block-editor', 'w-nav-head', 'w-view-tabs', 'w-toolbar-spacer', 'w-toolbar',
+  'w-path-lines', 'w-table-wrap', 'w-magnify', 'w-block-editor', 'w-nav-head', 'w-view-tabs', 'w-toolbar-spacer', 'w-toolbar',
   'w-window-frame', 'w-tab-strip', 'w-seg-group', 'data-opens-item', 'w-history-jump', 'w-timeline-month', 'w-autocomplete',
   'data-tree-toggle', 'w-tree-node', 'aria-checked="mixed"', 'w-board', 'w-map canvas',
   'data-window-picture', 'w-drawing', 'data-in-view', 'data-drop-ev', 'w-drag-source',
@@ -7525,7 +7570,7 @@ export function mountTilolangApp({
       ? entry.source : null;
   }
   let emojiPicker;
-  let dock, runs, panelDrag, boards, flights, canvases, drawings, inView, edges, disposeDrops, dragPane, audio, tools, paths;
+  let dock, runs, panelDrag, boards, flights, canvases, drawings, inView, edges, disposeDrops, dragPane, audio, tools, paths, tables;
   surface.style.cssText = 'flex:1;min-height:0;width:100%;height:100%;position:relative;display:flex;flex-direction:column;';
 
   // The desktop scrolls its canvas, documents and docks independently.
@@ -10190,6 +10235,10 @@ export function mountTilolangApp({
     }
     copies.reconcile();
     tools?.refresh();
+    if (features.has('w-table-wrap')) {
+      tables ??= readingTables(surface);
+      tables.refresh();
+    } else tables?.disconnect();
     paths?.disconnect();
     if (features.has('w-path-lines')) {
       paths ??= pathLines(surface);
@@ -12321,6 +12370,7 @@ export function mountTilolangApp({
       runs?.dispose();
       boards?.dispose();
       tools?.dispose();
+      tables?.disconnect();
       paths?.disconnect();
       audio?.dispose();
       flushPendingEditPressed();
