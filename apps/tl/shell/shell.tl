@@ -389,13 +389,15 @@ view side_dock(s: Shell, edge: Edge, compact_width: Float, span: Float) {
         align: .stretch,
         padding: if s.dock_fit == .floating { .tight } else { .none },
     ) {
-        // The dock stands at the display's own middle, not at the middle of the band under the
-        // bar: the bar's band stands under it in the same layer, so the pair is centred as one.
+        // Centre the dock and bar inset in the available band. Both spacers
+        // collapse before the shortcuts start scrolling.
         layers(fill) {
-            stack(at: .center) {
+            stack(fill, gap: .none) {
+                spacer(fill)
                 dock_ground(s, edge, compact_width, span, false)
                 stack(height: device.room.y * 1dp) {
                 }
+                spacer(fill)
             }
         }
     }
