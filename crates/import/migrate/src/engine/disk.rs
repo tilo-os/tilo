@@ -173,8 +173,15 @@ fn folders(review: &Review) -> Review {
 /// What the home `old` kept, as one review.
 #[must_use]
 pub fn review_of(old: &OldHome, source: &str) -> Review {
-    let mut items: Vec<Item> = Vec::new();
-    let mut unreadable = Vec::new();
+    let mut review = Review {
+        source: source.to_owned(),
+        title: format!("What {} kept", old.label()),
+        handle: old.home.display().to_string(),
+        items: Vec::new(),
+        unreadable: Vec::new(),
+        live: Vec::new(),
+    };
+    let items = &mut review.items;
     for (path, familiar) in old.folders() {
         let title = path
             .strip_prefix(&old.home)
@@ -187,6 +194,12 @@ pub fn review_of(old: &OldHome, source: &str) -> Review {
             familiar,
         ));
     }
+    // Imager copies folders by name. A selected folder that happens to
+    // resemble an app profile does not authorize discovery of its accounts.
+    if old_system::is_transfer_home(&old.home) {
+        return review;
+    }
+    let unreadable = &mut review.unreadable;
     if old.os == old_system::Os::Windows {
         // A folder Windows keeps is listed once, as what Windows keeps it as.
         for item in super::windows::on_disk(&old.home) {
@@ -201,7 +214,7 @@ pub fn review_of(old: &OldHome, source: &str) -> Review {
     }
     let browsers = super::browsers::review(&old.home, &old.home.join(".config"));
     unreadable.extend(browsers.unreadable);
-    let live = browsers.live;
+    review.live = browsers.live;
     items.extend(prefixed(browsers.items, BROWSERS));
     if old.os == old_system::Os::Linux {
         match super::settings::hidden_files(&old.home, source) {
@@ -245,14 +258,7 @@ pub fn review_of(old: &OldHome, source: &str) -> Review {
         }
         items.extend(prefixed(mail.items, &format!("{MAIL}{}:", mail.handle)));
     }
-    Review {
-        source: source.to_owned(),
-        title: format!("What {} kept", old.label()),
-        handle: old.home.display().to_string(),
-        items,
-        unreadable,
-        live,
-    }
+    review
 }
 
 struct MailChoice<'a> {

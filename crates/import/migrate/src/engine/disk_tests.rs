@@ -202,6 +202,79 @@ fn a_disk_with_several_peoples_homes_asks_which() {
 }
 
 #[test]
+fn the_first_start_keeps_the_installers_system_and_offers_only_the_folders_carried() {
+    use crate::old_system::{BROUGHT, BROUGHT_FROM, find};
+    for (system, homes, familiar, extra) in [
+        ("Windows", "Users", "Documents", "AppData"),
+        ("macOS", "Users", "Movies", "Public"),
+        ("Linux", "home", "Downloads", "snap"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let here = dir.path().join("here");
+        let transfer = here.join(BROUGHT);
+        let home = transfer.join(homes).join("Guest");
+        for name in [familiar, extra] {
+            std::fs::create_dir_all(home.join(name)).unwrap();
+            std::fs::write(home.join(name).join("notes"), name).unwrap();
+        }
+        let marker = transfer.join(BROUGHT_FROM);
+        std::fs::write(&marker, format!("{system}\n")).unwrap();
+        let found = find(std::slice::from_ref(&transfer));
+        assert_eq!(found.len(), 1);
+        let place = Place::at(&dir.path().join("state"));
+        let row = registry::named("disk").unwrap();
+        let review = with_cx(&place, &here, |cx| {
+            Disk.connect(
+                cx,
+                row,
+                super::Connecting {
+                    url: found[0].home.to_str(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let mut review = Disk.review(cx, row, None).unwrap();
+            assert!(review.title.contains(system), "{}", review.title);
+            assert!(review.live.is_empty());
+            assert_eq!(review.items.len(), 2);
+            assert_eq!(review.chosen().len(), 1);
+            assert_eq!(review.chosen()[0].title, familiar);
+            review
+                .choose(&[home.join(extra).display().to_string()], true, true)
+                .unwrap();
+            place.keep_review(&review).unwrap();
+            Disk.review(cx, row, None).unwrap()
+        });
+        let into = dir.path().join("workspace");
+        std::fs::create_dir_all(&into).unwrap();
+        landed(&place, &here, &review, &into).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(into.join(extra).join("notes")).unwrap(),
+            extra
+        );
+        assert!(!into.join(familiar).exists());
+        std::fs::remove_file(marker).unwrap();
+        assert!(landed(&place, &here, &review, &into).is_err());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn choosing_a_folder_never_selects_a_different_spelling_alongside_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    for name in ["Notes", "notes"] {
+        std::fs::create_dir(home.join(name)).unwrap();
+    }
+    let mut review = super::disk::review_of(&crate::old_system::OldHome::at(home).unwrap(), "disk");
+    let key = |name: &str| home.join(name).display().to_string();
+    review.choose(&[key("Notes")], true, true).unwrap();
+    assert!(review.choose(&[key("NOTES")], true, true).is_err());
+    assert_eq!(review.chosen().len(), 1);
+    assert_eq!(review.chosen()[0].title, "Notes");
+}
+
+#[test]
 fn a_linux_drive_uses_its_own_folder_settings_and_keeps_nested_choices_separate() {
     let dir = tempfile::tempdir().unwrap();
     let disk = dir.path().join("disk");

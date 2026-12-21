@@ -95,17 +95,37 @@ pub struct OldHome {
     pub person: String,
 }
 
+/// Imager carries individual folders. A folder called `Library` or
+/// `AppData` in this transfer is itself a selection.
+pub(crate) fn is_transfer_home(path: &Path) -> bool {
+    path.parent()
+        .and_then(Path::parent)
+        .is_some_and(|root| root.ends_with(BROUGHT))
+}
+
 impl OldHome {
-    /// The home `path` is, told by what it holds: `AppData` is a Windows home, `Library` beside
-    /// `Desktop` a macOS one, any other folder a Linux home.
+    /// Prefer the enclosing system's layout. A transfer may contain only the
+    /// folders the person picked, without `AppData` or `Library` to identify it.
+    /// Fall back to the profile's own contents for a standalone home.
     ///
     /// # Errors
-    /// `path` is not a folder.
+    /// `path` is not a folder or the installer transfer lost its source record.
     pub fn at(path: &Path) -> Result<Self, String> {
         if !path.is_dir() {
             return Err(format!("{} is not a folder", path.display()));
         }
-        let os = if path.join("AppData").is_dir() || path.join("NTUSER.DAT").is_file() {
+        let enclosing = path.parent().and_then(|homes| {
+            let name = homes.file_name()?.to_str()?;
+            if !matches!(name, "Users" | "home") {
+                return None;
+            }
+            system_at(homes.parent()?).filter(|os| os.homes() == name)
+        });
+        let os = if let Some(os) = enclosing {
+            os
+        } else if is_transfer_home(path) {
+            return Err("The installer transfer no longer identifies its original system.".into());
+        } else if path.join("AppData").is_dir() || path.join("NTUSER.DAT").is_file() {
             Os::Windows
         } else if path.join("Library/Preferences").is_dir() {
             Os::MacOs
@@ -146,7 +166,7 @@ impl OldHome {
             .filter(|entry| self.visible_folder(&entry.file_name()))
             .map(|entry| entry.path())
             .collect::<std::collections::BTreeSet<_>>();
-        let mut familiar = if self.os == Os::Linux {
+        let mut familiar = if self.os == Os::Linux && !is_transfer_home(&self.home) {
             self.linux_folders()
         } else {
             self.os
@@ -172,8 +192,10 @@ impl OldHome {
     }
 
     fn visible_folder(&self, name: &std::ffi::OsStr) -> bool {
-        name.to_str()
-            .is_some_and(|name| !name.starts_with('.') && !self.kept_by_the_system(name))
+        name.to_str().is_some_and(|name| {
+            !name.starts_with('.')
+                && (is_transfer_home(&self.home) || !self.kept_by_the_system(name))
+        })
     }
 
     /// Resolve the old profile's settings in its original namespace, then rebase only
@@ -243,8 +265,14 @@ impl OldHome {
 /// Which system the folder `root` is the top of, when it is the top of one.
 #[must_use]
 pub fn system_at(root: &Path) -> Option<Os> {
-    if let Ok(named) = std::fs::read_to_string(root.join(BROUGHT_FROM)) {
-        return Os::named(&named).filter(|os| root.join(os.homes()).is_dir());
+    if root.join(BROUGHT_FROM).symlink_metadata().is_ok() {
+        let file = PinnedDirectory::open_absolute(root)
+            .ok()?
+            .open_regular(BROUGHT_FROM.as_ref(), false, false)
+            .ok()?;
+        let named = tilo_files::read_from(file, 64).ok()?;
+        return Os::named(std::str::from_utf8(&named).ok()?)
+            .filter(|os| root.join(os.homes()).is_dir());
     }
     if root.join("Windows/System32").is_dir() && root.join("Users").is_dir() {
         Some(Os::Windows)
@@ -273,18 +301,19 @@ pub fn homes_of(root: &Path, os: Os) -> Vec<OldHome> {
             let name = entry.file_name();
             let name = name.to_string_lossy();
             !name.starts_with('.')
-                && !matches!(
-                    &*name,
-                    "Public"
-                        | "Default"
-                        | "Default User"
-                        | "All Users"
-                        | "defaultuser0"
-                        | "WDAGUtilityAccount"
-                        | "Shared"
-                        | "Guest"
-                        | "lost+found"
-                )
+                && (root.ends_with(BROUGHT)
+                    || !matches!(
+                        &*name,
+                        "Public"
+                            | "Default"
+                            | "Default User"
+                            | "All Users"
+                            | "defaultuser0"
+                            | "WDAGUtilityAccount"
+                            | "Shared"
+                            | "Guest"
+                            | "lost+found"
+                    ))
         })
         .map(|entry| OldHome {
             os,

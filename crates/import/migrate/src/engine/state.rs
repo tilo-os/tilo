@@ -65,21 +65,28 @@ impl Review {
     pub fn choose(&mut self, keys: &[String], chosen: bool, only: bool) -> Result<()> {
         let mut named = BTreeSet::new();
         for key in keys {
-            let found: Vec<String> = self
+            // Preserve the CLI's case-insensitive shorthand only when it
+            // identifies one item. Distinct paths may differ only by case.
+            if self.items.iter().any(|item| item.key == *key) {
+                named.insert(key.clone());
+                continue;
+            }
+            let mut matches = self
                 .items
                 .iter()
-                .filter(|item| item.key == *key || item.key.eq_ignore_ascii_case(key))
-                .map(|item| item.key.clone())
-                .collect();
-            if found.is_empty() {
+                .filter(|item| item.key.eq_ignore_ascii_case(key));
+            let Some(found) = matches.next() else {
                 let known: Vec<&str> = self.items.iter().map(|item| item.key.as_str()).collect();
                 bail!(
                     "the {} review lists no {key:?}; it lists: {}",
                     self.source,
                     known.join(", ")
                 );
+            };
+            if matches.next().is_some() {
+                bail!("More than one item matches {key:?}. Use the exact name from the review.");
             }
-            named.extend(found);
+            named.insert(found.key.clone());
         }
         if only {
             for item in &mut self.items {

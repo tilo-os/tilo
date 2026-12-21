@@ -185,12 +185,28 @@ means that verification succeeded, not merely that the write call returned.
 
 Everything currently on the selected installation medium is erased.
 
+### Take folders with you on the installer drive
+
+When writing a verified official installer, open **Bring from this computer**
+and choose **Add a folder…** for each folder you want to take. Keep the
+originals until you have checked your files on the new computer.
+
+**The installer drive holds an unencrypted copy.** Anyone with the drive
+can read it. Keep the drive with you and leave sensitive folders off it.
+
+On the new computer, open **Migrations** and choose **Import from a drive**.
+Look for the old account name and operating system. Check **People and access**
+before opening the review. Choose which folders to copy into the workspace,
+including any custom folders. You can do this offline. To import browser
+history or connect accounts, use those sources separately.
+
+### Customize the installer
+
 For a verified official Tilo image, Customize collects the non-destructive
 install profile before the medium is written: account name, host name, locale,
 keyboard, time zone, and an explicit Btrfs (recommended), Ext4, or XFS
 filesystem choice. The imager writes a checksummed, secret-free profile into a
-fixed
-reserved block on the medium and reads it back during verification. Before the
+fixed reserved block on the medium and reads it back during verification. Before the
 live UI starts, a privileged one-shot service extracts and verifies that block;
 the installer validates every field independently, retains every sound value,
 and starts at the first missing or local decision. A missing required or invalid
