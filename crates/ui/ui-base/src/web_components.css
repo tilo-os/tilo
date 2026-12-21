@@ -3571,6 +3571,57 @@ button.w-change-mark {
 .w-row-sub, .w-row-note { font-size: 12px; color: var(--tilo-text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .w-row-val, .w-row-meta { font-size: 12px; color: var(--tilo-text-dim); white-space: nowrap; flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .w-row-trail { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+/* Form rows keep a readable description next to the control. A long
+   group moves below the copy as a unit before its own options wrap. */
+.w-section-body > .w-list-row:has(> .w-row-main + .w-row-trail :is(.w-slider,.w-toggle-group,.w-number-wrap,.w-input,.w-toggle,.w-select,.w-row > .w-btn)) {
+  &:has(> .w-row-icon) { --form-copy-width: 9rem; }
+  flex-wrap: wrap;
+  & > .w-row-main {
+    /* Give spare room to the copy when both share a line. */
+    flex: 999 1 min(100%, var(--form-copy-width, 15rem));
+    & :is(.w-row-title, .w-row-sub) { white-space: normal; overflow-wrap: anywhere; }
+  }
+  & > .w-row-trail {
+    min-width: 0; max-width: 100%; margin-inline-start: auto;
+    &:has(> .w-slider, > .w-toggle-group) { flex-grow: 1; }
+    &:has(> .w-slider) { width: min(100%, 15rem); }
+    & > :is(.w-number-wrap,.w-input,.w-select,.w-slider), & .w-toggle-group {
+      max-width: 100%; min-width: 0;
+    }
+    & .w-toggle-group {
+      flex-grow: 1; flex-wrap: wrap;
+      & > .w-seg { flex: 1 1 auto; overflow-wrap: anywhere; }
+      @media (pointer: coarse) { & > .w-seg { min-height: 44px; } }
+    }
+  }
+}
+
+/* In a full-width page section, keep four and six choices in even
+   rows when a single line would leave one choice on its own. */
+.w-nav-content > .w-page > .w-section > .w-section-body:has(> .w-list-row > .w-row-trail > .w-toggle-group) {
+  container: form-section / inline-size;
+}
+@container form-section (width < 36rem) {
+  .w-section-body > .w-list-row > .w-row-trail:has(> .w-toggle-group > .w-seg:nth-child(6):last-child) {
+    width: 100%;
+    & > .w-toggle-group {
+      display: grid;
+      grid-template-columns: repeat(var(--choice-columns, 3), minmax(0, 1fr));
+      align-items: stretch;
+      & > .w-seg { padding-inline: 4px; }
+    }
+  }
+}
+@container form-section (width < 23rem) {
+  .w-section-body > .w-list-row > .w-row-trail {
+    --choice-columns: 2;
+    & > .w-toggle-group:has(> .w-seg:nth-child(4):last-child) {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch;
+      & > .w-seg { padding-inline: 4px; }
+    }
+  }
+}
+
 .w-row-chevron { display: inline-flex; align-items: center; color: var(--tilo-text-dim); flex-shrink: 0; }
 .w-row-chevron .tilo-glyph { width: 15px; height: 15px; flex: 0 0 15px; }
 

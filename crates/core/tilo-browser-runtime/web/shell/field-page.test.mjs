@@ -3918,6 +3918,50 @@ test('switching resource views keeps the header, replaces the editor and restore
   await tab.evaluate('app.dispose()');
 });
 
+test('settings rows keep choices and actions in the pane as it narrows', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const result = await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const page = document.body.appendChild(document.createElement('div'));
+    page.className = 'w-nav-content';
+    page.innerHTML = '<div class="w-page"><section class="w-section"><div class="w-section-body"></div></section></div>';
+    const section = page.querySelector('.w-section-body');
+    const row = (title, content, icon = '') => '<div class="w-list-row">' + icon +
+      '<div class="w-row-main"><span class="w-row-title">' + title +
+      '</span></div><div class="w-row-trail">' + content + '</div></div>';
+    section.innerHTML = row('Compose key', '<div class="w-seg-group w-toggle-group">' +
+      ['None','Right Alt','Menu','Caps Lock','Right Super','Left Super'].map(label =>
+        '<button class="w-seg">' + label + '</button>').join('') + '</div>') +
+      row('English', '<div class="w-row" style="flex-wrap:wrap;gap:6px">' +
+        ['Type with it','Earlier','Later','Remove'].map(label =>
+          '<button class="w-btn">' + label + '</button>').join('') + '</div>', '<span class="w-row-icon"></span>');
+    const measure = width => {
+      section.style.width = width + 'px';
+      const box = el => el.getBoundingClientRect();
+      const group = box(section.querySelector('.w-toggle-group'));
+      const title = box(section.querySelector('.w-row-title'));
+      const rows = new Map();
+      for (const choice of section.querySelectorAll('.w-seg')) {
+        const top = box(choice).top;
+        rows.set(top, (rows.get(top) ?? 0) + 1);
+      }
+      return {
+        visible: [...section.querySelectorAll('button,.w-row-title')].every(el =>
+          box(el).left >= box(section).left && box(el).right <= box(section).right && el.scrollWidth <= el.clientWidth + 1),
+        stacked: group.top >= title.bottom,
+        choices: [...rows.values()],
+      };
+    };
+    return [measure(840), measure(420), measure(254)];
+  })()`);
+  assert.deepEqual(result, [
+    {visible: true, stacked: false, choices: [6]},
+    {visible: true, stacked: true, choices: [3, 3]},
+    {visible: true, stacked: true, choices: [2, 2, 2]},
+  ]);
+});
+
 test('captioned settings keep focus and animate when another setting appears above', async t => {
   const tab = await fixture(t);
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');

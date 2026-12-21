@@ -1988,7 +1988,7 @@ view displays_pane() {
                 ui.ListRow(chosen.name, secondary: screen_words(chosen), icon: .monitor)
                 if not chosen.modes.is_empty() {
                     setting("Resolution", "How many pixels it shows") {
-                        ui.ToggleGroup(selected: .some(size_index(chosen)), caption: "Resolution") {
+                        ui.ToggleGroup(selected: .some(size_index(chosen)), label: "Resolution") {
                             for size in mode_sizes(chosen.modes) {
                                 ui.Segment(size) {
                                     on press: device.set_display_mode(
@@ -2003,10 +2003,7 @@ view displays_pane() {
                         }
                     }
                     setting("Refresh rate", "How often it draws a new picture") {
-                        ui.ToggleGroup(
-                            selected: .some(rate_index(chosen)),
-                            caption: "Refresh rate",
-                        ) {
+                        ui.ToggleGroup(selected: .some(rate_index(chosen)), label: "Refresh rate") {
                             for mode in modes_at_size(chosen.modes, shown_size(chosen)) {
                                 ui.Segment(mode_rate(mode)) {
                                     on press: device.set_display_mode(
@@ -2022,7 +2019,7 @@ view displays_pane() {
                     }
                 }
                 setting("Scale", "How large it draws what it shows") {
-                    ui.ToggleGroup(selected: .some(scale_index(chosen.scale)), caption: "Scale") {
+                    ui.ToggleGroup(selected: .some(scale_index(chosen.scale)), label: "Scale") {
                         ui.Segment("100%") {
                             on press: device.set_display_scale(
                                 device.displays,
@@ -2056,7 +2053,7 @@ view displays_pane() {
                 setting("Rotation", "Which way its picture is turned") {
                     ui.ToggleGroup(
                         selected: .some(turn_index(chosen.transform)),
-                        caption: "Rotation",
+                        label: "Rotation",
                     ) {
                         ui.Segment("Upright") {
                             on press: device.rotate_display(
@@ -2141,7 +2138,7 @@ view displays_pane() {
                     setting("Colour profile", "The colours it shows, as the screen was measured") {
                         ui.ToggleGroup(
                             selected: .some(colour_profile_index(chosen)),
-                            caption: "Colour profile",
+                            label: "Colour profile",
                         ) {
                             ui.Segment("System default") {
                                 on press: device.set_display_colour_profile(

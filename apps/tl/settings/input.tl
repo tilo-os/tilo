@@ -15,8 +15,9 @@ view input_pane() {
             ui.Slider(
                 bind: i.pointer_speed,
                 label: "Pointer speed",
-                min: -1.0,
+                min: 0.0,
                 max: 1.0,
+                percentage: true,
                 step: 0.05,
                 shows_value: true,
             )
@@ -25,9 +26,10 @@ view input_pane() {
             ui.Slider(
                 bind: i.scroll_speed,
                 label: "Scroll speed",
-                min: 0.2,
-                max: 3.0,
-                step: 0.1,
+                min: 0.25,
+                max: 4.0,
+                step: 0.05,
+                percentage: true,
                 shows_value: true,
             )
         }
@@ -81,66 +83,36 @@ view input_pane() {
         ) {
             ui.Toggle(bind: d.touchpad_disabled_on_external_mouse)
         }
-        setting(
-            "Touchpad speed",
-            "Its own speed, where the device keeps one; empty follows the pointer's",
-        ) {
-            ui.Slider(
-                bind: i.touchpad_pointer_speed,
-                label: "Touchpad speed",
-                min: -1.0,
-                max: 1.0,
-                step: 0.05,
-                shows_value: true,
-            )
-        }
+        device_speed(i, true)
     }
     ui.Section("Mouse") {
-        setting(
-            "Mouse speed",
-            "Its own speed, where the device keeps one; empty follows the pointer's",
-        ) {
-            ui.Slider(
-                bind: i.mouse_pointer_speed,
-                label: "Mouse speed",
-                min: -1.0,
-                max: 1.0,
-                step: 0.05,
-                shows_value: true,
-            )
-        }
+        device_speed(i, false)
     }
     ui.Section("Keyboard") {
-        setting("Key repeat", "How fast a key held down repeats") {
+        // A repeat pair comes from the host. Only the speed is editable,
+        // and choosing it clears that pair through the settings action.
+        let repeat = if let delay = i.key_repeat_delay_ms, rate = i.key_repeat_rate_hz {
+            if rate == 0 {
+                std.say("Key repeat is off. Move the slider to turn it on.")
+            } else {
+                std.say("After {delay} ms, {rate} repeats per second")
+            }
+        } else { std.say("How fast a held key repeats") }
+        setting("Key repeat", repeat) {
             ui.Slider(
-                bind: i.key_repeat,
+                value: i.key_repeat.max(0.0).min(1.0),
                 label: "Key repeat",
-                min: 0.2,
-                max: 3.0,
-                step: 0.1,
-                shows_value: true,
-            )
-        }
-        setting("Before it repeats", "Milliseconds a key is held before it starts repeating") {
-            ui.NumberInput(
-                bind: i.key_repeat_delay_ms,
-                label: "Milliseconds",
-                min: 100.0,
-                max: 1000.0,
-                step: 25.0,
-            )
-        }
-        setting("Repeats each second", "How many times a held key repeats in a second") {
-            ui.NumberInput(
-                bind: i.key_repeat_rate_hz,
-                label: "Times a second",
-                min: 2.0,
-                max: 60.0,
-                step: 1.0,
-            )
+                min: 0.0,
+                max: 1.0,
+                step: 0.05,
+                percentage: true,
+                shows_value: false,
+            ) {
+                on change(v): settings.set_key_repeat(i, v)
+            }
         }
         setting("Its model", "What kind of keyboard this device has") {
-            ui.ToggleGroup(selected: .some(model_index(d.keyboard_model)), caption: "Its model") {
+            ui.ToggleGroup(selected: .some(model_index(d.keyboard_model)), label: "Its model") {
                 ui.Segment("ANSI") {
                     on press: settings.set_keyboard_model(settings.input_device, model: "pc104")
                 }
@@ -156,7 +128,7 @@ view input_pane() {
             }
         }
         setting("Caps Lock", "What the key does: Caps Lock itself, or the key it stands in for") {
-            ui.ToggleGroup(selected: .some(caps_lock_index(i.caps_lock)), caption: "Caps Lock") {
+            ui.ToggleGroup(selected: .some(caps_lock_index(i.caps_lock)), label: "Caps Lock") {
                 ui.Segment("Caps Lock") {
                     on press: settings.set_caps_lock(settings.input, behaviour: "caps")
                 }
@@ -175,7 +147,7 @@ view input_pane() {
             "Compose key",
             "The key that begins a sequence for an accent or a character the keyboard has no key for",
         ) {
-            ui.ToggleGroup(selected: .some(compose_index(i.compose_key)), caption: "Compose key") {
+            ui.ToggleGroup(selected: .some(compose_index(i.compose_key)), label: "Compose key") {
                 ui.Segment("None") {
                     on press: settings.set_compose_key(settings.input, key: "disabled")
                 }
@@ -547,7 +519,7 @@ view input_pane() {
                         row(gap: .tight, align: .center, wrap: true) {
                             ui.ToggleGroup(
                                 selected: .some(paste_index(chosen)),
-                                caption: "{app_name(device.apps.installed, app_id)} pastes with",
+                                label: "{app_name(device.apps.installed, app_id)} pastes with",
                             ) {
                                 ui.Segment("Ctrl+V") {
                                     on press: settings.set_paste_shortcut(
@@ -628,7 +600,7 @@ view input_pane() {
             setting("Maps onto", "The screen the pen reaches across") {
                 ui.ToggleGroup(
                     selected: .some(output_index(screens, tablet_output(mapping))),
-                    caption: "Maps onto",
+                    label: "Maps onto",
                 ) {
                     ui.Segment("Every display") {
                         on press: settings.set_tablet_output(
@@ -674,7 +646,7 @@ view input_pane() {
             }
             if tablet.kind == .tablet {
                 setting("Tip feel", "How firmly the pen must press") {
-                    ui.ToggleGroup(selected: .some(tip_feel(mapping)), caption: "Tip feel") {
+                    ui.ToggleGroup(selected: .some(tip_feel(mapping)), label: "Tip feel") {
                         ui.Segment("Softest") {
                             on press: settings.set_tablet_tip_feel(
                                 settings.input_device,
@@ -1204,4 +1176,55 @@ fn moved(ids: List<Text>, from: Int, to: Int) -> List<Text> {
     let here = ids.at(from) ?? ""
     let there = ids.at(to) ?? ""
     ids.map((id, index) -> if index == from { there } else if index == to { here } else { id })
+}
+
+/// A device follows the shared speed until the person moves its own slider.
+template view device_speed(i: settings.Input, touchpad: Bool) {
+    let title = if touchpad { std.say("Touchpad speed") } else { std.say("Mouse speed") }
+    let speed = if touchpad { i.touchpad_pointer_speed } else { i.mouse_pointer_speed }
+    setting(
+        title,
+        if speed == .none {
+            std.say("Follows pointer speed")
+        } else { std.say("Uses a separate speed") },
+    ) {
+        ui.Slider(
+            value: speed ?? i.pointer_speed,
+            label: title,
+            min: 0.0,
+            max: 1.0,
+            step: 0.05,
+            percentage: true,
+            shows_value: true,
+        ) {
+            on change(v): choose_device_speed(i, touchpad, v)
+        }
+        // Keep the track the same length when the first drag creates an override.
+        ui.Button(
+            if touchpad {
+                std.say("Use pointer speed for the touchpad")
+            } else {
+                std.say("Use pointer speed for the mouse")
+            },
+            icon: .undo_2,
+            icon_only: true,
+            role: .plain,
+            enabled: speed != .none,
+            description: if speed == .none { std.say("Follows pointer speed") } else { "" },
+        ) {
+            on press: if touchpad {
+                settings.set_touchpad_pointer_speed(i, .none)
+            } else {
+                settings.set_mouse_pointer_speed(i, .none)
+            }
+        }
+    }
+}
+
+action choose_device_speed(i: settings.Input, touchpad: Bool, value: Float) {
+    if touchpad {
+        settings.set_touchpad_pointer_speed(i, .some(value))
+    } else {
+        settings.set_mouse_pointer_speed(i, .some(value))
+    }
 }

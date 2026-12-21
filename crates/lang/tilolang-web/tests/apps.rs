@@ -4895,6 +4895,70 @@ fn calculator_live_locale_keeps_the_draft() {
 }
 
 #[test]
+fn settings_keyboard_adjusts_repeat_and_restores_inherited_speed() {
+    let page = open(
+        &files_json(&app_files()),
+        "apps/tl/settings",
+        r#"{"width":390,"height":844}"#,
+    );
+    let h = handle(&page);
+    let input = serde_json::json!({
+        "pointer_speed":0.65, "mouse_pointer_speed":0.7, "touchpad_pointer_speed":null,
+        "key_repeat":0.5,"key_repeat_delay_ms":275,"key_repeat_rate_hz":37
+    });
+    tilolang_web::app_set_reading(h, "settings/input", &input.to_string());
+    let nav: Json = serde_json::from_str(&tilolang_web::app_set_reading(
+        h,
+        "devices/{device}/settings/input",
+        "{}",
+    ))
+    .unwrap();
+    let keyboard = fire(
+        h,
+        button_with_label(nav["body"].as_str().unwrap(), ">Keyboard and pointing<"),
+    );
+    let body = keyboard["body"].as_str().unwrap();
+    assert!(body.contains("After 275 ms, 37 repeats per second"));
+    let slide = |label: &str, initial: &str| {
+        let tag = body
+            .split("<input type=\"range\"")
+            .filter_map(|s| s.split_once('>'))
+            .find(|(s, _)| s.contains(&format!("aria-label=\"{label}\"")))
+            .expect("speed control")
+            .0;
+        assert!(tag.contains(&format!("value=\"{initial}\"")), "{tag}");
+        let key = tag
+            .split_once("data-k=\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        let cmd = serde_json::json!({"kind":"fire","key":key,"event":"change","value":0.8});
+        let reply: Json =
+            serde_json::from_str(&tilolang_web::web_act(h, &cmd.to_string())).unwrap();
+        reply["pressed"][0].clone()
+    };
+    let repeat = slide("Key repeat", "0.5");
+    assert_eq!(repeat["action"], "set-key-repeat", "{repeat}");
+    assert_eq!(repeat["argument"]["rate"], 0.8);
+    let touchpad = slide("Touchpad speed", "0.65");
+    assert_eq!(
+        touchpad["action"], "set-touchpad-pointer-speed",
+        "{touchpad}"
+    );
+    assert_eq!(touchpad["argument"]["value"], 0.8);
+    let reset = fire(
+        h,
+        button_with_label(body, "aria-label=\"Use pointer speed for the mouse\""),
+    );
+    let mouse = &reset["pressed"][0];
+    assert_eq!(mouse["action"], "set-mouse-pointer-speed", "{mouse}");
+    assert_eq!(mouse["argument"], serde_json::json!({"value":null}));
+    assert!(tilolang_web::web_close_app(h));
+}
+
+#[test]
 fn settings_text_size_keeps_the_native_range_and_readout_in_step() {
     let a: Json = serde_json::from_str(&tilolang_web::web_open_app(
         &files_json(&app_files()),

@@ -208,6 +208,56 @@ fn declared_flag(meta: &Meta, action: &str, name: &str) -> bool {
         })
 }
 
+/// A setter of an optional field takes an explicit null to clear it. Its
+/// parameter alone cannot distinguish that from a defaulted argument.
+fn clears_field(meta: &Meta, target: &ResourceRef, action: &str) -> bool {
+    meta.types
+        .iter()
+        .find(|ty| ty.id == target.ty.as_str())
+        .is_some_and(|ty| {
+            ty.fields.iter().any(|field| {
+                let Some((_, key)) = field.id.rsplit_once('.') else {
+                    return false;
+                };
+                action.ends_with(&format!(
+                    "{}/{}",
+                    target.ty,
+                    tilo_actions::surface::setter_id(key)
+                )) && matches!(
+                    parse_ty(&field.ty, &meta.app),
+                    Ok(tilolang_runtime::meta::Ty::Option(_))
+                )
+            })
+        })
+}
+
+/// Omit absent arguments so the published action's default applies, except
+/// when clearing a field. A supplied option travels as the value it holds.
+fn published_argument(
+    meta: &Meta,
+    target: Option<&ResourceRef>,
+    action: &str,
+    name: &str,
+    value: &Value,
+    published_id: &impl Fn(&ResourceRef) -> String,
+) -> Result<Option<Json>, String> {
+    let value = match value {
+        Value::Opt(None) => {
+            let clear = name == "value" && target.is_some_and(|r| clears_field(meta, r, action));
+            return Ok(clear.then_some(Json::Null));
+        }
+        Value::Opt(Some(inner)) => inner.as_ref(),
+        other => other,
+    };
+    Ok(Some(match value {
+        Value::Ref(r) => json!(published_id(&r.target)),
+        // A flag travels as the integer the guest boxed it as.
+        Value::Int(n) if declared_flag(meta, action, name) => json!(*n != 0),
+        other => tilolang_runtime::value::to_argument(other)
+            .map_err(|error| format!("`{name}` does not send: {error}"))?,
+    }))
+}
+
 /// The API's call for `invocation` of the platform's package `meta`: its declared verb on the
 /// resource the session publishes it as (`shell:layout`), with every other argument as the
 /// published action takes it, by name, a resource by the id `published_id` gives it. The call
@@ -310,22 +360,11 @@ fn published_call(
         if matches!(value, Value::Ref(r) if r.target.id_string() == resource) {
             continue;
         }
-        // An optional argument given as `.none` is not sent: the published action's own default
-        // holds. One given as `.some(x)` is sent as `x`, as the published action takes it.
-        let value = match value {
-            Value::Opt(None) => continue,
-            Value::Opt(Some(inner)) => inner.as_ref(),
-            other => other,
-        };
-        let json = match value {
-            Value::Ref(r) => json!(published_id(&r.target)),
-            // A flag travels as the integer the guest boxed it as; the published action takes
-            // it as the flag its parameter declares.
-            Value::Int(n) if declared_flag(meta, action, name) => json!(*n != 0),
-            other => tilolang_runtime::value::to_argument(other)
-                .map_err(|error| format!("`{name}` does not send: {error}"))?,
-        };
-        arguments.insert(name.clone(), json);
+        if let Some(json) =
+            published_argument(meta, target.as_ref(), action, name, value, &published_id)?
+        {
+            arguments.insert(name.clone(), json);
+        }
     }
     arguments.extend(made_from(from.as_ref(), &published_id));
     Ok(json!({
