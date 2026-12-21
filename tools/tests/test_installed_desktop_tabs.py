@@ -62,6 +62,25 @@ class InstalledDesktopTabs(unittest.TestCase):
             client.wait_for_keyboard_focus(browser, client.ADDRESS_FIELD, 1)
         focus.assert_called_with("/mapped", "org.a11y.atspi.Component.GrabFocus", check=False)
 
+    def test_install_waits_for_the_keyboard_across_a_store_relayout(self):
+        store = client.AtspiClient("fixture", "session@/store")
+        before = {"/loading": "Install"}
+        after = {"/ready": "Install"}
+        with (
+            patch.object(client, "AtspiClient", return_value=store),
+            patch.object(client, "app_labels", side_effect=[before, after, after, after]),
+            patch.object(store, "offers_click", return_value=True),
+            patch.object(store, "has_bounds", return_value=True),
+            patch.object(store, "focused", side_effect=[False, False, False, True]),
+            patch.object(store, "call", return_value="(true,)") as request,
+            patch.object(client.time, "sleep"),
+        ):
+            client.click_in_app("fixture", "session@/store", "Install", 1, focus_only=True)
+        self.assertEqual(
+            [call.args for call in request.call_args_list],
+            [(path, "org.a11y.atspi.Component.GrabFocus") for path in ("/loading", "/ready")],
+        )
+
     def test_editor_failure_survives_a_blocked_close(self):
         with (
             patch.object(client, "package_id_for", return_value="so.tilo.notes"),

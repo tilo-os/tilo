@@ -742,6 +742,7 @@ def click_in_app(
     client = AtspiClient(address, bus)
     deadline = time.monotonic() + timeout
     last_error = CheckError(f"no node named {name!r} appeared")
+    requested = None
     while time.monotonic() < deadline:
         try:
             matches = [path for path, label in app_labels(client).items() if label == name]
@@ -749,15 +750,23 @@ def click_in_app(
             if focus_only:
                 visible = [path for path in candidates if client.has_bounds(path)]
                 if len(visible) != 1:
+                    requested = None
                     raise CheckError(
                         f"expected one visible control named {name!r} in {client.root}, "
                         f"found {len(matches)} named, {len(candidates)} clickable, {len(visible)} with bounds"
                     )
                 target = visible[0]
-                if not client.focused(target):
-                    client.call(target, "org.a11y.atspi.Component.GrabFocus")
-                if not client.focused(target):
-                    raise CheckError(f"{name!r} did not take keyboard focus")
+                if client.focused(target):
+                    return
+                # The app selects the control and the compositor hands the
+                # window the keyboard on separate frames. Ask once per live
+                # target, then observe focus without reissuing the action.
+                if target != requested:
+                    reply = client.call(target, "org.a11y.atspi.Component.GrabFocus")
+                    if "true" not in reply:
+                        raise CheckError(f"{name!r} at {target} refused keyboard focus")
+                    requested = target
+                raise CheckError(f"{name!r} at {target} in {client.root} did not take keyboard focus")
             else:
                 client.activate(candidates, name, rendered=client.root != ROOT_PATH)
             return
