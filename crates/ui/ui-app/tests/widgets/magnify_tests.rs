@@ -91,6 +91,57 @@ fn settle(driver: &mut Driver, along: &mut Vec<f64>) -> bool {
 }
 
 #[test]
+fn a_sweep_between_shortcuts_keeps_the_shelf_length_steady() {
+    use tilo_ui_app::widget::arrange::{Align, Distribute, Row as Shelf};
+
+    for zoom in [0.65, 0.95, 1.5] {
+        let row = scaled_dock(zoom, 6, Some(1.4))
+            .no_wrap()
+            .with_align_items(taffy::AlignItems::FlexEnd);
+        let root = Shelf::row()
+            .fill_width()
+            .distribute(Distribute::Center)
+            .align(Align::End)
+            .push(Box::new(bottom_shelf(Box::new(row))));
+        let mut driver = Driver::for_root(
+            tilo_ui_app::State::new(),
+            root,
+            (760, 240),
+            Theme::dark().with_reduce_motion(false),
+        );
+        driver.relayout();
+        driver.hover_at(4.0, 4.0);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        let rest = driver.targets();
+        let start = rest["t2"].center();
+        let end = rest["t3"].center();
+        let mut shortest = f64::INFINITY;
+        let mut longest = 0.0_f64;
+        for step in 0..=12 {
+            let point = start.lerp(end, f64::from(step) / 12.0);
+            driver.hover_at(point.x, point.y);
+            assert!(settle(&mut driver, &mut Vec::new()));
+            let tiles = driver.targets();
+            if step == 0 {
+                assert!(
+                    tiles["t2"].height() >= rest["t2"].height() * (1.0 + zoom) - 2.0,
+                    "zoom {zoom}: {:?} to {:?}",
+                    rest["t2"],
+                    tiles["t2"]
+                );
+            }
+            let span = tiles["t5"].x1 - tiles["t0"].x0;
+            shortest = shortest.min(span);
+            longest = longest.max(span);
+        }
+        assert!(
+            longest - shortest <= 2.0,
+            "zoom {zoom}: {shortest}..{longest}"
+        );
+    }
+}
+
+#[test]
 fn a_resized_dock_keeps_its_new_size_after_hover() {
     let original = driver_with(0.0, Theme::dark()).targets()["t2"].height();
     let mut driver = Driver::new_with_theme(

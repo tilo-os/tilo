@@ -191,43 +191,68 @@ fn jump_offset(
     found
 }
 
+// Layers, badges and context menus can wrap the actual button.
+// Find its slot in the first shared flex row or column.
+fn flex_slot(tree: &TaffyTree<()>, mut node: NodeId) -> Option<(NodeId, NodeId)> {
+    use taffy::tree::TraversePartialTree as _;
+    while let Some(parent) = tree.parent(node) {
+        if tree.child_count(parent) > 1
+            && tree
+                .style(parent)
+                .is_ok_and(|s| s.display == taffy::Display::Flex)
+        {
+            return Some((parent, node));
+        }
+        node = parent;
+    }
+    None
+}
+
+fn slot_gap(row: &taffy::Style) -> f64 {
+    let direction = row.flex_direction;
+    let gap = if matches!(
+        direction,
+        taffy::FlexDirection::Row | taffy::FlexDirection::RowReverse
+    ) {
+        row.gap.width
+    } else {
+        row.gap.height
+    }
+    .into_raw();
+    if gap.tag() == taffy::CompactLength::LENGTH_TAG {
+        f64::from(gap.value())
+    } else {
+        0.0
+    }
+}
+
 /// On long shelves spend the nearest gaps
 /// before shifting the entire run. Work on the flex items so their buttons,
 /// badges, drag handles and hit tests all receive the same solved geometry.
 pub(crate) fn pack_strip(shelf: &dyn Widget, tree: &mut TaffyTree<()>) {
     use taffy::tree::TraversePartialTree as _;
     type Groups = HashMap<NodeId, Vec<(NodeId, f64)>>;
-    // Layers, badges and context menus can wrap the actual button.
-    // Find its slot in the first shared flex row or column.
     fn collect(widget: &dyn Widget, tree: &TaffyTree<()>, groups: &mut Groups) {
         let Some(tile) = widget.as_any().and_then(|w| w.downcast_ref::<Magnify>()) else {
             widget.for_each_child(&mut |child| collect(child, tree, groups));
             return;
         };
-        let Some(mut node) = tile.node else { return };
-        while let Some(parent) = tree.parent(node) {
-            if tree.child_count(parent) > 1
-                && tree
-                    .style(parent)
-                    .is_ok_and(|s| s.display == taffy::Display::Flex)
-            {
-                // Only borrow space from layout wrappers. Direct children
-                // own their margins and may measure themselves from them.
-                if Some(node) == tile.node {
-                    return;
-                }
-                let length = match tile.axis {
-                    MagnifyAxis::Horizontal => tile.rest.width(),
-                    MagnifyAxis::Vertical => tile.rest.height(),
-                };
-                groups
-                    .entry(parent)
-                    .or_default()
-                    .push((node, length * tile.applied));
-                break;
-            }
-            node = parent;
+        let Some((parent, node)) = tile.node.and_then(|node| flex_slot(tree, node)) else {
+            return;
+        };
+        // Only borrow space from layout wrappers. Direct children
+        // own their margins and may measure themselves from them.
+        if Some(node) == tile.node {
+            return;
         }
+        let length = match tile.axis {
+            MagnifyAxis::Horizontal => tile.rest.width(),
+            MagnifyAxis::Vertical => tile.rest.height(),
+        };
+        groups
+            .entry(parent)
+            .or_default()
+            .push((node, length * tile.applied));
     }
     let mut groups = Groups::new();
     collect(shelf, tree, &mut groups);
@@ -247,23 +272,14 @@ pub(crate) fn pack_strip(shelf: &dyn Widget, tree: &mut TaffyTree<()>) {
             continue;
         };
         let direction = row.flex_direction;
-        let gap = if matches!(
-            direction,
-            taffy::FlexDirection::Row | taffy::FlexDirection::RowReverse
-        ) {
-            row.gap.width
-        } else {
-            row.gap.height
-        }
-        .into_raw();
-        if gap.tag() != taffy::CompactLength::LENGTH_TAG || gap.value() <= 0.0 {
+        let capacity = slot_gap(row);
+        if capacity <= 0.0 {
             continue;
         }
         // Start with the two gaps beside each rising tile. Share
         // overflow equally until one side runs out. The remaining
         // gaps on the other side then keep the end tile on screen.
         let mut take = vec![0.0_f64; count - 1];
-        let capacity = f64::from(gap.value());
         for (i, &(_, mut growth)) in slots.iter().enumerate() {
             if growth <= 0.0 {
                 continue;
@@ -441,6 +457,7 @@ pub struct Magnify {
     /// Where the item rests: the pointer's distance is measured to this, not to the grown item,
     /// so its own growth never chases the pointer that caused it.
     rest: Rect,
+    slot_gap: f64,
     focus: Option<Point>,
     skew: f64,
     /// Largest growth in this shelf at its last layout, zero at rest.
@@ -487,6 +504,7 @@ impl Magnify {
             applied: 0.0,
             device_scale: 1.0,
             rest: Rect::ZERO,
+            slot_gap: 0.0,
             focus: None,
             skew: 0.0,
             run_growth: 0.0,
@@ -563,9 +581,10 @@ impl Magnify {
     // A centred shelf moves its ends by half the width of the wave.
     // Narrow the shoulders at high zoom to limit that travel without
     // flattening the peak the person chose in the desktop editor.
-    fn support(&self) -> f64 {
+    fn support(&self, extent: f64) -> f64 {
         if self.tile.is_some() && self.zoom > 0.0 {
-            (1.35 / self.zoom).clamp(1.0, SUPPORT)
+            let radius = (1.35 / self.zoom).min(SUPPORT) * extent;
+            (radius / (extent + self.slot_gap)).clamp(1.0, 2.0)
         } else {
             SUPPORT
         }
@@ -617,7 +636,8 @@ impl Magnify {
         };
         // The falloff spends roughly its support in tile widths across the peak
         // and both shoulders. Do not introduce scrolling just by hovering.
-        let radius = self.support() * extent;
+        let support = self.support(extent);
+        let radius = support * extent;
         let zoom = self.zoom.min(self.spare / radius);
         // Apply the shift outside the centre, tapering continuously as
         // the hand moves again. The pointed tile still reaches full size.
@@ -626,7 +646,18 @@ impl Magnify {
         } else {
             delta + self.skew * falloff(1.0 - delta.abs() / (1.5 * extent))
         };
-        zoom * falloff(delta.abs() / radius) * falloff(outside / REACH)
+        let weight = if self.tile.is_some() {
+            // Measure in resting pitches, including the gap. Across a seam
+            // the two complementary halves sum to one, so the shelf ends
+            // stay still. Blend whole pitches to keep that property even
+            // when the zoom slider calls for narrower shoulders.
+            let distance = delta.abs() / (extent + self.slot_gap);
+            let narrow = falloff(distance);
+            narrow + (support - 1.0) * (falloff(distance * 0.5) - narrow)
+        } else {
+            falloff(delta.abs() / radius)
+        };
+        zoom * weight * falloff(outside / REACH)
     }
 
     /// The selection stays on the shelf as the artwork lifts or compresses.
@@ -709,7 +740,7 @@ impl Magnify {
             MagnifyAxis::Horizontal => self.rest.width(),
             MagnifyAxis::Vertical => self.rest.height(),
         };
-        let extra = if extent > 0.0 && self.spare < self.support() * extent * self.zoom {
+        let extra = if extent > 0.0 && self.spare < self.support(extent) * extent * self.zoom {
             let pixels = extent * f64::from(self.device_scale);
             (extra * pixels).round() / pixels
         } else {
@@ -1012,6 +1043,11 @@ impl Widget for Magnify {
         let first_layout = self.rest.is_zero_area();
         if self.applied <= 1e-4 && (growth <= 1e-4 || first_layout) {
             self.rest = rect;
+            if self.tile.is_some() {
+                self.slot_gap = flex_slot(taffy, node)
+                    .and_then(|(parent, _)| taffy.style(parent).ok())
+                    .map_or(0.0, slot_gap);
+            }
         }
         if first_layout || resized || movement != Vec2::ZERO {
             self.retarget = (self.target() - self.extra.target()).abs() > 1e-4;
