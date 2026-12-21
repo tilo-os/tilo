@@ -423,6 +423,7 @@ tilo_test_env::scenario! {
                 let new = worker.start(server.release(&other)).unwrap();
                 assert!(worker.consume(&old).is_err());
                 assert!(worker.discard(&old, server.release(&bytes)).is_err());
+                assert!(worker.discard_saved(server.release(&other)).is_err());
                 assert!(worker.cancel(&old).is_err());
                 assert!(worker.release(&old).is_err());
                 report(&worker.shared, &stale);

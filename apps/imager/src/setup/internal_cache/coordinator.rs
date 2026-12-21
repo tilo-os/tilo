@@ -105,6 +105,12 @@ struct Flags {
     cancel: AtomicBool,
     pause: AtomicBool,
 }
+enum Submission<'a> {
+    Download,
+    Discard(&'a Token),
+    DiscardSaved,
+}
+
 struct Request {
     token: Token,
     release: InternalRelease,
@@ -178,27 +184,43 @@ impl Worker {
         })
     }
     pub(in crate::setup) fn start(&self, release: InternalRelease) -> Result<Token, String> {
-        self.submit(release, None)
+        self.submit(release, Submission::Download)
     }
     pub(in crate::setup) fn discard(
         &self,
         target: &Token,
         release: InternalRelease,
     ) -> Result<Token, String> {
-        self.submit(release, Some(target))
+        self.submit(release, Submission::Discard(target))
     }
-    fn submit(&self, release: InternalRelease, target: Option<&Token>) -> Result<Token, String> {
+    /// A reopened setup has no operation token. Only a fresh worker may
+    /// clean up by selection alone, with the same authenticated manifest.
+    pub(in crate::setup) fn discard_saved(
+        &self,
+        release: InternalRelease,
+    ) -> Result<Token, String> {
+        self.submit(release, Submission::DiscardSaved)
+    }
+    fn submit(
+        &self,
+        release: InternalRelease,
+        submission: Submission<'_>,
+    ) -> Result<Token, String> {
         let mut m = self.shared.mailbox.lock_recover();
         if m.shutdown {
             return Err("Worker is shut down".into());
         }
-        if let Some(target) = target {
-            if m.active.as_ref().is_none_or(|(t, _)| t != target)
-                || target.selection != release.manifest_sha256()
+        let discard = match submission {
+            Submission::Download => false,
+            Submission::DiscardSaved if m.active.is_none() => true,
+            Submission::Discard(target)
+                if m.active.as_ref().is_some_and(|(t, _)| t == target)
+                    && target.selection == release.manifest_sha256() =>
             {
-                return Err("Stale cleanup selection/operation".into());
+                true
             }
-        }
+            _ => return Err("Stale cleanup selection/operation".into()),
+        };
         let operation = next_operation(&NEXT_OPERATION)?;
         let token = Token {
             operation,
@@ -213,7 +235,7 @@ impl Worker {
             token: token.clone(),
             release,
             flags,
-            discard: target.is_some(),
+            discard,
         });
         m.action = None;
         m.status = Some(Status::new(token.clone()));

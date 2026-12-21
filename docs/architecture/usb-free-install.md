@@ -503,9 +503,15 @@ that reads and writes firmware state is `tilo-default-start`, started as root by
   - the plan: how much C: shrinks, the Tilo size (a stepper within bounds), and
     the temporary installer space that is returned to Tilo later;
   - the blockers with their remedies;
-  - the download card (existing);
+  - download progress and the actions available for that download;
   - an **Install** button, enabled only when the download is Ready and nothing
     blocks.
+- After closing setup during a download, reopen Review to **Resume download**
+  or **Discard unfinished download data**. Both require the saved release ID,
+  architecture and manifest digest to match the current catalog. Discard needs
+  a connection to verify the manifest again. It removes only unfinished parts,
+  keeps verified components and downloads neither disk image. It cannot undo
+  changes to the partition table or firmware.
 - Install runs the helper `stage`, shows helper progress (`progress.jsonl`: one
   JSON object per line `{step, done_bytes, total_bytes}`), and then offers
   **Restart now** / **Restart later**.

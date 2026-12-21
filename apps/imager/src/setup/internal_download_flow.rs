@@ -390,10 +390,10 @@ impl InternalDownloadFlow {
     }
 
     pub(super) fn can_discard(&self) -> bool {
-        self.pending.is_none()
+        self.can_resume()
             && matches!(
                 self.presentation.phase,
-                Some(
+                None | Some(
                     WorkerPhase::Paused
                         | WorkerPhase::Cancelled
                         | WorkerPhase::Failed
@@ -484,17 +484,7 @@ impl InternalDownloadFlow {
     }
 
     pub(super) fn discard(&mut self) -> Result<(), String> {
-        if self.pending.is_some()
-            || !matches!(
-                self.presentation.phase,
-                Some(
-                    WorkerPhase::Paused
-                        | WorkerPhase::Cancelled
-                        | WorkerPhase::Failed
-                        | WorkerPhase::Released
-                )
-            )
-        {
+        if !self.can_discard() {
             return Err(crate::setup::strings::t(
                 "imager-setup-error-download-discard-unavailable",
             ));
@@ -503,18 +493,12 @@ impl InternalDownloadFlow {
             "imager-setup-error-no-unfinished-download",
         ))?;
         let release = self.resolve(&key)?;
-        let target = self
-            .token
-            .clone()
-            .ok_or_else(|| crate::setup::strings::t("imager-setup-error-download-unavailable"))?;
-        let token = self
-            .worker
-            .as_ref()
-            .ok_or(crate::setup::strings::t(
-                "imager-setup-error-download-unavailable",
-            ))?
-            .discard(&target, release)?;
-        self.token = Some(token);
+        let target = self.token.clone();
+        let worker = self.ensure_worker()?;
+        self.token = Some(match target {
+            Some(token) => worker.discard(&token, release)?,
+            None => worker.discard_saved(release)?,
+        });
         self.set_pending(
             PendingCommand::Discard,
             "imager-setup-status-discarding-download",
@@ -1045,6 +1029,61 @@ mod tests {
                 }
             }
         }
+
+    #[test]
+    fn reopening_can_discard_a_partial_without_downloading_another_component() {
+        let bytes = internal_bundle::tests::manifest();
+        let server = Server::new(vec![
+            response(200, "", &bytes),
+            response(200, "", &vec![b'E'; 4096]),
+            response(200, "Content-Length: 8192\r\n", &vec![b'R'; 1024]),
+        ]);
+        let root = tempfile::tempdir().unwrap();
+        let preferences = tempfile::tempdir().unwrap();
+        let open = |server: &Server, next| {
+            download_flow(
+                supported(),
+                server,
+                root.path(),
+                preferences.path().join("selection.json"),
+                vec![vec![server.release(&bytes)], vec![next]],
+                "imager-setup-error-staging-unavailable",
+            )
+        };
+        let mut flow = open(&server, server.release(&bytes));
+        assert!(!flow.can_discard());
+        flow.start_selected(flow.offered_selection().unwrap())
+            .unwrap();
+        wait_for(&mut flow, Phase::Failed);
+        drop(flow);
+
+        let partial = root
+            .path()
+            .join("1/.tilo-part-0123456789abcdef0123456789abcdef");
+        assert!(partial.exists());
+        let cleanup = Server::new(vec![response(200, "", &bytes)]);
+        let mut changed = bytes.clone();
+        changed.push(b' ');
+        let mut stale = open(&cleanup, cleanup.release(&changed));
+        assert!(stale.discard().is_err());
+        assert!(partial.exists());
+        assert!(cleanup.requests().is_empty());
+        drop(stale);
+
+        let mut reopened = open(&cleanup, cleanup.release(&bytes));
+        assert!(reopened.can_discard());
+        reopened.discard().unwrap();
+        assert!(reopened.resume().is_err());
+        wait_for(&mut reopened, Phase::Discarded);
+        assert!(!partial.exists());
+        assert_eq!(
+            fs::read(root.path().join("0/final")).unwrap(),
+            vec![b'E'; 4096]
+        );
+        assert_eq!(cleanup.requests().len(), 1);
+        assert!(cleanup.requests()[0].starts_with("GET /releases/manifest.json "));
+        assert!(reopened.can_resume());
+    }
 
     #[test]
     #[allow(
