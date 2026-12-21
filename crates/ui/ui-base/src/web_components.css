@@ -4280,7 +4280,7 @@ button.w-change-mark {
     max-width: 100% !important;
   }
   /* A short model name hugs its time. Only the name yields space on a phone. */
-  & .w-msg > .w-row > .role-caption.truncate.fill:first-child {
+  & .w-msg > .w-row > .role-caption.truncate:first-child {
     flex: 0 1 auto;
     & + .numeric { flex: none; white-space: nowrap; }
   }

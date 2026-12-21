@@ -1471,6 +1471,31 @@ impl Described for DeclaredPopoverButton {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_popover_trigger_stays_inside_a_narrow_row_beside_an_elided_label() {
+        let usage = DeclaredPopoverButton::new(
+            "usage",
+            PopoverButtonProps {
+                label: "Usage".into(),
+                icon: Some(tilo_ui_base::icons::Icon::Info),
+                icon_only: true,
+                ..PopoverButtonProps::default()
+            },
+        );
+        let mut row = crate::widget::arrange::Row::row()
+            .fill_width()
+            .push(Box::new(
+                Text::new("Answered by a model with a very long custom name").with_truncate(true),
+            ))
+            .push(Box::new(Text::new("12m 39s").with_lines(Some(1))))
+            .push(Box::new(usage));
+        tilo_ui_controls::testing::lay_out(&mut row, 240.0, 60.0).expect("the row lays out");
+        let time = row.child_mut(1).unwrap().get_rect();
+        let trigger = row.child_mut(2).unwrap().get_rect();
+        assert!(trigger.width() > 0.0 && trigger.x1 <= 240.0, "{trigger:?}");
+        assert!(time.x1 <= trigger.x0, "{time:?} beside {trigger:?}");
+    }
+
     /// A popover the person opened stays open while its props are given to it again, and closes
     /// when the host says it is closed.
     #[test]

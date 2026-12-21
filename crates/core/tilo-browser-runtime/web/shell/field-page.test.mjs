@@ -11627,8 +11627,7 @@ test('reply details stay inside a narrow transcript above or below their button'
     panel.remove();
     row.firstChild.remove();
     const model = document.createElement('span');
-    model.className = 'w-text role-caption truncate fill';
-    model.style.setProperty('--text-fill', '1');
+    model.className = 'w-text role-caption truncate';
     const duration = document.createElement('span');
     duration.className = 'w-text role-caption numeric';
     duration.textContent = '· 12m 39s';

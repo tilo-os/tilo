@@ -1890,7 +1890,18 @@ impl<C: Widget + 'static> Widget for PopoverButton<C> {
         // The popover's node stands out of flow beside the button's, so the
         // pair is as big as the button and the popover's content joins the
         // window's tree (and its focus order) while it is open.
-        taffy.widget_node(Style::default(), &[button, popover], node_map, self)
+        // Rows negotiate with the pair. Preserve the trigger's minimum
+        // target there so a long label beside it yields before the button
+        // spills past the edge of the row.
+        #[allow(
+            clippy::expect_used,
+            reason = "the button was just built in this tree and has not been removed"
+        )]
+        let style = Style {
+            min_size: taffy.style(button).expect("just built the button").min_size,
+            ..Style::default()
+        };
+        taffy.widget_node(style, &[button, popover], node_map, self)
     }
 
     fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {

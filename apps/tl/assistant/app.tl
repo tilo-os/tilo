@@ -2854,7 +2854,6 @@ view answer(
                             if model != "" {
                                 ui.Text(
                                     std.say("Answered by {model}"),
-                                    fill,
                                     lines: 1,
                                     truncate,
                                     role: .caption,
@@ -2867,6 +2866,7 @@ view answer(
                                         "· {chat.format_duration(t.duration_ms)}"
                                     } else { chat.format_duration(t.duration_ms) },
                                     numeric: true,
+                                    lines: 1,
                                     role: .caption,
                                     secondary: true,
                                 )
