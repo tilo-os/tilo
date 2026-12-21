@@ -74,7 +74,7 @@ impl CardMetrics {
             padding: f64::from(rhythm.section),
             gap: f64::from(rhythm.sibling),
             header_gap: f64::from(rhythm.related),
-            radius: theme.radius_standard,
+            radius: f64::from(theme.tokens.radii.tile),
             stripe: f64::from(theme.tokens.metrics.chrome_rule_px) * 3.0,
             icon: f64::from(theme.tokens.metrics.icon_md),
         }
@@ -105,25 +105,34 @@ fn surface_lift(interaction: Interaction, pressable: bool) -> f64 {
     }
 }
 
-fn lifted(theme: &Theme, level: f64) -> Color {
+// Keep the edge immediate, and let the body ease from its quieter rest
+// colour to full strength under the pointer or selection. Both retained
+// cards and stateless rows must land on the same colour at rest.
+fn card_fill(theme: &Theme, pressable: bool, level: f64, selection: f32) -> Color {
     let colors = &theme.tokens.colors;
     let raised = colors.surfaces.raised;
-    if level > 0.0 {
+    let mut fill = if level > 0.0 {
         colors.lift_on(raised, unit_opacity(level))
     } else {
         raised
-    }
-}
-
-// The edge announces selection immediately. Let the fill follow it without
-// moving the target or changing the contrast of a forced palette.
-fn selection_fill(theme: &Theme, fill: Color, amount: f32) -> Color {
-    let colors = &theme.tokens.colors;
-    if amount <= 0.0 || theme.colors_are_forced() || colors.palette.high_contrast {
+    };
+    if theme.colors_are_forced() || colors.palette.high_contrast {
         return fill;
     }
-    // Keep the underlying hover and press visible even at full selection.
-    tilo_ui_base::tokens::colors::composite(colors.intent.selection.with_alpha(0.7 * amount), fill)
+    if selection > 0.0 {
+        fill = tilo_ui_base::tokens::colors::composite(
+            colors.intent.selection.with_alpha(0.7 * selection),
+            fill,
+        );
+    }
+    let strength = unit_opacity(2.0 * level).max(selection);
+    if pressable && strength < 1.0 {
+        fill = tilo_ui_base::tokens::colors::composite(
+            fill.with_alpha(0.42 + 0.58 * strength),
+            colors.surfaces.content,
+        );
+    }
+    fill
 }
 
 /// Retained cards and rows presented as cards share the same surface motion.
@@ -172,7 +181,7 @@ impl CardLift {
             mark.set(selected, motion, MotionSource::Pointer, now);
         }
         self.pending = self.level.is_moving(now) || mark.is_moving(now);
-        selection_fill(theme, lifted(theme, self.level.get(now)), mark.level(now))
+        card_fill(theme, pressable, self.level.get(now), mark.level(now))
     }
 }
 
@@ -182,9 +191,10 @@ pub(crate) fn surface_fill(
     pressable: bool,
     selected: bool,
 ) -> Color {
-    selection_fill(
+    card_fill(
         theme,
-        lifted(theme, surface_lift(interaction, pressable)),
+        pressable,
+        surface_lift(interaction, pressable),
         f32::from(selected),
     )
 }
@@ -966,7 +976,7 @@ impl Widget for Card {
                 state.hovered = false;
             }
         }
-        let mut fill = self.lift.fill(
+        let fill = self.lift.fill(
             theme,
             state,
             self.activation.is_bound(),
@@ -978,27 +988,10 @@ impl Widget for Card {
             && self.activation.is_bound()
             && !theme.colors_are_forced()
             && !theme.tokens.colors.palette.high_contrast
+            && !theme.motion().reduced()
         {
-            // Match the web grid's quieter resting surface. Both the
-            // background and artwork ride the existing card animation.
-            let now = frame_now();
-            let level = self.lift.level.get(now);
-            let hover = unit_opacity(2.0 * level);
-            let selection = self
-                .lift
-                .selection
-                .as_ref()
-                .map_or(0.0, |mark| mark.level(now));
-            let strength = hover.max(selection);
-            if strength < 1.0 {
-                fill = tilo_ui_base::tokens::colors::composite(
-                    fill.with_alpha(0.42 + 0.58 * strength),
-                    theme.tokens.colors.surfaces.content,
-                );
-            }
-            if !theme.motion().reduced() {
-                env.preview_lift = 3.0 * (1.0 - (2.0 * level - 1.0).abs()).max(0.0);
-            }
+            let level = self.lift.level.get(frame_now());
+            env.preview_lift = 3.0 * (1.0 - (2.0 * level - 1.0).abs()).max(0.0);
         }
         paint_surface(
             &mut PaintCtx::new(scene, transform, text, theme),
@@ -1756,7 +1749,7 @@ impl Widget for CardGrid {
                 scene,
                 transform,
                 rect,
-                theme.radius_standard,
+                CardMetrics::new(theme).radius,
                 theme,
             );
         }

@@ -490,10 +490,46 @@ pub fn derive_edge_on(surface: Color) -> Color {
 /// control's rest boundary needs (WCAG 1.4.11), measured where it is painted: over the ground.
 #[must_use]
 pub fn edge_on_ground(fill: Color, ground: Color) -> Color {
-    use crate::a11y::contrast_ratio;
-    const CONTROL_EDGE: f64 = 3.0;
-    clearing(edge_on(fill), ground, |candidate| {
-        contrast_ratio(crate::tokens::colors::composite(candidate, ground), ground) >= CONTROL_EDGE
+    use crate::a11y::{contrast_ratio, relative_luminance};
+    // A grid reuses the same edge across many cards and frames. Only the
+    // hairline and ground matter, even while the body animates under them.
+    thread_local! {
+        static LAST: std::cell::Cell<Option<(Color, Color, Color)>> = const { std::cell::Cell::new(None) };
+    }
+    let own = edge_on(fill);
+    LAST.with(|last| {
+        if let Some((line, base, result)) = last.get()
+            && line == own
+            && base == ground
+        {
+            return result;
+        }
+        let visible =
+            |line| contrast_ratio(crate::tokens::colors::composite(line, ground), ground) >= 3.0;
+        let result = if visible(own) {
+            own
+        } else {
+            // A neutral rule gets steadily stronger over a fixed ground.
+            // Pick the higher-contrast pole even on mid-tone custom themes.
+            let ink = if relative_luminance(ground) > 0.179 {
+                0
+            } else {
+                255
+            };
+            let rule = |alpha| Color::from_rgba8(ink, ink, ink, alpha);
+            let (mut low, mut high) = (0u8, 255u8);
+            while low < high {
+                let mid = low + (high - low) / 2;
+                if visible(rule(mid)) {
+                    high = mid;
+                } else {
+                    low = mid + 1;
+                }
+            }
+            rule(low)
+        };
+        last.set(Some((own, ground, result)));
+        result
     })
 }
 
@@ -1151,12 +1187,21 @@ mod tests {
     /// person can see where the control begins (WCAG 1.4.11's 3:1 for a control's boundary).
     #[test]
     fn a_cards_rest_edge_reads_against_its_ground() {
-        for theme in [Theme::light(), Theme::dark()] {
-            let ground = theme.tokens.colors.surfaces.content;
-            let fill = theme.tokens.colors.surfaces.raised;
+        let light = Theme::light();
+        let dark = Theme::dark();
+        let day = &light.tokens.colors.surfaces;
+        let night = &dark.tokens.colors.surfaces;
+        for (ground, fill) in [
+            (day.content, day.raised),
+            (night.content, night.raised),
+            (Color::from_rgb8(158, 161, 164), day.raised),
+        ] {
             let painted = crate::tokens::colors::composite(edge_on_ground(fill, ground), ground);
             let ratio = crate::a11y::contrast_ratio(painted, ground);
-            assert!(ratio >= 3.0, "the card's rest edge reads {ratio:.2}:1");
+            assert!(
+                (3.0..3.1).contains(&ratio),
+                "the card's rest edge reads {ratio:.2}:1"
+            );
         }
     }
 }

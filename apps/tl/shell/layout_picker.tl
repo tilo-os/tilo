@@ -33,7 +33,7 @@ view workspace_gallery(v: Viewing, panel_width: Float = 0.0) {
     stack(gap: .related) {
         if panel_width == 0.0 {
             row(align: .center, gap: .related, wrap: true) {
-                ui.Text("Desktop layout", role: .subheading)
+                ui.Text("Desktop layout", role: .heading)
                 spacer
                 ui.Button("Edit desktop", icon: .sliders_horizontal, role: .plain) {
                     on press: edit_desktop(shell, "layout")
@@ -623,7 +623,7 @@ view dock_contents(s: Shell) {
 view window_button_picker(s: Shell) {
     let compact = space.compact and s.editing == "windows"
     stack(gap: .tight) {
-        ui.Text("Window buttons", role: .caption, secondary: true)
+        ui.Text("Window buttons", role: .subheading)
         grid(min: if compact { 7rem } else { 8rem }, gap: .sibling) {
             for style in cases(WindowButtons) {
                 let chosen = s.window_buttons == style
@@ -637,9 +637,6 @@ view window_button_picker(s: Shell) {
                         stack(gap: .related) {
                             row(align: .center, gap: .tight) {
                                 if style != .macos {
-                                    if chosen {
-                                        ui.Icon(.circle_check, accent: true, size: .small)
-                                    }
                                     spacer
                                 }
                                 if style == .macos {
@@ -672,9 +669,6 @@ view window_button_picker(s: Shell) {
                                         height: .some(14.0),
                                     )
                                     spacer
-                                    if chosen {
-                                        ui.Icon(.circle_check, accent: true, size: .small)
-                                    }
                                 } else if style == .frameless {
                                     ui.Icon(.app_window, size: .small)
                                 } else {
@@ -687,7 +681,12 @@ view window_button_picker(s: Shell) {
                                     ui.Icon(.x, size: .small)
                                 }
                             }
-                            ui.Text(style.label(), role: .label)
+                            row(align: .center, gap: .tight) {
+                                ui.Text(style.label(), role: .label, fill)
+                                if chosen {
+                                    ui.Icon(.circle_check, accent: true, size: .small)
+                                }
+                            }
                         }
                     }
                 }

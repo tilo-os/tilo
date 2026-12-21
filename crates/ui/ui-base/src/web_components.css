@@ -2706,13 +2706,18 @@ button.w-change-mark {
   flex-direction: column;
   gap: 10px;
   padding: 14px 16px;
-  border-radius: var(--tilo-radius, 10px);
+  border-radius: var(--tilo-window-radius, 14px);
   background: var(--tilo-raised);
   border: 1px solid var(--tilo-content-edge, var(--tilo-border));
   min-width: 0;
 }
 .w-card[data-compact] { padding: 8px; }
 .w-card.interactive { cursor: pointer; }
+@media (forced-colors: none) and (prefers-contrast: no-preference) {
+  .w-card.interactive:where(:not(.selected)) {
+    background-color: color-mix(in srgb, var(--tilo-raised) 42%, var(--tilo-ground));
+  }
+}
 .w-grid > .w-card.interactive { scroll-margin: 4px; }
 @media (prefers-reduced-motion: no-preference) {
   .w-card.interactive {
@@ -2764,11 +2769,6 @@ button.w-change-mark {
     &:focus-visible .w-icon.file-preview { translate: 0 -3px; }
     @media (hover: hover) {
       &:hover:not(:active, :has(> .w-hover-toolbar:hover)) .w-icon.file-preview { translate: 0 -3px; }
-    }
-  }
-  @media (forced-colors: none) and (prefers-contrast: no-preference) {
-    &:not(.selected, :hover, :active) {
-      background-color: color-mix(in srgb, var(--tilo-raised) 42%, var(--tilo-ground));
     }
   }
 }
