@@ -808,8 +808,8 @@ fn minimize_and_restore(name: &str, mut theme: tilo_ui_base::Theme) {
     shell.exchange();
     shell.exchange();
     assert_eq!(
-        windows(&shell) + 1,
-        before,
+        windows(&shell).checked_add(1),
+        Some(before),
         "the departed frame left the desktop"
     );
     let item = shell
