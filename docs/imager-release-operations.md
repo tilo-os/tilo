@@ -206,14 +206,29 @@ the index and checks for both Linux architectures. Both release payloads
 consume the resulting digest. A working tree can check a published runtime
 without signing or publishing anything.
 
-If the tag is missing, check `release-env-runtime` on the release tag that
-carries this runtime definition and package format. Check the two RPM
-snapshots, then `seal-env-runtime` and `sign-env-runtime`. The release signer
-requires a release tag. After correcting a transient failure, a publisher
-can retry the component on that same tag with
-`t dispatch os-release-runtime --repo tilo --ref tag:vX.Y.Z --publish`,
-substituting the actual release version. A tag runs the workflow from its
-own commit, so it must already contain this check.
+### Publish just the offline runtime
+
+If the registry has no runtime for this fingerprint, the release maintainer
+can push an annotated `vos-runtime-YYYY.MM.DD` tag on the reviewed commit.
+This publishes the runtime used by both architectures. It does not publish
+new RPM snapshots, desktop images or installer downloads.
+
+Before tagging, run the preview and both snapshot checks.
+
+```sh
+t test --rev "$(git rev-parse HEAD)" rpm-snapshot-aarch64 rpm-snapshot-x86_64 image-env-runtime-preview
+```
+
+Check both snapshot logs for a verified `frozen RPM snapshot` digest. An
+unpublished snapshot can pass the preview using local packages. The signer
+requires both published digests.
+
+The tag runs `seal-env-runtime`, both native installation checks,
+`sign-env-runtime`, `release-env-runtime` and `os-release-runtime`. Verify
+the result with `t test --rev <commit> os-release-runtime`. After fixing a
+transient failure, a publisher can retry the same release with
+`t dispatch os-release-runtime --repo tilo --ref tag:<existing-tag> --publish`.
+Use the original tag, which runs the workflow from its own commit.
 
 The runtime fingerprint alone cannot tell you whether an older tag can
 publish it. For example, `v0.5.5` compares the two RPM references for

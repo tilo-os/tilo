@@ -252,8 +252,10 @@ still rebuild it. Relinking a system program can reuse the packaged apps.
 The cold build stages its own sources independently.
 
 Terminal needs an environment even on the first boot offline. For each CPU
-architecture, a `vX.Y.Z` release tag builds a filesystem from that architecture’s
-frozen RPMs. Before signing either package, the publisher checks both build
+architecture, a `vX.Y.Z` or `vos-runtime-<date>` tag builds a filesystem from
+that architecture’s frozen RPMs. The runtime tag requires both snapshots to
+be published already. It leaves the CLI, SDKs, server and Lounge alone.
+Before signing either package, the publisher checks both build
 records against their respective verified RPM digests. The two digests can
 differ. The publisher bundles the signed packages into a multi-platform image.
 On the tag, `release-env-runtime` publishes the index before
