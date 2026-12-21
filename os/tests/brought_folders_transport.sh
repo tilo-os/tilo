@@ -29,6 +29,31 @@ test "$(cat "$brought/brought-from")" = Windows
 test ! -e "$brought/Users/ada/Documents/shadow" && test ! -L "$brought/Users/ada/Documents/shadow"
 grep -q 'the first start offers them' "$work/said"
 
+# First boot hands these modes to the receiving account unchanged.
+test "$(stat -c %a "$home")" = 700
+test -z "$(find "$brought" -perm /077 -print -quit)"
+test "$(stat -c %a "$brought/Users/ada/Documents/Taxes/2025.pdf")" = 600
+printf 'kept' > "$brought/Users/ada/Documents/added"
+"$helper" "$work/note" "$work/medium" "$home" /var/home/you > "$work/said"
+test "$(cat "$brought/Users/ada/Documents/added")" = kept
+
+# A pre-existing home must not be made more permissive or redirect the copy.
+home="$work/seed/var/home/you"
+mkdir -p -m 0700 "$home" "$work/elsewhere"
+ln -s "$work/elsewhere" "$home/.local"
+"$helper" "$work/note" "$work/medium" "$home" /var/home/you > "$work/said"
+test ! -e "$work/elsewhere/share"
+test "$(stat -c %a "$home")" = 700
+
+# No transfer can make first boot reject the receiving account.
+ln "$work/old/Users/ada/Documents/Taxes/2025.pdf" "$work/old/duplicate"
+tar -C "$work/old" -cf "$work/linked.tar" .
+printf '0 %s %s\n' "$(stat -c %s "$work/linked.tar")" "$(sha256sum "$work/linked.tar" | awk '{print $1}')" > "$work/linked-note"
+home="$work/links/var/home/you"
+"$helper" "$work/linked-note" "$work/linked.tar" "$home" /var/home/you > "$work/said"
+test ! -e "$home/.local/share/tilo/brought"
+grep -q 'linked files' "$work/said"
+
 # A stream cut short is kept nowhere, and the person is told what to do.
 home="$work/cut/var/home/you"
 printf '4096 %s %s\n' "$length" "$(printf x | sha256sum | awk '{print $1}')" > "$work/bad-note"

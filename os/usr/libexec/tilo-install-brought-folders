@@ -11,7 +11,8 @@
 # it is what was written: a medium pulled out while it was written leaves
 # nothing behind, and the person is told to bring the folders over from the old
 # computer instead. The first start gives the home to its account.
-set -uo pipefail
+set -euo pipefail
+umask 077
 
 note="${1:?usage: tilo-install-brought-folders NOTE DEVICE HOME INSTALLED_HOME}"
 device="${2-}"
@@ -35,7 +36,18 @@ if [ -z "$device" ] || { [ ! -b "$device" ] && [ ! -f "$device" ]; }; then
 fi
 
 into="$home/.local/share/tilo"
-install -d -m 0755 "$home" "$home/.local" "$home/.local/share" "$into" || exit 1
+# First boot takes ownership recursively and preserves modes. Never open
+# up a seeded home, or write through a link left in the handoff.
+for dir in "$home" "$home/.local" "$home/.local/share" "$into"; do
+  if [ -L "$dir" ]; then
+    later "A link is in the way of the folders from your old computer."
+  fi
+  mkdir -p -- "$dir"
+done
+if [ -e "$into/brought" ] || [ -L "$into/brought" ]; then
+  say "A transfer is already in this home. The existing folders were left in place."
+  exit 0
+fi
 work="$(mktemp -d "$into/.brought.XXXXXX")" || exit 1
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/tree"
@@ -54,9 +66,13 @@ if [ "$unpacked" -ne 1 ] || [ "$actual" != "$digest" ]; then
 fi
 # Only folders and files: a link could point anywhere on the installed disk.
 find "$work/tree" -mindepth 1 ! -type d ! -type f -delete
-chmod -R u+rwX,go+rX,go-w -- "$work/tree"
-rm -rf -- "$into/brought"
-mv -- "$work/tree" "$into/brought"
+# The first-boot account helper refuses a home containing hard links.
+linked="$(find "$work/tree" -type f -links +1 -print -quit)"
+if [ -n "$linked" ]; then
+  later "The transfer contains linked files that can’t be installed safely."
+fi
+chmod -R u+rwX,go-rwx -- "$work/tree"
+mv -T -- "$work/tree" "$into/brought"
 if command -v matchpathcon >/dev/null 2>&1 && command -v chcon >/dev/null 2>&1; then
   context="$(matchpathcon -n -- "$installed_home/.local/share/tilo/brought" 2>/dev/null || true)"
   [ -z "$context" ] || chcon -R --no-dereference -- "$context" "$into/brought" 2>/dev/null || true
