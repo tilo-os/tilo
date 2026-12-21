@@ -5654,7 +5654,7 @@ name = "rpms-resolve-{arch}"
 # resolved again, as a published tag is written once.
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "bash tools/ci/publish/rpms-build.sh {arch} /target/publish/rpms-resolve/{arch} --ref-only"
-needs = ["os-assets", "rpm-package-set"]
+needs = ["os-assets-rpms", "rpm-package-set"]
 optional_needs = ["mirror-base"]
 image = "registry.tilo.so/tilo/buildah@sha256:07e637ad7a1df37f44afea8287935b350224ac193d63e5cc96debb50a366853c"
 requires = ["arch={arch}", "disk-100g"]
@@ -8828,6 +8828,15 @@ default = false
 # again, to the same bytes. Each of these fetches its set again when the manifest changes, and
 # the steps that need it are served as before while the set's bytes are the same. A piece that
 # starts using another asset names it here; its build fails on the missing file otherwise.
+[[check]]
+name = "os-assets-rpms"
+# The one external package in os/Containerfile.rpms, shared by both CPUs.
+egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
+run = "bash os/dev/cache-github-assets.sh virtio-win-0.1.302-1.noarch.rpm"
+requires = ["arch=any"]
+outputs = ["os/external-assets/cache/virtio-win-0.1.302-1.noarch.rpm"]
+default = false
+
 [[check]]
 name = "os-assets-builder-x86_64"
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
