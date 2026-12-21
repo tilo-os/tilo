@@ -1913,11 +1913,11 @@ fn zoom_limits(world: bool) -> (f64, f64) {
 }
 
 /// An adjacent pair (for example a folder and its preview) can open
-/// together. Beyond one zoom step out, prefer a readable first card.
+/// together. Keep enough room for both views to reflow at reading size.
 #[derive(Clone, Copy, PartialEq)]
 struct OpeningCards {
     first: PinPlace,
-    pair: Option<PinPlace>,
+    pair: Option<(PinPlace, f64)>,
 }
 
 impl OpeningCards {
@@ -1928,14 +1928,19 @@ impl OpeningCards {
             [a, b] if card(b) => a.height.zip(b.height).map(|(ah, bh)| {
                 let x = a.x.min(b.x);
                 let y = a.y.min(b.y);
-                PinPlace {
+                let bounds = PinPlace {
                     x,
                     y,
                     width: (a.x + a.width).max(b.x + b.width) - x,
                     height: Some((a.y + ah).max(b.y + bh) - y),
                     band: a.band.max(b.band),
                     ..first
-                }
+                };
+                // Large cards can take another step back if both still
+                // get a phone-width column. Never shrink a narrow card
+                // further just to include its neighbour.
+                let minimum = (320.0 / a.width.min(b.width).max(1.0)).clamp(2.0 / 3.0, 0.8);
+                (bounds, minimum)
             }),
             _ => None,
         };
@@ -1944,8 +1949,9 @@ impl OpeningCards {
 
     fn camera(self, available: Size<f32>) -> Option<MapCamera> {
         self.pair
-            .and_then(|pair| opening_camera(pair, available))
-            .filter(|camera| camera.zoom >= 0.8)
+            .and_then(|(pair, minimum)| {
+                opening_camera(pair, available).filter(|camera| camera.zoom >= minimum)
+            })
             .or_else(|| opening_camera(self.first, available))
     }
 }

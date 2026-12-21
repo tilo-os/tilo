@@ -4123,7 +4123,10 @@ function canvasMotion(surface, send) {
         const [a,b,w,h] = bounds(pair[0] === first ? pair[1] : pair[0]);
         const span = Math.max(left+width,a+w) - Math.min(left,a);
         const depth = Math.max(top+height,b+h) - Math.min(top,b);
-        if (fit(span,depth) >= .8) {
+        // Match OpeningCards. A wider pair can reflow down to two
+        // phone-width columns before we need to open on just one.
+        const minimum = Math.min(.8, Math.max(2/3, 320 / Math.min(width,w)));
+        if (fit(span,depth) >= minimum) {
           left = Math.min(left,a);
           top = Math.min(top,b);
           width = span;

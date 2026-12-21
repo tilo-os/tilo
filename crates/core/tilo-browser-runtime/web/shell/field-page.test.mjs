@@ -8247,6 +8247,9 @@ test('the canvas reveals a new preview, preserves manual zoom and follows keyboa
   await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
   await tab.evaluate("read('caret'); read('two')");
   assert.deepEqual(await tab.evaluate("bounds('folder')"), held);
+  await tab.evaluate(`document.body.style.width='768px';
+    room.dispatchEvent(new KeyboardEvent('keydown',{key:'Home'}))`);
+  assert.deepEqual(await tab.evaluate("[bounds('folder')[0],bounds('preview')[1]]"), [12,756]);
   await tab.evaluate(`document.body.style.width='960px';
     room.dispatchEvent(new KeyboardEvent('keydown',{key:'Home'}))`);
   assert.deepEqual(await tab.evaluate("[bounds('folder')[0],bounds('preview')[1]]"), [12,948]);
