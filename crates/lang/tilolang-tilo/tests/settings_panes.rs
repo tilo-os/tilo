@@ -1260,7 +1260,6 @@ fn the_updates_pane_offers_the_schedule_and_metered_choice() {
 fn a_captive_portals_sign_in_page_opens() {
     let (host, _) = settings();
     let sent = Rc::new(RefCell::new(Vec::new()));
-    host.runtime().set_invoker(Sent(Rc::clone(&sent)));
     crate::fixtures::set_reading(
         &host,
         "network",
@@ -1283,6 +1282,7 @@ fn a_captive_portals_sign_in_page_opens() {
         }),
     );
     invoke(&host, "open_pane", vec![Value::text("network")]);
+    host.runtime().set_invoker(Sent(Rc::clone(&sent)));
     let view = open_window(&host);
     let shown = texts(&view);
     for words in [
@@ -1399,7 +1399,6 @@ fn a_saved_network_shows_its_address_wake_and_ipv6() {
 fn a_trusted_accessory_offers_to_ask_first() {
     let (host, _) = settings();
     let sent = Rc::new(RefCell::new(Vec::new()));
-    host.runtime().set_invoker(Sent(Rc::clone(&sent)));
     crate::fixtures::set_reading(
         &host,
         "bluetooth",
@@ -1421,6 +1420,7 @@ fn a_trusted_accessory_offers_to_ask_first() {
         }),
     );
     invoke(&host, "open_pane", vec![Value::text("bluetooth")]);
+    host.runtime().set_invoker(Sent(Rc::clone(&sent)));
     let view = open_window(&host);
     assert!(
         texts(&view).iter().any(|text| text == "Connects by itself"),
@@ -1567,7 +1567,6 @@ fn the_displays_pane_hides_automatic_brightness_without_a_sensor() {
 fn the_time_zones_are_searchable_and_the_chosen_one_is_mapped() {
     let (host, _) = settings();
     let sent = Rc::new(RefCell::new(Vec::new()));
-    host.runtime().set_invoker(Sent(Rc::clone(&sent)));
     crate::fixtures::reading_at(
         &host,
         "time-zone",
@@ -1606,6 +1605,7 @@ fn the_time_zones_are_searchable_and_the_chosen_one_is_mapped() {
         }),
     );
     invoke(&host, "open_pane", vec![Value::text("time")]);
+    host.runtime().set_invoker(Sent(Rc::clone(&sent)));
     let view = open_window(&host);
     let shown = texts(&view);
     for words in [
@@ -1710,7 +1710,6 @@ fn the_apps_cache_preview_names_each_app_before_clearing_it() {
 fn dictation_language_is_chosen_by_name() {
     let (host, _) = settings();
     let sent = Rc::new(RefCell::new(Vec::new()));
-    host.runtime().set_invoker(Sent(Rc::clone(&sent)));
     crate::fixtures::set_reading(
         &host,
         "settings/accessibility",
@@ -1727,6 +1726,7 @@ fn dictation_language_is_chosen_by_name() {
         }),
     );
     invoke(&host, "open_pane", vec![Value::text("accessibility")]);
+    host.runtime().set_invoker(Sent(Rc::clone(&sent)));
     let view = open_window(&host);
     // The menu draws its choices in the tree; choosing one is the item's own event.
     view.fire_answering(
@@ -1822,9 +1822,9 @@ fn the_screen_reader_says_when_no_speech_engine_is_here() {
 fn each_screen_is_placed_in_or_left_out_of_the_shared_layout() {
     let (host, _) = settings();
     let sent = Rc::new(RefCell::new(Vec::new()));
-    host.runtime().set_invoker(Sent(Rc::clone(&sent)));
     three_screens_one_left_out(&host);
     invoke(&host, "open_pane", vec![Value::text("displays")]);
+    host.runtime().set_invoker(Sent(Rc::clone(&sent)));
     let view = open_window(&host);
     let shown = texts(&view);
     for words in [
