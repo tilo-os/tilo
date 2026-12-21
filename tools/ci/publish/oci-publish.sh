@@ -105,10 +105,16 @@ login() {
   cp "$auth" "$DOCKER_CONFIG/config.json"
 }
 copy() {
+  # OS children have already been published and verified by digest. Copying
+  # them again makes skopeo try to convert the signed list for zstd layers.
+  local scope=--all
+  if [[ ${TILO_PUBLISH_INDEX_ONLY:-} == 1 ]]; then
+    scope=--multi-arch=index-only
+  fi
   if [[ -n ${TILO_PUBLISH_DRY_RUN:-} ]]; then
-    skopeo copy --all --preserve-digests --authfile "$auth" "$1" "$2" || die "could not copy $1 to $2"
+    skopeo copy "$scope" --preserve-digests --authfile "$auth" "$1" "$2" || die "could not copy $1 to $2"
   else
-    registry_copy "$auth" "$1" "$2" --all
+    registry_copy "$auth" "$1" "$2" "$scope"
   fi
 }
 login

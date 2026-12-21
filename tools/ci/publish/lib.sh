@@ -193,7 +193,9 @@ registry_copy() {
   shift 3
   registry=${dst#docker://}
   registry=${registry%%/*}
-  push_plan "$src" "$dst"
+  if [[ ${1:-} != --multi-arch=index-only ]]; then
+    push_plan "$src" "$dst"
+  fi
   started=$SECONDS
   for attempt in 1 2 3 4 5; do
     registry_login "$registry" "$auth"

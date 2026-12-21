@@ -412,6 +412,12 @@ class ScriptTests(unittest.TestCase):
         self.assertTrue(json.loads((first / "receipt.json").read_text())["signed"])
         self.assertTrue(any(key.endswith(":latest") for key in json.loads(state.read_text())))
 
+        copies = [line for line in log if line.startswith("skopeo copy")]
+        for suffix in (":gen4", ":1.2.3", ":latest"):
+            self.assertTrue(any(line.endswith(suffix) and "--multi-arch=index-only" in line
+                                and "--preserve-digests" in line for line in copies), copies)
+        self.assertTrue(any(line.endswith(":gen4-aarch64") and "--all" in line for line in copies))
+
         # A conflicting index must fail even if both native images match.
         published = state.read_bytes()
         stage("index", "other")
