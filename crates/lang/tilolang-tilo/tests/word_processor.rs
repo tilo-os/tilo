@@ -1087,6 +1087,17 @@ view member_row(p: Member) {
             assert_eq!(writer.text("started"), "letter");
             let body = writer.body();
             assert!(body.contains("Dear [Recipient Name]"), "{body}");
+            assert!(body.lines().any(|line| line == "[Street Address]"), "{body}");
+
+            let report = Writer::new();
+            report.one(
+                "new_document",
+                vec![Value::resource(&report.doc), Value::text("report")],
+            );
+            let fields = report.body();
+            for label in ["Author:", "Date:", "Status:"] {
+                assert!(fields.lines().any(|line| line.starts_with(label)), "{fields}");
+            }
         }
 
         phase tables_grow_and_shrink_with_their_actions;

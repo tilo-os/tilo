@@ -195,15 +195,15 @@ primary action new_document(d: Document, template: Text = "blank") -> Document (
 /// résumé or minutes writes on, and nothing for a blank page.
 fn template_body(kind: Text) -> Text {
     if kind == "letter" {
-        "# Letter\n\n[Your Name]\n[Street Address]\n[City, State ZIP]\n[Email Address]\n\n[Date]\n\n[Recipient Name]\n[Company / Organization]\n[Street Address]\n[City, State ZIP]\n\nDear [Recipient Name],\n\nWrite your opening paragraph here. State the purpose of your letter clearly and concisely so the reader knows immediately why you are writing.\n\nSincerely,\n\n[Your Name]\n"
+        "# Letter\n\n[Your Name]\n\n[Street Address]\n\n[City, State ZIP]\n\n[Email Address]\n\n[Date]\n\n[Recipient Name]\n\n[Company / Organization]\n\n[Street Address]\n\n[City, State ZIP]\n\nDear [Recipient Name],\n\nWrite your opening paragraph here. State the purpose of your letter clearly and concisely so the reader knows immediately why you are writing.\n\nSincerely,\n\n[Your Name]\n"
     } else if kind == "report" {
-        "# Report Title\n\n**Author:** [Your Name]\n**Date:** [Date]\n**Status:** Draft\n\n## Executive Summary\n\nSummarize the report's purpose, key findings and recommendations in a few sentences.\n\n## Background\n\nWhat led here, and what the reader needs to know to read the rest.\n\n## Findings\n\nWhat the work found, one point a paragraph.\n\n## Recommendations\n\nWhat should happen next, and who does it.\n"
+        "# Report Title\n\n**Author:** [Your Name]\n\n**Date:** [Date]\n\n**Status:** Draft\n\n## Executive Summary\n\nSummarize the report's purpose, key findings and recommendations in a few sentences.\n\n## Background\n\nWhat led here, and what the reader needs to know to read the rest.\n\n## Findings\n\nWhat the work found, one point a paragraph.\n\n## Recommendations\n\nWhat should happen next, and who does it.\n"
     } else if kind == "resume" {
         "# [Your Name]\n\n[Email] · [Phone] · [City]\n\n## Summary\n\nOne or two sentences on what you do and what you are looking for.\n\n## Experience\n\n### [Role] — [Company]\n\n[Month Year] – [Month Year]\n\n- What you did, and what it changed.\n\n## Education\n\n### [Degree], [School]\n\n[Year]\n\n## Skills\n\n[Skills]\n"
     } else if kind == "meeting-notes" {
-        "# Meeting notes\n\n**Date:** [Date]\n**Present:** [Names]\n\n## Agenda\n\n- What the meeting is for.\n\n## Notes\n\nWhat was said, as it matters.\n\n## Decisions\n\n- What was decided.\n\n## Next steps\n\n- [ ] Who does what, and by when.\n"
+        "# Meeting notes\n\n**Date:** [Date]\n\n**Present:** [Names]\n\n## Agenda\n\n- What the meeting is for.\n\n## Notes\n\nWhat was said, as it matters.\n\n## Decisions\n\n- What was decided.\n\n## Next steps\n\n- [ ] Who does what, and by when.\n"
     } else if kind == "proposal" {
-        "# Project Proposal\n\n**Author:** [Your Name]\n**Date:** [Date]\n\n## Problem Statement\n\nDescribe the problem and why it matters now.\n\n## Proposed Solution\n\nOutline the approach, key milestones, and deliverables.\n\n## Timeline & Resources\n\n- Phase 1: Discovery and design\n- Phase 2: Implementation\n- Phase 3: Review and launch\n\n## Risks & Mitigations\n\n- Key risk and how it will be managed.\n"
+        "# Project Proposal\n\n**Author:** [Your Name]\n\n**Date:** [Date]\n\n## Problem Statement\n\nDescribe the problem and why it matters now.\n\n## Proposed Solution\n\nOutline the approach, key milestones, and deliverables.\n\n## Timeline & Resources\n\n- Phase 1: Discovery and design\n- Phase 2: Implementation\n- Phase 3: Review and launch\n\n## Risks & Mitigations\n\n- Key risk and how it will be managed.\n"
     } else { "" }
 }
 

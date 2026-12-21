@@ -214,23 +214,28 @@ view writer(d: Document) {
                             }
                         }
                         page {
-                            // Leave room for the first line below the view-only banner in a short window.
-                            stack(
-                                gap: if d.view_only and space.height < 40.0 {
-                                    .sibling
-                                } else { .group },
-                            ) {
-                                if is_preview(d) {
-                                    text(d.title, role: .heading)
-                                } else {
-                                    ui.TextInput(
-                                        bind: d.title,
-                                        title: true,
-                                        placeholder: "Untitled Document",
-                                    )
+                            stack(gap: .related) {
+                                row(gap: .tight, align: .center) {
+                                    if is_preview(d) {
+                                        text(d.title, role: .heading)
+                                        spacer()
+                                    } else {
+                                        ui.TextInput(
+                                            bind: d.title,
+                                            title: true,
+                                            placeholder: "Untitled Document",
+                                        )
+                                    }
+                                    if d.reactions.keys().is_empty() {
+                                        ui.Reactions(reactions: d.reactions) {
+                                            on toggle(e): react(d, e)
+                                        }
+                                    }
                                 }
-                                ui.Reactions(reactions: d.reactions) {
-                                    on toggle(e): react(d, e)
+                                if not d.reactions.keys().is_empty() {
+                                    ui.Reactions(reactions: d.reactions) {
+                                        on toggle(e): react(d, e)
+                                    }
                                 }
                                 stack(gap: .related) {
                                     ui.BlockEditor(
