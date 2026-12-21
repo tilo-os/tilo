@@ -192,7 +192,7 @@ pub fn draw_chip(
         transform,
         text_renderer,
         theme,
-        rect,
+        (rect, chip_panel(rect, transform)),
         (label, None),
         None,
     );
@@ -263,12 +263,25 @@ fn mark_span(theme: &Theme) -> (f64, f64) {
     (f64::from(rhythm.related), f64::from(rhythm.tight))
 }
 
+// Align the resting panel before applying the entrance or exit pose.
+// Keep the original text measure so a fraction of a pixel cannot wrap
+// the last word. Rotated or skewed panels have no axis-aligned grid.
+fn chip_panel(rect: Rect, transform: Affine) -> Rect {
+    let [sx, b, c, sy, tx, ty] = transform.as_coeffs();
+    if b != 0.0 || c != 0.0 || sx == 0.0 || sy == 0.0 {
+        return rect;
+    }
+    let x = |v: f64| ((v * sx + tx).round() - tx) / sx;
+    let y = |v: f64| ((v * sy + ty).round() - ty) / sy;
+    Rect::new(x(rect.x0), y(rect.y0), x(rect.x1), y(rect.y1))
+}
+
 fn draw_chip_marked(
     scene: &mut Scene,
     transform: Affine,
     text_renderer: &mut TextRenderer,
     theme: &Theme,
-    rect: Rect,
+    (rect, panel): (Rect, Rect),
     (label, mark): (&str, Option<vello::peniko::Color>),
     dock: Option<(Rect, Vec2)>,
 ) {
@@ -282,21 +295,11 @@ fn draw_chip_marked(
         &theme.tokens.elevation.floating,
     );
 
-    // The Panel row: material, panel edge and, on a dark material, the
-    // inner light edge. The chip is centred under its anchor and so usually
-    // lands on a half pixel; snap the painted box to the grid or the
-    // hairline smears across two columns at half strength.
-    let snapped = Rect::new(
-        rect.x0.round(),
-        rect.y0.round(),
-        rect.x1.round(),
-        rect.y1.round(),
-    );
-    tilo_ui_base::surface::panel(scene, transform, snapped, radius, theme);
+    tilo_ui_base::surface::panel_unsnapped(scene, transform, panel, radius, theme);
     let on_panel = theme.on_ground(tilo_ui_base::chrome::panel_ground(theme));
 
     let m = if let Some((anchor, _)) = dock {
-        dock_tip(scene, transform, snapped, anchor, theme);
+        dock_tip(scene, transform, panel, anchor, theme);
         ChipMetrics::dock(theme)
     } else {
         ChipMetrics::of(theme)
@@ -393,7 +396,7 @@ pub fn draw_hover_tooltip_on(
         transform,
         text_renderer,
         theme,
-        rect,
+        (rect, chip_panel(rect, transform)),
         (label, None),
         anchor.1.is_dock().then_some((anchor.0, Vec2::ZERO)),
     );
@@ -429,7 +432,7 @@ pub fn draw_person_tooltip_on(
         transform,
         text_renderer,
         theme,
-        rect,
+        (rect, chip_panel(rect, transform)),
         (label, Some(color)),
         None,
     );
@@ -1105,6 +1108,7 @@ impl TooltipHost {
         };
         let text = tilo_ui_base::i18n::I18nManager::lookup(label, None);
         let chip = hover_chip_rect_on(text_renderer, theme, (anchor, side), &text, viewport);
+        let panel = chip_panel(chip, transform);
         let dock = self.dock_caption(anchor, side, theme);
         let pose = self.pose(chip, theme.motion());
         if self.departing.is_some() && !pose.is_visible() {
@@ -1122,13 +1126,13 @@ impl TooltipHost {
                 transform,
                 text_renderer,
                 theme,
-                chip,
+                (chip, panel),
                 (&text, None),
                 dock,
             );
         });
         let shown = pose.is_visible();
-        Some((text, chip, bounds, shown))
+        Some((text, panel, bounds, shown))
     }
 
     pub fn dismissed_by(event: &winit::event::WindowEvent) -> bool {
@@ -1213,6 +1217,26 @@ mod host_tests {
                 assert!(chip.height() > anchor.height() / 3.0, "title wraps: {chip:?}");
                 assert!(chip.intersect(anchor.inflate(6., 6.)).area() == 0., "{side:?}: {chip:?}");
                 assert_eq!(bounds.intersect(chip), chip);
+            }
+        }
+
+        phase dock_captions_land_on_device_pixels_at_fractional_scales;
+        {
+            let _settled = tilo_ui_base::motion::testing::settled();
+            let mut text = TextRenderer::new();
+            let anchor = Rect::new(285.5, 512., 332., 558.5);
+            for scale in [1.0, 1.25, 1.5, 2.0] {
+                let mut host = TooltipHost::new().with_dwell(Duration::ZERO);
+                host.on_dock_pointer(anchor, "Music".into(), frame_now());
+                let (_, chip, _, _) = host.paint_shown(
+                    Some((anchor, "Music".into(), TooltipSide::DockAbove)), &mut text, &Theme::light(),
+                    &mut Scene::new(), Affine::scale(scale), Rect::new(0., 0., 390., 600.),
+                ).expect("the shortcut is named");
+                for edge in [chip.x0, chip.y0, chip.x1, chip.y1] {
+                    let pixel = edge * scale;
+                    assert!((pixel - pixel.round()).abs() < 1e-6, "{chip:?} at {scale}");
+                }
+                assert!((chip.center().x - anchor.center().x).abs() <= 0.5);
             }
         }
 
