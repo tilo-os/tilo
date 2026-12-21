@@ -442,7 +442,7 @@ view edit_bar(s: Shell) {
 
 /// Keep every app in place as the person pins and unpins it. The live
 /// shelf shows the result, including the order in which apps were added.
-view shortcut_picker(s: Shell, extra: Option<ExtraDock>, columns: Int) {
+view shortcut_picker(s: Shell, extra: Option<ExtraDock>, columns: Int, query: Text) {
     let saved = saved_shortcuts(s, extra)
     let launcher = device.App(
         key: "launcher",
@@ -450,9 +450,13 @@ view shortcut_picker(s: Shell, extra: Option<ExtraDock>, columns: Int) {
         icon: "layout-grid",
         category: "system",
     )
-    let entries = [launcher]
-        + apps_matching("").filter(entry -> entry.key != "launcher" and entry.key.trim() != "")
-    grid(columns: columns, gap: .sibling) {
+    let needle = query.trim().lower()
+    let entries = [launcher].filter(a -> a.name.lower().contains(needle) or a.key.contains(needle))
+        + apps_matching(query).filter(entry -> entry.key != "launcher" and entry.key.trim() != "")
+    if entries.is_empty() {
+        ui.EmptyState("No matching apps", icon: .search, inline: true)
+    }
+    grid(columns: columns, gap: if columns < 3 { .related } else { .sibling }) {
         for entry in entries {
             let held = saved.find(i -> i.key == entry.key)
             ui.Card(accessible_name: entry.name, selected: held != .none, compact: true) {
@@ -896,6 +900,7 @@ view edit_panel(
     low: Bool,
 ) {
     state preview_picker: Bool = false
+    state app_filter: Text = ""
     let desktop = s.editing == "windows" or s.editing == "layout"
     let dock_selected = not desktop and s.editing != "bar"
     // The bar and a dock may occupy the same edge. Shift the inspector
@@ -926,6 +931,9 @@ view edit_panel(
     let columns = if width >= 32.0 + 21.0 * space.rem {
         3
     } else if width >= 32.0 + 14.0 * space.rem { 2 } else { 1 }
+    // Keep the filter above the scrolling cards. Use the unfiltered count
+    // so the inspector stays put when there is a single match.
+    let filterable = choosing and device.apps.installed.len() + 1 > columns * 3
     let room = if desktop or compact and dock_selected and picked == .none {
         (available - 44.0).max(100.0)
     } else { available }
@@ -1114,9 +1122,42 @@ view edit_panel(
                                     role: .plain,
                                     icon_only: true,
                                 ) {
-                                    on press: edit_desktop(s, s.editing).then(set(dock_page, 2))
+                                    on press: set(app_filter, "")
+                                        .then(
+                                            edit_desktop(s, s.editing),
+                                        )
+                                        .then(
+                                            set(dock_page, 2),
+                                        )
                                 }
-                                ui.Text("Add shortcut", role: .heading, lines: 1, truncate, fill)
+                                if filterable {
+                                    ui.TextInput(
+                                        bind: app_filter,
+                                        placeholder: "Filter apps",
+                                        placeholder_icon: .search,
+                                        fill,
+                                    ) {
+                                        on cancel: set(app_filter, "")
+                                    }
+                                    if app_filter != "" {
+                                        ui.Button(
+                                            "Clear filter",
+                                            icon: .x,
+                                            icon_only: true,
+                                            role: .plain,
+                                        ) {
+                                            on press: set(app_filter, "")
+                                        }
+                                    }
+                                } else {
+                                    ui.Text(
+                                        "Dock shortcuts",
+                                        role: .heading,
+                                        lines: 1,
+                                        truncate,
+                                        fill,
+                                    )
+                                }
                             }
                         } else if dock_selected and picked == .none {
                             ui.ViewTabs(label: "Dock", selected: dock_page) {
@@ -1141,7 +1182,12 @@ view edit_panel(
                                 scroll(height: 1dp * page_height) {
                                     stack(gap: .related) {
                                         if choosing {
-                                            shortcut_picker(s, selected, columns)
+                                            shortcut_picker(
+                                                s,
+                                                selected,
+                                                columns,
+                                                if filterable { app_filter } else { "" },
+                                            )
                                         } else if let item = picked {
                                             let keys = saved_shortcuts(s, selected).map(i -> i.key)
                                             shortcut_tools(s, item, selected, keys)

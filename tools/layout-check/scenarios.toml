@@ -1761,6 +1761,12 @@ file = "apps/tl/shell/0149-choosing-dock-shortcuts.scenario.tl"
 title = "choosing dock shortcuts"
 
 [[scenario]]
+name = "shell/filtering-dock-shortcuts"
+app = "shell"
+file = "apps/tl/shell/0150-filtering-dock-shortcuts.scenario.tl"
+title = "filtering dock shortcuts"
+
+[[scenario]]
 name = "shortcuts/a-shortcut-being-written"
 app = "shortcuts"
 file = "apps/tl/shortcuts/0001-a-shortcut-being-written.scenario.tl"

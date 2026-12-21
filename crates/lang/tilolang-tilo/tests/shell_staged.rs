@@ -418,6 +418,27 @@ impl StagedWindow {
         self.exchange();
     }
 
+    /// A text input has a retained widget. Its bounds are on the widget,
+    /// while virtual controls supply their own bounds on the access node.
+    pub(crate) fn press_field(&mut self, name: &str) {
+        let snapshot = self.harness.inspection();
+        let [x, y, w, h] = snapshot
+            .root
+            .nodes()
+            .into_iter()
+            .find(|node| {
+                node.semantics.as_ref().is_some_and(|access| {
+                    access.role == tilo_ui_base::a11y::Role::TextInput
+                        && access.name.as_deref() == Some(name)
+                }) && node.rect[2] > 1.0
+                    && node.rect[3] > 1.0
+            })
+            .unwrap_or_else(|| panic!("missing field {name}: {:?}", self.said()))
+            .rect;
+        self.harness.click_at(x + w / 2.0, y + h / 2.0);
+        self.exchange();
+    }
+
     /// A touch must land without a mouse move switching the shell to pointer sizing first.
     pub(crate) fn tap(&mut self, name: &str) {
         let (x, y) = self.control_center(name);

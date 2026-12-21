@@ -1458,7 +1458,9 @@ d-fcxy4mu5 = Shell-Ansicht
     .w-desktop = Desktop
     .w-add-dock = Dock hinzufügen
     .w-back-to-dock = Zurück zum Dock
-    .w-add-shortcut = Verknüpfung hinzufügen
+    .w-dock-shortcuts = Dock-Verknüpfungen
+    .w-filter-apps = Apps filtern
+    .w-clear-filter = Filter löschen
     .w-done = Fertig
     .w-top-bar = Obere Leiste
     .w-dock = Dock
@@ -3490,3 +3492,4 @@ d-pke5skki = Verknüpfungen auswählen~present
 
 d-euhawtbl = Verknüpfungsauswahl
     .w-launcher = Launcher
+    .w-no-matching-apps = Keine passenden Apps

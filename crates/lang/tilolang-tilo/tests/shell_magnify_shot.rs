@@ -2083,6 +2083,19 @@ fn shortcut_picker_keeps_choices_in_place_and_edits_only_the_selected_dock() {
     assert_eq!(dock(&shell), main);
 }
 
+// The compact dock can extend past the desktop capture's 800-pixel edge.
+fn compact_faces(targets: &HashMap<String, Rect>) -> Vec<Rect> {
+    targets
+        .iter()
+        .filter(|(path, _)| {
+            path.rsplit('/')
+                .next()
+                .is_some_and(|part| part.starts_with("Magnify["))
+        })
+        .map(|(_, rect)| *rect)
+        .collect()
+}
+
 #[test]
 fn compact_picker_leaves_room_for_a_full_size_shelf_as_tiles_are_added() {
     let mut shell = StagedWindow::staged(
@@ -2102,15 +2115,7 @@ fn compact_picker_leaves_room_for_a_full_size_shelf_as_tiles_are_added() {
             .find(|(path, _)| path.ends_with("/FloatingPanel[0]"))
             .expect("picker")
             .1;
-        let faces = targets
-            .iter()
-            .filter(|(path, _)| {
-                path.rsplit('/')
-                    .next()
-                    .is_some_and(|part| part.starts_with("Magnify["))
-            })
-            .map(|(_, rect)| rect)
-            .collect::<Vec<_>>();
+        let faces = compact_faces(&targets);
         assert_eq!(faces.len(), count);
         for face in faces {
             assert!(panel.y1 + 8.0 <= face.y0, "{panel:?} covers {face:?}");
@@ -2120,4 +2125,47 @@ fn compact_picker_leaves_room_for_a_full_size_shelf_as_tiles_are_added() {
             settle(&mut shell);
         }
     }
+}
+
+#[test]
+fn shortcut_picker_filters_the_installed_apps_without_losing_the_live_selection() {
+    let mut shell = StagedWindow::staged(
+        "filtering dock shortcuts",
+        (390, 844),
+        tilo_ui_base::Theme::dark(),
+    );
+    settle(&mut shell);
+    let before = compact_faces(&shell.harness.targets()).len();
+    assert_eq!(before, 2);
+    shell.press_field("Filter apps");
+    shell.harness.type_text("CaL");
+    shell.exchange();
+    settle(&mut shell);
+    assert!(
+        shell.shows("Calendar") && shell.shows("Calculator"),
+        "{:?}",
+        shell.said()
+    );
+    assert!(!shell.shows("Photos"));
+    shell.press("Calendar");
+    settle(&mut shell);
+    assert_eq!(compact_faces(&shell.harness.targets()).len(), before + 1);
+    assert!(!shell.shows("Photos"));
+    shell.press("Clear filter");
+    settle(&mut shell);
+    assert!(shell.shows("Photos"));
+    shell.press_field("Filter apps");
+    shell.harness.type_text("nomatch");
+    shell.exchange();
+    settle(&mut shell);
+    assert!(shell.shows("No matching apps"), "{:?}", shell.said());
+    shell.harness.key("Escape");
+    shell.exchange();
+    settle(&mut shell);
+    assert!(
+        shell.shows("Back to dock") && shell.shows("Calculator"),
+        "{:?}",
+        shell.said()
+    );
+    assert_eq!(compact_faces(&shell.harness.targets()).len(), before + 1);
 }

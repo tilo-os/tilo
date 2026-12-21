@@ -46,41 +46,6 @@ fn staged() -> StagedWindow {
     shell
 }
 
-/// Press the field `name` so the keyboard types into it.
-fn press_field(shell: &mut StagedWindow, name: &str) {
-    // A field's accessible node names it but stands nowhere: what stands is the widget, whose
-    // rect the window's inspection holds.
-    let at = shell
-        .harness
-        .inspection()
-        .root
-        .nodes()
-        .into_iter()
-        .find(|node| {
-            node.semantics.as_ref().is_some_and(|access| {
-                access.role == tilo_ui_base::a11y::Role::TextInput
-                    && access.name.as_deref() == Some(name)
-            }) && node.rect[2] > 1.0
-                && node.rect[3] > 1.0
-        })
-        .map_or_else(
-            || {
-                let fields: Vec<(Option<String>, tilo_ui_base::a11y::Role)> = shell
-                    .accessible()
-                    .into_iter()
-                    .filter(|node| node.role == tilo_ui_base::a11y::Role::TextInput)
-                    .map(|node| (node.name, node.role))
-                    .collect();
-                panic!("the panel offers the field `{name}`: {fields:?}")
-            },
-            |node| node.rect,
-        );
-    shell
-        .harness
-        .click_at(at[0] + at[2] / 2.0, at[1] + at[3] / 2.0);
-    shell.exchange();
-}
-
 /// The action `name` the window last ran, as the device's own verb: its arguments as the device's
 /// action API takes them.
 fn asked(shell: &StagedWindow, name: &str) -> serde_json::Map<String, serde_json::Value> {
@@ -157,7 +122,7 @@ fn a_wrong_password_stays_on_its_row_and_is_typed_again() {
     );
 
     // The person types the next password in the field and joins.
-    press_field(&mut shell, "Password");
+    shell.press_field("Password");
     shell.harness.type_text("open sesame");
     shell.exchange();
     shell.press("Join");
@@ -241,7 +206,7 @@ fn renaming_an_accessory_runs_its_own_rename() {
     shell.press("Sony WH-1000XM5");
     // The field starts on the name it renames; the person types into it, and
     // what it holds is what the device is asked to call the accessory.
-    press_field(&mut shell, "Sony WH-1000XM5");
+    shell.press_field("Sony WH-1000XM5");
     shell.harness.type_text(" studio");
     shell.exchange();
     let typed = shell

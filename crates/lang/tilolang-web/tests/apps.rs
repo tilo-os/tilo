@@ -5486,3 +5486,43 @@ fn desktop_editor_toggles_several_shortcuts_without_leaving_the_picker() {
     }
     assert!(tilolang_web::app_close(shell));
 }
+
+#[test]
+fn desktop_editor_filters_by_app_key_and_keeps_the_pinned_tile_when_cleared() {
+    let page = open(
+        &files_json(&app_files()),
+        "apps/tl/shell",
+        r#"{"scenario":"filtering dock shortcuts","width":390,"height":844}"#,
+    );
+    let shell = handle(&page);
+    let key = page["body"]
+        .as_str()
+        .unwrap()
+        .split('<')
+        .find(|tag| tag.contains("Filter apps") && tag.contains("data-k="))
+        .expect("app filter")
+        .split_once("data-k=\"")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    let command = serde_json::json!({"kind":"edit","mode":"edit","key":key,"text":"TILO.WRITER"});
+    let filtered: Json =
+        serde_json::from_str(&tilolang_web::web_act(shell, &command.to_string())).unwrap();
+    let body = filtered["body"].as_str().unwrap();
+    assert!(!body.contains(r#"aria-label="Calendar""#));
+    let writer = body
+        .split('<')
+        .find(|tag| tag.contains("w-card") && tag.contains(r#"aria-label="Writer""#))
+        .expect("matching app");
+    let pinned = fire(shell, writer);
+    let restored = fire(
+        shell,
+        button_with_label(pinned["body"].as_str().unwrap(), "Clear filter"),
+    );
+    let body = restored["body"].as_str().unwrap();
+    assert!(body.contains(r#"aria-label="Calendar""#));
+    assert!(body.contains(r#"data-title="Writer""#));
+    assert!(tilolang_web::app_close(shell));
+}
