@@ -3745,9 +3745,15 @@ view files(f: Files) {
                                     ui.DisclosureBand {
                                         stack(gap: .none) {
                                             divider()
-                                            stack(gap: .related, padding: .section) {
-                                                // The selected row already names the file on short screens.
-                                                let heading = available >= 16.0
+                                            // A short screen already names the file in the selected row.
+                                            // Leave more width for wrapping beside the scroll gutter.
+                                            let heading = available >= 16.0
+                                            stack(
+                                                gap: .related,
+                                                padding: if heading {
+                                                    .section
+                                                } else { .sibling },
+                                            ) {
                                                 if heading {
                                                     selected_file(f, e)
                                                 }
