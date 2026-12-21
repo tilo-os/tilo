@@ -4729,6 +4729,32 @@ test('a pinned app opens and closes around the same point without moving its nei
   }
 });
 
+test('first dock lift reads each resting slot once and follows a real resize', async t => {
+  const tab = await dockFixture(t);
+  const rest = await tab.evaluate(`(() => {
+    const lane = document.querySelector('.w-drag-run');
+    const button = lane.children[2].querySelector('button');
+    const box = button.getBoundingClientRect();
+    window.reads = Array.from(lane.querySelectorAll('.w-layer'), (slot,i) => {
+      const rect = slot.getBoundingClientRect;
+      slot.getBoundingClientRect = function() { reads[i]++; return rect.call(this); };
+      return 0;
+    });
+    button.dispatchEvent(new PointerEvent('pointerover', {
+      bubbles:true, pointerType:'mouse', clientX:box.x+box.width/2, clientY:box.y+box.height/2,
+    }));
+    return sizes(false);
+  })()`);
+  const lifted = await settledDock(tab, false);
+  assert.ok(lifted[2] > rest[2]);
+  assert.deepEqual(await tab.evaluate('reads'), [1,1,1,1,1]);
+  await tab.evaluate("document.querySelector('.w-drag-run').style.paddingLeft='48px'");
+  await tab.waitFor('reads.every(n=>n>1)');
+  const moved = await settledDock(tab, false);
+  assert.ok(moved[1] > moved[2], 'the lift follows the slot now under the pointer');
+  await tab.evaluate('pane.dispose()');
+});
+
 test('dock lift and return ease into motion equally at 60 and 120 Hz', async t => {
   const tab = await dockFixture(t);
   const samples = await tab.evaluate(`(() => {

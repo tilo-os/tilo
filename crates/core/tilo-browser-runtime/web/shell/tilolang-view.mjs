@@ -5252,7 +5252,23 @@ function dockMotion(surface, followDock) {
     let geometry, lastTime, axis, strength = 0, velocity = 0, leaving = false;
     // The wave transforms the children. The resting layers never move with it.
     // Remeasure only when layout or a shell update changes their anchors.
-    const observer = new win.ResizeObserver(invalidate);
+    // ResizeObserver reports every box once on subscription. The first
+    // lift may already have measured that exact layout. Compare just the
+    // three anchors in the observer's clean layout phase, before scheduling
+    // another read of every shortcut after the first transform writes.
+    let initialBoxes;
+    const observer = new win.ResizeObserver(entries => {
+      const boxes = initialBoxes;
+      initialBoxes = null;
+      if (boxes && entries.every(({target}) => {
+        const before = boxes.get(target);
+        if (!before) return false;
+        const after = target.getBoundingClientRect();
+        return before.x === after.x && before.y === after.y &&
+          before.width === after.width && before.height === after.height;
+      })) return;
+      invalidate();
+    });
     function schedule() {
       if (frame || pressed != null) return;
       lastTime ??= win.performance.now();
@@ -5277,6 +5293,7 @@ function dockMotion(surface, followDock) {
     function resetWave() {
       if (frame) win.cancelAnimationFrame(frame);
       observer.disconnect();
+      initialBoxes = undefined;
       const body = run.closest('.w-chrome-body');
       if (!fixed) {
         body?.style.removeProperty('--dock-bleed');
@@ -5328,6 +5345,11 @@ function dockMotion(surface, followDock) {
       const vertical = tiles[0].classList.contains('vertical');
       const span = vertical ? 'offsetHeight' : 'offsetWidth';
       const viewport = surface.getBoundingClientRect();
+      if (initialBoxes === undefined) {
+        initialBoxes = new Map([[surface, viewport], [run, run.getBoundingClientRect()]]);
+        const strip = run.firstElementChild;
+        if (strip) initialBoxes.set(strip, strip.getBoundingClientRect());
+      }
       const scale = scaleOf(surface, viewport);
       let peakZoom = 0;
       const items = Array.from(tiles, tile => {
