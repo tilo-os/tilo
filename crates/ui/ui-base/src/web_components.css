@@ -7496,6 +7496,11 @@ dialog.w-emoji-pane {
 .w-chrome-body .w-magnify.tiled:where(.vertical):not([data-landing]) > .w-btn.tile::after {
   inset: var(--reach) 0;
 }
+/* A stretching shelf magnifies the face while the hit padding beside
+   it stays at its original size, less any space lent to the wave. */
+.w-scroll[data-wave-room] .w-magnify.tiled:not([data-landing]) > .w-btn.tile::after {
+  --reach: calc(var(--space, 4px) * (var(--dock-pack, 0) - 1) / (1 + var(--dock-lift, 0)));
+}
 .w-magnify.vertical { margin-inline: 0; margin-block: calc(var(--half) * var(--lift)); }
 /* Standalone icons use the same optical sizes as IconWidget. Button and
    menu glyphs keep their control's geometry, as do drag previews. */

@@ -5806,6 +5806,7 @@ test('turning up magnification on a packed dock keeps lifting the pointed app', 
       const r = row.querySelectorAll('button')[2].getBoundingClientRect();
       return {x:r.x + r.width / 2, y:r.y + r.height / 2};
     })()`);
+    const rest = await settledDock(tab, vertical);
     let peak = 0;
     for (const amount of [.4, .65, 1, 1.5]) {
       await tab.evaluate(`document.querySelectorAll('.w-magnify').forEach(tile =>
@@ -5814,6 +5815,7 @@ test('turning up magnification on a packed dock keeps lifting the pointed app', 
       const sizes = await settledDock(tab, vertical);
       assert.ok(sizes[2] > peak + 1, `at ${amount} from ${peak}: ${sizes}`);
       if (amount === .65) {
+        assert.ok(sizes[2] >= rest[2] * 1.5, 'the preset gives the pointed shortcut at least half its size again');
         assert.ok(sizes[1] > sizes[0] + 2 && sizes[3] > sizes[4] + 2, 'both neighbours rise');
       }
       peak = sizes[2];

@@ -5653,6 +5653,10 @@ function dockMotion(surface, followDock) {
       const stretch = body?.classList.contains('rounded') && run.firstElementChild?.[span] <= run[span];
       const fade = win.getComputedStyle(run).getPropertyValue('--tilo-fade').trim() || '130ms';
       const duration = parseFloat(fade) * (fade.endsWith('ms') ? 1 : 1000);
+      // Grow the face, keeping its transparent side padding at rest size.
+      // Charging the enlarged padding too makes the magnification slider
+      // spend much of its travel on empty space between shortcuts.
+      for (const item of items) item.pitch = stretch ? item.extent - item.inset : item.extent;
       const slack = items.reduce((sum, item) => sum + item.inset, 0);
       // Allow for the peak and both shoulders once per layout. The glass
       // underneath can then stay at a constant resolution throughout a sweep.
@@ -5685,8 +5689,15 @@ function dockMotion(surface, followDock) {
       // Keep the full shoulders at low zoom, then progressively concentrate
       // the available lift on the target. At 150% leave a little over one
       // tile on each side so crossing a gap still lifts both neighbours.
-      const focus = packed ? Math.max(0, Math.min(1, (peakZoom - .25) / 1.25)) : 0;
-      const support = 2.25 * (1 - .5 * focus);
+      const focus = packed ? Math.min(1, peakZoom / 1.5) : 0;
+      const support = 1.125 * (1 + (1 - focus) ** 2);
+      // A divider appearing or disappearing changes the neighbours' lift.
+      // The slide already interpolates from the last painted pose. Solve
+      // its destination with the new radius immediately, otherwise the old
+      // weights change the gain again mid-slide and overshoot on reversal.
+      if (sliding.length && geometry.support !== support && !leaving) {
+        for (const item of items) item.weight = undefined;
+      }
       const travel = packed ? .4 * items.reduce((min, item) =>
         Math.min(min, item.extent - item.inset), Infinity) : Infinity;
       const available = Math.min(start + end, travel);
@@ -5700,7 +5711,7 @@ function dockMotion(surface, followDock) {
         for (let i = 0; i < items.length; i++) {
           let demand = 0;
           for (let j = Math.max(0, i - 2); j <= i + 2 && j < items.length; j++) {
-            demand += items[j].extent * liftAt(items[j], items[i].center, support);
+            demand += items[j].pitch * liftAt(items[j], items[i].center, support);
           }
           peakDemand = Math.max(peakDemand, demand);
         }
@@ -5835,7 +5846,7 @@ function dockMotion(surface, followDock) {
         if (leaving) {
           item.trackLight = false;
           item.weight ??= 0;
-          requested += item.extent * item.weight;
+          requested += item.pitch * item.weight;
           continue;
         }
         const wanted = liftAt(item, peak, geometry.support, pointer?.skew);
@@ -5858,7 +5869,7 @@ function dockMotion(surface, followDock) {
         const remaining = (weight - wanted) * tracking;
         item.weight = Math.abs(remaining) < .0003 ? wanted : wanted + remaining;
         if (item.weight !== wanted) moving = true;
-        requested += item.extent * item.weight;
+        requested += item.pitch * item.weight;
       }
       // A shelf that fits at rest must still fit at full lift. Spend the
       // empty inset around buttons before limiting growth. Never shrink a
@@ -5881,7 +5892,7 @@ function dockMotion(surface, followDock) {
       for (const item of items) {
         item.lift = item.weight * strength * gain;
         item.arrival = leaving ? item.lift : item.wanted * strength * gain;
-        const extra = item.extent * item.lift - (item.pack + strength * squeeze) * item.inset;
+        const extra = item.pitch * item.lift - (item.pack + strength * squeeze) * item.inset;
         item.start = extraSpace;
         item.advance = extraSpace + extra / 2;
         if (item.button === target) tracked = item;
@@ -5931,7 +5942,7 @@ function dockMotion(surface, followDock) {
       if (tracked && pointer && !pointer.layer && hint.isConnected) {
         const covers = item => {
           const slot = paintedSlot(item);
-          return Math.abs((axis - slot.center) / slot.zoom - offset - item.advance) <= item.extent * (1 + item.lift) / 2;
+          return Math.abs((axis - slot.center) / slot.zoom - offset - item.advance) <= (item.extent + item.pitch * item.lift) / 2;
         };
         if (!covers(tracked)) {
           const next = items.find(covers);
