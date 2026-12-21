@@ -160,11 +160,7 @@ cmd_sign_boot() {
   rm -rf "$out"
   mkdir -p "$out"
   cp -a "$sealed/boot" "$out/boot"
-  if [[ -z ${TILO_BOOT_SIGNER_DRY_RUN:-} ]]; then
-    [[ $(channel) == release ]] || die "only releases sign their boot; this run is for $T_REF"
-    [[ ${TILO_EFI_SIGNING_KMS_KEY:-} =~ ^arn:aws:kms:([a-z0-9-]+): ]] || die 'TILO_EFI_SIGNING_KMS_KEY is not a KMS ARN'
-    aws_role "${AWS_SIGNING_ROLE_ARN:?the AWS role to sign as}" "${BASH_REMATCH[1]}"
-  fi
+  boot_signing_role
   bash os/dev/sign-target-prediction.sh sign "$out/boot" "$repo_root/tools/signing/boot-signer.sh"
 }
 

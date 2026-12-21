@@ -88,6 +88,15 @@ aws_role() {
   export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_REGION=$region
 }
 
+# Both the EFI loader and the sealed kernel use the release boot keys.
+# A rehearsal signs locally and must never request a release identity.
+boot_signing_role() {
+  [[ -z ${TILO_BOOT_SIGNER_DRY_RUN:-} ]] || return 0
+  [[ $(channel) == release ]] || die "only releases sign their boot; this run is for ${T_REF:-an untrusted checkout}"
+  [[ ${TILO_EFI_SIGNING_KMS_KEY:-} =~ ^arn:aws:kms:([a-z0-9-]+): ]] || die 'TILO_EFI_SIGNING_KMS_KEY is not a KMS ARN'
+  aws_role "${AWS_SIGNING_ROLE_ARN:?the AWS role to sign as}" "${BASH_REMATCH[1]}"
+}
+
 # Log in to the registry $1 into the auth file $2. registry.tilo.so takes an OpenID Connect
 # identity token as the password of the user `oidc`; it lasts minutes, so a long push logs in
 # again. Where there is no identity token, it takes REGISTRY_TOKEN, a Forgejo token that may push

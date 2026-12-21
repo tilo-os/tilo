@@ -92,10 +92,14 @@ PY
 esac
 '''
 
-# The forge's compare API: what FAKE_COMPARE holds, as `curl -fsS` prints it.
+# The job token endpoint, STS and the forge's compare API.
 FAKE_CURL = """#!/bin/sh
 echo "curl $*" >> "$FAKE_LOG"
-printf '%s' "$FAKE_COMPARE"
+case "$*" in
+  *audience=sts.amazonaws.com*) printf '%s' '{"value":"test-token"}' ;;
+  *https://sts.us-east-1.amazonaws.com/*) printf '%s' "$FAKE_STS" ;;
+  *) printf '%s' "$FAKE_COMPARE" ;;
+esac
 """
 
 
@@ -518,6 +522,31 @@ class ScriptTests(unittest.TestCase):
         self.assertNotIn("awskms", log)
         self.assertEqual(json.loads((self.out / "payload.json").read_text())["critical"]["image"],
                          {"docker-manifest-digest": self.digest})
+
+    def test_boot_role_is_limited_to_real_release_signatures(self):
+        def run(ref, **env):
+            return subprocess.run(
+                ["bash", "-ec", '. "$1"; boot_signing_role; printf "%s" "${AWS_REGION:-}"',
+                 "boot", str(PUBLISH / "lib.sh")],
+                env={**self.env, "T_REF": ref, **env}, capture_output=True, text=True)
+
+        role = dict(AWS_SIGNING_ROLE_ARN="arn:aws:iam::123456789012:role/release",
+                    TILO_EFI_SIGNING_KMS_KEY="arn:aws:kms:us-east-1:123456789012:alias/efi")
+        for ref in ("main", "other", ""):
+            self.assertNotEqual(run(ref, **role).returncode, 0)
+        self.assertNotEqual(run("tag:v1", **role).returncode, 0)
+        dry = run("tag:v1", TILO_BOOT_SIGNER_DRY_RUN=str(self.tmp))
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertEqual(dry.stdout, "")
+        self.assertFalse(self.log.exists())
+
+        reply = ('<Credentials><AccessKeyId>test</AccessKeyId><SecretAccessKey>test</SecretAccessKey>'
+                 '<SessionToken>test</SessionToken></Credentials>')
+        result = run("tag:v1", **role, ACTIONS_ID_TOKEN_REQUEST_URL="https://example.test/?job=boot",
+                     ACTIONS_ID_TOKEN_REQUEST_TOKEN="fixture", FAKE_STS=reply)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "us-east-1")
+        self.assertIn("RoleArn=" + role["AWS_SIGNING_ROLE_ARN"], self.log.read_text())
 
     def test_a_kms_signature_leaves_every_output_its_check_declares(self):
         # t fails a check whose declared output matches no file, so signing with the key in KMS
