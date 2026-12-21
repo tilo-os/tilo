@@ -9024,6 +9024,27 @@ run = "python3 -I tools/test-assets.py --cache-root /target/test-assets crates/e
 outputs = ["/target/test-assets/**"]
 default = false
 
+# The series is live. Keep its signature and provenance checks out of the
+# image cache key except for the verified generation number they return.
+[[check]]
+name = "os-next-generation-{arch}"
+egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443", "tuf-repo-cdn.sigstore.dev:443", "rekor.sigstore.dev:443"] }
+run = """
+set -euo pipefail
+. tools/ci/publish/lib.sh
+use_cosign
+mkdir -p /target/os/{arch}
+bash os/dev/next-generation.sh > /target/os/{arch}/next-generation
+"""
+needs = ["signing-tools"]
+image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
+requires = ["arch={arch}"]
+cache = false
+default = false
+outputs = ["/target/os/{arch}/next-generation"]
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
 [[check]]
 name = "os-assembler-x86_64"
 # dnf installs podman into the guest from Fedora's mirrors, which are no fixed host list.
@@ -9519,9 +9540,8 @@ board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 [[check]]
 name = "os-layer-image-x86_64"
-egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
-run = "bash os/image/build-layer.sh layer image x86_64 /target/os/x86_64/layers/image"
-needs = ["os-compile-boot-x86_64", "os-base-x86_64", "os-assets-image-x86_64", "signing-tools", "image-rpms-x86_64", "rpm-snapshot-x86_64", "os-layer-packages-x86_64", "os-layer-kernel-x86_64", "os-layer-system-x86_64", "os-layer-trust-x86_64", "os-tools-x86_64", "os-compiled-image-x86_64", "os-payload-x86_64"]
+run = "read -r generation < /target/os/x86_64/next-generation && TILO_GENERATION=$generation bash os/image/build-layer.sh layer image x86_64 /target/os/x86_64/layers/image"
+needs = ["os-next-generation-x86_64", "os-compile-boot-x86_64", "os-base-x86_64", "os-assets-image-x86_64", "signing-tools", "image-rpms-x86_64", "rpm-snapshot-x86_64", "os-layer-packages-x86_64", "os-layer-kernel-x86_64", "os-layer-system-x86_64", "os-layer-trust-x86_64", "os-tools-x86_64", "os-compiled-image-x86_64", "os-payload-x86_64"]
 image = { check = "os-assembler-x86_64", path = "/target/os/x86_64/assembler/oci" }
 requires = ["arch=x86_64", "disk-100g"]
 isolation = "vm"
@@ -9568,9 +9588,8 @@ default = false
 
 [[check]]
 name = "os-layer-image-release-x86_64"
-egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
-run = "bash os/image/build-layer.sh layer image x86_64 /target/os/x86_64/release-layers/image"
-needs = ["os-base-x86_64", "os-assets-image-x86_64", "signing-tools", "image-rpms-x86_64", "rpm-snapshot-x86_64", "os-layer-packages-x86_64", "os-layer-kernel-x86_64", "os-layer-system-x86_64", "os-layer-trust-release-x86_64", "os-tools-x86_64", "os-compiled-image-release-x86_64", "os-payload-release-x86_64"]
+run = "read -r generation < /target/os/x86_64/next-generation && TILO_GENERATION=$generation bash os/image/build-layer.sh layer image x86_64 /target/os/x86_64/release-layers/image"
+needs = ["os-next-generation-x86_64", "os-base-x86_64", "os-assets-image-x86_64", "signing-tools", "image-rpms-x86_64", "rpm-snapshot-x86_64", "os-layer-packages-x86_64", "os-layer-kernel-x86_64", "os-layer-system-x86_64", "os-layer-trust-release-x86_64", "os-tools-x86_64", "os-compiled-image-release-x86_64", "os-payload-release-x86_64"]
 image = { check = "os-assembler-x86_64", path = "/target/os/x86_64/assembler/oci" }
 env = { TILO_OS_FLAVOUR = "release" }
 requires = ["arch=x86_64", "disk-100g"]
@@ -9756,9 +9775,8 @@ default = false
 
 [[check]]
 name = "os-layer-image-aarch64"
-egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
-run = "bash os/image/build-layer.sh layer image aarch64 /target/os/aarch64/layers/image"
-needs = ["os-compile-boot-aarch64", "os-base-aarch64", "os-assets-image-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-aarch64", "os-layer-system-aarch64", "os-layer-trust-aarch64", "os-tools-aarch64", "os-compiled-image-aarch64", "os-payload-aarch64"]
+run = "read -r generation < /target/os/aarch64/next-generation && TILO_GENERATION=$generation bash os/image/build-layer.sh layer image aarch64 /target/os/aarch64/layers/image"
+needs = ["os-next-generation-aarch64", "os-compile-boot-aarch64", "os-base-aarch64", "os-assets-image-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-aarch64", "os-layer-system-aarch64", "os-layer-trust-aarch64", "os-tools-aarch64", "os-compiled-image-aarch64", "os-payload-aarch64"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 requires = ["arch=arm64", "disk-100g"]
 isolation = "vm"
@@ -9799,9 +9817,8 @@ default = false
 
 [[check]]
 name = "os-layer-image-release-aarch64"
-egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
-run = "bash os/image/build-layer.sh layer image aarch64 /target/os/aarch64/release-layers/image"
-needs = ["os-base-aarch64", "os-assets-image-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-aarch64", "os-layer-system-aarch64", "os-layer-trust-release-aarch64", "os-tools-aarch64", "os-compiled-image-release-aarch64", "os-payload-release-aarch64"]
+run = "read -r generation < /target/os/aarch64/next-generation && TILO_GENERATION=$generation bash os/image/build-layer.sh layer image aarch64 /target/os/aarch64/release-layers/image"
+needs = ["os-next-generation-aarch64", "os-base-aarch64", "os-assets-image-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-aarch64", "os-layer-system-aarch64", "os-layer-trust-release-aarch64", "os-tools-aarch64", "os-compiled-image-release-aarch64", "os-payload-release-aarch64"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 env = { TILO_OS_FLAVOUR = "release" }
 requires = ["arch=arm64", "disk-100g"]
@@ -9879,7 +9896,7 @@ board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 [[check]]
 name = "os-layer-image-release-{board}"
 # The rootfs seals the board generation. Cosign verifies its signed series.
-egress = { to = ["tuf-repo-cdn.sigstore.dev:443", "rekor.sigstore.dev:443", "registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
+egress = { to = ["tuf-repo-cdn.sigstore.dev:443", "rekor.sigstore.dev:443", "registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"] }
 run = "bash os/image/build-layer.sh layer image aarch64 /target/os/aarch64/board-layers/{board}/image"
 needs = ["os-base-aarch64", "os-assets-image-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-release-{board.platform}", "os-layer-system-release-{board.platform}", "os-layer-trust-release-{board}", "os-tools-aarch64", "os-compiled-image-release-aarch64", "os-payload-release-aarch64"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
