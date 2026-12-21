@@ -390,8 +390,7 @@ type Session (readers: author) {
     table: Option<TableSample> = .none
     /// What the chosen file's own header says it is, as the device read it.
     facts: Option<FileFacts> = .none
-    /// The entries the person chose, by their paths, the entry the inspector shows last among
-    /// them; empty while nothing is chosen.
+    /// The selected paths. Moving through their previews keeps this list intact.
     chosen: List<Text>
     /// The entry the inspector shows, by its path; empty while nothing is chosen.
     selected: Text = ""
@@ -3241,6 +3240,8 @@ fn kind_of(e: Entry) -> Text {
         "Image"
     } else if extension(e.name) == "txt" {
         "Text"
+    } else if extension(e.name) == "md" {
+        "Markdown"
     } else if is_text(e.name) {
         extension(e.name).upper()
     } else if extension(e.name) == "" { "File" } else { extension(e.name).upper() + " file" }
@@ -3341,12 +3342,25 @@ view folder_contents(f: Files) {
                     on act: refresh(f)
                 }
             } else {
-                entry_list(f, s, entries, naming, name)
+                entry_list(f, s, entries, naming, name, true)
             }
         }
     } else {
         ui.EmptyState("Files is starting…", icon: .folder, action: "Refresh") {
             on act: refresh(f)
+        }
+    }
+}
+
+/// Preview one of the selected entries without changing the set used by file operations.
+action preview_choice(f: Files, target: Text) uses files {
+    if let s = f.sessions.first() {
+        let chosen = selected_rows(s, visible_entries(s))
+        if chosen.len() > 1 {
+            if let entry = chosen.find(e -> e.path == target) {
+                s.selected = entry.path
+                inspect(f, entry.path)
+            }
         }
     }
 }
@@ -3357,8 +3371,10 @@ view folder_contents(f: Files) {
 view selection_preview(f: Files) {
     if let s = f.sessions.first() {
         let rows = visible_entries(s)
-        let active = active_path(s, selected_rows(s, rows).map(e -> e.path))
-        if let e = rows.find(row -> row.path == active) {
+        let chosen = selected_rows(s, rows)
+        let paths = chosen.map(e -> e.path)
+        let active = active_path(s, paths)
+        if let e = chosen.find(row -> row.path == active) {
             stack(gap: .section, padding: .section, fill) {
                 selected_file(f, e)
                 let thumbnail = picture_url(s, e)
@@ -3382,6 +3398,41 @@ view selection_preview(f: Files) {
                     } else {
                         row(fill, align: .center, distribute: .center) {
                             entry_art(e, 1)
+                        }
+                    }
+                }
+                if chosen.len() > 1 {
+                    let index = paths.index_of(active) ?? 0
+                    let count = chosen.len()
+                    let before = if index == 0 { count - 1 } else { index - 1 }
+                    let after = if index + 1 == count { 0 } else { index + 1 }
+                    row(align: .center, distribute: .center, gap: .related) {
+                        ui.Button(
+                            "Previous item",
+                            icon: .chevron_left,
+                            icon_only: true,
+                            role: .plain,
+                            description: chosen.at(before)?.name ?? "",
+                        ) {
+                            on press: preview_choice(f, paths.at(before) ?? "")
+                        }
+                        row(max: 6rem, distribute: .center, fill) {
+                            ui.Text(
+                                "{index + 1} of {count}",
+                                role: .caption,
+                                secondary: true,
+                                lines: 1,
+                                truncate,
+                            )
+                        }
+                        ui.Button(
+                            "Next item",
+                            icon: .chevron_right,
+                            icon_only: true,
+                            role: .plain,
+                            description: chosen.at(after)?.name ?? "",
+                        ) {
+                            on press: preview_choice(f, paths.at(after) ?? "")
                         }
                     }
                 }
@@ -3661,7 +3712,7 @@ view files(f: Files) {
                                 entry_grid(f, s, visible, acted_on(f))
                             }
                         } else {
-                            entry_list(f, s, visible, naming, name)
+                            entry_list(f, s, visible, naming, name, false)
                         }
                     } else if let l = listing {
                         if l.error != "" and visible.is_empty() {
@@ -3702,7 +3753,7 @@ view files(f: Files) {
                                 entry_grid(f, s, visible, acted_on(f))
                             }
                         } else {
-                            entry_list(f, s, visible, naming, name)
+                            entry_list(f, s, visible, naming, name, false)
                         }
                     } else {
                         ui.EmptyState("Reading “{name_of(s.here)}”…", icon: .folder)
@@ -4536,10 +4587,12 @@ view entry_list(
     entries: List<Entry>,
     naming: State<Text>,
     name: State<Text>,
+    canvas: Bool,
 ) {
     let chosen = if workspace_place(s.here) {
         selected_rows(s, entries).map(e -> e.path)
     } else { s.chosen }
+    let preview = if canvas and chosen.len() > 1 { active_path(s, chosen) } else { "" }
     // A move can leave the list tracking a destination in another folder.
     // That path has no row here and never joins a drag or selection command.
     let tracked = if workspace_place(s.here) and chosen.is_empty() {
@@ -4566,10 +4619,10 @@ view entry_list(
                             // Held over the row, the folder opens under the hand carrying the
                             // file, so it can be let go among what is inside.
                             on hover: go(f, e.path, carrying: true)
-                            entry_row(f, s, e, s.zoom == 0)
+                            entry_row(f, s, e, s.zoom == 0, preview == e.path)
                         }
                     } else {
-                        entry_row(f, s, e, s.zoom == 0)
+                        entry_row(f, s, e, s.zoom == 0, preview == e.path)
                     }
                 }
                 menu: {
@@ -5001,9 +5054,10 @@ view cloud_panel(f: Files, s: Session, c: Cloud) {
 
 /// One entry's row: what it is called, what it holds and when it changed, opening it when pressed.
 /// `smaller` draws it as one quiet line, as the smaller zoom step does.
-view entry_row(f: Files, s: Session, e: Entry, smaller: Bool) {
+view entry_row(f: Files, s: Session, e: Entry, smaller: Bool, previewed: Bool) {
     ui.ListRow(
         title: e.name,
+        emphasized: previewed,
         icon: if e.folder { .folder },
         file_icon: not e.folder,
         picture: if smaller { "" } else { picture_url(s, e) },
@@ -5366,7 +5420,7 @@ view entry_columns(
             row(padding: .tight) {
                 text(name_of(s.here), role: .caption, secondary: true)
             }
-            entry_list(f, s, entries, naming, name)
+            entry_list(f, s, entries, naming, name, false)
         }
         stack(fill: 1.0) {
             if let e = picked {

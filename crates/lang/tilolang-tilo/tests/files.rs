@@ -1403,7 +1403,7 @@ fn a_device_path_in_the_workspaces_mount_opens_that_folder() {
         "the file inside it stands in its folder: {words:?}"
     );
     assert!(
-        words.iter().any(|text| text == "Text"),
+        words.iter().any(|text| text == "Markdown"),
         "the inspector shows the file itself, not the folder: {words:?}"
     );
     assert!(
@@ -2036,6 +2036,64 @@ fn a_quick_copy_never_flashes_a_transfer_row_but_a_failed_one_says_why() {
         "a quick failure says why: {:?}",
         shown(&mut window)
     );
+}
+
+#[test]
+fn canvas_preview_cycles_through_the_choice_without_changing_it() {
+    let app = Files::new();
+    let home = &app.disk.home;
+    write(home, "Field/a.txt", "Low tide");
+    write(home, "Field/b.txt", "Unselected");
+    write(home, "Field/c.txt", "High tide");
+    write(home, "Field/d.txt", "Slack water");
+    app.call("arrive", vec![app.root_value()]);
+    app.call("go", vec![app.root_value(), Files::text("~/Field")]);
+    let paths = ["~/Field/a.txt", "~/Field/c.txt", "~/Field/d.txt"];
+    app.call(
+        "choose",
+        vec![
+            app.root_value(),
+            Value::List(paths.into_iter().map(Files::text).collect()),
+        ],
+    );
+    let mut canvas = files_view(&app, "selection_preview");
+    let mut list = files_view(&app, "folder_contents");
+    assert!(has(&mut canvas, "Slack water"));
+    let control = |view: &mut ViewInstance, label: &str| {
+        nodes_of(view, "ui.Button")
+            .into_iter()
+            .find(|node| node.props.get("label") == Some(&Files::text(label)))
+            .expect("the preview has navigation controls")
+            .key
+    };
+    for (label, body, name) in [
+        ("Next item", "Low tide", "a.txt"),
+        ("Next item", "High tide", "c.txt"),
+        ("Previous item", "Low tide", "a.txt"),
+        ("Previous item", "Slack water", "d.txt"),
+    ] {
+        let key = control(&mut canvas, label);
+        canvas
+            .fire_answering(&app.host, &me(), &key, "press")
+            .unwrap();
+        canvas.poll_patches().unwrap();
+        list.poll_patches().unwrap();
+        assert!(has(&mut canvas, body), "{:?}", shown(&mut canvas));
+        assert_eq!(chosen_in(&mut list), paths);
+        let active: Vec<_> = nodes_of(&mut list, "ui.ListRow")
+            .into_iter()
+            .filter(|row| row.props.get("emphasized") == Some(&Value::Bool(true)))
+            .map(|row| row.props["title"].clone())
+            .collect();
+        assert_eq!(active, [Files::text(name)]);
+    }
+    let next = control(&mut canvas, "Next item");
+    let held = canvas.event_action_now(&next, "press").unwrap();
+    app.call("clear_selection", vec![app.root_value()]);
+    canvas.invoke(&held).unwrap();
+    canvas.poll_patches().unwrap();
+    assert!(has(&mut canvas, "Select an item"));
+    assert!(!has(&mut canvas, "Next item"));
 }
 
 #[test]
@@ -4037,7 +4095,7 @@ fn workspace_folder_creation_needs_a_destination() {
     check_creation(
         &Files::new(),
         ["New folder", "New file", "This folder is empty"],
-        "No recent files shown",
+        "No recent files",
     );
 }
 
@@ -4053,7 +4111,7 @@ fn workspace_folder_creation_in_german() {
     check_creation(
         &app,
         ["Neuer Ordner", "Neue Datei", "Dieser Ordner ist leer"],
-        "Keine zuletzt geöffneten Dateien angezeigt",
+        "Keine zuletzt geöffneten Dateien",
     );
 }
 

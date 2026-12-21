@@ -624,7 +624,7 @@ d-qfj1tkgq = Geprüft
     .w-version-history = Versionsverlauf…
 
 d-wduoe4ej = Ausgewählt
-    .doc = Die Einträge, die die Person gewählt hat, nach ihren Pfaden; der Eintrag, den die Inspektion zuletzt unter ihnen zeigt; leer, solange nichts gewählt ist.
+    .doc = Die ausgewählten Pfade. Beim Blättern durch die Vorschau bleibt die Auswahl erhalten.
 
 d-7olvoh4d = Auswählen
     .doc = Die Einträge, die die Liste als gewählt meldet, in der Reihenfolge, in der sie stehen.
@@ -692,6 +692,7 @@ d-809samc3 = Art von
     .w-folder = Ordner
     .w-image = Bild
     .w-text = Text
+    .w-markdown = Markdown
     .w-file = Datei
     .w-file-2 =  Datei
 
@@ -1712,7 +1713,15 @@ d-kv3rtqcz = Neben der Liste
 d-rvw5eitk = Ausgewählte Datei
     .w-open = Öffnen
 
+d-yasxb24q = Vorschau anzeigen
+    .doc = Zeigt einen ausgewählten Eintrag an, ohne die Auswahl für Dateiaktionen zu ändern.
+
+d-yasxb24q-target = Ziel
+
 d-2iqjwbud = Vorschau der Auswahl
+    .w-previous-item = Vorheriger Eintrag
+    .w-of = { $value } von { $count }
+    .w-next-item = Nächster Eintrag
     .w-select-an-item = Eintrag auswählen
     .w-choose-a-file-or-folder-to = Wähle eine Datei oder einen Ordner für die Vorschau.
     .w-files-is-starting = Dateien startet…
