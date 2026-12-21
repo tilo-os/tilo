@@ -49,12 +49,24 @@ class InstalledDesktopTabs(unittest.TestCase):
             client.check_launch(store, 0, "App Store", ("Steam", "Only built for x86_64"))
         self.assertEqual(bus.call_count, 3)
 
+    def test_history_needs_actions_and_a_count_in_one_snapshot(self):
+        shell = client.AtspiClient("fixture", "session")
+        count = {"/count": ("1,200 changes", [])}
+        action = {"/change": ("Actions for this change", [])}
+        with patch.object(client, "window_nodes", side_effect=[count, action, count | action]):
+            self.assertIsNone(client.history_count(shell))
+            self.assertIsNone(client.history_count(shell))
+            self.assertEqual(client.history_count(shell), 1200)
+
     def test_browser_replaces_its_field_before_the_first_frame_takes_focus(self):
         browser = client.AtspiClient("fixture", "session@/duplicate")
-        frames = [{path: (client.ADDRESS_FIELD, [])} for path in ("/initial", "/mapped")]
+        frames = [
+            {"/label": (client.ADDRESS_FIELD, [])},
+            *[{path: (client.ADDRESS_FIELD, ["org.a11y.atspi.EditableText"])}
+              for path in ("/initial", "/mapped")],
+        ]
         with (
             patch.object(client, "window_nodes", side_effect=frames),
-            patch.object(browser, "interfaces", return_value="org.a11y.atspi.EditableText"),
             patch.object(browser, "call") as focus,
             patch.object(browser, "focused", side_effect=lambda path: path == "/mapped"),
             patch.object(client.time, "sleep"),

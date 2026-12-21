@@ -1024,18 +1024,28 @@ def wait_for_keyboard_focus(client: AtspiClient, field: str, timeout: float) -> 
     previous = None
     while True:
         try:
-            target = next(
-                (path for path, name in app_labels(client).items()
-                 if is_typing_target(client, path, name, field)),
-                None,
-            )
+            if client.root == ROOT_PATH:
+                target = next(
+                    (path for path, name in app_labels(client).items()
+                     if is_typing_target(client, path, name, field)),
+                    None,
+                )
+                missing = "not present"
+            else:
+                # The first layout can replace the field. Match its name
+                # and editable interface in the same window snapshot.
+                nodes = window_nodes(client)
+                editable = [path for path, (_, interfaces) in nodes.items()
+                            if "org.a11y.atspi.EditableText" in interfaces]
+                target = next((path for path in editable if nodes[path][0] == field), None)
+                missing = f"not present among {len(nodes)} nodes ({len(editable)} editable)"
             if target is not None:
                 if target != previous:
                     client.call(target, "org.a11y.atspi.Component.GrabFocus", check=False)
                 if client.focused(target):
                     return
             previous = target
-            what = "not present" if target is None else "not focused"
+            what = missing if target is None else "not focused"
         except CheckError as error:
             what = str(error)
         if time.monotonic() >= deadline:
@@ -1517,6 +1527,16 @@ def wait_for_log_line(start: int, needle: str, subject: str, timeout: float) -> 
         time.sleep(POLL_SECONDS * 4)
 
 
+def history_count(shell: AtspiClient) -> int | None:
+    """The number shown once History offers actions in the same frame."""
+    labels = [name for name, _ in window_nodes(shell).values()]
+    if "Actions for this change" in labels:
+        for label in labels:
+            if count := re.fullmatch(r"([1-9][0-9]*(?:,[0-9]{3})*) changes?", label):
+                return int(count[1].replace(",", ""))
+    return None
+
+
 def reopen_history(address: str, app_name: str, package: str, expect_text: str) -> None:
     """Open APP_NAME again on the document typed into before, require that it shows
     EXPECT_TEXT, then time the window action until History lists changes."""
@@ -1542,19 +1562,22 @@ def reopen_history(address: str, app_name: str, package: str, expect_text: str) 
                 texts = text_nodes(client)
             except CheckError:
                 texts = {}
-        _, chrome = single_window_chrome(client)
-        tree = shell_tree(chrome)
-        # GetItems reads all labels in one round trip. Walking the tree via
-        # gdbus takes seconds and would measure the inspector instead of History.
+        shell, chrome = single_window_chrome(client)
+        # Find the button before measuring the press. History belongs to
+        # the shell and can open in a new surface on the same connection.
+        lookup = time.monotonic()
+        buttons = chrome.clickable(shell_tree(chrome), HISTORY_BUTTON)
         started = time.monotonic()
-        chrome.click(tree, HISTORY_BUTTON)
+        chrome.activate(buttons, HISTORY_BUTTON, rendered=False)
+        pressed = time.monotonic()
+        reads = 0
         while time.monotonic() - started < START_TIMEOUT_SECONDS:
-            cache = client.call("/org/a11y/atspi/cache", "org.a11y.atspi.Cache.GetItems")
-            count = re.search(r"], '([1-9][0-9]*(?:,[0-9]{3})*) changes?',", cache)
-            if count and "], 'Actions for this change'," in cache:
+            reads += 1
+            if changes := history_count(shell):
                 elapsed = round((time.monotonic() - started) * 1000)
-                changes = count[1].replace(",", "")
-                print(f"AT-SPI History app={package} changes={changes} ms={elapsed}")
+                print(f"AT-SPI History app={package} changes={changes} ms={elapsed} "
+                      f"lookup_ms={round((started - lookup) * 1000)} "
+                      f"press_ms={round((pressed - started) * 1000)} reads={reads}")
                 break
             time.sleep(POLL_SECONDS)
         else:
