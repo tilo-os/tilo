@@ -3558,23 +3558,26 @@ template view task_body(t: Task) {
                         on press: set_time(t)
                     }
                 }
-                ui.MenuButton(
-                    t.project?.name ?? "Project",
-                    icon: .folder,
-                    size: .small,
-                    role: .bar,
-                ) {
-                    ui.MenuItem(
-                        "No project",
-                        icon: .circle_minus,
-                        checked: t.project == .none,
-                        disabled: t.project == .none,
+                row(gap: .tight, align: .center, wrap: true) {
+                    ui.Text("#{t.number}", role: .caption, secondary: true)
+                    ui.MenuButton(
+                        t.project?.name ?? "Project",
+                        icon: .folder,
+                        size: .small,
+                        role: .bar,
                     ) {
-                        on choose: unfile(t)
-                    }
-                    for p in tasks.projects {
-                        ui.MenuItem(p.name, icon: .folder, checked: t.project == p) {
-                            on choose: file(t, p)
+                        ui.MenuItem(
+                            "No project",
+                            icon: .circle_minus,
+                            checked: t.project == .none,
+                            disabled: t.project == .none,
+                        ) {
+                            on choose: unfile(t)
+                        }
+                        for p in tasks.projects {
+                            ui.MenuItem(p.name, icon: .folder, checked: t.project == p) {
+                                on choose: file(t, p)
+                            }
                         }
                     }
                 }
@@ -3611,7 +3614,6 @@ template view task_body(t: Task) {
                         on choose: remind_clear(t)
                     }
                 }
-                ui.Text("#{t.number}", role: .caption, secondary: true)
             }
             if not t.related.is_empty() {
                 section("Related") {
@@ -3660,36 +3662,31 @@ template view task_body(t: Task) {
             stack(gap: .related) {
                 let direct = tasks.items.filter(x -> x.parent == t)
                 if not direct.is_empty() {
-                    section("Subtasks") {
-                        let kids = tasks.items.descendants(t, .parent)
+                    let kids = tasks.items.descendants(t, .parent)
+                    row(gap: .tight, align: .center) {
+                        ui.Text("Subtasks", role: .heading, fill)
                         if let total = direct.counted() {
                             let completed = direct.count(x -> closed(x.status))
-                            row(gap: .related, align: .center) {
-                                ui.ProgressBar(
-                                    value: completed.to_float() / total.to_float(),
-                                    accessible_name: "Subtasks",
-                                    fill,
-                                )
-                                text("{completed}/{total}", role: .caption, secondary: true)
-                            }
+                            ui.ProgressRing(
+                                completed.to_float() / total.to_float(),
+                                size: .small,
+                                caption: "Subtasks",
+                            )
+                            text("{completed}/{total}", role: .caption, secondary: true)
                         }
-                        std.outline(
-                            "Subtasks",
-                            kids,
-                            x -> x.parent,
-                            x -> x.title,
-                            "No subtasks yet",
-                            (moved, parent, before) -> move_to(
-                                moved,
-                                parent,
-                                before,
-                            ),
-                            x -> check(x),
-                            progress: x -> subtask_count(x),
-                            fill: false,
-                        ) { (x, under) ->
-                            task_outline_row(x, t.project, under)
-                        }
+                    }
+                    std.outline(
+                        "Subtasks",
+                        kids,
+                        x -> x.parent,
+                        x -> x.title,
+                        "No subtasks yet",
+                        (moved, parent, before) -> move_to(moved, parent, before),
+                        x -> check(x),
+                        progress: x -> subtask_count(x),
+                        fill: false,
+                    ) { (x, under) ->
+                        task_outline_row(x, t.project, under)
                     }
                 }
                 // A subtask is a task from its first character: the entry makes one with what
