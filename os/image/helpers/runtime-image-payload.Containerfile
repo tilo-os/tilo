@@ -6,6 +6,9 @@
 # /signatures, so the runtimes' bytes are the same layer in every build that
 # bakes the same runtimes, and only the signatures' small one is new.
 FROM ${BASE_REF} AS runtime-image-payload
+# The greeter also takes translations into the initramfs. Give files staged
+# by t and those generated inside the packaging VM the same timestamp.
+ARG SOURCE_DATE_EPOCH=0
 # Buildah keys a RUN by its instruction and the layer below, not by what a bind mount from
 # another stage holds, so this RUN would be served from an earlier build's cache however the
 # runtimes changed. Copying the digest of the payload's files first keys it on them.
@@ -26,6 +29,7 @@ RUN --network=none \
     && cp /tilo-runtime-publisher.hex /image/usr/share/tilo/runtime-bundle-publisher.hex \
     && cp /tilo-browser-runtime-publisher.hex /image/usr/share/tilo/browser-runtime-publisher.hex \
     && cp -a /tilo-language-packs /image/usr/share/tilo/language-packs \
+    && find /image/usr/share/tilo/language-packs -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} + \
     && fonts="/image/usr/lib/tilo-runtime/$(cat /tilo-runtime-version)/lib/fonts" \
     && catalog="$(sha256sum "$fonts/manifest.toml" | cut -d ' ' -f1)" \
     && python3 /tilo-src/tools/font-catalog.py link "$fonts" \
