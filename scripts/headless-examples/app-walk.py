@@ -4557,6 +4557,12 @@ class Walk:
                 found = control(self.session, wanted)
                 return found if found is not None and drawn(found) else None
 
+            # A background job's result appears in place. Opening the sidebar
+            # cannot reveal it and can hide the progress we want to observe.
+            if "within" in value:
+                target = until_shown(f"the control {wanted!r} to be drawn", shown,
+                                     float(value["within"]))
+                return {"shown": wanted, **self.identity(target)}
             try:
                 target = until_shown(f"the control {wanted!r} to be drawn", shown,
                                      self.SHOWN_BEHIND_SIDEBAR_WITHIN)

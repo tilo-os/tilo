@@ -6024,6 +6024,12 @@ class AControlBehindANarrowWindowsSidebar(unittest.TestCase):
                          "the window's Show sidebar is pressed where it stands, then the "
                          "place behind it where it draws: presses are a pointer's")
 
+    def test_waiting_for_a_job_result_leaves_the_sidebar_alone(self):
+        session = self.Session()
+        with self.assertRaisesRegex(walk.Failed, "timed out"):
+            self.walk_with(session).op_wait_for({"shown": "Import complete", "within": 0.05})
+        self.assertEqual(session.clicks, [])
+
     def test_a_wait_for_a_control_behind_the_sidebar_opens_it_then_finds_it(self):
         session = self.Session()
         found = self.walk_with(session).op_wait_for({"shown": "Sub-agents"})

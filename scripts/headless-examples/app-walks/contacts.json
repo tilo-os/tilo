@@ -693,6 +693,7 @@
         },
         {
           "wait_for": {
+            "within": 120,
             "shown": {
               "prefix": "Imported 10000 contacts"
             }
