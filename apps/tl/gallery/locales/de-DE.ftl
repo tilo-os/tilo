@@ -749,9 +749,9 @@ d-rygoropv = Rahmenteile
     .w-pinned = Angeheftet
     .w-pinned-stacked = Angeheftet, gestapelt
     .w-drag-source-and-drop-target = Ziehquelle und Ablageziel
-    .w-a-view-picked-up-and-carried = Eine Ansicht, aufgenommen und zu einem Ziel getragen, das sie nimmt.
+    .w-drag-a-pinned-app-to-the = Ziehe eine angeheftete App auf die Karte, um die Dock-Vorschau zu sehen.
     .w-a-drop-target = Ein Ablageziel
-    .w-a-pinned-app-let-go-over = Eine angeheftete App, die über dieser Karte losgelassen wird, wird hier aufgenommen.
+    .w-the-preview-shows-the-selected-app = Die Vorschau zeigt die ausgewählte App, laufende Apps und die Anzahl ungelesener Nachrichten.
     .w-section-divider = Abschnittstrenner
     .w-the-line-a-conversation-marks-its = Die Linie, mit der eine Unterhaltung ihre erste ungelesene Nachricht markiert.
 

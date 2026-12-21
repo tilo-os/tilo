@@ -17,6 +17,7 @@ type Pinned (noun: "pinned app") {
 /// The shell's page: each kind in a section of its own.
 view shell_parts(g: Gallery) {
     state last: Text = ""
+    state received: Text = ""
     ui.Text(
         "The parts a bar or a dock is made of: its ground, its tabs, its chips and what it drags.",
         role: .caption,
@@ -162,20 +163,30 @@ view shell_parts(g: Gallery) {
                 }
             }
         }
-        part(
-            "Drag source and drop target",
-            "A view picked up and carried to a target that takes it.",
-        ) {
+        part("Drag source and drop target", "Drag a pinned app to the card to preview the dock.") {
             for pinned in g.chrome_apps {
-                ui.DragSource(pinned.id(), title: pinned.title) {
+                ui.DragSource(
+                    pinned.id(),
+                    title: pinned.title,
+                    preview_tiles: g.chrome_apps.map(p -> p.kind.icon() ?? "app-window"),
+                ) {
+                    marks: {
+                        for item in g.chrome_apps {
+                            ui.DragMark(
+                                count: if item.kind == .mail { 3 },
+                                running: item.kind == .notes,
+                                selected: item.id() == pinned.id(),
+                            )
+                        }
+                    }
                     ui.ListRow(pinned.title, icon: pinned.kind.icon())
                 }
             }
-            ui.DropTarget {
-                on drop(target: host.Resource): dropped(last, target)
-                ui.Card(title: "A drop target") {
+            ui.DropTarget(guide_for: g.chrome_apps.map(p -> p.id()), guide_end: true) {
+                on drop(target: host.Resource): dropped(received, target)
+                ui.Card(title: if received == "" { "A drop target" } else { received }) {
                     ui.Text(
-                        "A pinned app let go over this card is taken here.",
+                        "The preview shows the selected app, running apps and unread counts.",
                         role: .caption,
                         secondary: true,
                     )
