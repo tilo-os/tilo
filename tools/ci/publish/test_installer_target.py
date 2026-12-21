@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -14,6 +16,44 @@ class InstallerRelease(unittest.TestCase):
         self.file = self.root / "pin.json"
         self.pin = dict(generation=12, source_revision="a" * 40, index="sha256:" + "b" * 64,
                         aarch64="sha256:" + "c" * 64, x86_64="sha256:" + "d" * 64)
+
+    def test_offline_proof_follows_the_envelope_not_its_position(self):
+        blobs = self.root / "blobs" / "sha256"
+        blobs.mkdir(parents=True)
+        layers = []
+        for arch in installer.ARCHES:
+            folder = self.root / arch
+            folder.mkdir()
+            envelope = arch.encode()
+            bundle = dict(base64Signature=base64.b64encode(envelope).decode(), rekorBundle={"arch": arch})
+            (folder / "attestation.bundle.json").write_text(json.dumps(bundle))
+            (folder / "attestation.json").write_bytes(envelope + b"\n")
+            layers.append({"digest": "sha256:" + hashlib.sha256(envelope).hexdigest()})
+        proofs = installer.rekor_proofs(self.root)
+        (folder / "attestation.json").write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            installer.rekor_proofs(self.root)
+
+        manifest = json.dumps({"layers": [{"digest": self.pin["index"]}, layers[0]]}).encode()
+        old = hashlib.sha256(manifest).hexdigest()
+        (blobs / old).write_bytes(manifest)
+        image = {"digest": self.pin["aarch64"]}
+        attachment = {"annotations": {"kind": "dev.cosignproject.cosign/atts"}, "digest": "sha256:" + old}
+        index = self.root / "index.json"
+        index.write_text(json.dumps({"manifests": [image, attachment]}))
+        with self.assertRaises(ValueError):
+            installer.include_rekor_proof(self.root, {})
+        installer.include_rekor_proof(self.root, proofs)
+        saved, updated = installer.read(index)["manifests"]
+        self.assertEqual(saved, image)
+        blob = blobs / updated["digest"].split(":")[1]
+        self.assertEqual(list(blobs.iterdir()), [blob])
+        self.assertEqual(updated["size"], blob.stat().st_size)
+        self.assertEqual(blob.name, hashlib.sha256(blob.read_bytes()).hexdigest())
+        other, selected = installer.read(blob)["layers"]
+        self.assertNotIn("annotations", other)
+        proof = json.loads(selected["annotations"]["dev.sigstore.cosign/bundle"])
+        self.assertEqual(proof, {"arch": "aarch64"})
 
     def test_vm_only_build_cannot_be_signed(self):
         installer.prepare(None, "aarch64", self.root)

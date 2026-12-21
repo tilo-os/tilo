@@ -266,12 +266,22 @@ testing is possible. The release catalogue refuses these builds before signing.
    repository root run
    `python3 -I tools/ci/publish/installer_target.py from-receipts /path/to/os-release`.
    Review the printed generation, source revision and three digests against
-   the release, then commit the object in `installer-target.json`. If a tag
+   the release, then save the object in `installer-target.json`. If a tag
    already existed, use the original publication receipts. Keep private
    firmware and board-specific images out of this file.
+
+   Retrieve the same run's `sign-os-release` outputs. Image signatures
+   carry their Rekor proofs in the registry, but the attached provenance
+   envelopes need their proofs from the signing step. Run
+   `python3 -I tools/ci/publish/installer_target.py rekor-proofs /path/to/signed/os-release`
+   and save the result beside the pin as `installer-target.rekor.json`.
+   Commit both files together. Only public log entries are needed. Each
+   entry is selected by the digest of the signed envelope. A proof from
+   another build cannot satisfy the offline check.
 2. Run `t test medium/target-aarch64 medium/target-x86_64`. Each job verifies
    the index and child signatures, build provenance, generation and revision
-   before saving the offline transport. A missing signature or a failed fetch
+   and checks the saved signature and provenance offline with the system's
+   Rekor key. A missing signature or a failed fetch
    stops assembly. Both the raw image and USB-free bundle come from the same
    disk with that transport and a sealed copy of its expected identity.
 3. Run `t test medium/cycle-aarch64 medium/cycle-x86_64 medium/imager-aarch64 medium/imager-x86_64`.

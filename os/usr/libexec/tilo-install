@@ -1140,7 +1140,10 @@ if [ -e "$target_pin" ] || [ -L "$target_pin" ] \
     || [ -e /var/lib/tilo-installer/target-oci ] \
     || [ -L /var/lib/tilo-installer/target-oci ]; then
   phase verify-target
-  /usr/libexec/tilo-installer-offline-target verify >/dev/null \
+  # Use the same Rekor key as the installed system. The live root has
+  # neither a writable home nor a network connection to refresh TUF.
+  SIGSTORE_REKOR_PUBLIC_KEY=/usr/share/tilo/release/rekor.pub \
+    /usr/libexec/tilo-installer-offline-target verify >/dev/null \
     || die "preloaded signed target failed verification"
   offline_facts="$(/usr/libexec/tilo-installer-offline-target receipt)" \
     || die "preloaded signed target has no verified receipt"
