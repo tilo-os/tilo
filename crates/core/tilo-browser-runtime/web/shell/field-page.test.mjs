@@ -5437,9 +5437,11 @@ test('the compact shelf fits pins and a running app at both ends without losing 
     '<div class="w-scroll strip across"><div class="w-row" style="gap:0"><div class="w-drag-run" data-reorder data-gapless>' +
     Array.from({length:5}, (_,i) => '<div class="w-part" data-run-item>' + tile(i) + '</div>').join('') +
     '</div>' + tile(5) + '</div></div></div>';
+  const resized = ['large', 'regular', 'small'].map(size =>
+    body.replaceAll('zoom:1', 'zoom:.8').replaceAll('tile large', 'tile ' + size)).join('');
   const tab = await fixture(t, `
     export default function init() {}
-    export function web_open_app() { return JSON.stringify({ok:true, handle:1, body:${JSON.stringify(body)}}); }
+    export function web_open_app() { return JSON.stringify({ok:true, handle:1, body:${JSON.stringify(body + resized)}}); }
     export function web_close_app() {}
   `);
   await tab.send('Emulation.setDeviceMetricsOverride', {width:320,height:640,deviceScaleFactor:1,mobile:false});
@@ -5462,6 +5464,17 @@ test('the compact shelf fits pins and a running app at both ends without losing 
           [r.left+2, r.right-2].every(x => el.contains(document.elementFromPoint(x, r.top+r.height/2)));
       });
     })()`), true, edge);
+    // Resizing the art down to 80% must not leave dead areas between
+    // neighbours. Probe both axes at the edges of a finger-sized tap.
+    assert.deepEqual(await tab.evaluate(`[...document.querySelectorAll('.w-scroll')].slice(1).map(strip => {
+      strip.parentElement.dataset.edge = '${edge}';
+      return strip.scrollWidth <= strip.clientWidth && [...strip.querySelectorAll('button')].every(button => {
+        const r = button.getBoundingClientRect();
+        const x = r.x + r.width / 2, y = r.y + r.height / 2;
+        return r.width < 36 && [-21, 21].every(d =>
+          button.contains(document.elementFromPoint(x + d, y)) && button.contains(document.elementFromPoint(x, y + d)));
+      });
+    })`), [true, true, true], edge);
   }
 });
 

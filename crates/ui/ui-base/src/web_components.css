@@ -7649,18 +7649,17 @@ dialog.w-emoji-pane {
   --compact-space: 2.5px;
   --compact-inset: 2px var(--compact-space) 6px;
   &[data-edge="top"] { --compact-inset: 6px var(--compact-space) 2px; }
-  @media (any-pointer: coarse) {
-    --compact-space: 1.5px;
-    --dock-foot: 5px;
-    --compact-inset: 1px var(--compact-space) var(--dock-foot);
-    &[data-edge="top"] { --compact-inset: var(--dock-foot) var(--compact-space) 1px; }
-  }
   & .w-magnify.tiled:not(.vertical,[data-landing]):has(> .w-btn.tile.large) {
-    --space: var(--compact-space);
-    --tile-inset: var(--compact-inset);
+    @media not (any-pointer: coarse) {
+      --space: var(--compact-space);
+      --tile-inset: var(--compact-inset);
+    }
     @media (any-pointer: coarse) {
       /* Leave air between the faces while keeping the whole button
          tappable. Keep the counter clear of its neighbour and the rim. */
+      --touch-face: 44px;
+      --touch-space: 1.5px;
+      --touch-inner: 1px;
       &::before { margin: 3px; }
       & > .w-btn.tile.large {
         width: 44px; height: 44px;
@@ -7670,16 +7669,32 @@ dialog.w-emoji-pane {
     }
   }
 }
+/* Resizing changes the artwork. Keep the tap area around its centre
+   even at 80% zoom. Share the added padding with the button hit test
+   and keep the running mark on the outside edge of the slot. */
+@media (any-pointer: coarse) {
+  .w-chrome-body.rounded .w-magnify.tiled:not([data-landing]) {
+    /* One extra pixel absorbs rounding of adjacent fractional slots. */
+    --tap-pad: calc((45px / var(--edge-zoom, 1) - var(--touch-face, var(--face))) / 2);
+    --space: max(var(--touch-space, 4px), var(--tap-pad));
+    --tile-inner: max(var(--touch-inner, 2px), var(--tap-pad));
+    --dock-foot: max(var(--touch-inner, 2px) + 4px, var(--tap-pad));
+    --tile-inset: var(--tile-inner) var(--space) var(--dock-foot);
+    [data-edge="top"] & { --tile-inset: var(--dock-foot) var(--space) var(--tile-inner); }
+    [data-edge="leading"] & { --tile-inset: var(--space) var(--tile-inner) var(--space) var(--dock-foot); }
+    [data-edge="trailing"] & { --tile-inset: var(--space) var(--dock-foot) var(--space) var(--tile-inner); }
+  }
+}
 /* The highlighted shortcut owns the padding beside its face. Extend the
    button's hit area without moving its art, counter or focus ring. When
    the wave borrows padding, return that space to the adjacent shortcut. */
 .w-chrome-body .w-magnify.tiled:not([data-landing]) > .w-btn.tile::after {
   content: ""; position: absolute;
   --reach: calc(var(--space, 4px) * (var(--dock-pack, 0) / (1 + var(--dock-lift, 0)) - 1));
-  inset: 0 var(--reach);
+  inset: calc(-1 * var(--tile-inner, 0px)) var(--reach);
 }
 .w-chrome-body .w-magnify.tiled:where(.vertical):not([data-landing]) > .w-btn.tile::after {
-  inset: var(--reach) 0;
+  inset: var(--reach) calc(-1 * var(--tile-inner, 0px));
 }
 /* A stretching shelf magnifies the face while the hit padding beside
    it stays at its original size, less any space lent to the wave. */

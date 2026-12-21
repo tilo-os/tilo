@@ -2625,14 +2625,14 @@ function packageAudio(surface, read, send, notify) {
 // shelf can be inset from the screen, but the pointer should reach the
 // same shortcut at the last pixel without measuring on pointer moves.
 function prepareDockEdges(root) {
-  for (const body of root.querySelectorAll('.w-chrome-body[data-reserve]:has(.w-magnify)')) {
+  for (const body of root.querySelectorAll('.w-chrome-body:has(.w-magnify)')) {
     const edge = body.dataset.edge;
     const side = edge === 'leading' || edge === 'trailing';
     const band = side && body.parentElement?.matches('.w-layer > .w-col[data-at="center"]')
       ? body.parentElement.parentElement.parentElement : body.parentElement;
     const padding = side ? (edge === 'leading' ? 'paddingLeft' : 'paddingRight')
       : edge === 'top' ? 'paddingTop' : 'paddingBottom';
-    if (band?.matches('.w-row,.w-col') && band.style[padding]) {
+    if (body.hasAttribute('data-reserve') && band?.matches('.w-row,.w-col') && band.style[padding]) {
       body.style.setProperty('--edge-inset', band.style[padding]);
     }
     for (const tile of body.querySelectorAll('.w-magnify')) {
