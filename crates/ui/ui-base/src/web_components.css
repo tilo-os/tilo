@@ -487,6 +487,8 @@ html, body {
     padding-inline: 4px;
     gap: 4px;
   }
+}
+@container draft-pane (width < 430px) {
   /* With only two pickers, give the model name the space taken by
      the second decorative icon. Keep the effort setting readable. */
   .w-docked-foot .w-row:has(> textarea.w-rich-input) + .w-row:has(> .w-menu-wrap ~ .w-menu-wrap):not(:has(
@@ -498,7 +500,7 @@ html, body {
     & > .w-menu-wrap:has(+ .w-menu-wrap > .w-btn.icon-only) > .w-btn {
       padding-inline: 10px; gap: 6px; font-size: 13px;
     }
-    & > .w-menu-wrap ~ .w-menu-wrap > .w-btn:not(.icon-only) > .tilo-glyph:has(+ span:not(:empty)) {
+    & > .w-menu-wrap ~ .w-menu-wrap > .w-btn:where(:not(.icon-only)) > .tilo-glyph:where(:has(+ span:not(:empty))) {
       display: none;
     }
   }
@@ -573,7 +575,7 @@ html, body {
    Keep one line of controls when every picker has a glyph. Keep their
    names for assistive technology and the full draft width for extra tools. */
 @container draft-pane (height < 330px) and (320px <= width < 540px) {
-  .w-nav-main .w-conversation + .w-docked-foot { padding-inline: 12px; }
+  .w-nav-main .w-docked-foot:has(textarea.w-rich-input) { padding-inline: 12px; }
   .w-conversation + .w-docked-foot .w-col:has(> .w-row > textarea.w-rich-input + .w-btn.icon-only:last-child):has(
     > .w-row + .w-row > .w-menu-wrap
   ):not(:has(
@@ -603,6 +605,50 @@ html, body {
         padding: 0;
         & > .tilo-glyph { display: block; width: 18px; height: 18px; }
         & > span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; }
+      }
+    }
+  }
+}
+
+/* Let the question use the whole line. Keep Send beside the pickers even
+   when the keyboard folds the composer into a single row. Leave the field
+   and its submit action together in focus order. */
+@container draft-pane (width >= 320px) {
+  .w-docked-foot .w-col:has(
+    > .w-row > textarea.w-rich-input[data-submit]:first-child + .w-btn.icon-only:last-child:is([data-icon="send"],[data-icon="square"])
+  ):has(> .w-row + .w-row:last-child > .w-menu-wrap) {
+    position: relative;
+    --submit-size: 36px;
+    --submit-inset: 8px;
+    @media (any-pointer: coarse) { --submit-size: 44px; }
+    @container draft-pane (height < 410px) { --submit-inset: 4px; }
+    & > .w-row:has(> textarea) {
+      padding-inline-end: 8px;
+      & > .w-btn.icon-only {
+        position: absolute;
+        inset-inline-end: var(--submit-inset);
+        inset-block-end: var(--submit-inset);
+        z-index: 1;
+      }
+    }
+    & > .w-row + .w-row {
+      padding-inline-end: calc(var(--submit-size) + 4px);
+      min-height: var(--submit-size);
+      /* Keep the actions in a single row. On small screens, group the
+         usage figures above them so a picker never wraps beside a price. */
+      &:not(:has(> .w-spacer + .w-row)) { flex-wrap: nowrap !important; }
+      @container draft-pane (width < 540px) {
+        &:has(> .w-spacer + .w-row) {
+          & > .w-spacer { display: none; }
+          & > :nth-child(1 of .w-menu-wrap) { flex-basis: 66px; }
+          & > .w-spacer + .w-row {
+            order: -1; flex: 0 0 100%; padding-inline-start: 8px;
+          }
+        }
+      }
+      @container draft-pane (width < 430px) {
+        gap: 3px !important;
+        & > .w-menu-wrap > .w-btn:not(.icon-only) { padding-inline: 6px; gap: 4px; }
       }
     }
   }

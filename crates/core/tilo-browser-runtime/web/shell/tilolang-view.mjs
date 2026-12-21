@@ -1380,30 +1380,34 @@ function settleDraft(foot, start) {
   // The first prompt has a taller field. Let the tools follow its bottom
   // edge without stretching the text or resizing the scrollport each frame.
   const extra = (start.bounds.height - end.bounds.height) / scale;
-  if (extra > 1 && start.send && end.send && start.firstTool && end.firstTool &&
-      start.firstTool.top >= start.send.bottom && end.firstTool.top < end.send.bottom) {
-    // Slide the tools across before lifting them into the space Send
-    // vacated. Keep the outer height constant for the transcript.
+  const style = panel.ownerDocument.defaultView.getComputedStyle(panel);
+  const stacked = start.firstTool && start.send && start.firstTool.top >= start.send.bottom;
+  if (extra > 1 && start.firstTool && end.firstTool && end.send && end.firstTool.top < end.send.bottom &&
+      (stacked || (end.button.offsetParent === panel && style.flexDirection === 'row'))) {
     const dx = (start.firstTool.left - end.firstTool.left) / scale;
     const lift = (start.firstTool.top - end.firstTool.top) / scale - dy;
-    const sendX = (start.send.left - end.send.left) / scale;
-    const sendY = (start.send.top - end.send.top) / scale - dy;
-    const padding = parseFloat(panel.ownerDocument.defaultView.getComputedStyle(panel).paddingBottom);
-    panel.animate([
+    const padding = parseFloat(style.paddingBottom);
+    // Keep the outer height constant for the transcript. When Send is
+    // beside the pickers it follows the corner as the panel loses a row.
+    const shrink = [
       {paddingBottom:padding + extra + 'px', marginBottom:-extra + 'px'},
-      {paddingBottom:padding + lift + 'px', marginBottom:-lift + 'px', offset:.5},
       {paddingBottom:padding + 'px', marginBottom:'0px'},
-    ], timing);
-    tools.animate([
-      {translate:dx + 'px ' + lift + 'px'},
-      {translate:'0 ' + lift + 'px', offset:.5},
-      {translate:'0 0'},
-    ], timing);
-    end.button.animate([
-      {translate:sendX + 'px ' + sendY + 'px'}, {translate:'0 0', offset:.5}, {translate:'0 0'},
-    ], timing);
+    ];
+    const slide = [{translate:dx + 'px ' + lift + 'px'}, {translate:'0 0'}];
+    if (stacked) {
+      // Clear Send before the tools rise into its old position.
+      shrink.splice(1, 0, {paddingBottom:padding + lift + 'px', marginBottom:-lift + 'px', offset:.5});
+      slide.splice(1, 0, {translate:'0 ' + lift + 'px', offset:.5});
+      const sendX = (start.send.left - end.send.left) / scale;
+      const sendY = (start.send.top - end.send.top) / scale - dy;
+      end.button.animate([
+        {translate:sendX + 'px ' + sendY + 'px'}, {translate:'0 0', offset:.5}, {translate:'0 0'},
+      ], timing);
+    }
+    panel.animate(shrink, timing);
+    tools.animate(slide, timing);
   } else if (extra > 1 && panel !== foot && panel.childElementCount === 2) {
-    const gap = parseFloat(panel.ownerDocument.defaultView.getComputedStyle(panel).rowGap) || 0;
+    const gap = parseFloat(style.rowGap) || 0;
     panel.animate([
       {rowGap:gap + extra + 'px', marginBottom:-extra + 'px'},
       {rowGap:gap + 'px', marginBottom:'0px'},

@@ -10857,6 +10857,81 @@ test('a new Assistant chat keeps the first question together as the keyboard ope
   await tab.evaluate('app.dispose()');
 });
 
+test('Assistant uses the full draft width and keeps Send beside the tools through the first reply', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:800,height:740,deviceScaleFactor:1,mobile:false});
+  await tab.evaluate(`(async()=>{
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    await new Promise(onReady => window.app = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/assistant',appId:'so.tilo.assistant',client:{onChanges(){}},onReady}));
+    const tool = label => '<div class="w-menu-wrap"><button class="w-btn plain"><svg class="tilo-glyph"></svg><span>' +
+      label + '</span></button></div>';
+    const show = (width, height, sent, usage = false) => app.setReading('thread',
+      '<main class="w-nav-main" style="flex:none;width:'+width+'px;height:'+height+'px">' +
+      '<div class="w-docked"' + (sent ? '' : ' data-centre') + '><div class="w-docked-content">' +
+      (sent ? '<div class="w-vlist" data-follow-end><div class="w-msg">Answer</div></div><div class="w-history-jump"></div>' :
+      '<div class="w-col"><div class="w-col"><div class="w-empty inline introduction"><div class="w-empty-title">Start here</div></div>' +
+      '<div class="w-col"></div></div></div>') +
+      '</div><div class="w-docked-foot"><div class="w-col" style="gap:6px"><div class="w-row">' +
+      '<textarea class="w-input w-rich-input" data-submit data-k="question" rows="1">First question</textarea>' +
+      '<button class="w-btn icon-only" data-icon="send">Send</button></div>' +
+      '<div class="w-row" style="gap:6px;flex-wrap:wrap"><button class="w-btn icon-only">+</button>' +
+      tool('Claude Sonnet 4') + tool('Effort: Default') + (usage ? tool('Skills') : '') +
+      '<div class="w-spacer"></div>' + (usage ? '<div class="w-row"><span>22k tokens</span><span>$3.96</span></div>' : '') +
+      '</div></div></div></div></main>');
+    const rect = node => node.getBoundingClientRect();
+    const buttons = () => [...app.surface.querySelectorAll('.w-docked-foot button')];
+    const finish = () => app.surface.getAnimations({subtree:true}).forEach(a => a.finish());
+    for (const [width,height] of [[320,270],[390,580],[540,520],[610,340],[730,625]]) {
+      show(width,height,false);
+      finish();
+      const field = app.surface.querySelector('textarea');
+      field.focus({preventScroll:true});
+      finish();
+      const initial = buttons().map(rect);
+      if (rect(field).width < width*.78 || rect(field).bottom > initial[0].top ||
+          Math.abs(initial[0].bottom-initial[1].bottom)>1) throw Error('Lost writing space at '+width);
+      show(width,height,true);
+      const motions = app.surface.getAnimations({subtree:true});
+      const transcript = app.surface.querySelector('.w-conversation');
+      const size = transcript.clientHeight;
+      for (let time=0; time<=240; time+=12) {
+        for (const motion of motions) { motion.pause(); motion.currentTime=time; }
+        const [send,...tools] = buttons().map(rect);
+        if (!time && [send,tools[0]].some((r,i)=>Math.hypot(r.x-initial[i].x,r.y-initial[i].y)>1)) {
+          throw Error('First frame jumped at '+width+' '+JSON.stringify([initial,[send,...tools]]));
+        }
+        if (tools.some(r=>r.right>send.left+1) || transcript.clientHeight!==size) {
+          throw Error('Crossed actions or resized transcript at '+[width,time]);
+        }
+      }
+      finish();
+      for (const usage of [false,true]) {
+        if (usage) { show(width,height,true,true); finish(); }
+        const [action,...pickers] = buttons().map(rect);
+        if (pickers.some(r => Math.abs(r.bottom-action.bottom)>1 || r.right>action.left)) {
+          throw Error('Lost tool row at '+[width,height,usage]+' '+JSON.stringify([action,...pickers]));
+        }
+        for (const button of buttons()) {
+          const r = rect(button);
+          const glyph = button.querySelector('svg');
+          if (glyph && !rect(glyph).width && rect(button.querySelector('span')).width <= 1) {
+            throw Error('Lost tool label at '+[width,height,usage,button.textContent]);
+          }
+          if (r.width<44 || r.height<44 || r.bottom>height ||
+              !button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))) {
+            throw Error('Lost '+button.textContent+' at '+[width,height,usage]+' '+JSON.stringify(r));
+          }
+        }
+        if (document.activeElement!==field) throw Error('Lost draft focus');
+      }
+    }
+    app.dispose();
+  })()`);
+});
+
 test('Assistant keeps the first draft focused as it settles below the reply', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   for (const [width, reduced] of [[800, false], [800, true], [768, false]]) {
