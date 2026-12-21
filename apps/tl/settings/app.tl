@@ -595,7 +595,7 @@ template view read_pane<R>(of: R, what: Text, content: View) {
 
 /// The pictures Tilo ships, each a thumbnail with what it credits; choosing one makes it the
 /// picture the desktop stands on, through the setting the person's devices read.
-template view wallpaper_picker(a: settings.Appearance, s: Settings) {
+view wallpaper_picker(a: settings.Appearance, s: Settings) {
     read_pane(of: device.wallpaper, what: "Wallpaper") {
         let wallpaper = device.wallpaper
         if wallpaper.catalogue.is_empty() {
@@ -640,56 +640,131 @@ fn shown_wallpaper(wallpaper: device.Wallpaper) -> Text {
     if wallpaper.picture == "" { wallpaper.shipped } else { wallpaper.picture }
 }
 
-/// A small desktop drawn in `theme`, so a person sees what a theme looks like beside the one in
-/// use; an empty `theme` draws the theme this device uses now.
-template view theme_preview(caption: Text, theme: Text) {
-    stack(gap: .tight) {
-        ui.Text(caption, role: .caption, secondary: true)
-        ui.Drawing(
-            theme_preview_shapes(),
-            meaning: .picture,
-            label: .some(caption),
-            width: .some(150.0),
-            height: .some(94.0),
-            theme: if theme == "" { .none } else { .some(theme) },
+/// One miniature desk, split at the window for the automatic day/night choice.
+/// Both halves use the person's actual themes. The active fixed mode also
+/// follows live colour overrides.
+template view theme_preview(a: settings.Appearance, caption: Text, index: Int) {
+    let automatic = index == 0
+    let chosen = mode_index(a.mode) == index
+    ui.Card(accessible_name: caption, selected: chosen, compact: true) {
+        on activate: settings.set_mode(
+            a,
+            if automatic { "automatic" } else if index == 1 { "light" } else { "dark" },
         )
+        body: {
+            if space.compact {
+                row(gap: .sibling, align: .center) {
+                    ui.Text(caption, role: .label)
+                    if chosen {
+                        ui.Icon(.circle_check, accent: true, size: .small)
+                    }
+                    theme_art(a, index, chosen)
+                }
+            } else {
+                stack(gap: .related, align: .center) {
+                    theme_art(a, index, chosen)
+                    row(gap: .tight, align: .center, distribute: .center) {
+                        ui.Text(caption, role: .label)
+                        if chosen {
+                            ui.Icon(.circle_check, accent: true, size: .small)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
-/// The shapes of a small desktop: its surface, a window with its sidebar, a card, a heading, a
-/// line of words, a press, and what went well beside what failed.
-fn theme_preview_shapes() -> List<ui.Shape> {
-    [
+template view theme_art(a: settings.Appearance, index: Int, chosen: Bool) {
+    let automatic = index == 0
+    let light = if a.light_theme == "" { "tilo-light" } else { a.light_theme }
+    let dark = if a.dark_theme == "" { "tilo-dark" } else { a.dark_theme }
+    row(gap: .none, align: .center, distribute: if space.compact { .end } else { .center }) {
+        for side in [0, 1] {
+            let day = if automatic { side == 0 } else { index == 1 }
+            ui.Drawing(
+                theme_preview_shapes(side, chosen),
+                meaning: .decoration,
+                motion: .brisk,
+                width: .some(if space.compact { 42.0 } else { 60.0 }),
+                height: .some(if space.compact { 52.0 } else { 72.0 }),
+                theme: if chosen and not automatic {
+                    .none
+                } else { .some(if day { light } else { dark }) },
+            )
+        }
+    }
+}
+
+/// The two panes meet at the seam. Raise the selected window without
+/// moving the label or the card's hit target.
+fn theme_preview_shapes(side: Int, chosen: Bool) -> List<ui.Shape> {
+    let y = if chosen { 0.1 } else { 0.15 }
+    let left = side == 0
+    let x = if left { 0.14 } else { 0.0 }
+    let base = [
         ui.Shape.rect(x: 0.0, y: 0.0, w: 1.0, h: 1.0, fill: .some(.base)),
-        ui.Shape.rect(x: 0.06, y: 0.1, w: 0.88, h: 0.8, round: 0.05, fill: .some(.surface)),
-        ui.Shape.rect(x: 0.06, y: 0.1, w: 0.24, h: 0.8, round: 0.05, fill: .some(.sidebar)),
-        ui.Shape.text(x: 0.13, y: 0.2, text: "Aa", role: .title, ink: .ink, anchor: .start),
-        ui.Shape.rect(x: 0.38, y: 0.18, w: 0.48, h: 0.26, round: 0.04, fill: .some(.track)),
-        ui.Shape.text(x: 0.4, y: 0.56, text: "Text", role: .body, ink: .muted, anchor: .start),
-        ui.Shape.rect(x: 0.4, y: 0.66, w: 0.2, h: 0.1, round: 0.5, fill: .some(.accent)),
-        ui.Shape.ellipse(cx: 0.68, cy: 0.71, rx: 0.025, ry: 0.04, fill: .some(.success)),
-        ui.Shape.ellipse(cx: 0.76, cy: 0.71, rx: 0.025, ry: 0.04, fill: .some(.danger)),
+        ui.Shape.rect(x: x, y: y, w: 0.86, h: 0.7, round: 0.1, fill: .some(.surface)),
+        ui.Shape.rect(x: 0.32, y: 0.88, w: 0.36, h: 0.04, round: 0.5, fill: .some(.track)),
     ]
+    if left {
+        return base
+            + [
+                ui.Shape.rect(
+                    x: 0.2,
+                    y: y + 0.07,
+                    w: 0.72,
+                    h: 0.56,
+                    round: 0.1,
+                    fill: .some(.sidebar),
+                ),
+                ui.Shape.rect(
+                    x: 0.26,
+                    y: y + 0.16,
+                    w: 0.59,
+                    h: 0.11,
+                    round: 0.4,
+                    fill: .some(.accent),
+                ),
+                ui.Shape.rect(
+                    x: 0.27,
+                    y: y + 0.34,
+                    w: 0.4,
+                    h: 0.05,
+                    round: 0.5,
+                    fill: .some(.muted),
+                ),
+                ui.Shape.rect(
+                    x: 0.27,
+                    y: y + 0.47,
+                    w: 0.5,
+                    h: 0.05,
+                    round: 0.5,
+                    fill: .some(.track),
+                ),
+            ]
+    }
+    base
+        + [
+            ui.Shape.text(x: 0.1, y: y + 0.24, text: "Aa", role: .title, ink: .ink, anchor: .start),
+            ui.Shape.rect(x: 0.1, y: y + 0.43, w: 0.62, h: 0.05, round: 0.5, fill: .some(.muted)),
+            ui.Shape.rect(x: 0.1, y: y + 0.54, w: 0.44, h: 0.05, round: 0.5, fill: .some(.track)),
+        ]
 }
 
 /// The look of the person's workspace and of this device: the theme they chose, the motion and
 /// contrast they want, and how large text and controls are.
 view appearance_pane(s: Settings) {
     let a = settings.appearance
-    ui.Section("Look") {
-        setting("Mode", "The look the whole desktop takes; automatic follows the sun") {
-            ui.ToggleGroup(selected: mode_index(a.mode), label: "Mode") {
-                ui.Segment("Automatic") {
-                    on press: settings.set_mode(a, "automatic")
-                }
-                ui.Segment("Light") {
-                    on press: settings.set_mode(a, "light")
-                }
-                ui.Segment("Dark") {
-                    on press: settings.set_mode(a, "dark")
-                }
-            }
+    ui.Section("Mode") {
+        grid(min: if space.compact { 20rem } else { 10rem }, gap: .sibling) {
+            theme_preview(a, "Automatic", 0)
+            theme_preview(a, "Light", 1)
+            theme_preview(a, "Dark", 2)
         }
+        ui.Text("Automatic switches at sunrise and sunset.", role: .caption, secondary: true)
+    }
+    ui.Section("Look") {
         setting("High contrast", "Stronger ink and surfaces for everything drawn") {
             ui.Toggle(bind: a.high_contrast)
         }
@@ -777,22 +852,7 @@ view appearance_pane(s: Settings) {
             }
         }
     }
-    ui.Section("Preview") {
-        ui.Text(
-            "A desktop drawn in the themes your modes show, and in the one this device uses now, which follows every change as you make it.",
-            role: .caption,
-            secondary: true,
-        )
-        row(gap: .related, align: .start, wrap: true) {
-            theme_preview(
-                "Light mode",
-                if a.light_theme == "" { "tilo-light" } else { a.light_theme },
-            )
-            theme_preview("Dark mode", if a.dark_theme == "" { "tilo-dark" } else { a.dark_theme })
-            theme_preview("In use now", "")
-        }
-    }
-    ui.Section("Reading") {
+    ui.Section("Wallpaper") {
         wallpaper_picker(a, s)
         setting("Where it shows", "Behind the windows, at the lock screen, or both") {
             ui.ToggleGroup(
@@ -826,6 +886,8 @@ view appearance_pane(s: Settings) {
                 }
             }
         }
+    }
+    ui.Section("Reading") {
         setting("Distinguish similar letters", "Set I, l, 1, 0 and O apart in all text") {
             ui.Toggle(bind: a.distinct_letters)
         }
@@ -880,6 +942,22 @@ view appearance_pane(s: Settings) {
             )
         }
     }
+    desktop_preferences()
+    ui.Section("Widgets") {
+        widget_setting(
+            .music,
+            "Music",
+            "What is playing on this device or another of yours, with its own controls",
+        )
+        widget_setting(.team, "People here", "Who else is in this workspace")
+        widget_setting(.calendar, "Calendar", "Today, and the month around it")
+        widget_setting(.system_monitor, "System load", "This machine's processors, memory and heat")
+    }
+}
+
+/// Device and hint readings arrive independently of the colour scheme.
+/// Leave the rest of Appearance usable while these controls load.
+view desktop_preferences() {
     ui.Section("Desktop") {
         let desktop = settings.desktop_controls
         let on_device = settings.desktop_controls_device
@@ -902,16 +980,6 @@ view appearance_pane(s: Settings) {
                 on press: settings.show_control_hints_again(hints)
             }
         }
-    }
-    ui.Section("Widgets") {
-        widget_setting(
-            .music,
-            "Music",
-            "What is playing on this device or another of yours, with its own controls",
-        )
-        widget_setting(.team, "People here", "Who else is in this workspace")
-        widget_setting(.calendar, "Calendar", "Today, and the month around it")
-        widget_setting(.system_monitor, "System load", "This machine's processors, memory and heat")
     }
 }
 
@@ -2837,7 +2905,7 @@ fn history_label(points: List<device.HistoryPoint>, week: Bool) -> Text {
     }
 }
 
-/// The segment the mode picker shows for the person's mode.
+/// The card the mode picker shows for the person's mode.
 fn mode_index(mode: Text) -> Int {
     if mode == "dark" { 2 } else if mode == "light" { 1 } else { 0 }
 }
