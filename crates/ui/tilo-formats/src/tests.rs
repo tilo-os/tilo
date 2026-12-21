@@ -208,6 +208,28 @@ fn a_day_in_a_sentence_reads_as_the_person_reads_it() {
     );
 }
 
+#[test]
+fn local_file_times_keep_their_clock_and_never_announce_a_deadline() {
+    let today = date(2026, 6, 30);
+    let formats = formats(TimeStyle::H12, DateStyle::Language);
+    let row = |value| crate::shown("time", value, formats, today, at(12, 0), 7200, &English);
+    assert_eq!(row("2026-06-29T09:00:00"), "Yesterday 9:00 AM");
+    assert_eq!(row("2026-06-29T00:00:00"), "Yesterday");
+    assert_eq!(row("2025-06-29T18:30:00"), "Jun 29, 2025 6:30 PM");
+    assert_eq!(row("2026-06-30T09:00:00Z"), "11:00 AM");
+    assert_eq!(
+        crate::sentence(
+            "time",
+            "2026-06-29T09:00:00",
+            formats,
+            today,
+            7200,
+            &English
+        ),
+        "Jun 29, 9:00 AM"
+    );
+}
+
 /// A span reads as the day and the hours it covers, a clock's suffix once, and whole days as
 /// days: what a change of when an event is reads either side of its arrow.
 #[test]

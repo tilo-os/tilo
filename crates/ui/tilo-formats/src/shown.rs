@@ -51,13 +51,16 @@ fn end_of(text: &str, zone: i64) -> Option<End> {
     if text.len() == 10 {
         return day_of(text).map(End::Day);
     }
-    moment_of(text, zone).map(End::At).or_else(|| {
-        tilo_failure::ignored!(
-            "a value that is no wall time reads as the text it is",
-            DateTime::strptime("%Y-%m-%dT%H:%M:%S", text).ok()
-        )
-        .map(End::At)
-    })
+    moment_of(text, zone).or_else(|| wall_of(text)).map(End::At)
+}
+
+/// A saved local time has no offset. Reading it as an instant would
+/// shift the clock a second time for someone outside UTC.
+fn wall_of(text: &str) -> Option<DateTime> {
+    tilo_failure::ignored!(
+        "a value that is no wall time reads as the text it is",
+        DateTime::strptime("%Y-%m-%dT%H:%M:%S", text).ok()
+    )
 }
 
 /// A day as a fact of what happened or will: `Yesterday`, `Today`, `Tomorrow`, the weekday within
@@ -105,15 +108,6 @@ fn span_fact(
     words: &dyn Words,
 ) -> Option<String> {
     let (first, last) = value.split_once('/').unwrap_or((value, value));
-    let at = |day: Date, time: Time| {
-        words.word(
-            "day-at-time",
-            &[
-                ("day", day_named(day, today, words).into()),
-                ("time", crate::time(formats, time, words).into()),
-            ],
-        )
-    };
     Some(match (end_of(first, zone)?, end_of(last, zone)?) {
         (End::Day(first), End::Day(last)) => {
             let days = if first == last {
@@ -129,7 +123,7 @@ fn span_fact(
             };
             words.word("format-all-day", &[("days", days.into())])
         }
-        (End::At(from), End::At(to)) if from == to => at(from.date(), from.time()),
+        (End::At(from), End::At(to)) if from == to => named_moment(formats, from, today, words),
         (End::At(from), End::At(to)) if from.date() == to.date() => words.word(
             "day-at-time",
             &[
@@ -143,42 +137,51 @@ fn span_fact(
         (End::At(from), End::At(to)) => words.word(
             "format-range",
             &[
-                ("start", at(from.date(), from.time()).into()),
-                ("end", at(to.date(), to.time()).into()),
+                ("start", named_moment(formats, from, today, words).into()),
+                ("end", named_moment(formats, to, today, words).into()),
             ],
         ),
         (End::Day(day), End::At(at_end)) => words.word(
             "format-range",
             &[
                 ("start", day_named(day, today, words).into()),
-                ("end", at(at_end.date(), at_end.time()).into()),
+                ("end", named_moment(formats, at_end, today, words).into()),
             ],
         ),
         (End::At(from), End::Day(day)) => words.word(
             "format-range",
             &[
-                ("start", at(from.date(), from.time()).into()),
+                ("start", named_moment(formats, from, today, words).into()),
                 ("end", day_named(day, today, words).into()),
             ],
         ),
     })
 }
 
-/// A wall time a calendar keeps (`2026-06-30T15:00:00`), as the day fact a page shows: its day
-/// and time of day, and a wall time at midnight as the day alone, with no time of day to read.
+/// A local timestamp names when something happened. Only a due date
+/// can be overdue. Preserve the calendar convention of omitting midnight.
 fn wall_fact(
     formats: RegionFormats,
     value: &str,
     today: Date,
     words: &dyn Words,
 ) -> Option<String> {
-    let wall: DateTime = tilo_failure::ignored!(
-        "a value that is no wall time reads as the text it is",
-        DateTime::strptime("%Y-%m-%dT%H:%M:%S", value).ok()
-    )?;
-    let midnight = Time::new(0, 0, 0, 0).ok();
-    let time = (Some(wall.time()) != midnight).then_some(wall.time());
-    Some(crate::day_fact(formats, wall.date(), time, today, words).0)
+    let wall = wall_of(value)?;
+    Some(if wall.time() == Time::MIN {
+        day_named(wall.date(), today, words)
+    } else {
+        named_moment(formats, wall, today, words)
+    })
+}
+
+fn named_moment(formats: RegionFormats, at: DateTime, today: Date, words: &dyn Words) -> String {
+    words.word(
+        "day-at-time",
+        &[
+            ("day", day_named(at.date(), today, words).into()),
+            ("time", crate::time(formats, at.time(), words).into()),
+        ],
+    )
 }
 
 /// How the stored `value` of a day or a time of day (`kind` is `date` or `time`) reads in a
@@ -201,10 +204,12 @@ pub fn sentence(
             || value.to_owned(),
             |day| crate::sentence_date(day, today, words),
         ),
-        "time" => moment_of(value, zone).map_or_else(
-            || value.to_owned(),
-            |at| crate::sentence_moment(formats, at, today, words),
-        ),
+        "time" => moment_of(value, zone)
+            .or_else(|| wall_of(value))
+            .map_or_else(
+                || value.to_owned(),
+                |at| crate::sentence_moment(formats, at, today, words),
+            ),
         "span" => span_fact(formats, value, today, zone, words).unwrap_or_else(|| value.to_owned()),
         _ => value.to_owned(),
     }
