@@ -53,12 +53,14 @@ def picks_mode(one: Person, mode: str) -> None:
     settings = until("Settings, where the look is picked, drawn",
                      lambda: drawn(one, SETTINGS), 30, 0.25)
     if not one.target(MODE, exact=False):
-        press_in(one, APPEARANCE_PAGE, settings, f"the {APPEARANCE_PAGE} page in Settings")
+        # The bar and pane title repeat the page's name. Only the sidebar
+        # entry opens the page, and it can start left of the window inset.
+        item = until("the Appearance sidebar button", lambda: next(
+            (t for t in one.targets() if t["name"] == APPEARANCE_PAGE and t["pressable"]),
+            None), 15, 0.2)
+        x, y, width, height = item["rect"]
+        one.session.click_at(x + width / 2, y + height / 2)
     until(f"the {MODE} setting", lambda: one.target(MODE, exact=False), 30, 0.2)
-    if not one.target(mode):
-        # The modes are a choice that opens to show them.
-        press_in(one, MODE, settings, f"the {MODE} setting", exact=False)
-        until(f"the {mode} look among the modes", lambda: one.target(mode), 10, 0.2)
     press_in(one, mode, settings, f"the {mode} look")
     chosen(one, mode, f"the {mode} look")
     holds(one, "mode", mode.lower())
@@ -66,78 +68,49 @@ def picks_mode(one: Person, mode: str) -> None:
     time.sleep(1.0)
 
 
-def field_on_row(one: Person, row: str, what: str) -> dict:
-    """The field on Settings' row `row`, found where a person reaches it: the control drawn on
-    the same line as the row's name. The rows' fields share one placeholder, so the line they
-    stand on is what tells them apart."""
-    label = until(f"the {row} row", lambda: one.target(row), 30, 0.2)
-    line = label["rect"][1] + label["rect"][3] / 2
-
-    def on_row():
-        return next((target for target in one.targets()
-                     if target.get("name") == "Follow the theme" and target.get("rect")
-                     and abs(target["rect"][1] + target["rect"][3] / 2 - line) <= 20), None)
-
-    return until(what, on_row, 15, 0.2)
-
-
 def picks_accent(one: Person, accent: str) -> None:
-    """Type the `accent` colour into Settings' accent field, and read back that the appearance
-    setting holds it."""
-    until("Settings, where the accent is picked, drawn", lambda: drawn(one, SETTINGS), 30, 0.25)
-    field = field_on_row(one, "Accent", f"the accent field on Settings ({accent})")
-    # A field that has just appeared may still be moving into place: it is pressed where it came
-    # to rest, as a person clicks where the control stands.
-    last = field["rect"]
-    for _ in range(20):
-        field = field_on_row(one, "Accent", "the accent field")
-        if field["rect"] == last:
-            break
-        last = field["rect"]
-        time.sleep(0.15)
-    x, y, width, height = field["rect"]
-    one.session.click_at(x + width / 2, y + height / 2)
-    one.session.chord("Control", "a")
-    one.session.type(accent)
-    one.session.key("Enter")
+    """Pick the named swatch in Settings and check the appearance the session publishes."""
+    settings = until("Settings, where the accent is picked, drawn",
+                     lambda: drawn(one, SETTINGS), 30, 0.25)
+    press_in(one, accent, settings, f"the {accent} swatch")
     holds(one, "accent", accent.lower())
     time.sleep(1.0)
 
 
-def appearance(one: Person) -> dict:
-    """The appearance as this computer's own session leaves it for its processes: the look's mode
-    and the accent it holds, from the settings file the session publishes, never from what a
-    press answered."""
-    path = one.state / "config/tilo/settings-published.json"
-    try:
-        left = json.loads(path.read_text())
-    except (OSError, json.JSONDecodeError):
-        return {}
-    section = (left.get("settings") or {}).get("appearance")
-    return section if isinstance(section, dict) else {}
-
-
 def holds(one: Person, key: str, value: str) -> None:
-    """Wait for the appearance to hold `value` for `key`, as the session publishes it."""
-    until(f"the appearance to hold the {value} {key}",
-          lambda: appearance(one).get(key) == value, 15, 0.2)
+    """Check both the saved preference and the look the compositor is drawing."""
+    last = {}
+
+    def applied():
+        found = one.session.control({"op": "settings"})
+        appearance = (found.get("answer") or {}).get("appearance") or {}
+        last.update(saved=appearance.get(key), dark=found.get("draws_dark"))
+        return last["saved"] == value and (key != "mode" or last["dark"] is (value == "dark"))
+
+    try:
+        until(f"the appearance to hold the {value} {key}", applied, 15, 0.2)
+    except Failed as error:
+        raise Failed(f"{error}, last observed {last}") from error
 
 
 def chosen(one: Person, name: str, what: str) -> dict:
-    """The control `name` once it shows itself the chosen one: a segment that holds the look, a
-    swatch that holds the accent. A press that changed nothing leaves it unchosen, and fails
-    here."""
+    """The preview card itself carries the selection. Its caption repeats its name."""
     def held():
-        target = one.target(name)
-        return target if target and target.get("selected") else None
+        return next((t for t in one.targets()
+                     if t["name"] == name and t["pressable"] and t["selected"]), None)
     return until(f"{what} to show itself chosen", held, 15, 0.2)
 
 
 def no_sheets(one: Person) -> None:
     """No sheet stands over Settings: opening it must ask nothing before the person touches a
     control, and a question about a pane they never opened would take their clicks instead."""
-    answer = one.session.control({"op": "questions"}).get("answer") or {}
-    pending = answer.get("questions") or []
+    workspace = front(one)
+    if not workspace:
+        raise Failed("Settings opened without a workspace in front")
+    reading = one.session.record(workspace["id"], "tilo.invocations", "")
+    listing, = reading["records"]
+    pending = [call for call in listing["value"]["items"]
+               if call["status"] == "waiting" and call.get("asked")]
     if pending:
         raise Failed(f"a sheet stands over Settings before a look is picked: "
                      f"{json.dumps(pending)[:800]}")
@@ -173,8 +146,7 @@ def steps(story: Story) -> None:
 
         strips = until("another strip in the workspace", held, 20, 0.2)
         made = (strips[-1].get("name") or "").strip() or UNNAMED_STRIP.format(number=len(strips))
-        # The bar stands on the strip they were on: the strip menu lists the one they made, and a
-        # press goes there, as a person does to work in the strip they just made.
+        # Reopen the switcher and check that the new strip can be selected by name.
         robin.press(bar_strip(robin) or was, "the strip in the bar")
         robin.press(made, f"{made} in the strip switcher")
         until("the new strip in front", lambda: front_strip_name(robin) == made, 20, 0.2)
@@ -240,8 +212,12 @@ def steps(story: Story) -> None:
         no_sheets(robin)
         # The accent is the settings' own word for a colour, and it follows the look: picked
         # dark, the same accent comes along into the light one.
+        # A fresh desktop can draw dark without a stored preference. Make
+        # the first tested change cross schemes even on those machines.
+        if robin.session.control({"op": "settings"}).get("draws_dark"):
+            picks_mode(robin, "Light")
         picks_mode(robin, "Dark")
-        picks_accent(robin, "pink")
+        picks_accent(robin, "Pink")
         story.shot(robin, "the dark look with the pink accent")
         picks_mode(robin, "Light")
         holds(robin, "accent", "pink")
@@ -264,6 +240,8 @@ def steps(story: Story) -> None:
         until("the Writing strip they made, named in the bar",
               lambda: bar_strip(robin) == "Writing", 15, 0.2)
         until("Settings' window again, placed and drawn", lambda: drawn(robin, SETTINGS), 60, 0.25)
+        holds(robin, "mode", "light")
+        holds(robin, "accent", "pink")
         return {"tookMs": took["tookMs"]}
 
     story.step("They come back to their desk", comes_back, people=[robin])
