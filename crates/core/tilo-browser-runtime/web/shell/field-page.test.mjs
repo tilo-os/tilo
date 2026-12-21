@@ -16481,7 +16481,11 @@ test('Browser keeps a filled form when its starting address redirects and a fres
   // the Continue link without another visit or retyping the value.
   await tab.evaluate('input().focus()');
   await next();
-  assert.equal(await tab.evaluate('document.activeElement === first'), true);
+  // The redirected frame can run in another renderer. Dispatching Tab
+  // can finish before the parent sees focus enter that frame. Focus
+  // alone does not mutate the DOM or wake the page's mutation observer.
+  await t.waitFor(async () => assert.equal(await tab.evaluate('document.activeElement === first'), true),
+    {timeout:5000});
   // The same parked form must accept a click again after focus leaves it.
   await tab.evaluate('input().focus()');
   await enterForm();
