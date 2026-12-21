@@ -2,6 +2,7 @@ scenario "editing the desktop" {
     let d = root Layout
     d.person = "Ada Lovelace"
     stage(device.time, device.Time(clock: "4:28 PM"))
+    stage(device.apps, device.Apps(installed: installed_apps()))
     stage(device.overlays, device.Overlays(here: "none"))
     d.people.insert(LayoutPerson(key: "mia", name: "Mia"))
     let s = shell

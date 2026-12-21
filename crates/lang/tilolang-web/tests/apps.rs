@@ -5395,3 +5395,42 @@ fn settings_accent_names_follow_the_painted_choices() {
         }
     }
 }
+
+#[test]
+fn desktop_editor_toggles_several_shortcuts_without_leaving_the_picker() {
+    let mut page = open(
+        &files_json(&app_files()),
+        "apps/tl/shell",
+        r#"{"scenario":"choosing dock shortcuts","width":390,"height":844}"#,
+    );
+    let shell = handle(&page);
+    let tile = |page: &Json, name: &str| {
+        let label = format!(r#"aria-label="{name}""#);
+        page["body"]
+            .as_str()
+            .expect("desktop")
+            .split('<')
+            .find(|tag| tag.contains("w-card") && tag.contains(&label))
+            .unwrap_or_else(|| panic!("missing {name}"))
+            .to_owned()
+    };
+    for (name, added) in [
+        ("Chat", true),
+        ("Tasks", false),
+        ("Launcher", false),
+        ("Launcher", true),
+        ("Settings", true),
+    ] {
+        let before = tile(&page, name);
+        assert_ne!(before.contains("w-card selected"), added);
+        page = fire(shell, &before);
+        assert_eq!(tile(&page, name).contains("w-card selected"), added);
+        let body = page["body"].as_str().unwrap();
+        assert_eq!(
+            body.contains(&format!(r#"data-title="{name}""#)),
+            added,
+            "{name}"
+        );
+    }
+    assert!(tilolang_web::app_close(shell));
+}

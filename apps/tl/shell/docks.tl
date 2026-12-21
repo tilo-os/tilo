@@ -935,7 +935,7 @@ view extra_run(s: Shell, d: ExtraDock, compact_width: Float) {
     }
     if saved.is_empty() {
         ui.Button("Add shortcut", icon: .plus, icon_only: true) {
-            on press: edit_desktop(s, d.id())
+            on press: choose_shortcuts(s, d.id())
         }
     } else {
         ui.Scroll(strip: true, across: not side, keep: if s.editing == "" { front } else { "" }) {

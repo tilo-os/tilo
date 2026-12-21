@@ -1457,6 +1457,8 @@ d-fcxy4mu5 = Shell-Ansicht
     .w-preview = Vorschau
     .w-desktop = Desktop
     .w-add-dock = Dock hinzufügen
+    .w-back-to-dock = Zurück zum Dock
+    .w-add-shortcut = Verknüpfung hinzufügen
     .w-done = Fertig
     .w-top-bar = Obere Leiste
     .w-dock = Dock
@@ -3297,7 +3299,6 @@ d-b6r7cfr6 = Weitere Optionen
     .w-magnification = Vergrößerung
     .w-dock-material = Dock-Material
     .w-add-shortcut = Verknüpfung hinzufügen
-    .w-launcher = Launcher
     .w-remove-dock = Dock entfernen
 
 d-lx24rjc7 = Verknüpfung
@@ -3475,3 +3476,17 @@ d-ilmjwkmf = Ziel der Verknüpfung
     .w-to-right-dock = Ins rechte Dock
     .w-to-top-dock = Ins obere Dock
     .w-to-bottom-dock = Ins untere Dock
+
+d-4ehuwjow = Verknüpfungen auswählen
+
+d-cejnvssb-filter-choosing_shortcuts = Verknüpfungen auswählen
+
+d-pv4pefov = Verknüpfung hinzufügen
+    .w-choose-a-dock = Wähle ein Dock aus
+
+d-pv4pefov-element = Element
+
+d-pke5skki = Verknüpfungen auswählen~present
+
+d-euhawtbl = Verknüpfungsauswahl
+    .w-launcher = Launcher

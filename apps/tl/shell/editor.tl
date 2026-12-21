@@ -13,11 +13,19 @@ action edit_desktop(s: Shell, element: Text, shortcut: Text = "") (label: "Edit 
     s.settings_open = false
     s.editing = element
     s.editing_shortcut = shortcut
+    s.choosing_shortcuts = false
+}
+
+action choose_shortcuts(s: Shell, element: Text) (label: "Add shortcut") {
+    require element == "dock" or s.docks.any(d -> d.id() == element) "Choose a dock"
+    edit_desktop(s, element)
+    s.choosing_shortcuts = true
 }
 
 action finish_editing(s: Shell) (label: "Done") {
     s.editing = ""
     s.editing_shortcut = ""
+    s.choosing_shortcuts = false
 }
 
 action add_dock(s: Shell, edge: Edge) (label: "Add dock") {
@@ -432,6 +440,57 @@ view edit_bar(s: Shell) {
     bar_parts(s)
 }
 
+/// Keep every app in place as the person pins and unpins it. The live
+/// shelf shows the result, including the order in which apps were added.
+view shortcut_picker(s: Shell, extra: Option<ExtraDock>, columns: Int) {
+    let saved = saved_shortcuts(s, extra)
+    let launcher = device.App(
+        key: "launcher",
+        name: std.say("Launcher"),
+        icon: "layout-grid",
+        category: "system",
+    )
+    let entries = [launcher]
+        + apps_matching("").filter(entry -> entry.key != "launcher" and entry.key.trim() != "")
+    grid(columns: columns, gap: .sibling) {
+        for entry in entries {
+            let held = saved.find(i -> i.key == entry.key)
+            ui.Card(accessible_name: entry.name, selected: held != .none, compact: true) {
+                on activate: if let d = extra {
+                    if let item = held {
+                        remove_shortcut(d, item)
+                    } else {
+                        add_shortcut(d, entry.key, entry.name, entry.icon)
+                    }
+                } else if entry.key == "launcher" {
+                    set_dock_launcher(s, held == .none)
+                } else if let item = held {
+                    unpin(s, item)
+                } else {
+                    pin(s, entry.key, entry.name, entry.icon)
+                }
+                body: {
+                    layers {
+                        stack(align: .center, gap: .related, padding: .tight) {
+                            ui.Icon(
+                                if entry.icon == "" { .app_window } else { entry.icon },
+                                size: .preview,
+                                tile: true,
+                            )
+                            ui.Text(entry.name, role: .label, lines: 2, truncate)
+                        }
+                        if held != .none {
+                            stack(at: .top_trailing) {
+                                ui.Icon(.check, size: .small, accent: true)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 view extra_options(s: Shell, d: ExtraDock, page: Int) {
     if page == 1 {
         dock_size_options(s, .some(d))
@@ -466,19 +525,8 @@ view extra_options(s: Shell, d: ExtraDock, page: Int) {
     }
     let saved = saved_shortcuts(s, .some(d))
     if page == 2 or saved.is_empty() {
-        ui.MenuButton("Add shortcut", icon: .plus) {
-            if not d.items.any(i -> i.key == "launcher") {
-                ui.MenuItem("Launcher", icon: .layout_grid) {
-                    on choose: add_shortcut(d, "launcher", "Launcher", "layout-grid")
-                }
-            }
-            for entry in device.apps.installed.sort_by(e -> e.name) {
-                if not d.items.any(i -> i.key == entry.key) {
-                    ui.MenuItem(entry.name, icon: entry.icon) {
-                        on choose: add_shortcut(d, entry.key, entry.name, entry.icon)
-                    }
-                }
-            }
+        ui.Button("Add shortcut", icon: .plus) {
+            on press: choose_shortcuts(s, d.id())
         }
         ui.DragRun(axis: .vertical, align: .stretch) {
             on drop(item: DockItem, at: Int): arrange_shortcut(d, item, at)
@@ -711,14 +759,8 @@ view edit_dock(s: Shell, page: Int) {
         )
         dock_behavior(s)
     } else {
-        ui.MenuButton("Add shortcut", icon: .plus) {
-            for entry in device.apps.installed.sort_by(e -> e.name) {
-                if not s.dock_items.any(i -> i.key == entry.key) {
-                    ui.MenuItem(entry.name, icon: entry.icon) {
-                        on choose: pin(s, entry.key, entry.name, entry.icon)
-                    }
-                }
-            }
+        ui.Button("Add shortcut", icon: .plus) {
+            on press: choose_shortcuts(s, "dock")
         }
         dock_contents(s)
     }
@@ -740,7 +782,13 @@ view desktop_editor(
     // Tall tablets use touch-sized controls. Allow the last visibility
     // setting to fit without scrolling, keeping the same dock clearance.
     let limit = if not compact and not wide { 520.0 } else { 480.0 }
-    let viewport = (height_px - if compact { 304.0 } else { 350.0 }).max(100.0).min(limit)
+    // A horizontal shelf can reach 96 points plus its rim and grip.
+    // Reserve that height on both sides of the centred touch inspector,
+    // even before resizing, so its slider stays under the finger.
+    let horizontal = s.dock_shown and (s.dock_edge == .bottom or s.dock_edge == .top)
+        or s.docks.any(d -> d.edge == .bottom or d.edge == .top)
+    let clearance_y = if not compact { 350.0 } else if horizontal { 384.0 } else { 304.0 }
+    let viewport = (height_px - clearance_y).max(100.0).min(limit)
     let element = if s.editing != "" { s.editing } else { previewing }
     let selected = s.docks.find(d -> d.id() == element)
     let current = if element == "bar" { s.bar_edge } else { selected?.edge ?? s.dock_edge }
@@ -847,6 +895,7 @@ view edit_panel(
     dock_page: State<Int>,
     low: Bool,
 ) {
+    state preview_picker: Bool = false
     let desktop = s.editing == "windows" or s.editing == "layout"
     let dock_selected = not desktop and s.editing != "bar"
     // The bar and a dock may occupy the same edge. Shift the inspector
@@ -873,6 +922,10 @@ view edit_panel(
     let picked = if dock_selected {
         inspected_shortcut(s, selected, s.editing_shortcut)
     } else { .none }
+    let choosing = dock_selected and s.choosing_shortcuts
+    let columns = if width >= 32.0 + 21.0 * space.rem {
+        3
+    } else if width >= 32.0 + 14.0 * space.rem { 2 } else { 1 }
     let room = if desktop or compact and dock_selected and picked == .none {
         (available - 44.0).max(100.0)
     } else { available }
@@ -882,6 +935,11 @@ view edit_panel(
         // Keep the tab buttons stationary when the page changes.
         let height = if compact { 368.0 } else { 404.0 }
         room.min(height * (space.rem / 14.0).max(1.0))
+    } else if choosing {
+        // Keep the header fixed and let a short list uncover the desktop.
+        // Selecting a tile never changes the number of rows.
+        let rows = ((device.apps.installed.len() + 1).to_float() / columns.to_float()).ceil()
+        room.min(rows.to_float() * 8.0 * space.rem)
     } else if picked != .none {
         let height = if compact {
             if width < 244.0 { 256.0 } else { 232.0 }
@@ -912,7 +970,11 @@ view edit_panel(
                 body: {
                     row(align: .center, distribute: .center) {
                         ui.Button("Edit desktop", icon: .sliders_horizontal, role: .plain) {
-                            on press: edit_desktop(s, resume, shortcut).then(set(previewing, ""))
+                            on press: if preview_picker and resume == previewing {
+                                choose_shortcuts(s, resume).then(set(previewing, ""))
+                            } else {
+                                edit_desktop(s, resume, shortcut).then(set(previewing, ""))
+                            }
                         }
                         ui.Button("Done", icon: .check, icon_only: true, role: .primary) {
                             on press: set(previewing, "")
@@ -961,6 +1023,7 @@ view edit_panel(
                             editor_handle(s, s.editing, address, active)
                         }
                         let preview = set(preview_shortcut, picked?.key ?? "")
+                            .then(set(preview_picker, choosing))
                             .then(set(previewing, s.editing))
                             .then(finish_editing(s))
                         let inline_add = width >= 272.0 and not grip
@@ -1043,6 +1106,18 @@ view edit_panel(
                                     on press: edit_desktop(s, "windows")
                                 }
                             }
+                        } else if choosing {
+                            row(align: .center, gap: .related) {
+                                ui.Button(
+                                    "Back to dock",
+                                    icon: .arrow_left,
+                                    role: .plain,
+                                    icon_only: true,
+                                ) {
+                                    on press: edit_desktop(s, s.editing).then(set(dock_page, 2))
+                                }
+                                ui.Text("Add shortcut", role: .heading, lines: 1, truncate, fill)
+                            }
                         } else if dock_selected and picked == .none {
                             ui.ViewTabs(label: "Dock", selected: dock_page) {
                                 ui.Segment("Style")
@@ -1055,7 +1130,9 @@ view edit_panel(
                         // page can grow the inspector beyond the viewport.
                         stack(height: 1dp * page_height, gap: .none) {
                             ui.Swapped(
-                                shown: if dock_selected {
+                                shown: if choosing {
+                                    "{s.editing}/apps"
+                                } else if dock_selected {
                                     "{s.editing}/{dock_page}/{s.editing_shortcut}"
                                 } else { s.editing },
                                 motion: .brisk,
@@ -1063,7 +1140,9 @@ view edit_panel(
                             ) {
                                 scroll(height: 1dp * page_height) {
                                     stack(gap: .related) {
-                                        if let item = picked {
+                                        if choosing {
+                                            shortcut_picker(s, selected, columns)
+                                        } else if let item = picked {
                                             let keys = saved_shortcuts(s, selected).map(i -> i.key)
                                             shortcut_tools(s, item, selected, keys)
                                         } else if s.editing == "layout" {

@@ -2013,3 +2013,103 @@ fn the_dock_inspector_switches_pages_and_edits_the_live_run() {
     settle(&mut shell);
     assert_eq!(dock(&shell).len(), edited.len());
 }
+
+#[test]
+fn shortcut_picker_keeps_choices_in_place_and_edits_only_the_selected_dock() {
+    let mut shell = StagedWindow::staged(
+        "choosing dock shortcuts",
+        (1280, 800),
+        tilo_ui_base::Theme::light(),
+    );
+    settle(&mut shell);
+    let original = dock(&shell).len();
+    assert_eq!(original, 3);
+    // The same point must remove the item even after a second addition
+    // and a trip through full-size preview.
+    let chat = shell
+        .accessible()
+        .into_iter()
+        .find(|node| node.name.as_deref() == Some("Chat"))
+        .and_then(|node| node.bounds)
+        .expect("Chat in the picker");
+    shell.press("Chat");
+    settle(&mut shell);
+    assert_eq!(dock(&shell).len(), original + 1);
+    shell.press("Settings");
+    settle(&mut shell);
+    assert_eq!(dock(&shell).len(), original + 2);
+    shell.press("Preview");
+    settle(&mut shell);
+    assert!(!shell.shows("Back to dock"));
+    shell.press("Edit desktop");
+    settle(&mut shell);
+    assert!(shell.shows("Back to dock"));
+    shell.harness.click_at(
+        f64::midpoint(chat.x0, chat.x1),
+        f64::midpoint(chat.y0, chat.y1),
+    );
+    shell.exchange();
+    settle(&mut shell);
+    assert_eq!(dock(&shell).len(), original + 1);
+    shell.press("Back to dock");
+    settle(&mut shell);
+    assert!(shell.shows("Pinned items"));
+
+    let mut shell = StagedWindow::staged(
+        "editing the desktop",
+        (1280, 800),
+        tilo_ui_base::Theme::dark(),
+    );
+    settle(&mut shell);
+    let main = dock(&shell);
+    let side = tiles(&shell.harness.targets(), false);
+    let launcher = side[0].center();
+    shell.harness.click_at(launcher.x, launcher.y);
+    shell.exchange();
+    settle(&mut shell);
+    for control in ["Back to dock", "Items", "Add shortcut", "Settings"] {
+        shell.press(control);
+        settle(&mut shell);
+    }
+    assert_eq!(tiles(&shell.harness.targets(), false).len(), side.len() + 1);
+    assert_eq!(dock(&shell), main);
+}
+
+#[test]
+fn compact_picker_leaves_room_for_a_full_size_shelf_as_tiles_are_added() {
+    let mut shell = StagedWindow::staged(
+        "choosing dock shortcuts",
+        (320, 568),
+        tilo_ui_base::Theme::dark().with_reduce_motion(true),
+    );
+    shell
+        .harness
+        .set_interaction_environment(tilo_ui_base::interaction::InteractionEnvironment::TOUCH);
+    shell.harness.relayout();
+    settle(&mut shell);
+    for count in [3, 4] {
+        let targets = shell.harness.targets();
+        let panel = targets
+            .iter()
+            .find(|(path, _)| path.ends_with("/FloatingPanel[0]"))
+            .expect("picker")
+            .1;
+        let faces = targets
+            .iter()
+            .filter(|(path, _)| {
+                path.rsplit('/')
+                    .next()
+                    .is_some_and(|part| part.starts_with("Magnify["))
+            })
+            .map(|(_, rect)| rect)
+            .collect::<Vec<_>>();
+        assert_eq!(faces.len(), count);
+        for face in faces {
+            assert!(panel.y1 + 8.0 <= face.y0, "{panel:?} covers {face:?}");
+        }
+        if count == 3 {
+            shell.tap("Chat");
+            settle(&mut shell);
+        }
+    }
+}

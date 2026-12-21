@@ -174,6 +174,7 @@ type Shell (title: name, untitled: "Desktop") {
     minimized: Collection<MinimizedWindow>
     editing: Text = ""
     editing_shortcut: Text = ""
+    choosing_shortcuts: Bool = false
     /// The corner of the display in use the cards of what is live dock in: the person's choice,
     /// on every device they use.
     cards_corner: CardCorner = .bottom_trailing
