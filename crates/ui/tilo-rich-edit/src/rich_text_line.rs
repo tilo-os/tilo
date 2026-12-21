@@ -1724,6 +1724,13 @@ impl tilo_ui_base::widget::TextFits for RichTextLine {
                 text,
             )
             .height;
+        // The stack measures the whole block. Its shifted text rectangle
+        // starts below the code or callout header that the editor paints.
+        let needs = if self.measured_width.is_some() {
+            needs - self.layout_header_height
+        } else {
+            needs
+        };
         (f64::from(needs) > rect.height() + 1.0).then(|| tilo_ui_base::widget::CutText {
             said: self.inner.value().chars().take(80).collect(),
             needs,
@@ -2156,6 +2163,21 @@ mod tests {
     use tilo_ui_base::synthetic_input::named_key;
 
     use tilo_ui_base::synthetic_input::char_key;
+
+    #[test]
+    fn a_code_header_is_outside_the_text_box_but_missing_rows_still_count() {
+        use tilo_ui_base::widget::TextFits;
+
+        let mut line = RichTextLine::new().with_text("first row\nsecond row");
+        line.set_wrap(true);
+        line.set_layout_header_height(28.0);
+        let mut renderer = TextRenderer::new();
+        let height = f64::from(line.measure_stacked(240.0, &mut renderer));
+        line.apply_layout_external_measured(Rect::new(0.0, 28.0, 240.0, height), 240.0);
+        assert!(line.cut_text(&mut renderer).is_none());
+        line.apply_layout_external_measured(Rect::new(0.0, 28.0, 240.0, height - 12.0), 240.0);
+        assert!(line.cut_text(&mut renderer).is_some());
+    }
 
     fn layout_and_draw(line: &mut RichTextLine, theme: &Theme, width: f32) -> Scene {
         let mut taffy = TaffyTree::<()>::new();
