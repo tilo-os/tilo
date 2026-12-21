@@ -70,7 +70,7 @@ view canvas(a: Layout, name: Text, framed: Bool, lists: Bool) {
             if s.placed {
                 for p in places_of(a, s.key) {
                     ui.MapPin(
-                        name: p.key,
+                        name: place_own_title(p),
                         item: p.key,
                         x: pin_x(a, s, p),
                         y: s.canvas_y,

@@ -114,7 +114,9 @@ use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
 mod navigation;
+mod neighbours;
 use navigation::CameraGlide;
+use neighbours::Neighbours;
 
 /// The smallest and largest zoom a canvas is shown at: far enough out to see a whole canvas, far
 /// enough in to read a note.
@@ -752,9 +754,9 @@ const LEAST_NATURAL: f64 = tilo_ui_base::tokens::Spacing::BASE.s2 as f64;
 
 /// See the module docs.
 pub struct Map {
-    /// The pins, in draw order: their key, place and view. Empty once the region that holds
-    /// them is built (`the region owns the pin widgets`).
+    /// Pins in draw order. Once the region owns their views, each slot retains its key and place.
     pins: Vec<(String, PinPlace, Element)>,
+    neighbours: Option<Rc<Neighbours>>,
     /// The map's one retained child: the explicit-placement region that lays the pins out at
     /// their canvas places through the camera. Kept here so the widgets it holds outlive the
     /// tree's pointers to them.
@@ -1011,6 +1013,7 @@ impl Map {
     #[must_use]
     pub fn new() -> Self {
         Self {
+            neighbours: None,
             dirty: true,
             pins: Vec::new(),
             parts: Parts::default(),
@@ -1483,7 +1486,10 @@ impl Map {
     /// Whether the point `local` (in this map's own coordinates) stands on one of its pins: the
     /// surface a press there belongs to the pin, never to the canvas under it.
     fn over_pin(&self, local: Point) -> bool {
-        self.laid.borrow().values().any(|rect| rect.contains(local))
+        self.neighbours
+            .as_ref()
+            .is_some_and(|pair| pair.contains(local))
+            || self.laid.borrow().values().any(|rect| rect.contains(local))
     }
 
     /// The key of the pin pin_places at `local` (this map's own coordinates), if one does: the
@@ -1692,6 +1698,7 @@ impl Map {
         // What each pin stands for, by its key, as its view named it: the report names the place
         // the way pointing at it does (`item_of`), never the toolkit's own key.
         let items = self.items.clone();
+        let neighbours = self.neighbours.clone();
         let mut region = Manual::new(move |cx| -> Result<Size<f32>, WidgetLayoutError> {
             let available = cx.available();
             // The tallest a hugging place stands: the viewport, less the room a place that
@@ -1860,6 +1867,9 @@ impl Map {
                 }
                 cx.place(index, rect)?;
             }
+            if let Some(pair) = &neighbours {
+                pair.place(cx, &keys, &out)?;
+            }
             *laid.borrow_mut() = out;
             *unsaid.borrow_mut() = silent;
             // A hugging pin whose view came to a height of its own is laid out at it, and the map
@@ -1896,6 +1906,11 @@ impl Map {
         region = region.filling().focus_front_first(contain);
         for view in views {
             region = region.child(view);
+        }
+        if let Some(pair) = &self.neighbours {
+            for button in pair.buttons() {
+                region = region.child(button);
+            }
         }
         self.invalidation = region.invalidation();
         self.parts.children = vec![Box::new(region)];
@@ -2092,6 +2107,9 @@ impl Described for Map {
             zoom
         };
         map.ask_centre();
+        if ground && !world && !contain_pins {
+            map.neighbours = Neighbours::new(&pins);
+        }
         for pin in pins {
             let (x, y) = match (pin.latitude, pin.longitude) {
                 (Some(latitude), Some(longitude)) => {
@@ -2249,11 +2267,16 @@ impl Described for Map {
         {
             return false;
         }
-        if self.contain_pins != contain_pins {
+        if self.contain_pins != contain_pins
+            || self.ground != ground
+            || self.world != world
+            || (ground
+                && !world
+                && !contain_pins
+                && !Neighbours::matches(self.neighbours.as_deref(), &pins))
+        {
             return false;
         }
-        self.ground = ground;
-        self.world = world;
         self.items.clear();
         self.leaving.clear();
         for (pin, (key, held, _)) in pins.into_iter().zip(self.pins.iter_mut()) {
@@ -3125,7 +3148,7 @@ impl Map {
         let source = tilo_ui_base::motion::input_source();
         let motion = theme.motion();
         // What the region laid out this frame, by key: each pin where its motion has come to.
-        let drawn: Vec<(usize, Rect, tilo_ui_base::motion::Pose)> = {
+        let mut drawn: Vec<(usize, Rect, tilo_ui_base::motion::Pose)> = {
             // Layout already indexed the visible places by key. Borrow that
             // index until painting needs mutable access to the region.
             let laid = self.laid.borrow();
@@ -3170,6 +3193,19 @@ impl Map {
                 })
                 .collect()
         };
+        // The neighbour button lives in screen coordinates. Let it arrive
+        // with the visible card, without scaling its hit area with the plane.
+        if let Some((target, local)) = self.neighbours.as_ref().and_then(|pair| pair.shown())
+            && let Some((_, _, card)) = drawn.iter().find(|(index, _, _)| *index != target)
+        {
+            let rect = local + self.rect.origin().to_vec2();
+            let pose = tilo_ui_base::motion::WindowMotion::content_pose(
+                f64::from(card.opacity),
+                rect,
+                motion,
+            );
+            drawn.push((self.pins.len() + target, rect, pose));
+        }
         for (index, rect, pose) in drawn {
             let bounds = rect.union(pose.drawn_rect(rect)).inset(reach);
             let Some(child) = self.region_mut().and_then(|region| region.child_mut(index)) else {
@@ -3777,6 +3813,7 @@ impl Widget for Map {
     fn apply_layout(&mut self, tree: &TaffyTree<()>, node: NodeId, origin: Point) {
         self.parts.apply_layout(tree, node, origin);
         self.rect = tilo_ui_base::widget::layout_rect(tree, node, origin);
+        self.enable_neighbour();
         self.centre_on_focus();
         // The answer the person asked for stands whole in view as it grows: laid out now, the
         // camera follows it to where it has grown, the least it takes.
@@ -4098,6 +4135,7 @@ impl Widget for Map {
                 break;
             }
         }
+        self.visit_neighbour();
         // A right press on a place that nothing in it took — no field, no row with a menu of its
         // own — is the person pointing at the place: the map reports it with the place's key.
         if !*ctx.handled

@@ -641,3 +641,68 @@ fn repeated_zoom_holds_the_centre_and_a_press_takes_over_mid_flight() {
     assert!(map.camera.same(visible));
     assert!(!map.step_camera(now + std::time::Duration::from_secs(1)));
 }
+
+#[test]
+fn a_phone_can_visit_the_paired_preview_and_return_without_moving_the_cards() {
+    use tilo_ui_base::synthetic_input::{cursor_moved, mouse_press, mouse_release};
+    use tilo_ui_controls::testing::Dispatch;
+    let card = |key: &str, name: &str, x, width| MapPinProps {
+        key: key.into(),
+        name: Some(name.into()),
+        x: Some(x),
+        y: Some(80),
+        width: Some(width),
+        height: Some(360),
+        grows: true,
+        band: true,
+        ..Default::default()
+    };
+    let mut map = Map::from_props(
+        "work",
+        MapProps {
+            ground: true,
+            pins: vec![
+                card("files", "Field guide", 40, 500),
+                card("detail", "Preview", 580, 560),
+            ],
+            ..Default::default()
+        },
+    );
+    let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+    let mut layout = |map: &mut Map, width| {
+        tilo_ui_base::widget::layout::lay_out_detached(
+            map,
+            Rect::new(0., 0., width, 780.),
+            &Theme::dark(),
+            &mut text,
+        )
+        .expect("phone layout");
+    };
+    layout(&mut map, 390.);
+    let original = map.camera;
+    let mut input = Dispatch::new();
+    for (x, key) in [(340., "detail"), (55., "files")] {
+        let y = map
+            .laid
+            .borrow()
+            .values()
+            .find(|rect| rect.x0 >= 0. && rect.x1 <= 390.)
+            .expect("visible card")
+            .y1
+            + 34.;
+        let point = Point::new(x, y);
+        assert!(map.over_pin(point));
+        input.send(&mut map, &cursor_moved(x, y));
+        input.send(&mut map, &mouse_press());
+        input.send(&mut map, &mouse_release());
+        assert!(map.free_press.is_none());
+        map.step_camera(tilo_ui_base::motion::frame_now() + std::time::Duration::from_secs(1));
+        layout(&mut map, 390.);
+        let shown = map.laid.borrow()[key];
+        assert!(
+            shown.x0 >= 0. && shown.x1 <= 390.,
+            "{key} should be readable: {shown:?}"
+        );
+    }
+    assert!(map.camera.same(original));
+}
