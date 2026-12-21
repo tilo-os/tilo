@@ -462,6 +462,61 @@ html, body {
         @media (any-pointer: coarse) { min-height: 44px; }
       }
     }
+    /* When a keyboard leaves room for only one choice, put the two
+       labelled actions beside it. Keep their names for screen readers.
+       Text-only footers and error descriptions retain their full width. */
+    &[data-catalogue-tools] > .w-col {
+      flex-direction: row;
+      align-items: stretch;
+      min-height: 0;
+      gap: 4px !important;
+      & > .w-scroll {
+        min-width: 0;
+        flex: 1 1 0;
+        &[data-pin-headings]:has(> .w-col > .w-col > .w-row:first-child + .w-list-row) {
+          scroll-padding-block-start: 27px;
+        }
+        & > .w-col > .w-col:has(> .w-list-row) {
+          gap: 2px !important;
+          & > .w-row:first-child { min-height: 24px; padding-inline: 6px; }
+          & > .w-list-row { padding: 4px 6px; }
+        }
+      }
+      & > .w-rule { display: none; }
+      & > .w-rule + .w-row {
+        flex-direction: var(--tool-direction, column);
+        flex-wrap: nowrap !important;
+        justify-content: center;
+        gap: 0 !important;
+        padding-inline-start: 4px;
+        border-inline-start: 1px solid var(--tilo-border);
+        & > .w-btn {
+          flex: none;
+          width: 44px;
+          height: 44px;
+          padding: 0;
+          & > span {
+            position: absolute;
+            clip-path: inset(50%);
+            width: 1px;
+            height: 1px;
+            white-space: nowrap;
+            overflow: hidden;
+          }
+        }
+      }
+    }
+    &:is([data-catalogue-tools="inline"], [data-catalogue-tools="single"]) { --tool-direction: row; }
+    /* On the shortest screen the trigger already identifies the only
+       provider. Leave headings intact when they distinguish sections. */
+    &[data-catalogue-tools="single"] > .w-col > .w-scroll > .w-col > .w-col:only-child
+      > .w-row:first-child:has(+ .w-list-row.selected:last-child) {
+      position: absolute;
+      clip-path: inset(50%);
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+    }
     @media (any-pointer: coarse) {
       & :is(.w-btn, .w-list-row.interactive) { min-height: 44px; }
     }

@@ -12976,6 +12976,66 @@ test('a long draft picker keeps the provider and keyboard choice visible above t
   assert.deepEqual(result, {selected:true,jump:true,ignored:true,resized:true,end:true,scrolled:true,unchanged:true});
 });
 
+test('a shrinking model picker keeps the choice and both actions visible until the reader scrolls', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:320,height:640,deviceScaleFactor:1,mobile:false});
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:'reduce'}]});
+  const result = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady => app = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/assistant', appId:'so.tilo.assistant', client:{onChanges(){}}, onReady}));
+    const action = name => '<button class="w-btn plain small"><svg class="tilo-glyph" width="16" height="16"></svg>' +
+      '<span>' + name + '</span></button>';
+    const models = Array.from({length:20}, (_,i) =>
+      '<div tabindex="0" data-ev="activate" class="w-list-row interactive' + (i === 12 ? ' selected' : '') + '">' +
+      '<div class="w-row-main"><span class="w-row-title">Model ' + i + '</span>' +
+      '<div class="w-row-sub">200k tokens · Vision</div></div></div>').join('');
+    app.setReading('thread','<main class="w-nav-main" style="width:320px;height:580px;flex:none"><div class="w-docked">' +
+      '<div class="w-docked-content">Reply</div><div class="w-docked-foot"><div class="w-col">' +
+      '<div class="w-row"><textarea class="w-input w-rich-input">My draft</textarea></div><div class="w-row">' +
+      '<div class="w-menu-wrap open"><button class="w-btn" data-a="menu_toggle">Model 12</button>' +
+      '<div class="w-popover-body" data-side="above"><div class="w-col" style="gap:6px"><div class="w-scroll">' +
+      '<div class="w-col"><div class="w-col"><div class="w-row">Provider</div>' + models + '</div></div></div>' +
+      '<hr class="w-rule"><div class="w-row">' + action('Refresh models') + action('Models &amp; API keys') +
+      '</div></div></div></div></div></div></div></div></main>');
+    const pane = app.surface.querySelector('main');
+    const popup = pane.querySelector('.w-popover-body');
+    const list = popup.querySelector('.w-scroll');
+    const buttons = [...popup.querySelectorAll('button')];
+    const bounds = el => el.getBoundingClientRect();
+    const resize = async height => {
+      pane.style.height = height + 'px';
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    };
+    for (const height of [580,205,155,190,260,580]) {
+      await resize(height);
+      const choice = bounds(list.querySelector('.selected'));
+      const heading = list.querySelector('.w-row');
+      const start = getComputedStyle(heading).position === 'sticky' ? bounds(heading).bottom : bounds(list).top;
+      if (choice.top < start - 1 || choice.bottom > bounds(list).bottom + 1)
+        throw Error('Model obscured at ' + height);
+      if (popup.scrollHeight > popup.clientHeight || popup.scrollWidth > popup.clientWidth ||
+          !buttons.every(b => {
+            const r = bounds(b);
+            return r.width >= 44 && r.height >= 44 &&
+              document.elementFromPoint(r.x + r.width/2, r.y + r.height/2)?.closest('button') === b;
+          })) throw Error('Actions clipped at ' + height);
+    }
+    list.scrollTop = 0;
+    await resize(205);
+    const browsing = list.scrollTop === 0;
+    await resize(580);
+    const labels = buttons.every(b => bounds(b.querySelector('span')).width > 10);
+    const draft = pane.querySelector('textarea').value;
+    app.dispose();
+    return {browsing, labels, draft};
+  })()`);
+  assert.deepEqual(result, {browsing:true, labels:true, draft:'My draft'});
+});
+
 test('a draft picker opens at the chosen model and keeps its actions in reach', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.send('Emulation.setDeviceMetricsOverride', {width:390, height:720, deviceScaleFactor:1, mobile:false});

@@ -8636,6 +8636,12 @@ export function mountTilolangApp({
     const end = (item.bottom - clip.top) / scale;
     const top = parseFloat(doc.defaultView.getComputedStyle(list).scrollPaddingTop) || 0;
     const bottom = list.clientHeight - 3;
+    // When there is only room for one model below a pinned provider,
+    // avoid leaving a fragment of the preceding description above it.
+    if (center && top && bottom - top < 2 * (end - start)) {
+      list.scrollTop += start - top;
+      return;
+    }
     if (start >= top && end <= bottom) return;
     const to = center && end - start < bottom - top ? (start + end - top - bottom) / 2
       : start < top || end - start > bottom - top ? start - top : end - bottom;
@@ -8700,7 +8706,7 @@ export function mountTilolangApp({
     const composer = draft && row.matches('.w-row:has(> textarea.w-rich-input) + .w-row')
       ? row.parentElement : null;
     const viewport = doc.defaultView.visualViewport;
-    let listHeight;
+    let listHeight, chosenScroll;
     const place = () => {
       const area = pane.getBoundingClientRect();
       // In landscape the tools sit alongside the field. The whole composer
@@ -8725,7 +8731,13 @@ export function mountTilolangApp({
       const hidden = list ? list.scrollHeight - list.clientHeight : 0;
       const needed = Math.min(360, popover.scrollHeight + 2 + hidden);
       const flipped = popover.hasAttribute('data-flipped');
-      const flip = draft ? below >= needed || (above < needed && below > above)
+      // A shallow catalogue trades the footer for a side rail. Its shorter
+      // contents must not make it switch to the smaller side on the next frame.
+      const tools = Math.max(above, below) < 164 &&
+        list?.parentElement.querySelector(':scope > .w-scroll:first-child + .w-rule + .w-row:last-child');
+      const compact = !!tools && tools.childElementCount <= 2 &&
+        [...tools.children].every(button => button.matches('button:has(> .tilo-glyph)'));
+      const flip = compact ? below > above : draft ? below >= needed || (above < needed && below > above)
         : above >= needed && below >= needed ? flipped : below > above;
       const room = Math.max(0, (flip ? below : above) - (composer ? 4 : 0));
       // Clear the entire draft whenever it fits. On a short screen allow
@@ -8748,11 +8760,28 @@ export function mountTilolangApp({
         popover.style.setProperty('--draft-clearance', clearance + 'px');
         popover.style.setProperty('--draft-room', Math.floor(room - clearance) + 'px');
         if (list) {
+          // Two 44px touch targets stack beside the catalogue when they fit.
+          // Below one heading and row, keep the sole selected model in view.
+          if (compact) {
+            const layout = room < 88 ? 'single' : room < 103 ? 'inline' : 'stack';
+            if (popover.dataset.catalogueTools !== layout) popover.dataset.catalogueTools = layout;
+          } else popover.removeAttribute('data-catalogue-tools');
           const height = list.clientHeight;
-          list.toggleAttribute('data-pin-headings', height >= 96);
-          // Live updates must not pull a manual scroll back to the focused row.
-          if (height !== listHeight && list.contains(doc.activeElement)) revealChoice(doc.activeElement);
-          listHeight = height;
+          list.toggleAttribute('data-pin-headings', height >= (compact ? 79 : 96));
+          // Follow the initial choice through a keyboard resize only while the
+          // reader has left the catalogue where we put it. A focused choice
+          // takes precedence, but a live patch alone must never scroll it.
+          if (height !== listHeight) {
+            const focused = list.contains(doc.activeElement);
+            const untouched = listHeight == null || list.scrollTop === chosenScroll;
+            if (focused) revealChoice(doc.activeElement);
+            else if (untouched) {
+              const selected = list.querySelector('.w-list-row.selected');
+              if (selected) revealChoice(selected, true);
+            }
+            chosenScroll = untouched && !focused ? list.scrollTop : null;
+            listHeight = height;
+          }
         }
       } else {
         // Avoid changing layout on every pixel of scroll when the panel fits.
@@ -8975,13 +9004,6 @@ export function mountTilolangApp({
         panels.set(popover, watchPanel(popover, pane, row));
       }
       panels.get(popover).place();
-      // Reveal the selection once on opening. Only scroll the catalogue,
-      // leaving the conversation, composer focus and later browsing alone.
-      if (!panel && popover.closest('.w-docked-foot')) {
-        const list = popover.querySelector(':scope > .w-col > .w-scroll');
-        const selected = list?.querySelector('.w-list-row.selected');
-        if (selected) revealChoice(selected, true);
-      }
     }
     for (const menu of surface.querySelectorAll('.w-menu-popup[data-menu-for], .w-menu-wrap.open > .w-menu-popup')) {
       if (menu === floating) continue;
