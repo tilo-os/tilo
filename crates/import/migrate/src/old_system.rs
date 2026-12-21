@@ -13,7 +13,10 @@
 //! and names that system in the file [`BROUGHT_FROM`] beside them. They are found as a disk's
 //! are, so the first start offers them and the migration copies them in, with no network.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+
+use crate::known_folders::{KnownFolderKind, xdg_entry_is_configured};
+use crate::pinned::PinnedDirectory;
 
 /// Where, in the home of the account that signs in first, the installer leaves the folders a
 /// person brought on its medium, laid out as their system kept them.
@@ -134,30 +137,82 @@ impl OldHome {
     /// folders, then every other visible folder of it.
     #[must_use]
     pub fn folders(&self) -> Vec<(PathBuf, bool)> {
+        let Ok(entries) = std::fs::read_dir(&self.home) else {
+            return Vec::new();
+        };
+        let mut visible = entries
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .filter(|entry| self.visible_folder(&entry.file_name()))
+            .map(|entry| entry.path())
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut familiar = if self.os == Os::Linux {
+            self.linux_folders()
+        } else {
+            self.os
+                .familiar_folders()
+                .iter()
+                .map(|name| self.home.join(name))
+                .collect()
+        };
+        familiar.sort();
         let mut folders: Vec<(PathBuf, bool)> = Vec::new();
-        for name in self.os.familiar_folders() {
-            let path = self.home.join(name);
-            if path.is_dir() {
+        // Parents sort before descendants. Two settings can name the same tree.
+        for path in familiar {
+            if (visible.remove(&path)
+                || (path.parent() != Some(&self.home)
+                    && PinnedDirectory::open_absolute(&path).is_ok()))
+                && !folders.iter().any(|(parent, _)| path.starts_with(parent))
+            {
                 folders.push((path, true));
             }
         }
-        let Ok(entries) = std::fs::read_dir(&self.home) else {
-            return folders;
-        };
-        let mut others: Vec<PathBuf> = entries
-            .filter_map(Result::ok)
-            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-            .filter(|entry| {
-                let name = entry.file_name();
-                let name = name.to_string_lossy();
-                !name.starts_with('.') && !self.kept_by_the_system(&name)
-            })
-            .map(|entry| entry.path())
-            .filter(|path| !folders.iter().any(|(known, _)| known == path))
-            .collect();
-        others.sort();
-        folders.extend(others.into_iter().map(|path| (path, false)));
+        folders.extend(visible.into_iter().map(|path| (path, false)));
         folders
+    }
+
+    fn visible_folder(&self, name: &std::ffi::OsStr) -> bool {
+        name.to_str()
+            .is_some_and(|name| !name.starts_with('.') && !self.kept_by_the_system(name))
+    }
+
+    /// Resolve the old profile's settings in its original namespace, then rebase only
+    /// visible paths inside that home. Never consult the importing person's environment.
+    fn linux_folders(&self) -> Vec<PathBuf> {
+        let config = match PinnedDirectory::open_absolute(&self.home.join(".config"))
+            .and_then(|dir| dir.open_regular("user-dirs.dirs".as_ref(), false, false))
+            .and_then(|file| {
+                crate::bounded::read_bounded_string(file, 128 * 1024, || {
+                    std::io::ErrorKind::FileTooLarge.into()
+                })
+            }) {
+            Ok(config) => config,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            // A present but unreadable profile might disable a conventional folder.
+            // Leave all visible folders available for manual selection.
+            Err(_) => return Vec::new(),
+        };
+        let original = Path::new("/home").join(&self.person);
+        KnownFolderKind::ALL
+            .into_iter()
+            .filter_map(|kind| {
+                if !xdg_entry_is_configured(&config, kind) {
+                    return Some(self.home.join(kind.label()));
+                }
+                let path = kind
+                    .xdg_dir()
+                    .resolve_from(None, Some(config.as_bytes()), &original)?;
+                let relative = path.strip_prefix(&original).ok()?;
+                if relative.as_os_str().is_empty()
+                    || !relative.components().all(
+                        |part| matches!(part, Component::Normal(name) if self.visible_folder(name)),
+                    )
+                {
+                    return None;
+                }
+                Some(self.home.join(relative))
+            })
+            .collect()
     }
 
     /// Whether the folder `name` of the home is the system's own rather than the person's.
@@ -461,6 +516,52 @@ mod tests {
         assert_eq!(partition_holding_one(&sys, &udev), None);
         partition("nvme0n1p3", "259:3", 200, &data);
         assert_eq!(partition_holding_one(&sys, &udev), Some(Os::Windows));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linux_folder_settings_cannot_select_hidden_external_or_linked_data() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        dirs(
+            root.path(),
+            &[
+                "ada/.config",
+                "ada/.ssh",
+                "ada/snap/data",
+                "bea/Photos",
+                "ada/Other",
+            ],
+        );
+        let home = OldHome::at(&root.path().join("ada")).unwrap();
+        symlink(root.path().join("bea"), home.home.join("Link")).unwrap();
+        let config = home.home.join(".config/user-dirs.dirs");
+        std::fs::write(
+            &config,
+            r#"
+XDG_DESKTOP_DIR="$HOME/Link"
+XDG_DOCUMENTS_DIR="$HOME/Link/Photos"
+XDG_PICTURES_DIR="/home/bea/Photos"
+XDG_MUSIC_DIR="$HOME/.ssh"
+XDG_DOWNLOAD_DIR="$HOME/snap/data"
+XDG_VIDEOS_DIR="$HOME/../bea/Photos"
+"#,
+        )
+        .unwrap();
+        let expected = [(home.home.join("Other"), false)];
+        assert_eq!(home.folders(), expected);
+        std::fs::remove_file(&config).unwrap();
+        let outside = root.path().join("bea/settings");
+        std::fs::write(&outside, r#"XDG_DOCUMENTS_DIR="$HOME/Other""#).unwrap();
+        symlink(outside, config).unwrap();
+        std::fs::create_dir(home.home.join("Documents")).unwrap();
+        assert_eq!(
+            home.folders(),
+            [
+                (home.home.join("Documents"), false),
+                (home.home.join("Other"), false)
+            ]
+        );
     }
 
     #[test]

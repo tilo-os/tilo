@@ -55,15 +55,15 @@ impl KnownFolderKind {
         }
     }
 
-    #[cfg(any(target_os = "linux", test))]
-    const fn xdg_config_key(self) -> &'static str {
+    pub(crate) const fn xdg_dir(self) -> tilo_paths::UserDir {
+        use tilo_paths::UserDir;
         match self {
-            Self::Documents => "XDG_DOCUMENTS_DIR",
-            Self::Desktop => "XDG_DESKTOP_DIR",
-            Self::Pictures => "XDG_PICTURES_DIR",
-            Self::Downloads => "XDG_DOWNLOAD_DIR",
-            Self::Music => "XDG_MUSIC_DIR",
-            Self::Videos => "XDG_VIDEOS_DIR",
+            Self::Documents => UserDir::Documents,
+            Self::Desktop => UserDir::Desktop,
+            Self::Pictures => UserDir::Pictures,
+            Self::Downloads => UserDir::Download,
+            Self::Music => UserDir::Music,
+            Self::Videos => UserDir::Videos,
         }
     }
 
@@ -219,9 +219,8 @@ fn parse_lookup_path(stdout: &[u8]) -> Result<Option<PathBuf>, String> {
     Ok((!text.is_empty()).then(|| PathBuf::from(text)))
 }
 
-#[cfg(any(target_os = "linux", test))]
-fn xdg_entry_is_configured(config: &str, kind: KnownFolderKind) -> bool {
-    let key = kind.xdg_config_key();
+pub(crate) fn xdg_entry_is_configured(config: &str, kind: KnownFolderKind) -> bool {
+    let key = kind.xdg_dir().env_var();
     config.lines().any(|line| {
         let line = line.trim_start();
         !line.starts_with('#')

@@ -91,10 +91,19 @@ impl Local {
 impl Tree for Local {
     fn files(&self, key: &str) -> Result<(Vec<Entry>, Vec<Problem>)> {
         let root = self.folder(key);
-        let named = root.file_name().map_or_else(
-            || key.to_owned(),
-            |name| name.to_string_lossy().into_owned(),
-        );
+        // A relative selection keeps its place in the home, even when two
+        // redirected folders share a name. Explicit external paths keep the leaf.
+        let named = if Path::new(key)
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+        {
+            key.to_owned()
+        } else {
+            root.file_name().map_or_else(
+                || key.to_owned(),
+                |name| name.to_string_lossy().into_owned(),
+            )
+        };
         let mut found = Vec::new();
         let mut unread = Vec::new();
         walk_local(&root, &named, &mut found, &mut unread)?;

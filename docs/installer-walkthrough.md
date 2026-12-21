@@ -458,6 +458,12 @@ Match the name, operating system and drive to the profile you want. Use
 the selected folders and choose any Thunderbird accounts, address books
 or calendars separately. **Bring in** starts the import.
 
+On a Linux drive, Tilo checks the profile’s folder settings for names like
+**Dokumente** and paths like **Work/Notes**. Choosing **Work/Notes** copies
+only that folder into **Work**. Choose **Work** to include its other files
+too. Check the selection if you kept files outside your home folder or used
+links to another drive. Tilo doesn’t follow those links.
+
 If you unplug the drive, reconnect it before resuming. Use **Choose another
 profile** to start a separate review.
 

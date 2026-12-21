@@ -201,6 +201,85 @@ fn a_disk_with_several_peoples_homes_asks_which() {
     });
 }
 
+#[test]
+fn a_linux_drive_uses_its_own_folder_settings_and_keeps_nested_choices_separate() {
+    let dir = tempfile::tempdir().unwrap();
+    let disk = dir.path().join("disk");
+    let home = disk.join("home/ada");
+    for name in ["etc", "home/ada/.config"] {
+        std::fs::create_dir_all(disk.join(name)).unwrap();
+    }
+    std::fs::write(disk.join("etc/os-release"), "NAME=Linux").unwrap();
+    for folder in [
+        "Documents",
+        "Dokumente",
+        "Desktop",
+        "Downloads",
+        "Work/Notes",
+        "Work/Private",
+    ] {
+        std::fs::create_dir_all(home.join(folder)).unwrap();
+        std::fs::write(home.join(folder).join("file"), folder).unwrap();
+    }
+    std::fs::write(
+        home.join(".config/user-dirs.dirs"),
+        r#"
+XDG_DOCUMENTS_DIR="$HOME/Dokumente"
+XDG_DESKTOP_DIR="$HOME/"
+XDG_MUSIC_DIR="/home/ada/Work/Notes"
+XDG_PICTURES_DIR="$HOME/Work/Notes"
+XDG_VIDEOS_DIR="$HOME/../ada/Work/Private"
+"#,
+    )
+    .unwrap();
+    let place = Place::at(&dir.path().join("state"));
+    let here = dir.path().join("here");
+    let into = dir.path().join("workspace");
+    std::fs::create_dir_all(&here).unwrap();
+    std::fs::create_dir_all(&into).unwrap();
+    let mut review = with_cx(&place, &here, |cx| {
+        Disk.review(
+            cx,
+            registry::named("disk").unwrap(),
+            Some(disk.to_str().unwrap()),
+        )
+        .unwrap()
+    });
+    let choices: Vec<_> = review
+        .chosen()
+        .into_iter()
+        .map(|item| item.title.as_str())
+        .collect();
+    assert_eq!(choices, ["Dokumente", "Downloads", "Work/Notes"]);
+    // A changed setting must not redirect a previously reviewed selection.
+    std::fs::write(
+        home.join(".config/user-dirs.dirs"),
+        r#"XDG_MUSIC_DIR="$HOME/Work/Private""#,
+    )
+    .unwrap();
+    for _ in 0..2 {
+        landed(&place, &here, &review, &into).unwrap();
+        for name in ["Dokumente", "Downloads", "Work/Notes"] {
+            assert_eq!(
+                std::fs::read_to_string(into.join(name).join("file")).unwrap(),
+                name
+            );
+        }
+        for skipped in ["Desktop", "Documents", "Work/Private", "Notes"] {
+            assert!(!into.join(skipped).exists());
+        }
+    }
+    review
+        .items
+        .iter_mut()
+        .find(|item| item.title == "Work")
+        .unwrap()
+        .chosen = true;
+    let (_, journal) = landed(&place, &here, &review, &into).unwrap();
+    assert_eq!(journal.already_there, 3);
+    assert!(into.join("Work/Private/file").is_file());
+}
+
 /// A Linux left on a disk brings what a running one does: the person's settings and hidden files
 /// (its caches left out) into Home settings, the accounts it was signed in to, and its Flatpak
 /// apps, which the Store gets again where it has them; those it has none of are said by name.

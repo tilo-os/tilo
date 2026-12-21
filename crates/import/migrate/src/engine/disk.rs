@@ -139,13 +139,32 @@ fn prefixed(items: Vec<Item>, prefix: &str) -> impl Iterator<Item = Item> {
 
 /// The folders of `review`: those it lists by their paths.
 fn folders(review: &Review) -> Review {
+    let selected: BTreeMap<_, _> = review
+        .items
+        .iter()
+        .filter(|item| item.chosen && item.kind == "folder" && item.key.starts_with('/'))
+        .map(|item| (Path::new(&item.key), item))
+        .collect();
+    let mut items = Vec::new();
+    for (&path, &item) in &selected {
+        // A person may also choose the enclosing folder. Copy its contents once.
+        if path
+            .ancestors()
+            .skip(1)
+            .any(|parent| selected.contains_key(parent))
+        {
+            continue;
+        }
+        let mut item = item.clone();
+        if let Ok(relative) = path.strip_prefix(&review.handle)
+            && relative.components().count() > 1
+        {
+            item.key = relative.to_string_lossy().into_owned();
+        }
+        items.push(item);
+    }
     Review {
-        items: review
-            .items
-            .iter()
-            .filter(|item| item.kind == "folder" && item.key.starts_with('/'))
-            .cloned()
-            .collect(),
+        items,
         unreadable: Vec::new(),
         ..review.clone()
     }
@@ -158,8 +177,9 @@ pub fn review_of(old: &OldHome, source: &str) -> Review {
     let mut unreadable = Vec::new();
     for (path, familiar) in old.folders() {
         let title = path
-            .file_name()
-            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+            .strip_prefix(&old.home)
+            .unwrap_or(&path)
+            .to_string_lossy();
         items.push(files::item(
             &old.home,
             &path.to_string_lossy(),
