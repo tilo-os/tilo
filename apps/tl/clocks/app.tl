@@ -876,79 +876,80 @@ view timers_place(c: Clocks) {
                 ui.EmptyState("No timers yet", icon: .hourglass)
             }
             for t in c.timers {
-                row(gap: .section, align: .center, wrap: true) {
-                    row(fill, min: 10rem, gap: .related, align: .center, wrap: true) {
-                        if let ends = t.ends_at {
-                            ui.Countdown(at: ends, total: t.seconds.to_float())
-                        } else {
-                            ui.ProgressRing(
-                                (t.left ?? 0).to_float() / t.seconds.to_float(),
-                                readout: left_text(t.left),
-                                tone: if done(t) { .success } else { .neutral },
-                            )
-                        }
-                        stack(fill, min: 5rem, gap: .tight) {
-                            ui.Text(t.label, role: .heading)
-                            ui.Text(
-                                if t.ends_at != .none {
-                                    "Running"
-                                } else if done(t) { "Done" } else { "Paused" },
-                                role: .caption,
-                                secondary: true,
-                            )
-                        }
+                row(gap: .related, align: .center, wrap: true) {
+                    if let ends = t.ends_at {
+                        ui.Countdown(at: ends, total: t.seconds.to_float())
+                    } else {
+                        ui.ProgressRing(
+                            (t.left ?? 0).to_float() / t.seconds.to_float(),
+                            readout: left_text(t.left),
+                            tone: if done(t) { .success } else { .neutral },
+                        )
                     }
-                    row(gap: .tight, wrap: true) {
-                        if t.ends_at != .none {
-                            ui.Button(
-                                "Pause",
-                                icon: .pause,
-                                icon_only: space.compact,
-                                role: .primary,
-                            ) {
-                                on press: pause_timer(t)
+                    stack(fill, min: 5rem, gap: .related) {
+                        row(gap: .tight, align: .center) {
+                            stack(fill, gap: .tight) {
+                                ui.Text(t.label, role: .heading, truncate: true)
+                                ui.Text(
+                                    if t.ends_at != .none {
+                                        "Running"
+                                    } else if done(t) { "Done" } else { "Paused" },
+                                    role: .caption,
+                                    secondary: true,
+                                )
                             }
-                        } else if done(t) {
-                            ui.Button(
-                                "Restart",
-                                icon: .rotate_ccw,
-                                icon_only: space.compact,
-                                role: .primary,
-                            ) {
-                                on press: resume_timer(t)
-                            }
-                        } else {
-                            ui.Button(
-                                "Resume",
-                                icon: .play,
-                                icon_only: space.compact,
-                                role: .primary,
-                            ) {
-                                on press: resume_timer(t)
+                            ui.MenuButton(t.label, icon: .ellipsis, role: .plain, icon_only: true) {
+                                ui.MenuItem("Rename", icon: .pencil) {
+                                    on choose: rename_timer(t)
+                                }
+                                ui.MenuItem("Delete", icon: .trash, destructive: true) {
+                                    on choose: remove_timer(c, t)
+                                }
                             }
                         }
-                        ui.Button("+1 min") {
-                            on press: add_minute(t)
-                        }
-                        button(rename_timer(t), icon_only: space.compact)
-                        ui.Button("Delete", icon: .trash, icon_only: true, role: .plain) {
-                            on press: remove_timer(c, t)
+                        row(gap: .related, wrap: true) {
+                            if t.ends_at != .none {
+                                ui.Button("Pause", icon: .pause, icon_only: space.compact) {
+                                    on press: pause_timer(t)
+                                }
+                            } else if done(t) {
+                                ui.Button(
+                                    "Restart",
+                                    icon: .rotate_ccw,
+                                    icon_only: space.compact,
+                                    role: .primary,
+                                ) {
+                                    on press: resume_timer(t)
+                                }
+                            } else {
+                                ui.Button(
+                                    "Resume",
+                                    icon: .play,
+                                    icon_only: space.compact,
+                                    role: .primary,
+                                ) {
+                                    on press: resume_timer(t)
+                                }
+                            }
+                            ui.Button("+1 min", role: .plain) {
+                                on press: add_minute(t)
+                            }
                         }
                     }
                 }
             }
             section("Quick starts") {
-                row(gap: .related, wrap: true) {
-                    ui.Button("Tea (5 min)") {
+                grid(min: 8.75rem, gap: .related) {
+                    ui.Button("Tea (5 min)", icon: .coffee, role: .plain) {
                         on press: add_timer(c, "Tea", 300)
                     }
-                    ui.Button("Break (10 min)") {
+                    ui.Button("Break (10 min)", icon: .sun, role: .plain) {
                         on press: add_timer(c, "Break", 600)
                     }
-                    ui.Button("Focus (25 min)") {
+                    ui.Button("Focus (25 min)", icon: .timer, role: .plain) {
                         on press: add_timer(c, "Focus", 1500)
                     }
-                    ui.Button("Laundry (45 min)") {
+                    ui.Button("Laundry (45 min)", icon: .droplet, role: .plain) {
                         on press: add_timer(c, "Laundry", 2700)
                     }
                 }
@@ -961,7 +962,7 @@ view timers_place(c: Clocks) {
                             bind: timer_hours,
                             min: 0.0,
                             max: 99.0,
-                            precision: 0,
+                            compact: true,
                             label: "Hours",
                             suffix: "h",
                         )
@@ -969,7 +970,7 @@ view timers_place(c: Clocks) {
                             bind: timer_minutes,
                             min: 0.0,
                             max: 59.0,
-                            precision: 0,
+                            compact: true,
                             label: "Minutes",
                             suffix: "min",
                         )
@@ -977,7 +978,7 @@ view timers_place(c: Clocks) {
                             bind: timer_seconds,
                             min: 0.0,
                             max: 59.0,
-                            precision: 0,
+                            compact: true,
                             label: "Seconds",
                             suffix: "s",
                         )

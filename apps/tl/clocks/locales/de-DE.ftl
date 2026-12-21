@@ -383,6 +383,7 @@ d-inqk2nou = Weckerseite
     .w-every-device = Jedes Gerät
 
 d-g2agvnl7 = Timerseite
+    .w-rename = Umbenennen
     .w-set-hours-0-99-minutes-and = Stunden von 0 bis 99, Minuten und Sekunden von 0 bis 59.
     .w-no-timers-yet = Noch keine Timer
     .w-running = Läuft
