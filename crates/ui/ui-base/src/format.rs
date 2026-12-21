@@ -528,6 +528,12 @@ pub fn lifetime_kind(key: &str) -> String {
     crate::i18n::widget_text(&format!("format-lifetime-{key}"))
 }
 
+/// A compact span of two readings from the person's clock: `2:00–3:00 PM`.
+#[must_use]
+pub fn clock_range(start: &str, end: &str) -> String {
+    tilo_formats::clock_range(start, end, words())
+}
+
 /// Any span between two formatted values: `Mon, Jun 29 to Sun, Jul 5`,
 /// `9:00 to 10:30`.
 #[must_use]

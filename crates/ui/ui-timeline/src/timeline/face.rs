@@ -563,7 +563,7 @@ impl TimelineFace<'_> {
                 ctx.text(&line, &ty.title, tinted.ink, Point::new(text_x, y), None);
                 y += title_h;
             }
-            let time = format::range(
+            let time = format::clock_range(
                 &minute_text(item.start_min),
                 &minute_text(item.clock_end_min.min(super::MINUTES_PER_DAY)),
             );
@@ -632,7 +632,7 @@ impl TimelineFace<'_> {
         );
         if block.height() > s1 + title_h + subtitle_h {
             ctx.text(
-                &format::range(&minute_text(ghost.start_min), &minute_text(ghost.end_min)),
+                &format::clock_range(&minute_text(ghost.start_min), &minute_text(ghost.end_min)),
                 &ty.subtitle,
                 ink,
                 Point::new(text_x, block.y0 + s1 + title_h),
@@ -1058,10 +1058,28 @@ impl MonthFace<'_> {
         let pad = f64::from(sp.s1);
         let dot_r = (m.chip_h / 8.0).round().max(2.0);
         let density = TimelineDensity::of(cell.width(), theme);
+        // Use spare height for the time without displacing another event or
+        // its overflow action. A busy day keeps the single-line layout.
+        let detailed = items.len() == max_chips
+            && items
+                .iter()
+                .map(|item| m.chip_pitch + if item.all_day { 0.0 } else { m.chip_h })
+                .sum::<f64>()
+                <= available;
         let mut y = cell.y0 + chips_top;
         let mut painted = 0;
         for (i, item) in items.iter().enumerate() {
-            let chip = Rect::new(cell.x0 + m.inset, y, cell.x1 - m.inset, y + m.chip_h);
+            let extra = if detailed && !item.all_day {
+                m.chip_h
+            } else {
+                0.0
+            };
+            let chip = Rect::new(
+                cell.x0 + m.inset,
+                y,
+                cell.x1 - m.inset,
+                y + m.chip_h + extra,
+            );
             if chip.y1 > cell.y1 {
                 break;
             }
@@ -1103,35 +1121,53 @@ impl MonthFace<'_> {
                 let tinted =
                     c.tinted_chip_on(cell_ground, item.color, 0.18, SMALL_TEXT_MIN_CONTRAST);
                 card(ctx.scene, ctx.transform, chip, radius, tinted.fill);
+                let heading = Rect::new(chip.x0, chip.y0, chip.x1, chip.y0 + m.chip_h);
                 let text_x = if density.chip_marker() {
-                    let dot = Point::new(chip.x0 + pad + dot_r, chip.center().y);
+                    let dot = Point::new(chip.x0 + pad + dot_r, heading.center().y);
                     disc(ctx, dot, dot_r, item.color);
                     dot.x + dot_r + pad
                 } else {
                     chip.x0 + pad
                 };
-                let timed = format!("{} {}", minute_text(item.start_min), item.title);
                 let room = chip.x1 - pad - text_x;
-                let label = if density.chip_marker()
-                    && f64::from(ctx.text.measure_style(&timed, None, &m.chip).0) <= room
-                {
-                    timed
+                let start = minute_text(item.start_min);
+                if detailed {
+                    text_in_band(
+                        ctx,
+                        &item.title,
+                        &m.chip.clone().strong(),
+                        tinted.ink,
+                        text_x,
+                        heading,
+                        room,
+                    );
+                    let detail = Rect::new(chip.x0, heading.y1, chip.x1, chip.y1);
+                    let time = format::clock_range(
+                        &start,
+                        &minute_text(item.clock_end_min.min(super::MINUTES_PER_DAY)),
+                    );
+                    let label = if f64::from(ctx.text.measure_style(&time, None, &m.chip).0) <= room
+                    {
+                        &time
+                    } else {
+                        &start
+                    };
+                    text_in_band(ctx, label, &m.chip, tinted.ink, text_x, detail, room);
                 } else {
-                    item.title.clone()
-                };
-                text_in_band(
-                    ctx,
-                    &label,
-                    &m.chip,
-                    tinted.ink,
-                    text_x,
-                    chip,
-                    chip.x1 - pad - text_x,
-                );
+                    let timed = format!("{start} {}", item.title);
+                    let label = if density.chip_marker()
+                        && f64::from(ctx.text.measure_style(&timed, None, &m.chip).0) <= room
+                    {
+                        &timed
+                    } else {
+                        &item.title
+                    };
+                    text_in_band(ctx, label, &m.chip, tinted.ink, text_x, chip, room);
+                }
             }
             hits.push((chip, MonthTarget::OpenEvent(item.id.clone())));
             painted += 1;
-            y += m.chip_pitch;
+            y += m.chip_pitch + extra;
         }
         ctx.scene.pop_layer();
         painted

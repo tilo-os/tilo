@@ -82,13 +82,20 @@ fn time_range(formats: RegionFormats, from: Time, to: Time, words: &dyn Words) -
         crate::time(formats, from, words),
         crate::time(formats, to, words),
     );
+    clock_range(&start, &end, words)
+}
+
+/// Compact range of two readings from the same clock, including a timeline's
+/// end-of-day boundary (24:00), which a civil time cannot represent.
+#[must_use]
+pub fn clock_range(start: &str, end: &str, words: &dyn Words) -> String {
     // What follows the clock's last digit (` PM`): an ASCII digit is one byte, so the split after
     // it falls between characters.
     let suffix = end
         .rsplit_once(|c: char| c.is_ascii_digit())
         .map_or("", |(_, after)| after);
     let start = match start.strip_suffix(suffix) {
-        Some(bare) if !suffix.trim().is_empty() => bare.trim_end().to_owned(),
+        Some(bare) if !suffix.trim().is_empty() => bare.trim_end(),
         _ => start,
     };
     words.word(

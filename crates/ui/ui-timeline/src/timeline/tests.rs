@@ -336,9 +336,18 @@ fn month_opens_the_painted_appointment_and_cancels_a_cross_cell_press() {
         &theme,
         tilo_ui_base::presence::PresenceCtx::empty().draw_env(),
     ));
-    let morning = item_bounds(&timeline, "Event 1").to_rect().center();
-    let afternoon = item_bounds(&timeline, "Event 0").to_rect().center();
-    assert!(morning.y < afternoon.y);
+    let first = item_bounds(&timeline, "Event 1").to_rect();
+    let second = item_bounds(&timeline, "Event 0").to_rect();
+    let line = f64::from(
+        theme
+            .text(tilo_ui_base::tokens::TextRole::Caption)
+            .line_height_px(),
+    );
+    assert!(first.height() >= 2.0 * line && second.height() >= 2.0 * line);
+    assert!(first.y1 < second.y0);
+    // The time line belongs to the same appointment as its title.
+    let morning = Point::new(first.center().x, first.y1 - line / 2.0);
+    let afternoon = second.center();
     gesture(&mut timeline, morning, afternoon);
     assert!(
         queue.take().is_empty(),
@@ -349,7 +358,7 @@ fn month_opens_the_painted_appointment_and_cancels_a_cross_cell_press() {
     assert_eq!(fired.len(), 1);
     assert_eq!(fired[0].event, "pressed");
     assert_eq!(fired[0].value, Some(Value::Resource("resource-1".into())));
-    press(&mut timeline, Point::new(morning.x, morning.y - 24.0));
+    press(&mut timeline, Point::new(morning.x, first.y0 - 4.0));
     let fired = queue.take();
     assert_eq!(fired.len(), 1);
     assert_eq!(fired[0].event, "open_day");

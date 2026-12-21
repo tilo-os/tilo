@@ -36,7 +36,7 @@ pub use number::{
 };
 pub use region::{DateStyle, FirstDayOfWeek, NumberStyle, RegionFormats};
 pub use relative::{Ago, ago, ago_bucket, ago_source};
-pub use shown::{day_of, duration_of, sentence, shown, wall_fact};
+pub use shown::{clock_range, day_of, duration_of, sentence, shown, wall_fact};
 pub use stored::{
     clock_from_text, clock_text, compact_date_from_text, compact_date_text,
     compact_moment_from_text, compact_moment_text, date_from_text, date_text, minute_from_text,
