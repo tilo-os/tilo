@@ -507,8 +507,8 @@ items left out before erasing the old drive.
 On a development disk with a shared login, use a disposable browser profile
 and test accounts only. Keep personal data and real sign-ins off these disks.
 
-Check **People and access** before reviewing a browser. The workspace can
-see profile names and suggested accounts in the review. If two profiles have
+Check **People and access** before reviewing a browser. The review shares
+profile names, folders and counts with the workspace. If two profiles have
 the same name, use the folder beside each name to tell them apart. For
 example, the Firefox installed through Flatpak uses a folder under
 `.var/app/org.mozilla.firefox`. If a profile disappears, reconnect the
@@ -520,9 +520,15 @@ includes all available categories. Passwords go into the workspace vault.
 Sign-ins can open sites without asking for a password, and some services
 such as Slack can become workspace accounts.
 
-After import, you can connect a suggested Google or Microsoft mailbox.
-Check the address and workspace first. Mail requires a separate sign-in
-on the provider’s page. You can skip it and use **Settings → Accounts** later.
+When the import finishes, check the receipt for how many bookmarks, pages
+and signed-in sites came over. Items already in the workspace are counted
+separately.
+
+If you imported sign-ins, Tilo can suggest accounts from those sites to
+the workspace. If you also imported passwords, a suggestion can include an
+email address. Check the address and workspace before choosing **Add mail**.
+You still sign in on Google’s or Microsoft’s page to grant access to mail.
+You can skip this and use **Settings → Accounts** later.
 
 ### When you set up Tilo through an agent in a browser
 
