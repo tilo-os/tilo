@@ -1431,6 +1431,101 @@ fn a_dock_sweep_keeps_targets_apart_and_repaints_locally() {
 }
 
 #[test]
+fn compact_dock_samples_restyle_only_the_selected_shelf() {
+    for (size, theme) in [
+        ((320, 568), tilo_ui_base::Theme::light()),
+        ((390, 844), tilo_ui_base::Theme::dark()),
+    ] {
+        let mut shell =
+            StagedWindow::staged("editing the desktop", size, theme.with_reduce_motion(true));
+        shell
+            .harness
+            .set_interaction_environment(tilo_ui_base::interaction::InteractionEnvironment::TOUCH);
+        shell.harness.relayout();
+        settle(&mut shell);
+        let sample = |shell: &StagedWindow, name: &str| {
+            shell
+                .accessible()
+                .into_iter()
+                .find_map(|node| {
+                    let rect = node.bounds?.to_rect();
+                    (node.name.as_deref() == Some(name)
+                        && node.state.focusable
+                        && rect.width() >= 48.
+                        && rect.height() >= 48.)
+                        .then_some((rect, node.state.selected))
+                })
+                .unwrap_or_else(|| {
+                    panic!(
+                        "missing touch sample {name} at {size:?}: {:?}",
+                        shell.said()
+                    )
+                })
+        };
+        // Side shelves recenter between the bar and the live bottom
+        // shelf. Read the launcher at its current position, ignoring the
+        // translucent margin that picks up the wallpaper as it moves.
+        let artwork = |shell: &StagedWindow| {
+            let faces = compact_faces(&shell.harness.targets());
+            let side = faces
+                .iter()
+                .min_by(|a, b| a.y0.total_cmp(&b.y0))
+                .expect("side dock");
+            let bottom = faces
+                .iter()
+                .filter(|r| r.y0 > f64::from(size.1) - 100.)
+                .min_by(|a, b| a.x0.total_cmp(&b.x0))
+                .expect("bottom launcher");
+            assert!(side.y1 < bottom.y0);
+            let frame = shell.harness.render_rgba();
+            // Measure the violet launcher tile, allowing for fractional
+            // positioning and antialiasing as the side dock recenters.
+            let violet = |face: Rect| {
+                frame
+                    .chunks_exact(usize_of_f64(f64::from(size.0)) * 4)
+                    .take(usize_of_f64(face.y1 - 4.))
+                    .skip(usize_of_f64(face.y0 + 4.))
+                    .map(|row| {
+                        row.as_chunks::<4>()
+                            .0
+                            .iter()
+                            .take(usize_of_f64(face.x1 - 4.))
+                            .skip(usize_of_f64(face.x0 + 4.))
+                            .filter(|[r, g, b, _]| *b > g.saturating_add(50) && *r > *g)
+                            .count()
+                    })
+                    .sum::<usize>()
+            };
+            (violet(*bottom), violet(*side))
+        };
+        let (original, other) = artwork(&shell);
+        assert!(
+            original > 250 && other > 250,
+            "launcher tiles: {original}, {other}"
+        );
+        assert!(sample(&shell, "Tiles").1);
+        for name in ["Plain", "Compact", "Tiles"] {
+            let (rect, selected) = sample(&shell, name);
+            assert!(!selected);
+            shell.harness.tap_at(rect.center().x, rect.center().y);
+            shell.exchange();
+            settle(&mut shell);
+            assert_eq!(sample(&shell, name), (rect, true));
+            let (active, untouched) = artwork(&shell);
+            assert!(
+                untouched.abs_diff(other) <= other / 10,
+                "{size:?} {name} changed the other dock: {untouched} vs {other}"
+            );
+            assert_eq!(
+                active > original / 2,
+                name == "Tiles",
+                "{size:?} {name}: {active} vs {original}"
+            );
+        }
+    }
+}
+
+#[test]
 fn compact_desktop_edits_the_live_dock_and_keeps_its_edge_after_preview() {
     let mut shell = StagedWindow::staged(
         "editing the desktop",

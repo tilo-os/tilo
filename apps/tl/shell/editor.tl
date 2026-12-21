@@ -207,8 +207,11 @@ view dock_styles(s: Shell, extra: Option<ExtraDock>, width: Float, height: Float
     let current = extra?.look ?? s.dock_look
     // Keep the style names in view below the edge picker in a shallow window.
     let narrow = width < 320.0
-    let minimum = if not narrow { 164.0 } else if extra == .none { 428.0 } else { 280.0 }
-    if not style_samples_fit(width, space.rem) or height < minimum {
+    // On the narrowest panels the current name moves next to the caption.
+    // Preserve three full touch targets, even beside a scroll bar.
+    let mini = width < 264.0 and width >= 216.0 and space.rem <= 14.0
+    let minimum = if narrow and not mini { 180.0 } else { 164.0 }
+    if not (mini or style_samples_fit(width, space.rem)) or height < minimum {
         ui.ToggleGroup(caption: "Dock style", fill: true) {
             for look in cases(DockLook) {
                 ui.Segment(look.label(), chosen: current == look) {
@@ -226,7 +229,12 @@ view dock_styles(s: Shell, extra: Option<ExtraDock>, width: Float, height: Float
             .filter(i -> extra != .none or i.pinned or s.dock_running)
             .take(3)
         stack(gap: .tight) {
-            ui.Text("Dock style", role: .caption, secondary: true)
+            row(align: .center, distribute: .between) {
+                ui.Text("Dock style", role: .caption, secondary: true)
+                if mini {
+                    ui.Text(current.label(), role: .caption, lines: 1, truncate)
+                }
+            }
             grid(columns: 3, gap: .tight) {
                 for look in cases(DockLook) {
                     ui.Card(
@@ -244,8 +252,16 @@ view dock_styles(s: Shell, extra: Option<ExtraDock>, width: Float, height: Float
                                     roomy,
                                     extra?.finish ?? s.dock_finish,
                                     extra == .none and s.dock_fit == .full,
+                                    mini,
                                 )
-                                ui.Text(look.label(), role: .label, lines: 1, truncate)
+                                if not mini {
+                                    ui.Text(
+                                        look.label(),
+                                        role: if narrow { .caption } else { .label },
+                                        lines: 1,
+                                        truncate,
+                                    )
+                                }
                             }
                         }
                     }
@@ -264,11 +280,19 @@ view dock_sample(
     roomy: Bool,
     finish: Finish,
     full: Bool,
+    mini: Bool,
 ) {
     let side = edge == .left or edge == .right
-    let icons = items.take(if look == .compact { 3 } else { 2 })
+    // A compact shelf fits one more shortcut in the same space.
+    let count = if mini { 1 } else { 2 }
+    let icons = items.take(if look == .compact { count + 1 } else { count })
     if not roomy {
-        row(height: 28dp, align: .center, distribute: .center, gap: .tight) {
+        row(
+            height: if mini { 32dp } else { 28dp },
+            align: .center,
+            distribute: .center,
+            gap: .tight,
+        ) {
             sample_icons(icons, look)
         }
     } else {
@@ -913,7 +937,11 @@ view edit_panel(
     // A bar alone needs less clearance than a full-size dock. In a shallow
     // desktop borrow up to 44 points there for the style previews, keeping
     // the panel's opposite edge still as the dock grows.
-    let extra_room = if not compact and not at_bar {
+    // A short touch inspector also has a 44-point row of tabs.
+    // Only borrow from the bar when the opposite dock reserved the space.
+    let extra_room = if compact and not at_bar and both {
+        (228.0 - viewport).max(0.0).min(44.0).min((viewport - 124.0).max(0.0))
+    } else if not compact and not at_bar {
         (164.0 - viewport).max(0.0).min(44.0).min(2.0 * (viewport - 100.0))
     } else { 0.0 }
     let shift = if stacked and not both { 116.0 } else { extra_room }
@@ -928,6 +956,7 @@ view edit_panel(
         inspected_shortcut(s, selected, s.editing_shortcut)
     } else { .none }
     let choosing = dock_selected and s.choosing_shortcuts
+    let styling = dock_selected and not choosing and picked == .none and dock_page == 0
     let columns = if width >= 32.0 + 21.0 * space.rem {
         3
     } else if width >= 32.0 + 14.0 * space.rem { 2 } else { 1 }
@@ -1180,7 +1209,9 @@ view edit_panel(
                                 fill,
                             ) {
                                 scroll(height: 1dp * page_height) {
-                                    stack(gap: .related) {
+                                    stack(
+                                        gap: if compact and styling { .tight } else { .related },
+                                    ) {
                                         if choosing {
                                             shortcut_picker(
                                                 s,
