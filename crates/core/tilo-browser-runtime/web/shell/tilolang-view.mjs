@@ -5552,9 +5552,31 @@ function dockMotion(surface, followDock) {
   surface.addEventListener('keydown', interrupt, true);
   reduced.addEventListener('change', interrupt);
   surface.addEventListener('pointerdown', hideHint);
+  // Measure the visible fraction once per gesture. The browser moves the
+  // thumb with the actual scroll offset, including during touch inertia.
+  const indicators = new Map();
+  function showPosition(lane) {
+    const timer = indicators.get(lane);
+    if (timer) win.clearTimeout(timer);
+    // A live shell patch can replace the strip's attributes mid-fling.
+    if (!timer || !lane.hasAttribute('data-scrolling')) {
+      if (!lane.matches?.('.w-chrome-body.rounded .w-scroll.strip:has(.w-magnify)')) return;
+      const across = lane.classList.contains('across');
+      const span = across ? lane.clientWidth : lane.clientHeight;
+      const total = across ? lane.scrollWidth : lane.scrollHeight;
+      if (!span || span >= total) return;
+      lane.style.setProperty('--dock-visible', span / total);
+      lane.toggleAttribute('data-scrolling', true);
+    }
+    indicators.set(lane, win.setTimeout(() => {
+      lane.removeAttribute('data-scrolling');
+      indicators.delete(lane);
+    }, 420));
+  }
   // Scrolling a document (including follow-end during a streamed reply)
   // doesn't move the dock. Keep its label and cached anchors intact.
   surface.addEventListener('scroll', event => {
+    showPosition(event.target);
     for (const wave of waves.values()) wave.scroll(event.target);
     if (sizing || !target || !event.target.contains(target)) return;
     if (keyboard && target === surface.ownerDocument.activeElement) {
@@ -6396,6 +6418,8 @@ function dockMotion(surface, followDock) {
       stop();
       hideHint();
       interrupt();
+      for (const timer of indicators.values()) win.clearTimeout(timer);
+      indicators.clear();
       win.removeEventListener('blur', interrupt);
       reduced.removeEventListener('change', interrupt);
       surface.removeEventListener('pointerdown', hold);

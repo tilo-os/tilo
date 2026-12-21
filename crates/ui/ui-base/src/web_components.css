@@ -8127,6 +8127,52 @@ dialog.w-emoji-pane {
     &:is(.across, .w-toolbar, .w-board):dir(rtl) { --run-direction: to left; }
   }
 }
+/* Scroll position lives in the rim, clear of the running marks. The
+   shelf is the containing block so the thumb never extends the strip. */
+@keyframes dock-position { from { background-position: 0% 0%; } to { background-position: 100% 100%; } }
+@supports (animation-timeline: scroll(self inline)) {
+  .w-chrome-body.rounded .w-scroll.strip:has(.w-magnify) {
+    scroll-timeline: --dock-scroll block;
+    &.across { scroll-timeline-axis: inline; }
+    &::after {
+      content: "";
+      position: absolute;
+      pointer-events: none;
+      display: none;
+      --length: max(12px, 100% * var(--dock-visible, 1));
+      border-radius: 2px;
+      background: linear-gradient(var(--tilo-text) 0 0) no-repeat color-mix(in srgb, var(--tilo-text) 18%, transparent);
+      opacity: 0;
+      animation: dock-position linear both;
+      animation-timeline: --dock-scroll;
+      @media (prefers-reduced-motion: no-preference) {
+        transition: opacity var(--tilo-fade, 130ms), display var(--tilo-fade, 130ms) allow-discrete;
+      }
+    }
+    &[data-scrolling]::after {
+      display: block;
+      opacity: .42;
+      @starting-style { opacity: 0; }
+    }
+    &.across::after {
+      inset: 3px 0 auto;
+      margin-inline: auto;
+      width: min(45%, 180px);
+      height: 2px;
+      background-size: var(--length) 100%;
+    }
+    &.across:dir(rtl)::after { animation-direction: reverse; }
+    &:not(.across)::after {
+      inset: 0 3px 0 auto;
+      margin-block: auto;
+      height: min(45%, 180px);
+      width: 2px;
+      background-size: 100% var(--length);
+    }
+  }
+  .w-chrome-body.rounded[data-edge="top"] .w-scroll.strip.across::after { top: auto; bottom: 3px; }
+  .w-chrome-body.rounded[data-edge="trailing"] .w-scroll.strip:not(.across)::after { right: auto; left: 3px; }
+}
 /* A fitting shelf has room outside its new bounds for the previous
    pose. Only the moving controls should take clicks during the slide. */
 .w-scroll[data-sliding] .w-drag-run > [data-run-item] { pointer-events: none; }

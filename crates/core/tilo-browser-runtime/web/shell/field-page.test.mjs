@@ -7075,6 +7075,13 @@ test('crowded docks keep both ends reachable when magnified on every edge', asyn
     await wheel();
     await tab.waitFor('offsets.includes(300)');
     assert.deepEqual(await tab.evaluate('offsets'), [300], edge);
+    // The position cue follows the actual strip even without motion.
+    await tab.waitFor(`(() => {
+      const cue = getComputedStyle(strip, '::after');
+      const offset = parseFloat(${side} ? cue.backgroundPositionY : cue.backgroundPositionX);
+      return +cue.opacity > 0 && Math.abs(offset - 100 * at() / range()) < .5;
+    })()`, {timeout:1500});
+    await tab.waitFor("getComputedStyle(strip, '::after').display === 'none'", {timeout:1500});
     await tab.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:start.x,y:start.y,deltaX:-1,deltaY:60});
     await tab.waitFor('at() === 360');
     await tab.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:start.x,y:start.y,deltaX:2,deltaY:-60});
