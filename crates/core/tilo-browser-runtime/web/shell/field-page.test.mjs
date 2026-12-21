@@ -1384,11 +1384,12 @@ test('a document names its parent once and keeps the complete accessible path on
     let pane;
     await new Promise(onReady=>pane=mountTilolangApp({container:document.body,appDir:'apps/tl/notes',
       appId:'so.tilo.notes',client:{onChanges(){return ()=>{};}},onReady}));
-    window.showNote=(name,title=name,parent='Home')=>pane.setReading('note',
-      '<div class="w-col" style="width:246px"><nav class="w-breadcrumb">' +
-      '<button class="w-bc-seg" data-a="fire" data-ev="activate" data-k="home">'+parent+'</button>' +
-      '<span class="w-bc-sep" aria-hidden="true">›</span><span class="w-bc-seg current" aria-current="page">'+name+'</span>' +
-      '</nav><textarea class="w-input title">'+title+'</textarea></div>');
+    window.showNote=(name,parent='Home',parents=true)=>pane.setReading('note',
+      '<div class="w-col" style="width:246px"><nav class="w-breadcrumb"'+(parents?' data-parents':'')+'>' +
+      '<button class="w-bc-seg" data-a="fire" data-ev="activate" data-k="home">' +
+      (parents?'<span class="w-bc-sep" aria-hidden="true">‹</span>':'')+parent+'</button>' +
+      '<span class="w-bc-seg current" aria-current="page">'+name+'</span>' +
+      '</nav><textarea class="w-input title">'+name+'</textarea></div>');
     showNote('Groceries');
     const page=()=>document.querySelector('[aria-current="page"]');
     const parent=document.querySelector('button.w-bc-seg');
@@ -1403,11 +1404,11 @@ test('a document names its parent once and keeps the complete accessible path on
   assert.deepEqual(result,{hidden:true,kept:true,touch:true});
   await tab.waitFor("window.parentAction?.key==='home' && parentAction.event==='activate'", {timeout:3000});
   assert.ok(await tab.evaluate(`(() => {
-    showNote('Dinner','Dinner','Home'.repeat(60));
+    showNote('Dinner','Home'.repeat(60));
     const trail=document.querySelector('.w-breadcrumb');
     return trail.scrollWidth<=trail.clientWidth && trail.querySelector('button').scrollWidth>trail.clientWidth;
   })()`));
-  assert.ok(await tab.evaluate("showNote('Folder','Dinner'); document.querySelector('.current').getBoundingClientRect().width>1"));
+  assert.ok(await tab.evaluate("showNote('Folder','Home',false); document.querySelector('.current').getBoundingClientRect().width>1"));
 });
 
 test('standalone touch document pages tools without clipping the document or covering actions', async t => {

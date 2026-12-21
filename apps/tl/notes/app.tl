@@ -1894,7 +1894,7 @@ template view note_page(
             // disappear behind the word count on a narrow page.
             if let parent = n.parent {
                 let places = if space.compact { [parent] } else { above(n) }
-                ui.Breadcrumb {
+                ui.Breadcrumb(parents_only: true) {
                     for a in places {
                         ui.BreadcrumbSegment(meta(a).title) {
                             on activate: open(a)

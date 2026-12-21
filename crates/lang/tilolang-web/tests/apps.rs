@@ -1082,6 +1082,27 @@ fn document_toolbar_menus_reach_their_choices() {
 }
 
 #[test]
+fn nested_note_keeps_its_parent_as_a_link_above_the_heading() {
+    let first = open(
+        &files_json(&app_files()),
+        "apps/tl/notes",
+        r#"{"scenario":"a nested note","width":390,"height":844}"#,
+    );
+    let h = handle(&first);
+    let body = first["body"].as_str().expect("note");
+    let path = body
+        .split_once(r#"<nav class="w-breadcrumb""#)
+        .and_then(|(_, after)| after.split_once("</nav>"))
+        .expect("path to note")
+        .0;
+    assert!(path.contains("data-parents"));
+    assert!(path.contains(r#"aria-current="page">Groceries"#));
+    let home = button_with_label(path, "Home");
+    assert!(home.contains(r#"data-ev="activate""#));
+    assert!(tilolang_web::web_close_app(h));
+}
+
+#[test]
 fn the_notebook_can_switch_from_a_document_to_its_pinned_collection() {
     let files = files_json(&app_files());
     let answer = open(&files, "apps/tl/notes", r#"{"scenario":"a week of notes"}"#);

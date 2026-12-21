@@ -6518,6 +6518,11 @@
       "doc": "Where a page is, as the path to it: each place it is in, a chevron between them, the page itself last.",
       "props": [
         {
+          "name": "parents_only",
+          "doc": "A heading already names the current page. Show its parents as links, keeping the full path for accessibility. A root still shows its name.",
+          "type": "bool"
+        },
+        {
           "name": "root_icon",
           "doc": "A glyph before the first place: a drive, Home.",
           "type": {

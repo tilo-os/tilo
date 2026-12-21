@@ -34,6 +34,7 @@ pub struct Breadcrumb {
     key: String,
     /// All segments, in path order. The rightmost is the active page.
     segments: Vec<String>,
+    parents_only: bool,
     on_navigate: Option<Box<dyn FnMut(usize)>>,
     segment_rects: Vec<Rect>,
     /// Original-index mapping for each entry in `segment_rects`: `None` for
@@ -60,6 +61,7 @@ impl Breadcrumb {
             dirty: true,
             key: String::new(),
             segments,
+            parents_only: false,
             on_navigate: None,
             segment_rects: Vec::new(),
             visible_origin: Vec::new(),
@@ -140,11 +142,16 @@ impl Breadcrumb {
         self.pointer.cancel();
     }
 
-    /// `segments.len() - 1` for two or more segments, zero for a single
-    /// segment. Exposed explicitly so a regression that paints a stray
-    /// chevron for one-segment trails flips the suite red.
+    // Keep the current page in the original path for accessibility
+    // and navigation indices, even when its heading supplies the name.
+    fn path_len(&self) -> usize {
+        let n = self.segments.len();
+        if self.parents_only && n > 1 { n - 1 } else { n }
+    }
+
+    /// Number of separators in the unabridged visible path.
     pub fn separator_count(&self) -> usize {
-        self.segments.len().saturating_sub(1)
+        self.path_len().saturating_sub(1)
     }
 
     /// Compute the list of visible labels for the given available width.
@@ -153,7 +160,7 @@ impl Breadcrumb {
     /// and the last (for a trail of two as well), the last cut short where
     /// it does not stand whole; and at the narrowest, where the `...`
     /// leaves the last no width for a letter, the last alone, cut short.
-    /// The current folder always shows.
+    /// The last place in the requested trail always shows.
     /// Pure function — does not mutate `self`. Exposed for tests that want
     /// to pin the truncation behaviour without running a full layout pass.
     pub fn visible_segments(
@@ -171,7 +178,7 @@ impl Breadcrumb {
         theme: &Theme,
         tr: &mut TextRenderer,
     ) -> Vec<Option<usize>> {
-        let n = self.segments.len();
+        let n = self.path_len();
         let full: Vec<Option<usize>> = (0..n).map(Some).collect();
         if n < 2 {
             return full;
@@ -333,10 +340,11 @@ impl Breadcrumb {
 
     /// Show `labels` as the trail. A segment pressed before the trail changed leads elsewhere
     /// now (someone else went on): that press goes nowhere.
-    fn set_segments(&mut self, labels: Vec<String>) {
-        if labels == self.segments {
+    fn set_segments(&mut self, labels: Vec<String>, parents_only: bool) {
+        if labels == self.segments && self.parents_only == parents_only {
             return;
         }
+        self.parents_only = parents_only;
         self.segments = labels;
         self.segment_rects.clear();
         self.visible_origin.clear();
@@ -375,7 +383,7 @@ impl Breadcrumb {
                     return;
                 };
                 let shown: Vec<usize> = self.visible_origin.iter().flatten().copied().collect();
-                let hidden = (0..self.segments.len())
+                let hidden = (0..self.path_len())
                     .filter(|index| !shown.contains(index))
                     .collect();
                 if let Some(cb) = self.on_overflow.as_mut() {
@@ -743,6 +751,32 @@ mod tests {
                 );
             }
 
+            fn a_heading_leaves_the_parent_clickable_and_the_page_named() {
+                let received = Rc::new(RefCell::new(None::<usize>));
+                let picked = received.clone();
+                let mut bc = Breadcrumb::new(Vec::new()).on_navigate(move |index| {
+                    *picked.borrow_mut() = Some(index);
+                });
+                let path = vec!["Home".to_string(), "Groceries".to_string()];
+                bc.set_segments(path.clone(), true);
+                bc.rect = Rect::new(0.0, 0.0, 160.0, 28.0);
+                let mut tr = TextRenderer::new();
+                let theme = Theme::dark();
+                bc.apply_layout_helper(&theme, &mut tr);
+                assert_eq!(bc.cached_visible, ["Home"]);
+                assert_eq!(bc.separator_count(), 0);
+                let point = bc.segment_rects[0].center();
+                dispatch(&mut bc, &cursor_at(point));
+                dispatch(&mut bc, &mouse_press());
+                dispatch(&mut bc, &tilo_ui_base::synthetic_input::mouse_release());
+                assert_eq!(*received.borrow(), Some(0));
+                let node = Widget::accessibility(&bc).unwrap();
+                assert_eq!(node.value.as_deref(), Some("Groceries"));
+                bc.set_segments(path, false);
+                bc.apply_layout_helper(&theme, &mut tr);
+                assert_eq!(bc.cached_visible, ["Home", "Groceries"]);
+            }
+
             fn a_trail_that_changes_mid_press_goes_nowhere_on_the_release() {
                 let received = Rc::new(RefCell::new(None::<usize>));
                 let told = received.clone();
@@ -761,11 +795,12 @@ mod tests {
                 dispatch(&mut bc, &mouse_press());
                 // Someone else goes elsewhere while the press is held: the second segment is
                 // another folder now.
-                bc.set_segments(vec![
+                let path = vec![
                     "home".to_string(),
                     "pictures".to_string(),
                     "holiday".to_string(),
-                ]);
+                ];
+                bc.set_segments(path, false);
                 bc.apply_layout_helper(&theme, &mut tr);
                 assert!(bc.segment_rects[1].contains(middle));
                 dispatch(&mut bc, &cursor_at(middle));
@@ -830,6 +865,7 @@ mod tests {
             }
 
             breadcrumb_clicking_middle_segment_calls_on_navigate_with_that_index();
+            a_heading_leaves_the_parent_clickable_and_the_page_named();
             a_trail_that_changes_mid_press_goes_nowhere_on_the_release();
             collapsing_the_trail_cannot_redirect_a_press_to_another_ancestor();
             accessibility_reports_list_role_name_and_current_segment();

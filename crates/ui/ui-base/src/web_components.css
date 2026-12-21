@@ -5566,16 +5566,15 @@ button.w-stat-tile:active { background: var(--tilo-press); }
     position: absolute; width: 1px; height: 1px; padding: 0;
     overflow: hidden; clip-path: inset(50%); scroll-initial-target: none;
   }
-  & > .w-bc-sep:has(+ .current) { display: none; }
   & > button {
     max-width: 100%; overflow: hidden; text-overflow: ellipsis;
     min-height: 28px;
     @media (pointer: coarse) { min-width: min(44px, 100%); min-height: 44px; }
     &:focus-visible { outline-offset: -2px; }
-    &:has(+ .current), &:has(+ .w-bc-sep + .current) { scroll-initial-target: nearest; }
+    &:has(+ .current) { scroll-initial-target: nearest; }
     & > .w-bc-sep {
       margin-inline-end: 6px; vertical-align: middle; pointer-events: none;
-      &:dir(ltr) { rotate: 180deg; }
+      &:dir(rtl) { rotate: 180deg; }
     }
     @media (prefers-reduced-motion: no-preference) {
       transition: background-color var(--tilo-fade, 130ms), color var(--tilo-fade, 130ms);

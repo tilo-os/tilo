@@ -15,6 +15,9 @@ pub struct BreadcrumbProps {
     /// The places, outermost first; the last is the page itself, which is not pressed.
     #[component(part(default))]
     pub segments: Vec<BreadcrumbSegmentProps>,
+    /// A heading already names the current page. Show its parents as links,
+    /// keeping the full path for accessibility. A root still shows its name.
+    pub parents_only: bool,
     /// A glyph before the first place: a drive, Home.
     pub root_icon: Option<Icon>,
     /// The empty space after the last place was pressed: offer the path as a field to type in.
@@ -46,14 +49,24 @@ pub struct BreadcrumbSegmentProps {
 
 tilo_ui_base::part_type!(BreadcrumbSegmentProps);
 
+impl BreadcrumbProps {
+    pub(crate) fn leading_icon(&self) -> Option<Icon> {
+        self.root_icon.or_else(|| {
+            (self.parents_only && self.segments.len() == 2).then_some(Icon::ChevronLeft)
+        })
+    }
+}
+
 impl Described for Breadcrumb {
     type Props = BreadcrumbProps;
 
     fn from_props(key: &str, props: BreadcrumbProps) -> Self {
+        let root_icon = props.leading_icon();
         let BreadcrumbProps {
             segments,
-            root_icon,
+            parents_only,
             edit,
+            ..
         } = props;
         let mut labels = Vec::with_capacity(segments.len());
         let mut handlers = Vec::with_capacity(segments.len());
@@ -64,6 +77,7 @@ impl Described for Breadcrumb {
         let goes = handlers.iter().any(Option::is_some);
         let mut trail = Self::new(labels);
         trail.key = String::from(key);
+        trail.parents_only = parents_only;
         if let Some(icon) = root_icon {
             trail = trail.root_icon(icon);
         }
@@ -81,10 +95,12 @@ impl Described for Breadcrumb {
     }
 
     fn set_props(&mut self, props: BreadcrumbProps) -> bool {
+        let root_icon = props.leading_icon();
         let BreadcrumbProps {
             segments,
-            root_icon,
+            parents_only,
             edit,
+            ..
         } = props;
         let mut labels = Vec::with_capacity(segments.len());
         let mut handlers = Vec::with_capacity(segments.len());
@@ -92,7 +108,7 @@ impl Described for Breadcrumb {
             labels.push(segment.label);
             handlers.push(segment.activate.handler());
         }
-        self.set_segments(labels);
+        self.set_segments(labels, parents_only);
         self.root_icon = root_icon;
         if handlers.iter().any(Option::is_some) {
             self.on_navigate = Some(Box::new(move |index| {

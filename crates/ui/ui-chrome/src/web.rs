@@ -13,17 +13,21 @@ use crate::widget::{
 impl WebRender for Breadcrumb {
     fn render_web(props: BreadcrumbProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         out.push_str("<nav class=\"w-breadcrumb\" aria-label=\"Breadcrumb\"");
+        let parents = props.parents_only && props.segments.len() > 1;
+        if parents {
+            out.push_str(" data-parents");
+        }
         ctx.write_key_attr(out);
         out.push('>');
         for (i, seg) in props.segments.iter().enumerate() {
-            if i > 0 {
+            let current = i + 1 == props.segments.len();
+            if i > 0 && !(parents && current) {
                 let _ = write!(
                     out,
                     "<span class=\"w-bc-sep\" aria-hidden=\"true\">{}</span>",
                     ctx.icon_svg(tilo_ui_base::icons::Icon::ChevronRight)
                 );
             }
-            let current = i + 1 == props.segments.len();
             if current {
                 let _ = write!(
                     out,
@@ -33,10 +37,23 @@ impl WebRender for Breadcrumb {
             } else {
                 let _ = write!(
                     out,
-                    "<button type=\"button\" class=\"w-bc-seg\" data-a=\"fire\" data-ev=\"activate\" data-k=\"{}\">{}</button>",
+                    r#"<button type="button" class="w-bc-seg" data-a="fire" data-ev="activate" data-k="{}""#,
                     escape(&seg.key),
-                    escape(&seg.label)
                 );
+                if parents
+                    && i == 0
+                    && let Some(icon) = props.leading_icon()
+                {
+                    let _ = write!(
+                        out,
+                        r#" title="{}"><span class="w-bc-sep" aria-hidden="true">{}</span>"#,
+                        escape(&seg.label),
+                        ctx.icon_svg(icon)
+                    );
+                } else {
+                    out.push('>');
+                }
+                let _ = write!(out, "{}</button>", escape(&seg.label));
             }
         }
         out.push_str("</nav>");
