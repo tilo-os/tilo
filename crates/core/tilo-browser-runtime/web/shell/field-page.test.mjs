@@ -11593,7 +11593,7 @@ test('Assistant uses the full draft width and keeps Send beside the tools throug
     const rect = node => node.getBoundingClientRect();
     const buttons = () => [...app.surface.querySelectorAll('.w-docked-foot button')];
     const finish = () => app.surface.getAnimations({subtree:true}).forEach(a => a.finish());
-    for (const [width,height] of [[320,270],[390,580],[540,520],[610,340],[730,625]]) {
+    for (const [width,height] of [[320,270],[390,580],[539,320],[540,320],[540,520],[610,340],[700,340],[730,625]]) {
       show(width,height,false);
       finish();
       const field = app.surface.querySelector('textarea');
@@ -11624,6 +11624,14 @@ test('Assistant uses the full draft width and keeps Send beside the tools throug
       finish();
       for (const usage of [false,true]) {
         if (usage) { show(width,height,true,true); finish(); }
+        if (!usage && height < 410) {
+          if (width >= 539 && rect(field).width < 240) throw Error('Cramped draft at '+width);
+          for (const label of app.surface.querySelectorAll('.w-docked-foot .w-menu-wrap > button > span')) {
+            if (rect(label).width > 1 && label.scrollWidth > label.clientWidth + 1) {
+              throw Error('Clipped '+label.textContent+' at '+width);
+            }
+          }
+        }
         const [action,...pickers] = buttons().map(rect);
         if (pickers.some(r => Math.abs(r.bottom-action.bottom)>1 || r.right>action.left)) {
           throw Error('Lost tool row at '+[width,height,usage]+' '+JSON.stringify([action,...pickers]));

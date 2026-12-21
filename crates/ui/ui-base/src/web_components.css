@@ -658,7 +658,8 @@ html, body {
    Beside three tools and Send, a 320px pane leaves barely 100px for
    writing. Stack the tools below the draft on narrow phones unless
    even two lines of reply would be crowded out. */
-@container draft-pane (height < 330px) and (320px <= width < 540px) and ((width >= 430px) or (height < 220px)) {
+@container draft-pane ((height < 330px) and (320px <= width < 540px) and ((width >= 430px) or (height < 220px))) or
+  ((height < 410px) and (540px <= width < 610px)) {
   .w-nav-main .w-docked-foot:has(textarea.w-rich-input) { padding-inline: 12px; }
   .w-conversation + .w-docked-foot .w-col:has(> .w-row > textarea.w-rich-input + .w-btn.icon-only:last-child):has(
     > .w-row + .w-row > .w-menu-wrap
@@ -745,6 +746,18 @@ html, body {
         & > .w-menu-wrap > .w-btn:not(.icon-only) { padding-inline: 6px; gap: 4px; }
       }
     }
+  }
+}
+
+/* Keep one complete model name before spending space on a second
+   label. The icon retains its accessible name and full touch target. */
+@container draft-pane (320px <= width < 370px) or ((height < 410px) and (610px <= width < 700px)) {
+  .w-conversation + .w-docked-foot .w-row:has(> textarea.w-rich-input[data-submit] + .w-btn.icon-only:last-child)
+    + .w-row > .w-menu-wrap + .w-menu-wrap:has(> .w-btn > .tilo-glyph:first-child) {
+    flex: none;
+    & > .w-btn { width: 44px; padding: 0; }
+    & > .w-btn > .tilo-glyph { display: block; }
+    & > .w-btn > span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; }
   }
 }
 
