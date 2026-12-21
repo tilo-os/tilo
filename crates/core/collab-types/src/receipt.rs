@@ -101,6 +101,11 @@ pub trait ReceiptSurface {
     fn produced_by(&self, _action: &str) -> bool {
         false
     }
+    /// Whether an action on a parent can edit this kind in a declared child field.
+    /// This never authorizes initialization of a protected record.
+    fn edits_child(&self, _action: &str) -> bool {
+        false
+    }
     /// The name the app publishes `action` under to the workspace's policy, where a change
     /// records its declaration id instead: a tilolang app keeps an action's id across a rename,
     /// while programs and grants name it as the catalogue publishes it. Its own id where the app
@@ -535,12 +540,16 @@ pub fn label(action: &ClaimedAction) -> String {
     }
 }
 
-/// A notebook's create action places a Note. The verb belongs to the
-/// notebook, so it declares no units on the Note. It can place the result
-/// only as an editable record, never write its separate content or units.
-fn places_result(document: &WrittenDocument<'_>, surface: &dyn ReceiptSurface, verb: &str) -> bool {
+/// A parent action may place its result or edit a child it holds, even
+/// when it returns nothing. Only the editable record in the placement
+/// document is in scope, never separate content or units.
+fn edits_placement(
+    document: &WrittenDocument<'_>,
+    surface: &dyn ReceiptSurface,
+    verb: &str,
+) -> bool {
     crate::placed_owner(document.document).is_some()
-        && surface.produced_by(verb)
+        && (surface.produced_by(verb) || surface.edits_child(verb))
         && surface.verb(verb).is_none()
         && surface.editable(&[])
 }
@@ -557,7 +566,7 @@ fn admit_placement(
     allows: &Allows<'_>,
 ) -> Result<bool, ReceiptRefusal> {
     let (app, document) = target;
-    if places_result(document, surface, verb) {
+    if edits_placement(document, surface, verb) {
         return Ok(true);
     }
     let Some(insert) = read.and_then(|r| r.inserted.as_ref()) else {
@@ -840,7 +849,7 @@ impl Surfaces {
                 if member
                     .action
                     .store_verb()
-                    .is_some_and(|verb| places_result(document, &*surface, verb))
+                    .is_some_and(|verb| edits_placement(document, &*surface, verb))
                     && !units.contains(&Vec::new())
                 {
                     units.push(Vec::new());
@@ -1773,6 +1782,9 @@ impl ReceiptSurface for AllowedUnits<'_> {
     }
     fn produced_by(&self, action: &str) -> bool {
         self.of.produced_by(action)
+    }
+    fn edits_child(&self, action: &str) -> bool {
+        self.of.edits_child(action)
     }
     fn editable(&self, path: &[PathStep]) -> bool {
         self.of.editable(path)

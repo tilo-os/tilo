@@ -259,6 +259,8 @@ pub struct KindSurface {
     resource: Arc<Surface>,
     /// Store actions on other resources in the same file that return this kind.
     producers: Vec<String>,
+    /// Record actions declared on a kind that stores this kind directly.
+    parent_actions: Vec<String>,
     record_editable: bool,
 }
 
@@ -270,6 +272,7 @@ impl KindSurface {
             record_editable: record_unit_editable(&resource.fields),
             resource,
             producers: Vec::new(),
+            parent_actions: Vec::new(),
         }
     }
 
@@ -286,7 +289,26 @@ impl KindSurface {
             })
             .map(|verb| verb.id.clone())
             .collect();
+        let parent_actions = file
+            .resources
+            .iter()
+            .filter(|owner| in_store && owner.kind != resource.kind)
+            .filter(|owner| stores_child(owner, &resource.kind))
+            .flat_map(|owner| &owner.verbs)
+            .filter(|verb| {
+                verb.kind == ActionKind::Undoable
+                    && verb.field.is_none()
+                    && !verb.id.starts_with('$')
+                    && !tilo_actions::surface::direct_edit(&verb.id)
+                    && verb
+                        .writes
+                        .iter()
+                        .any(|unit| unit == tilo_actions::surface::RESOURCE_UNIT)
+            })
+            .map(|verb| verb.id.clone())
+            .collect();
         Self {
+            parent_actions,
             record_editable: if in_store {
                 store_record_editable(file, resource)
             } else {
@@ -296,6 +318,24 @@ impl KindSurface {
             producers,
         }
     }
+}
+
+/// Only direct, writable child slots of a store record. A reference to
+/// another resource or a field in a separate unit gives no such access.
+fn stores_child(owner: &Surface, kind: &str) -> bool {
+    owner.verb(tilo_actions::CREATE_ACTION).is_some()
+        && owner.fields.iter().any(|field| {
+            if field.path.contains('.') || field.unit || field.readonly {
+                return false;
+            }
+            match (field.stored.as_str(), &field.ty) {
+                ("collection", FieldType::Collection(item)) => {
+                    matches!(item.as_ref(), FieldType::Resource(child) if child == kind)
+                }
+                (tilo_actions::surface::RESOURCE_UNIT, FieldType::Resource(child)) => child == kind,
+                _ => false,
+            }
+        })
 }
 
 /// A collection of resources places each item as a record of its own kind.
@@ -414,6 +454,10 @@ impl ReceiptSurface for KindSurface {
 
     fn produced_by(&self, action: &str) -> bool {
         self.producers.iter().any(|id| id == action)
+    }
+
+    fn edits_child(&self, action: &str) -> bool {
+        self.parent_actions.iter().any(|id| id == action)
     }
 
     fn action_name<'a>(&'a self, action: &str) -> Option<&'a str> {
@@ -851,6 +895,88 @@ writes = ["document", "comments.*"]
         ] {
             assert!(matches!(
                 decide(verb, document, readonly, allow),
+                Err(ReceiptRefusal::OutsideFootprint { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn an_import_edits_only_its_editable_children_with_both_grants() {
+        use crate::claim::{ChangeClaim, name_record_kinds};
+        use crate::receipt::{Allows, Receipt, ReceiptRefusal, Surfaces, check_claims_by_kind};
+
+        let json = canonical(&serde_json::json!({"resources": [
+            {"kind":"Book","label":"Book","version":1,"fields":[
+                {"path":"people","stored":"collection","type":{"collection":{"resource":"Person"}}},
+                {"path":"report","stored":"record","type":{"resource":"Report"}},
+                {"path":"log","stored":"record","type":{"resource":"Log"}},
+                {"path":"link","stored":"value","type":{"resource":"Other"}}
+            ],"verbs":[
+                {"id":"$create","label":"Create","kind":"undoable"},
+                {"id":"import","label":"Import","kind":"undoable"}
+            ]},
+            {"kind":"Person","label":"Person","version":1,"fields":[
+                {"path":"name","stored":"value","type":"text"}
+            ]},
+            {"kind":"Report","label":"Report","version":1,"fields":[
+                {"path":"summary","stored":"value","type":"text"}
+            ]},
+            {"kind":"Log","label":"Log","version":1,"fields":[
+                {"path":"entry","stored":"value","type":"text","readonly":true}
+            ]},
+            {"kind":"Other","label":"Other","version":1,"fields":[
+                {"path":"name","stored":"value","type":"text"}
+            ]}
+        ]}));
+        let hash = *blake3::hash(json.as_bytes()).as_bytes();
+        let source = Arc::new(ContentSurfaces::new(move |_, _| {
+            Some(json.as_bytes().to_vec())
+        }));
+        let sender = Surfaces::from_source(source.clone());
+        let doc = WrittenDocument {
+            workspace: "w",
+            app: "contacts",
+            document: "*/book#0",
+        };
+        let decide = |kind: &str, allows: &Allows<'_>| {
+            let mut claims = [ChangeClaim {
+                change: [1; 32],
+                action: ClaimedAction::store_write("import"),
+                units: vec![vec![]],
+                invoker: None,
+                call: None,
+            }];
+            name_record_kinds(
+                &mut claims,
+                &BTreeMap::from([([1; 32], [kind.to_owned()].into())]),
+            );
+            let sent = sender.with_footprints(&doc, None, Some(&hash), claims.to_vec());
+            let result = check_claims_by_kind(
+                &claims,
+                &doc,
+                None,
+                false,
+                &|kind| source.surface(&doc, kind, Some(&hash)),
+                allows,
+            );
+            if result == Ok(Receipt::Admit) {
+                assert_eq!(sent[0].units, claims[0].units);
+            }
+            result
+        };
+        let all: &Allows<'_> = &|_, _, _| true;
+        for child in ["Person", "Report"] {
+            assert_eq!(decide(child, all), Ok(Receipt::Admit));
+            for missing in ["field-edit", "import"] {
+                assert!(matches!(
+                    decide(child, &|_, node, _| !node.to_string().contains(missing)),
+                    Err(ReceiptRefusal::NotGranted { .. })
+                ));
+            }
+        }
+        for child in ["Log", "Other"] {
+            assert!(matches!(
+                decide(child, all),
                 Err(ReceiptRefusal::OutsideFootprint { .. })
             ));
         }
