@@ -29,6 +29,7 @@ pub mod key_sessions;
 pub mod offload;
 mod os_search;
 pub mod other_devices;
+pub mod people;
 pub mod personal_devices;
 pub mod profile;
 mod seats;
