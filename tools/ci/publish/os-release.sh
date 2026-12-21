@@ -306,15 +306,19 @@ cmd_sign_board() {
   sign_one "$1"
 }
 
-# The board's image in DIR under its three tags. A tag held by another image fails it: a series
-# generation or a commit's release is published once, and never by another image.
-publish_board_tags() {
+# A generation or commit can already exist after a partial release. Do
+# not report a different image as the one this run signed.
+publish_tags() {
   local dir=$1 held
-  bash tools/ci/publish/oci-publish.sh release "$repository" "$dir" \
-    "once:$board-{commit}" "once:$board-gen{generation}" "$board-latest"
+  shift
+  bash tools/ci/publish/oci-publish.sh release "$repository" "$dir" "$@"
   held=$(sed -n 's/.*"digest":"\(sha256:[0-9a-f]*\)".*/\1/p' "$dir/receipt.json")
   [[ $held == "$(cat "$dir/digest")" ]] \
     || die "$repository holds $held under this release's tags, not $(cat "$dir/digest")"
+}
+
+publish_board_tags() {
+  publish_tags "$1" "once:$board-{commit}" "once:$board-gen{generation}" "$board-latest"
 }
 
 cmd_publish_board() {
@@ -331,9 +335,9 @@ cmd_publish() {
   local dir=$1 a
   # The images before the index naming them; latest last, once every durable name holds it.
   for a in x86_64 aarch64; do
-    bash tools/ci/publish/oci-publish.sh release "$repository" "$dir/$a" "once:gen{generation}-$a"
+    publish_tags "$dir/$a" "resume:gen{generation}-$a"
   done
-  bash tools/ci/publish/oci-publish.sh release "$repository" "$dir/index" 'once:gen{generation}' 'final:{version}' latest
+  publish_tags "$dir/index" 'once:gen{generation}' 'final:{version}' latest
 }
 
 cmd_reproduce() {
@@ -386,7 +390,7 @@ cmd_rehearse() {
       || die "the image carries generation $(cat "$dir/generation"), not the next of the $board series"
     publish_board_tags "$dir"
   else
-    bash tools/ci/publish/oci-publish.sh release "$repository" "$dir" "once:gen{generation}-$arch"
+    publish_tags "$dir" "resume:gen{generation}-$arch"
   fi
   printf 'rehearsed the %s release into %s\n' "${board:-$arch}" "$out/registry"
 }

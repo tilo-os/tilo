@@ -144,20 +144,36 @@ fill() {
 # rebuild of the same package set would otherwise replace what earlier OS builds verified.
 # A tag written `final:TAG` is pushed only for a final version tag (v1.2.3, not v1.2.3-rc.1), so
 # a moving tag deployments follow by default, such as `latest`, never names a pre-release.
+# A single resume:TAG names a child of an OS index. A retry can finish
+# attaching and verifying signatures after an interrupted copy, but only
+# for the exact manifest already under that tag. Never move an alias here.
+copied=false
 tags=()
 for tag; do
   if [[ $tag == final:* ]]; then
     [[ ${T_REF:-} =~ ^tag:v[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
     tag=${tag#final:}
   fi
-  if [[ $tag == once:* ]]; then
-    tag=$(fill "${tag#once:}")
-    if skopeo inspect --raw --authfile "$auth" "$(target "$tag")" > "$scratch/held-manifest" 2>/dev/null; then
+  if [[ $tag == once:* || $tag == resume:* ]]; then
+    mode=${tag%%:*}
+    if [[ $mode == resume && ( $# != 1 || $run_channel != release ) ]]; then
+      die 'resume requires a single release tag'
+    fi
+    tag=$(fill "${tag#*:}")
+    if skopeo inspect --raw --authfile "$auth" "$(target "$tag")" > "$scratch/held-manifest" 2>"$scratch/inspect-error"; then
       held=sha256:$(sha256sum < "$scratch/held-manifest" | cut -d' ' -f1)
+      if [[ $mode == resume ]]; then
+        [[ $held == "$digest" ]] || die "$repository:$tag holds $held, expected $digest"
+        copied=true
+        tags+=("$tag")
+        continue
+      fi
       printf '{"schemaVersion":3,"repository":"%s","digest":"%s","image":"%s@%s","tags":["%s"],"sourceRevision":"%s","reference":"%s","signed":false,"existing":true}\n' \
         "$repository" "$held" "$repository" "$held" "$tag" "$T_COMMIT" "$T_REF" > "$out/receipt.json"
       printf '%s:%s is published already, as %s@%s; publishing nothing\n' "$repository" "$tag" "$repository" "$held"
       exit 0
+    elif [[ -z ${TILO_PUBLISH_DRY_RUN:-} ]] && ! grep -Eqi '(manifest|name)[ _]unknown' "$scratch/inspect-error"; then
+      die "could not check $repository:$tag before publishing: $(tail -n 1 "$scratch/inspect-error")"
     fi
   fi
   tags+=("$tag")
@@ -168,7 +184,7 @@ first=$(fill "$1")
 built_layout "$out"
 trap '[[ -z $layout_unpacked ]] || rm -rf -- "$layout_unpacked"' EXIT
 [[ $(index_digest "$layout/index.json" < "$layout/index.json") == "$digest" ]] || die 'the image is not the build'
-copy "oci:$layout" "$(target "$first")"
+if [[ $copied == false ]]; then copy "oci:$layout" "$(target "$first")"; fi
 [[ -z $layout_unpacked ]] || rm -rf -- "$layout_unpacked"
 pushed=$(skopeo inspect --raw --authfile "$auth" "$(pushed)" | sha256sum | cut -d' ' -f1)
 [[ sha256:$pushed == "$digest" ]] || die "the registry holds sha256:$pushed, not $digest"

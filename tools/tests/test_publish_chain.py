@@ -34,7 +34,9 @@ with open(log, "a") as f:
 state_path = os.environ["FAKE_STATE"]
 state = json.load(open(state_path)) if os.path.exists(state_path) else {}
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
-if args[0] == "copy":
+if args[0] == "login":
+    open(sys.argv[sys.argv.index("--authfile") + 1], "w").write("{}")
+elif args[0] == "copy":
     src, dst = args[-2], args[-1]
     if src in state:
         state[dst] = state[src]
@@ -51,7 +53,7 @@ if args[0] == "copy":
     json.dump(state, open(state_path, "w"))
 elif args[0] == "inspect":
     if args[-1] not in state:
-        sys.exit("skopeo: no such image " + args[-1])
+        sys.exit(os.environ.get("FAKE_LOOKUP_ERROR", "skopeo: manifest unknown"))
     archive = state[args[-1]]
     with tarfile.open(archive) as tar:
         digest = json.load(tar.extractfile("index.json"))["manifests"][0]["digest"]
@@ -352,6 +354,66 @@ class ScriptTests(unittest.TestCase):
         out.mkdir(parents=True, exist_ok=True)
         digest = self.archive(out / "image.oci.tar", f'{{"architecture":"{arch}","os":"linux"}}'.encode())
         (out / "digest").write_text(digest + "\n")
+
+    def test_registry_lookup_failure_cannot_authorize_a_generation_write(self):
+        self.signed()
+        del self.env["TILO_PUBLISH_DRY_RUN"]
+        self.env.update(REGISTRY_USER="test", REGISTRY_PASSWORD="test",
+                        FAKE_LOOKUP_ERROR="registry access denied")
+        for tag in ("once:gen4", "resume:gen4-aarch64"):
+            result = self.publish(f"release:{tag}", ref="tag:v1.2.3")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("registry access denied", result.stderr)
+        self.assertNotIn("skopeo copy", self.log.read_text())
+
+    def test_os_release_resumes_only_the_same_native_image_before_moving_latest(self):
+        repository = "registry.tilo.so/tilo/tilo"
+        root = self.tmp / "release"
+        first = root / "x86_64"
+        state = Path(self.env["FAKE_STATE"])
+
+        def stage(name, content):
+            out = root / name
+            self.build_into(out, content)
+            (out / "generation").write_text("4\n")
+            return self.sign_for(out, repository)
+
+        def publish():
+            return self.run_script("os-release.sh", "publish", str(root), ref="tag:v1.2.3")
+
+        # An interruption left the first image in the registry without a receipt.
+        original = stage("x86_64", "amd64")
+        stage("aarch64", "arm64")
+        stage("index", "index")
+        result = self.run_script("oci-publish.sh", "release", repository, str(first),
+                                 "once:gen4-x86_64", ref="tag:v1.2.3")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (first / "receipt.json").unlink()
+        before = state.read_bytes()
+
+        stage("x86_64", "different")
+        result = publish()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(original, result.stderr)
+        self.assertEqual(state.read_bytes(), before)
+
+        stage("x86_64", "amd64")
+        self.log.write_text("")
+        result = publish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        log = self.log.read_text().splitlines()
+        self.assertFalse(any(line.startswith("skopeo copy") and line.endswith(":gen4-x86_64")
+                             for line in log))
+        self.assertTrue(any("cosign verify-blob " in line and str(first) in line for line in log))
+        self.assertTrue(json.loads((first / "receipt.json").read_text())["signed"])
+        self.assertTrue(any(key.endswith(":latest") for key in json.loads(state.read_text())))
+
+        # A conflicting index must fail even if both native images match.
+        published = state.read_bytes()
+        stage("index", "other")
+        result = publish()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(state.read_bytes(), published)
 
     def test_a_kernel_rebuilt_on_the_same_commit_keeps_the_published_digest_pinned(self):
         kernel = self.tmp / "kernel"

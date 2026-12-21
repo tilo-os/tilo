@@ -402,7 +402,10 @@ tools/ci/publish/os-release.sh at a time:
   key in KMS, and attests their provenance and a freshness statement valid for a day,
   each with a transparency-log entry. `publish` publishes each image as
   `gen<N>-<arch>`, the index as `gen<N>`, on a final version tag as `<version>`, and last
-  `latest`; a `gen<N>` already published is never moved.
+  `latest`. An existing `gen<N>` never moves. After an interrupted upload,
+  a retry checks the native image digest before resuming signature and
+  attestation verification. A conflicting generation or an inconclusive
+  registry lookup stops publication before the index can advance.
 
 The generation is the next one of the signed published series
 (os/dev/next-generation.sh), and the image carries it. A series starts with
