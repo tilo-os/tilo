@@ -437,6 +437,7 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
   background:var(--tilo-ground);color:var(--tilo-text);border-inline-start:1px solid var(--tilo-border);
   font:var(--tilo-label-size,14px)/1.4 var(--tilo-faces,"Tilo Sans",system-ui,sans-serif);
 }
+.tilo-result:focus-visible {outline:2px solid var(--tilo-focus);outline-offset:-2px;}
 .tilo-result-divider {
   position:absolute;inset-block:0;inset-inline-start:-7px;width:13px;z-index:1;
   touch-action:none;cursor:col-resize;outline:none;
@@ -453,7 +454,7 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
   display:flex;align-items:center;gap:4px;padding:6px 10px 6px 18px;
   border-bottom:1px solid var(--tilo-border);background:var(--tilo-ground);
 }
-.tilo-result strong {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;}
+.tilo-result strong {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;}
 .tilo-result :is(a,button) {
   display:grid;place-items:center;flex:none;width:34px;height:34px;padding:0;
   background:transparent;color:var(--tilo-text-dim);border:0;border-radius:var(--tilo-control-radius,8px);cursor:pointer;
@@ -463,7 +464,8 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
 .tilo-result :is(a,button):active {background:var(--tilo-press);}
 .tilo-result :is(a,button):focus-visible {outline:2px solid var(--tilo-focus);}
 .tilo-result header .show-reference {
-  display:flex;width:auto;min-width:0;gap:8px;padding-inline:8px;margin-inline:-8px auto;
+  /* Keep the actions reachable when the title is wider than the pane. */
+  display:flex;flex:0 1 auto;width:auto;min-width:0;gap:8px;padding-inline:8px;margin-inline:-8px auto;
   font:inherit;color:var(--tilo-text);
 }
 .tilo-result .show-reference svg {flex:none;color:var(--tilo-text-dim);}
@@ -486,9 +488,10 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
   .tilo-result :is(a,button) {width:44px;height:44px;}
 }
 .tilo-result .result-switch,
-.tilo-result[data-expanded] .tilo-result-divider,
+.tilo-result[data-expanded] .tilo-result-divider {display:none;}
+.tilo-result .expand-work path {transform-origin:center;}
 .tilo-result[data-expanded] .expand-work path:first-child,
-.tilo-result:not([data-expanded]) .expand-work path:last-child {display:none;}
+.tilo-result:not([data-expanded]) .expand-work path:last-child {opacity:0;transform:scale(.65);}
 .tilo-result[data-expanded] {inset-inline:0;border:0;}
 @media (max-width:899px) {
   #tilo-page[data-beside],.tilo-result {--result-header:57px;}
@@ -546,6 +549,11 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
   .tilo-result {transition:opacity var(--tilo-fade,120ms),transform var(--tilo-move,180ms) var(--tilo-settle,ease-out);}
   .tilo-result[inert] {opacity:0;transform:translateX(18px);pointer-events:none;}
   @starting-style { .tilo-result {opacity:0;transform:translateX(18px);} }
+  .tilo-result .expand-work path {
+    transition:transform var(--tilo-move,180ms) var(--tilo-settle,ease-out),opacity var(--tilo-fade,120ms);
+  }
+  .tilo-result header svg {transition:scale var(--tilo-move,180ms) var(--tilo-settle,ease-out);}
+  .tilo-result header :is(a,button):active svg {scale:.87;}
   .tilo-result :is(a,button) {transition:background var(--tilo-fade,120ms),color var(--tilo-fade,120ms);}
 }
 .tilo-result[aria-busy] header {position:relative;overflow:hidden;}

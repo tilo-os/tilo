@@ -14959,6 +14959,40 @@ test('hosted Assistant returns to the chosen mention after a streaming reply rep
   })()`), true);
 });
 
+test('long Assistant result titles leave the document actions reachable at the narrowest split', async t => {
+  const tab = await hostedConversationFixture(t, {hostedResult:'<!doctype html><p>Field notes</p>'});
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:930,height:640,deviceScaleFactor:1,mobile:false});
+  await tab.evaluate(`(async () => {
+    const {conversationResults} = await import(window.hostedURL);
+    const page = document.body.appendChild(document.createElement('div'));
+    page.id = 'tilo-page';
+    page.innerHTML = '<a href="/w/home/writer/plan.html">Estuary restoration survey — observations, estimates and field notes for the next year</a>';
+    const results = conversationResults(page, {workspace:'home',app:'assistant'});
+    addEventListener('popstate', results.restore);
+    page.querySelector('a').click();
+    window.preview = document.querySelector('.tilo-result');
+  })()`);
+  await tab.waitFor('!preview.hasAttribute("aria-busy")');
+  assert.equal(await tab.evaluate('document.activeElement === preview'), true);
+  await tab.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+  await tab.evaluate("preview.querySelector('[role=separator]').focus()");
+  await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'End',code:'End'});
+  await tab.evaluate('Promise.all(preview.getAnimations().map(a=>a.finished)).then(()=>true)');
+  for (const dir of ['ltr','rtl']) {
+    assert.equal(await tab.evaluate(`(() => {
+      document.documentElement.dir = '${dir}';
+      const title = preview.querySelector('strong');
+      const actions = [...preview.querySelectorAll('header > :is(a,button)')];
+      return title.scrollWidth > title.clientWidth && title.clientWidth > 0 &&
+        actions.length === 4 && actions.every(button => {
+          const r = button.getBoundingClientRect();
+          return r.left >= 0 && r.right <= innerWidth &&
+            button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+        });
+    })()`), true, dir);
+  }
+});
+
 test('hosted Assistant keeps a live conversation and its draft while inspecting a workspace result', async t => {
   const tab = await hostedConversationFixture(t, {hostedResult:'<!doctype html><textarea>Project plan</textarea>'});
   const size = width => tab.send('Emulation.setDeviceMetricsOverride', {width,height:720,deviceScaleFactor:1,mobile:false});
@@ -15041,8 +15075,10 @@ test('hosted Assistant keeps a live conversation and its draft while inspecting 
   await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter'});
   assert.equal(await tab.evaluate("document.querySelector('#tilo-page').clientWidth"), 640);
   await tab.evaluate("document.querySelector('#tilo-page a').click()");
-  assert.equal(await tab.evaluate(`plan === document.querySelector('iframe').contentDocument.querySelector('textarea') &&
-    plan.selectionStart === 2 && plan.selectionEnd === 9 && kept()`), true);
+  assert.deepEqual(await tab.evaluate(`({
+    sameEditor:plan === document.querySelector('iframe').contentDocument.querySelector('textarea'),
+    selection:[plan.selectionStart,plan.selectionEnd], conversation:kept(),
+  })`), {sameEditor:true,selection:[2,9],conversation:true});
   assert.equal(await tab.evaluate(`(() => {
     const expand = document.querySelector('.expand-work');
     expand.click();
@@ -15712,6 +15748,14 @@ test('Browser keeps a filled form when its starting address redirects and a fres
   await tab.evaluate('document.querySelector("[role=tab]").focus()');
   await key('Enter');
   assert.equal(await tab.evaluate('frame() === first'), true);
+  // Re-enter the restored page by keyboard from its address. The first
+  // entry above exercised a pointer. The same input must still lead to
+  // the Continue link without another visit or retyping the value.
+  await tab.evaluate('input().focus()');
+  await next();
+  assert.equal(await tab.evaluate('document.activeElement === first'), true);
+  // The same parked form must accept a click again after focus leaves it.
+  await tab.evaluate('input().focus()');
   await enterForm();
   await next();
   await key('Enter');

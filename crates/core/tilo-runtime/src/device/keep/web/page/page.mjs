@@ -847,6 +847,7 @@ export function conversationResults(page, address) {
         jump.removeAttribute('aria-label');
         panel.querySelector('.show-chat').removeAttribute('title');
       } else jump.setAttribute('aria-label', 'Show in conversation: ' + jump.textContent);
+      jump.title = jump.getAttribute('aria-label') || jump.textContent;
     }
     if (marked === link && marked?.hasAttribute('data-preview')) return;
     marked?.removeAttribute('data-preview');
@@ -946,13 +947,14 @@ export function conversationResults(page, address) {
       conversation = false;
       load(result);
       fit();
-      panel.querySelector(narrow.matches ? '.show-work' : '.expand-work').focus({preventScroll:true});
+      (narrow.matches ? panel.querySelector('.show-work') : panel).focus({preventScroll:true});
       return;
     }
     hide(false);
     parentPath = location.pathname;
     panel = document.createElement('aside');
     panel.className = 'tilo-result';
+    panel.tabIndex = -1;
     expanded = conversation = false;
     panel.innerHTML = '<header><button type="button" class="show-reference" title="Show in conversation">' +
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14a4 4 0 0 1-4 4H9l-5 3V8a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4zM8 9h8m-8 4h5"/></svg>' +
@@ -987,7 +989,9 @@ export function conversationResults(page, address) {
     window.addEventListener('resize', fit);
     fit();
     reflow(() => { page.dataset.beside = ''; });
-    if (!narrow.matches) close.focus({preventScroll:true});
+    // Announce the document before its actions. A repeated Enter while
+    // opening a reference must not immediately close it again.
+    if (!narrow.matches) panel.focus({preventScroll:true});
   };
   window.addEventListener('keydown', escape);
   page.addEventListener('click', event => {
@@ -1006,7 +1010,7 @@ export function conversationResults(page, address) {
       matchReference();
       conversation = false;
       fit();
-      panel.querySelector('iframe').focus();
+      panel.querySelector('iframe').focus({preventScroll:true});
       return;
     }
     if (panel || history.state?.result) history.replaceState({result}, '');
