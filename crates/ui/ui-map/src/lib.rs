@@ -113,6 +113,9 @@ use tilo_ui_base::{
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
+mod navigation;
+use navigation::CameraGlide;
+
 /// The smallest and largest zoom a canvas is shown at: far enough out to see a whole canvas, far
 /// enough in to read a note.
 pub const MAP_ZOOM_MIN: f64 = 0.2;
@@ -806,7 +809,7 @@ pub struct Map {
     /// The camera on its way to where a reveal put it: a pan of the person's own hand moves the
     /// camera itself ([`Self::set_camera`]), and a reveal glides as a scroll to what it shows
     /// does ([`tilo_ui_base::motion::ScrollTo`]).
-    glide: Option<tilo_ui_base::motion::ScrollTo>,
+    glide: Option<CameraGlide>,
     /// Where the camera stands this frame, what the region lays the places out about: the
     /// glide's way to where it is going, else the camera.
     shown: Rc<Cell<MapCamera>>,
@@ -937,7 +940,7 @@ struct Lens {
     shown: MapCamera,
     followed: Option<MapCamera>,
     opening: Option<OpeningCards>,
-    glide: Option<tilo_ui_base::motion::ScrollTo>,
+    glide: Option<CameraGlide>,
     rect: Rect,
     placed: HashMap<String, tilo_ui_base::motion::Placed>,
     pins: Vec<String>,
@@ -1597,7 +1600,10 @@ impl Map {
         let now = tilo_ui_base::motion::frame_now();
         let view = Vec2::new(self.rect.width().max(1.0), self.rect.height().max(1.0));
         let along = |at: Point| Vec2::new(at.x, at.y);
-        let mut glide = self.glide.unwrap_or_default();
+        let mut glide = match self.glide {
+            Some(CameraGlide::Pan(pan)) => pan,
+            _ => Default::default(),
+        };
         glide.go_from(
             along(self.shown.get().origin),
             along(camera.origin),
@@ -1607,7 +1613,7 @@ impl Map {
             now,
         );
         self.camera = camera;
-        self.glide = Some(glide);
+        self.glide = Some(CameraGlide::Pan(glide));
         self.step_camera(now);
         self.dirty = true;
         self.invalidation.invalidate();
@@ -1619,17 +1625,10 @@ impl Map {
         let Some(glide) = &mut self.glide else {
             return false;
         };
-        let shown = match glide.offset(now) {
-            Some(origin) if glide.is_gliding(now) => MapCamera {
-                origin: Point::new(origin.x, origin.y),
-                zoom: self.camera.zoom,
-            },
-            // It has reached where it was going, or it never glided: the camera is there.
-            _ => {
-                self.glide = None;
-                self.camera
-            }
-        };
+        let shown = glide.sample(now, self.camera.zoom).unwrap_or_else(|| {
+            self.glide = None;
+            self.camera
+        });
         let moved = !self.shown.get().same(shown);
         self.shown.set(shown);
         moved
@@ -3195,6 +3194,19 @@ impl Map {
     /// the layout; the views' own presses fall through to the pins.
     fn camera_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
         let fixed = self.fixed_desktop();
+        if matches!(self.glide, Some(CameraGlide::Navigation { .. }))
+            && matches!(
+                event,
+                WindowEvent::MouseInput {
+                    state: ElementState::Pressed,
+                    ..
+                } | WindowEvent::MouseWheel { .. }
+                    | WindowEvent::PinchGesture { .. }
+                    | WindowEvent::Touch(_)
+            )
+        {
+            self.set_camera(self.shown.get());
+        }
         let escape = matches!(event, WindowEvent::KeyboardInput {event, ..}
             if event.state == ElementState::Pressed && event.logical_key == Key::Named(NamedKey::Escape));
         if (escape || matches!(event, WindowEvent::Focused(false)))
@@ -3355,6 +3367,14 @@ impl Map {
                     && !ctx.modifiers.state().control_key()
                     && !ctx.modifiers.state().super_key() =>
             {
+                let canvas = self.ground && !self.world;
+                if canvas
+                    && (ctx.modifiers.state().alt_key()
+                        || self.pan.is_some()
+                        || self.free_press.is_some())
+                {
+                    return;
+                }
                 let delta = match &event.logical_key {
                     Key::Named(NamedKey::ArrowLeft) => Some(Vec2::new(self.key_pan, 0.0)),
                     Key::Named(NamedKey::ArrowRight) => Some(Vec2::new(-self.key_pan, 0.0)),
@@ -3365,7 +3385,14 @@ impl Map {
                 if let Some(delta) = delta {
                     let mut camera = self.camera;
                     camera.pan_by(delta);
-                    self.camera_moved(camera);
+                    if canvas {
+                        self.navigate(camera);
+                    } else {
+                        self.camera_moved(camera);
+                    }
+                    *ctx.handled = true;
+                } else if canvas && let Some(camera) = self.canvas_key(&event.logical_key) {
+                    self.navigate(camera);
                     *ctx.handled = true;
                 }
             }
@@ -3998,6 +4025,7 @@ impl Widget for Map {
         let mut changed = false;
         if let Some(due) = self.rest_due
             && now >= due
+            && self.glide.is_none()
         {
             self.rest_due = None;
             self.report_rest();

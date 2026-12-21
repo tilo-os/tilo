@@ -8,3 +8,8 @@ lens over them. It sits above the toolkit (`tilo-ui`); Tilo apps reach it as `ui
 ```rust
 use tilo_ui_map::{Map, PinPlace};
 ```
+
+With the free canvas focused, press F or Shift+1 for an overview, Home for
+the opening layout, and 0 for actual size. Use + and − to zoom around the
+centre and the arrow keys to pan. On a touchscreen, pan with two fingers
+or pinch to zoom around your fingers.

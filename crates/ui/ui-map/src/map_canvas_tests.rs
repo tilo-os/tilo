@@ -569,3 +569,75 @@ fn two_fingers_can_navigate_the_canvas_but_leave_desktop_windows_in_place() {
         }
     }
 }
+
+#[test]
+fn overview_reveals_the_distant_preview_and_home_restores_reading_size() {
+    use tilo_ui_base::synthetic_input::{char_key, named_key};
+    use tilo_ui_controls::testing::Dispatch;
+    let mut map = Map::from_props(
+        "work",
+        MapProps {
+            ground: true,
+            ..Default::default()
+        },
+    );
+    for (key, x) in [("files", 40.), ("preview", 1240.)] {
+        let mut card = place(x, 80., 500., 360., false);
+        card.band = band_of(true);
+        map = map.pin(key, card, Box::new(tilo_ui_base::widget::Spacer::new()));
+    }
+    laid(&mut map);
+    let home = map.camera;
+    assert!(map.laid.borrow()["preview"].x0 > 800.);
+    let mut input = Dispatch::new();
+    input.send(&mut map, &char_key("f"));
+    assert_eq!(map.camera, home);
+    map.set_focus(true);
+    map.motion = tilo_ui_base::tokens::EffectiveMotion::new(Default::default(), true);
+    input.send(&mut map, &char_key("f"));
+    assert!(map.glide.is_none());
+    assert!(map.shown.get().zoom < home.zoom);
+    laid(&mut map);
+    let screen = Rect::new(0., 0., 800., 600.);
+    for key in ["files", "preview"] {
+        let card = map.laid.borrow()[key];
+        assert_eq!(card.intersect(screen), card);
+    }
+    map.motion = tilo_ui_base::tokens::EffectiveMotion::new(Default::default(), true);
+    input.send(&mut map, &named_key(NamedKey::Home));
+    assert!(map.shown.get().same(home));
+}
+
+#[test]
+fn repeated_zoom_holds_the_centre_and_a_press_takes_over_mid_flight() {
+    use tilo_ui_base::synthetic_input::{char_key, cursor_moved, mouse_press};
+    use tilo_ui_controls::testing::Dispatch;
+    let mut map = Map::from_props(
+        "work",
+        MapProps {
+            ground: true,
+            ..Default::default()
+        },
+    );
+    laid(&mut map);
+    map.set_focus(true);
+    let mut input = Dispatch::new();
+    input.send(&mut map, &cursor_moved(400., 300.));
+    input.send(&mut map, &char_key("+"));
+    input.send(&mut map, &char_key("="));
+    assert!(map.camera.zoom > 1.5);
+    let now = tilo_ui_base::motion::frame_now();
+    map.step_camera(now + std::time::Duration::from_millis(42));
+    let visible = map.shown.get();
+    assert!(visible.zoom > 1. && visible.zoom < map.camera.zoom);
+    let centre = map.rect.center();
+    assert!(
+        visible
+            .to_canvas(map.rect.origin(), centre)
+            .distance(centre)
+            < 0.01
+    );
+    input.send(&mut map, &mouse_press());
+    assert!(map.camera.same(visible));
+    assert!(!map.step_camera(now + std::time::Duration::from_secs(1)));
+}
