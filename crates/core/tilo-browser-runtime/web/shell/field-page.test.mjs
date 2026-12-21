@@ -4560,7 +4560,7 @@ async function dockFixture(t, grip = '<div class="w-drawing" data-drag-start sty
   const run = vertical => '<div class="w-chrome-body rounded" data-edge="' + (vertical ? 'leading' : 'bottom') + '">' +
     '<div class="w-scroll strip' + (vertical ? '' : ' across') + '"><div class="w-drag-run">' +
     Array.from({length: 5}, (_, i) => '<div class="w-layer"><div class="w-magnify tiled' + (vertical ? ' vertical' : '') +
-      '" style="--grow:0.6;--tile-0:skyblue;--tile-1:blue;--tile-2:navy"><button class="w-btn plain tile icon-only" aria-label="App ' + i + '" title="Launch" data-ev="press" data-k="app' + i +
+      '" style="' + (options.tileZoom ? 'zoom:' + options.tileZoom + ';' : '') + '--grow:0.6;--tile-0:skyblue;--tile-1:blue;--tile-2:navy"><button class="w-btn plain tile icon-only" aria-label="App ' + i + '" title="Launch" data-ev="press" data-k="app' + i +
       '">' + i + '</button></div><div class="w-row" data-at="' + (vertical ? 'leading' : 'bottom') +
       '" style="align-items:center;justify-content:center"><div class="w-drawing" data-reading aria-hidden="true" ' +
       'style="--reading-time:160ms;flex:none;' + (vertical ? 'width:6px;height:16px' : 'width:16px;height:6px') + '">' +
@@ -6954,6 +6954,37 @@ test('a zoomed desktop keeps dock labels and resize handles with the lifted tile
       await settledDock(tab,vertical);
     }
   }
+});
+
+test('a doubled dock keeps keyboard focus clear of the caption through lift and reduced motion', async t => {
+  const tab = await dockFixture(t, undefined, {tileZoom:2});
+  await tab.evaluate(`(() => {
+    const dock = document.querySelector('.w-chrome-body');
+    dock.style.setProperty('--tilo-focus', 'rgb(2, 18, 99)');
+    const buttons = dock.querySelectorAll('button');
+    const button = buttons[2];
+    window.focusPaint = () => {
+      const art = getComputedStyle(button.parentElement, '::before');
+      const shadow = art.boxShadow.split('rgb(2, 18, 99) ')[1];
+      const rect = button.getBoundingClientRect();
+      const scale = rect.width / parseFloat(getComputedStyle(button).width);
+      const spread = parseFloat(shadow?.split(' ')[3]) * scale;
+      const label = document.querySelector('.w-dock-label').getBoundingClientRect();
+      return {scale, spread, gap:rect.top - spread - label.bottom};
+    };
+    buttons[1].focus();
+  })()`);
+  await tab.send('Input.dispatchKeyEvent', {type:'keyDown',key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39});
+  await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 2'", {timeout:3000});
+  for (const reduce of [false,true]) {
+    if (reduce) await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+    await settledDock(tab,false);
+    const ink = await tab.evaluate('focusPaint()');
+    assert.ok(reduce ? Math.abs(ink.scale - 2) < .01 : ink.scale > 2.5, JSON.stringify(ink));
+    assert.ok(Math.abs(ink.spread - 4) < .1 && ink.gap > 6, JSON.stringify(ink));
+  }
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'forced-colors',value:'active'}]});
+  assert.equal(await tab.evaluate("getComputedStyle(document.activeElement).outlineStyle"), 'solid');
 });
 
 test('a focused dock caption stays attached across resize and live motion changes', async t => {
