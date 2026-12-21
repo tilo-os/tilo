@@ -655,14 +655,22 @@ html, body {
    doesn't leave half a line at the opposite edge. */
 .w-docked-foot textarea.w-rich-input.w-input {
   --draft-cap: var(--draft-limit, min(180px, 32dvh));
+  --draft-edge: 6px;
   max-height: var(--draft-cap);
   /* Leave a full line of context above the caret even when a keyboard
      or attachment strip reduces the available height to one tap target. */
-  max-height: calc(max(2lh, round(down, var(--draft-cap) - 6px, 1lh)) + 6px);
+  max-height: calc(max(2lh, round(down, var(--draft-cap) - 2 * var(--draft-edge), 1lh)) + 2 * var(--draft-edge));
+  /* Padding scrolls with the text and exposes fragments of the previous
+     line. Put the inset outside the scrolling area instead. */
+  @media (forced-colors: none) {
+    padding-block: 0;
+    border-block: var(--draft-edge) solid transparent;
+  }
+  @media (forced-colors: active) { padding-block: var(--draft-edge); }
   @container draft-pane (height < 460px) {
     /* Share the six pixels between both ends so exactly two lines fit
        without a scrollbar. Centre a single line within the tap target. */
-    padding-block: 3px;
+    --draft-edge: 3px;
     align-content: safe center;
   }
   overscroll-behavior: contain;
@@ -1497,8 +1505,9 @@ html, body {
     gap: clamp(0px, 12cqh - 28px, 16px);
     flex: none;
     & .w-empty-icon {
-      width: clamp(0px, 40cqh - 86px, 56px);
-      height: auto; aspect-ratio: 1; margin: 0; border-radius: 32%;
+      /* An SVG without an intrinsic ratio otherwise reserves 150px. */
+      --mark-size: clamp(0px, 40cqh - 86px, 56px);
+      width: var(--mark-size); height: var(--mark-size); margin: 0; border-radius: 32%;
       @container draft-pane (height < 270px) { visibility: hidden; }
       & > .tilo-glyph { width: 62%; height: 62%; }
     }
@@ -1517,6 +1526,12 @@ html, body {
       padding-block-end: calc(var(--draft-inset) + clamp(0px, 40cqh - 140px, 72px));
     }
     & textarea.w-rich-input { min-height: clamp(36px, 20cqh - 30px, 60px); }
+    /* Before the first reply there's no transcript to keep visible above
+       the keyboard. Let a long question use that space, keeping room for
+       the greeting and tools. Attachments still need their own strip. */
+    &:not(:has(.w-scroll.strip.across .w-chip-rm)) textarea.w-rich-input {
+      --draft-limit: min(180px, 44cqh, 100cqh - 116px);
+    }
     & textarea.w-rich-input ~ .w-btn.icon-only { align-self: flex-start; }
   }
 }

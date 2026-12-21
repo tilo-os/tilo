@@ -1275,6 +1275,19 @@ for (const fallback of [false, true]) {
         preserved:field.value === question && field.selectionStart === 15 && field.selectionEnd === 23};
     })()`);
     assert.deepEqual(result, {compact:true, reading:true, restored:true, focused:true, preserved:true});
+    // Two lines fit without a scrollbar even when JavaScript sizes the field.
+    await tab.evaluate(`(() => {
+      app.setReading('draft', '<main class="w-nav-main" style="flex:none;width:320px;height:360px">' +
+        '<div class="w-docked"><div class="w-docked-content">Reply</div>' +
+        '<div class="w-docked-foot"><div class="w-row"><textarea rows="1" class="w-input w-rich-input" data-submit></textarea>' +
+        '<button class="w-btn icon-only">Send</button></div></div></div></main>');
+      app.surface.querySelector('textarea').focus();
+    })()`);
+    await tab.send('Input.insertText', {text:'First line\nSecond line'});
+    assert.ok(await tab.evaluate(`(() => {
+      const field = app.surface.querySelector('textarea');
+      return field.value.endsWith('Second line') && field.scrollHeight === field.clientHeight;
+    })()`));
   });
 
   test('an inline comment keeps Send in view when wrapping' + (fallback ? ' without field-sizing' : ''), async t => {
@@ -10717,7 +10730,26 @@ test('a new Assistant chat keeps the first question together as the keyboard ope
           previous = {height,y:draft.top};
         }
       }
-      const kept = field === document.activeElement && field.selectionStart === 2 && field.selectionEnd === 7;
+      const selectionKept = () => field === document.activeElement && field.selectionStart === 2 && field.selectionEnd === 7;
+      const kept = selectionKept();
+      // A first draft can use the space normally reserved for replies.
+      // Resize with a selection in a long question, then read its last line.
+      const original = field.value;
+      field.value = Array.from({length:12}, (_, i) => 'Question ' + i).join('\\n');
+      field.setSelectionRange(2,7);
+      pane.style.width = '320px';
+      for (const [height, lines] of [[520,7],[281,5],[212,3],[281,5]]) {
+        pane.style.height = height + 'px';
+        field.scrollTop = field.scrollHeight;
+        const line = parseFloat(getComputedStyle(field).lineHeight);
+        const draft = rect(field), tool = rect(model);
+        if (!selectionKept() || field.clientHeight < line * lines - 1 || field.scrollHeight - field.scrollTop > field.clientHeight + 1 ||
+            rect(pane.querySelector('.w-empty-title')).bottom > draft.top || draft.bottom > tool.top ||
+            tool.bottom > rect(pane).bottom || !model.contains(document.elementFromPoint(tool.left+8,tool.top+8))) {
+          throw Error('Lost first draft context or picker at ' + height);
+        }
+      }
+      field.value = original;
       field.blur();
       return {kept,moves};
     })()`);

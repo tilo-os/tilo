@@ -7233,7 +7233,10 @@ export function mountTilolangApp({
     ta.style.height = 'auto';
     const max = Number(ta.dataset?.autogrowMax) || (documentBody ? Infinity : 180);
     const min = Number(ta.dataset?.autogrowMin) || 36;
-    const next = Math.min(max, Math.max(min, ta.scrollHeight || min));
+    // A docked draft uses transparent borders to clip at complete lines.
+    // scrollHeight omits those insets from the border-box height.
+    const edges = ta.matches('.w-docked-foot textarea.w-rich-input.w-input') ? ta.offsetHeight - ta.clientHeight : 0;
+    const next = Math.min(max, Math.max(min, ta.scrollHeight + edges));
     ta.style.height = `${next}px`;
   }
 
