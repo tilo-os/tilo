@@ -1657,10 +1657,26 @@ impl WebRender for DeclaredPanel {
         if ctx.has_event("dismiss") {
             out.push_str(" data-panel-dismiss");
         }
+        let width = props.width.filter(|_| !props.fill);
+        let position = props.x.zip(props.y).filter(|_| props.edge.is_none());
         if props.fill {
             out.push_str(" data-fill");
-        } else if let Some(width) = props.width {
-            let _ = write!(out, r#" style="--panel-width:{width}px" data-sized"#);
+        }
+        if width.is_some() {
+            out.push_str(" data-sized");
+        }
+        if position.is_some() {
+            out.push_str(" data-positioned");
+        }
+        if width.is_some() || position.is_some() {
+            out.push_str(" style=\"");
+            if let Some(width) = width {
+                let _ = write!(out, "--panel-width:{width}px;");
+            }
+            if let Some((x, y)) = position {
+                let _ = write!(out, "--panel-x:{x}px;--panel-y:{y}px");
+            }
+            out.push('"');
         }
         if props.fill_height {
             out.push_str(" data-fill-height");

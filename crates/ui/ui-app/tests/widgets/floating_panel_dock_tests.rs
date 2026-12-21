@@ -1073,3 +1073,27 @@ fn a_card_that_scrolls_keeps_its_bars_gutter_beside_the_page() {
         driver.relayout();
     }
 }
+
+#[test]
+fn a_placed_panel_hugs_a_single_header_and_recovers_its_position_after_resize() {
+    let panel = DeclaredPanel::from_props(
+        "calendar",
+        FloatingPanelProps {
+            width: Some(220.0),
+            x: Some(450.0),
+            y: Some(280.0),
+            header: Some(Box::new(Text::new("Tuesday 24"))),
+            ..FloatingPanelProps::default()
+        },
+    );
+    let mut host = Driver::new(tilo_ui_app::State::new(), Box::new(panel), (720, 400));
+    host.relayout();
+    let first = host.root_widget().get_rect();
+    assert_eq!((first.x0, first.y0), (450.0, 280.0));
+    assert!(first.height() > 0.0 && first.height() <= 64.0, "{first:?}");
+    host.relayout_at((390, 280)).expect("the room shrinks");
+    let small = host.root_widget().get_rect();
+    assert_eq!((small.x1, small.y1), (390.0, 280.0));
+    host.relayout_at((720, 400)).expect("the room returns");
+    assert_eq!(host.root_widget().get_rect(), first);
+}

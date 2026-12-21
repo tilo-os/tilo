@@ -570,6 +570,15 @@ impl FloatingPanel {
         let size = self.rect.size();
         let room = self.room;
         let dropped = snap_to_edges(Rect::from_origin_size(at, size), room, EDGE_GAP);
+        self.inside_room(dropped)
+    }
+
+    // A saved position can outlive the size of the display or the card.
+    // Only a drop snaps to an edge. Layout keeps the requested position
+    // wherever the measured card still fits.
+    fn inside_room(&self, dropped: Rect) -> Point {
+        let size = dropped.size();
+        let room = self.room;
         let keep = |origin: f64, length: f64, low: f64, high: f64| {
             if high - length >= low {
                 origin.clamp(low, high - length)
@@ -1246,6 +1255,21 @@ impl Widget for FloatingPanel {
         let Ok(mut slot) = taffy.style(body_wrapper).cloned() else {
             return false;
         };
+        // A folded widget can consist entirely of its header. Keep the
+        // horizontal inset so expanding it measures the same text width.
+        if self.header.is_some() && self.place.is_some() {
+            let pad = if content <= 0.5 {
+                taffy::LengthPercentage::length(0.0)
+            } else {
+                slot.padding.left
+            };
+            if slot.padding.top != pad {
+                slot.padding.top = pad;
+                slot.padding.bottom = pad;
+                let _ = taffy.set_style(body_wrapper, slot);
+                return true;
+            }
+        }
         let has = slot.size.height.into_option();
         let settled = match (has, want) {
             (Some(has), Some(want)) => (has - want).abs() <= 0.5,
@@ -1282,6 +1306,8 @@ impl Widget for FloatingPanel {
             } else {
                 slot
             };
+        } else if self.place.is_some() && self.room.width() > 0.0 && self.room.height() > 0.0 {
+            self.rect = self.rect.with_origin(self.inside_room(self.rect));
         }
         self.laid = self.rect;
         // Held by the person, it stands under the pointer, and what it holds with it.

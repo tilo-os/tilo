@@ -12121,6 +12121,38 @@ test('banner stacks respect their corner, motion settings and gaps between cards
   }
 });
 
+test('desktop widgets keep their positions and leave the dock reachable between them', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, 'export default function init() {}');
+  await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)} +
+      ':root{--tilo-border:gray}*{box-sizing:border-box}';
+    document.body.innerHTML = '<div class="w-layer" style="width:540px;height:340px">' +
+      '<main><button style="position:absolute;bottom:8px;left:220px">Notes</button></main>' +
+      '<div class="w-layer"><div class="w-panel" data-positioned data-sized ' +
+      'style="--panel-x:304px;--panel-y:72px;--panel-width:220px"><div style="height:72px">Calendar</div></div>' +
+      '<div class="w-panel" data-positioned data-sized style="--panel-x:16px;--panel-y:260px;--panel-width:170px">' +
+      '<div style="height:60px">Music</div></div></div></div>';
+    window.poses = () => {
+      const frame = document.querySelector('.w-layer').getBoundingClientRect();
+      return [...document.querySelectorAll('.w-panel,button')].map(el => {
+        const r = el.getBoundingClientRect();
+        return [r.x-frame.x,r.y-frame.y,r.width,r.height,
+          el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))];
+      });
+    };
+  })()`);
+  const [button, calendar, music] = await tab.evaluate('poses()');
+  assert.ok(button[4]);
+  assert.deepEqual(calendar, [304,72,220,74,true]);
+  assert.deepEqual(music, [16,260,170,62,true]);
+  assert.deepEqual(await tab.evaluate(`(() => {
+    document.querySelector('.w-layer').style.width='390px';
+    document.querySelector('.w-panel').firstElementChild.style.height='280px';
+    return poses()[1];
+  })()`), [170,58,220,282,true]);
+});
+
 test('a utility panel opens above its trigger and dismisses without touching the window underneath', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `
