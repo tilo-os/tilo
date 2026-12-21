@@ -1222,6 +1222,46 @@ fn a_headers_parts_keep_their_places_beside_each_other() {
     );
 }
 
+#[test]
+fn a_narrow_sidebar_keeps_its_name_and_both_icon_targets() {
+    for theme in [Theme::light(), Theme::dark()] {
+        let shell = NavShell::new()
+            .sidebar(TestLeaf::fill("sidebar").boxed().0)
+            .content(TestLeaf::fill("content").boxed().0)
+            .sidebar_header(
+                "Locations",
+                vec![
+                    icon("open", Icon::Folder, "Open folder"),
+                    icon("favorite", Icon::Star, "Add favorite"),
+                ],
+            );
+        let mut h = harness(shell, 1000, 700, theme.clone());
+        for width in [280.0, 210.0, 280.0] {
+            h.root_mut::<NavShell>().stage_sidebar_width(width);
+            settle(&mut h, 1000, 700);
+            let title = part_rect(&h, Part::Title(Column::Sidebar));
+            let open = part_rect(&h, Part::Action(Column::Sidebar, 0));
+            let favorite = part_rect(&h, Part::Action(Column::Sidebar, 1));
+            let chip = Metrics::resolve(&theme).chip;
+            assert!(
+                open.width() >= chip && favorite.width() >= chip,
+                "{title:?} {open:?} {favorite:?}"
+            );
+            assert!(title.x1 < open.x0 && open.x1 < favorite.x0);
+            assert!(favorite.x1 <= geometry(&h).sidebar_column.x1);
+            assert_eq!(
+                TextRenderer::new().elide_to_width_style(
+                    "Locations",
+                    tilo_ui_base::num::f32_of_f64(title.width()),
+                    &test_title_style(&theme)
+                ),
+                "Locations",
+                "{title:?} {open:?} {favorite:?}"
+            );
+        }
+    }
+}
+
 /// A toolbar the app hosts in a header row stands in the row with the room the row's buttons
 /// leave it: the commands that fit stand drawn in priority order, and the rest wait in the strip's
 /// own overflow menu, never dropped, so a wide row draws them all.

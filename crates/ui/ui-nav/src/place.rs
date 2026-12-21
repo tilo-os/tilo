@@ -183,7 +183,6 @@ fn place_header(
     let lead = g.lead_end(column, m);
     let trail = g.trail_start(column, m).max(lead);
     let avail = trail - lead;
-    let gap = m.gap;
     let centred = |x0: f64, w: f64, h: f64| -> Rect {
         let h = h.min(row.height()).max(0.0);
         Rect::new(x0, cy - h / 2.0, x0 + w.max(0.0), cy + h / 2.0)
@@ -373,6 +372,24 @@ fn place_header(
         .filter(|index| Some(*index) != main_action && Some(*index) != tabs)
         .map(|index| compact.get(index).copied().unwrap_or(0.0))
         .collect();
+    // A sidebar dragged a few pixels narrower can still hold the same
+    // controls. Spend up to half the spacing before folding an icon into
+    // an equally wide More button. Leave the hit targets and gutter intact.
+    let mut gap = m.gap;
+    if column == Column::Sidebar && title_whole > 0.0 && !inputs.actions_listed {
+        let mut room = avail - title_whole;
+        for (i, width) in compact.iter().take(menu_from).enumerate() {
+            room -= width;
+            let overflow = menu_kept || i + 1 < menu_from;
+            let spare = room - if overflow { more_w } else { 0.0 };
+            let slots = i + 1 + usize::from(overflow);
+            let fitting = (spare / f64_of_usize(slots)).floor();
+            if fitting < m.gap * 0.5 {
+                break;
+            }
+            gap = m.gap.min(fitting);
+        }
+    }
     // Back, sidebar and window controls occupy the first row only. Give
     // the view switch the same leading edge as the content below it.
     let line_lead = (g.column(column).x0 + m.row.gutter).min(lead);
