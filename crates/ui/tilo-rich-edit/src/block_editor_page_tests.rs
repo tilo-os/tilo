@@ -121,3 +121,25 @@ fn with_no_caret_the_sheet_the_view_shows_is_reported() {
         "a view scrolled to the second sheet shows it"
     );
 }
+
+#[test]
+fn narrow_paper_keeps_running_text_inside_the_column_and_clear_of_the_page_number() {
+    let queue = tilo_ui_base::Intents::<tilo_ui_base::component::Fired>::default();
+    let (editor, mut text, _) = paged(240.0, 60, page_shown_event(&queue));
+    let grid = &editor.stack.pages;
+    let long = "Approval copy — a long title\nwith a second line and more words".repeat(3);
+    let spec = Pages::of("Letter", &long, &long).expect("Letter paper");
+    let rect = editor.rect;
+    let labels = editor.page_labels(&spec, &mut text);
+    let number = labels.number.expect("the report spans multiple sheets");
+    assert!(labels.left >= rect.x0);
+    for (label, edge) in [(&labels.header, rect.x1), (&labels.footer, number)] {
+        assert!(!label.is_empty() && !label.contains('\n'));
+        let (width, height) = text.measure(label, labels.size, None);
+        assert!(labels.left + f64::from(width) <= edge);
+        assert!(labels.top >= 0.0 && labels.top + f64::from(height) <= f64::from(grid.margin_top));
+        assert!(
+            labels.bottom >= f64::from(height) && labels.bottom <= f64::from(grid.margin_bottom)
+        );
+    }
+}

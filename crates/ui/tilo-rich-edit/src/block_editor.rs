@@ -3272,10 +3272,10 @@ impl BlockEditor {
         let colors = &theme.tokens.colors;
         let x0 = self.rect.x0 - f64::from(grid.margin_left);
         let x1 = self.rect.x1 + f64::from(grid.margin_right);
-        let inset = f64::from(grid.margin_top) * 0.35;
-        let bottom_inset = f64::from(grid.margin_bottom) * 0.3;
-        let size = (11.0 * grid.scale).clamp(9.0, 14.0);
+        // Paper can extend past a phone's viewport. Keep the running text inside
+        // the writing column and fit it once, even for a long document.
         let count = grid.pages.len();
+        let labels = self.page_labels(spec, text_renderer);
         for (index, start) in grid.pages.iter().enumerate() {
             let y0 = self.rect.y0 + f64::from(*start) - f64::from(grid.margin_top);
             let sheet_rect = Rect::new(x0, y0, x1, y0 + f64::from(grid.sheet));
@@ -3294,37 +3294,26 @@ impl BlockEditor {
                 None,
                 &paper,
             );
-            if !spec.header.is_empty() {
-                text_renderer.draw_text(
-                    scene,
-                    &spec.header,
-                    size,
-                    colors.text_tertiary,
-                    transform.pre_translate((x0 + inset, y0 + inset).into()),
-                    Some((x1 - x0 - 2.0 * inset).max(1.0) as f32),
-                );
-            }
-            let baseline = y0 + f64::from(grid.sheet) - bottom_inset;
-            if !spec.footer.is_empty() {
-                text_renderer.draw_text(
-                    scene,
-                    &spec.footer,
-                    size,
-                    colors.text_tertiary,
-                    transform.pre_translate((x0 + inset, baseline).into()),
-                    None,
-                );
-            }
-            if count > 1 {
-                let number = format!("{} / {count}", index.saturating_add(1));
-                let width = f64::from(size) * 0.55 * number.len() as f64;
-                text_renderer.draw_text(
-                    scene,
-                    &number,
-                    size,
-                    colors.text_tertiary,
-                    transform.pre_translate((x1 - inset - width, baseline).into()),
-                    None,
+            let footer_y = sheet_rect.y1 - labels.bottom;
+            let mut draw = |label: &str, x: f64, y: f64| {
+                if !label.is_empty() {
+                    text_renderer.draw_text(
+                        scene,
+                        label,
+                        labels.size,
+                        colors.text_tertiary,
+                        transform.pre_translate((x, y).into()),
+                        None,
+                    );
+                }
+            };
+            draw(&labels.header, labels.left, y0 + labels.top);
+            draw(&labels.footer, labels.left, footer_y);
+            if let Some(x) = labels.number {
+                draw(
+                    &format!("{} / {count}", index.saturating_add(1)),
+                    x,
+                    footer_y,
                 );
             }
         }
@@ -8309,7 +8298,7 @@ fn draw_block(
             return;
         }
         BlockKind::Toc => {
-            draw_toc(line_rect, ctx);
+            draw_toc(line_rect.inflate(-pad, 0.0), ctx);
             return;
         }
     }
@@ -8384,32 +8373,43 @@ fn draw_toc(rect: Rect, ctx: &mut BlockDrawCtx<'_>) {
     let scale = f64::from(ctx.theme.text_scale);
     let inset = 18.0 * scale;
     let number = ctx.theme.text(TextRole::Caption);
+    let major = style
+        .clone()
+        .with_weight(tilo_ui_base::text_render::TextWeight::Semibold);
     for (row, (level, text, page)) in ctx.headings.iter().enumerate() {
         let top = rect.y0 + row as f64 * line_height;
-        let x = rect.x0 + f64::from(level.saturating_sub(1)) * inset;
-        let room = (rect.x1 - x).max(1.0);
-        // A page number stands at the right edge, leaving the entry room to it.
-        let number_room = page.map_or(0.0, |_| 28.0 * scale);
-        ctx.text_renderer.draw_style(
-            ctx.scene,
-            text,
-            ctx.theme.tokens.colors.text_primary,
-            ctx.transform.pre_translate((x, top).into()),
-            Some(f32_of_f64((room - number_room).max(1.0))),
-            &style,
-        );
+        let mut right = rect.x1;
         if let Some(page) = page {
             let label = page.to_string();
             let width = f64::from(ctx.text_renderer.measure_style(&label, None, &number).0);
+            let height = f64::from(number.line_height_px_at(ctx.theme.text_scale));
+            let y = top + (line_height - height) * 0.5;
             ctx.text_renderer.draw_style(
                 ctx.scene,
                 &label,
                 ctx.theme.tokens.colors.text_dim,
-                ctx.transform.pre_translate((rect.x1 - width, top).into()),
+                ctx.transform.pre_translate((rect.x1 - width, y).into()),
                 None,
                 &number,
             );
+            right -= width + inset;
         }
+        // Each entry owns one measured line. Preserve some title even for
+        // deeply nested headings on a phone.
+        let indent = f64::from(level.saturating_sub(1)) * inset;
+        let x = rect.x0 + indent.min((right - rect.x0).max(0.0) * 0.5);
+        let face = if *level == 1 { &major } else { &style };
+        let label = ctx
+            .text_renderer
+            .elide_to_width_style(text, f32_of_f64(right - x), face);
+        ctx.text_renderer.draw_style(
+            ctx.scene,
+            &label,
+            ctx.theme.tokens.colors.text_primary,
+            ctx.transform.pre_translate((x, top).into()),
+            None,
+            face,
+        );
     }
 }
 
@@ -8798,6 +8798,50 @@ struct PageGrid {
     margin_right: f32,
     /// How much of its own size the paper is drawn at.
     scale: f32,
+}
+
+struct PageLabels {
+    header: String,
+    footer: String,
+    size: f32,
+    left: f64,
+    top: f64,
+    bottom: f64,
+    number: Option<f64>,
+}
+
+impl BlockEditor {
+    fn page_labels(&self, spec: &Pages, text: &mut TextRenderer) -> PageLabels {
+        let grid = &self.stack.pages;
+        let size = (11.0 * grid.scale).clamp(9.0, 14.0);
+        let left = self.rect.x0 + self.handle_column() + self.text_pad;
+        let right = self.rect.x1 - self.text_pad;
+        let width = f32_of_f64((right - left).max(0.0));
+        let count = grid.pages.len();
+        let (digits, height) = text.measure(&format!("{count} / {count}"), size, None);
+        let number = (count > 1 && grid.margin_bottom >= height && digits <= width)
+            .then_some(right - f64::from(digits));
+        let available = if number.is_some() {
+            width - digits - size
+        } else {
+            width
+        };
+        let mut fit = |value: &str, margin: f32, room: f32| {
+            if value.is_empty() || margin < height || room < size {
+                return String::new();
+            }
+            text.elide_to_width(&value.replace(['\r', '\n'], " "), size, room)
+        };
+        PageLabels {
+            header: fit(&spec.header, grid.margin_top, width),
+            footer: fit(&spec.footer, grid.margin_bottom, available),
+            size,
+            left,
+            top: f64::from(grid.margin_top - height) * 0.5,
+            bottom: f64::from(grid.margin_bottom + height) * 0.5,
+            number,
+        }
+    }
 }
 
 #[derive(Default)]
