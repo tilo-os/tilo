@@ -155,10 +155,6 @@ const BROUGHT_NOTE_ROOM: u64 = 512;
 /// past the image.
 const BROUGHT_ALIGN: u64 = 1 << 20;
 
-/// What the stream of brought folders says when it does not fit.
-const BROUGHT_TOO_BIG: &str =
-    "The folders to bring along do not fit on this drive: choose fewer, or a larger drive.";
-
 // This is a directory in a tar archive, never a login or a shell argument.
 // Keep the spelling of the old profile, including spaces and Unicode.
 fn transfer_person(name: &str) -> bool {
@@ -253,31 +249,14 @@ pub fn check_brought_folders(folders: &[PathBuf]) -> Result<(), String> {
 /// As [`check_brought_folders`], a folder that does not read, and one that holds or lies in an
 /// identity directory that keeps secrets.
 pub fn brought_sizes(folders: &[PathBuf]) -> Result<Vec<(PathBuf, u64)>, String> {
-    fn walk(folder: &Path, dir: &Path, keys: &Keys) -> Result<u64, String> {
-        refuse_identity_dir(folder, dir)?;
-        let unread = |error: io::Error| format!("{} does not read: {error}", folder.display());
-        let mut size = TAR_BLOCK;
-        for entry in fs::read_dir(dir).map_err(unread)? {
-            let entry = entry.map_err(unread)?;
-            let meta = entry.metadata().map_err(unread)?;
-            if meta.is_dir() {
-                size += walk(folder, &entry.path(), keys)?;
-            } else if meta.is_file() {
-                refuse_secret_file(&entry.path(), &meta, keys)?;
-                size += TAR_BLOCK + meta.len().div_ceil(TAR_BLOCK) * TAR_BLOCK;
-            }
-        }
-        Ok(size)
+    Brought {
+        system: this_system().to_owned(),
+        person: this_person().unwrap_or_default(),
+        identity: identity_dir_from_env().unwrap_or_default(),
+        folders: folders.to_vec(),
     }
-    check_brought_folders(folders)?;
-    let keys = key_inodes(&identity_dir_from_env().unwrap_or_default());
-    folders
-        .iter()
-        .map(|folder| {
-            refuse_identity_above(folder)?;
-            Ok((folder.clone(), walk(folder, folder, &keys)?))
-        })
-        .collect()
+    .sizes(&|| false)
+    .map_err(|error| error.to_string())
 }
 
 /// What a drive needs beside the image for brought folders of `size` in all: the stream, the gap
@@ -289,7 +268,10 @@ pub fn brought_room(size: u64) -> u64 {
     }
     // Beside the folders, the stream holds the file naming their system, the folders above
     // them and its end.
-    size + BROUGHT_ALIGN + BROUGHT_NOTE_ROOM + 8 * TAR_BLOCK
+    // The profile name can itself need a GNU long-name record.
+    size.saturating_add(
+        BROUGHT_ALIGN + BROUGHT_NOTE_ROOM + SETUP_HANDOFF_HEADER_SIZE + 8 * TAR_BLOCK,
+    )
 }
 
 /// The system this computer runs, as the new computer's migration names the one folders come from.
@@ -352,13 +334,107 @@ impl Brought {
         })
     }
 
-    /// The folder of the old system's top its people's homes are in.
-    fn homes(&self) -> &'static str {
-        if self.system == "Linux" {
+    fn home(&self) -> PathBuf {
+        Path::new(if self.system == "Linux" {
             "home"
         } else {
             "Users"
+        })
+        .join(&self.person)
+    }
+
+    fn prefix<W: Write>(&self, builder: &mut tar::Builder<W>) -> io::Result<()> {
+        let named = format!("{}\n", self.system);
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_mode(0o644);
+        header.set_size(named.len() as u64);
+        builder.append_data(&mut header, "brought-from", named.as_bytes())?;
+        let home = self.home();
+        append_folder(
+            builder,
+            home.parent().expect("archive home has a parent"),
+            None,
+        )?;
+        append_folder(builder, &home, None)
+    }
+
+    // Ask the writer's GNU tar encoder for the full header length, including
+    // long-name records. Reuse one buffer, without reading any file bodies.
+    fn sizes(&self, cancelled: &dyn Fn() -> bool) -> io::Result<Vec<(PathBuf, u64)>> {
+        check_brought_folders(&self.folders).map_err(io::Error::other)?;
+        let keys = key_inodes(&self.identity);
+        let mut headers = tar::Builder::new(Vec::new());
+        let mut sizes = Vec::with_capacity(self.folders.len());
+        for folder in &self.folders {
+            let mut size = 0u64;
+            self.visit(folder, None, cancelled, |from, to, meta| {
+                headers.get_mut().clear();
+                append_folder(&mut headers, to, None)?;
+                let bytes = if meta.is_file() {
+                    refuse_secret_file(from, meta, &keys).map_err(io::Error::other)?;
+                    meta.len()
+                } else {
+                    0
+                };
+                size = bytes
+                    .checked_next_multiple_of(TAR_BLOCK)
+                    .and_then(|n| n.checked_add(headers.get_ref().len() as u64))
+                    .and_then(|n| size.checked_add(n))
+                    .ok_or_else(too_big)?;
+                Ok(())
+            })?;
+            sizes.push((folder.clone(), size));
         }
+        Ok(sizes)
+    }
+
+    // Both passes use the same names, link policy and identity exclusions.
+    // The elevated writer additionally checks ownership and rechecks open files.
+    fn visit(
+        &self,
+        folder: &Path,
+        owner: Option<u32>,
+        cancelled: &dyn Fn() -> bool,
+        mut entry: impl FnMut(&Path, &Path, &fs::Metadata) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let name = folder
+            .file_name()
+            .ok_or_else(|| io::Error::other("a brought folder has no name"))?;
+        refuse_identity_above(folder).map_err(io::Error::other)?;
+        let mut stack = vec![(folder.to_owned(), self.home().join(name))];
+        while let Some((from, to)) = stack.pop() {
+            check_cancelled(cancelled)?;
+            let meta = fs::symlink_metadata(&from)?;
+            if !meta.is_dir() || !owned(&meta, owner) {
+                if from == folder {
+                    return Err(io::Error::other(format!(
+                        "The selected folder is no longer available: {}",
+                        from.display()
+                    )));
+                }
+                continue;
+            }
+            refuse_identity_dir(folder, &from).map_err(io::Error::other)?;
+            entry(&from, &to, &meta)?;
+            let mut entries: Vec<_> = fs::read_dir(&from)?.collect::<Result<_, _>>()?;
+            entries.sort_by_key(fs::DirEntry::file_name);
+            for child in entries.into_iter().rev() {
+                check_cancelled(cancelled)?;
+                let path = child.path();
+                let archived = to.join(child.file_name());
+                let kind = child.file_type()?;
+                if kind.is_dir() {
+                    stack.push((path, archived));
+                } else if kind.is_file() {
+                    let meta = child.metadata()?;
+                    if meta.is_file() && owned(&meta, owner) {
+                        entry(&path, &archived, &meta)?;
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -374,8 +450,8 @@ struct BroughtStream<'a> {
 impl Write for BroughtStream<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-        if self.written.saturating_add(len) > self.limit {
-            return Err(io::Error::new(io::ErrorKind::StorageFull, BROUGHT_TOO_BIG));
+        if len > self.limit - self.written {
+            return Err(too_big());
         }
         self.file.write_all(bytes)?;
         self.digest.update(bytes);
@@ -408,48 +484,16 @@ fn stream_brought(
         limit,
         digest: Sha256::new(),
     });
-    let named = format!("{}\n", brought.system);
-    let mut header = tar::Header::new_gnu();
-    header.set_entry_type(tar::EntryType::Regular);
-    header.set_mode(0o644);
-    header.set_size(u64::try_from(named.len()).unwrap_or(0));
-    builder.append_data(&mut header, "brought-from", named.as_bytes())?;
-    let home = PathBuf::from(brought.homes()).join(&brought.person);
-    for dir in [PathBuf::from(brought.homes()), home.clone()] {
-        append_folder(&mut builder, &dir, None)?;
-    }
+    brought.prefix(&mut builder)?;
+    let keys = key_inodes(&brought.identity);
     for folder in &brought.folders {
-        let name = folder.file_name().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "a brought folder has no name")
+        brought.visit(folder, owner, &|| false, |from, to, meta| {
+            if meta.is_dir() {
+                append_folder(&mut builder, to, Some(meta))
+            } else {
+                append_file(&mut builder, from, to, owner, &keys)
+            }
         })?;
-        refuse_identity_above(folder).map_err(io::Error::other)?;
-        let keys = key_inodes(&brought.identity);
-        let mut stack = vec![(folder.clone(), home.join(name))];
-        while let Some((from, to)) = stack.pop() {
-            let meta = fs::symlink_metadata(&from)?;
-            if !meta.is_dir() || !owned(&meta, owner) {
-                if from == *folder {
-                    return Err(io::Error::other(format!(
-                        "The selected folder is no longer available: {}",
-                        from.display()
-                    )));
-                }
-                continue;
-            }
-            refuse_identity_dir(folder, &from).map_err(io::Error::other)?;
-            append_folder(&mut builder, &to, Some(&meta))?;
-            let mut entries: Vec<_> = fs::read_dir(&from)?.collect::<Result<_, _>>()?;
-            entries.sort_by_key(fs::DirEntry::file_name);
-            for entry in entries.into_iter().rev() {
-                let (path, to) = (entry.path(), to.join(entry.file_name()));
-                let kind = entry.file_type()?;
-                if kind.is_dir() {
-                    stack.push((path, to));
-                } else if kind.is_file() {
-                    append_file(&mut builder, &path, &to, owner, &keys)?;
-                }
-            }
-        }
     }
     let stream = builder.into_inner()?;
     Ok((stream.written, hex::encode(stream.digest.finalize())))
@@ -486,12 +530,27 @@ fn append_file<W: Write>(
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    let Ok(file) = options.open(from) else {
-        return Ok(());
+    let changed = || {
+        io::Error::other(crate::setup::strings::t_args(
+            "imager-transfer-changed",
+            &[("file", arg(from))],
+        ))
     };
+    let file = options.open(from).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            crate::setup::strings::t_args(
+                "imager-transfer-unreadable",
+                &[
+                    ("file", arg(from)),
+                    ("error", error.to_string().as_str().into()),
+                ],
+            ),
+        )
+    })?;
     let meta = file.metadata()?;
     if !meta.is_file() || !owned(&meta, owner) {
-        return Ok(());
+        return Err(changed());
     }
     refuse_secret_file(from, &meta, keys).map_err(io::Error::other)?;
     let mut header = tar::Header::new_gnu();
@@ -501,7 +560,18 @@ fn append_file<W: Write>(
     if let Some(mtime) = modified(&meta) {
         header.set_mtime(mtime);
     }
-    builder.append_data(&mut header, to, file.take(meta.len()))
+    // tar trusts the declared length, even on an early EOF. A short entry
+    // would make the extractor consume the following header as file data.
+    let mut body = file.take(meta.len());
+    builder.append_data(&mut header, to, &mut body)?;
+    let after = body.get_ref().metadata()?;
+    if body.limit() != 0
+        || after.len() != meta.len()
+        || after.modified().ok() != meta.modified().ok()
+    {
+        return Err(changed());
+    }
+    Ok(())
 }
 
 fn modified(meta: &fs::Metadata) -> Option<u64> {
@@ -758,21 +828,93 @@ pub fn install_staged_onto_mounted_root(mnt: &Path, staged: &Path) -> io::Result
     )
 }
 
+fn too_big() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::StorageFull,
+        crate::setup::strings::t("imager-transfer-too-big"),
+    )
+}
+
+fn check_cancelled(cancelled: &dyn Fn() -> bool) -> io::Result<()> {
+    if cancelled() {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            crate::setup::strings::t("imager-transfer-cancelled"),
+        ));
+    }
+    Ok(())
+}
+
+fn header_offset(device_len: u64) -> io::Result<u64> {
+    device_len
+        .checked_sub(PROFILE_BLOCK_SIZE as u64 + SETUP_HANDOFF_HEADER_SIZE)
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::StorageFull,
+                crate::setup::strings::t("imager-transfer-setup-size"),
+            )
+        })
+}
+
+// Use the same boundary and payload reservation for the check and the write.
+fn archive_space(image_len: u64, header_at: u64, payload_len: u64) -> io::Result<(u64, u64)> {
+    let at = image_len
+        .checked_next_multiple_of(BROUGHT_ALIGN)
+        .ok_or_else(too_big)?;
+    let limit = header_at
+        .checked_sub(at)
+        .and_then(|room| room.checked_sub(payload_len))
+        .and_then(|room| room.checked_sub(BROUGHT_NOTE_ROOM))
+        .ok_or_else(too_big)?;
+    Ok((at, limit))
+}
+
+/// Recheck on the writer thread after setup has been staged, before touching
+/// the target. The earlier estimate predates the staged files and folders can grow.
+pub(crate) fn check_installer_space(
+    image_len: u64,
+    device_len: u64,
+    staged: &Path,
+    cancelled: &dyn Fn() -> bool,
+) -> io::Result<()> {
+    check_cancelled(cancelled)?;
+    if !staged.is_dir() {
+        return Err(io::Error::other("The staged setup is missing."));
+    }
+    let header_at = header_offset(device_len)?;
+    let payload_len = pack_setup_handoff(staged)?.len() as u64;
+    let dir = staged.join(BROUGHT_STAGE);
+    if dir.is_dir() {
+        let (_, limit) = archive_space(image_len, header_at, payload_len)?;
+        let brought = Brought::read(&dir)?;
+        // Closing an empty transfer includes the two end-of-archive blocks.
+        let mut empty = tar::Builder::new(Vec::new());
+        brought.prefix(&mut empty)?;
+        let mut remaining = limit
+            .checked_sub(empty.into_inner()?.len() as u64)
+            .ok_or_else(too_big)?;
+        for (_, size) in brought.sizes(cancelled)? {
+            remaining = remaining.checked_sub(size).ok_or_else(too_big)?;
+        }
+    } else if header_at
+        .checked_sub(image_len)
+        .is_none_or(|room| room < payload_len)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::StorageFull,
+            crate::setup::strings::t("imager-transfer-setup-size"),
+        ));
+    }
+    check_cancelled(cancelled)
+}
+
 pub fn embed_setup_handoff(
     device: &Path,
     image_len: u64,
     device_len: u64,
     staged: &Path,
 ) -> io::Result<()> {
-    let header_at = device_len
-        .checked_sub(PROFILE_BLOCK_SIZE as u64)
-        .and_then(|offset| offset.checked_sub(SETUP_HANDOFF_HEADER_SIZE))
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "drive is too small for a setup handoff",
-            )
-        })?;
+    let header_at = header_offset(device_len)?;
     let mut file = OpenOptions::new().write(true).open(device)?;
     // The folders brought along go first, right past the image, and the handoff's note says
     // where: the live installer reads them from there straight onto the disk it installs.
@@ -780,13 +922,7 @@ pub fn embed_setup_handoff(
     if brought_dir.is_dir() {
         let brought = Brought::read(&brought_dir)?;
         let without_note = u64::try_from(pack_setup_handoff(staged)?.len()).unwrap_or(u64::MAX);
-        let at = image_len
-            .div_ceil(BROUGHT_ALIGN)
-            .saturating_mul(BROUGHT_ALIGN);
-        let limit = header_at
-            .checked_sub(without_note.saturating_add(BROUGHT_NOTE_ROOM))
-            .and_then(|end| end.checked_sub(at))
-            .ok_or_else(|| io::Error::new(io::ErrorKind::StorageFull, BROUGHT_TOO_BIG))?;
+        let (at, limit) = archive_space(image_len, header_at, without_note)?;
         let (length, digest) =
             stream_brought(&mut file, at, limit, &brought, brought_owner(staged)?)?;
         let note = staged.join(BROUGHT_NOTE);
@@ -1159,6 +1295,97 @@ mod brought_tests {
         path
     }
 
+    #[test]
+    fn a_file_that_shrinks_after_its_header_is_written_fails_the_transfer() {
+        struct ShrinkOnWrite(File);
+        impl Write for ShrinkOnWrite {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.set_len(0)?;
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("report");
+        let mut file = File::create(&path).unwrap();
+        file.write_all(&[1; 800]).unwrap();
+        let mut archive = tar::Builder::new(ShrinkOnWrite(file));
+        let error =
+            append_file(&mut archive, &path, Path::new("report"), None, &Keys::new()).unwrap_err();
+        assert!(error.to_string().contains("report"), "{error}");
+        assert_eq!(fs::metadata(&path).unwrap().len(), 0);
+        fs::remove_file(&path).unwrap();
+        assert!(append_file(&mut archive, &path, Path::new("report"), None, &Keys::new()).is_err());
+    }
+
+    #[test]
+    fn the_space_check_matches_the_archive_even_with_long_names_and_staged_settings() {
+        let source = tempfile::tempdir().unwrap();
+        let folder = source.path().join("Documents");
+        let nested = folder.join("日".repeat(42));
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("n".repeat(130)), [7; 513]).unwrap();
+        let stage = tempfile::tempdir().unwrap();
+        stage_brought_folders(stage.path(), "Linux", &"ä".repeat(60), &[folder]).unwrap();
+        let settings = stage.path().join("etc/tilo");
+        fs::create_dir_all(&settings).unwrap();
+        fs::write(settings.join("settings"), [8; 7000]).unwrap();
+        let payload = pack_setup_handoff(stage.path()).unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        let image = BROUGHT_ALIGN + 1;
+        let device = medium(drive.path(), 8 << 20);
+        embed_setup_handoff(&device, image, 8 << 20, stage.path()).unwrap();
+        let note = stage.path().join(BROUGHT_NOTE);
+        let text = fs::read_to_string(&note).unwrap();
+        let mut fields = text.split_whitespace();
+        let start: u64 = fields.next().unwrap().parse().unwrap();
+        let bytes: u64 = fields.next().unwrap().parse().unwrap();
+        fs::remove_file(note).unwrap();
+        let minimum = start
+            + bytes
+            + BROUGHT_NOTE_ROOM
+            + payload.len() as u64
+            + SETUP_HANDOFF_HEADER_SIZE
+            + PROFILE_BLOCK_SIZE as u64;
+        let check = |size| check_installer_space(image, size, stage.path(), &|| false);
+        assert_eq!(
+            check(minimum - 1).unwrap_err().kind(),
+            io::ErrorKind::StorageFull
+        );
+        check(minimum).unwrap();
+        File::options()
+            .write(true)
+            .open(&device)
+            .unwrap()
+            .set_len(minimum)
+            .unwrap();
+        embed_setup_handoff(&device, image, minimum, stage.path()).unwrap();
+        assert_eq!(fs::metadata(device).unwrap().len(), minimum);
+    }
+
+    #[test]
+    fn a_setup_without_folders_still_needs_room_for_its_header_and_payload() {
+        let stage = tempfile::tempdir().unwrap();
+        fs::write(stage.path().join("setting"), b"value").unwrap();
+        let image = 1024;
+        let size = image + PROFILE_BLOCK_SIZE as u64 + SETUP_HANDOFF_HEADER_SIZE;
+        assert_eq!(
+            check_installer_space(image, size, stage.path(), &|| false)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::StorageFull
+        );
+        assert_eq!(
+            check_installer_space(image, size, stage.path(), &|| true)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::Interrupted
+        );
+        check_installer_space(image, size + 512, stage.path(), &|| false).unwrap();
+    }
+
     /// Folders brought along go onto the medium as one stream past the image, laid out as their
     /// system keeps them; the handoff's note says where it lies, how long it is and its SHA-256,
     /// and the handoff itself does not carry them. A link among them stays behind.
@@ -1463,7 +1690,7 @@ mod brought_tests {
         let device = medium(drive.path(), device_len);
 
         let refused = embed_setup_handoff(&device, 2 << 20, device_len, stage.path()).unwrap_err();
-        assert_eq!(refused.to_string(), BROUGHT_TOO_BIG);
+        assert_eq!(refused.kind(), io::ErrorKind::StorageFull);
         assert!(!stage.path().join(BROUGHT_NOTE).exists());
     }
 

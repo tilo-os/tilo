@@ -191,6 +191,11 @@ When writing a verified official installer, open **Bring from this computer**
 and choose **Add a folder…** for each folder you want to take. Keep the
 originals until you have checked your files on the new computer.
 
+Close apps that are still saving files in those folders. Before writing,
+Imager checks the space again, including the setup files. If the folders
+have grown too large, the drive stays unchanged. Remove a folder from the
+selection or choose a larger drive.
+
 **The installer drive holds an unencrypted copy.** Anyone with the drive
 can read it. Keep the drive with you and leave sensitive folders off it.
 

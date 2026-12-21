@@ -519,7 +519,11 @@ impl ImagerApp {
             0
         };
         let brought = if self.brings_folders() {
-            crate::handoff::brought_room(self.brought_folders.iter().map(|(_, size)| size).sum())
+            crate::handoff::brought_room(
+                self.brought_folders
+                    .iter()
+                    .try_fold(0u64, |total, (_, size)| total.checked_add(*size))?,
+            )
         } else {
             0
         };

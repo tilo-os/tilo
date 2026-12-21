@@ -664,28 +664,51 @@ pub fn spawn_job(
     let worker_control = control.clone();
     let spawned = std::thread::Builder::new()
         .name("imager-write".into())
-        .spawn(move || match backend {
-            WriteBackend::System => {
-                let _ = run_system_job(&req, &|| worker_control.is_cancelled(), |p| {
-                    let _ = tx.send(p);
-                });
-            }
-            WriteBackend::PrivilegedHelper => {
-                spawn_privileged_helper(req, &worker_control, &tx);
-            }
-            WriteBackend::Udisks2 => {
-                #[cfg(all(target_os = "linux", feature = "flatpak-media-writer"))]
-                let _ = run_udisks_job(&req, &|| worker_control.is_cancelled(), |p| {
-                    let _ = tx.send(p);
-                });
-                #[cfg(not(all(target_os = "linux", feature = "flatpak-media-writer")))]
+        .spawn(move || {
+            if req.source.installable
+                && req.action == Action::Flash
+                && let Some(stage) = &req.handoff_stage
+                && let Err(error) = crate::handoff::check_installer_space(
+                    req.source.size,
+                    req.target.size,
+                    stage,
+                    &|| worker_control.is_cancelled(),
+                )
+            {
+                release_handoff_stage(&req);
                 let _ = tx.send(Progress {
                     phase: JobPhase::Failed,
-                    error: Some("UDisks2 media writing is unavailable in this build.".into()),
+                    error: Some(crate::setup::strings::t_args(
+                        "imager-transfer-unchanged",
+                        &[("error", error.to_string().as_str().into())],
+                    )),
                     ..Progress::default()
                 });
+                return;
             }
-            WriteBackend::Disabled => {}
+            match backend {
+                WriteBackend::System => {
+                    let _ = run_system_job(&req, &|| worker_control.is_cancelled(), |p| {
+                        let _ = tx.send(p);
+                    });
+                }
+                WriteBackend::PrivilegedHelper => {
+                    spawn_privileged_helper(req, &worker_control, &tx);
+                }
+                WriteBackend::Udisks2 => {
+                    #[cfg(all(target_os = "linux", feature = "flatpak-media-writer"))]
+                    let _ = run_udisks_job(&req, &|| worker_control.is_cancelled(), |p| {
+                        let _ = tx.send(p);
+                    });
+                    #[cfg(not(all(target_os = "linux", feature = "flatpak-media-writer")))]
+                    let _ = tx.send(Progress {
+                        phase: JobPhase::Failed,
+                        error: Some("UDisks2 media writing is unavailable in this build.".into()),
+                        ..Progress::default()
+                    });
+                }
+                WriteBackend::Disabled => {}
+            }
         });
     let joined = match spawned {
         Ok(joined) => joined,
@@ -994,6 +1017,43 @@ mod tests {
             handoff_stage: None,
             source_file: None,
         }
+    }
+
+    #[test]
+    fn a_folder_that_grew_after_selection_stops_the_job_before_the_drive_is_opened() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("Documents");
+        std::fs::create_dir(&folder).unwrap();
+        let folders = std::slice::from_ref(&folder);
+        let estimate = crate::handoff::brought_sizes(folders).unwrap()[0].1;
+        let stage = tempfile::tempdir().unwrap();
+        crate::handoff::stage_brought_folders(stage.path(), "Linux", "ada", folders).unwrap();
+        let mut request = req();
+        request.target.name = "tilo-test-device-that-cannot-exist".into();
+        request.source.installable = true;
+        request.target.size = request.source.size
+            + PROFILE_BLOCK_SIZE as u64
+            + crate::handoff::brought_room(estimate);
+        request.handoff_stage = Some(stage.path().to_owned());
+        std::fs::File::create(folder.join("video"))
+            .unwrap()
+            .set_len(2 << 20)
+            .unwrap();
+        let typed = request.target.dev_path();
+        let (start, events, control) = spawn_job(request, &typed, WriteBackend::System);
+        assert_eq!(start, JobStart::Started);
+        let event = events
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        assert_eq!(event.phase, JobPhase::Failed);
+        let reason = event.error.unwrap();
+        assert!(
+            reason.contains("left unchanged") && reason.contains("larger drive"),
+            "{reason}"
+        );
+        control.unwrap().wait_stopped().unwrap();
+        assert!(!stage.path().exists());
     }
 
     #[test]
