@@ -5208,8 +5208,12 @@ test('a jump across the dock transfers lift directly and reverses without a flas
   await tab.evaluate('pane.dispose()');
 });
 
-test('dock captions ease onto adjacent faces and stay anchored with reduced motion', async t => {
+for (const fixed of [false, true]) test(`${fixed ? 'fixed' : 'floating'} dock captions ease only between neighbours with motion enabled`, async t => {
   const tab = await dockFixture(t);
+  if (fixed) await tab.evaluate(`for (const tile of document.querySelectorAll('.w-magnify')) {
+    tile.dataset.fixed = '';
+    tile.style.setProperty('--grow', 0);
+  }`);
   for (const vertical of [false, true]) {
     const move = async index => {
       const point = await tab.evaluate(`(() => {
@@ -5236,6 +5240,14 @@ test('dock captions ease onto adjacent faces and stay anchored with reduced moti
     await move(2);
     const [start, size] = await tab.evaluate('offsets[0]');
     assert.ok(start < -1 && start > -size/2, 'caption starts over the incoming face on the side of the previous app');
+    if (fixed) {
+      await tab.evaluate('offsets.length = 0');
+      await move(1);
+      assert.ok(await tab.evaluate('offsets[0][0] > 1'), 'reversing follows the previous shortcut');
+      await tab.evaluate('offsets.length = 0');
+      await move(3);
+      assert.ok(Math.abs(await tab.evaluate('offsets[0][0]')) < 1, 'a jump has no directional slide');
+    }
     await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
     await move(1);
     await tab.evaluate('offsets.length = 0');

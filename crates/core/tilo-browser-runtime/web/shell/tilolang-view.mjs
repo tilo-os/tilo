@@ -5237,6 +5237,21 @@ function dockMotion(surface, followDock) {
   function scaleOf(node, bounds) {
     return node.offsetWidth && bounds.width ? bounds.width / node.offsetWidth : 1;
   }
+  function fadeDuration(node) {
+    const fade = win.getComputedStyle(node).getPropertyValue('--tilo-fade').trim() || '130ms';
+    return parseFloat(fade) * (fade.endsWith('ms') ? 1 : 1000);
+  }
+  // Anchor the tip to the new shortcut immediately. Only the text moves,
+  // within the padding, from the side the pointer just left.
+  function glideText(from, to, side, duration) {
+    if (!(duration > 0) || from === to) return;
+    const sign = Math.sign(from - to);
+    const translate = side ? '0px ' + sign * 2 + 'px' : sign * 5 + 'px 0px';
+    const timing = {duration:Math.min(120, duration), easing:'cubic-bezier(.2,.75,.3,1)'};
+    for (const line of hint.children) {
+      glides.add(line.animate([{translate, opacity:.7}, {translate:'0px 0px', opacity:1}], timing));
+    }
+  }
   function placeHint(item, offset, previous) {
     if (!target || !surface.contains(target)) return hideHint();
     const host = surface.parentElement;
@@ -5290,16 +5305,9 @@ function dockMotion(surface, followDock) {
       const edgeAt = side ? metrics.y : metrics.x;
       const limit = (side ? height : width) - span - margin;
       const from = edgeAt + Math.max(margin, Math.min(center - span / 2 - edgeAt, limit));
-      // Keep the pointer exactly on the new face. Ease only the contents
-      // inside the padding, in the direction of travel along the dock.
       metrics.index = item.index;
-      if (previous && Math.abs(previous.index - item.index) === 1 && lane.duration > 0) {
-        const sign = Math.sign(previous.center - center);
-        const translate = side ? '0px ' + sign * 2 + 'px' : sign * 5 + 'px 0px';
-        const timing = {duration:Math.min(120, lane.duration), easing:'cubic-bezier(.2,.75,.3,1)'};
-        for (const line of hint.children) {
-          glides.add(line.animate([{translate, opacity:.7}, {translate:'0px 0px', opacity:1}], timing));
-        }
+      if (previous && Math.abs(previous.index - item.index) === 1) {
+        glideText(previous.center, center, side, lane.duration);
       }
       const pick = near ? Math.max : Math.min;
       const sign = near ? 1 : -1;
@@ -5330,6 +5338,14 @@ function dockMotion(surface, followDock) {
       const box = target.getBoundingClientRect();
       center = side ? box.top + box.height / 2 : box.left + box.width / 2;
       tip = box[face];
+      // Fixed taskbars have no wave or slot index. Allow the small
+      // gap between buttons, but skip the glide across a distant jump.
+      if (target.parentElement.hasAttribute('data-fixed')) {
+        metrics.extent = side ? box.height : box.width;
+        if (previous?.extent && Math.abs(previous.center - center) < 1.5 * metrics.extent) {
+          glideText(previous.center, center, side, fadeDuration(target));
+        }
+      }
       // A paused divider can be shorter than the lifted faces on either
       // side. Keep its label beyond both while pointing at the divider.
       if (target.matches(dockGrip)) {
@@ -5839,8 +5855,7 @@ function dockMotion(surface, followDock) {
       const start = bounds ? Math.max(0, (vertical ? bounds.top - host.top : bounds.left - host.left) - 4 * scale) : 0;
       const end = bounds ? Math.max(0, (vertical ? host.bottom - bounds.bottom : host.right - bounds.right) - 4 * scale) : 0;
       const stretch = body?.classList.contains('rounded') && run.firstElementChild?.[span] <= run[span];
-      const fade = win.getComputedStyle(run).getPropertyValue('--tilo-fade').trim() || '130ms';
-      const duration = parseFloat(fade) * (fade.endsWith('ms') ? 1 : 1000);
+      const duration = fadeDuration(run);
       // Grow the face, keeping its transparent side padding at rest size.
       // Charging the enlarged padding too makes the magnification slider
       // spend much of its travel on empty space between shortcuts.
