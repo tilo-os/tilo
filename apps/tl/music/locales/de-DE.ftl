@@ -548,8 +548,6 @@ d-sum4fpxx = Eigene Playlist
     .w-save-description = Beschreibung speichern
     .w-remove-from-playlist = Aus Playlist entfernen
 
-d-vxcibptu = Plattencover
-
 d-x2xe6gcf = Suche
     .w-search-youtube-music = Search YouTube Music
     .w-search-the-catalogue = Search the catalogue

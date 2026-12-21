@@ -500,6 +500,12 @@ impl MediaColors {
         }
     }
 
+    /// A faint highlight on media, below the guides and captions.
+    #[must_use]
+    pub fn sheen(self) -> Color {
+        self.ink.with_alpha(0.14)
+    }
+
     const GUIDE_ALPHA: f32 = 0.55;
 }
 

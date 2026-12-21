@@ -14536,7 +14536,11 @@
                 "info",
                 "base",
                 "surface",
-                "sidebar"
+                "sidebar",
+                "media_ground",
+                "media_ink",
+                "media_guide",
+                "media_sheen"
               ]
             }
           }
@@ -14632,7 +14636,11 @@
                 "info",
                 "base",
                 "surface",
-                "sidebar"
+                "sidebar",
+                "media_ground",
+                "media_ink",
+                "media_guide",
+                "media_sheen"
               ]
             }
           }
@@ -15626,7 +15634,11 @@
                     "info",
                     "base",
                     "surface",
-                    "sidebar"
+                    "sidebar",
+                    "media_ground",
+                    "media_ink",
+                    "media_guide",
+                    "media_sheen"
                   ]
                 }
               },
@@ -16217,7 +16229,11 @@
                       "info",
                       "base",
                       "surface",
-                      "sidebar"
+                      "sidebar",
+                      "media_ground",
+                      "media_ink",
+                      "media_guide",
+                      "media_sheen"
                     ]
                   }
                 }
@@ -16241,7 +16257,11 @@
                       "info",
                       "base",
                       "surface",
-                      "sidebar"
+                      "sidebar",
+                      "media_ground",
+                      "media_ink",
+                      "media_guide",
+                      "media_sheen"
                     ]
                   }
                 }
@@ -16304,7 +16324,11 @@
                       "info",
                       "base",
                       "surface",
-                      "sidebar"
+                      "sidebar",
+                      "media_ground",
+                      "media_ink",
+                      "media_guide",
+                      "media_sheen"
                     ]
                   }
                 }
@@ -16328,7 +16352,11 @@
                       "info",
                       "base",
                       "surface",
-                      "sidebar"
+                      "sidebar",
+                      "media_ground",
+                      "media_ink",
+                      "media_guide",
+                      "media_sheen"
                     ]
                   }
                 }
@@ -16394,7 +16422,11 @@
                     "info",
                     "base",
                     "surface",
-                    "sidebar"
+                    "sidebar",
+                    "media_ground",
+                    "media_ink",
+                    "media_guide",
+                    "media_sheen"
                   ]
                 }
               }
@@ -16454,7 +16486,11 @@
                     "info",
                     "base",
                     "surface",
-                    "sidebar"
+                    "sidebar",
+                    "media_ground",
+                    "media_ink",
+                    "media_guide",
+                    "media_sheen"
                   ]
                 }
               }
@@ -16521,7 +16557,11 @@
                       "info",
                       "base",
                       "surface",
-                      "sidebar"
+                      "sidebar",
+                      "media_ground",
+                      "media_ink",
+                      "media_guide",
+                      "media_sheen"
                     ]
                   }
                 }
@@ -16545,7 +16585,11 @@
                       "info",
                       "base",
                       "surface",
-                      "sidebar"
+                      "sidebar",
+                      "media_ground",
+                      "media_ink",
+                      "media_guide",
+                      "media_sheen"
                     ]
                   }
                 }
@@ -16614,7 +16658,11 @@
                     "info",
                     "base",
                     "surface",
-                    "sidebar"
+                    "sidebar",
+                    "media_ground",
+                    "media_ink",
+                    "media_guide",
+                    "media_sheen"
                   ]
                 }
               }
@@ -16677,7 +16725,11 @@
                     "info",
                     "base",
                     "surface",
-                    "sidebar"
+                    "sidebar",
+                    "media_ground",
+                    "media_ink",
+                    "media_guide",
+                    "media_sheen"
                   ]
                 }
               },

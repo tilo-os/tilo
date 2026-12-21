@@ -43,6 +43,12 @@ pub enum Ink {
     Surface,
     /// A window's sidebar surface.
     Sidebar,
+    /// A dark media surface and the ink, guides and faint reflections over it.
+    /// These stay legible when the surrounding window changes theme.
+    MediaGround,
+    MediaInk,
+    MediaGuide,
+    MediaSheen,
 }
 
 impl Ink {
@@ -62,6 +68,10 @@ impl Ink {
             Self::Base => colors.surfaces.base,
             Self::Surface => colors.surfaces.content,
             Self::Sidebar => colors.surfaces.sidebar,
+            Self::MediaGround => colors.media.scrim,
+            Self::MediaInk => colors.media.ink,
+            Self::MediaGuide => colors.media.guide,
+            Self::MediaSheen => colors.media.sheen(),
         }
     }
 }
@@ -70,6 +80,8 @@ tilo_ui_base::choice!(Ink, "Ink", {
     Accent => "accent", Ink => "ink", Muted => "muted", Track => "track",
     Success => "success", Warning => "warning", Danger => "danger", Info => "info",
     Base => "base", Surface => "surface", Sidebar => "sidebar",
+    MediaGround => "media_ground", MediaInk => "media_ink",
+    MediaGuide => "media_guide", MediaSheen => "media_sheen",
 });
 
 /// How heavy a stroke is: a token of the design system, never pixels.

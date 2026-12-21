@@ -4718,6 +4718,21 @@ test('new dock mail pulses once on the held shortcut without moving its hit targ
   await tab.send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',buttons:0,clickCount:1,...point});
 });
 
+test('a moving drawing shares its base’s origin and leaves the base reachable', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const result = await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const drawing = '<div class="w-drawing" aria-hidden="true" style="width:150px;height:150px;flex:none">' +
+      '<svg class="w-drawing-svg" width="150" height="150"><circle cx="75" cy="75" r="50"/></svg></div>';
+    document.body.innerHTML = '<div class="w-layer" style="width:150px;height:150px">' + drawing + drawing + '</div>';
+    const [base, overlay] = document.querySelectorAll('.w-drawing-svg');
+    const a = base.getBoundingClientRect(), b = overlay.getBoundingClientRect();
+    return {aligned:a.x === b.x && a.y === b.y, hit:base.contains(document.elementFromPoint(a.x+75,a.y+75))};
+  })()`);
+  assert.deepEqual(result, {aligned:true, hit:true});
+});
+
 test('dock marks stay outside the buttons and animate a change of focus in place', async t => {
   const tab = await dockFixture(t);
   const clearance = await tab.evaluate(`(() => {

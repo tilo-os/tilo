@@ -517,9 +517,11 @@ view band(lib: Library, place: Text, featured: Bool) {
 /// A track can be different from the one playing in the window's band.
 view track(tr: Track) {
     let lib = root Library
-    let short = space.height < 46.0
-    let side = (space.height * 12.0 - 362.0).clamp(128.0, 320.0).min(space.width * 10.0)
+    // Keep the title at full width when larger type leaves too little beside the cover.
+    let short = space.height < 46.0 and space.width >= 24.0
+    let side = (space.height * 12.0 - 362.0).clamp(96.0, 320.0).min(space.width * 10.0)
     let playing = now_playing(lib) == tr.id
+    let progress = if let p = lib.playing { track_progress(p) } else { 0.0 }
     let seconds = track_seconds(lib, tr)
     std.page(tr) {
         header: {
@@ -530,12 +532,12 @@ view track(tr: Track) {
         stack(fill, gap: .group) {
             if not short {
                 row(distribute: .center) {
-                    record_cover(tr.cover, tr.title, playing, side: side)
+                    record_cover(tr.cover, tr.title, playing, side: side, progress: progress)
                 }
             }
             row(gap: .sibling, align: .center, distribute: .center) {
                 if short {
-                    record_cover(tr.cover, tr.title, playing, side: 72.0)
+                    record_cover(tr.cover, tr.title, playing, side: 72.0, progress: progress)
                 }
                 stack(gap: .tight, align: if short { .start } else { .center }, fill) {
                     text(tr.title, role: .title)
@@ -858,49 +860,164 @@ view mixtape(m: Mixtape) {
     }
 }
 
-/// Keep the same footprint for a record whose cover is unavailable.
-view record_cover(cover: Text, title: Text, playing: Bool, side: Float) {
-    if cover != "" {
-        stack(min: 1dp * side, max: 1dp * side, height: 1dp * side) {
-            ui.Image(cover, alt: title, fit: .cover)
-        }
+/// The same light crosses each groove on opposite sides of the record.
+fn groove(radius: Float) -> List<ui.Shape> {
+    [
+        ui.Shape.arc(
+            cx: 0.44,
+            cy: 0.5,
+            radius: radius,
+            from: 0.0,
+            to: 1.0,
+            stroke: .media_sheen,
+            weight: .hairline,
+        ),
+        ui.Shape.arc(
+            cx: 0.44,
+            cy: 0.5,
+            radius: radius,
+            from: 0.822,
+            to: 0.905,
+            stroke: .media_sheen,
+            weight: .hairline,
+        ),
+        ui.Shape.arc(
+            cx: 0.44,
+            cy: 0.5,
+            radius: radius,
+            from: 0.322,
+            to: 0.405,
+            stroke: .media_sheen,
+            weight: .hairline,
+        ),
+    ]
+}
+
+/// A miniature gets fewer grooves so its lines stay distinct.
+fn record(side: Float) -> List<ui.Shape> {
+    let rings = if side < 100.0 {
+        [0.235, 0.305, 0.36]
+    } else if side < 220.0 {
+        [0.19, 0.22, 0.26, 0.285, 0.325, 0.35, 0.38]
     } else {
-        // The pickup swings onto the groove as playback starts. Keeping
-        // the same shapes lets Drawing interpolate and honour reduced motion.
-        let tip = if playing { 0.66 } else { 0.91 }
-        let end = if playing { 0.62 } else { 0.91 }
-        ui.Drawing(
-            [
-                ui.Shape.rect(x: 0.0, y: 0.0, w: 1.0, h: 1.0, round: 0.12, fill: .some(.track)),
-                ui.Shape.ellipse(cx: 0.45, cy: 0.5, rx: 0.4, ry: 0.4, fill: .some(.ink)),
-                ui.Shape.ellipse(cx: 0.45, cy: 0.5, rx: 0.36, ry: 0.36, stroke: .some(.muted)),
-                ui.Shape.ellipse(cx: 0.45, cy: 0.5, rx: 0.32, ry: 0.32, stroke: .some(.muted)),
-                ui.Shape.ellipse(cx: 0.45, cy: 0.5, rx: 0.26, ry: 0.26, stroke: .some(.muted)),
-                ui.Shape.ellipse(cx: 0.45, cy: 0.5, rx: 0.16, ry: 0.16, fill: .some(.accent)),
-                ui.Shape.ellipse(cx: 0.45, cy: 0.5, rx: 0.03, ry: 0.03, fill: .some(.surface)),
-                ui.Shape.line(
-                    x1: 0.89,
-                    y1: 0.13,
-                    x2: tip,
-                    y2: 0.62,
-                    stroke: .surface,
-                    weight: .strong,
-                ),
-                ui.Shape.line(
-                    x1: tip,
-                    y1: 0.62,
-                    x2: end,
-                    y2: 0.69,
-                    stroke: .accent,
-                    weight: .strong,
-                ),
-                ui.Shape.ellipse(cx: 0.89, cy: 0.13, rx: 0.055, ry: 0.055, fill: .some(.ink)),
-                ui.Shape.ellipse(cx: 0.89, cy: 0.13, rx: 0.023, ry: 0.023, fill: .some(.surface)),
-            ],
-            meaning: .decoration,
-            width: .some(side),
-            height: .some(side),
-        )
+        [
+            0.17,
+            0.19,
+            0.202,
+            0.214,
+            0.24,
+            0.252,
+            0.264,
+            0.276,
+            0.3,
+            0.312,
+            0.324,
+            0.348,
+            0.36,
+            0.372,
+            0.386,
+        ]
+    }
+    [
+        ui.Shape.rect(x: 0.0, y: 0.0, w: 1.0, h: 1.0, round: 0.1, fill: .some(.track)),
+        ui.Shape.ellipse(cx: 0.44, cy: 0.514, rx: 0.403, ry: 0.403, fill: .some(.track)),
+        ui.Shape.ellipse(
+            cx: 0.44,
+            cy: 0.5,
+            rx: 0.402,
+            ry: 0.402,
+            fill: .some(.media_ground),
+            stroke: .some(.media_guide),
+            weight: .hairline,
+        ),
+        ui.Shape.path(
+            points: [0.44, 0.5, 0.112, 0.28, 0.21, 0.179],
+            closed: true,
+            fill: .some(.media_sheen),
+            wash: true,
+        ),
+        ui.Shape.path(
+            points: [0.44, 0.5, 0.768, 0.72, 0.67, 0.821],
+            closed: true,
+            fill: .some(.media_sheen),
+            wash: true,
+        ),
+    ]
+        + rings.flat_map(radius -> groove(radius))
+        + [
+            ui.Shape.ellipse(cx: 0.44, cy: 0.5, rx: 0.14, ry: 0.14, fill: .some(.accent)),
+            ui.Shape.ellipse(
+                cx: 0.44,
+                cy: 0.5,
+                rx: 0.119,
+                ry: 0.119,
+                stroke: .some(.media_guide),
+                weight: .hairline,
+            ),
+            ui.Shape.ellipse(cx: 0.44, cy: 0.5, rx: 0.025, ry: 0.025, fill: .some(.media_ground)),
+            ui.Shape.ellipse(cx: 0.44, cy: 0.496, rx: 0.014, ry: 0.014, fill: .some(.media_ink)),
+        ]
+}
+
+/// The stylus follows the recording from the outside in. Rotate around
+/// the bearing so the arm keeps its length when it returns to the rest.
+fn pickup(playing: Bool, progress: Float, side: Float) -> List<ui.Shape> {
+    let angle = if playing { 0.25 + 0.33 * progress.clamp(0.0, 1.0) } else { 0.0 }
+    let x = 0.88 - 0.58 * angle.sin()
+    let y = 0.15 + 0.58 * angle.cos()
+    let joint_x = 0.88 - 0.51 * angle.sin()
+    let joint_y = 0.15 + 0.51 * angle.cos()
+    let weight = if side < 112.0 { ui.Weight.hairline } else { ui.Weight.regular }
+    [
+        ui.Shape.line(
+            x1: 0.88,
+            y1: 0.15,
+            x2: x,
+            y2: y,
+            stroke: .media_ground,
+            weight: if side < 112.0 { .regular } else { .strong },
+        ),
+        ui.Shape.line(x1: 0.88, y1: 0.15, x2: x, y2: y, stroke: .media_ink, weight: weight),
+        ui.Shape.line(
+            x1: joint_x,
+            y1: joint_y,
+            x2: x,
+            y2: y,
+            stroke: .accent,
+            weight: if side < 112.0 { .regular } else { .strong },
+        ),
+        ui.Shape.ellipse(cx: 0.88, cy: 0.15, rx: 0.056, ry: 0.056, fill: .some(.media_ground)),
+        ui.Shape.ellipse(cx: 0.88, cy: 0.15, rx: 0.037, ry: 0.037, fill: .some(.media_ink)),
+        ui.Shape.ellipse(cx: 0.88, cy: 0.15, rx: 0.02, ry: 0.02, fill: .some(.media_ground)),
+    ]
+}
+
+fn track_progress(p: playback.Playback) -> Float {
+    if p.length > 0.0 { p.at / p.length } else { 0.0 }
+}
+
+/// Keep the same footprint for a record whose cover is unavailable.
+view record_cover(cover: Text, title: Text, playing: Bool, side: Float, progress: Float = 0.0) {
+    stack(min: 1dp * side, max: 1dp * side, height: 1dp * side) {
+        if cover != "" {
+            ui.Image(cover, alt: title, fit: .cover)
+        } else {
+            layers {
+                ui.Drawing(
+                    record(side),
+                    meaning: .decoration,
+                    width: .some(side),
+                    height: .some(side),
+                )
+                ui.Drawing(
+                    pickup(playing, progress, side),
+                    meaning: .decoration,
+                    width: .some(side),
+                    height: .some(side),
+                    motion: .calm,
+                )
+            }
+        }
     }
 }
 
@@ -914,7 +1031,13 @@ view home_page(lib: Library, featured: Bool, cover_side: Float) {
         if featured {
             if let p = lib.playing {
                 stack(fill, gap: if short { .related } else { .group }, align: .center) {
-                    record_cover(p.cover, p.title, p.state == .playing, side: cover_side)
+                    record_cover(
+                        p.cover,
+                        p.title,
+                        p.state == .playing,
+                        side: cover_side,
+                        progress: track_progress(p),
+                    )
                     stack(gap: .tight, align: .center) {
                         text(p.title, role: .title)
                         if let song = lib.tracks.find(t -> t.id == p.track) {
@@ -1200,10 +1323,30 @@ view now_playing_page(lib: Library) {
                 let paired = space.width >= 50.0
                 row(gap: .section, align: .start) {
                     stack(fill, gap: if space.compact { .related } else { .group }) {
+                        let narrow = space.width < 24.0
+                        if narrow {
+                            row(distribute: .center) {
+                                record_cover(
+                                    p.cover,
+                                    p.title,
+                                    p.state == .playing,
+                                    side: 96.0,
+                                    progress: track_progress(p),
+                                )
+                            }
+                        }
                         row(gap: .sibling, align: .center) {
-                            let side = if space.compact { 64.0 } else { 160.0 }
-                            record_cover(p.cover, p.title, p.state == .playing, side: side)
-                            stack(gap: .tight, fill) {
+                            if not narrow {
+                                let side = if space.compact { 64.0 } else { 160.0 }
+                                record_cover(
+                                    p.cover,
+                                    p.title,
+                                    p.state == .playing,
+                                    side: side,
+                                    progress: track_progress(p),
+                                )
+                            }
+                            stack(gap: .tight, align: if narrow { .center } else { .start }, fill) {
                                 text(p.title, role: .title)
                                 if p.artist != "" {
                                     text(p.artist, role: .body, secondary: true)

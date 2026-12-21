@@ -24,6 +24,10 @@ fn ink_css(ink: Ink) -> &'static str {
         Ink::Base => "var(--tilo-bg, var(--tilo-ground))",
         Ink::Surface => "var(--tilo-surface, var(--tilo-raised))",
         Ink::Sidebar => "var(--tilo-sidebar)",
+        Ink::MediaGround => "var(--tilo-media-ground)",
+        Ink::MediaInk => "var(--tilo-media-ink)",
+        Ink::MediaGuide => "var(--tilo-media-guide)",
+        Ink::MediaSheen => "var(--tilo-media-sheen)",
     }
 }
 
@@ -225,16 +229,21 @@ impl WebRender for Drawing {
                     let r = radius * short;
                     let cpx = cx * w;
                     let cpy = cy * h;
-                    let a0 = (from * std::f64::consts::TAU) - std::f64::consts::FRAC_PI_2;
-                    let a1 = (to * std::f64::consts::TAU) - std::f64::consts::FRAC_PI_2;
-                    let x0 = cpx + r * a0.cos();
-                    let y0 = cpy + r * a0.sin();
-                    let x1 = cpx + r * a1.cos();
-                    let y1 = cpy + r * a1.sin();
-                    let large = i32::from((to - from).abs() > 0.5);
+                    // One SVG arc with equal endpoints draws nothing. Keep
+                    // the same two segments throughout a reading, including
+                    // across half a turn, so CSS can interpolate the path.
+                    let sweep = (to - from).clamp(-1.0, 1.0);
+                    let forward = u8::from(sweep >= 0.0);
+                    let at = |turn: f64| {
+                        let (sin, cos) = (turn * std::f64::consts::TAU).sin_cos();
+                        (cpx + r * sin, cpy - r * cos)
+                    };
+                    let (x0, y0) = at(*from);
+                    let (xm, ym) = at(from + sweep / 2.0);
+                    let (x1, y1) = at(from + sweep);
                     let _ = write!(
                         out,
-                        "<path data-idx=\"{idx}\" d=\"M{x0:.1} {y0:.1} A{r:.1} {r:.1} 0 {large} 1 {x1:.1} {y1:.1}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{:.1}\" stroke-linecap=\"round\"/>",
+                        "<path data-idx=\"{idx}\" d=\"M{x0:.1} {y0:.1} A{r:.1} {r:.1} 0 0 {forward} {xm:.1} {ym:.1} A{r:.1} {r:.1} 0 0 {forward} {x1:.1} {y1:.1}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{:.1}\" stroke-linecap=\"round\"/>",
                         ink_css(*stroke),
                         weight_px(*weight)
                     );
@@ -249,7 +258,7 @@ impl WebRender for Drawing {
                 } => {
                     let _ = write!(
                         out,
-                        "<line data-idx=\"{idx}\" x1=\"{:.1}\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" stroke=\"{}\" stroke-width=\"{:.1}\" stroke-linecap=\"round\"/>",
+                        "<path data-idx=\"{idx}\" d=\"M{:.1} {:.1} L{:.1} {:.1}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{:.1}\" stroke-linecap=\"round\"/>",
                         x1 * w,
                         y1 * h,
                         x2 * w,

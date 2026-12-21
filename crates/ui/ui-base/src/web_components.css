@@ -7154,6 +7154,11 @@ dialog.w-emoji-pane {
     transition-timing-function: var(--tilo-settle, ease-out);
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  /* Drawings have no transition-end handlers. Skip even the global
+     minimum duration so every reading lands in its first frame. */
+  .w-drawing > .w-drawing-svg > * { transition-property: none; }
+}
 .w-drawing-svg { border-radius: var(--tilo-radius, 8px); border: 1px solid var(--tilo-border); overflow: hidden; display: block; }
 /* A drawing may include an unpainted shape as a larger hit target,
    such as the full space between a resize handle's two rails. */
@@ -8105,6 +8110,14 @@ dialog.w-emoji-pane {
 .w-layer > .w-row[data-at="bottom"]:has(> .w-chrome-body[data-edge="bottom"]) { inset: auto 0 0; }
 .w-layer > .w-row[data-at="top"]:has(> .w-chrome-body[data-edge="top"]) { inset: 0 0 auto; }
 .w-layer > [data-at="trailing"], .w-layer > :nth-child(2 of :where(:not([hidden], .w-ctx-popup))):not([data-at]) { top: 12px; right: 12px; }
+
+/* A drawing laid over another drawing shares its origin. The insets
+   for floating controls would shift the artwork and clip its edges. */
+.w-layer > .w-drawing:first-child ~ .w-drawing[aria-hidden="true"]:not([data-at]) {
+  inset: 0;
+  justify-content: center;
+  --overlay-hit: none;
+}
 
 /* A layer of placed widgets spans the workspace. Even its first card
    keeps its natural height, with input passing through the gaps. Clamp

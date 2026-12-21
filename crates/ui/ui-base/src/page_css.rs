@@ -440,6 +440,13 @@ pub fn theme_css(theme: &Theme) -> String {
         rgba(colors.surfaces.material),
         colors.surfaces.material_blur_px,
     );
+    let media = format!(
+        "--tilo-media-ground:{};--tilo-media-ink:{};--tilo-media-guide:{};--tilo-media-sheen:{};",
+        rgba(colors.media.scrim),
+        rgba(colors.media.ink),
+        rgba(colors.media.guide),
+        rgba(colors.media.sheen()),
+    );
     let [close, minimize, zoom] = colors.window_lights.map(rgba);
     let semantic_props = format!(
         "--tilo-window-close:{close};--tilo-window-minimize:{minimize};--tilo-window-zoom:{zoom};--tilo-success:{};--tilo-success-wash:{};--tilo-warning:{};--tilo-warning-wash:{};--tilo-info:{};--tilo-info-wash:{};--tilo-danger:{};--tilo-danger-wash:{};--tilo-on-state:{};--tilo-on-state-mark:{};--tilo-value-fill:{};--tilo-value-track:{};--tilo-slider-track:{};--tilo-field-bg:{};--tilo-font-mono:ui-monospace,\"SF Mono\",Menlo,Consolas,monospace;--tilo-font-serif:Georgia,\"Iowan Old Style\",\"Palatino Linotype\",serif;",
@@ -464,7 +471,7 @@ pub fn theme_css(theme: &Theme) -> String {
         "--tilo-tok-kw:#6d28d9;--tilo-tok-str:#047857;--tilo-tok-com:#64748b;--tilo-tok-num:#b45309;--tilo-tok-ty:#0f766e;--tilo-tok-fn:#1d4ed8;--tilo-tok-attr:#9333ea;"
     };
     let menu_props = format!(
-        "{floating}{tok_props}--tilo-face-edge:{};--tilo-field-edge:{};--tilo-held:{};--tilo-secondary-hover:{};--tilo-secondary-press:{};--tilo-menu-row:{}px;--tilo-menu-inset:{inset}px;--tilo-menu-pad:{}px;--tilo-menu-icon:{}px;--tilo-menu-gap:{}px;--tilo-floating-edge:{};{semantic_props}{presence_props}",
+        "{floating}{media}{tok_props}--tilo-face-edge:{};--tilo-field-edge:{};--tilo-held:{};--tilo-secondary-hover:{};--tilo-secondary-press:{};--tilo-menu-row:{}px;--tilo-menu-inset:{inset}px;--tilo-menu-pad:{}px;--tilo-menu-icon:{}px;--tilo-menu-gap:{}px;--tilo-floating-edge:{};{semantic_props}{presence_props}",
         face_edge.map_or_else(|| "transparent".to_owned(), rgba),
         rgba(field_edge),
         rgba(held),

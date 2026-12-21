@@ -481,7 +481,9 @@ view usage_ring(used: Float, caption: Text) {
 - **Looks come from the theme only.** A fill or stroke is an ink, `ui.Ink`: a role of the
   theme (`.accent`, `.ink`, `.muted`, `.track`, `.success`, `.warning`, `.danger`, `.info`,
   and the theme's own ground `.base`, `.surface` and `.sidebar`, so a drawing shows a theme's
-  desktop, its windows and their sidebars).
+  desktop, its windows and their sidebars). For media artwork, pair the dark
+  `.media_ground` with `.media_ink` for marks, `.media_guide` for guides and
+  `.media_sheen` for subtle reflections. These keep their contrast in both appearances.
   `wash` fades a path's fill out downward. A stroke's `weight` is a token (`.hairline`,
   `.regular`, `.strong`) multiplied from the theme's border width, and strokes end round. A text
   is set in one of the theme's type roles (`.title`, `.caption`, ...), `strong` heavier than its

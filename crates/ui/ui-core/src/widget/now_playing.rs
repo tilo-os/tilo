@@ -167,8 +167,8 @@ fn record(ctx: &mut PaintCtx<'_>, art: Rect) {
     use vello::kurbo::Circle;
     let colors = &ctx.theme.tokens.colors;
     let sleeve = colors.intent.selection;
-    let ink = colors.text_primary;
-    let groove = tilo_ui_base::tokens::colors::mix8(ink, sleeve, 0.24);
+    let ink = colors.media.scrim;
+    let groove = tilo_ui_base::tokens::colors::mix8(ink, colors.media.ink, 0.18);
     let side = art.width().min(art.height());
     ctx.scene
         .fill(Fill::NonZero, ctx.transform, sleeve, None, &art);
@@ -179,7 +179,7 @@ fn record(ctx: &mut PaintCtx<'_>, art: Rect) {
         (0.27, groove),
         (0.24, ink),
         (0.17, colors.intent.accent),
-        (0.04, colors.surfaces.content),
+        (0.04, colors.media.ink),
     ] {
         ctx.scene.fill(
             Fill::NonZero,
