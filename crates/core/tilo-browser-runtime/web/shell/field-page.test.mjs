@@ -5897,6 +5897,38 @@ test('a jump to the painted centre of a dock shortcut keeps that app under the p
   }
 });
 
+test('dock lift crosses a resize divider in both directions and holds on press', async t => {
+  const tab = await dockFixture(t);
+  for (const vertical of [false, true]) {
+    const center = await tab.evaluate(`(() => {
+      const lane = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      const grip = lane.querySelector('[data-drag-start]');
+      lane.children[3].before(grip);
+      const r = grip.getBoundingClientRect();
+      return {x:r.x + r.width / 2, y:r.y + r.height / 2};
+    })()`);
+    const move = (distance, buttons = 0) => tab.send('Input.dispatchMouseEvent', {
+      type:'mouseMoved', buttons, ...center, [vertical ? 'y' : 'x']:center[vertical ? 'y' : 'x'] + distance,
+    });
+    for (const sign of [1,-1]) {
+      await move(-32 * sign);
+      await settledDock(tab, vertical);
+      for (let i = -28; i <= 0; i += 4) await move(i * sign);
+      const middle = await settledDock(tab, vertical);
+      assert.ok(await tab.evaluate(`document.elementFromPoint(${center.x},${center.y}).matches('[data-drag-start]')`));
+      await move(3 * sign);
+      const next = await settledDock(tab, vertical);
+      assert.ok(sign * (next[3] - middle[3]) > 0 && sign * (next[2] - middle[2]) < 0);
+      await move(0);
+      const held = await settledDock(tab, vertical);
+      await tab.send('Input.dispatchMouseEvent', {type:'mousePressed', button:'left', buttons:1, ...center});
+      await move(3 * sign, 1);
+      assert.deepEqual(await settledDock(tab, vertical), held);
+      await tab.send('Input.dispatchMouseEvent', {type:'mouseReleased', button:'left', ...center});
+    }
+  }
+});
+
 test('a dock divider stays clear of the first running app when jumping from a pinned app', async t => {
   const tab = await dockFixture(t);
   const [pinned, running] = await tab.evaluate(`(() => {

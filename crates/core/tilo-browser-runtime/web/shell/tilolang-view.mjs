@@ -6060,10 +6060,20 @@ function dockMotion(surface, followDock) {
       next.jumping = overhang > 0;
       next.skew = -Math.sign(shift) * Math.min(.65 * item.extent, 2 * Math.min(overhang, Math.abs(delta)));
     }
+    function crossingDivider(event, grip) {
+      // Let a sweep through the gap transfer lift between neighbours.
+      // A jump onto the handle is aiming to resize: keep its hit box still.
+      if (!pointer || pointer.layer || !geometry?.wave?.room || geometry.stale) return false;
+      const {vertical, items, grips, split} = geometry;
+      if (!split || !grips.some(g => g.grip === grip && g.gap === split)) return false;
+      const step = vertical ? event.clientY - pointer.y : event.clientX - pointer.x;
+      return Math.abs(step) < items[split].extent / 4;
+    }
     function track(event, fresh) {
       raise(event.target.closest?.(fixedFace));
-      if (event.target.closest?.('.w-drawing[data-drag-start]')) {
-        // Keep the grip under the hand until it leaves or returns to a tile.
+      const grip = event.target.closest?.('.w-drawing[data-drag-start]');
+      if (grip && !crossingDivider(event, grip)) {
+        // Keep end handles and direct hits under the hand.
         if (frame) win.cancelAnimationFrame(frame);
         frame = pointer = lastTime = null;
         leaving = false;
@@ -6097,7 +6107,7 @@ function dockMotion(surface, followDock) {
     // and let the reorder gesture take over if the pointer actually moves.
     function hold(event) {
       if (fixed || pressed != null || event.button !== 0 || !event.isPrimary ||
-          !event.target.closest?.('.w-magnify') || !run.contains(event.target)) return;
+          !event.target.closest?.('.w-magnify, .w-drawing[data-drag-start]') || !run.contains(event.target)) return;
       pressed = event.pointerId;
       if (frame) win.cancelAnimationFrame(frame);
       frame = lastTime = null;
