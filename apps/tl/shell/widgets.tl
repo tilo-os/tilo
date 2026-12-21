@@ -293,6 +293,16 @@ fn widget_place(kind: WidgetKind, prefs: settings.WidgetPrefs, display: Int) -> 
     } else if kind == .calendar { [1.0, 0.12] } else { [0.0, 1.0] }
 }
 
+/// Space for an unplaced widget beside the empty workspace. A card
+/// placed by hand floats where the person put it.
+fn start_widget_room(kind: WidgetKind) -> Float {
+    let prefs = widget_prefs(kind)
+    if widget_shown(kind, prefs, false)
+        and not prefs.places.any(p -> p.display == device.screen.output.to_text()) {
+        widget_glance_width(kind) + widget_margin()
+    } else { 0.0 }
+}
+
 /// The gap a widget keeps from the display's edge, in logical pixels.
 fn widget_margin() -> Float {
     16.0

@@ -289,12 +289,36 @@ view strips_view(a: Layout, lists: Bool, shared: Text) {
                     }
                 }
             } else {
-                scroll(axis: .both) {
-                    page {
-                        row(distribute: .center) {
-                            ui.Chrome(shape: .rounded, material: .calm) {
-                                start_cards(false)
+                // Keep the launch actions beside default edge widgets even
+                // when the centred page would reach under them.
+                let right = start_widget_room(.calendar)
+                    .max(start_widget_room(.team))
+                    .max(start_widget_room(.music))
+                let left = start_widget_room(.system_monitor)
+                let band = space.width * space.rem
+                let spare = ((band - 764.0) / 2.0).max(0.0)
+                let tight = band - left - right < 24.0 * space.rem
+                row(gap: .none, align: .stretch, fill) {
+                    if left > spare and not tight {
+                        let rail = 1rem * (left / space.rem)
+                        stack(min: rail, max: rail) {
+                        }
+                    }
+                    scroll(axis: .vertical, fill) {
+                        page {
+                            row(distribute: .center) {
+                                ui.Chrome(shape: .rounded, material: .calm) {
+                                    start_cards(
+                                        band - left - right < 36.0 * space.rem
+                                            or space.height < 42.0,
+                                    )
+                                }
                             }
+                        }
+                    }
+                    if right > spare {
+                        let rail = 1rem * (right / space.rem)
+                        stack(min: rail, max: rail) {
                         }
                     }
                 }
@@ -338,7 +362,7 @@ fn workspace_holds_nothing(a: Layout, workspace: Text) -> Bool {
 
 /// A single scroll holds all the ways into an empty workspace.
 view start_cards(short: Bool) {
-    stack(gap: .section, padding: if short { .none } else { .group }) {
+    stack(gap: .section, padding: if space.compact { .none } else { .group }) {
         row(gap: .sibling, align: .center, wrap: true) {
             // A side dock can leave less than twelve ems on a phone.
             // Let the launcher wrap below the heading in that space.
