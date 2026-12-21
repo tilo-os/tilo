@@ -1442,7 +1442,7 @@ fn pristine(e: Event) -> Bool {
 
 /// Moves an event to a day, keeping the time of day it starts and how long it lasts, and its
 /// reminder at the same distance from its start.
-action move_to_day(e: Event, day: Date) uses time (group: "Days", settles: e.day, did: "moved it") {
+action move_to_day(e: Event, day: Date) uses time (group: "Days", settles: e.day) {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require e.day != day "It is on that day already"
@@ -1463,7 +1463,7 @@ action move_to_day(e: Event, day: Date) uses time (group: "Days", settles: e.day
 }
 
 /// Moves an event to the day a moment names, keeping the time of day it starts.
-action change_day(e: Event, at: Time) uses time (group: "Days", did: "moved it") {
+action change_day(e: Event, at: Time) uses time (group: "Days") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     move_to_day(e, at.day())

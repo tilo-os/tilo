@@ -704,17 +704,15 @@ d-awfwvmso = Diesen Termin verwerfen
 d-awfwvmso-e = E
 
 d-qg4djklq = Auf einen anderen Tag verschieben
-    .did = hat den Termin verschoben
-    .doc = Moves an event to a day, keeping the time of day it starts and how long it lasts, and its reminder at the same distance from its start.
+    .doc = Verschiebt den Termin auf einen anderen Tag. Uhrzeit, Dauer und Vorlauf der Erinnerung bleiben gleich.
     .w-this-calendar-is-connected-for-reading = Dieser Kalender ist nur zum Lesen verbunden, darin wird nichts geändert
-    .w-it-is-on-that-day-already = It is on that day already
+    .w-it-is-on-that-day-already = Der Termin liegt bereits auf diesem Tag
     .w-that-entry-is-its-person-s = Dieser Termin gehört seiner Person: Ein Agent ändert nur, was er selbst eingetragen hat
 
 d-qg4djklq-day = Tag
 
 d-ifyhqlkq = Tag ändern
-    .did = hat den Termin verschoben
-    .doc = Moves an event to the day a moment names, keeping the time of day it starts.
+    .doc = Verschiebt den Termin auf den angegebenen Tag. Die Startzeit bleibt gleich.
     .w-this-calendar-is-connected-for-reading = Dieser Kalender ist nur zum Lesen verbunden, darin wird nichts geändert
     .w-that-entry-is-its-person-s = Dieser Termin gehört seiner Person: Ein Agent ändert nur, was er selbst eingetragen hat
 
