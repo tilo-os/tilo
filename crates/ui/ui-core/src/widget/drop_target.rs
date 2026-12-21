@@ -9,6 +9,9 @@
 //! view did not ask for: a drag let go elsewhere is left for whatever target does hold the
 //! pointer.
 
+#[path = "drop_guide.rs"]
+mod guide;
+use guide::Guide;
 use std::collections::HashMap;
 
 use taffy::{NodeId, TaffyTree};
@@ -116,6 +119,7 @@ pub struct DropTarget {
     over_now_drawn: bool,
     guide_for: Vec<String>,
     guide_end: bool,
+    guide_insets: (f64, f64),
     guiding: bool,
     preview: Option<super::drag_bus::PreviewTiles>,
     /// Keep the last insertion still while its ink fades away.
@@ -174,6 +178,7 @@ impl DropTarget {
             over_now_drawn: false,
             guide_for: Vec::new(),
             guide_end: false,
+            guide_insets: (0.0, 0.0),
             guiding: false,
             preview: None,
             last_over: Point::ZERO,
@@ -737,34 +742,30 @@ impl Decorator for DropTarget {
         if target.width() <= 0.0 || target.height() <= 0.0 {
             return;
         }
-        let colors = theme.tokens.colors.intent;
         // A slim rail marks an available edge. It widens in place into a
         // translucent landing area, leaving the actual dock visible below.
         let vertical = target.height() > target.width();
-        let long = target.width().max(target.height());
+        let length = target.width().max(target.height());
+        // Keep the drop area intact all the way into the corners. Only
+        // the painted guide gives way to controls on adjacent edges.
+        let (before, after) = self.guide_insets;
+        let long = (length - before - after).max(length.min(44.0));
+        let shift = ((before - after) / 2.0).clamp(-(length - long) / 2.0, (length - long) / 2.0);
         let short = target.width().min(target.height());
         if expansion == 0.0 && self.hovered.is_none() {
             self.preview = None;
         }
-        let icons = self.preview.as_deref().unwrap_or_default();
-        let count = icons
-            .len()
-            .min(tilo_ui_base::num::usize_of_f64((long / 28.0).floor()));
-        let pitch = if count == 0 {
-            0.0
-        } else {
-            short
-                .min(58.0)
-                .min(long / tilo_ui_base::num::f64_of_usize(count))
-        };
-        let open = if count == 0 {
-            long
-        } else {
-            pitch * tilo_ui_base::num::f64_of_usize(count)
-        };
+        let guide = self
+            .preview
+            .as_ref()
+            .and_then(|tiles| Guide::fit(tiles, long, short, vertical));
+        let open = guide.as_ref().map_or(long, |g| g.length);
+        let extent = guide
+            .as_ref()
+            .map_or(short, |g| (g.face + 24.0).max(44.0).min(short));
         let reach = long.min(128.0) + (open - long.min(128.0)) * expansion;
         let thickness = (line * 2.0).min(short);
-        let depth = thickness + (short - thickness) * expansion;
+        let depth = thickness + (extent - thickness) * expansion;
         let size = if vertical {
             (depth, reach)
         } else {
@@ -777,10 +778,12 @@ impl Decorator for DropTarget {
         let mut centre = target.center();
         if vertical {
             centre.x += sign * travel;
+            centre.y += shift;
         } else {
             centre.y += sign * travel;
+            centre.x += shift;
         }
-        let corner = if count == 0 {
+        let corner = if guide.is_none() {
             radius
         } else {
             radius.max(depth * 0.25)
@@ -790,7 +793,9 @@ impl Decorator for DropTarget {
             corner.min(depth / 2.0),
         );
         let amount = tilo_ui_base::num::f32_of_f64(expansion);
-        if count > 0 && expansion > 0.0 {
+        if let Some(ref preview) = guide
+            && expansion > 0.0
+        {
             let opacity = alpha * amount;
             scene.push_layer(
                 vello::peniko::Fill::NonZero,
@@ -806,32 +811,12 @@ impl Decorator for DropTarget {
                 None,
                 &rail,
             );
-            // The shared tile surface already provides its optical inset.
-            let side = pitch.min(depth);
-            for (index, icon) in icons.iter().take(count).enumerate() {
-                let offset = (tilo_ui_base::num::f64_of_usize(index) + 0.5) * pitch - open / 2.0;
-                let point = if vertical {
-                    centre + (0.0, offset)
-                } else {
-                    centre + (offset, 0.0)
-                };
-                let tile = Rect::from_center_size(point, (side, side));
-                tilo_ui_base::icons::tile::background(
-                    scene,
-                    transform,
-                    tile,
-                    theme,
-                    icon.name(),
-                    0.0,
-                );
-                let mark = tile.inflate(-side * 0.125, -side * 0.125);
-                if !tilo_ui_base::icons::tile::paint(scene, transform, mark, *icon) {
-                    icon.draw(scene, transform, mark, theme.tokens.colors.text_primary);
-                }
-            }
-            scene.pop_layer();
+            preview.draw(ctx, centre, depth, reach, sign);
+            ctx.scene.pop_layer();
         }
-        let tint = if count == 0 { 0.74 } else { 0.9 };
+        let (scene, transform, _, theme, _) = ctx.parts();
+        let colors = theme.tokens.colors.intent;
+        let tint = if guide.is_none() { 0.74 } else { 0.9 };
         scene.fill(
             vello::peniko::Fill::NonZero,
             transform,

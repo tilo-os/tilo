@@ -87,15 +87,39 @@ action dock_drop(s: Shell, held: host.Resource, edge: Edge) (label: "Move to edg
 
 /// Press a handle to select the element or drag it directly to another edge.
 view editor_handle(s: Shell, element: Text, address: Text, title: Text) {
-    let tiles = if element == "dock" and s.dock_look == .tiles {
-        saved_shortcuts(s, .none)
-            .filter(item -> item.pinned or s.dock_running)
-            .map(item -> item.icon)
-    } else if let dock = s.docks.find(d -> d.id() == element and d.look == .tiles) {
-        saved_shortcuts(s, .some(dock)).map(item -> item.icon)
-    } else { [] }
-    ui.DragSource(address, title: title, handle: true, preview_tiles: tiles) {
+    let extra = s.docks.find(d -> d.id() == element)
+    let look = extra?.look ?? s.dock_look
+    let scale = extra?.scale ?? s.dock_scale
+    let face = dock_face(dock_button_size(s, extra))
+    let items = if element == "dock" {
+        saved_shortcuts(s, .none).filter(item -> item.pinned or s.dock_running)
+            + if s.dock_running { unfiled_running(s) } else { [] }
+    } else if extra != .none { saved_shortcuts(s, extra) } else { [] }
+    ui.DragSource(
+        address,
+        title: title,
+        handle: true,
+        preview_tiles: items.map(item -> if item.icon == "" { item.key } else { item.icon }),
+        preview_plain: look != .tiles,
+        preview_size: face * scale,
+        preview_min_size: face
+            * if element == "dock" { fitted_scale(s, 0.0, items.len()) } else { scale },
+    ) {
         on activate: edit_desktop(s, element)
+        marks: {
+            // Only the first screenful can have artwork on a landing guide.
+            for item in items.take(128) {
+                let windows = dock_windows(item.key)
+                let attention = dock_attention(item, windows)
+                ui.DragMark(
+                    count: dock_count(item),
+                    dot: attention or dock_unread(item),
+                    alert: attention,
+                    running: item.running or not windows.is_empty(),
+                    selected: s.editing == element and s.editing_shortcut == item.key,
+                )
+            }
+        }
         if space.compact {
             row(min: 44dp, padding: .sibling, align: .center, distribute: .center) {
                 ui.Icon(
@@ -126,6 +150,9 @@ view edge_target(s: Shell, edge: Edge, span: Float) {
     // A handle can be picked up without selecting it in the inspector first.
     // Guide the actual resource being carried, including swaps between docks.
     let side = edge == .left or edge == .right
+    // Side docks sit between the system bar and the opposite edge.
+    // Keep status controls visible while dragging all the way to a corner.
+    let bar_space = if side and bar_shows(s) { (3.0 * space.rem).max(52.0) } else { 0.0 }
     let main = if edge != s.dock_edge { [s.id()] } else { [] }
     let bar = if not side and edge != s.bar_edge { [viewing.id()] } else { [] }
     let sources = main + bar + s.docks.filter(d -> d.edge != edge).map(d -> d.id())
@@ -138,6 +165,8 @@ view edge_target(s: Shell, edge: Edge, span: Float) {
                 fill_height: true,
                 guide_for: sources,
                 guide_end: edge == .bottom or edge == .right,
+                guide_before: if s.bar_edge == .top { bar_space } else { 0.0 },
+                guide_after: if s.bar_edge == .bottom { bar_space } else { 0.0 },
             ) {
                 on drop(held: host.Resource): dock_drop(s, held, edge)
                 ui.Drawing(

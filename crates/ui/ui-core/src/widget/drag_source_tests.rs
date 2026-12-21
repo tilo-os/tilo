@@ -650,3 +650,48 @@ fn a_dock_handle_paints_its_tiles_only_on_the_matching_guide_and_drops_once() {
     assert_eq!(queue.take().len(), 1);
     assert!(drag_bus::preview_tiles().is_none());
 }
+
+#[test]
+fn a_long_plain_run_keeps_missing_artwork_in_place_and_counts_every_shortcut() {
+    use tilo_ui_base::component::Described;
+    use tilo_ui_base::icons::Icon;
+
+    let mut names = vec!["uninstalled.app".to_owned(), "so.tilo.notes".to_owned()];
+    names.resize(10_000, "mail".to_owned());
+    let source = DragSource::from_props(
+        "handle",
+        DragSourceProps {
+            content: Some(Box::new(Spacer::fixed(40.0))),
+            resource: "dock".into(),
+            handle: true,
+            preview_tiles: names,
+            marks: vec![crate::widget::DragMarkProps {
+                count: Some(12),
+                running: true,
+                ..Default::default()
+            }],
+            preview_plain: true,
+            preview_size: Some(38.0),
+            preview_min_size: Some(32.0),
+            ..Default::default()
+        },
+    );
+    let mut held = Laid::of(source, 300.0, 400.0);
+    let from = held.source_centre();
+    held.press_and_travel((from.x, from.y), (120.0, 160.0));
+    let preview = drag_bus::preview_tiles().expect("the live drag carries the dock");
+    assert!(preview.plain);
+    let mark = preview
+        .marks
+        .first()
+        .expect("the first shortcut carries its state");
+    assert!(mark.running);
+    assert_eq!(mark.count, Some(12));
+    assert_eq!(preview.total, 10_000);
+    assert!(preview.icons.len() < preview.total);
+    assert_eq!(preview.icons.first(), Some(&Icon::AppWindow));
+    assert_eq!(preview.icons.get(1), Some(&Icon::Notebook));
+    assert_eq!(preview.icons.get(2), Some(&Icon::Mail));
+    drag_bus::end(None);
+    assert!(drag_bus::preview_tiles().is_none());
+}

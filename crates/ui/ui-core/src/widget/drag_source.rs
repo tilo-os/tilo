@@ -47,7 +47,7 @@ pub fn files_of(blob: &[u8]) -> Vec<String> {
 
 #[path = "drag_source_component.rs"]
 mod component;
-pub use component::DragSourceProps;
+pub use component::{DragMarkProps, DragSourceProps};
 
 /// A press that may become a drag.
 #[derive(Clone, Copy, Debug)]

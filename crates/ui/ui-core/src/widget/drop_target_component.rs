@@ -50,6 +50,10 @@ pub struct DropTargetProps {
     /// Anchor the guide to the bottom or right rim of the lane. By default
     /// it opens inward from the top or left rim.
     pub guide_end: bool,
+    /// Space before the guide in logical pixels. The entire lane still accepts drops.
+    pub guide_before: f64,
+    /// Space after the guide in logical pixels. The entire lane still accepts drops.
+    pub guide_after: f64,
 }
 
 impl Described for DropTarget {
@@ -64,6 +68,8 @@ impl Described for DropTarget {
             fill_height,
             guide_for,
             guide_end,
+            guide_before,
+            guide_after,
         } = props;
         let empty = || {
             Box::new(tilo_ui_base::widget::Spacer::token(
@@ -78,6 +84,7 @@ impl Described for DropTarget {
         };
         target.guide_for = guide_for;
         target.guide_end = guide_end;
+        target.guide_insets = (guide_before.max(0.0), guide_after.max(0.0));
         target.with_files(drop_files).with_spring(hover)
     }
 
@@ -90,6 +97,8 @@ impl Described for DropTarget {
             fill_height,
             guide_for,
             guide_end,
+            guide_before,
+            guide_after,
         } = props;
         // How tall the target stands is how it is built, not something it changes in place.
         if fill_height != self.fills_height() {
@@ -97,6 +106,7 @@ impl Described for DropTarget {
         }
         self.guide_for = guide_for;
         self.guide_end = guide_end;
+        self.guide_insets = (guide_before.max(0.0), guide_after.max(0.0));
         self.set_content(content, drop, drop_files);
         self.set_spring(hover);
         true

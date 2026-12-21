@@ -90,7 +90,10 @@ pub use {
     drag_run::DragDrop, drag_run::DragRun, drag_run::RunAxis, drag_run::RunGroup, drag_run::RunItem,
 };
 pub use {drag_run_component::DragItemProps, drag_run_component::DragRunProps};
-pub use {drag_source::DragSource, drag_source::DragSourceProps, drag_source::RESOURCE_PAYLOAD};
+pub use {
+    drag_source::DragMarkProps, drag_source::DragSource, drag_source::DragSourceProps,
+    drag_source::RESOURCE_PAYLOAD,
+};
 pub use {drop_target::DropTarget, drop_target::DropTargetProps};
 pub use {
     dropdown::Dropdown, dropdown::DropdownFace, dropdown::DropdownProps,

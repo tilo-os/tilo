@@ -728,6 +728,19 @@ fn dock_mark(side: Bool, offset: Float, span: Float, depth: Float, focused: Bool
     )
 }
 
+/// The button and the edge preview respect the same per-shortcut badge settings.
+fn dock_attention(item: DockItem, windows: List<device.Window>) -> Bool {
+    item.badge_style != .off and (item.attention or windows.any(w -> w.attention))
+}
+
+fn dock_count(item: DockItem) -> Int {
+    if item.badge_style == .number { item.badge } else { 0 }
+}
+
+fn dock_unread(item: DockItem) -> Bool {
+    item.badge_style == .dot and item.badge > 0
+}
+
 /// One dock item: its glyph, with its badge on the glyph's top trailing corner (the count of what
 /// is new, or the mark that it wants the person), as a dock has always badged an app. The count is
 /// the button's own (`count:`), so it stands on the glyph and never on the tile beside it, and the
@@ -753,9 +766,9 @@ view dock_tile(
         )
     } else { false }
     let is_running = item.running or not windows.is_empty()
-    let attention = item.badge_style != .off and (item.attention or windows.any(w -> w.attention))
-    let count = if item.badge_style == .number { item.badge } else { 0 }
-    let unread = item.badge_style == .dot and item.badge > 0
+    let attention = dock_attention(item, windows)
+    let count = dock_count(item)
+    let unread = dock_unread(item)
     let focused = if s.editing != "" {
         s.editing == (extra?.id() ?? "dock") and s.editing_shortcut == item.key
     } else { front != "" and current != .none }

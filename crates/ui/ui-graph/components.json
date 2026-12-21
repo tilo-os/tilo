@@ -1132,6 +1132,25 @@
             "list": "text"
           },
           "data": true
+        },
+        {
+          "name": "preview_plain",
+          "doc": "Show the glyphs without a tile background.",
+          "type": "bool"
+        },
+        {
+          "name": "preview_size",
+          "doc": "Preferred size of each icon button in the edge guide, in logical pixels.",
+          "type": {
+            "option": "float"
+          }
+        },
+        {
+          "name": "preview_min_size",
+          "doc": "Smallest button size before the edge guide summarizes the remaining icons.",
+          "type": {
+            "option": "float"
+          }
         }
       ],
       "parts": [
@@ -1140,6 +1159,14 @@
           "doc": "What it draws.",
           "accepts": "view",
           "default": true
+        },
+        {
+          "name": "marks",
+          "doc": "Badges and running indicators in the same order as the preview icons.",
+          "accepts": {
+            "component": "DragMark"
+          },
+          "many": true
         }
       ],
       "events": [
@@ -1175,6 +1202,16 @@
           "name": "guide_end",
           "doc": "Anchor the guide to the bottom or right rim of the lane. By default it opens inward from the top or left rim.",
           "type": "bool"
+        },
+        {
+          "name": "guide_before",
+          "doc": "Space before the guide in logical pixels. The entire lane still accepts drops.",
+          "type": "float"
+        },
+        {
+          "name": "guide_after",
+          "doc": "Space after the guide in logical pixels. The entire lane still accepts drops.",
+          "type": "float"
         }
       ],
       "parts": [
@@ -12762,6 +12799,43 @@
       "semantics": {
         "role": "ListItem",
         "label": "title",
+        "item": true
+      }
+    },
+    {
+      "name": "DragMark",
+      "doc": "The live status of an icon in an edge preview.",
+      "props": [
+        {
+          "name": "count",
+          "doc": "The number on the icon.",
+          "type": {
+            "option": "int"
+          }
+        },
+        {
+          "name": "dot",
+          "doc": "Show an unread dot in place of an empty count.",
+          "type": "bool"
+        },
+        {
+          "name": "alert",
+          "doc": "The icon needs attention.",
+          "type": "bool"
+        },
+        {
+          "name": "running",
+          "doc": "Show the running indicator.",
+          "type": "bool"
+        },
+        {
+          "name": "selected",
+          "doc": "This is the shortcut being edited.",
+          "type": "bool"
+        }
+      ],
+      "semantics": {
+        "role": "Group",
         "item": true
       }
     },

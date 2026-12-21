@@ -23,6 +23,24 @@ pub enum BadgeContent {
     Text(String),
 }
 
+/// The status shared by an icon button and its drag preview.
+pub fn count_content(count: Option<i64>, dot: bool) -> Option<BadgeContent> {
+    match count {
+        Some(n) if n > 0 => Some(BadgeContent::Count(u32::try_from(n).unwrap_or(u32::MAX))),
+        _ if dot => Some(BadgeContent::Dot),
+        _ => None,
+    }
+}
+
+/// Alerts keep the same warning tone on every icon.
+pub fn count_style(alert: bool) -> ChipStyle {
+    if alert {
+        ChipStyle::Tinted(tilo_ui_base::widget::Tone::Warning)
+    } else {
+        ChipStyle::Live
+    }
+}
+
 /// A dot is a mark standing straight on its ground, in its style's own colour (never a tinted
 /// chip's pale wash, which is a ground for words). That ground may be a material's glass, which
 /// shows what is under it within its band, so the dot clears the non-text floor at the far end of

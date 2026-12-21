@@ -7,24 +7,8 @@ use tilo_ui_base::{
 };
 
 use super::Button;
+use crate::widget::badge::{count_content, count_style};
 use crate::{widget::BadgeContent, widget::ChipStyle};
-use tilo_ui_base::widget::Tone;
-
-fn count_content(count: Option<i64>, dot: bool) -> Option<BadgeContent> {
-    match count {
-        Some(n) if n > 0 => Some(BadgeContent::Count(u32::try_from(n).unwrap_or(u32::MAX))),
-        _ if dot => Some(BadgeContent::Dot),
-        _ => None,
-    }
-}
-
-fn count_style(alert: bool) -> ChipStyle {
-    if alert {
-        ChipStyle::Tinted(Tone::Warning)
-    } else {
-        ChipStyle::Live
-    }
-}
 
 /// A button: pressing it does one thing.
 #[derive(Clone, Component)]

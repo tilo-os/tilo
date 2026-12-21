@@ -44,7 +44,15 @@ struct Offered {
 
 // Local artwork travels with the gesture, never in the payload a recipient
 // gets or the information shared with another device.
-pub(super) type PreviewTiles = std::sync::Arc<[tilo_ui_base::icons::Icon]>;
+#[derive(Clone)]
+pub(super) struct PreviewTiles {
+    pub icons: std::sync::Arc<[tilo_ui_base::icons::Icon]>,
+    pub total: usize,
+    pub marks: std::sync::Arc<[super::DragMarkProps]>,
+    pub plain: bool,
+    pub size: f64,
+    pub minimum: f64,
+}
 struct Active {
     flight: InFlight,
     grab: Option<Rect>,

@@ -7,6 +7,24 @@ use tilo_ui_base::{
 
 use super::DragSource;
 
+tilo_ui_base::part_type!(DragMarkProps);
+
+/// The live status of an icon in an edge preview.
+#[derive(Component, Default, Clone)]
+#[component(name = "DragMark", role = "Group")]
+pub struct DragMarkProps {
+    /// The number on the icon.
+    pub count: Option<i64>,
+    /// Show an unread dot in place of an empty count.
+    pub dot: bool,
+    /// The icon needs attention.
+    pub alert: bool,
+    /// Show the running indicator.
+    pub running: bool,
+    /// This is the shortcut being edited.
+    pub selected: bool,
+}
+
 /// A view a person can pick up and drag: to a drop target in the same window (a search hit, a
 /// row of a list, a message's attachment), carrying `resource`, or, given `files`, out of the
 /// window as a real file drag another app can take. The ghost under the pointer says `title`.
@@ -35,27 +53,53 @@ pub struct DragSourceProps {
     /// App icon names in display order for the preview in an edge guide.
     #[component(data)]
     pub preview_tiles: Vec<String>,
+    /// Show the glyphs without a tile background.
+    pub preview_plain: bool,
+    /// Preferred size of each icon button in the edge guide, in logical pixels.
+    pub preview_size: Option<f64>,
+    /// Smallest button size before the edge guide summarizes the remaining icons.
+    pub preview_min_size: Option<f64>,
     /// What it draws.
     #[component(part(default))]
     pub content: Option<Element>,
+    /// Badges and running indicators in the same order as the preview icons.
+    #[component(part)]
+    pub marks: Vec<DragMarkProps>,
     /// It was picked up and let go without travelling: the content's own press did not take
     /// it. Reported so a source that wraps something inert still says what happened.
     #[component(event(press))]
     pub activate: Event,
 }
 
-fn tiles(names: &[String]) -> Option<super::super::drag_bus::PreviewTiles> {
+fn tiles(
+    names: &[String],
+    marks: Vec<DragMarkProps>,
+    plain: bool,
+    size: Option<f64>,
+    minimum: Option<f64>,
+) -> Option<super::super::drag_bus::PreviewTiles> {
+    use tilo_ui_base::icons::{Icon, app_glyph};
+
     if names.is_empty() {
         return None;
     }
-    // Only a screenful of icons can be visible in a guide.
-    Some(
-        names
+    // Bound the artwork even for a very long run. Keep every slot in
+    // order, including apps without artwork, and count the entire run.
+    Some(super::super::drag_bus::PreviewTiles {
+        icons: names
             .iter()
             .take(128)
-            .filter_map(|name| tilo_ui_base::icons::Icon::from_name(name))
+            .map(|name| Icon::from_name(name).unwrap_or_else(|| app_glyph(name, None)))
             .collect(),
-    )
+        total: names.len(),
+        marks: marks.into(),
+        plain,
+        minimum: minimum.filter(|v| v.is_finite()).unwrap_or(24.0),
+        size: size
+            .filter(|v| v.is_finite())
+            .unwrap_or(48.0)
+            .clamp(24.0, 96.0),
+    })
 }
 
 impl Described for DragSource {
@@ -69,6 +113,10 @@ impl Described for DragSource {
             handle,
             opens_resource,
             preview_tiles,
+            marks,
+            preview_plain,
+            preview_size,
+            preview_min_size,
             content,
             activate,
         } = props;
@@ -86,7 +134,13 @@ impl Described for DragSource {
         .with_files(files.into_iter().map(std::path::PathBuf::from).collect());
         source.handle = handle;
         source.opens_resource = opens_resource;
-        source.preview_tiles = tiles(&preview_tiles);
+        source.preview_tiles = tiles(
+            &preview_tiles,
+            marks,
+            preview_plain,
+            preview_size,
+            preview_min_size,
+        );
         source.activate = activate;
         source
     }
@@ -99,13 +153,23 @@ impl Described for DragSource {
             handle,
             opens_resource,
             preview_tiles,
+            marks,
+            preview_plain,
+            preview_size,
+            preview_min_size,
             content,
             activate,
         } = props;
         self.handle = handle;
         self.dirty |= self.opens_resource != opens_resource;
         self.opens_resource = opens_resource;
-        self.preview_tiles = tiles(&preview_tiles);
+        self.preview_tiles = tiles(
+            &preview_tiles,
+            marks,
+            preview_plain,
+            preview_size,
+            preview_min_size,
+        );
         self.activate = activate;
         self.set_content(
             content,
