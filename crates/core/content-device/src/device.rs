@@ -141,6 +141,23 @@ impl DeviceBackend {
     fn cached(&self, hash: &str) -> Option<Arc<[u8]>> {
         self.cache.lock().ok()?.get(hash)
     }
+
+    /// A zero-byte read answers both availability and length within the app's scope.
+    fn metadata(&self, hash: &str) -> (ContentState, Option<u64>) {
+        let hash = hash.to_ascii_lowercase();
+        if let Some(bytes) = self.cached(&hash) {
+            return (ContentState::Resolved, Some(bytes.len() as u64));
+        }
+        match self.client.read(&hash, 0, 0) {
+            Ok(ReadOutcome::Ready { total_len, .. }) => (ContentState::Resolved, Some(total_len)),
+            Ok(ReadOutcome::Pending) => (ContentState::Pending, None),
+            Ok(ReadOutcome::Unavailable) => (ContentState::Unavailable, None),
+            Err(error) => {
+                tracing::warn!(%error, "device content store: read failed");
+                (ContentState::Unavailable, None)
+            }
+        }
+    }
 }
 
 impl ContentBackend for DeviceBackend {
@@ -182,20 +199,12 @@ impl ContentBackend for DeviceBackend {
         self.cached(&hash).is_some() || self.client.has(&hash).unwrap_or(false)
     }
 
+    fn size(&self, hash: &str) -> Option<u64> {
+        self.metadata(hash).1
+    }
+
     fn state(&self, hash: &str) -> ContentState {
-        let hash = hash.to_ascii_lowercase();
-        if self.cached(&hash).is_some() {
-            return ContentState::Resolved;
-        }
-        match self.client.read(&hash, 0, 0) {
-            Ok(ReadOutcome::Ready { .. }) => ContentState::Resolved,
-            Ok(ReadOutcome::Pending) => ContentState::Pending,
-            Ok(ReadOutcome::Unavailable) => ContentState::Unavailable,
-            Err(error) => {
-                tracing::warn!(%error, "device content store: read failed");
-                ContentState::Unavailable
-            }
-        }
+        self.metadata(hash).0
     }
 
     fn shared(&self) -> bool {
@@ -380,6 +389,16 @@ impl ContentBackend for SessionBackend {
                 .order(&hash)
                 .into_iter()
                 .any(|of| self.scopes.get(of).is_some_and(|scope| scope.has(&hash)))
+    }
+
+    fn size(&self, hash: &str) -> Option<u64> {
+        let hash = hash.to_ascii_lowercase();
+        if let Some(bytes) = self.cached(&hash) {
+            return Some(bytes.len() as u64);
+        }
+        self.order(&hash)
+            .into_iter()
+            .find_map(|of| self.scopes.get(of)?.size(&hash))
     }
 
     fn state(&self, hash: &str) -> ContentState {

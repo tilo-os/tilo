@@ -602,7 +602,7 @@ struct DeviceHarness {
     observed: Arc<Observed>,
     daemon_store: Arc<ContentStore>,
     store: tilo_content::ContentStore,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     _runtime: tokio::runtime::Runtime,
 }
 
@@ -641,7 +641,7 @@ impl DeviceHarness {
             observed,
             daemon_store,
             store,
-            _dir: dir,
+            dir,
             _runtime: runtime,
         }
     }
@@ -661,6 +661,24 @@ fn pattern(len: usize) -> Vec<u8> {
     (0..len)
         .map(|index| u8::try_from(index % 251).unwrap())
         .collect()
+}
+
+#[test]
+fn a_chosen_file_can_be_read_in_pieces_only_in_its_workspace() {
+    let harness = DeviceHarness::start();
+    let card = b"BEGIN:VCARD\r\nFN:Grace Hopper\r\nEND:VCARD\r\n";
+    let hash = harness.store.put(card).unwrap();
+    let (len, name) = harness.store.read_range(&hash, 16, 12).unwrap();
+    assert_eq!(len, card.len() as u64);
+    assert_eq!(name, b"Grace Hopper");
+    let (_, tail) = harness.store.read_range(&hash, 28, 4096).unwrap();
+    assert_eq!(tail, b"\r\nEND:VCARD\r\n");
+
+    let socket = harness.dir.path().join("fs-blobs.sock");
+    let stranger = launcher_connection(&socket, "workspace-2", "so.tilo.photos");
+    let other = tilo_content::ContentStore::new(tilo_content_device::DeviceBackend::new(stranger));
+    assert_eq!(other.size(&hash), None);
+    assert!(other.read_range(&hash, 0, 12).is_err());
 }
 
 #[test]
