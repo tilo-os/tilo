@@ -1736,11 +1736,15 @@ view notes(nb: Notebook) {
     }
 }
 
-/// One note in a list: its title, the start of its body, and a pin when it is pinned.
+/// Outside the tree, keep the parent in sight so equally named notes are distinguishable.
+/// The row caps the parent's width and leaves the excerpt for the note's own words.
 view note_row(n: Note) {
     ui.ListRow(
         title: meta(n).title,
         wrap_title: true,
+        icon: if n.archived { .archive } else { .file_text },
+        emphasized: true,
+        meta: if let parent = n.parent { meta(parent).title },
         secondary: n.body.excerpt,
         mark: if n.pinned { .pin },
     )
