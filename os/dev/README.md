@@ -298,6 +298,7 @@ check runs on a native KVM worker.
 | Keyboard and touch | `t test os-acceptance-lean-aarch64 --input tracks=input` | Hot-plug a keyboard, type by touch, lock and unlock |
 | Browser | `t test os-acceptance-lean-aarch64 --input tracks=browser` | Open Browser, type a local URL and verify the guest served the page and Browser displayed its title |
 | App updates and Store | `t test os-acceptance-lean-aarch64 --input tracks=updates` | Update and roll back Notes, check runtime compatibility and run the management commands’ help in Terminal |
+| Store across launches | `t test os-acceptance-lean-aarch64 --input tracks=store` | Update and roll back Notes, then find, install and remove a Flathub app in the same session |
 | Flathub | `t test os-acceptance-lean-aarch64 --input tracks=flatpak` | Review processor compatibility, install and open an app, then uninstall it and check its data |
 | Installed desktop | `t test os-acceptance-lean-aarch64 --input tracks=desktop` | Check the boot entries and run the desktop journeys in one session, including the browser, App Store and Flatpak |
 | Installer, encryption or first login | `t test installer-cycle-aarch64` | Install the development image onto an empty virtual disk, cold boot, unlock and check the desktop |

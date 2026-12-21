@@ -308,6 +308,15 @@ wait_for_update_row() {
   while ((SECONDS < deadline)); do
     if names=$(on "$ATSPI names '$store_bus'" | tr -d '\r') &&
        grep -Fxq 'On this device' <<<"$names"; then
+      if grep -Fxq 'Save failed' <<<"$names"; then
+        die "the Store could not save its changes while checking Updates"
+      fi
+      # Updates is always in the sidebar. Wait for the matching page
+      # heading before treating a featured app as an update.
+      if [[ $(grep -Fxc Updates <<<"$names") -lt 2 ]]; then
+        sleep 1
+        continue
+      fi
       if grep -Fxq "$APP_NAME" <<<"$names"; then
         [[ $want == present ]] && return 0
       else

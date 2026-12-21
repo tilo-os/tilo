@@ -25,11 +25,15 @@ control() {
   if [ -n "$CONTROL" ]; then $CONTROL "$@"; else on "tilo-control $*"; fi
 }
 ok()  { printf 'ok    %s\n' "$*"; }
-die() { printf 'FAIL  %s\n' "$*" >&2; exit 1; }
+die() {
+  printf 'FAIL  %s\n' "$*" >&2
+  # Search can fail before the Store has a window to inspect.
+  "$VM_KEYS" shot store-failure >/dev/null || true
+  exit 1
+}
 
 press() {
   if ! on "$ATSPI click '$store_bus' '$1' --focus-only --timeout 60"; then
-    "$VM_KEYS" shot store-failure >/dev/null || true
     die "Cannot focus $1 on the Store page: $(on "timeout 15 $ATSPI names '$store_bus'" | tail -30)"
   fi
   "$VM_KEYS" keys ret || die "Could not press $1"
@@ -122,16 +126,27 @@ press Open
 deadline=$((SECONDS + 120))
 # The shell holds a place for the app before it starts. Its first-run
 # dialog can belong to Zenity and name the app only in the title.
-until control windows --json | jq -e --arg app "$APP" '
-  any(.[]; .window != null and .frames > 0 and
+until resource=$(control windows --json | jq -er --arg app "$APP" '
+  first(.[] | select(.window != null and .frames > 0 and
     (.app_id == $app or .app_id == ($app + ".desktop") or
      ((.title // "") | ascii_downcase | contains($app | split(".") | last | ascii_downcase))))
-' >/dev/null; do
+    | .resource // "desktop:tab:\(.tab)")
+'); do
   [ "$SECONDS" -lt "$deadline" ] || die "$APP did not open a window after installing: $(control windows --json)"
   sleep 3
 done
 ok "$APP opened a window once installed"
-on "flatpak kill '$APP'" || die "could not close $APP"
+# Killing the process leaves the shell showing a crash alongside the Store.
+# Close the tab that painted the window, even if its title has since changed.
+[[ $resource =~ ^desktop:tab:[0-9]+$ ]] || die "invalid tab for $APP"
+on "tilo do $resource#close-tab" >/dev/null || die "could not close $APP"
+deadline=$((SECONDS + 30))
+until control windows --json | jq -e --arg resource "$resource" '
+  all(.[]; (.resource // "desktop:tab:\(.tab)") != $resource)
+' >/dev/null; do
+  [ "$SECONDS" -lt "$deadline" ] || die "$APP stayed open after closing its tab"
+  sleep 1
+done
 on "mkdir -p \$HOME/.var/app/$APP/data && echo kept > \$HOME/.var/app/$APP/data/tilo-check" \
   || die "could not write the data to keep"
 press Uninstall

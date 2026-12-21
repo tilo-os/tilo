@@ -97,7 +97,7 @@ for track in "${tracks[@]}"; do
   case $track in
     desktop|splash) [[ $image != --published ]] || die "$track needs a local image layout" ;;
     devices) ;;
-    admin|browser|call|flatpak|notes|history|input|updates) (( ${#tracks[@]} == 1 )) || die "run tracks=$track alone; desktop includes it" ;;
+    admin|browser|call|flatpak|notes|history|input|store|updates) (( ${#tracks[@]} == 1 )) || die "run tracks=$track alone; desktop includes it" ;;
     *) die "unknown track: $track" ;;
   esac
 done

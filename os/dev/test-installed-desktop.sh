@@ -9,12 +9,13 @@
 # test-only minting or bypass enters the image.
 #
 # Usage: os/dev/test-installed-desktop.sh DISK_QCOW2 [--out DIR] [--display gl|2d]
-#                                         [--base-digest sha256:...] [--admin-only|--browser-only|--call-only|--flatpak-only|--notes-only|--history-only|--input-only|--updates-only]
+#                                         [--base-digest sha256:...] [--admin-only|--browser-only|--call-only|--flatpak-only|--notes-only|--history-only|--input-only|--store-only|--updates-only]
 # --admin-only stops after first use and the device admin actions.
 # --flatpak-only installs, opens and removes a Flathub app.
 # --call-only starts a call from search in the new workspace.
 # --notes-only also creates a note and checks saving, nesting and pasting an image.
 # --browser-only loads a guest page and duplicates a Browser tab.
+# --store-only follows the update and rollback with a Flathub install in the same session.
 # --updates-only exercises packaged launches, updates and rollback.
 # --input-only checks hot-plug, touch typing, lock and unlock.
 # --history-only exercises sustained typing, reopening and History.
@@ -35,7 +36,7 @@ base_digest=""
 focus=
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --admin-only|--browser-only|--call-only|--flatpak-only|--notes-only|--history-only|--input-only|--updates-only) focus=$1; shift ;;
+    --admin-only|--browser-only|--call-only|--flatpak-only|--notes-only|--history-only|--input-only|--store-only|--updates-only) focus=$1; shift ;;
     --out) out="${2:?--out needs a directory}"; shift 2 ;;
     --display) display="${2:?--display needs gl or 2d}"; shift 2 ;;
     --base-digest) base_digest="${2:?--base-digest needs a digest}"; shift 2 ;;
@@ -543,8 +544,11 @@ if [[ -n $focus ]]; then
   if [[ $focus == --notes-only ]]; then
     create_and_save_note
     edit_notes
-  elif [[ $focus == --updates-only ]]; then
+  elif [[ $focus == --updates-only || $focus == --store-only ]]; then
     check_updates
+    if [[ $focus == --store-only ]]; then
+      check_flatpak
+    fi
   elif [[ $focus == --input-only ]]; then
     check_input
   elif [[ $focus == --history-only ]]; then
