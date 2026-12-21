@@ -1972,10 +1972,24 @@ fn an_opened_task_stands_beside_the_list_not_under_its_discussion() {
         crate::fixtures::field_id(meta, "Task", "title")
     };
     assert_eq!(field, &title_field);
+    let editor = title.key.clone();
     assert_eq!(
         home_list_titles(&ada, &mut view),
         ["milk", "eggs"],
         "the list still stands beside the page"
+    );
+
+    // Dismiss the detail pane without closing the window or leaving Inbox.
+    let close = crate::fixtures::button(view.tree(), "Close details");
+    view.fire(&close, "press").unwrap();
+    view.poll_patches().unwrap();
+    assert_eq!(home_list_titles(&ada, &mut view), ["milk", "eggs"]);
+    assert!(
+        view.tree()
+            .of_kind("ui.TextInput")
+            .iter()
+            .all(|input| input.key != editor),
+        "the task title editor closed"
     );
 }
 

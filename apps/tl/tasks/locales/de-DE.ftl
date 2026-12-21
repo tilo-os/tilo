@@ -1384,6 +1384,8 @@ d-zljshki6 = zieht einen Auftrag zurück
 d-mohbywgd = aktualisiert einen Auftrag
 
 d-i2mhsb3h = Startseite
+    .w-open-as-page = Als Seite öffnen
+    .w-close-details = Details schließen
     .w-no-projects-or-areas-yet = Noch keine Projekte oder Bereiche.
     .w-new-task-labelled = Neue Aufgabe mit Etikett { $label }
     .w-new-task-in = Neue Aufgabe in { $name }

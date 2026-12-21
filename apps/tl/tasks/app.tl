@@ -2837,10 +2837,10 @@ view home(t: Tasks) {
     } else if folds { ordered.sort_by(x -> folded(found, x)) } else { ordered }
     let title = chosen_title(t, chosen)
     // What waits here, read from the index: the same cost at three tasks or three thousand.
-    let open = found.count(x -> not closed(x.status))
+    let open_count = found.count(x -> not closed(x.status))
     // Done is a log. A list of completed tasks is its normal reading,
     // and needs the whole scroll area even when the other places are empty.
-    let all_done = not done_place and open == 0 and not found.is_empty()
+    let all_done = not done_place and open_count == 0 and not found.is_empty()
     // The places whose badge counts what waits.
     let counted = counted_places()
     let header_count = if label == "" {
@@ -2860,9 +2860,20 @@ view home(t: Tasks) {
         overview_title: title,
         overview_count: header_count,
         title: if let x = showing { meta(x).title } else { title },
+        content_key: if let x = showing { x.id() },
         actions: [new_task, clear_done],
     ) {
         on search(q: Text): set(searched, q)
+        actions: {
+            if let x = showing {
+                ui.Button("Open as page", icon: .arrow_up_right, icon_only: true) {
+                    on press: open(x, view: task_page)
+                }
+                ui.Button("Close details", icon: .panel_right, icon_only: true) {
+                    on press: set(opened, .none)
+                }
+            }
+        }
         sidebar: {
             // Choosing a place closes the task the window showed beside the list.
             places_side(t, chosen, .some(set(opened, .none)))
