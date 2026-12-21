@@ -3,12 +3,17 @@
 export function readingCopies(surface, onToast) {
   const doc = surface.ownerDocument;
   const copies = new Map();
+  // Wrapping collapses the horizontal scroll range to zero. Keep the
+  // reading column with its sample through streamed updates and reflow.
+  const columns = new WeakMap();
   function toggleWrap(button) {
     // A sticky header can be hundreds of lines below the start of a
     // sample. Keep the text just beneath it in place through reflow.
     const head = button.closest('.w-code-head');
     if (!head) return;
     const body = head.parentElement.querySelector(':scope > .w-reading-code, :scope > .tilo-code-body');
+    const wrapping = button.getAttribute('aria-pressed') !== 'true';
+    if (body && wrapping) columns.set(body, body.scrollLeft);
     const edge = head.getBoundingClientRect();
     let anchor, pane, top;
     if (body && body.getBoundingClientRect().top < edge.bottom - 1) {
@@ -22,7 +27,11 @@ export function readingCopies(surface, onToast) {
         while (pane && !pane.scrollTop) pane = pane.parentElement;
       }
     }
-    button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true'));
+    button.setAttribute('aria-pressed', String(wrapping));
+    if (body && !wrapping && columns.has(body)) {
+      body.scrollLeft = columns.get(body);
+      columns.delete(body);
+    }
     if (pane) pane.scrollTop += anchor.getBoundingClientRect().top - top;
   }
 

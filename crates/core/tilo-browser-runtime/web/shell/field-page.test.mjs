@@ -11054,7 +11054,7 @@ test('a long reply keeps Copy with its sample and scrolls only genuinely wide ta
     wrap.click();
     const held = Math.abs(top(line)-y)<1 && code.scrollWidth === code.clientWidth;
     wrap.click();
-    const back = Math.abs(top(line)-y)<1 && code.scrollWidth > code.clientWidth;
+    const back = Math.abs(top(line)-y)<1 && code.scrollLeft === 45;
     pane.scrollTop = pane.scrollHeight;
     return [small.scrollWidth<=small.clientWidth, large.scrollLeft>0, pane.scrollWidth<=pane.clientWidth,
       getComputedStyle(small.querySelector('td:last-child')).textAlign, scrolled, pinned, held, back,
@@ -11098,7 +11098,8 @@ test('a streaming reply copies its visible code once and only confirms successfu
     const button = app.surface.querySelector('.w-code-copy');
     const wrap = app.surface.querySelector('.w-code-wrap');
     const pre = app.surface.querySelector('pre');
-    const wide = pre.scrollWidth > pre.clientWidth;
+    pre.scrollLeft = 120;
+    const wide = pre.scrollLeft === 120;
     wrap.focus();
     wrap.click();
     show(long + ';');
@@ -11107,7 +11108,7 @@ test('a streaming reply copies its visible code once and only confirms successfu
     button.click();
     await settle(true);
     wrap.click();
-    const restored = pre.scrollWidth > pre.clientWidth && wrap.getAttribute('aria-pressed') === 'false';
+    const restored = pre.scrollLeft === 120 && wrap.getAttribute('aria-pressed') === 'false';
     show(source);
     const box = button.getBoundingClientRect();
     const fits = box.height >= 44 && box.right <= innerWidth && box.left >= 0;
@@ -16925,6 +16926,10 @@ test('hosted code scrolls as one sample and copies only the current fence', asyn
     body.querySelector('.tilo-block').textContent = 'if a > b:';
     copies.reconcile();
     const cleared = button.textContent === 'Copy';
+    const otherWrap = page.querySelectorAll('.w-code-wrap')[1];
+    otherWrap.click();
+    wrap.click();
+    const restored = body.scrollLeft === 68 && otherWrap.getAttribute('aria-pressed') === 'true';
     const second = page.querySelectorAll('.w-code-copy')[1];
     second.click();
     second.closest('.w-code-block').querySelector('.tilo-block').textContent = 'updated';
@@ -16935,11 +16940,11 @@ test('hosted code scrolls as one sample and copies only the current fence', asyn
     finish(false);
     await Promise.resolve();
     copies.dispose();
-    return {fits,wrapped,pending,confirmed,cleared,stale,writes,errors};
+    return {fits,wrapped,restored,pending,confirmed,cleared,stale,writes,errors};
   })()`);
   const long = '    ' + 'abcdefghijklmnopqrstuvwxyz'.repeat(4);
   assert.deepEqual(result, {
-    fits:true,wrapped:true,pending:true,confirmed:true,cleared:true,stale:false,
+    fits:true,wrapped:true,restored:true,pending:true,confirmed:true,cleared:true,stale:false,
     writes:['if a < b:\n' + long + '\n\n    return "☕"','separate','updated'],errors:['Denied'],
   });
 });
