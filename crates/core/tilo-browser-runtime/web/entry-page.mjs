@@ -23,7 +23,7 @@ import {loadPage, offerFront, offerInvite, offerWaitList} from './public-entry.m
 import {boot, grammar} from './entry.mjs';
 import {BROWSER_PEER_WORKSPACES_KEY, PEER_PREFERENCE_KEY, serverPageUrl} from './entry.mjs';
 import {loadRuntime} from './host.mjs';
-import {connectPeer, forgetDeviceCertificate, httpsPost, identityProfile, inspectInvitation, invitedServer, joinWorkspace, openInvitation, profileDevice, withDeviceKey} from './peer.mjs';
+import {connectPeer, forgetDeviceCertificate, httpsPost, identityProfile, inspectInvitation, invitedServer, joinWorkspace, openInvitation, profileDevice, rememberAgentComputer, withDeviceKey} from './peer.mjs';
 import {attachNativeHost, nativeHostPresent} from './native-host.mjs';
 import {webTransportGuard} from './webtransport-guard.mjs';
 import {readBrowserAccounts} from './browser-accounts.mjs';
@@ -1866,11 +1866,7 @@ function ticketCodes({origin, identity}) {
             await call(TICKET_ANSWER, `{"id":${JSON.stringify(saved.follow)},"approved":${approved}}`);
             // The workspace opens a new page. Keep only the device this
             // tab just certified, scoped to this person and workspace.
-            try {
-              const device = hex(JSON.parse(approved).cert.device_public_key);
-              if (saved.workspace) sessionStorage.setItem(
-                `tilo-agent-setup-device:${person.userPublicKey}:${saved.workspace}`, device);
-            } catch { /* Storage can be unavailable in a private tab. */ }
+            rememberAgentComputer(person.userPublicKey, saved.workspace, hex(JSON.parse(approved).cert.device_public_key));
           } catch (error) {
             console.warn('first screen: approving your agent', error);
             await call(TICKET_ANSWER, {id: saved.follow, declined: String(error?.message ?? error)})

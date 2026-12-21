@@ -64,6 +64,29 @@ export {
 // import only the peer.
 export {joinViaHost, listedWorkspaces, workspaceAt} from './workspaces.mjs';
 
+// A paired computer remains a destination for chat in this tab. Only listen
+// for its first program launches during the ten minutes after pairing.
+const agentComputerKey = (person, workspace) => `tilo-agent-setup-device:${person}:${workspace}`;
+
+export function rememberAgentComputer(person, workspace, device) {
+  if (!person || !workspace || !/^[a-f0-9]{64}$/.test(device)) return;
+  try {
+    sessionStorage.setItem(agentComputerKey(person, workspace), JSON.stringify({device, until: Date.now() + 600_000}));
+  } catch { /* Storage can be unavailable in a private tab. */ }
+}
+
+export function agentComputer(person, workspace) {
+  if (!person || !workspace) return null;
+  try {
+    const value = globalThis.sessionStorage?.getItem(agentComputerKey(person, workspace));
+    // Tabs paired before the watch was scoped kept only a device key.
+    if (/^[a-f0-9]{64}$/.test(value)) return {device: value, until: 0};
+    const saved = JSON.parse(value ?? 'null');
+    if (/^[a-f0-9]{64}$/.test(saved?.device) && Number.isSafeInteger(saved.until)) return saved;
+  } catch { /* No usable pairing in this tab. */ }
+  return null;
+}
+
 const CERTIFICATE = 'certificate';
 /**
  * The stored `{cert, hostCert}` JSON with the peer's start fields (the
@@ -1206,7 +1229,7 @@ async function connect({
     } catch { /* Storage is optional for unpaired tabs. */ }
     return fallback;
   }
-  const pairedDevice = savedDevice(`tilo-agent-setup-device:${userPublicKey}:${workspace}`);
+  const pairedDevice = agentComputer(userPublicKey, workspace)?.device;
   const modelDevice = savedDevice(modelKey, pairedDevice);
 
   // The page's actions: the workspace's host lists and runs them, asked through the

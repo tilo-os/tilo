@@ -2715,19 +2715,12 @@ function start() {
   };
   // Only a setup this tab started opens a session to look for a program.
   // The peer checks membership, the computer's signature and the read id.
-  const agentWatch = (() => {
-    try {
-      const watch = JSON.parse(sessionStorage.getItem('tilo-agent-setup-device'));
-      if (/^[a-f0-9]{64}$/.test(watch?.device) && watch.until > Date.now()) return watch;
-    } catch { /* This tab has no setup to follow. */ }
-    return null;
-  })();
   let checkingAgent = false;
-  const lookForAgent = async () => {
+  const lookForAgent = async device => {
     if (document.hidden || signInAsked || checkingAgent) return;
     checkingAgent = true;
     try {
-      const question = await (await certifiedPeer()).pendingAgent(agentWatch.device);
+      const question = await (await certifiedPeer()).pendingAgent(device);
       if (question) showSignIn({...question, kind: 'agent'});
     } catch (error) {
       // The computer may still be joining the workspace.
@@ -2755,13 +2748,20 @@ function start() {
   };
   lookForSignIns();
   setInterval(lookForSignIns, 2000);
-  if (agentWatch) {
-    lookForAgent();
+  const followAgent = async () => {
+    const {keptMembership} = await siteModule('workspaces.mjs');
+    const membership = keptMembership({host: {origin: peer ?? config.link.origin}});
+    if (!membership?.userPublicKey) return;
+    const {agentComputer} = await siteModule('peer.mjs');
+    const watch = agentComputer(membership.userPublicKey, config.address.workspace);
+    if (!watch || watch.until <= Date.now()) return;
+    lookForAgent(watch.device);
     const follow = setInterval(() => {
-      if (Date.now() < agentWatch.until) lookForAgent();
+      if (Date.now() < watch.until) lookForAgent(watch.device);
       else clearInterval(follow);
     }, 2000);
-  }
+  };
+  followAgent().catch(error => console.debug('agent setup:', error.message));
 
   const connect = async () => {
     if (!globalThis.WebTransport) {

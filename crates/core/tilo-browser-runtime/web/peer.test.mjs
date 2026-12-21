@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {connectPeer, forgetRevokedDevice, httpsPost, inspectInvitation, joinWorkspace, pairDevice, ticketCertificate, HOST_CHANGED, PROFILE_DEVICE, PROFILE_DEVICES, profileDevice, REFUSED_JOIN, renewDevice, UNUSABLE_INVITATION, storageFailureCode, withDeviceKey, withStartFields} from './peer.mjs';
+import {agentComputer, connectPeer, rememberAgentComputer, forgetRevokedDevice, httpsPost, inspectInvitation, joinWorkspace, pairDevice, ticketCertificate, HOST_CHANGED, PROFILE_DEVICE, PROFILE_DEVICES, profileDevice, REFUSED_JOIN, renewDevice, UNUSABLE_INVITATION, storageFailureCode, withDeviceKey, withStartFields} from './peer.mjs';
 import {runtimeFake} from './runtime-surface.mjs';
 import {attachNativeHost, deviceEntry} from './native-host.mjs';
 import {memberText} from './json-text.mjs';
@@ -271,6 +271,24 @@ async function nativeSession(answer, running = () => true) {
   assert.equal(entry.snapshotCancellation, true);
   return {entry, peer, runtime, sent, released, destinations, membership};
 }
+
+test('the setup watch belongs to the person and workspace that paired this computer', t => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, 'sessionStorage', descriptor);
+    else delete globalThis.sessionStorage;
+  });
+  const values = new Map();
+  Object.defineProperty(globalThis, 'sessionStorage', {configurable: true,
+    value: {getItem: key => values.get(key), setItem: (key, value) => values.set(key, value)}});
+  const device = 'ac'.repeat(32);
+  rememberAgentComputer(SELF, WORKSPACE, device);
+  const watch = agentComputer(SELF, WORKSPACE);
+  assert.equal(watch.device, device);
+  assert.ok(watch.until > Date.now());
+  assert.equal(agentComputer('bb'.repeat(32), WORKSPACE), null);
+  assert.equal(agentComputer(SELF, 'other'), null);
+});
 
 test('only this person’s paired chat and models use their computer, including stop and status', async () => {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');

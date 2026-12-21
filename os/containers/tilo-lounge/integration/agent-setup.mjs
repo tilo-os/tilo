@@ -448,7 +448,8 @@ async function connectAgent(name, {decline = false} = {}) {
         if (reply.id !== id) continue;
         if (decline && method === 'initialize') {
           if (!reply.result && reply.error?.message?.includes("You didn't allow this")) return;
-          throw new Error('expected an explicit refusal of the declined process');
+          if (reply.result) throw new Error('the process initialized despite being declined');
+          throw new Error(`expected an explicit refusal, received ${reply.error?.code}: ${reply.error?.message}`);
         }
         if (reply.error) throw new Error(reply.error.message);
         if (reply.result?.isError) throw new Error('tool failed');
