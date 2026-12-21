@@ -3842,6 +3842,75 @@ function panelGestures(surface, send) {
   const listen = (node, name, fn) => node.addEventListener(name, fn, {signal:controller.signal});
   let drag;
   const settling = new Map();
+  const selector = '.w-layer > .w-panel[data-positioned][data-k]';
+  const reduced = win.matchMedia('(prefers-reduced-motion: reduce)');
+  const motions = new Map();
+  const changes = new Map();
+  function stop(panel) {
+    const animation = motions.get(panel);
+    motions.delete(panel);
+    animation?.cancel();
+    if (animation && panel.matches('.w-panel')) stop(panel.querySelector(':scope > .w-panel-body'));
+  }
+  function stopAll() {
+    for (const panel of motions.keys()) stop(panel);
+    changes.clear();
+  }
+  listen(reduced,'change',stopAll);
+  listen(win,'resize',stopAll);
+  function play(panel, frames, duration) {
+    stop(panel);
+    if (reduced.matches) return;
+    const animation = panel.animate(frames,{duration,easing:'cubic-bezier(.2,.75,.22,1)'});
+    motions.set(panel,animation);
+    animation.onfinish = () => {
+      if (motions.get(panel) === animation) motions.delete(panel);
+    };
+  }
+  // Read only cards whose geometry inputs changed. Use the visible bounds
+  // before cancelling an interrupted fold, in the layer's logical pixels.
+  function bounds(panel) {
+    const layer = panel.parentElement;
+    const room = layer.getBoundingClientRect(), box = panel.getBoundingClientRect();
+    const scale = room.width / layer.offsetWidth;
+    if (!scale || !box.width || !box.height) return null;
+    return {translate:(box.x-room.x)/scale+'px '+(box.y-room.y)/scale+'px',
+      width:box.width/scale+'px',height:box.height/scale+'px',maxWidth:'100%'};
+  }
+  function before(incoming) {
+    changes.clear();
+    if (reduced.matches) return stopAll();
+    const next = new Map();
+    for (const panel of incoming.querySelectorAll(selector)) next.set(panel.dataset.k,panel);
+    for (const panel of surface.querySelectorAll(selector)) {
+      const target = next.get(panel.dataset.k);
+      if (!target || panel.dataset.record !== target.dataset.record || drag?.panel === panel || settling.has(panel)) continue;
+      const folded = ':scope > .w-panel-body:empty';
+      if (panel.matches(folded) === target.matches(folded) &&
+          panel.getAttribute('style') === target.getAttribute('style')) continue;
+      const from = bounds(panel);
+      if (from) changes.set(panel,from);
+    }
+    for (const panel of changes.keys()) stop(panel);
+  }
+  function transition() {
+    for (const panel of motions.keys()) if (!surface.contains(panel)) stop(panel);
+    for (const [panel,from] of changes) {
+      if (!surface.contains(panel)) continue;
+      const to = bounds(panel);
+      if (!to) continue;
+      if (from.width !== to.width || from.height !== to.height) {
+        play(panel,[from,to],210);
+        // Reveal the content through the frame without compressing rows
+        // or growing a temporary scrollbar on every frame.
+        const body = panel.querySelector(':scope > .w-panel-body:not(:empty)');
+        if (body) play(body,[{flexShrink:0,opacity:0},{flexShrink:0,opacity:1}],210);
+      } else if (from.translate !== to.translate) {
+        play(panel,[{translate:from.translate},{translate:to.translate}],170);
+      }
+    }
+    changes.clear();
+  }
   function clear(panel) {
     settling.delete(panel);
     delete panel.dataset.handling;
@@ -3862,7 +3931,7 @@ function panelGestures(surface, send) {
   }
   listen(surface, 'pointerdown', e => {
     if (drag || !e.isPrimary || e.button !== 0 || e.target.closest('button,input,select,textarea,a,[contenteditable],[data-ev]')) return;
-    const panel = e.target.closest('.w-layer > .w-panel[data-positioned][data-k]');
+    const panel = e.target.closest(selector);
     if (!panel) return;
     const resize = e.target === panel && panel.matches('[data-resizable]:has(> .w-panel-body:not(:empty))');
     if (!resize && !e.target.closest('.w-panel[data-movable] > .w-panel-head')) return;
@@ -3871,6 +3940,7 @@ function panelGestures(surface, send) {
     const scale = room.width / parent.offsetWidth;
     if (!Number.isFinite(scale) || scale <= 0 || (resize && box.right-e.clientX > 8*scale)) return;
     e.preventDefault();
+    stop(panel);
     clear(panel);
     panel.setPointerCapture(e.pointerId);
     drag = {id:e.pointerId, panel, key:panel.dataset.k, resize, room, box, scale, x:e.clientX, y:e.clientY};
@@ -3903,6 +3973,7 @@ function panelGestures(surface, send) {
   listen(surface,'pointermove',e => update(e,false));
   listen(surface,'pointerup',e => {
     if (drag?.id !== e.pointerId) return;
+    const previous = drag.value;
     update(e,true);
     if (!drag) return;
     if (drag.value == null) return cancel();
@@ -3911,6 +3982,10 @@ function panelGestures(surface, send) {
     const drop = drag;
     const {panel,key,resize,value} = drop;
     drag = null;
+    if (!resize && previous) {
+      const dx = previous[0]-value[0], dy = previous[1]-value[1];
+      if (dx || dy) play(panel,[{transform:`translate(${dx}px,${dy}px)`},{transform:'none'}],145);
+    }
     settling.set(panel,drop);
     const finish = () => { if (settling.get(panel) === drop) clear(panel); };
     send({kind:'fire',key,event:resize?'resized':'moved',value}).then(finish,finish);
@@ -3922,15 +3997,17 @@ function panelGestures(surface, send) {
   listen(win,'resize',cancel);
   listen(win,'keydown',e => { if (drag && e.key === 'Escape') { e.preventDefault(); cancel(); } });
   return {
+    before,
     refresh() {
+      transition();
       for (const [panel,drop] of settling) {
         if (!surface.contains(panel) || panel.dataset.k !== drop.key) clear(panel);
         else paint(drop);
       }
       if (!valid()) cancel();
-      else if (drag.value != null) paint();
+      else if (drag.value != null) paint(drag);
     },
-    dispose() { cancel(); for (const panel of settling.keys()) clear(panel); controller.abort(); },
+    dispose() { stopAll(); cancel(); for (const panel of settling.keys()) clear(panel); controller.abort(); },
   };
 }
 
@@ -9732,6 +9809,7 @@ export function mountTilolangApp({
         if (next && !next.hidden && next.dataset.record === active.dataset.record && next.dataset.field === active.dataset.field
             && next.dataset.k === active.dataset.k) refreshParagraphs(active, next.value);
       }
+      panelDrag?.before(incoming);
       flights?.before(incoming);
       // Removing a focused field can itself fire focusout while the engine
       // already addresses a different record. Never submit during that swap.

@@ -289,8 +289,8 @@ fn widget_place(kind: WidgetKind, prefs: settings.WidgetPrefs, display: Int) -> 
     if kind == .music {
         [1.0, 1.0]
     } else if kind == .team {
-        [1.0, 0.5]
-    } else if kind == .calendar { [1.0, 0.25] } else { [0.0, 1.0] }
+        [1.0, 0.56]
+    } else if kind == .calendar { [1.0, 0.12] } else { [0.0, 1.0] }
 }
 
 /// The gap a widget keeps from the display's edge, in logical pixels.
@@ -474,16 +474,20 @@ view month_grid(t: device.Time) {
     } else { t.first_weekday - t.week_start + 7 }
     grid(columns: 7, gap: .tight) {
         for column in [0, 1, 2, 3, 4, 5, 6] {
-            ui.Text(t.weekdays.at(column) ?? "", role: .caption, secondary: true)
+            row(distribute: .center, fill) {
+                ui.Text(t.weekdays.at(column) ?? "", role: .caption, secondary: true)
+            }
         }
         for week in [0, 1, 2, 3, 4, 5] {
             for column in [0, 1, 2, 3, 4, 5, 6] {
                 let day = week * 7 + column - lead + 1
                 if day >= 1 and day <= t.days_in_month {
-                    if day == t.day {
-                        ui.Badge("{day}", tone: .success)
-                    } else {
-                        ui.Text("{day}", role: .caption, numeric: true)
+                    row(distribute: .center, align: .center, fill) {
+                        if day == t.day {
+                            ui.Badge("{day}", tone: .success)
+                        } else {
+                            ui.Text("{day}", role: .caption, numeric: true)
+                        }
                     }
                 } else {
                     spacer()

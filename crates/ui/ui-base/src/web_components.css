@@ -7925,6 +7925,7 @@ dialog.w-emoji-pane {
     height: auto; max-height: min(560px, 78dvh, 100%); pointer-events: auto;
     & > .w-panel-body:empty { display: none; }
     &[data-movable] > .w-panel-head { touch-action: none; user-select: none; cursor: grab; }
+    &:has(> .w-panel-body:not(:empty)) { z-index: 15; }
     &[data-handling] { z-index: 20; }
     &[data-handling="resize"] {
       width: var(--held-width, var(--panel-width, 100%));

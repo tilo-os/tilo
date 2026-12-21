@@ -12153,19 +12153,71 @@ test('desktop widgets keep their positions and leave the dock reachable between 
   })()`), [170,58,220,282,true]);
 });
 
+test('a desktop widget reverses a fold at its visible bounds and respects reduced motion', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() {}
+    let open = false;
+    export function web_open_app() {
+      return JSON.stringify({ok:true,handle:1,body:
+        '<div class="w-root"><div class="w-layer" style="width:660px;height:440px;transform:scale(.75);transform-origin:top left">' +
+        '<div class="w-panel" data-k="calendar" data-positioned data-sized ' +
+        'style="--panel-x:500px;--panel-y:440px;--panel-width:'+(open?320:200)+'px">' +
+        '<div class="w-panel-head"><button data-k="toggle" data-ev="press">Calendar</button></div>' +
+        '<div class="w-panel-body">'+(open?'<div style="height:160px">Tuesday</div>':'')+'</div></div></div></div>'});
+    }
+    export function web_act() { open=!open; return web_open_app(); }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent=${JSON.stringify(css)}+'*{box-sizing:border-box}';
+    await new Promise(onReady=>window.pane=mountTilolangApp({container:document.body,
+      appDir:'apps/tl/shell',appId:'so.tilo.shell',client:{onChanges(){return ()=>{}}},onReady}));
+    window.card=document.querySelector('.w-panel');
+    window.pose=()=>{
+      const r=card.getBoundingClientRect();
+      return [r.right,r.bottom,r.width,r.height].map(Math.round);
+    };
+    window.toggle=()=>card.querySelector('button').click();
+    window.seek=f=>{
+      for(const a of card.getAnimations({subtree:true})) {
+        a.pause();
+        a.currentTime=f*a.effect.getTiming().duration;
+      }
+      return pose();
+    };
+  })()`);
+  const start = await tab.evaluate('pose()');
+  assert.deepEqual(await tab.evaluate('toggle(); seek(0)'), start);
+  const mid = await tab.evaluate('seek(.2)');
+  assert.deepEqual(mid.slice(0,2),start.slice(0,2));
+  assert.ok(mid[2]>150 && mid[2]<240 && mid[3]>start[3]);
+  assert.deepEqual(await tab.evaluate('toggle(); seek(0)'),mid);
+  assert.ok((await tab.evaluate('seek(.3)'))[2]<mid[2]);
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  assert.deepEqual(await tab.evaluate('toggle(); [pose()[2],card.getAnimations({subtree:true}).length]'),[240,0]);
+  await tab.evaluate('pane.dispose()');
+});
+
 test('a zoomed widget moves and resizes locally, committing only on release', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `
     export default function init() {}
     export function web_open_app() {
-      window.writes=[];
+      window.writes??=[];
       return JSON.stringify({ok:true,handle:1,body:
         '<div class="w-root"><div class="w-layer" style="width:660px;height:440px;transform:scale(.75);transform-origin:top left">' +
         '<div class="w-panel" data-k="calendar" data-positioned data-movable data-resizable data-sized ' +
         'style="--panel-x:80px;--panel-y:60px;--panel-width:240px">' +
-        '<div class="w-panel-head">Calendar<button>Open</button></div><div class="w-panel-body">Tuesday</div></div></div></div>'});
+        '<div class="w-panel-head">Calendar<button data-k="refresh" data-ev="press">Open</button></div><div class="w-panel-body">Tuesday '+(window.tick?'updated':'')+'</div></div></div></div>'});
     }
-    export function web_act(_, raw) { writes.push(JSON.parse(raw)); return '{"ok":true}'; }
+    export function web_act(_, raw) {
+      const cmd=JSON.parse(raw);
+      if (cmd.key==='refresh') { window.tick=true; return web_open_app(); }
+      writes.push(cmd);
+      return '{"ok":true}';
+    }
     export function web_close_app() {}
   `);
   await tab.evaluate(`(async()=>{
@@ -12184,6 +12236,8 @@ test('a zoomed widget moves and resizes locally, committing only on release', as
     assert.deepEqual(await tab.evaluate('[box().left,box().top,writes.length]'), [x+60,y+30,0]);
   };
   await drag();
+  await tab.evaluate("document.querySelector('[data-k=refresh]').click()");
+  assert.deepEqual(await tab.evaluate('[window.tick,box().left,box().top]'),[true,x+60,y+30]);
   await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await mouse('mouseReleased',x+78,y+44);
   assert.deepEqual(await tab.evaluate('[box().left,box().top,writes.length]'), [x,y,0]);
