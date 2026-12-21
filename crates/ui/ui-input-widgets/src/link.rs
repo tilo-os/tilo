@@ -2,8 +2,10 @@
 //! activated by keyboard (Enter / Space), or triggered by an assistive-technology
 //! `Activate`.
 
-use taffy::{NodeId, Size, Style, TaffyTree};
+use std::sync::Arc;
+use taffy::{AvailableSpace, Dimension, NodeId, Size, Style, TaffyTree};
 use tilo_ui_base::widget::ModelPath;
+use tilo_ui_base::{num::f32_of_f64, richtext::RichTextLayout, text_render::TextWrapMode};
 use tilo_ui_controls::widget::activation::{Act, Targets};
 use vello::kurbo::{Affine, Line, Point, Rect, Stroke};
 use winit::event::WindowEvent;
@@ -21,7 +23,17 @@ use tilo_ui_base::{
 /// adds beside itself, so a menu, a screen reader and an agent find the address to copy.
 const COPY_CHILD: u64 = 0;
 
+// Keep line geometry only for links that need it. Hover and keyboard focus
+// change the ink but leave the shaped label alone.
+struct WrappedLabel {
+    width: u32,
+    epoch: Arc<()>,
+    layout: RichTextLayout,
+    lines: Vec<(f32, f32, f32, f32)>,
+}
+
 pub struct Link {
+    wrapped: Option<Box<WrappedLabel>>,
     props: LinkProps,
     style: TextStyle,
     rect: Rect,
@@ -41,6 +53,7 @@ impl Link {
     /// A link whose visible text is the URL itself.
     pub fn new(url: &str) -> Self {
         Self {
+            wrapped: None,
             props: LinkProps {
                 url: url.to_string(),
                 label: Some(url.to_string()),
@@ -92,6 +105,7 @@ impl Link {
     /// The URL is still what opens and what the accessible value reports.
     #[must_use]
     pub fn with_label(mut self, label: &str) -> Self {
+        self.wrapped = None;
         self.props.label = Some(label.to_owned());
         self
     }
@@ -100,6 +114,7 @@ impl Link {
     /// around it.
     #[must_use]
     pub fn with_text_role(mut self, role: TextRole) -> Self {
+        self.wrapped = None;
         self.props.role = role;
         self.style = tilo_ui_base::tokens::typography::stock().style(role);
         self
@@ -122,6 +137,7 @@ impl Link {
     /// Show another address in place.
     pub fn set_url(&mut self, url: &str) {
         let was_its_own_label = self.label_text() == self.props.url.as_str();
+        self.wrapped = None;
         url.clone_into(&mut self.props.url);
         if was_its_own_label {
             self.props.label = Some(url.to_owned());
@@ -131,6 +147,7 @@ impl Link {
 
     /// Say something else in place.
     pub fn set_label(&mut self, label: &str) {
+        self.wrapped = None;
         self.props.label = Some(label.to_owned());
         self.dirty = true;
     }
@@ -264,17 +281,23 @@ impl Widget for Link {
         theme: &Theme,
         node_map: &mut std::collections::HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
-        let mut style = theme.text(self.props.role);
+        let mut style = theme
+            .text(self.props.role)
+            .with_wrap_mode(TextWrapMode::WordOrGlyph);
         if self.label_text() == self.props.url {
             style = style.with_kind(tilo_ui_base::text_render::TextKind::Url);
         }
         if style != self.style {
+            self.wrapped = None;
             self.style = style;
             self.dirty = true;
         }
         let style = Style {
             size: Size::auto(),
-            flex_shrink: 0.0,
+            min_size: Size {
+                width: Dimension::length(self.touch_side()),
+                height: Dimension::auto(),
+            },
             flex_grow: 0.0,
             ..Default::default()
         };
@@ -283,17 +306,26 @@ impl Widget for Link {
 
     fn measure(
         &mut self,
-        _known: taffy::Size<Option<f32>>,
-        _available: taffy::Size<taffy::AvailableSpace>,
+        known: taffy::Size<Option<f32>>,
+        available: taffy::Size<taffy::AvailableSpace>,
         text_renderer: &mut TextRenderer,
     ) -> taffy::Size<f32> {
-        let (w, h) = text_renderer.measure_style(self.label_text(), None, &self.style);
+        let width = known
+            .width
+            .or(match available.width {
+                AvailableSpace::Definite(w) => Some(w),
+                AvailableSpace::MinContent | AvailableSpace::MaxContent => None,
+            })
+            .filter(|w| *w > 0.);
+        let (w, h) = text_renderer.measure_style(self.label_text(), width, &self.style);
         // Adjacent links such as Call and Text must reserve their touch
         // targets before the row wraps. Expanding after layout alone can
         // put a tap inside both links.
         let side = self.touch_side();
         taffy::Size {
-            width: (w + 0.1).max(side),
+            // A fractional intrinsic width can round down at paint time and
+            // strand the last glyph of a short action on a second line.
+            width: w.ceil().min(width.unwrap_or(f32::INFINITY)).max(side),
             height: h.max(side),
         }
     }
@@ -335,37 +367,63 @@ impl Widget for Link {
         } else {
             ink
         };
-        let style = theme.text(self.props.role);
-        let (tw, th) = text_renderer.measure_style(self.label_text(), None, &style);
+        let width = f32_of_f64(self.rect.width());
+        if width <= 0. {
+            return;
+        }
+        let label = self.label_text();
+        let (tw, th) = text_renderer.measure_style(label, Some(width), &self.style);
         let (tw, th) = (f64::from(tw), f64::from(th));
-        // Centre short labels within the reserved square. Longer links
-        // still start at the field edge, even in a stretched column.
         let side = f64::from(self.touch_side());
         let x0 = self.rect.x0 + (side.min(self.rect.width()) - tw).max(0.0) * 0.5;
         let y0 = self.rect.y0 + (side.min(self.rect.height()) - th).max(0.0) * 0.5;
-
-        text_renderer.draw_style(
-            scene,
-            self.label_text(),
-            color,
-            transform * Affine::translate((x0, y0)),
-            None,
-            &style,
-        );
-
-        let uy = y0 + th - 1.5;
-        let stroke_w = if self.pointer.hovered().is_some() {
+        let origin = transform * Affine::translate((x0, y0));
+        let stroke = Stroke::new(if self.pointer.hovered().is_some() {
             1.6
         } else {
             1.0
+        });
+        let underline = |scene: &mut vello::Scene, left, right, bottom: f64| {
+            let y = bottom - 1.5;
+            scene.stroke(
+                &stroke,
+                origin,
+                color,
+                None,
+                &Line::new((left, y), (right, y)),
+            );
         };
-        scene.stroke(
-            &Stroke::new(stroke_w),
-            transform,
-            color,
-            None,
-            &Line::new((x0, uy), (x0 + tw, uy)),
-        );
+        if th > f64::from(self.style.line_height_px()) + 0.5 {
+            if self.wrapped.as_ref().is_none_or(|cached| {
+                cached.width != width.to_bits()
+                    || !Arc::ptr_eq(&cached.epoch, text_renderer.layout_epoch())
+            }) {
+                let emoji = text_renderer.browser_color_emoji_installed();
+                let layout = RichTextLayout::shape_plain_browser(
+                    &mut text_renderer.font_system,
+                    label,
+                    &self.style,
+                    Some(width),
+                    emoji,
+                );
+                text_renderer.note_browser_rich_layout(&layout);
+                self.wrapped = Some(Box::new(WrappedLabel {
+                    width: width.to_bits(),
+                    epoch: Arc::clone(text_renderer.layout_epoch()),
+                    lines: layout.selection_rects(0, label.len()),
+                    layout,
+                }));
+            }
+            if let Some(wrapped) = &self.wrapped {
+                text_renderer.draw_rich(scene, &wrapped.layout, origin, color);
+                for &(left, _, right, bottom) in &wrapped.lines {
+                    underline(scene, f64::from(left), f64::from(right), f64::from(bottom));
+                }
+            }
+        } else {
+            text_renderer.draw_style(scene, label, color, origin, Some(width), &self.style);
+            underline(scene, 0., tw, th);
+        }
 
         if self.is_focused && tilo_ui_base::focus_visible::shown() {
             // The ring every control wears, round the words.
@@ -585,6 +643,7 @@ impl Described for Link {
     fn set_props(&mut self, props: LinkProps) -> bool {
         self.click = props.activate.clone().handler();
         self.style = tilo_ui_base::tokens::typography::stock().style(props.role);
+        self.wrapped = None;
         self.props = props;
         self.dirty = true;
         true
@@ -646,6 +705,53 @@ mod tests {
 
             renders_as_a_link_in_the_accessibility_tree();
             hovered_link_requests_the_pointer_cursor();
+        }
+
+        phase a_long_mailbox_wraps_inside_its_column_and_keeps_one_destination;
+        {
+            let label = "alexandra.fernandez.montgomery@engineering.example.org";
+            let url = format!("mailto:{label}");
+            let mut link = Link::new(&url).with_label(label);
+            let mut text = TextRenderer::new();
+            let theme = Theme::dark();
+            let presence = tilo_ui_base::presence::PresenceCtx::default();
+            link.build_layout(&mut TaffyTree::new(), &theme, &mut std::collections::HashMap::new());
+            for width in [240., 130., 700.] {
+                let size = link.measure(
+                    Size { width: Some(width), height: None },
+                    Size { width: AvailableSpace::Definite(width), height: AvailableSpace::MaxContent },
+                    &mut text,
+                );
+                assert!(size.width <= width);
+                link.apply_layout_external(Rect::new(0., 0., f64::from(width), f64::from(size.height)));
+                link.draw(&mut tilo_ui_base::draw::DrawCtx::new(
+                    &mut vello::Scene::new(), Affine::IDENTITY, &mut text, &theme, presence.draw_env(),
+                ));
+                let (_, single) = text.measure_style(label, None, &theme.text(TextRole::Body));
+                assert_eq!(size.height > single + 0.5, width < 700.);
+                if width < 700. {
+                    let layout = &link.wrapped.as_ref().expect("wrapped address").layout;
+                    assert!(layout.width() <= width && layout.height() <= size.height + 0.5);
+                    let last = Point::new(1., f64::from(size.height) - 1.);
+                    assert_eq!(link.cursor_shape(last), Some(winit::window::CursorIcon::Pointer));
+                }
+            }
+            let services = tilo_process_services::process::ProcessServices::null();
+            tilo_process_services::process::scoped(&services, || link.activate());
+            assert_eq!(link.last_activated(), Some(url.as_str()));
+        }
+
+        phase short_actions_stay_on_one_line_at_their_rounded_width;
+        {
+            let mut text = TextRenderer::new();
+            for label in ["Call", "Text", "Write", "Anrufen"] {
+                let mut link = Link::new("tel:123").with_label(label);
+                link.build_layout(&mut TaffyTree::new(), &Theme::light(), &mut std::collections::HashMap::new());
+                let available = Size { width: AvailableSpace::MaxContent, height: AvailableSpace::MaxContent };
+                let size = link.measure(Size {width: None, height: None}, available, &mut text);
+                let rounded = link.measure(Size {width: Some(size.width.floor()), height: None}, available, &mut text);
+                assert!(rounded.height <= size.height, "{label} gained an extra line");
+            }
         }
 
         phase an_action_link_runs_its_action_instead_of_opening;

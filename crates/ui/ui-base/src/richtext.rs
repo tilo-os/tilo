@@ -588,10 +588,12 @@ impl RichTextLayout {
         );
         let layout_width = max_width.map(|width| (width - discretionary_hyphen_width).max(0.0));
         buffer.set_size(layout_width, None);
-        buffer.set_wrap(if max_width.is_some() {
-            Wrap::Word
-        } else {
+        buffer.set_wrap(if max_width.is_none() {
             Wrap::None
+        } else if style.wrap_mode == crate::text_render::TextWrapMode::WordOrGlyph {
+            Wrap::WordOrGlyph
+        } else {
+            Wrap::Word
         });
         buffer.shape_until_scroll(fs, false);
         if style.wrap_mode == crate::text_render::TextWrapMode::Balance
