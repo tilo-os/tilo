@@ -111,6 +111,64 @@ view inbox(i: Inbox) {
         }
     }
 
+    #[test]
+    fn a_displayed_case_label_uses_its_declaration_without_changing_comparisons() {
+        let app = App::compile(
+            r##"app so.tilo.docks "Docks"
+
+enum Edge {
+    /// Left
+    left
+    /// Right
+    right
+}
+
+type Dock {
+    edge: Edge = .left
+}
+
+root Dock
+
+default view dock for Dock
+
+view dock(d: Dock) {
+    let title = d.edge.label()
+    ui.Text(title)
+    ui.Text(if d.edge.label() == "Left" { d.edge.name() } else { "wrong edge" })
+}
+
+view summary(d: Dock) {
+    let edge = d.edge.label()
+    row("Dock", value: "#1 · {edge}")
+}
+"##,
+            &[],
+        );
+        let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
+        app.load(&rt);
+        let reader = Speaking::new("de-DE");
+        let id = tilolang::messages::key_of(&app.meta().enums[0].variants[0].id);
+        rt.set_words(reader.clone());
+        reader.add(&[("de-DE".to_owned(), format!("{id} = Links\n"))]);
+        let dock = rt.create("Dock").unwrap();
+        let mut view = rt
+            .open_view(&me(), &app.view("dock"), vec![Value::resource(&dock)])
+            .unwrap();
+        view.poll_patches().unwrap();
+        let lines = of_kind(view.tree(), "ui.Text")
+            .into_iter()
+            .map(|node| text_prop(node, "value"))
+            .collect::<Vec<_>>();
+        assert_eq!(lines, ["Links", "left"]);
+
+        let mut summary = rt
+            .open_view(&me(), &app.view("summary"), vec![Value::resource(&dock)])
+            .unwrap();
+        summary.poll_patches().unwrap();
+        let row = of_kind(summary.tree(), "ui.ListRow")[0];
+        assert_eq!(text_prop(row, "value"), "#1 · Links");
+    }
+
     /// `std.quote(words)` sets them between the marks the reader's language quotes in: the
     /// source's `“Ada”`, a German reader's `„Ada“`, and the source's marks where a catalogue
     /// holds none.

@@ -5761,7 +5761,11 @@ impl Checker<'_> {
             }
             (Ty::Enum(key), "label" | "icon" | "tone" | "name") if args.is_empty() => {
                 let key = key.clone();
-                self.enum_method(r, &key, m).unwrap_or_else(Ex::error)
+                if m == "label" && self.shows(span) {
+                    self.per_variant(r, &key, Ty::Text, |v| Self::declared_label(&v.id, &v.label))
+                } else {
+                    self.enum_method(r, &key, m).unwrap_or_else(Ex::error)
+                }
             }
             (Ty::List(_) | Ty::Set(_) | Ty::Collection(_), "len") if args.is_empty() => {
                 Ex::host(Imp::ListLen, vec![r], Ty::Int)

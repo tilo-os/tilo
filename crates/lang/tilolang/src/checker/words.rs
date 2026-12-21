@@ -46,6 +46,11 @@ impl Checker<'_> {
             // A `fn` of this package that answers text, called where words are shown: its result is
             // shown, so the literals its body returns are messages of that fn's own declaration.
             ExprKind::Call { callee, .. } => {
+                // A case label can also be compared or stored as data.
+                // Resolve its declaration only where these words are shown.
+                if matches!(&callee.kind, ExprKind::Field { name, .. } if name.name == "label") {
+                    self.shown.insert(value.span);
+                }
                 if let ExprKind::Ident(name) = &callee.kind
                     && self.lookup(name).is_none()
                 {
