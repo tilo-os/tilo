@@ -12935,6 +12935,13 @@
           }
         },
         {
+          "name": "summary",
+          "doc": "One quiet line below the heading while the group is open, even when it has items.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
           "name": "caption",
           "doc": "What the group says while it holds no place, under its heading (\"No projects yet\"): nothing while it holds one.",
           "type": {

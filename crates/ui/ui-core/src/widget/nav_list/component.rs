@@ -55,6 +55,8 @@ pub struct NavSectionProps {
     /// The action that makes another place in the group ("New project"), drawn at the end of
     /// the heading.
     pub add: Option<OfferedAction>,
+    /// One quiet line below the heading while the group is open, even when it has items.
+    pub summary: Option<String>,
     /// What the group says while it holds no place, under its heading ("No projects yet"):
     /// nothing while it holds one.
     pub caption: Option<String>,
@@ -353,6 +355,9 @@ fn place(key: &str, title: Option<String>, items: Vec<NavEntry>, select: Event) 
                 }
                 if section.collapsible {
                     built = built.collapsible();
+                }
+                if let Some(summary) = section.summary {
+                    built = built.summary(summary);
                 }
                 if let Some(caption) = section.caption {
                     built = built.empty_caption(caption);

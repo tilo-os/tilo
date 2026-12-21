@@ -10816,6 +10816,7 @@ test('navigation branches keep independent folds through live updates and sectio
       '<div class="w-nav-tree-children">'+content+'</div></div>';
     const show = name => app.setReading('jobs','<div class="w-nav-section" style="width:260px">' +
       '<div class="w-nav-sec-title"><details class="w-nav-disclosure" open><summary>Chats</summary></details></div>' +
+      '<div class="w-nav-sec-summary">'+name+'</div>' +
       group('Chat',0,group('Proofs',1,'<button class="w-nav-item tree-child" style="--tree-depth:2">'+name+'</button>')) +
       '<div class="w-nav-item-wrap"><button class="w-nav-item">Archive</button></div></div>');
     try {
@@ -10834,7 +10835,10 @@ test('navigation branches keep independent folds through live updates and sectio
       inner.click();
       const updated = visible(leaf()) && leaf().textContent === 'Done' && !leaf().getAnimations().length;
       app.surface.querySelector('summary').click();
-      const section = !visible(outer) && !visible(app.surface.querySelector('.w-nav-item-wrap'));
+      show('Updated');
+      const note = app.surface.querySelector('.w-nav-sec-summary');
+      const section = !visible(outer) && !visible(app.surface.querySelector('.w-nav-item-wrap')) &&
+        !visible(note) && note.textContent === 'Updated';
       return {hit,indented,closed,nested,updated,section};
     } finally { app.dispose(); }
   })()`);

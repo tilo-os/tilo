@@ -113,6 +113,15 @@ impl NavPaint {
             NavRowKind::Item { spec, .. } => {
                 nav_item_height(theme, spec.secondary.is_some(), spec.level.is_some())
             }
+            NavRowKind::Caption { summary: true, .. } => {
+                if rail {
+                    0.0
+                } else {
+                    f64::from(
+                        theme.text(TextRole::Caption).line_height_px() + theme.tokens.spacing.s1,
+                    )
+                }
+            }
             NavRowKind::Caption { .. } if rail => f64::from(theme.tokens.spacing.s3),
             NavRowKind::Caption { .. } => nav_row_height(theme),
             NavRowKind::Pending { .. } if rail => nav_rail_row_height(theme),
@@ -699,8 +708,14 @@ impl Widget for NavRow {
                 paint_nav_pending(scene, transform, text, theme, self.rect);
                 NavPose::of(look)
             }
-            NavRowKind::Caption { caption, .. } if !paint.rail => {
-                paint_nav_caption(scene, transform, text, theme, self.rect, caption);
+            NavRowKind::Caption {
+                caption, swatch, ..
+            } if !paint.rail => {
+                let mut rect = self.rect;
+                if *swatch {
+                    rect.x0 += f64::from(theme.tokens.metrics.icon_sm + theme.tokens.spacing.s1);
+                }
+                paint_nav_caption(scene, transform, text, theme, rect, caption);
                 NavPose::of(look)
             }
             _ => NavPose::of(look),

@@ -75,8 +75,13 @@ pub enum NavRowKind {
         editable: bool,
         semantic_key: Option<String>,
     },
-    /// The one quiet line an empty section shows ("No drafts").
-    Caption { id: String, caption: String },
+    /// A short summary beneath the heading or a message in place of an empty list.
+    Caption {
+        id: String,
+        caption: String,
+        summary: bool,
+        swatch: bool,
+    },
     /// A row in place of an item still being read.
     Pending { id: String },
 }
@@ -438,6 +443,17 @@ pub(crate) fn build(sections: &[NavSection], query: &str, state: &NavState) -> N
                 },
             });
         }
+        if open && let Some(summary) = section.summary.as_ref().filter(|s| !s.trim().is_empty()) {
+            model.push(NavRowData {
+                key: format!("summary:{}", section.id),
+                kind: NavRowKind::Caption {
+                    id: section.id.clone(),
+                    caption: summary.clone(),
+                    summary: true,
+                    swatch: section.tone.is_some(),
+                },
+            });
+        }
         if section.items.is_empty() {
             if section.pending > 0 {
                 if open {
@@ -458,6 +474,8 @@ pub(crate) fn build(sections: &[NavSection], query: &str, state: &NavState) -> N
                     kind: NavRowKind::Caption {
                         id: section.id.clone(),
                         caption: caption.clone(),
+                        summary: false,
+                        swatch: false,
                     },
                 });
             }

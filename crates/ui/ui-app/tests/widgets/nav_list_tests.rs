@@ -1031,6 +1031,31 @@ fn expansion_is_set_reported_and_ensured() {
 }
 
 #[test]
+fn a_section_summary_folds_with_its_places_and_refreshes_without_reopening() {
+    let accounts = |summary: &str| {
+        vec![
+            NavSection::new("work", "Work", vec![NavItem::new("team", "Team")])
+                .collapsible()
+                .summary(summary),
+        ]
+    };
+    let mut h = harness(NavList::new(accounts("12 events")), Theme::dark());
+    let list = h.root::<NavList>();
+    assert_eq!(shown_labels(list), ["Work", "12 events", "Team"]);
+    let at = list.row_rect("work").expect("heading").center();
+    click_at(&mut h, at.x, at.y);
+    h.root_mut::<NavList>().set_sections(accounts("15 events"));
+    h.relayout_at((280, 360)).expect("refresh");
+    assert_eq!(shown_labels(h.root::<NavList>()), ["Work"]);
+    click_at(&mut h, at.x, at.y);
+    h.relayout_at((280, 360)).expect("open");
+    assert_eq!(
+        shown_labels(h.root::<NavList>()),
+        ["Work", "15 events", "Team"]
+    );
+}
+
+#[test]
 fn a_group_with_no_places_says_its_caption() {
     use tilo_ui_app::widget::{NavEntry, NavItemProps, NavListProps, NavSectionProps};
     use tilo_ui_base::component::Described;

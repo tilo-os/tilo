@@ -34,6 +34,7 @@ pub struct NavSection {
     /// A trailing action on the header (usually "New …" with
     /// [`Icon::Plus`]); reported through [`NavList::on_section_action`].
     pub trailing_action: Option<NavAction>,
+    pub summary: Option<String>,
     pub empty_caption: Option<String>,
     pub pending: u8,
     pub filterable: bool,
@@ -62,6 +63,7 @@ impl NavSection {
             collapsible: false,
             collapsed: false,
             trailing_action: None,
+            summary: None,
             empty_caption: None,
             pending: 0,
             filterable: false,
@@ -93,6 +95,13 @@ impl NavSection {
     #[must_use]
     pub fn trailing_action(mut self, action: NavAction) -> Self {
         self.trailing_action = Some(action);
+        self
+    }
+
+    /// A summary below the heading, shown with the open section's contents.
+    #[must_use]
+    pub fn summary(mut self, summary: impl Into<String>) -> Self {
+        self.summary = Some(summary.into());
         self
     }
 

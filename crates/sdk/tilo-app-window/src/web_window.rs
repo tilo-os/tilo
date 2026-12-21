@@ -1566,6 +1566,18 @@ impl WebWindow {
                     }
                     out.push_str("</div>");
                 }
+                if let Some(summary) = node
+                    .props
+                    .get("summary")
+                    .and_then(wire_text)
+                    .filter(|s| !s.trim().is_empty())
+                {
+                    let _ = write!(
+                        out,
+                        r#"<div class="w-nav-sec-summary">{}</div>"#,
+                        escape(summary)
+                    );
+                }
                 let section_children: Vec<&Node> = node
                     .children
                     .iter()
@@ -4601,6 +4613,9 @@ mod tests {
         section
             .props
             .insert("title".into(), WireVal::Text("Chats".into()));
+        section
+            .props
+            .insert("summary".into(), WireVal::text("Work & <home>"));
         section.children = vec![
             make_nav_item("/chat", "Main chat", None),
             make_nav_item("/other-root", "Second root", None),
@@ -4629,6 +4644,10 @@ mod tests {
         });
 
         let html = win.render();
+        let summary = html
+            .find("Work &amp; &lt;home&gt;")
+            .expect("escaped summary");
+        assert!(summary < html.find("Main chat").expect("first place"));
         assert!(html.contains("data-theme=\"dark\""), "HTML: {html}");
         assert!(
             html.contains(r#"data-tree-depth="0""#)

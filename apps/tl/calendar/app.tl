@@ -2946,126 +2946,145 @@ view window(c: Calendars) {
             }
         }
         sidebar: {
-            ui.Scroll(fill_height: true) {
-                stack(gap: .related) {
-                    stack(align: .center, padding: .related) {
-                        ui.DatePicker(
-                            bind: picked,
-                            label: std.say("Mini month"),
-                            navigator: true,
-                            marked: marked_days,
-                        ) {
-                            on change(at): go_to_day(c, at)
-                        }
-                    }
-                    ui.NavList(selected: place) {
-                        ui.NavItem("day", std.say("Day"), icon: .calendar) {
-                            on select: set(place, "day")
-                        }
-                        ui.NavItem("week", std.say("Week"), icon: .columns_2) {
-                            on select: set(place, "week")
-                        }
-                        ui.NavItem("month", std.say("Month"), icon: .calendar) {
-                            on select: set(place, "month")
-                        }
-                        ui.NavItem("agenda", std.say("Agenda"), icon: .list) {
-                            on select: set(place, "agenda")
-                        }
-                        ui.NavItem("tasks", std.say("Tasks"), icon: .list_checks) {
-                            on select: set(place, "tasks")
-                        }
-                        if place == "tasks" {
-                            ui.NavSection(std.say("Calendar tasks")) {
-                                ui.NavItem(
-                                    "inbox",
-                                    std.say("Inbox"),
-                                    icon: .inbox,
-                                    count: c.tasks.matching(Task.inbox).len(),
-                                ) {
-                                    on select: set(smart, "inbox").then(set(task_project, .none))
-                                }
-                                ui.NavItem(
-                                    "today",
-                                    std.say("Today"),
-                                    icon: .star,
-                                    count: c.tasks.matching(Task.today).len(),
-                                ) {
-                                    on select: set(smart, "today").then(set(task_project, .none))
-                                }
-                                ui.NavItem(
-                                    "upcoming",
-                                    std.say("Upcoming"),
-                                    icon: .calendar,
-                                    count: c.tasks.matching(Task.upcoming).len(),
-                                ) {
-                                    on select: set(smart, "upcoming").then(set(task_project, .none))
-                                }
-                                ui.NavItem("done", std.say("Done"), icon: .circle_check) {
-                                    on select: set(smart, "done").then(set(task_project, .none))
-                                }
+            stack(fill: true, gap: .none) {
+                ui.Scroll(fill: 1.0, fill_height: true) {
+                    stack(gap: .related) {
+                        stack(align: .center, padding: .related) {
+                            ui.DatePicker(
+                                bind: picked,
+                                label: std.say("Mini month"),
+                                navigator: true,
+                                marked: marked_days,
+                            ) {
+                                on change(at): go_to_day(c, at)
                             }
-                            ui.NavSection(std.say("Projects"), add: new_project(c)) {
-                                for p in c.projects.sort_by(x -> x.order) {
+                        }
+                        ui.NavList(selected: place) {
+                            ui.NavItem("day", std.say("Day"), icon: .calendar) {
+                                on select: set(place, "day")
+                            }
+                            ui.NavItem("week", std.say("Week"), icon: .columns_2) {
+                                on select: set(place, "week")
+                            }
+                            ui.NavItem("month", std.say("Month"), icon: .calendar) {
+                                on select: set(place, "month")
+                            }
+                            ui.NavItem("agenda", std.say("Agenda"), icon: .list) {
+                                on select: set(place, "agenda")
+                            }
+                            ui.NavItem("tasks", std.say("Tasks"), icon: .list_checks) {
+                                on select: set(place, "tasks")
+                            }
+                            if place == "tasks" {
+                                ui.NavSection(std.say("Calendar tasks")) {
                                     ui.NavItem(
-                                        p.id(),
-                                        p.name,
-                                        icon: .folder,
-                                        item: p,
-                                        count: open_in(c, p),
+                                        "inbox",
+                                        std.say("Inbox"),
+                                        icon: .inbox,
+                                        count: c.tasks.matching(Task.inbox).len(),
                                     ) {
-                                        on select: set(task_project, .some(p))
+                                        on select: set(smart, "inbox")
+                                            .then(
+                                                set(task_project, .none),
+                                            )
+                                    }
+                                    ui.NavItem(
+                                        "today",
+                                        std.say("Today"),
+                                        icon: .star,
+                                        count: c.tasks.matching(Task.today).len(),
+                                    ) {
+                                        on select: set(smart, "today")
+                                            .then(
+                                                set(task_project, .none),
+                                            )
+                                    }
+                                    ui.NavItem(
+                                        "upcoming",
+                                        std.say("Upcoming"),
+                                        icon: .calendar,
+                                        count: c.tasks.matching(Task.upcoming).len(),
+                                    ) {
+                                        on select: set(smart, "upcoming")
+                                            .then(
+                                                set(task_project, .none),
+                                            )
+                                    }
+                                    ui.NavItem("done", std.say("Done"), icon: .circle_check) {
+                                        on select: set(smart, "done").then(set(task_project, .none))
+                                    }
+                                }
+                                ui.NavSection(std.say("Projects"), add: new_project(c)) {
+                                    for p in c.projects.sort_by(x -> x.order) {
+                                        ui.NavItem(
+                                            p.id(),
+                                            p.name,
+                                            icon: .folder,
+                                            item: p,
+                                            count: open_in(c, p),
+                                        ) {
+                                            on select: set(task_project, .some(p))
+                                        }
                                     }
                                 }
                             }
-                        }
-                        // The calendars: the workspace's own under their own heading, each account's
-                        // under the account it comes from, so a window of several accounts says which
-                        // calendar is whose. A calendar kept out of the window says so under its name,
-                        // and its menu shows it again.
-                        ui.NavSection(std.say("Calendars"), add: new_calendar(c)) {
-                            ui.NavItem("all", std.say("All calendars"), icon: .calendar) {
-                                on select: set(chosen, .none)
-                            }
-                            for k in c.calendars.filter(k -> k.account == "") {
-                                calendar_place(c, k, chosen, hidden)
-                            }
-                        }
-                        for a in c.accounts {
-                            // The account's heading wears the colour of the first calendar it holds, so
-                            // a window of several accounts says which colour is whose. A toolkit prop's
-                            // enum has no name in the language, so the chain is written here too.
-                            let first_color = c.calendars.find(k -> k.account == a.key)?.color ?? ""
-                            ui.NavSection(
-                                account_heading(a),
-                                tone: if first_color == "emerald" {
-                                    .third
-                                } else if first_color == "amber" {
-                                    .second
-                                } else if first_color == "red" {
-                                    .sixth
-                                } else if first_color == "blue" {
-                                    .seventh
-                                } else if first_color == "violet" {
-                                    .fourth
-                                } else if first_color == "slate" {
-                                    .neutral
-                                } else if first_color == "indigo" { .first } else { .neutral },
-                            ) {
-                                for k in c.calendars.filter(k -> k.account == a.key) {
+                            // The calendars: the workspace's own under their own heading, each account's
+                            // under the account it comes from, so a window of several accounts says which
+                            // calendar is whose. A calendar kept out of the window says so under its name,
+                            // and its menu shows it again.
+                            ui.NavSection(std.say("Calendars"), add: new_calendar(c)) {
+                                ui.NavItem("all", std.say("All calendars"), icon: .calendar) {
+                                    on select: set(chosen, .none)
+                                }
+                                for k in c.calendars.filter(k -> k.account == "") {
                                     calendar_place(c, k, chosen, hidden)
                                 }
                             }
-                        }
-                        // The accounts' own settings stand here, in the window they feed: a calendar
-                        // account is added, signed in again or removed without leaving Calendar.
-                        ui.NavItem("accounts", std.say("Calendar accounts"), icon: .settings) {
-                            on select: set(place, "accounts")
-                        }
-                        if hidden != "" {
-                            ui.NavItem("show-all", std.say("Show all calendars"), icon: .eye) {
-                                on select: show_all_calendars(c)
+                            for a in c.accounts {
+                                // The account's heading wears the colour of the first calendar it holds, so
+                                // a window of several accounts says which colour is whose. A toolkit prop's
+                                // enum has no name in the language, so the chain is written here too.
+                                let first_color = c.calendars.find(k -> k.account == a.key)?.color
+                                    ?? ""
+                                ui.NavSection(
+                                    account_name(a),
+                                    summary: account_summary(a),
+                                    item: a,
+                                    collapsible: true,
+                                    tone: if first_color == "emerald" {
+                                        .third
+                                    } else if first_color == "amber" {
+                                        .second
+                                    } else if first_color == "red" {
+                                        .sixth
+                                    } else if first_color == "blue" {
+                                        .seventh
+                                    } else if first_color == "violet" {
+                                        .fourth
+                                    } else if first_color == "slate" {
+                                        .neutral
+                                    } else if first_color == "indigo" {
+                                        .first
+                                    } else { .neutral },
+                                ) {
+                                    for k in c.calendars.filter(k -> k.account == a.key) {
+                                        calendar_place(c, k, chosen, hidden)
+                                    }
+                                }
+                            }
+                            if hidden != "" {
+                                ui.NavItem("show-all", std.say("Show all calendars"), icon: .eye) {
+                                    on select: show_all_calendars(c)
+                                }
                             }
                         }
+                    }
+                }
+                // Keep account settings within reach even with many calendars.
+                divider()
+                ui.NavList(selected: place) {
+                    ui.NavItem("accounts", std.say("Calendar accounts"), icon: .settings) {
+                        on select: set(place, "accounts")
                     }
                 }
             }
@@ -3269,12 +3288,11 @@ fn account_name(a: Account) -> Text {
     if a.name != "" { a.name } else { a.address }
 }
 
-/// The heading of an account's calendars: its name, and what its last sync brought in, so the
-/// window says the server was heard from even when its calendars changed nothing on screen.
-fn account_heading(a: Account) -> Text {
+/// The last sync's counts stay separate from the account name so both remain readable.
+fn account_summary(a: Account) -> Option<Text> {
     if a.calendars > 0 or a.events > 0 {
-        "{account_name(a)} · {calendars_word(a.calendars)}, {events_word(a.events)}"
-    } else { account_name(a) }
+        .some("{calendars_word(a.calendars)}, {events_word(a.events)}")
+    } else { .none }
 }
 
 /// How many calendars, in the person's words: one is a calendar, more are calendars.

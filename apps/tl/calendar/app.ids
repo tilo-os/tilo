@@ -114,9 +114,9 @@ Task.project = en7w5zf7
 Task.remind = 2o4hdoux
 Task.title = r2vx64eh
 account_address = 5vvcihok
-account_heading = 7cvpzfju
 account_name = ld6eioca
 account_notices = kergju7m
+account_summary = 7cvpzfju
 add_category@Event = yollo4f5
 add_category@Event~present = wuqfd7rq
 add_step@Calendars = tvabo7ia
@@ -444,6 +444,7 @@ zone_label = ihrhmwdi
 zone_of = pbd7qoaj
 
 # retired
+account_heading = 7cvpzfju
 event_body.zone = p2tsl5xc
 quick_add_sheet = yv6ynvhp
 quick_said = rbpe5fsh
