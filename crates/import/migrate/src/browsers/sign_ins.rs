@@ -66,15 +66,19 @@ pub fn sign_ins(profile: &BrowserProfile, now: i64) -> Result<Vec<Cookie>, Login
 /// labels, which is what a person counts.
 #[must_use]
 pub fn site_count(cookies: &[Cookie]) -> usize {
+    count_new_sites(cookies, &mut BTreeSet::new())
+}
+
+/// Count a site only once across cookie batches and dedicated service windows.
+pub(crate) fn count_new_sites(cookies: &[Cookie], seen: &mut BTreeSet<String>) -> usize {
     cookies
         .iter()
-        .map(|cookie| {
+        .filter(|cookie| {
             let mut labels: Vec<&str> = cookie.domain.rsplit('.').take(2).collect();
             labels.reverse();
-            labels.join(".")
+            seen.insert(labels.join("."))
         })
-        .collect::<BTreeSet<_>>()
-        .len()
+        .count()
 }
 
 /// The sessions `cookies` are kept as: one for each service Tilo opens in a window of its own

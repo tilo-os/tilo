@@ -504,7 +504,7 @@ action undo(g: Migration, r: Run) (icon: .undo_2, did: "took a run back") {
 
 /// What the last run brought in, as a person reads it: "120 contacts, 3 accounts".
 fn brought_said(g: Migration) -> Text {
-    g.brought.map(c -> "{c.count} {c.kind}").join(", ")
+    g.brought.map(c -> "{c.count} {c.kind}").join(", ")
 }
 
 /// The item `x` sits under, when it sits under one.
@@ -955,7 +955,7 @@ view run_status(g: Migration) {
         if not g.brought.is_empty() or g.already_there > 0 {
             ui.Facts {
                 for c in g.brought {
-                    ui.Fact("{c.count} {c.kind}")
+                    ui.Fact("{c.count} {c.kind}")
                 }
                 if g.already_there > 0 {
                     ui.Fact("{g.already_there} already here")

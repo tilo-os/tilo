@@ -369,6 +369,9 @@ fn account_suggestions_follow_imported_sign_ins_and_skip_other_profiles() {
     assert!(suggestions().is_empty());
     let first = run(&migrations, "start", json!({"source":"browsers"}));
     assert_eq!(value(&first)["state"], "complete");
+    // Slack has its own window and is also in Browser. Firefox's other
+    // two sites share a single Browser session with it.
+    assert_eq!(value(&first)["brought"]["sign-ins"], 3);
     let offered = suggestions();
     assert_eq!(offered.len(), 1);
     assert_eq!(offered[0]["title"], "Google");
@@ -388,6 +391,8 @@ fn account_suggestions_follow_imported_sign_ins_and_skip_other_profiles() {
     ));
     let second = run(&migrations, "start", json!({"source":"browsers"}));
     assert_eq!(value(&second)["state"], "complete");
+    assert_eq!(value(&second)["already_there"], 3);
+    assert_eq!(value(&second)["brought"]["sign-ins"], 4);
     let again = suggestions();
     let mut names: Vec<_> = again[offered.len()..]
         .iter()

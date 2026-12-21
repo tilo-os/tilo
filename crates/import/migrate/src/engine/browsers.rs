@@ -535,6 +535,47 @@ fn for_browser(piece: &ImportBundle, part: &str, folders: &BTreeMap<String, Stri
     value.to_string()
 }
 
+/// Each batch has one stable journal key, but its receipt counts the
+/// individual rows delivered to Browser, including on a repeat import.
+fn land_pages(
+    key: &str,
+    held: &Read,
+    wants: impl Fn(&str) -> bool,
+    lander: &mut Lander<'_>,
+) -> Result<()> {
+    for (part, bundle, action) in [
+        ("bookmarks", &held.bookmarks, IMPORT_BOOKMARKS),
+        ("history", &held.history, IMPORT_HISTORY),
+    ] {
+        let Some(bundle) = bundle.as_ref().filter(|_| wants(part)) else {
+            continue;
+        };
+        lander.open("browser");
+        let folders = if part == "bookmarks" {
+            folders_of(bundle)
+        } else {
+            BTreeMap::new()
+        };
+        for (index, piece) in pieces(bundle)?.iter().enumerate() {
+            let (kind, count) = if part == "bookmarks" {
+                ("bookmarks", bookmark_count(piece))
+            } else {
+                ("pages of history", history_count(piece))
+            };
+            let encoded = for_browser(piece, part, &folders);
+            let named = format!(
+                "{key}/{part}/{index}/{}",
+                blake3::hash(encoded.as_bytes()).to_hex()
+            );
+            lander.once_of(&named, kind, count, |workspace, invocation| {
+                workspace.act(invocation, action, json!({"bundle": encoded}))?;
+                Ok(Landed::One)
+            })?;
+        }
+    }
+    Ok(())
+}
+
 /// Bring the chosen parts of each chosen profile over, each a step of the lander's invocation.
 ///
 /// # Errors
@@ -559,39 +600,7 @@ pub fn land(home: &Path, config: &Path, review: &Review, lander: &mut Lander<'_>
             continue;
         }
         let held = read(&profile, wants);
-        if wants("bookmarks")
-            && let Some(bundle) = &held.bookmarks
-        {
-            lander.open("browser");
-            let folders = folders_of(bundle);
-            for (index, piece) in pieces(bundle)?.iter().enumerate() {
-                let encoded = for_browser(piece, "bookmarks", &folders);
-                let named = format!(
-                    "{key}/bookmarks/{index}/{}",
-                    blake3::hash(encoded.as_bytes()).to_hex()
-                );
-                lander.once(&named, "bookmark imports", |workspace, invocation| {
-                    workspace.act(invocation, IMPORT_BOOKMARKS, json!({"bundle": encoded}))?;
-                    Ok(Landed::One)
-                })?;
-            }
-        }
-        if wants("history")
-            && let Some(bundle) = &held.history
-        {
-            lander.open("browser");
-            for (index, piece) in pieces(bundle)?.iter().enumerate() {
-                let encoded = for_browser(piece, "history", &BTreeMap::new());
-                let named = format!(
-                    "{key}/history/{index}/{}",
-                    blake3::hash(encoded.as_bytes()).to_hex()
-                );
-                lander.once(&named, "history imports", |workspace, invocation| {
-                    workspace.act(invocation, IMPORT_HISTORY, json!({"bundle": encoded}))?;
-                    Ok(Landed::One)
-                })?;
-            }
-        }
+        land_pages(&key, &held, wants, lander)?;
         if wants("passwords") {
             let logins = held.logins.as_deref().map_err(|why| {
                 anyhow!(
@@ -671,6 +680,7 @@ fn land_sign_ins(
     let profile_id = blake3::hash(key.as_bytes()).to_hex();
     let profile_id = profile_id.get(..16).unwrap_or_default();
     let mut part = 0_usize;
+    let mut sites = BTreeSet::new();
     for (service, session) in browsers::sign_ins::sessions(cookies) {
         let (id, title, site) = if service == Service::Web {
             part = part.saturating_add(1);
@@ -696,7 +706,8 @@ fn land_sign_ins(
             "{key}/sign-ins/{id}/{}",
             blake3::hash(encoded.as_bytes()).to_hex()
         );
-        lander.once(&named, "website sign-ins", |workspace, _| {
+        let count = browsers::sign_ins::count_new_sites(&session, &mut sites);
+        lander.once_of(&named, "sign-ins", count, |workspace, _| {
             workspace.person(
                 super::thunderbird::MAIL_ACCOUNTS,
                 ADD_WEBSITE_SESSION,
@@ -763,7 +774,7 @@ mod tests {
             title: summary(&review),
         };
         let mut workspace = Recorded::default();
-        land_as(
+        let receipt = land_as(
             &place,
             "browsers",
             &invocation,
@@ -772,6 +783,7 @@ mod tests {
             |lander| land(&home, &config, &review, lander),
         )
         .unwrap();
+        assert_eq!(receipt.brought.get("bookmarks"), Some(&2));
         let imported = workspace.of(IMPORT_BOOKMARKS);
         assert_eq!(imported.len(), 1, "{:?}", workspace.actions);
         let bundle: Value = serde_json::from_str(imported[0]["bundle"].as_str().unwrap()).unwrap();

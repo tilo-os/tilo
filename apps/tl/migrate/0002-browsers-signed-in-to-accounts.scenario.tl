@@ -10,7 +10,7 @@ scenario "browsers signed in to accounts" -> Migration {
             handle: "/home/sam",
             state: .complete,
             run: "run-1",
-            run_title: "Bring 412 bookmarks and the sign-ins to 38 sites",
+            run_title: "Bring 412 bookmarks, 12 passwords and the sign-ins to 38 sites",
         ),
     )
     g.items.insert(
@@ -18,7 +18,7 @@ scenario "browsers signed in to accounts" -> Migration {
             key: "firefox/default-release",
             kind: "browser-profile",
             title: "Firefox · default-release",
-            count: 450,
+            count: 462,
             counts: "things",
             chosen: true,
         ),
@@ -30,6 +30,17 @@ scenario "browsers signed in to accounts" -> Migration {
             title: "Firefox · default-release bookmarks",
             count: 412,
             counts: "bookmarks",
+            within: "firefox/default-release",
+            chosen: true,
+        ),
+    )
+    g.items.insert(
+        Item(
+            key: "firefox/default-release/passwords",
+            kind: "passwords",
+            title: "Firefox · default-release passwords",
+            count: 12,
+            counts: "passwords",
             within: "firefox/default-release",
             chosen: true,
         ),
@@ -71,6 +82,7 @@ scenario "browsers signed in to accounts" -> Migration {
         ),
     )
     g.brought.insert(Count(kind: "bookmarks", count: 412))
-    g.brought.insert(Count(kind: "sign-ins", count: 3))
+    g.brought.insert(Count(kind: "passwords", count: 12))
+    g.brought.insert(Count(kind: "sign-ins", count: 38))
     g
 }
