@@ -873,6 +873,55 @@ fn minimize_and_restore(name: &str, mut theme: tilo_ui_base::Theme) {
 }
 
 #[test]
+fn consecutive_minimize_clicks_reach_the_revealed_window() {
+    use tilo_ui_base::interaction::InteractionEnvironment;
+    for env in [
+        InteractionEnvironment::POINTER,
+        InteractionEnvironment::TOUCH,
+    ] {
+        let mut shell = StagedWindow::staged(
+            "the macos preset",
+            (390, 844),
+            tilo_ui_base::Theme::light().with_reduce_motion(false),
+        );
+        shell.harness.set_interaction_environment(env);
+        shell.harness.relayout();
+        settle(&mut shell);
+        let controls = |shell: &StagedWindow| {
+            shell
+                .accessible()
+                .into_iter()
+                .filter_map(|node| {
+                    let name = node.name?;
+                    (name == "Minimize" || name.starts_with("Restore "))
+                        .then_some((name, node.bounds?))
+                })
+                .collect::<Vec<_>>()
+        };
+        let before = controls(&shell);
+        shell.press("Minimize");
+        shell.exchange();
+        let during = controls(&shell);
+        assert!(
+            during.iter().any(|(name, _)| name.starts_with("Restore ")),
+            "{env:?} {before:?} -> {during:?}"
+        );
+        shell.press("Minimize");
+        shell.exchange();
+        let after = controls(&shell);
+        settle(&mut shell);
+        let done = controls(&shell);
+        assert_eq!(
+            done.iter()
+                .filter(|(name, _)| name.starts_with("Restore "))
+                .count(),
+            2,
+            "{env:?} {before:?} -> {during:?} -> {after:?} -> {done:?}"
+        );
+    }
+}
+
+#[test]
 fn compact_dock_keeps_pins_beside_previews_without_duplicate_running_apps() {
     let mut shell =
         StagedWindow::staged("the macos preset", (390, 844), tilo_ui_base::Theme::light());

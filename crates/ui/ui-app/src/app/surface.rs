@@ -43,6 +43,44 @@ impl AppSurface for winit::window::Window {
 }
 
 impl App {
+    /// A cursor move and its click can arrive before the display shows
+    /// mouse-sized targets. Switch at paint time, or after the release
+    /// if the press is already down. Never resize under a held drag.
+    pub(super) fn apply_pointer_resize(&mut self) {
+        use super::runtime::PointerResize;
+        if matches!(self.input.pointer_resize, PointerResize::NextFrame) {
+            self.set_interaction_environment(self.input.interaction.with_pointer_modality());
+        }
+    }
+
+    fn defer_pointer_resize(&mut self, window: &dyn AppSurface, event: &WindowEvent) {
+        use super::runtime::PointerResize;
+        if let PointerResize::Pressed(held) = self.input.pointer_resize {
+            let WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button,
+                ..
+            } = event
+            else {
+                return;
+            };
+            if *button != held {
+                return;
+            }
+        }
+        if let WindowEvent::MouseInput {
+            state: ElementState::Pressed,
+            button,
+            ..
+        } = event
+        {
+            self.input.pointer_resize = PointerResize::Pressed(*button);
+        } else {
+            self.input.pointer_resize = PointerResize::NextFrame;
+            window.request_redraw();
+        }
+    }
+
     /// Hand `event` to content the app shows on a card of its own (a call's card the shell stands
     /// over the windows) through `deliver`, at the node the app's widget stands at, and take up
     /// what it did as a press in the window would be. A card is the app's own content on another
@@ -452,11 +490,18 @@ impl App {
             .input
             .interaction
             .detected_from(&event, synthesized_touch);
+        if matches!(event, WindowEvent::Focused(false) | WindowEvent::Touch(_)) || synthesized_touch
+        {
+            app.input.pointer_resize = super::runtime::PointerResize::Idle;
+        }
         if let Some(environment) = detected_interaction {
-            app.set_interaction_environment(environment);
-            // The tree a widget builds takes up the way it is reached (a finger's target, a
-            // hover's fade), so this event lands on the tree built for its modality: the frame
-            // after the input would replace what the input itself opened.
+            if app.input.interaction.sizes_alike(environment) {
+                app.set_interaction_environment(environment);
+            } else {
+                app.defer_pointer_resize(window, &event);
+            }
+            // Apply any independent tree changes before dispatch, even
+            // when target sizes stay fixed until the next frame.
             app.prepare_tree_for_input(window);
         }
         let __prof_input = app
@@ -1478,6 +1523,7 @@ impl App {
         damage: &mut SurfaceDamage,
     ) -> bool {
         let _entry = self.enter_wake_scope();
+        self.apply_pointer_resize();
         // Armed for this frame: each rebuild it does clears it unless every
         // request behind it was a change the widgets describe.
         self.layout.frame_rebuilds_described = true;

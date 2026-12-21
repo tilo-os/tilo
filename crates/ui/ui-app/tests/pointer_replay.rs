@@ -232,3 +232,32 @@ fn a_pointer_that_left_the_pressed_control_still_cancels_after_a_rebuild() {
         "the pointer left before release"
     );
 }
+
+#[test]
+fn a_mouse_press_before_the_next_frame_keeps_the_touch_target_until_release() {
+    use tilo_ui_base::interaction::InteractionEnvironment;
+    let (mut harness, _, clicks) = hovered();
+    harness.set_interaction_environment(InteractionEnvironment::TOUCH);
+    let target = harness.targets()["copy_link"];
+    let at = target.center();
+    harness.set_coalesce_input_frames(true);
+    harness.send(&moved(at.x, at.y));
+    harness.send(&button(ElementState::Pressed));
+    harness.set_coalesce_input_frames(false);
+    harness.relayout();
+    harness.send(&moved(at.x + 1., at.y));
+    assert_eq!(harness.targets()["copy_link"], target);
+    assert!(!harness.interaction_environment().supports_hover());
+    harness.send(&button(ElementState::Released));
+    assert_eq!(*clicks.borrow(), vec!["first"]);
+    assert!(harness.interaction_environment().supports_hover());
+}
+
+#[test]
+fn a_mouse_move_alone_switches_to_hover_on_the_next_frame() {
+    use tilo_ui_base::interaction::InteractionEnvironment;
+    let (mut harness, _, _) = hovered();
+    harness.set_interaction_environment(InteractionEnvironment::TOUCH);
+    harness.send(&moved(30., 20.));
+    assert!(harness.interaction_environment().supports_hover());
+}

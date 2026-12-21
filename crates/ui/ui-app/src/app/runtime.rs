@@ -304,12 +304,23 @@ pub(super) struct AvailabilityWalk {
     pub(super) controls: Option<(super::ResourceCacheKey, u64)>,
 }
 
+/// A mouse taking over from touch can change the geometry of every control.
+/// Keep the displayed targets through a press that precedes the next frame.
+#[derive(Default)]
+pub(super) enum PointerResize {
+    #[default]
+    Idle,
+    NextFrame,
+    Pressed(winit::event::MouseButton),
+}
+
 /// Input modality, gesture, cursor, and tooltip state.
 pub(super) struct InputRuntime {
     pub(super) modifiers: winit::event::Modifiers,
     /// Focused native configuration only; no logical key, compose or press history.
     pub(super) keyboard_layout: Option<std::sync::Arc<winit::keyboard::KeyboardLayout>>,
     pub(super) interaction: tilo_ui_base::interaction::InteractionEnvironment,
+    pub(super) pointer_resize: PointerResize,
     pub(super) platform: tilo_ui_base::platform::PlatformConventions,
     pub(super) nav_gestures: tilo_ui_base::gesture::NavGestureRecognizer,
     pub(super) current_cursor: CursorIcon,
@@ -362,6 +373,7 @@ impl InputRuntime {
             widget_carets: true,
             keyboard_entry_owed: false,
             interaction: tilo_ui_base::interaction::InteractionEnvironment::default(),
+            pointer_resize: PointerResize::Idle,
             platform: tilo_ui_base::platform::PlatformConventions::default(),
             nav_gestures: tilo_ui_base::gesture::NavGestureRecognizer::new(),
             current_cursor: CursorIcon::Default,

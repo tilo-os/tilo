@@ -1330,8 +1330,16 @@ impl Driver {
         }
         // A frame the clock made due runs before the input, as a window's loop draws what is due
         // between events: the press lands on what that frame placed, not on the layout the
-        // deadline found.
-        self.serve_due_frame();
+        // deadline found. A coalesced move can itself request a change of
+        // target size. Never serve that unseen frame inside the same click.
+        if !self.coalesces_input()
+            || !matches!(
+                self.app.input.pointer_resize,
+                super::runtime::PointerResize::NextFrame
+            )
+        {
+            self.serve_due_frame();
+        }
         tilo_ui_base::focus_visible::note(event);
         self.note_pointer(event);
         // A chord typed on a layout that is not Latin is the Latin chord it is on the keys: a

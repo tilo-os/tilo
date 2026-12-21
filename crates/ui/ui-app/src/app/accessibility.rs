@@ -62,6 +62,7 @@ impl App {
         environment: tilo_ui_base::interaction::InteractionEnvironment,
     ) {
         let _entry = self.enter_wake_scope();
+        self.input.pointer_resize = runtime::PointerResize::Idle;
         if self.input.interaction == environment {
             return;
         }
