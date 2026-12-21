@@ -32,14 +32,6 @@ case $(uname -m) in
   *) die "no systemd-boot name for $(uname -m)" ;;
 esac
 
-tools() {
-  bash tools/ci/install-packages.sh tools/ci/packages/boot-assessment.txt
-  rpm -q binutils >/dev/null 2>&1 \
-    || dnf install -y --setopt=install_weak_deps=False binutils >/dev/null
-  command -v python3 >/dev/null || dnf install -y python3 >/dev/null
-  use_signing_tools
-}
-
 # The image in $1, as podman's $2, from whichever shape the build left it in.
 load_image() {
   local dir=$1 name=$2 layout digest
@@ -76,7 +68,8 @@ image_crypto() {
     --entrypoint /usr/libexec/tilo/tilo-crypto "$name" "$command" "${arguments[@]}"
 }
 
-tools
+# This job adds one file to an OCI image. The boot checks own QEMU and the TPM.
+use_signing_tools podman fuse-overlayfs python3 tar
 [[ ! -e $out || ! -L $out ]] || die "$out is a symlink"
 rm -rf "$out"
 mkdir -p "$out"

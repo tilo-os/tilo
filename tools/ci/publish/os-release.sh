@@ -156,7 +156,7 @@ check_board() {
 cmd_sign_boot() {
   local sealed=$1 out=$2
   [[ -s $sealed/boot/message.bin ]] || die "$sealed/boot holds no boot signing request"
-  use_signing_tools
+  use_signing_tools awscli2
   rm -rf "$out"
   mkdir -p "$out"
   cp -a "$sealed/boot" "$out/boot"
