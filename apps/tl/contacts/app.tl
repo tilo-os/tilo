@@ -742,7 +742,9 @@ agents action export_vcard_content(book: Book, name: Text = "") -> File (
 /// How much of the file one batch reads: the cards it holds whole are filed and the rest waits,
 /// so a file of any size comes in and none is held whole.
 fn chunk_of_bytes() -> Int {
-    65536
+    // A short card can create several records. Publish a small batch at a time
+    // so the first contacts arrive while the job is still reading the file.
+    4096
 }
 
 /// How many cards may wait for review at once: a file that changes more than this of the book's
