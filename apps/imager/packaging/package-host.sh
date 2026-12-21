@@ -162,7 +162,7 @@ case "$host" in
     cp apps/imager/packaging/linux/tilo-imager "$bundle/tilo-imager"
     chmod +x "$bundle/tilo-imager" "$bundle/tilo-imager-bin"
     cp apps/imager/packaging/linux/tilo-imager.desktop apps/imager/packaging/linux/org.tilo.Imager.xml "$bundle/"
-    cp docs/installer-walkthrough.md "$bundle/README.md"
+    cp docs/installer-linux.md "$bundle/README.md"
     tar -C "$out" -czf "$out/$artifact_base.tar.gz" "$artifact_base"
     write_digest "$out/$artifact_base.tar.gz"
     sign_linux_artifact "$out/$artifact_base.tar.gz"
