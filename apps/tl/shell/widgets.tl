@@ -15,7 +15,7 @@
 /// One widget's card is open at a time, and only by a press: nothing opens on hover or on a timer.
 /// A widget shows only when it has something to say — music only while something plays, the people
 /// here only while someone is — as the Rust desktop did.
-view widget_layer(a: Layout, width: Float, height: Float) {
+view widget_layer(width: Float, height: Float) {
     // The widget whose card is open: none while every card is folded.
     state open: Option<WidgetKind> = .none
     // The widget the person just removed: said with the Undo that keeps it again.
@@ -25,10 +25,10 @@ view widget_layer(a: Layout, width: Float, height: Float) {
     let room = widget_room(width, height)
     let display = device.screen.output
     layers(fill) {
-        widget(.music, a, room, display, open, removed)
-        widget(.team, a, room, display, open, removed)
-        widget(.calendar, a, room, display, open, removed)
-        widget(.system_monitor, a, room, display, open, removed)
+        widget(.music, room, display, open, removed)
+        widget(.team, room, display, open, removed)
+        widget(.calendar, room, display, open, removed)
+        widget(.system_monitor, room, display, open, removed)
         if let gone = removed {
             widget_removed(gone, removed)
         }
@@ -39,7 +39,6 @@ view widget_layer(a: Layout, width: Float, height: Float) {
 /// where they left it, and its menu.
 view widget(
     kind: WidgetKind,
-    a: Layout,
     room: List<Float>,
     display: Int,
     open: State<Option<WidgetKind>>,
@@ -65,20 +64,28 @@ view widget(
                 width: w,
             )
             header: {
-                widget_header(kind, a, prefs, unfolded, open, removed)
+                widget_header(kind, prefs, unfolded, open, removed)
             }
             body: {
-                if kind == .music {
-                    widget_music(unfolded)
-                } else if kind == .team {
-                    widget_team(unfolded)
-                } else if kind == .calendar {
-                    widget_calendar(unfolded)
-                } else {
-                    widget_load(unfolded)
+                if unfolded {
+                    widget_content(kind, true)
                 }
             }
         }
+    }
+}
+
+/// Use the same live controls in the glance and the expanded panel.
+/// A folded widget fits its reading and its disclosure in a single row.
+view widget_content(kind: WidgetKind, unfolded: Bool) {
+    if kind == .music {
+        widget_music(unfolded)
+    } else if kind == .team {
+        widget_team(unfolded)
+    } else if kind == .calendar {
+        widget_calendar(unfolded)
+    } else {
+        widget_load(unfolded)
     }
 }
 
@@ -86,7 +93,6 @@ view widget(
 /// a press that opens the card; the card's is what a drag takes hold of.
 view widget_header(
     kind: WidgetKind,
-    a: Layout,
     prefs: settings.WidgetPrefs,
     unfolded: Bool,
     open: State<Option<WidgetKind>>,
@@ -141,24 +147,16 @@ view widget_header(
                 on press: set(open, .none)
             }
         } else {
-            row(gap: .related, align: .center, fill) {
-                ui.Icon(
-                    if kind == .music {
-                        .music
-                    } else if kind == .team {
-                        .users
-                    } else if kind == .calendar { .calendar } else { .activity },
-                    size: .small,
-                )
-                ui.Text(widget_glance(kind, a), role: .label, lines: 1, truncate, fill)
-                ui.Button(
-                    "Open {widget_name(kind)}",
-                    icon: .chevron_up,
-                    icon_only: true,
-                    role: .plain,
-                ) {
-                    on press: set(open, .some(kind))
-                }
+            stack(fill, gap: .none) {
+                widget_content(kind, false)
+            }
+            ui.Button(
+                "Open {widget_name(kind)}",
+                icon: .chevron_up,
+                icon_only: true,
+                role: .plain,
+            ) {
+                on press: set(open, .some(kind))
             }
         }
     }
@@ -354,22 +352,6 @@ fn widget_name(kind: WidgetKind) -> Text {
     } else if kind == .calendar { std.say("Calendar") } else { std.say("System load") }
 }
 
-/// What a widget's quiet form says beside its glyph: the one fact it rests on.
-fn widget_glance(kind: WidgetKind, a: Layout) -> Text {
-    if kind == .music {
-        if let r = music_now() { live_name(r) } else { "" }
-    } else if kind == .team {
-        std.say("{a.people.len()} here")
-    } else if kind == .calendar {
-        "{weekday_of(device.time)} {device.time.day}"
-    } else { load_words() }
-}
-
-/// What this machine is doing, in four words: its processors, then its memory.
-fn load_words() -> Text {
-    std.say("{device.processes.machine.cpu.total.to_int()}% cpu")
-}
-
 /// The music widget: what plays, with its own controls, the quiet form its name and play button
 /// and the card its name, where it is along, and its transport.
 view widget_music(unfolded: Bool) {
@@ -438,10 +420,11 @@ view widget_team(unfolded: Bool) {
                 on press: device.show(device.people)
             }
         } else {
-            row(gap: .tight, align: .center, wrap: true) {
-                for p in here {
+            row(gap: .tight, align: .center) {
+                for p in here.take(2) {
                     member_face(p)
                 }
+                ui.Text("{here.len()} here", role: .caption, lines: 1, truncate, fill)
             }
         }
     }
@@ -465,8 +448,8 @@ view widget_calendar(unfolded: Bool) {
         row(gap: .related, align: .center) {
             ui.Text("{t.day}", role: .display, numeric: true)
             stack(gap: .none, fill) {
-                ui.Text(weekday_of(t), role: .label)
-                ui.Text(t.month_name, role: .caption, secondary: true)
+                ui.Text(weekday_of(t), role: .label, lines: 1, truncate)
+                ui.Text(t.month_name, role: .caption, secondary: true, lines: 1, truncate)
             }
         }
         if unfolded {

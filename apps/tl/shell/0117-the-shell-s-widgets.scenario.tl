@@ -52,6 +52,7 @@ scenario "the shell's widgets" {
                     available: 20615843020,
                     history: [36.0, 36.5, 37.2, 38.0, 37.4],
                 ),
+                network: device.ProcessesNetwork(rx_per_sec: 0.0, tx_per_sec: 0.0),
                 thermal: [device.Thermal(name: "cpu", celsius: 47.0)],
             ),
         ),

@@ -2657,11 +2657,7 @@ d-vvqlyiwr = Widget-Name
     .w-calendar = Kalender
     .w-system-load = Systemlast
 
-d-tadzd3lm = Widget-Kurzform
-    .w-here = { $len } hier
-
-d-vlo5ghj4 = Lastangabe
-    .w-cpu = { $to_int } % CPU
+d-knyynb7a = Widget-Inhalt
 
 d-3qxhd5dh = Widget-Ebene
     .w-menu = Menü
@@ -2680,6 +2676,7 @@ d-fbr67wmc = Musik-Widget
     .w-open = { $source } öffnen
 
 d-wfzaobux = Personen-Widget
+    .w-here = { $len } hier
     .w-show-who-is-here = Zeigen, wer hier ist
 
 d-7deyrm3z = Kalender-Widget
