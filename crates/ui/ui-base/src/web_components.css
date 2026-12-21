@@ -188,6 +188,11 @@ html, body {
   padding: 8px 10px;
   border-top: 1px solid var(--tilo-border);
 }
+/* A sidebar section can bring its own divider above the controls. */
+.w-nav-sidebar .w-docked-foot:has(> .w-col:first-child > .w-section-divider:first-child) {
+  border-top: 0;
+  padding-top: 0;
+}
 .w-nav-main .w-docked-foot {
   max-width: 760px;
   margin-inline: auto;
@@ -5548,6 +5553,38 @@ button.w-stat-tile:active { background: var(--tilo-press); }
   & > .w-bc-seg { white-space: nowrap; flex: none; }
   & > .current { scroll-initial-target: nearest; }
 }
+.w-breadcrumb[data-parents] {
+  position: relative;
+  /* Use the page's top inset for the touch target, keeping the first
+     line of the document within reach on a short screen. */
+  @media (pointer: coarse) {
+    .w-page[data-layout-page] > .w-col > .w-col:first-child > &:first-child {
+      margin-block: -10px -5px;
+    }
+  }
+  & > .current {
+    position: absolute; width: 1px; height: 1px; padding: 0;
+    overflow: hidden; clip-path: inset(50%); scroll-initial-target: none;
+  }
+  & > .w-bc-sep:has(+ .current) { display: none; }
+  & > button {
+    max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+    min-height: 28px;
+    @media (pointer: coarse) { min-width: min(44px, 100%); min-height: 44px; }
+    &:focus-visible { outline-offset: -2px; }
+    &:has(+ .current), &:has(+ .w-bc-sep + .current) { scroll-initial-target: nearest; }
+    & > .w-bc-sep {
+      margin-inline-end: 6px; vertical-align: middle; pointer-events: none;
+      &:dir(ltr) { rotate: 180deg; }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      transition: background-color var(--tilo-fade, 130ms), color var(--tilo-fade, 130ms);
+      & > .w-bc-sep { transition: translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out); }
+      &:is(:hover,:focus-visible) > .w-bc-sep { translate: -2px; }
+      &:dir(rtl):is(:hover,:focus-visible) > .w-bc-sep { translate: 2px; }
+    }
+  }
+}
 .w-bc-seg { appearance: none; border: 0; background: transparent; color: var(--tilo-text-dim); font: inherit; cursor: pointer; padding: 2px 4px; border-radius: 4px; }
 .w-bc-seg:hover:not(.current) { background: var(--tilo-hover); color: var(--tilo-text); }
 .w-bc-seg.current { color: var(--tilo-text); font-weight: 500; cursor: default; }
@@ -8188,8 +8225,9 @@ dialog.w-emoji-pane {
   @supports (animation-timeline: scroll(self inline)) {
     @media (forced-colors: none) {
       scrollbar-width: none;
-      background: linear-gradient(color-mix(in srgb, var(--tilo-text-dim) 58%, transparent) 0 0) left bottom /
-        max(12px, calc(100% * var(--tool-slots) / var(--tool-count))) 2px no-repeat;
+      background: linear-gradient(color-mix(in srgb, var(--tilo-text-dim) 68%, transparent) 0 0) left bottom /
+        max(12px, calc(100% * var(--tool-slots) / var(--tool-count))) 2px no-repeat,
+        linear-gradient(var(--tilo-border) 0 0) left bottom / 100% 2px no-repeat;
       animation: tool-position linear both;
       animation-timeline: scroll(self inline);
       &:dir(rtl) { animation-direction: reverse; }

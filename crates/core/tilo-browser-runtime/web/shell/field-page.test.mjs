@@ -1368,6 +1368,48 @@ for (const fallback of [false, true]) {
   });
 }
 
+test('a document names its parent once and keeps the complete accessible path on rename', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() { return JSON.stringify({ok:true,handle:1,body:'<div></div>'}); }
+    export function web_set_reading(handle,key,body) { return JSON.stringify({ok:true,body}); }
+    export function web_act(handle,raw) { window.parentAction=JSON.parse(raw); return '{"ok":true}'; }
+    export function web_close_app() {}
+  `);
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  const result = await tab.evaluate(`(async () => {
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let pane;
+    await new Promise(onReady=>pane=mountTilolangApp({container:document.body,appDir:'apps/tl/notes',
+      appId:'so.tilo.notes',client:{onChanges(){return ()=>{};}},onReady}));
+    window.showNote=(name,title=name,parent='Home')=>pane.setReading('note',
+      '<div class="w-col" style="width:246px"><nav class="w-breadcrumb">' +
+      '<button class="w-bc-seg" data-a="fire" data-ev="activate" data-k="home">'+parent+'</button>' +
+      '<span class="w-bc-sep" aria-hidden="true">›</span><span class="w-bc-seg current" aria-current="page">'+name+'</span>' +
+      '</nav><textarea class="w-input title">'+title+'</textarea></div>');
+    showNote('Groceries');
+    const page=()=>document.querySelector('[aria-current="page"]');
+    const parent=document.querySelector('button.w-bc-seg');
+    parent.focus();
+    showNote('Dinner');
+    const hidden=page().getBoundingClientRect().width <= 1 && getComputedStyle(page()).display !== 'none';
+    const kept=page().textContent==='Dinner' && parent===document.activeElement;
+    const hit=parent.getBoundingClientRect();
+    parent.click();
+    return {hidden,kept,touch:hit.width>=44 && hit.height>=44};
+  })()`);
+  assert.deepEqual(result,{hidden:true,kept:true,touch:true});
+  await tab.waitFor("window.parentAction?.key==='home' && parentAction.event==='activate'", {timeout:3000});
+  assert.ok(await tab.evaluate(`(() => {
+    showNote('Dinner','Dinner','Home'.repeat(60));
+    const trail=document.querySelector('.w-breadcrumb');
+    return trail.scrollWidth<=trail.clientWidth && trail.querySelector('button').scrollWidth>trail.clientWidth;
+  })()`));
+  assert.ok(await tab.evaluate("showNote('Folder','Dinner'); document.querySelector('.current').getBoundingClientRect().width>1"));
+});
+
 test('standalone touch document pages tools without clipping the document or covering actions', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const buttons = Array.from({length:14}, (_,i) =>

@@ -1804,6 +1804,25 @@ function composeOverview(root) {
   }
 }
 
+// A document already displays its name in the editable heading. Leave
+// the complete path in the accessibility tree, but give its parents the
+// available width. One parent becomes a single, named return target.
+function composeDocumentPath(root) {
+  for (const title of root.querySelectorAll('.w-breadcrumb + .w-input.title')) {
+    const group = title.parentElement.children;
+    const path = group[Array.prototype.indexOf.call(group, title) - 1];
+    const current = path.lastElementChild;
+    if (!title.value || !current?.matches('.w-bc-seg.current') || current.textContent !== title.value) continue;
+    const button = path.children[path.childElementCount - 3];
+    if (!button?.matches('button.w-bc-seg')) continue;
+    path.dataset.parents = '';
+    if (button === path.firstElementChild) {
+      button.title = button.textContent;
+      button.prepend(path.children[1]);
+    }
+  }
+}
+
 function composeListRows(list) {
   for (const item of list.querySelectorAll(':scope > .w-list-item[data-resource]')) {
     const row = item.querySelector(':scope > .w-list-row:not(.interactive)');
@@ -6945,7 +6964,7 @@ export function settingSwitches(surface, current, notify) {
 // These are hints only. The adapters still check the actual controls.
 const pageMarkers = new RegExp([
   'data-panel-dismiss', 'data-positioned', 'data-inspector-requested', 'data-dialogue', 'data-reorder', 'data-centre', 'data-follow-end', 'w-modal-backdrop', 'data-flight-to', 'data-landing',
-  'w-path-lines', 'w-table-wrap', 'w-magnify', 'w-block-editor', 'w-nav-head', 'w-view-tabs', 'w-toolbar-spacer', 'w-toolbar',
+  'w-path-lines', 'w-breadcrumb', 'w-table-wrap', 'w-magnify', 'w-block-editor', 'w-nav-head', 'w-view-tabs', 'w-toolbar-spacer', 'w-toolbar',
   'w-window-frame', 'w-tab-strip', 'w-seg-group', 'data-opens-item', 'w-history-jump', 'w-timeline-month', 'w-autocomplete',
   'data-tree-toggle', 'w-tree-node', 'aria-checked="mixed"', 'w-board', 'w-map canvas',
   'data-window-picture', 'w-drawing', 'data-in-view', 'data-drop-ev', 'w-drag-source',
@@ -10142,6 +10161,7 @@ export function mountTilolangApp({
     const incoming = template?.content ?? surface;
     if (features.has('data-panel-dismiss')) preparePanelLayers(incoming);
     if (features.has('w-block-editor')) prepareProse(incoming);
+    if (features.has('w-breadcrumb')) composeDocumentPath(incoming);
     if (isBrowser()) prepareBrowserPage(surface, incoming, submitted, windowBar?.ownsPage);
     if (reorder) prepareRuns(incoming);
     if (features.has('w-magnify')) prepareDockEdges(incoming);
