@@ -1700,6 +1700,19 @@ fn pieces_full(p: Task, except: Option<Task>, include_offers: Bool) -> Bool {
     } else { false }
 }
 
+/// A drop names a gap between visible cards, but set_status moves among
+/// all tasks at that stage, including other projects and hidden steps.
+action place_card(moved: Task, status: Status, at: Int, cards: List<Task>) uses time (
+    label: "Move card",
+) {
+    let visible = cards.filter(x -> x != moved and x.status == status)
+    let all = tasks.items.filter(x -> x != moved and x.status == status)
+    let position = if let next = visible.at(at) {
+        all.index_of(next) ?? at
+    } else if let last = visible.last(), index = all.index_of(last) { index + 1 } else { at }
+    set_status(moved, status, position)
+}
+
 /// Puts every chosen task in one column (or project) at once, as one change.
 action set_status_many(chosen: List<Task>, status: Status, at: Int = 0) uses time (
     icon: .columns_2,
@@ -2783,12 +2796,17 @@ fn place_of(side: List<Filter<Task>>, x: Task) -> Filter<Task> {
     }
 }
 
-/// The tasks of a column of a board: the open ones of `status`, never a card of a subtask whose
-/// parent is in the same column.
-fn column(p: Option<Project>, status: Status) -> List<Task> {
-    tasks.items.filter(
-        t -> t.status == status and (p == .none or t.project == p) and t.parent == .none,
-    )
+/// Keep the same day groups and Done section in a project opened
+/// directly or chosen in the sidebar. Searches include finished matches.
+fn list_order(found: List<Task>, done_place: Bool, folds: Bool) -> List<Task> {
+    let ordered = found.sort_by(.due)
+    if done_place {
+        found.sort_by(x -> changed(x, .status)?.at, desc)
+    } else if folds { ordered.sort_by(x -> folded(found, x)) } else { ordered }
+}
+
+fn column(items: List<Task>, status: Status) -> List<Task> {
+    items.filter(x -> x.status == status)
 }
 
 /// The tasks window: every issue, its places, its projects and its labels.
@@ -2826,15 +2844,17 @@ view home(t: Tasks) {
     // does not hold the row leaves the page the one place the task's number stands.
     let showing = shown_task(opened, listed)
     // A place of days groups by day and a project's list folds finished work under its foot.
-    let by_day = place.key == "today" or place.key == "upcoming" or project != .none
+    // On phones a separate heading per day can double the list height.
+    let by_day = if project != .none {
+        not space.compact and searched.is_empty()
+    } else {
+        place.key == "today" or place.key == "upcoming"
+    }
     let done_place = place.key == "done" and project == .none
-    let folds = project != .none
+    let folds = project != .none and searched.is_empty()
     let in_today = place.key == "today" and project == .none
     // Due soonest first, Done newest finished first, a project's list with finished work last.
-    let ordered = found.sort_by(.due)
-    let shown = if done_place {
-        found.sort_by(x -> changed(x, .status)?.at, desc)
-    } else if folds { ordered.sort_by(x -> folded(found, x)) } else { ordered }
+    let shown = list_order(found, done_place, folds)
     let title = chosen_title(t, chosen)
     // What waits here, read from the index: the same cost at three tasks or three thousand.
     let open_count = found.count(x -> not closed(x.status))
@@ -3058,33 +3078,7 @@ view board(t: Tasks) {
                         )
                     }
                 }
-                ui.Scroll(across: true, fill_height: true) {
-                    ui.Board(name: "Tasks") {
-                        for s in cases(Status) {
-                            // A step under a task of the same place stands with it, never
-                            // as a card of its own.
-                            let cards = found.filter(x -> x.status == s and x.parent == .none)
-                            let name = s.label()
-                            ui.BoardList(title: name, count: cards.counted()) {
-                                on drop(moved: Task, at: Int): set_status(moved, s, at)
-                                foot: {
-                                    std.add_entry(
-                                        "New task in “{name}”",
-                                        new_task(
-                                            t,
-                                            p: project,
-                                            status: .some(s),
-                                            due: if chosen == "today" { today },
-                                        ),
-                                    )
-                                }
-                                for x in cards {
-                                    task_card(x, project)
-                                }
-                            }
-                        }
-                    }
-                }
+                task_columns(t, found, project, "Tasks", chosen == "today", searched != "")
             }
         }
     }
@@ -3290,40 +3284,98 @@ view project_list(p: Project) {
     state opened: Option<Task> = .none
     // The window shows the task beside its list: its row stands chosen and its page opens.
     on show(x: Task): set(opened, x).then(open(x, view: task_page))
+    state searched: Text = ""
     let listed = project_items(tasks, p)
-    ui.NavShell(content_kind: .list, title: p.name) {
+    let found = if searched.is_empty() { listed } else { listed.matching(searched) }
+    let folds = searched.is_empty()
+    ui.NavShell(content_kind: .list, title: p.name, count: found.counted()) {
+        on search(q: Text): set(searched, q)
         content: {
             ui.Docked {
                 foot: {
-                    stack {
-                        std.add_entry("New task in {p.name}", add_to(p))
+                    row(gap: .related, align: .center) {
+                        stack(fill) {
+                            std.add_entry("New task in {p.name}", add_to(p))
+                        }
+                        if not listed.is_empty() {
+                            task_progress(p.name, listed, show_title: false)
+                        }
                     }
                 }
-                if listed.is_empty() {
-                    ui.EmptyState("No tasks yet", icon: .folder)
+                if found.is_empty() {
+                    if searched.is_empty() {
+                        ui.EmptyState("No tasks yet", icon: .folder)
+                    } else {
+                        ui.EmptyState("No matching tasks", icon: .search)
+                    }
                 } else {
-                    task_list(listed, false, false, false, opened, .some(p), opened)
+                    task_list(
+                        list_order(found, false, folds),
+                        not space.compact and folds,
+                        false,
+                        folds,
+                        opened,
+                        .some(p),
+                        opened,
+                    )
                 }
             }
         }
     }
 }
 
-/// A project's board: a list per column of its statuses, each open task a card.
+/// A project's board uses the window's search, like the board of all tasks.
 view project_board(p: Project) {
-    std.page(p, edge_to_edge: true) {
+    state searched: Text = ""
+    let listed = project_items(tasks, p)
+    let found = if searched.is_empty() { listed } else { listed.matching(searched) }
+    ui.NavShell(content_kind: .page, title: p.name) {
+        on search(q: Text): set(searched, q)
+        content: {
+            task_columns(tasks, found, .some(p), p.name, false, searched != "")
+        }
+    }
+}
+
+/// Hide empty columns during a search so the first matching card is in
+/// view even on a phone. The full board keeps every drop destination.
+template view task_columns(
+    t: Tasks,
+    found: List<Task>,
+    project: Option<Project>,
+    title: Text,
+    today_only: Bool,
+    searching: Bool,
+) {
+    // Steps live on their parent unless the step itself matches a search.
+    let visible = if searching { found } else { found.filter(x -> x.parent == .none) }
+    if searching and found.is_empty() {
+        ui.EmptyState("No matching tasks", icon: .search)
+    } else {
         ui.Scroll(across: true, fill_height: true) {
-            ui.Board(name: p.name) {
+            ui.Board(name: title) {
                 for s in cases(Status) {
-                    let cards = column(.some(p), s)
+                    let cards = column(visible, s)
                     let name = s.label()
-                    ui.BoardList(title: name, count: cards.counted()) {
-                        on drop(moved: Task, at: Int): set_status(moved, s, at)
-                        foot: {
-                            std.add_entry("New task in “{name}”", add_to(p, status: .some(s)))
-                        }
-                        for x in cards {
-                            task_card(x, .some(p))
+                    if not searching or not cards.is_empty() {
+                        ui.BoardList(title: name, count: cards.counted()) {
+                            on drop(moved: Task, at: Int): place_card(moved, s, at, visible)
+                            foot: {
+                                if let p = project {
+                                    std.add_entry(
+                                        "New task in “{name}”",
+                                        add_to(p, status: .some(s)),
+                                    )
+                                } else {
+                                    std.add_entry(
+                                        "New task in “{name}”",
+                                        new_task(t, status: .some(s), due: if today_only { today }),
+                                    )
+                                }
+                            }
+                            for x in cards {
+                                task_card(x, project)
+                            }
                         }
                     }
                 }
@@ -3468,9 +3520,11 @@ view task_outline_row(t: Task, project: Option<Project>, under: Option<Task>) {
 }
 
 /// Show progress against the whole group, even when only a few rows are visible.
-template view task_progress(title: Text, items: List<Task>) {
+template view task_progress(title: Text, items: List<Task>, show_title: Bool = true) {
     row(gap: .tight, align: .center) {
-        ui.Text(title, role: .heading, fill)
+        if show_title {
+            ui.Text(title, role: .heading, fill)
+        }
         if let total = items.counted() {
             if total > 0 {
                 let completed = items.count(x -> closed(x.status))

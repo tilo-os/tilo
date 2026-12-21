@@ -973,6 +973,15 @@ d-o3lvuj36-status = Status
 
 d-o3lvuj36-at = Um
 
+d-nyob2kxy = Karte verschieben
+    .doc = Eine Karte wird zwischen sichtbaren Karten abgelegt. Für die Reihenfolge zählen auch Aufgaben anderer Projekte und ausgeblendete Teilschritte mit demselben Status.
+
+d-nyob2kxy-status = Status
+
+d-nyob2kxy-at = Position
+
+d-nyob2kxy-cards = Karten
+
 d-zzrudiur = Verschieben nach
     .doc = Stellt alle gewählten Aufgaben auf einmal in eine Spalte (oder ein Projekt), als eine Änderung.
     .did = Aufgaben verschoben
@@ -1441,6 +1450,7 @@ d-wglq4nhr = Aufgabenseite neben der Liste
     .w-add-a-subtask = Teilschritt hinzufügen
 
 d-mikudv5u = Board
+    .w-no-matching-tasks = Keine passenden Aufgaben
     .w-no-projects-or-areas-yet = Noch keine Projekte oder Bereiche.
     .w-tasks = Aufgaben
     .w-projects = Projekte
@@ -1466,10 +1476,12 @@ d-doqleehr = Aufgabenzeile
     .w-open-as-page = Als Seite öffnen
 
 d-7froalwb = Projektliste
+    .w-no-matching-tasks = Keine passenden Aufgaben
     .w-new-task-in = Neue Aufgabe in { $name }
     .w-no-tasks-yet = Noch keine Aufgaben
 
 d-gu3twlv2 = Projektboard
+    .w-no-matching-tasks = Keine passenden Aufgaben
     .w-new-task-in = Neue Aufgabe in „{ $name }“
 
 d-hc5ndp4x = Aufgabenkarte
