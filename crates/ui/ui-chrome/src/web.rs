@@ -189,6 +189,27 @@ impl WebRender for TabStrip {
                 r#" data-val="{}"><span>{title}</span></button>"#,
                 escape(&tab.key)
             );
+            if active && props.tabs.len() > 1 && tab.item.is_some() && ctx.has_event("close") {
+                let label = tilo_ui_base::i18n::I18nManager::format(
+                    "tab-close-named",
+                    &[(
+                        "title",
+                        tab.title.as_ref().unwrap_or(&tab.key).clone().into(),
+                    )],
+                );
+                let _ = write!(
+                    out,
+                    r#"<button type="button" class="w-tab-close" aria-label="{}""#,
+                    escape(&label)
+                );
+                ctx.write_event_attrs("close", out);
+                let _ = write!(
+                    out,
+                    r#" data-val="{}">{}</button>"#,
+                    escape(&tab.key),
+                    ctx.icon_svg(tilo_ui_base::icons::Icon::X)
+                );
+            }
         }
         out.push_str("</div>");
     }

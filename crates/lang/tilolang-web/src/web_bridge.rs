@@ -1388,7 +1388,7 @@ impl WebUiPage {
                         _ => return Ok(self.render()),
                     };
                     (level, key, Some(WireVal::Opt(index)))
-                } else if ev == "activate"
+                } else if matches!(ev, "activate" | "close")
                     && let Some((level, strip)) = self.window.find_node(key)
                     && strip.kind == "ui.TabStrip"
                 {

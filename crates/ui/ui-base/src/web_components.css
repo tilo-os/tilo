@@ -5203,10 +5203,30 @@ button.w-change-mark {
   flex: 0 1 auto; min-width: 64px; max-width: 16rem; min-height: 32px;
   font-size: 13px; border-radius: var(--tilo-item-radius, 6px);
 }
+.w-tab-strip { --tab-close-size: 30px; }
+.w-tab-strip > .w-tab:has(+ .w-tab-close) {
+  min-width: calc(64px + var(--tab-close-size));
+  padding-inline-end: calc(4px + var(--tab-close-size));
+}
+.w-tab-close {
+  position: relative; flex: none; display: grid; place-items: center;
+  margin-inline-start: calc(-4px - var(--tab-close-size));
+  margin-inline-end: 2px;
+  width: var(--tab-close-size); height: var(--tab-close-size);
+  padding: 0; border: 0; background: transparent; color: var(--tilo-text);
+  border-radius: var(--tilo-item-radius, 6px); cursor: pointer;
+  & svg { width: 16px; height: 16px; }
+  &:hover { background: var(--tilo-hover); }
+  &:focus-visible { outline: 2px solid var(--tilo-accent); outline-offset: -2px; }
+  @media (prefers-reduced-motion: no-preference) {
+    transition: background-color var(--tilo-fade, 120ms) ease, scale var(--tilo-move, 160ms) ease;
+    &:active { scale: .88; }
+  }
+}
 .w-tab-strip > .w-tab > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .w-tab-strip > .w-tab:focus-visible { outline-offset: -2px; }
 @media (pointer: coarse) {
-  .w-tab-strip.w-seg-group { padding-block: 0; }
+  .w-tab-strip.w-seg-group { padding-block: 0; --tab-close-size: 40px; }
   .w-tab-strip > .w-tab { min-height: 42px; }
 }
 .w-link { overflow-wrap: anywhere; width: fit-content; min-width: 0; max-width: 100%; }
@@ -5621,6 +5641,11 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   .w-map-pin[data-grows] { animation: pin-arrive var(--tilo-move, 160ms) var(--tilo-settle, ease-out); }
 }
 @keyframes pin-arrive { from { opacity: 0; scale: .96; } }
+/* A horizontal row fills the pane between shell bars. Tall documents
+   scroll inside their own windows and leave the tab strips in place. */
+.w-scroll.across.fill > .w-row:only-child { height: 100%; min-height: 0; }
+.w-row-item { display: flex; flex-direction: column; min-height: 0; }
+.w-row-item > .w-drop-target { flex: 1 1 0%; }
 /* A strip's drop target and swap slot pass its available height down to
    the app. Only the document scrolls, even when the header wraps. */
 .w-drop-target:has(> .w-window-frame[data-fill]),

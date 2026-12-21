@@ -819,6 +819,39 @@ impl WebWindow {
         })
     }
 
+    // A loop is transparent, but a view call with a minimum width is a
+    // flex item. Keep its share and its bounds even through nested loops.
+    fn render_row_item(&self, level: Level, node: &Node, out: &mut String) {
+        if node.kind != "fragment" {
+            self.render_node(level, node, out);
+            return;
+        }
+        if let Some(min) = layout_length(node, "min") {
+            let _ = write!(
+                out,
+                r#"<div class="w-row-item" style="min-width:min(100%,{min});"#
+            );
+            if let Some(max) = layout_length(node, "max") {
+                let _ = write!(out, "max-width:{max};");
+            }
+            if let Some(weight) = node.props.get("fill").and_then(wire_float)
+                && weight.is_finite()
+                && weight > 0.0
+            {
+                let _ = write!(out, "flex:{weight} 1 0%;");
+            } else if node.props.get("fill").and_then(wire_bool) == Some(true) {
+                out.push_str("flex:1 1 0%;");
+            }
+            out.push_str(r#"">"#);
+            self.render_node(level, node, out);
+            out.push_str("</div>");
+        } else {
+            for child in &node.children {
+                self.render_row_item(level, child, out);
+            }
+        }
+    }
+
     /// Render a single [`Node`]: dispatches every `ui.<Name>` component to its co-located
     /// `impl WebRender for W` in `crates/ui/*`, and handles layout primitives & part-only items.
     #[allow(
@@ -988,7 +1021,7 @@ impl WebWindow {
                 write_layout_style(node, false, out);
                 out.push('>');
                 for child in &node.children {
-                    self.render_node(level, child, out);
+                    self.render_row_item(level, child, out);
                 }
                 out.push_str("</div>");
             }
@@ -1070,7 +1103,15 @@ impl WebWindow {
                 out.push_str("</div>");
             }
             "scroll" => {
-                out.push_str("<div class=\"w-scroll\"");
+                let across = node.props.get("axis").and_then(wire_text) == Some("horizontal");
+                let class = if across && node.props.contains_key("fill") {
+                    "w-scroll across fill"
+                } else if across {
+                    "w-scroll across"
+                } else {
+                    "w-scroll"
+                };
+                let _ = write!(out, r#"<div class="{class}""#);
                 write_node_key(node, out);
                 out.push('>');
                 for child in &node.children {

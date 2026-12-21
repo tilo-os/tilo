@@ -3109,7 +3109,7 @@ fn desktop_editor_moves_a_dock_but_rejects_a_bar_on_a_side_edge() {
 }
 
 #[test]
-fn a_window_tab_activates_its_own_place() {
+fn a_window_tab_activates_and_closes_its_own_place() {
     let page = open(
         &files_json(&app_files()),
         "apps/tl/shell",
@@ -3124,7 +3124,11 @@ fn a_window_tab_activates_its_own_place() {
         .split_once("</div>")
         .unwrap()
         .0;
-    let tabs: Vec<_> = strip.split("<button").skip(1).collect();
+    let tabs: Vec<_> = strip
+        .split("<button")
+        .filter(|tag| tag.contains(r#"role="tab""#))
+        .collect();
+    let close = button_with_label(strip, r#"data-ev="close""#);
     assert_eq!(tabs.len(), 3);
     assert!(tabs[0].contains(r#"aria-selected="true""#));
     assert_eq!(strip.matches(r#"aria-selected="true""#).count(), 1);
@@ -3135,6 +3139,15 @@ fn a_window_tab_activates_its_own_place() {
     let stale = tabs[1].replace(r#"data-val=""#, r#"data-val="removed-"#);
     let rejected = fire(handle(&page), &stale);
     assert_eq!(rejected["pressed"], serde_json::json!([]));
+    let stale = close.replace(r#"data-val=""#, r#"data-val="removed-"#);
+    assert_eq!(
+        fire(handle(&page), &stale)["pressed"],
+        serde_json::json!([])
+    );
+    let answer = fire(handle(&page), close);
+    let call = &answer["pressed"][0];
+    assert_eq!(call["action"], "close", "{call}");
+    assert_eq!(call["resource"], "shell:place:p-0", "{call}");
     assert!(tilolang_web::app_close(handle(&page)));
 }
 

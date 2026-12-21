@@ -7565,6 +7565,74 @@ test('a merged document header moves its window from the free space beside the t
   }
 });
 
+test('a scrolling desktop follows window focus and respects a subsequent manual pan', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() {}
+    function page(front) {
+      const windows = ['Notes','Tasks'].map(name =>
+        '<div class="w-row-item" style="min-width:320px"><div class="w-drop-target">' +
+        '<section class="w-window-frame' + (front === name ? ' focused' : '') + '" data-fill data-k="' + name + '">' +
+        '<button data-a="fire" data-ev="activate" data-k="pick" data-val="' + name + '">' + name + '</button>' +
+        '</section></div></div>');
+      return JSON.stringify({ok:true,handle:1,css:${JSON.stringify(css)},
+        body:'<div class="w-scroll across fill" style="width:420px;height:180px"><div class="w-row">' +
+          windows.join('') + '</div></div><span>' + (++window.tick) + '</span>'});
+    }
+    export function web_open_app() { window.tick = 0; return page('Notes'); }
+    export function web_act(_, raw) { return page(JSON.parse(raw).value); }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/shell',appId:'so.tilo.shell',onReady}));
+    window.lane = pane.surface.querySelector('.w-scroll');
+    window.pick = name => lane.querySelector('[data-val="' + name + '"]').click();
+    lane.addEventListener('scrollend', () => { lane.dataset.settled = '1'; }, {once:true});
+    pick('Tasks');
+  })()`);
+  await tab.waitFor('lane.dataset.settled === "1"', {timeout:5000});
+  assert.ok(await tab.evaluate('lane.scrollLeft > 210'));
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  assert.deepEqual(await tab.evaluate(`(() => {
+    lane.scrollLeft = 80;
+    pick('Tasks');
+    const held = lane.scrollLeft;
+    pick('Notes');
+    return [held, lane.scrollLeft, tick];
+  })()`), [80,0,4]);
+});
+
+test('scrolling a tall document keeps window tabs fixed and the next window reachable', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const result = await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const item = '<div class="w-row-item" style="min-width:320px;flex:1 1 0%">' +
+      '<div class="w-drop-target"><section class="w-window-frame" data-fill>' +
+      '<header class="w-window-bar"><div class="w-tab-strip w-seg-group">' +
+      '<button class="w-tab w-seg active"><span>Q3 plan</span></button>' +
+      '<button class="w-tab-close" aria-label="Close Q3 plan">×</button></div></header>' +
+      '<div class="w-window-body"><div style="min-height:980px"></div></div></section></div></div>';
+    document.body.innerHTML = '<div class="w-scroll across fill" style="width:480px;height:300px">' +
+      '<div class="w-row" style="align-items:stretch;width:100%">' + item +
+      '<div class="w-row-item" style="min-width:20px"><div class="w-drop-target"></div></div>' + item + '</div></div>';
+    const lane = document.querySelector('.w-scroll');
+    const body = lane.querySelector('.w-window-body');
+    const close = lane.querySelector('.w-tab-close');
+    const before = close.getBoundingClientRect();
+    body.scrollTop = 500;
+    lane.scrollTop = 500;
+    const hit = document.elementFromPoint(before.x + before.width / 2, before.y + before.height / 2);
+    lane.scrollLeft = lane.scrollWidth;
+    const last = lane.querySelector('.w-row-item:last-child').getBoundingClientRect();
+    return {inside:body.scrollTop, outside:lane.scrollTop, close:hit === close,
+      next:lane.scrollLeft > 0 && last.right <= lane.getBoundingClientRect().right};
+  })()`);
+  assert.deepEqual(result, {inside:500, outside:0, close:true, next:true});
+});
+
 test('a desktop window casts its shadow across the dock gap without taking clicks there', async t => {
   const tab = await fixture(t);
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');

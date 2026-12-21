@@ -4513,7 +4513,7 @@ impl TabBar {
             .fold(0.0, f64::max);
         let row = self.pill_row();
         let laid_out = row.width() > 0.0;
-        let comfortable: Vec<f64> = visual_order
+        let mut comfortable: Vec<f64> = visual_order
             .iter()
             .zip(&resting)
             .map(|(&i, &w)| {
@@ -4539,6 +4539,17 @@ impl TabBar {
         } else {
             0.0
         };
+        // In a window strip, keep a short front title whole before setting aside
+        // space for a second close button on hover. Long titles share the squeeze.
+        if !self.show_maximize
+            && let Some(slot) = visual_order
+                .iter()
+                .position(|&i| self.tabs[i].id == self.active_id)
+            && resting[slot] - comfortable[slot] <= spare_width
+            && fits(&comfortable, plus + resting[slot] - comfortable[slot])
+        {
+            comfortable[slot] = resting[slot];
+        }
         let at_least = !fits(&comfortable, plus);
         let floors = if at_least { least } else { comfortable };
         // A pill opening under the pointer grows into what the row has left once every pill

@@ -7,6 +7,52 @@
 
 use super::*;
 
+#[test]
+fn a_narrow_strip_keeps_the_front_title_and_close_together() {
+    let mut b = TabBar::new(
+        "notes",
+        vec![
+            TabDescriptor::new(1, "Q3 plan"),
+            TabDescriptor::new(2, "Standups"),
+            TabDescriptor::new(3, "Monday"),
+        ],
+        1,
+    )
+    .without_new_tab();
+    b.set_show_maximize(false);
+    b.set_closable(true);
+    b.set_group_focused(true);
+    let theme = Theme::light();
+    let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+    // As a window does: the first draw measures the titles, the next layout and draw follow.
+    tests::lay_out_at_width_with(&mut b, 266.0, &theme);
+    Widget::draw(
+        &mut b,
+        &mut tilo_ui_base::draw::DrawCtx::new(
+            &mut vello::Scene::new(),
+            vello::kurbo::Affine::IDENTITY,
+            &mut text,
+            &theme,
+            tilo_ui_base::presence::PresenceCtx::default().draw_env(),
+        ),
+    );
+    tests::lay_out_at_width_with(&mut b, 266.0, &theme);
+    assert_eq!(
+        b.visible_title(0, &mut text, &theme).as_deref(),
+        Some("Q3 plan")
+    );
+    assert!(b.close_rects[0].area() > 0.0);
+    for i in 1..3 {
+        assert!(
+            b.visible_title(i, &mut text, &theme)
+                .unwrap()
+                .chars()
+                .count()
+                >= 3
+        );
+    }
+}
+
 /// A view's strip (no new-tab button, no maximize) laid out the first time, before any
 /// pill has moved: the tab in front holds its ×, a changed one its dot, both at full strength.
 #[test]

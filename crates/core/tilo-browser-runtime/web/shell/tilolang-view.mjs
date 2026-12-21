@@ -466,6 +466,24 @@ function syncCompletions(root) {
   }
 }
 
+// Follow a change of focus, then let the reader pan freely until the
+// next change. Scroll just this lane, even inside a zoomed canvas card.
+const revealedItems = new WeakMap();
+function revealSelection(lane, item) {
+  const previous = revealedItems.get(lane);
+  if (!item) return revealedItems.delete(lane);
+  if (previous === item) return;
+  revealedItems.set(lane, item);
+  if (lane.scrollWidth <= lane.clientWidth) return;
+  const view = lane.getBoundingClientRect();
+  const scale = view.width / lane.offsetWidth;
+  if (!scale) return;
+  const rect = item.getBoundingClientRect();
+  const dx = Math.min(0, rect.left - view.left) || Math.max(0, rect.right - view.right);
+  const reduced = lane.ownerDocument.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  lane.scrollBy({left:dx / scale, behavior:previous && !reduced ? 'smooth' : 'instant'});
+}
+
 // Enter the group once with Tab. Arrow navigation uses the same buttons
 // and typed change actions as a pointer, including individually bound items.
 function prepareSegments(root) {
@@ -6401,7 +6419,7 @@ export function settingSwitches(surface, current, notify) {
 const pageMarkers = new RegExp([
   'data-panel-dismiss', 'data-inspector-requested', 'data-dialogue', 'data-reorder', 'data-follow-end', 'w-modal-backdrop', 'data-flight-to', 'data-landing',
   'w-path-lines', 'w-magnify', 'w-block-editor', 'w-nav-head', 'w-view-tabs', 'w-toolbar-spacer', 'w-toolbar',
-  'w-seg-group', 'data-opens-item', 'w-history-jump', 'w-timeline-month', 'w-autocomplete',
+  'w-window-frame', 'w-tab-strip', 'w-seg-group', 'data-opens-item', 'w-history-jump', 'w-timeline-month', 'w-autocomplete',
   'data-tree-toggle', 'w-tree-node', 'aria-checked="mixed"', 'w-board', 'w-map canvas',
   'data-window-picture', 'w-drawing', 'data-in-view', 'data-drop-ev', 'w-drag-source',
   'data-guide-for', 'data-portrait', 'data-medium', 'w-card-body', 'data-swap="choose"',
@@ -9619,6 +9637,16 @@ export function mountTilolangApp({
     if (features.has('w-path-lines')) {
       paths ??= pathLines(surface);
       for (const label of surface.querySelectorAll('.w-path-lines')) paths.observe(label);
+    }
+    if (features.has('w-window-frame')) {
+      for (const lane of surface.querySelectorAll('.w-scroll.across.fill')) {
+        revealSelection(lane, lane.querySelector(':scope > .w-row > .w-row-item > .w-drop-target > .w-window-frame.focused'));
+      }
+    }
+    if (features.has('w-tab-strip')) {
+      for (const strip of surface.querySelectorAll('.w-tab-strip')) {
+        revealSelection(strip, strip.querySelector(':scope > .w-tab.active'));
+      }
     }
     if (!dock && features.has('w-magnify')) dock = dockMotion(surface, flights.followDock);
     dock?.refresh(features.has('data-flight-to'));
