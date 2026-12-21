@@ -429,7 +429,20 @@ html, body {
         & .w-row-sub { white-space: normal; overflow-wrap: anywhere; }
       }
     }
-    & .w-list-row:focus-visible { outline-offset: -2px; }
+    /* Follow the rounded panel edge. Keep the committed checkmark distinct
+       from the lighter keyboard preview as the reader moves through models. */
+    & .w-list-row {
+      border-radius: 10px;
+      &:focus-visible {
+        outline-offset: -2px;
+        &:not(.selected) {
+          background: color-mix(in srgb, var(--tilo-focus) 8%, transparent);
+        }
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        transition: background-color var(--tilo-fade) ease;
+      }
+    }
     /* Let the catalogue yield space before its actions. Shrinking the
        action row leaves its buttons overflowing into a second scroller. */
     & > .w-col:has(> .w-scroll) {

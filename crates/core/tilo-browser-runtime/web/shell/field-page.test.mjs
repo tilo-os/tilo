@@ -13031,7 +13031,7 @@ test('a long draft picker keeps the provider and keyboard choice visible above t
     await new Promise(onReady => app = mountTilolangApp({container:document.body, appDir:'apps/tl/assistant',
       appId:'so.tilo.assistant', client:{onChanges() {}}, onReady}));
     const provider = (name, selected) => '<div class="w-col"><div class="w-row">' + name + '</div>' +
-      ['Core','Light','Long','Fast','Lite','Plus','Pro'].map(label =>
+      ['Core','Light','Long','studio/gpt-5-mini','Lite','Plus','Pro'].map(label =>
         '<div class="w-list-row interactive' + (selected === label ? ' selected' : '') + '" tabindex="0" data-ev="activate">' +
           '<span class="w-row-title">' + name + ' ' + label + '</span></div>').join('') + '</div>';
     app.setReading('thread','<main class="w-nav-main" style="flex:none;width:390px;height:620px">' +
@@ -13069,6 +13069,9 @@ test('a long draft picker keeps the provider and keyboard choice visible above t
     const jump = visible() && document.activeElement.textContent === 'West Long' &&
       getComputedStyle(draft).boxShadow === idle && parseFloat(getComputedStyle(document.activeElement).outlineOffset) < 0;
     const ignored = key('p',{ctrlKey:true}) && key('p',{isComposing:true}) && document.activeElement.textContent === 'West Long';
+    key('Home');
+    for (const letter of 'mini') key(letter);
+    const variant = visible() && document.activeElement.textContent === 'West studio/gpt-5-mini';
     await keyboard(330,300);
     const resized = visible();
     key('End');
@@ -13077,9 +13080,9 @@ test('a long draft picker keeps the provider and keyboard choice visible above t
     const scrolled = visible();
     const unchanged = list.querySelector('.selected').textContent === 'East Plus' && app.surface.querySelector('textarea').value === 'My draft';
     app.dispose();
-    return {selected,jump,ignored,resized,end,scrolled,unchanged};
+    return {selected,jump,ignored,variant,resized,end,scrolled,unchanged};
   })()`);
-  assert.deepEqual(result, {selected:true,jump:true,ignored:true,resized:true,end:true,scrolled:true,unchanged:true});
+  assert.deepEqual(result, {selected:true,jump:true,ignored:true,variant:true,resized:true,end:true,scrolled:true,unchanged:true});
 });
 
 test('a shrinking model picker keeps the choice and both actions visible until the reader scrolls', async t => {

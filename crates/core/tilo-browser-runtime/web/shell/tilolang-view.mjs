@@ -8703,7 +8703,11 @@ export function mountTilolangApp({
         for (let i = 0; i < choices.length; i++) {
           const row = choices[(first + i) % choices.length];
           const name = (row.querySelector('.w-row-title') ?? row).textContent.trim().toLocaleLowerCase();
-          if (name.startsWith(text) || name.includes(' ' + text)) return row;
+          // Catalogue IDs often use provider/model-version or model:variant.
+          // Keep the punctuation searchable when typing the full ID too.
+          for (let pos = name.indexOf(text); pos !== -1; pos = name.indexOf(text, pos + 1)) {
+            if (!pos || /[\s/_.:-]/u.test(name[pos - 1])) return row;
+          }
         }
       };
       let text = prefix + letter;
