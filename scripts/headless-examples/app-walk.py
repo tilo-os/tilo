@@ -6683,6 +6683,10 @@ class Walk:
                       if matches(t, name) and drawn(t) and t.get("pressable") is True]
         if menu:
             candidates = [t for t in candidates if t["rect"][2] >= target["rect"][2]]
+            # The toolbar and its open menu can report the same row. A pointer
+            # press has one destination only when every reported field agrees.
+            if candidates and all(t == target for t in candidates):
+                candidates = [target]
         if (window.get("active") is not True or candidates != [target]
                 or self.targets_inside(area, candidates) != [target]):
             raise Failed("expected one chooser control inside the active app")

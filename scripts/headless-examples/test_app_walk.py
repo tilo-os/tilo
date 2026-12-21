@@ -3028,8 +3028,16 @@ class ChoosingFiles(unittest.TestCase):
                     self.choose()
                 self.assertEqual(s.calls, [])
 
+    def test_the_same_menu_row_reported_twice_opens_just_one_chooser(self):
+        self.driver.chooser_app = self.session.app
+        row = {"name": "Import", "rect": [100, 100, 200, 30], "pressable": True}
+        with mock.patch.object(self.session, "targets", return_value=[row, dict(row)]):
+            self.driver.op_press_any([{"menuitem": "Import"}])
+        self.choose()
+        self.assertEqual(self.session.clicks, 1)
+
     def test_only_one_visible_chooser_trigger_in_the_requesting_window(self):
-        for case in ("duplicate", "menu tie", "outside", "other person", "agent"):
+        for case in ("duplicate", "menu tie", "other identity", "outside", "other person", "agent"):
             with self.subTest(case=case):
                 self.driver = self.start()
                 s = self.session
@@ -3042,9 +3050,12 @@ class ChoosingFiles(unittest.TestCase):
                 targets = [{"name": "Import", "rect": [100, 100, 200, 30], "pressable": True}]
                 if case in ("duplicate", "menu tie"):
                     targets.append(dict(targets[0], rect=[100, 200, 200, 30]))
+                if case == "other identity":
+                    targets.append(dict(targets[0], identity="other"))
                 if case == "outside":
                     targets[0]["rect"][0] = 2000
-                selector = {"menuitem": "Import"} if case == "menu tie" else "Import"
+                menu = case in ("menu tie", "other identity")
+                selector = {"menuitem": "Import"} if menu else "Import"
                 with mock.patch.object(s, "targets", return_value=targets), self.assertRaises(walk.Failed):
                     self.driver.op_press_any([selector])
                 self.assertEqual((s.clicks, s.calls), (0, []))
