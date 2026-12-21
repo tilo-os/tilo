@@ -477,6 +477,28 @@ fn disabled_faces_are_neutral_and_reject_input() {
 }
 
 #[test]
+fn a_pressed_key_keeps_its_edges_and_respects_reduced_motion() {
+    let mut text = TextRenderer::new();
+    let mut theme = Theme::light();
+    let rect = Rect::new(10.0, 10.0, 90.0, 58.0);
+    let mut legend = |theme: &Theme, pressed| {
+        let face = ButtonFace::new(rect, "7")
+            .role(ButtonRole::Key)
+            .pressed(pressed);
+        assert!(face.contains(theme, Point::new(11.0, 34.0)));
+        let mut scene = Scene::new();
+        Button::paint(&mut scene, Affine::IDENTITY, &mut text, theme, &face);
+        let runs = &scene.encoding().resources.glyph_runs;
+        runs.first().expect("the digit is drawn").transform.matrix[0]
+    };
+    theme.reduce_motion = false;
+    let rest = legend(&theme, false);
+    assert!(legend(&theme, true) < rest);
+    theme.reduce_motion = true;
+    assert_eq!(legend(&theme, true), rest);
+}
+
+#[test]
 fn button_face_builder_paints_fill_label_and_icon_only_faces() {
     fn icon_only_face_spoken_name_falls_back_to_accessible_name() {
         let f = ButtonFace::new(Rect::new(0.0, 0.0, 32.0, 32.0), "")

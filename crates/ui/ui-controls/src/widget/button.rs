@@ -2087,6 +2087,27 @@ impl FacePaint<'_> {
         true
     }
 
+    /// A key's legend follows the fill's release. Its face, hit area and
+    /// focus outline keep their bounds, with no extra layout or clock.
+    fn legend_transform(&self, theme: &Theme, transform: Affine) -> Affine {
+        if self.role != ButtonRole::Key
+            || self.interact.disabled
+            || theme.motion().reduced()
+            || theme.colors_are_forced()
+            || theme.tokens.colors.palette.high_contrast
+        {
+            return transform;
+        }
+        let depth = if self.moment.state.now.contains(States::PRESSED) {
+            1.0
+        } else if self.moment.state.was.contains(States::PRESSED) {
+            1.0 - f64::from(self.moment.progress.clamp(0.0, 1.0))
+        } else {
+            return transform;
+        };
+        transform * Affine::scale_about(1.0 - 0.1 * depth, self.rect.center())
+    }
+
     fn paint(&self, ctx: &mut PaintCtx<'_>) -> Option<vello::kurbo::BezPath> {
         let theme = ctx.theme;
         let disabled = self.interact.disabled;
@@ -2155,7 +2176,9 @@ impl FacePaint<'_> {
         let hit = painted.and_then(|painted| painted.hit);
         let hint = hint_ink(theme, self.role, ink, fill);
         if !light {
-            self.content.paint(ctx, self, ink, hint);
+            let transform = self.legend_transform(theme, ctx.transform);
+            self.content
+                .paint(&mut ctx.with_transform(transform), self, ink, hint);
         }
         // Rest edge and focus ring share one half-pixel-inset outline. A disabled face's edge
         // dims with the face under the one group alpha, so it reads as the same button,
