@@ -4761,9 +4761,7 @@ class AShellThemeShotWaitsForItsFrame(unittest.TestCase):
 
 
 class AnAppThemeOpWaitsForTheDisplay(unittest.TestCase):
-    """A window's frame count moves when the compositor takes its commit, a frame before the
-    display composes it: a theme op waits for the window to draw the theme and then for the
-    display to present it, or what follows looks at the frame from before the theme."""
+    """The display can present the new window before or after the walk observes its commit."""
 
     class Session:
         def __init__(self, mode="light", closed=False):
@@ -4807,6 +4805,13 @@ class AnAppThemeOpWaitsForTheDisplay(unittest.TestCase):
         self.assertEqual(session.invoked, ["set-dark-mode"])
         self.assertGreaterEqual(len(session.presented_reads), 2,
                                 "the window's frame, then the display's")
+
+    def test_an_idle_display_can_present_the_only_frame_during_the_switch(self):
+        session = self.Session()
+        with mock.patch.object(session, "presented_frames", side_effect=lambda: session.frames), \
+                mock.patch.object(walk.time, "sleep", side_effect=AssertionError("already shown")):
+            self.walked(session).op_theme(True)
+        self.assertEqual(session.invoked, ["set-dark-mode"])
 
     def test_a_theme_already_shown_presented_nothing_again(self):
         session = self.Session("dark")

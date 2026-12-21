@@ -3551,27 +3551,28 @@ class Walk:
             if spent is not None:
                 spent("dark_switch", switch_began)
             return self.shot(f"{name}-{'dark' if dark else 'light'}")
-        before = (self.window_of() or {}).get("frames") or 0
-        switch_began = time.monotonic()
-        switched = self.set_dark(dark)
-        if spent is not None:
-            spent("dark_switch", switch_began)
-        self.settle_theme(dark, switched, before)
+        self.switch_app_theme(dark, spent)
         return self.shot(f"{name}-{'dark' if dark else 'light'}")
 
-    #: How long a theme switch waits for the window to draw a frame in it (`settle_theme`).
+    #: How long a theme switch waits for the window to draw a frame in it.
     THEME_FRAME_WITHIN = 3.0
 
-    def settle_theme(self, dark: bool, switched: bool, before: int) -> dict:
-        """Wait until the display shows the theme a window draws: a new theme
-        reaches a window on the next frame it draws, and the display shows that
-        frame on the next frame it presents. A window's frame count moves when
-        the compositor takes its commit, a frame before the display composes it,
-        so a shot taken on the count alone is the frame from before the theme. A
-        theme that was already shown draws nothing again for it."""
+    def switch_app_theme(self, dark: bool, spent=None) -> dict:
+        """Wait for both the window and display to advance across the switch.
+
+        The compositor may already have presented the new window by the
+        time we observe its commit. An idle display owes no further frame.
+        The shot still checks the pixels against the app's appearance.
+        """
+        before = (self.window_of() or {}).get("frames") or 0
+        presented = []
+        began = time.monotonic()
+        switched = self.set_dark(dark, lambda: presented.append(self.session.presented_frames()))
+        took = {"asked_ms": round((time.monotonic() - began) * 1000)}
+        if spent is not None:
+            spent("dark_switch", began)
         if not switched:
-            return {}
-        took = {}
+            return took
         began = time.monotonic()
         # A window the walk has closed holds nothing to draw the theme: the display
         # alone shows the switch, and the frame after it is waited for below. A window
@@ -3586,13 +3587,10 @@ class Walk:
             except Failed:
                 pass
             took["window_frame_ms"] = round((time.monotonic() - began) * 1000)
-        # A display frame the session presents after the window's commit composes
-        # what it sent, since the commit is what asks for that frame.
         began = time.monotonic()
-        presented = self.session.presented_frames()
         try:
             until_value(f"the display to present the {'dark' if dark else 'light'} theme",
-                        lambda: self.session.presented_frames() > presented, 20, 0.02)
+                        lambda: self.session.presented_frames() > presented[0], 20, 0.02)
         except Failed:
             pass
         took["present_ms"] = round((time.monotonic() - began) * 1000)
@@ -6090,16 +6088,7 @@ class Walk:
         if self.v.get("id") is None:
             self.switch_shell_theme(bool(value))
         else:
-            # The switch reaches the window on the frame after it, and the display
-            # on the frame after that: the step stands in the theme once it shows.
-            # Where a slow switch went: the person's action, the window's frame in the theme,
-            # and the display presenting it.
-            before = (self.window_of() or {}).get("frames") or 0
-            began = time.monotonic()
-            switched = self.set_dark(bool(value))
-            asked = round((time.monotonic() - began) * 1000)
-            return {"theme": "dark" if value else "light", "asked_ms": asked,
-                    **self.settle_theme(bool(value), switched, before)}
+            return {"theme": "dark" if value else "light", **self.switch_app_theme(bool(value))}
         return {"theme": "dark" if value else "light"}
 
     def op_close(self, _value) -> dict:
@@ -7015,8 +7004,7 @@ class Walk:
                     else:
                         # The next step shoots the light theme: the switch stands on the
                         # display before the walk goes on, as a dark shot's does.
-                        before = (self.window_of() or {}).get("frames") or 0
-                        self.settle_theme(False, self.set_dark(False), before)
+                        self.switch_app_theme(False)
                     spent("back_to_light", part_began)
             record["shots_ms"] = round((time.monotonic() - shots_began) * 1000)
             # A window the accessibility tree reads whole can still show something else: the
