@@ -1407,7 +1407,11 @@ html, body {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-.w-nav-sec-title:has(.w-nav-disclosure) + .w-nav-sec-summary { padding-inline-start: 34px; }
+/* Keep the heading and its menu still while the summary and places fold together. */
+.w-nav-section:has(> .w-nav-sec-items) { gap: 0; }
+.w-nav-sec-items { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.w-nav-sec-items > :first-child { margin-block-start: 2px; }
+.w-nav-sec-items > .w-nav-sec-summary { padding-inline-start: 34px; }
 .w-nav-sec-title > :first-child { min-width: 0; flex: 1; }
 .w-nav-disclosure summary {
   display: block; list-style: none; cursor: pointer; position: relative;
@@ -1430,7 +1434,6 @@ html, body {
 }
 .w-nav-disclosure summary:focus-visible { outline-offset: -2px; }
 .w-nav-disclosure summary:hover { color: var(--tilo-text); }
-.w-nav-section:has(> .w-nav-sec-title > .w-nav-disclosure:not([open])) > :not(.w-nav-sec-title) { display: none; }
 .w-nav-sec-title .w-overflow-menu > summary { width: 26px; height: 26px; }
 .w-nav-sec-title .w-overflow-menu[open] > .w-menu-popup {
   max-height: min(280px, 40vh); overflow-y: auto; font-size: 14px;
@@ -9044,6 +9047,7 @@ dialog.w-emoji-pane {
 .w-nav-tree-toggle:hover { background: var(--tilo-hover); color: var(--tilo-text); }
 .w-nav-tree-children { display: flex; flex-direction: column; min-width: 0; }
 
+.w-nav-sec-title:has(> .w-nav-disclosure:not([open])) + .w-nav-sec-items,
 .w-nav-tree-row:has(> .w-nav-tree-toggle[aria-expanded="false"]) + .w-nav-tree-children {
   display: none;
 }
@@ -9053,9 +9057,28 @@ dialog.w-emoji-pane {
 }
 @media (prefers-reduced-motion: no-preference) {
   .w-nav-tree-toggle > svg { transition: rotate var(--tilo-move, 160ms) var(--tilo-settle, ease-out); }
-  .w-nav-tree-children {
-    transition: opacity var(--tilo-fade, 120ms) ease-out, translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out);
-    @starting-style { opacity: 0; translate: 0 -4px; }
+  /* Animate the group once. Rows retain their size and never shrink into
+     each other. Closed branches leave the focus order on the first frame. */
+  @supports (interpolate-size: allow-keywords) and (interactivity: inert) {
+    :is(.w-nav-sec-items, .w-nav-tree-children) {
+      interpolate-size: allow-keywords;
+      flex: none;
+      min-block-size: 0;
+      overflow: clip;
+      transition: block-size var(--tilo-move, 160ms) var(--tilo-settle, ease-out),
+        opacity var(--tilo-fade, 120ms) ease-out, visibility var(--tilo-move, 160ms);
+      & > * { flex-shrink: 0; }
+      /* The keyboard ring extends four pixels beyond the first and last rows. */
+      &:focus-within { overflow-clip-margin: 4px; }
+    }
+    .w-nav-sec-title:has(> .w-nav-disclosure:not([open])) + .w-nav-sec-items,
+    .w-nav-tree-row:has(> .w-nav-tree-toggle[aria-expanded="false"]) + .w-nav-tree-children {
+      display: flex;
+      block-size: 0;
+      opacity: 0;
+      visibility: hidden;
+      interactivity: inert;
+    }
   }
 }
 

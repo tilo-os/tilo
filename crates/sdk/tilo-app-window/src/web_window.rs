@@ -1548,11 +1548,11 @@ impl WebWindow {
                         self.render_node(level, item, &mut items);
                     }
                 }
+                let collapsible = !title.is_empty()
+                    && node.props.get("collapsible").and_then(wire_bool) == Some(true);
                 if !title.is_empty() || !items.is_empty() {
                     out.push_str(r#"<div class="w-nav-sec-title">"#);
-                    if !title.is_empty()
-                        && node.props.get("collapsible").and_then(wire_bool) == Some(true)
-                    {
+                    if collapsible {
                         let _ = write!(
                             out,
                             r#"<details class="w-nav-disclosure" open><summary>{}</summary></details>"#,
@@ -1565,6 +1565,9 @@ impl WebWindow {
                         tilo_ui_nav::web_overflow_menu(out, |out| out.push_str(&items));
                     }
                     out.push_str("</div>");
+                }
+                if collapsible {
+                    out.push_str(r#"<div class="w-nav-sec-items">"#);
                 }
                 if let Some(summary) = node
                     .props
@@ -1584,6 +1587,9 @@ impl WebWindow {
                     .filter(|child| !is_menu(child))
                     .collect();
                 self.render_nav_node_refs(level, tree, &section_children, out);
+                if collapsible {
+                    out.push_str("</div>");
+                }
                 out.push_str("</div>");
             }
             "NavItem" => {
@@ -4616,6 +4622,9 @@ mod tests {
         section
             .props
             .insert("summary".into(), WireVal::text("Work & <home>"));
+        section
+            .props
+            .insert("collapsible".into(), WireVal::Bool(true));
         section.children = vec![
             make_nav_item("/chat", "Main chat", None),
             make_nav_item("/other-root", "Second root", None),
@@ -4647,7 +4656,11 @@ mod tests {
         let summary = html
             .find("Work &amp; &lt;home&gt;")
             .expect("escaped summary");
-        assert!(summary < html.find("Main chat").expect("first place"));
+        let body = html
+            .find(r#"<div class="w-nav-sec-items">"#)
+            .expect("folding places");
+        assert!(html.find("</details>").expect("disclosure") < body);
+        assert!(body < summary && summary < html.find("Main chat").expect("first place"));
         assert!(html.contains("data-theme=\"dark\""), "HTML: {html}");
         assert!(
             html.contains(r#"data-tree-depth="0""#)

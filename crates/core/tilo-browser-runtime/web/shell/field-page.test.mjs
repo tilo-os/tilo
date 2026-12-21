@@ -10774,8 +10774,8 @@ test('a docked sidebar keeps history and management reachable in a short pane', 
       app.setReading('places','<aside class="w-nav-sidebar" style="height:720px;flex:none">' +
         '<div class="w-nav-pane-body"><div class="w-docked"><div class="w-docked-content">' +
         '<nav class="w-nav-list"><button class="w-nav-item">New chat</button>' +
-        '<div class="w-nav-section">'+heading+'<div class="w-nav-item-wrap">'+row+
-        '<button class="w-nav-item-more">More</button></div>'+row.repeat(30)+'</div></nav></div>' +
+        '<div class="w-nav-section">'+heading+'<div class="w-nav-sec-items"><div class="w-nav-item-wrap">'+row+
+        '<button class="w-nav-item-more">More</button></div>'+row.repeat(30)+'</div></div></nav></div>' +
         '<div class="w-docked-foot"><nav class="w-nav-list">'+row.repeat(4)+'</nav></div></div></div></aside>');
       const side = app.surface.querySelector('aside');
       const list = side.querySelector('.w-docked-content');
@@ -10793,11 +10793,60 @@ test('a docked sidebar keeps history and management reachable in a short pane', 
       const end = foot.getBoundingClientRect().bottom <= side.getBoundingClientRect().bottom+1;
       dock.scrollTop = 0;
       summary.click();
-      const folded = !more.offsetHeight && list.querySelector('button').offsetHeight > 0;
+      const items = list.querySelector('.w-nav-sec-items');
+      await Promise.all(items.getAnimations().map(a=>a.finished));
+      const folded = !items.offsetHeight && list.querySelector('button').offsetHeight > 0;
       return {touch,pinned,whole,end,folded};
     } finally { app.dispose(); }
   })()`);
   assert.deepEqual(result,{touch:true,pinned:true,whole:true,end:true,folded:true});
+});
+
+test('sidebar folds carry the following row, release focus and reverse from the visible height', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  const results = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/calendar',
+      appId:'so.tilo.calendar',client:{onChanges(){return ()=>{};}},onReady}));
+    try {
+      app.setReading('places','<nav class="w-nav-list" style="width:240px">' +
+        '<div class="w-nav-section"><div class="w-nav-sec-title">' +
+        '<details class="w-nav-disclosure" open><summary>Work</summary></details></div>' +
+        '<div class="w-nav-sec-items"><div class="w-nav-sec-summary">2 calendars</div>' +
+        '<div class="w-nav-tree-group"><div class="w-nav-tree-row">' +
+        '<button class="w-nav-tree-toggle" data-tree-toggle="1" aria-expanded="true"></button>' +
+        '<button class="w-nav-item" data-nav-key="team">Team</button></div>' +
+        '<div class="w-nav-tree-children"><button class="w-nav-item">Design</button></div></div>' +
+        '<button class="w-nav-item">Holidays</button></div></div><button class="w-nav-item">Personal</button></nav>');
+      const nav = app.surface.querySelector('nav');
+      const leaf = nav.querySelector('.w-nav-tree-children button');
+      const below = () => nav.lastElementChild.getBoundingClientRect().top;
+      return ['.w-nav-tree-toggle','summary'].map(selector => {
+        const toggle = nav.querySelector(selector);
+        const group = selector === 'summary' ? nav.querySelector('.w-nav-sec-items') : leaf.parentElement;
+        toggle.focus();
+        const full = group.offsetHeight, top = below(), row = leaf.offsetHeight;
+        toggle.click();
+        for (const a of group.getAnimations()) {
+          a.pause();
+          a.currentTime = a.effect.getComputedTiming().duration * .35;
+        }
+        const mid = group.offsetHeight;
+        const moving = mid > 0 && mid < full && Math.abs(top - below() - (full - mid)) < 1;
+        leaf.focus();
+        const inert = document.activeElement === toggle;
+        const steady = leaf.offsetHeight === row;
+        toggle.click();
+        const reversed = Math.abs(group.offsetHeight - mid) < 1;
+        for (const a of group.getAnimations()) a.finish();
+        return {moving, inert, steady, reversed, restored:group.offsetHeight === full};
+      });
+    } finally { app.dispose(); }
+  })()`);
+  const expected = {moving:true, inert:true, steady:true, reversed:true, restored:true};
+  assert.deepEqual(results,[expected,expected]);
 });
 
 test('navigation branches keep independent folds through live updates and section toggles', async t => {
@@ -10816,9 +10865,9 @@ test('navigation branches keep independent folds through live updates and sectio
       '<div class="w-nav-tree-children">'+content+'</div></div>';
     const show = name => app.setReading('jobs','<div class="w-nav-section" style="width:260px">' +
       '<div class="w-nav-sec-title"><details class="w-nav-disclosure" open><summary>Chats</summary></details></div>' +
-      '<div class="w-nav-sec-summary">'+name+'</div>' +
+      '<div class="w-nav-sec-items"><div class="w-nav-sec-summary">'+name+'</div>' +
       group('Chat',0,group('Proofs',1,'<button class="w-nav-item tree-child" style="--tree-depth:2">'+name+'</button>')) +
-      '<div class="w-nav-item-wrap"><button class="w-nav-item">Archive</button></div></div>');
+      '<div class="w-nav-item-wrap"><button class="w-nav-item">Archive</button></div></div></div>');
     try {
       show('Working');
       const [outer, inner] = app.surface.querySelectorAll('[data-tree-toggle]');
