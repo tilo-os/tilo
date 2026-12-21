@@ -107,16 +107,20 @@ assert struct.unpack_from('<H', data, pe + 24)[0] == 0x20B, 'not PE32+'
 assert struct.unpack_from('<H', data, pe + 24 + 68)[0] == 10, 'not an EFI application'
 PY
 
-bash tools/signing/boot-signer.sh export-efi-cert "$work/loader-signing.crt"
-if [[ -n $dry ]]; then
-  # The throwaway identity the rehearsal and the boot check enrol in firmware.
-  printf 'signed with the throwaway keys in %s\n' "$dry" >&2
-else
-  [[ $(image_crypto certificate-sha256 "$work/loader-signing.crt") \
-     == "$(publication TILO_EFI_SIGNING_CERT_SHA256)" ]] \
-    || die 'the signer exports a certificate other than the pinned Tilo release EFI certificate'
-fi
-bash tools/signing/boot-signer.sh sign-efi "$work/loader.efi" "$work/loader.efi.signed"
+# Keep the temporary credentials out of the later image build.
+(
+  boot_signing_role
+  bash tools/signing/boot-signer.sh export-efi-cert "$work/loader-signing.crt"
+  if [[ -n $dry ]]; then
+    # The throwaway identity the rehearsal and the boot check enrol in firmware.
+    printf 'signed with the throwaway keys in %s\n' "$dry" >&2
+  else
+    [[ $(image_crypto certificate-sha256 "$work/loader-signing.crt") \
+       == "$(publication TILO_EFI_SIGNING_CERT_SHA256)" ]] \
+      || die 'the signer exports a certificate other than the pinned Tilo release EFI certificate'
+  fi
+  bash tools/signing/boot-signer.sh sign-efi "$work/loader.efi" "$work/loader.efi.signed"
+)
 [[ $(image_crypto efi-signature-count "$work/loader.efi.signed") =~ ^[1-9][0-9]*$ ]] \
   || die 'the signer returned an unsigned boot loader'
 image_crypto verify-efi "$work/loader-signing.crt" "$work/loader.efi.signed" >/dev/null \
