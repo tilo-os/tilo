@@ -8171,10 +8171,12 @@ arch = ["x86_64", "aarch64"]
 name = "os-release-recompile-{arch}"
 # Fetches from mirrors, registries and release hosts no fixed list names.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "env -u RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER -u T_COMPILE_CACHE -u T_COMPILE_CACHE_TOKEN CARGO_TARGET_DIR=$TMPDIR/recompile TILO_COMPILER_CACHE=off bash os/image/compile.sh /target/os/{arch}/recompiled-release"
+# /tmp lives in RAM. Keep Cargo's intermediates on disk, outside the exported
+# tree, and fail if the independent build would reuse an existing directory.
+run = "mkdir /target/recompile && env -u RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER -u T_COMPILE_CACHE -u T_COMPILE_CACHE_TOKEN CARGO_TARGET_DIR=/target/recompile TILO_COMPILER_CACHE=off bash os/image/compile.sh /target/os/{arch}/recompiled-release"
 needs = ["os-assets", "test-assets", "font-seed"]
 image = { check = "os-builder-{arch}", path = "/target/os/{arch}/builder/builder-base/oci" }
-requires = ["arch={arch}"]
+requires = ["arch={arch}", "disk-100g"]
 env = { TILO_RUST_LTO = "thin", TILO_RUST_DEBUGINFO = "0", TILO_WITH_BROWSER = "1", TILO_CARGO_BUILD_JOBS = "8", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
 outputs = ["/target/os/{arch}/recompiled-release/**"]
 timeout_secs = 10800
