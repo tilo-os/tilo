@@ -7186,7 +7186,7 @@ dialog.w-emoji-pane {
   .w-chrome-body:not([data-selected]).rounded:has(.w-magnify)::before { outline: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .w-chrome-body { --chrome-fade: var(--tilo-fade, 130ms); transition: outline-color var(--chrome-fade); }
+  .w-chrome-body { --chrome-fade: var(--tilo-fade, 130ms); transition: outline-color var(--chrome-fade), opacity var(--chrome-fade); }
 }
 .w-chrome-body.rounded:has(.w-magnify)::before {
   --dock-stretch: inherit; --dock-offset: inherit;
@@ -8133,7 +8133,23 @@ dialog.w-emoji-pane {
     border-radius: 16px;
   }
 }
+[data-bar-preview], [data-bar-neighbour] {
+  translate: 0 var(--preview-shift);
+  position: relative;
+  z-index: 1;
+}
+[data-bar-preview] > .w-chrome-body {
+  --chrome-selection: var(--tilo-accent-ink, var(--tilo-accent));
+  @media (prefers-reduced-motion: no-preference) {
+    animation: bar-placement var(--tilo-move, 160ms) var(--tilo-settle, ease-out);
+  }
+}
+[data-bar-preview="top"] { --bar-entry: -8px; }
+@keyframes bar-placement {
+  from { opacity: .45; translate: 0 var(--bar-entry, 8px); }
+}
 .w-chrome-body[data-placing] { opacity: .12; }
+.w-chrome-body[data-placing="swap"] { opacity: 0; }
 .w-edge-preview {
   position: fixed; z-index: 101; pointer-events: none; box-sizing: border-box;
   display: flex; align-items: center; justify-content: safe center; gap: 8px;
@@ -8154,8 +8170,10 @@ dialog.w-emoji-pane {
     & > svg { width: 20px; height: 20px; flex: none; color: var(--tilo-accent-ink); }
   }
   & > .w-edge-resize {
-    display: grid; place-items: center; flex: none;
-    &::before { content: ""; width: 1px; height: var(--length); background: var(--tilo-track, var(--tilo-border)); }
+    display: grid; place-items: center; flex: none; align-self: stretch;
+    grid-template: 100% / 100%; min-width: 0; min-height: 0;
+    & > svg { grid-area: 1 / 1; }
+    &:empty::before { content: ""; width: 1px; height: var(--length); background: var(--tilo-track, var(--tilo-border)); }
   }
   &:is([data-edge="leading"],[data-edge="trailing"]) > .w-edge-resize::before {
     width: var(--length); height: 1px;

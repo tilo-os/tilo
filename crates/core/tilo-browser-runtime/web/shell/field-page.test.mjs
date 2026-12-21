@@ -3521,6 +3521,57 @@ test('a scrolling chart stays over its readings and a preview glyph fills its bo
   assert.equal(glyph, preview);
 });
 
+test('moving the live menu bar leaves room for docks and Escape restores both rows', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const body = '<div class="w-layer" style="width:100%;height:100%">' +
+    '<div data-at="bottom"><div class="w-col"><div class="w-drop-target" data-k="foot" ' +
+    'data-guide-for="[&quot;bar&quot;]" style="width:800px;height:84px"></div></div></div>' +
+    '<div style="position:absolute;inset:0;display:block"><div style="height:40px">' +
+    '<div class="w-chrome-body" data-edge="top"><div class="w-drag-source" data-resource="bar" ' +
+    'data-k="move" data-title="Menu" style="width:80px;height:40px">Menu</div></div></div>' +
+    '<div style="height:60px"><div class="w-chrome-body" data-reserve data-edge="top">Notes</div></div>' +
+    '<div style="position:absolute;bottom:0;height:72px;width:100%">' +
+    '<div class="w-chrome-body" data-reserve data-edge="bottom">Files</div></div></div></div>';
+  const tab = await fixture(t, `
+    export default function init() { window.events = []; }
+    export function web_open_app() {
+      return JSON.stringify({ok:true,handle:1,body:${JSON.stringify(body)},css:${JSON.stringify(css)}});
+    }
+    export function web_act(h,cmd) { window.events.push(JSON.parse(cmd)); return '{"ok":true}'; }
+    export function web_close_app() {}
+  `);
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:800,height:540,deviceScaleFactor:1,mobile:false});
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.app = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/shell',appId:'so.tilo.shell',onReady}));
+    window.menu = document.querySelector('[data-edge-handle]');
+    window.positions = () => [...document.querySelectorAll('.w-chrome-body')].map(b =>
+      Math.round(b.parentElement.getBoundingClientRect().top));
+  })()`);
+  const mouse = (type,x,y) => tab.send('Input.dispatchMouseEvent',
+    {type,x,y,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1});
+  for (const cancel of [true,false]) {
+    await tab.send('Emulation.setEmulatedMedia',{features:[
+      {name:'prefers-reduced-motion',value:cancel?'no-preference':'reduce'},
+    ]});
+    // Let the viewport resize dispatch before starting capture. A resize
+    // during a drag deliberately cancels it.
+    const positions = () => tab.evaluate('new Promise(r=>requestAnimationFrame(()=>r(positions())))');
+    assert.deepEqual(await positions(), [0,40,468]);
+    await mouse('mousePressed',20,20);
+    await mouse('mouseMoved',400,520);
+    assert.deepEqual(await positions(), [428,0,468]);
+    assert.ok(await tab.evaluate(`menu === document.querySelector('[data-edge-handle]') &&
+      document.querySelector('.w-edge-ghost').hidden && !events.length`));
+    if (cancel) await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
+    await mouse('mouseReleased',400,520);
+    assert.deepEqual(await tab.evaluate('positions()'), [0,40,468]);
+    assert.deepEqual(await tab.evaluate('events.map(e=>[e.event,e.key,e.source])'),cancel?[]:[['drop','foot','move']]);
+  }
+  await tab.evaluate('app.dispose()');
+});
+
 test('desktop handles only offer matching edges and commit once on release', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tile = name => '<div class="w-magnify tiled"><button class="w-btn icon-only" data-k="' + name +
@@ -3537,7 +3588,8 @@ test('desktop handles only offer matching edges and commit once on release', asy
     '<svg class="tilo-glyph"></svg></span>Dock</div>' +
     '<div class="w-layer">' + tile('Notes') + '<div data-at="bottom"><div class="w-drawing" data-reading>' +
     '<svg viewBox="0 0 16 6" width="16" height="6"><circle cx="8" cy="3" r="2"/></svg></div></div></div>' +
-    '<div class="w-drawing" data-drag-start style="width:14px;height:36px"></div>' + tile('Files') + '</div><div class="w-chrome-body rounded" data-edge="trailing">' +
+    '<div class="w-drawing" data-drag-start style="width:14px;height:36px">' +
+    '<svg viewBox="0 0 14 36"><path d="M3 18L7 14L11 18"/></svg></div>' + tile('Files') + '</div><div class="w-chrome-body rounded" data-edge="trailing">' +
     tile('Mail') + '</div></div></div>';
   const tab = await fixture(t, `
     export default function init() { window.events = []; }
@@ -3573,10 +3625,16 @@ test('desktop handles only offer matching edges and commit once on release', asy
     const bottom = document.querySelector('.w-edge-preview[data-edge=bottom]');
     const mark = side.querySelector('.w-edge-mark svg').getBoundingClientRect();
     const rect = side.getBoundingClientRect();
-    return side.querySelectorAll('.w-edge-mark').length === 1 && side.firstElementChild.matches('.w-edge-grip') &&
+    const grip = side.querySelector('.w-edge-resize svg').getBoundingClientRect();
+    return grip.width === 36 && grip.height === 14 && side.querySelectorAll('.w-edge-mark').length === 1 && side.firstElementChild.matches('.w-edge-grip') &&
       side.lastElementChild.matches('.w-edge-resize') && mark.width === 6 && mark.height === 16 &&
       mark.right <= rect.right && rect.y + rect.height / 2 < bottom.getBoundingClientRect().top / 2;
   })()`));
+  assert.deepEqual(await tab.evaluate(`(async()=>{
+    const bodies = [...document.querySelectorAll('.w-chrome-body')];
+    await Promise.all(bodies.flatMap(b => b.getAnimations().map(a => a.finished)));
+    return bodies.map(b => getComputedStyle(b).opacity);
+  })()`), ['0','0']);
   await mouse('mouseMoved',420,300);
   await tab.evaluate('new Promise(r => requestAnimationFrame(() => r(true)))');
   assert.deepEqual(await preview(), []);

@@ -3254,7 +3254,7 @@ function edgeGestures(surface, send) {
     let top = bounds.top, bottom = bounds.bottom;
     for (const {row, edge} of rows) {
       const box = row.getBoundingClientRect();
-      if (edge === 'top') top = Math.max(top, box.bottom);
+      if ((row.dataset.barPreview || edge) === 'top') top = Math.max(top, box.bottom);
       else bottom = Math.min(bottom, box.top);
     }
     // Leave a visible gap around the panel without sacrificing the last
@@ -3274,12 +3274,13 @@ function edgeGestures(surface, send) {
     layout.disconnect();
     layer = lane?.closest('.w-layer');
     inspector = layer?.querySelector(':scope > :is([data-at="leading"],[data-at="center"],[data-at="trailing"]) .w-panel[data-sized]');
-    if (!inspector) return;
+    if (!layer) { rows = null; return; }
     // The style cards render real chrome at miniature scale. Measuring
     // them as screen edges would feed the panel's size back into itself.
     rows = [...layer.querySelectorAll('.w-chrome-body:is([data-edge="top"],[data-edge="bottom"])')]
-      .filter(body => !inspector.contains(body))
-      .map(body => ({row:body.parentElement, edge:body.dataset.edge}));
+      .filter(body => !inspector?.contains(body))
+      .map(body => ({body, row:body.parentElement, edge:body.dataset.edge}));
+    if (!inspector) return;
     layout.observe(layer);
     layout.observe(inspector);
     for (const {row} of rows) layout.observe(row);
@@ -3298,6 +3299,15 @@ function edgeGestures(surface, send) {
     for (const {body, preview} of drag.previews) {
       body.removeAttribute('data-placing');
       preview.remove();
+    }
+    if (drag.barRows) {
+      for (const row of drag.barRows) {
+        row.removeAttribute('data-bar-preview');
+        row.removeAttribute('data-bar-neighbour');
+        row.style.removeProperty('--preview-shift');
+      }
+      drag.barRows = null;
+      fitInspector();
     }
     drag.previews.length = 0;
     ghost.hidden = false;
@@ -3357,18 +3367,23 @@ function edgeGestures(surface, send) {
     }
     return handle;
   }
-  function previewMark(tile, side) {
-    const drawing = tile.parentElement.querySelector(':scope > .w-magnify + [data-at] .w-drawing[data-reading] > svg');
-    if (!drawing) return null;
-    const mark = doc.createElement('span');
-    mark.className = 'w-edge-mark';
+  // Move only the drawing, never its interactive wrapper. Both resize
+  // grips and running indicators turn with the destination edge.
+  function previewDrawing(drawing, turn) {
     const graphic = drawing.cloneNode(true);
     graphic.removeAttribute('class');
     const {width, height} = drawing.viewBox.baseVal;
     graphic.style.width = width + 'px';
     graphic.style.height = height + 'px';
-    if (side !== tile.classList.contains('vertical')) graphic.style.rotate = '90deg';
-    mark.append(graphic);
+    if (turn) graphic.style.rotate = '90deg';
+    return graphic;
+  }
+  function previewMark(tile, side) {
+    const drawing = tile.parentElement.querySelector(':scope > .w-magnify + [data-at] .w-drawing[data-reading] > svg');
+    if (!drawing) return null;
+    const mark = doc.createElement('span');
+    mark.className = 'w-edge-mark';
+    mark.append(previewDrawing(drawing, side !== tile.classList.contains('vertical')));
     return mark;
   }
   function previewAt(body, edge) {
@@ -3423,7 +3438,8 @@ function edgeGestures(surface, send) {
     const spacing = parseFloat(win.getComputedStyle(first.closest('.w-drag-run') || first).gap);
     const gap = Number.isFinite(spacing) ? spacing : 4;
     const grip = body.querySelector('.w-drawing[data-drag-start]');
-    const gripSize = grip ? Math.min(grip.offsetWidth, grip.offsetHeight) : 0;
+    const wasSide = ['leading','trailing'].includes(body.dataset.edge);
+    const gripSize = grip ? (wasSide ? grip.offsetHeight : grip.offsetWidth) : 0;
     const available = Math.floor(span - 2 * inset - 14);
     const handleSize = handle ? parseFloat(side ? handle.style.height : handle.style.width) : 0;
     const ends = (handleSize ? handleSize + 8 : 0) + (gripSize ? gripSize + 8 : 0);
@@ -3463,7 +3479,9 @@ function edgeGestures(surface, send) {
       const end = doc.createElement('span');
       end.className = 'w-edge-resize';
       end.style.flexBasis = gripSize + 'px';
-      end.style.setProperty('--length', Math.min(36, slot * .6) + 'px');
+      const drawing = grip.querySelector(':scope > svg[viewBox]');
+      if (drawing) end.append(previewDrawing(drawing, side !== wasSide));
+      else end.style.setProperty('--length', Math.min(36, slot * .6) + 'px');
       preview.append(end);
     }
     if (overflow) {
@@ -3477,10 +3495,43 @@ function edgeGestures(surface, send) {
       Math.min(slot, limit)) + 8;
     held.previews.push({body,preview,depth});
   }
+  // Move the existing menu row so the preview keeps the current window's
+  // commands, clock and status. Its layout slot and capture stay in place.
+  function previewBar(next) {
+    // The inspector also carries the handle on small screens. Only the
+    // menu bar has a single permitted destination.
+    if (held.targets.length !== 1 || !['top','bottom'].includes(next.edge)) return;
+    const bar = held.source.closest('.w-chrome-body');
+    const current = rows.find(({body}) => (!bar || bar === body) &&
+      !body.matches('[data-reserve], :has(.w-magnify)'));
+    if (!current || current.edge === next.edge) return;
+    const box = current.row.getBoundingClientRect();
+    const toTop = next.edge === 'top';
+    let bottom = held.bounds.bottom;
+    const moving = [];
+    for (const {row, edge} of rows) {
+      if (row === current.row) continue;
+      if (edge === 'bottom') bottom = Math.min(bottom, row.getBoundingClientRect().top);
+      else moving.push(row);
+    }
+    if (bottom - held.bounds.top < box.height) return;
+    held.barRows = [current.row, ...moving];
+    const y = toTop ? held.bounds.top : bottom - box.height;
+    current.row.style.setProperty('--preview-shift', (y - box.top) + 'px');
+    current.row.setAttribute('data-bar-preview', next.edge);
+    for (const row of moving) {
+      row.style.setProperty('--preview-shift', (toTop ? box.height : -box.height) + 'px');
+      row.setAttribute('data-bar-neighbour','');
+    }
+    ghost.hidden = true;
+    next.lane.setAttribute('data-previewing','');
+    fitInspector();
+  }
   function previewDrop(next) {
     clearPreview(held);
     held.over = next;
-    if (!next?.edge || !held.dock) return;
+    if (!next?.edge) return;
+    if (!held.dock) return previewBar(next);
     const other = held.docks.find(body => body.dataset.edge === next.edge);
     const from = held.dock.dataset.edge;
     if (other && (from === 'top' || from === 'bottom')) {
@@ -3495,7 +3546,10 @@ function edgeGestures(surface, send) {
     ghost.hidden = true;
     next.lane.setAttribute('data-previewing','');
     for (const {body,preview} of held.previews) {
-      body.setAttribute('data-placing','');
+      // Keep a faint origin on a free move, but never show two
+      // overlapping shelves when another dock takes its place.
+      const replaced = held.previews.some(p => p.preview.dataset.edge === body.dataset.edge);
+      body.setAttribute('data-placing', replaced ? 'swap' : 'move');
       surface.parentElement.append(preview);
     }
   }
@@ -3634,6 +3688,7 @@ function edgeGestures(surface, send) {
       if (held && (!surface.contains(held.source) || held.source.dataset.k !== held.key ||
         !held.source.hasAttribute('data-edge-handle') ||
         held.docks?.some(body => !surface.contains(body)) ||
+        held.barRows?.some(row => !surface.contains(row)) ||
         held.targets.some(t => !lanes.includes(t.lane) || t.key !== t.lane.dataset.k))) reset();
     },
     dispose() {
