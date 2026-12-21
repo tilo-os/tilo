@@ -3298,7 +3298,9 @@ view project_list(p: Project) {
                             std.add_entry("New task in {p.name}", add_to(p))
                         }
                         if not listed.is_empty() {
-                            task_progress(p.name, listed, show_title: false)
+                            stack(fill: 0) {
+                                task_progress(p.name, listed, show_title: false)
+                            }
                         }
                     }
                 }
