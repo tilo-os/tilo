@@ -159,30 +159,48 @@ fn profiles_by_key(home: &Path, config: &Path) -> BTreeMap<String, BrowserProfil
 fn read(profile: &BrowserProfile, wants: impl Fn(&str) -> bool) -> Read {
     use browser_continuity::sources::{
         GrantedProfile, parse_chromium_bookmarks_bundle, parse_chromium_history_bundle,
-        parse_firefox_places_bundle, parse_safari_bookmarks_bundle, parse_safari_history_bundle,
+        parse_firefox_places_selected_bundle, parse_safari_bookmarks_bundle,
+        parse_safari_history_bundle,
     };
+    let bookmarks = wants("bookmarks");
+    let history = wants("history");
     let granted = std::fs::File::open(&profile.directory)
         .and_then(GrantedProfile::from_directory)
         .ok();
     let (bookmarks, history) = match (&granted, profile.engine) {
-        _ if !wants("bookmarks") && !wants("history") => (None, None),
-        (Some(granted), Engine::Chromium) => (
-            parse_chromium_bookmarks_bundle(granted).ok(),
-            parse_chromium_history_bundle(granted).ok(),
-        ),
-        (Some(granted), Engine::Firefox) => {
-            let places = parse_firefox_places_bundle(granted).ok();
-            (places.clone(), places)
-        }
-        (Some(granted), Engine::Safari) => (
-            parse_safari_bookmarks_bundle(granted).ok(),
-            parse_safari_history_bundle(granted).ok(),
-        ),
         (None, _) => (None, None),
+        _ if !bookmarks && !history => (None, None),
+        (Some(granted), Engine::Firefox) => {
+            let places = parse_firefox_places_selected_bundle(granted, bookmarks, history).ok();
+            match places {
+                Some(bundle) if bookmarks && history => (
+                    Some(bundle.bookmark_bundle()),
+                    Some(bundle.history_bundle()),
+                ),
+                _ if bookmarks => (places, None),
+                _ => (None, places),
+            }
+        }
+        (Some(granted), Engine::Chromium) => (
+            bookmarks
+                .then(|| parse_chromium_bookmarks_bundle(granted))
+                .and_then(Result::ok),
+            history
+                .then(|| parse_chromium_history_bundle(granted))
+                .and_then(Result::ok),
+        ),
+        (Some(granted), Engine::Safari) => (
+            bookmarks
+                .then(|| parse_safari_bookmarks_bundle(granted))
+                .and_then(Result::ok),
+            history
+                .then(|| parse_safari_history_bundle(granted))
+                .and_then(Result::ok),
+        ),
     };
     Read {
-        bookmarks: bookmarks.map(|bundle| bundle.bookmark_bundle()),
-        history: history.map(|bundle| bundle.history_bundle()),
+        bookmarks,
+        history,
         logins: match profile.sealed_by {
             _ if !wants("passwords") => Ok(Vec::new()),
             Some(system) if !browsers::runs_here(system) => Err(Sealed::On(system)),
@@ -547,9 +565,14 @@ fn land_pages(
         ("bookmarks", &held.bookmarks, IMPORT_BOOKMARKS),
         ("history", &held.history, IMPORT_HISTORY),
     ] {
-        let Some(bundle) = bundle.as_ref().filter(|_| wants(part)) else {
+        if !wants(part) {
             continue;
-        };
+        }
+        let bundle = bundle.as_ref().ok_or_else(|| {
+            anyhow!(
+                "Couldn’t read the selected {part}. Close the browser and review the profile again."
+            )
+        })?;
         lander.open("browser");
         let folders = if part == "bookmarks" {
             folders_of(bundle)
@@ -800,6 +823,60 @@ mod tests {
         };
         assert_eq!(folder_of("https://example.org/top"), Value::Null);
         assert_eq!(folder_of("https://example.org/deep"), "Work/Reading");
+    }
+
+    #[test]
+    fn firefox_history_survives_a_broken_unselected_bookmark_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let config = home.join(".config");
+        crate::browsers::sign_ins::tests::firefox_home(&home, now());
+        let db = rusqlite::Connection::open(
+            home.join(".mozilla/firefox/p.default-release/places.sqlite"),
+        )
+        .unwrap();
+        db.execute_batch(
+            "CREATE TABLE moz_places(id INTEGER PRIMARY KEY, url TEXT, title TEXT,
+                last_visit_date INTEGER, visit_count INTEGER);
+             INSERT INTO moz_places VALUES(1, 'https://example.org/', 'Visited', 19000000, 4);
+             CREATE TABLE moz_bookmarks(id INTEGER, parent INTEGER, position INTEGER,
+                title TEXT, type INTEGER, fk INTEGER);",
+        )
+        .unwrap();
+        let mut scan = review(&home, &config);
+        let history = scan
+            .items
+            .iter()
+            .find(|item| item.kind == "history")
+            .unwrap()
+            .key
+            .clone();
+        scan.choose(&[history], true, true).unwrap();
+        db.execute_batch("DROP TABLE moz_bookmarks").unwrap();
+
+        let place = Place::at(&dir.path().join("state"));
+        place.keep_review(&scan).unwrap();
+        let invocation = Invocation {
+            id: "run".into(),
+            title: summary(&scan),
+        };
+        let mut workspace = Recorded::default();
+        let import = |workspace: &mut Recorded| {
+            land_as(
+                &place,
+                "browsers",
+                &invocation,
+                workspace,
+                &mut Told::default(),
+                |lander| land(&home, &config, &scan, lander),
+            )
+        };
+        let receipt = import(&mut workspace).unwrap();
+        assert_eq!(receipt.brought.get("pages of history"), Some(&1));
+        assert_eq!(workspace.of(IMPORT_HISTORY).len(), 1);
+        assert!(workspace.of(IMPORT_BOOKMARKS).is_empty());
+        db.execute_batch("DROP TABLE moz_places").unwrap();
+        assert!(import(&mut workspace).is_err());
     }
 
     #[test]

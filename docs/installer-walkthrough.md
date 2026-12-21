@@ -526,8 +526,8 @@ separately.
 
 If you imported sign-ins, Tilo can suggest accounts from those sites to
 the workspace. If you also imported passwords, a suggestion can include an
-email address. Check the address and workspace before choosing **Add mail**.
-You still sign in on Google’s or Microsoft’s page to grant access to mail.
+email address. Choose **Add Google mail** or **Add Microsoft mail** and check
+the address and workspace. Sign in with the provider to grant access to mail.
 You can skip this and use **Settings → Accounts** later.
 
 ### When you set up Tilo through an agent in a browser
