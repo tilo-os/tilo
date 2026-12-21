@@ -362,13 +362,24 @@ fn workspace_holds_nothing(a: Layout, workspace: Text) -> Bool {
 
 /// A single scroll holds all the ways into an empty workspace.
 view start_cards(short: Bool) {
-    stack(gap: .section, padding: if space.compact { .none } else { .group }) {
+    let roomy = space.height >= 42.0
+    // The session already orders personal opens first. Bound lookups
+    // even when a long history starts with removed resources.
+    let recent = layout.recents
+        .take(6)
+        .filter(r -> r.mine and resource(r.resource) != .none)
+        .take(if roomy { 3 } else { 1 })
+    let narrow = space.width < 21.0
+    stack(
+        gap: if roomy { .section } else { .sibling },
+        padding: if space.compact { .none } else { .section },
+    ) {
         row(gap: .sibling, align: .center, wrap: true) {
             // A side dock can leave less than twelve ems on a phone.
             // Let the launcher wrap below the heading in that space.
-            stack(gap: .tight, fill, min: if short { 8rem } else { 12rem }) {
+            stack(gap: .tight, fill, min: if short { 8rem } else { 21rem }) {
                 ui.Text("Start something", role: if short { .title } else { .large_title })
-                if not short {
+                if not short and recent.is_empty() {
                     ui.Text(
                         "Open an app or invite someone to this workspace.",
                         role: .body,
@@ -381,6 +392,7 @@ view start_cards(short: Bool) {
                 icon: .layout_grid,
                 role: .primary,
                 description: "Browse all apps",
+                icon_only: narrow,
             ) {
                 on press: device.show_surface(device.overlays, surface: "launcher")
             }
@@ -394,7 +406,7 @@ view start_cards(short: Bool) {
                         row(gap: .related, align: .center) {
                             ui.Icon(
                                 if notes { .notebook } else { .list_checks },
-                                size: if short { .large } else { .preview },
+                                size: if short and not roomy { .large } else { .preview },
                                 tile: true,
                             )
                             stack(gap: .tight, fill) {
@@ -414,10 +426,65 @@ view start_cards(short: Bool) {
                 }
             }
         }
+        if not recent.is_empty() {
+            stack(gap: .tight) {
+                if roomy {
+                    row(gap: .related, align: .center) {
+                        ui.Text("Recent", role: .heading, fill)
+                        ui.Button("Show all", icon: .history, role: .plain, size: .small) {
+                            on press: session.recents()
+                        }
+                    }
+                }
+                for r in recent {
+                    if let found = resource(r.resource) {
+                        row(gap: .related, align: .center) {
+                            if meta(found).row {
+                                ui.DragSource(
+                                    r.resource,
+                                    title: r.title,
+                                    opens_resource: true,
+                                    fill,
+                                ) {
+                                    on activate: open(found)
+                                    show(found, row: true)
+                                }
+                            } else {
+                                let installed = device.apps.installed.find(
+                                    a -> a.key == r.origin_app,
+                                )
+                                    ?? device.App(icon: "file")
+                                ui.ListRow(
+                                    r.title,
+                                    secondary: r.app_title,
+                                    item: r,
+                                    icon: installed.icon,
+                                    fill,
+                                ) {
+                                    on activate: open(found)
+                                }
+                            }
+                            if roomy {
+                                ui.Time(r.at, role: .caption, past: true, secondary: true)
+                            } else {
+                                ui.Button(
+                                    "History",
+                                    icon: .history,
+                                    role: .plain,
+                                    icon_only: true,
+                                ) {
+                                    on press: session.recents()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         stack(gap: .tight) {
             ui.ListRow(
                 "Connect an agent",
-                secondary: if not short { "Give an agent a task" },
+                secondary: if roomy and recent.is_empty() { "Give an agent a task" },
                 icon: .bot,
                 disclosure: true,
             ) {
@@ -425,7 +492,7 @@ view start_cards(short: Bool) {
             }
             ui.ListRow(
                 "Invite people",
-                secondary: if not short { "Share the workspace" },
+                secondary: if roomy and recent.is_empty() { "Share the workspace" },
                 icon: .user_plus,
                 disclosure: true,
             ) {
@@ -433,7 +500,7 @@ view start_cards(short: Bool) {
             }
             ui.ListRow(
                 "Catch up",
-                secondary: if not short { "Review recent changes" },
+                secondary: if roomy and recent.is_empty() { "Review recent changes" },
                 icon: .history,
                 disclosure: true,
             ) {

@@ -263,3 +263,47 @@ fn empty_workspace_opens_the_chosen_shortcut_without_scrolling() {
         }
     }
 }
+
+#[test]
+fn empty_workspace_resumes_personal_work_from_the_keyboard() {
+    for (size, history) in [((320, 568), "History"), ((1280, 800), "Show all")] {
+        let mut shell = StagedWindow::staged(
+            "returning to an empty workspace",
+            size,
+            tilo_ui_base::Theme::light().with_reduce_motion(true),
+        );
+        assert!(!shell.shows("Another member's notebook"));
+        assert_eq!(shell.shows("Release planning"), size.0 == 1280);
+        shell.press(history);
+        assert!(shell.ran("recents"));
+        let mut visited = Vec::new();
+        for _ in 0..20 {
+            if shell.holds_keyboard().as_deref() == Some("Q3 plan") {
+                break;
+            }
+            visited.push(shell.holds_keyboard());
+            shell.harness.key("Tab");
+            shell.exchange();
+        }
+        assert_eq!(
+            shell.holds_keyboard().as_deref(),
+            Some("Q3 plan"),
+            "{visited:?}"
+        );
+        let note = shell
+            .harness
+            .focused_access_node()
+            .unwrap()
+            .item
+            .clone()
+            .unwrap();
+        shell.harness.key("Enter");
+        shell.exchange();
+        let shown = shell.instance.shown_targets();
+        assert!(
+            shown.iter().any(|target| target.id_string() == note),
+            "Enter on {note} showed {shown:?}: {:?}",
+            shell.said()
+        );
+    }
+}

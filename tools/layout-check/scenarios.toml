@@ -1773,6 +1773,12 @@ file = "apps/tl/shell/0150-filtering-dock-shortcuts.scenario.tl"
 title = "filtering dock shortcuts"
 
 [[scenario]]
+name = "shell/returning-to-an-empty-workspace"
+app = "shell"
+file = "apps/tl/shell/0151-returning-to-an-empty-workspace.scenario.tl"
+title = "returning to an empty workspace"
+
+[[scenario]]
 name = "shortcuts/a-shortcut-being-written"
 app = "shortcuts"
 file = "apps/tl/shortcuts/0001-a-shortcut-being-written.scenario.tl"

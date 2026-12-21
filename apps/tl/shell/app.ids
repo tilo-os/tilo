@@ -883,6 +883,7 @@ scenario "one hosted window" = kvu7qkan
 scenario "questions waiting" = ntkdkr2k
 scenario "quick settings above the taskbar" = vep7gzbl
 scenario "resources shown as content" = g7o5wh2t
+scenario "returning to an empty workspace" = 2yphj25f
 scenario "sharing a window" = c4uzqamk
 scenario "something live on the bar" = 3d24bynz
 scenario "the About sheet" = jfgknva6
