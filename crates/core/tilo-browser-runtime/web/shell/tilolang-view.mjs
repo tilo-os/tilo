@@ -3855,20 +3855,35 @@ function canvasMotion(surface, send) {
     // Reflow the contents at the fitted width once. Keep the resulting
     // typesetting stable while the person pans or pinches the canvas.
     let readingScale = 1;
-    function home() {
+    const cards = pins + '[data-grows][data-item]:not([inert])';
+    function home(first = map.querySelector(pins)) {
       readingScale = 1;
-      const first = map.querySelector(pins);
       if (!fits(first) || !map.clientWidth || !map.clientHeight) return [0,0,initialScale];
-      const scale = Math.max(.2, Math.min(initialScale, (map.clientWidth-24)/first.offsetWidth,
-        (map.clientHeight-24)/first.offsetHeight));
+      const bounds = pin => [pin.offsetLeft, pin.offsetTop, pin.offsetWidth, pin.offsetHeight];
+      let [left,top,width,height] = bounds(first);
+      const fit = (w,h) => Math.min(initialScale, (map.clientWidth-24)/w, (map.clientHeight-24)/h);
+      // Keep a pair such as a folder and its preview together while both
+      // can still be read. A phone opens on one card at reading size.
+      const pair = map.querySelectorAll(cards);
+      if (pair.length === 2 && (pair[0] === first || pair[1] === first)) {
+        const [a,b,w,h] = bounds(pair[0] === first ? pair[1] : pair[0]);
+        const span = Math.max(left+width,a+w) - Math.min(left,a);
+        const depth = Math.max(top+height,b+h) - Math.min(top,b);
+        if (fit(span,depth) >= .8) {
+          left = Math.min(left,a);
+          top = Math.min(top,b);
+          width = span;
+          height = depth;
+        }
+      }
+      const scale = Math.max(.2, fit(width,height));
       readingScale = Math.max(1, Math.min(2, initialScale / scale));
       // Touch controls grow up from the card edge. Leave room for them
       // even when the saved card sits at the very top of the canvas.
       const above = win.matchMedia('(pointer: coarse)').matches ? band(first) * (readingScale-1) * scale : 0;
       const inset = (room, size, start, extra = 0) =>
         Math.max(12 + extra, Math.min(start * scale, room - 12 - size * scale)) - start * scale;
-      return [inset(map.clientWidth, first.offsetWidth, first.offsetLeft),
-        inset(map.clientHeight, first.offsetHeight, first.offsetTop, above), scale];
+      return [inset(map.clientWidth, width, left), inset(map.clientHeight, height, top, above), scale];
     }
     let [x,y,scale] = home();
     function leaveOpening() {
@@ -3894,7 +3909,7 @@ function canvasMotion(surface, send) {
       if (flight) win.cancelAnimationFrame(flight.frame);
       flight = null;
     }
-    function glide(target) {
+    function glide(target, destination) {
       leaveOpening();
       stopFlight();
       const start = [x,y,scale], began = win.performance.now();
@@ -3902,10 +3917,69 @@ function canvasMotion(surface, send) {
         const t = reduced.matches ? 1 : Math.max(0, Math.min(1, (now-began)/200));
         [x,y,scale] = target.map((end,i) => end + (start[i]-end) * (1-t)**3);
         paint();
-        flight = t < 1 ? {target, frame:win.requestAnimationFrame(tick)} : null;
+        flight = t < 1 ? {target, destination, frame:win.requestAnimationFrame(tick)} : null;
       }
       tick(began);
     }
+    // A newly placed view can be entirely beyond the screen (Files opens
+    // its preview beside the folder). Use saved bounds, never the growing
+    // animation's transform. Keep the person's zoom and move only as far
+    // as needed, leaving a little room to grab the card by its edges.
+    let known;
+    function reveal(pin, focus) {
+      const width = map.clientWidth, height = map.clientHeight;
+      if (!width || !height || gesture || pendingTouch) return;
+      const left = x + pin.offsetLeft * scale, top = y + pin.offsetTop * scale;
+      const w = pin.offsetWidth * scale, h = pin.offsetHeight * scale;
+      let dx = 0, dy = 0;
+      const shift = (at, length, room) => {
+        if (at >= 0 && at + length <= room) return 0;
+        const gap = Math.min(16, Math.max(0, (room - length) / 2));
+        return length > room || at < 0 ? gap - at : room - gap - at - length;
+      };
+      if (focus) {
+        // On an oversized card the far edge may hold the focused control.
+        // Keep that control visible even if the whole card cannot fit.
+        const bounds = map.getBoundingClientRect(), box = focus.getBoundingClientRect();
+        if (!bounds.width || !bounds.height || !box.width || !box.height) return;
+        const sx = width / bounds.width, sy = height / bounds.height;
+        dx = shift((box.left - bounds.left) * sx, box.width * sx, width);
+        dy = shift((box.top - bounds.top) * sy, box.height * sy, height);
+        // A quick Shift+Tab can return to a visible control while the
+        // previous glide is still about to carry it offscreen.
+        if (!dx && !dy) {
+          if (flight && flight.destination !== pin) stopFlight();
+          return;
+        }
+      }
+      if (!focus && opening && (left < 0 || top < 0 || left+w > width || top+h > height)) {
+        return glide(home(pin), pin);
+      }
+      if (!focus || w <= width) dx = shift(left, w, width);
+      if (!focus || h <= height) dy = shift(top, h, height);
+      if (dx || dy) glide([x + dx, y + dy, scale], pin);
+    }
+    function refresh() {
+      if (!fixed) {
+        // Reading updates, reordering and the temporary typing caret must
+        // never recenter the canvas. Only reveal the last new place.
+        const current = new Set();
+        let added;
+        for (const pin of map.querySelectorAll(cards)) {
+          const key = pin.dataset.item;
+          current.add(key);
+          if (known && !known.has(key)) added = pin;
+        }
+        known = current;
+        if (added) reveal(added);
+      }
+      paint();
+    }
+    listen('focusin', e => {
+      if (fixed || !e.target.matches(':focus-visible')) return;
+      const pin = e.target.closest('.canvas-pin[data-item][data-grows]');
+      if (pin && pin.closest('.w-map') === map) reveal(pin, e.target);
+    });
     function overview() {
       let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
       for (const pin of map.querySelectorAll(pins)) {
@@ -4166,7 +4240,7 @@ function canvasMotion(surface, send) {
       if (pendingTouch?.id === e.pointerId) pendingTouch = null;
       if (points.has(e.pointerId) && (e.type === 'pointercancel' || e.target === map)) cancel();
     });
-    return {paint, dispose() { leaveOpening(); stopFlight(); cancel(); removeChip(); controller.abort(); win.cancelAnimationFrame(raf); }};
+    return {refresh, dispose() { leaveOpening(); stopFlight(); cancel(); removeChip(); controller.abort(); win.cancelAnimationFrame(raf); }};
   }
   return {
     refresh() {
@@ -4175,7 +4249,7 @@ function canvasMotion(surface, send) {
       }
       for (const el of surface.querySelectorAll('.w-map.canvas')) {
         if (!mounted.has(el)) mounted.set(el, attach(el));
-        mounted.get(el).paint();
+        mounted.get(el).refresh();
         captions(el);
       }
     },

@@ -5617,7 +5617,9 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-layer:has(.w-window-frame:is([data-flight-to],[data-restoring])),
 .w-map.canvas:has(.w-window-frame:is([data-flight-to],[data-restoring])) { overflow: visible; }
 .w-map-pin:has(> .w-window-frame:is([data-flight-to],[data-restoring])) { z-index: 1; }
-.w-map-pin[data-grows] { animation: pin-arrive var(--tilo-move, 160ms) var(--tilo-settle, ease-out); }
+@media (prefers-reduced-motion: no-preference) {
+  .w-map-pin[data-grows] { animation: pin-arrive var(--tilo-move, 160ms) var(--tilo-settle, ease-out); }
+}
 @keyframes pin-arrive { from { opacity: 0; scale: .96; } }
 /* A strip's drop target and swap slot pass its available height down to
    the app. Only the document scrolls, even when the header wraps. */

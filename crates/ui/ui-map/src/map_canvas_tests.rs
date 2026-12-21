@@ -77,6 +77,12 @@ fn opening_fit_tracks_the_viewport_until_the_person_navigates() {
     };
     resize(&mut map, 320.);
     assert!(map.laid.borrow()["folder"].x1 < 320.);
+    resize(&mut map, 960.);
+    let list = map.laid.borrow()["folder"];
+    let detail = map.laid.borrow()["preview"];
+    assert!(list.x0 >= 11.9 && list.width() >= 400.);
+    assert!(detail.x1 <= 948.1 && detail.x0 > list.x1);
+    assert_eq!(map.canvas_places()["preview"], preview);
     resize(&mut map, 1280.);
     assert_eq!(map.laid.borrow()["preview"].x0, 580.);
     assert_eq!(map.laid.borrow()["folder"].width(), 500.);

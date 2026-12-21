@@ -7790,6 +7790,67 @@ test('canvas fits the settled viewport until navigation and Home uses the curren
   assert.deepEqual(await bounds("map.dispatchEvent(new KeyboardEvent('keydown',{key:'Home'}));"), [12,366,44]);
 });
 
+test('the canvas reveals a new preview, preserves manual zoom and follows keyboard focus', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() {}
+    function card(key, x, width) {
+      return '<div class="w-map-pin canvas-pin" data-k="'+key+'" data-grows data-item="'+key+'" ' +
+        'style="left:'+x+'px;top:50px;width:'+width+'px;height:360px">' +
+        '<section class="w-canvas-place"><div class="w-place-body"><button>'+key+'</button></div></section></div>';
+    }
+    export function web_set_reading(_,name,mode) {
+      const body = '<div class="w-map canvas ground" data-k="room" tabindex="0" style="width:100%;height:600px;flex:none">' +
+        '<div class="w-map-pins">' + card('folder',40,500) + (mode === 'one' ? '' : card('preview',580,560)) +
+        (mode === 'caret' ? '<div class="canvas-pin" data-item="caret" style="left:2000px"></div>' : '') +
+        '</div></div>';
+      return JSON.stringify({ok:true,handle:1,body});
+    }
+    export function web_open_app() { return web_set_reading(1,'frame','one'); }
+    export function web_close_app() {}
+  `);
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    document.body.style.cssText = 'width:390px;height:650px;margin:0';
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/shell',appId:'so.tilo.shell',client:{onChanges(){return ()=>{};}},onReady}));
+    window.read = mode => pane.setReading('frame', mode);
+    window.bounds = key => {
+      const pin = document.querySelector('[data-item="'+key+'"]');
+      const r = pin.getBoundingClientRect(), map = pin.closest('.w-map').getBoundingClientRect();
+      return [Math.round(r.left-map.left),Math.round(r.right-map.left)];
+    };
+    window.room = document.querySelector('.w-map');
+  })()`);
+  assert.deepEqual(await tab.evaluate("bounds('folder')"), [12,378]);
+  await tab.evaluate("read('two')");
+  assert.deepEqual(await tab.evaluate("bounds('preview')"), [12,378]);
+  assert.equal(await tab.evaluate("document.querySelector('[data-item=preview]').getAnimations().length"), 0);
+  await tab.evaluate("document.querySelector('[data-item=folder] button').focus({preventScroll:true})");
+  assert.ok(await tab.evaluate("bounds('folder')[0]>=0 && bounds('folder')[1]<=390"));
+  const held = await tab.evaluate("bounds('folder')");
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
+  await tab.evaluate(`(async () => {
+    document.querySelector('[data-item=preview] button').focus({preventScroll:true});
+    document.querySelector('[data-item=folder] button').focus({preventScroll:true});
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  })()`);
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await tab.evaluate("read('caret'); read('two')");
+  assert.deepEqual(await tab.evaluate("bounds('folder')"), held);
+  await tab.evaluate(`document.body.style.width='960px';
+    room.dispatchEvent(new KeyboardEvent('keydown',{key:'Home'}))`);
+  assert.deepEqual(await tab.evaluate("[bounds('folder')[0],bounds('preview')[1]]"), [12,948]);
+  await tab.evaluate(`read('one'); room.dispatchEvent(new KeyboardEvent('keydown',{key:'+'}))`);
+  const before = await tab.evaluate("bounds('folder')");
+  await tab.evaluate("read('two')");
+  const [left,right] = await tab.evaluate("bounds('folder')");
+  assert.ok(Math.abs((right-left)-(before[1]-before[0])) <= 1);
+  assert.ok(await tab.evaluate("bounds('preview')[1]<=960 && bounds('preview')[0]>=0"));
+});
+
 test('canvas gestures keep camera changes local and send logical coordinates through the shell', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `

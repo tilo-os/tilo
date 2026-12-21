@@ -815,7 +815,7 @@ pub struct Map {
     followed: Rc<Cell<Option<MapCamera>>>,
     /// While the canvas is untouched the first place fits the current viewport,
     /// including when a small sizing pass precedes the actual desktop layout.
-    opening: Rc<Cell<Option<PinPlace>>>,
+    opening: Rc<Cell<Option<OpeningCards>>>,
     /// The motion the person allows, as the theme the map was last built under says it.
     motion: tilo_ui_base::tokens::EffectiveMotion,
     /// Something of the map moved on the last frame: the frame after lays it out once more, so
@@ -936,7 +936,7 @@ struct Lens {
     camera: MapCamera,
     shown: MapCamera,
     followed: Option<MapCamera>,
-    opening: Option<PinPlace>,
+    opening: Option<OpeningCards>,
     glide: Option<tilo_ui_base::motion::ScrollTo>,
     rect: Rect,
     placed: HashMap<String, tilo_ui_base::motion::Placed>,
@@ -1713,15 +1713,15 @@ impl Map {
                     None => centre.set(Some((at, zoom))),
                 }
             } else if canvas {
-                let first = places.borrow().first().copied();
+                let cards = OpeningCards::from_places(&places.borrow());
                 if followed.get().is_none() && shown.get().same(MapCamera::default()) {
-                    opening.set(first.filter(|p| p.band > 0.0 || p.grows));
-                } else if first != opening.get() {
-                    // Moving or resizing a card must not move the camera with it.
+                    opening.set(cards);
+                } else if cards != opening.get() {
+                    // Moving or resizing either card gives the camera back to the person.
                     opening.set(None);
                 }
-                if let Some(place) = opening.get()
-                    && let Some(camera) = opening_camera(place, available)
+                if let Some(cards) = opening.get()
+                    && let Some(camera) = cards.camera(available)
                     && !shown.get().same(camera)
                 {
                     shown.set(camera);
@@ -1909,6 +1909,44 @@ fn zoom_limits(world: bool) -> (f64, f64) {
         (MAP_ZOOM_WORLD_MIN, MAP_ZOOM_WORLD_MAX)
     } else {
         (MAP_ZOOM_MIN, MAP_ZOOM_MAX)
+    }
+}
+
+/// An adjacent pair (for example a folder and its preview) can open
+/// together. Beyond one zoom step out, prefer a readable first card.
+#[derive(Clone, Copy, PartialEq)]
+struct OpeningCards {
+    first: PinPlace,
+    pair: Option<PinPlace>,
+}
+
+impl OpeningCards {
+    fn from_places(places: &[PinPlace]) -> Option<Self> {
+        let card = |p: &PinPlace| p.band > 0.0 || p.grows;
+        let first = *places.first().filter(|p| card(p))?;
+        let pair = match places {
+            [a, b] if card(b) => a.height.zip(b.height).map(|(ah, bh)| {
+                let x = a.x.min(b.x);
+                let y = a.y.min(b.y);
+                PinPlace {
+                    x,
+                    y,
+                    width: (a.x + a.width).max(b.x + b.width) - x,
+                    height: Some((a.y + ah).max(b.y + bh) - y),
+                    band: a.band.max(b.band),
+                    ..first
+                }
+            }),
+            _ => None,
+        };
+        Some(Self { first, pair })
+    }
+
+    fn camera(self, available: Size<f32>) -> Option<MapCamera> {
+        self.pair
+            .and_then(|pair| opening_camera(pair, available))
+            .filter(|camera| camera.zoom >= 0.8)
+            .or_else(|| opening_camera(self.first, available))
     }
 }
 
