@@ -5287,7 +5287,10 @@ function dockMotion(surface, followDock) {
     }
   }
   function placeHint(item, offset, previous) {
-    if (!target || !surface.contains(target)) return hideHint();
+    // The pointer can be over a divider while its dwell is still pending.
+    // Keep the visible name with the face it describes until both change.
+    const owner = shownTarget;
+    if (!owner || !surface.contains(owner)) return hideHint();
     const host = surface.parentElement;
     if (!metrics) {
       // A wider name at the previous tile's position can briefly add a
@@ -5300,7 +5303,7 @@ function dockMotion(surface, followDock) {
       const label = win.getComputedStyle(hint);
       metrics = {
         scale,
-        edge: target.closest('.w-chrome-body')?.dataset.edge,
+        edge: owner.closest('.w-chrome-body')?.dataset.edge,
         x: bounds.left, y: bounds.top, width: host.clientWidth * scale, height: host.clientHeight * scale,
         w: parseFloat(label.width) * scale, h: parseFloat(label.height) * scale,
         sx: host.scrollLeft * scale, sy: host.scrollTop * scale,
@@ -5314,7 +5317,7 @@ function dockMotion(surface, followDock) {
     let center, tip;
     const lane = active?.geometry;
     if (!item && lane?.wave && !lane.stale && !lane.scrolled && !sizing) {
-      item = lane.items.find(tile => tile.button === target);
+      item = lane.items.find(tile => tile.button === owner);
       offset = lane.wave.offset;
     }
     if (item) {
@@ -5369,26 +5372,26 @@ function dockMotion(surface, followDock) {
         }
       }
     } else {
-      const box = target.getBoundingClientRect();
+      const box = owner.getBoundingClientRect();
       center = side ? box.top + box.height / 2 : box.left + box.width / 2;
       tip = box[face];
       // Fixed taskbars have no wave or slot index. Allow the small
       // gap between buttons, but skip the glide across a distant jump.
-      if (target.parentElement.hasAttribute('data-fixed')) {
+      if (owner.parentElement.hasAttribute('data-fixed')) {
         metrics.extent = side ? box.height : box.width;
         if (previous?.extent && Math.abs(previous.center - center) < 1.5 * metrics.extent) {
-          glideText(previous.center, center, side, fadeDuration(target));
+          glideText(previous.center, center, side, fadeDuration(owner));
         }
       }
       // A paused divider can be shorter than the lifted faces on either
       // side. Keep its label beyond both while pointing at the divider.
-      if (target.matches(dockGrip)) {
+      if (owner.matches(dockGrip)) {
         const pick = near ? Math.max : Math.min;
         // The grip is inset and can be shorter than the resting tiles.
-        if (sizing) tip = pick(tip, target.closest('.w-chrome-body').getBoundingClientRect()[face]);
+        if (sizing) tip = pick(tip, owner.closest('.w-chrome-body').getBoundingClientRect()[face]);
         // The previous sibling can be the entire pinned group.
         const geometry = active?.geometry;
-        const gap = geometry?.grips.find(entry => entry.grip === target)?.gap;
+        const gap = geometry?.grips.find(entry => entry.grip === owner)?.gap;
         if (gap != null) {
           for (const index of [gap - 1, gap]) {
             const button = geometry.items[index]?.button;
@@ -5401,10 +5404,10 @@ function dockMotion(surface, followDock) {
     // just the label until the compositor reaches its destination.
     if (slideFrame) win.cancelAnimationFrame(slideFrame);
     slideFrame = null;
-    if ((!item?.slide || active?.pressed != null) && settlingSlots.has(item?.layer ?? target.closest('.w-layer'))) {
+    if ((!item?.slide || active?.pressed != null) && settlingSlots.has(item?.layer ?? owner.closest('.w-layer'))) {
       slideFrame = win.requestAnimationFrame(() => {
         slideFrame = null;
-        if (!hintFrame && target === shownTarget && hint.isConnected) placeHint();
+        if (!hintFrame && owner === shownTarget && hint.isConnected) placeHint();
       });
     }
     metrics.center = center;
@@ -5526,8 +5529,11 @@ function dockMotion(surface, followDock) {
     target = button;
     restoreTitle = button.title;
     if (restoreTitle) button.removeAttribute('title');
-    if (warm && button.matches(dockGrip)) delay = win.setTimeout(showHint, gripDwell);
-    else if (warm || focus) hintFrame ??= win.requestAnimationFrame(showHint);
+    if (warm && button.matches(dockGrip)) {
+      if (hintFrame) win.cancelAnimationFrame(hintFrame);
+      hintFrame = null;
+      delay = win.setTimeout(showHint, gripDwell);
+    } else if (warm || focus) hintFrame ??= win.requestAnimationFrame(showHint);
     else {
       discoverAt = pass?.due ?? now + discover;
       delay = win.setTimeout(showHint, discoverAt - now);
@@ -6166,7 +6172,7 @@ function dockMotion(surface, followDock) {
         const extra = item.pitch * item.lift - (item.pack + strength * squeeze) * item.inset;
         item.start = extraSpace;
         item.advance = extraSpace + extra / 2;
-        if (item.button === target) tracked = item;
+        if (item.button === (hintFrame ? target : shownTarget)) tracked = item;
         extraSpace += extra;
         if (geometry.local && Math.abs(extraSpace) < 1e-8) extraSpace = 0;
       }
@@ -6210,7 +6216,7 @@ function dockMotion(surface, followDock) {
       }
       // The previous button can slide clear of the pointer before another
       // boundary event arrives. Transfer its label with the moving faces.
-      if (tracked && pointer && !pointer.layer && hint.isConnected) {
+      if (tracked && tracked.button === target && pointer && !pointer.layer && hint.isConnected) {
         const covers = item => {
           const slot = paintedSlot(item);
           return Math.abs((axis - slot.center) / slot.zoom - offset - item.advance) <= (item.extent + item.pitch * item.lift) / 2;
@@ -6250,7 +6256,7 @@ function dockMotion(surface, followDock) {
         }
         // Small steps can settle in a single frame. A pointer caption
         // already placed with its face needs no second layout measurement.
-        if (hint.isConnected && (keyboard || !tracked || target !== tracked.button)) {
+        if (hint.isConnected && target === shownTarget && (keyboard || !tracked)) {
           hintFrame ??= win.requestAnimationFrame(showHint);
         }
       }

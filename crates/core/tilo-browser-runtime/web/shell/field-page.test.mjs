@@ -6147,6 +6147,48 @@ test('a jump to the painted centre of a dock shortcut keeps that app under the p
   }
 });
 
+test('a moving dock keeps the outgoing name on its icon until the divider earns its label', async t => {
+  const tab = await dockFixture(t, '<div class="w-drawing" data-drag-start data-hover ' +
+    'aria-label="Resize dock" style="flex:none;width:16px;height:16px"></div>');
+  for (const vertical of [false, true]) {
+    const axis = vertical ? 'y' : 'x';
+    const center = await tab.evaluate(`(() => {
+      const lane = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      const grip = lane.querySelector('[data-drag-start]');
+      lane.children[3].before(grip);
+      const r = grip.getBoundingClientRect();
+      return {x:r.x+r.width/2, y:r.y+r.height/2};
+    })()`);
+    const move = d => tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...center, [axis]:center[axis]+d});
+    await move(-32);
+    await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 2'");
+    await settledDock(tab, vertical);
+    await tab.evaluate(`(() => {
+      const lane = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      const icon = lane.querySelectorAll('button')[2];
+      const hint = document.querySelector('.w-dock-label');
+      const middle = element => {
+        const r = element.getBoundingClientRect();
+        return ${vertical} ? r.y+r.height/2 : r.x+r.width/2;
+      };
+      window.errors = [];
+      lane.querySelector('[data-drag-start]').addEventListener('pointermove', () => {
+        requestAnimationFrame(function sample() {
+          if (!hint.isConnected || hint.textContent !== 'App 2') return;
+          errors.push(Math.abs(middle(hint)-middle(icon)));
+          requestAnimationFrame(sample);
+        });
+      }, {once:true});
+    })()`);
+    for (let i = -28; i <= 0; i += 4) await move(i);
+    await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'Resize dock'");
+    const errors = await tab.evaluate('window.errors');
+    assert.ok(errors.length && Math.max(...errors) < 1, JSON.stringify(errors));
+    await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:2, y:2});
+    await tab.waitFor("!document.querySelector('.w-dock-label')");
+  }
+});
+
 test('dock lift crosses a resize divider in both directions and holds on press', async t => {
   const tab = await dockFixture(t);
   for (const vertical of [false, true]) {
