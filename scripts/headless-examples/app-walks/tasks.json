@@ -458,7 +458,7 @@
         {"must": ["Open inbox", "Collect the prints", "Return the books"]},
         {"press": "Mark Return the books done"},
         {"must_not": ["Return the books"]},
-        {"press": "Due today"},
+        {"press": "Add to Today"},
         {"must": ["Collect the prints"]},
         {"must_not": ["Nothing planned for today"]},
         {"select_row": "Inbox"},

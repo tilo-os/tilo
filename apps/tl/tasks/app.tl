@@ -2938,7 +2938,7 @@ view home(t: Tasks) {
                                                 on check: check(x)
                                                 trailing: {
                                                     ui.Button(
-                                                        "Due today",
+                                                        "Add to Today",
                                                         icon: .calendar_plus,
                                                         icon_only: space.width < 28.0,
                                                         role: .plain,
