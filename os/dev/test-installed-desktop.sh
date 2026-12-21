@@ -485,7 +485,7 @@ check_browser() {
   if ! wait "$page_check"; then
     cat "$page_log"
     session_journal
-    die "Browser did not render the guest's page"
+    die "Browser page check failed (see browser-page.log)"
   fi
   cat "$page_log"
 }

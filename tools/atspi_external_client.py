@@ -826,10 +826,17 @@ def single_window_chrome(client: AtspiClient) -> tuple[AtspiClient, AtspiClient]
 
 def close_front(shell: AtspiClient, chrome: AtspiClient, remaining: set[str]) -> None:
     """Close the active tab through the shell and wait for the expected windows."""
-    tree = shell_tree(chrome)
-    if len(chrome.clickable(tree, "Close")) != 1:
-        raise CheckError("the shell did not expose one Close control for the open app")
-    chrome.click(tree, "Close")
+    # Tab chrome can still be changing after navigation. Resolve one target
+    # from the same snapshot we checked and never repeat a Close action.
+    deadline = time.monotonic() + START_TIMEOUT_SECONDS
+    while True:
+        targets = chrome.clickable(shell_tree(chrome), "Close")
+        if len(targets) == 1:
+            break
+        if time.monotonic() >= deadline:
+            raise CheckError(f"expected one Close control for the open app, found {len(targets)}")
+        time.sleep(POLL_SECONDS)
+    chrome.activate(targets, "Close", rendered=False)
     wait_for_windows(shell, remaining)
 
 
@@ -1073,9 +1080,16 @@ def load_page(address: str, title: str) -> str:
                 ) from error
             if not requests:
                 raise CheckError(f"Browser showed {title!r} without fetching {url}")
+            print("Browser fetched the page and exposed its title", flush=True)
             return url
         finally:
-            close_window(client, pid)
+            failure = sys.exc_info()[1]
+            try:
+                close_window(client, pid)
+            except CheckError as error:
+                if failure is None:
+                    raise CheckError(f"closing Browser failed: {error}") from error
+                print(f"closing Browser also failed: {error}", file=sys.stderr)
     finally:
         server.shutdown()
 
