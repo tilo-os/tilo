@@ -10612,7 +10612,11 @@ export function mountTilolangApp({
       return;
     }
     const stopEl = ev.target?.closest?.('[data-stop-prop]');
-    const stopPropActive = Boolean(stopEl && stopEl.dataset.stopProp !== 'false');
+    // Passive readings belong to the row. Preserve the event boundary
+    // around trailing controls, including their labels and empty space.
+    const reading = stopEl?.classList.contains('w-row-trail') &&
+      !stopEl.querySelector('button,a,input,select,textarea,[tabindex],[contenteditable],[data-ev],[data-a]');
+    const stopPropActive = Boolean(stopEl && !reading && stopEl.dataset.stopProp !== 'false');
     if (stopPropActive) ev.stopPropagation();
 
     // Link on demand so repeated panes need no document-wide IDs. The browser

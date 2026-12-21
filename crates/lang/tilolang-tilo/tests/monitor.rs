@@ -127,7 +127,9 @@ fn pick(window: &mut ViewInstance, state: &str, value: Value) {
 fn shown(view: &ViewInstance) -> Vec<String> {
     crate::fixtures::texts_props(
         view,
-        &["value", "title", "label", "text", "message", "action"],
+        &[
+            "value", "title", "label", "text", "message", "action", "meta",
+        ],
     )
 }
 
@@ -155,7 +157,7 @@ fn the_process_list_shows_the_processes_and_what_the_machine_uses() {
 }
 
 #[test]
-fn the_tree_indents_children_under_their_parent_and_the_flat_list_does_not() {
+fn the_tree_groups_children_under_a_foldable_parent_and_the_flat_list_does_not() {
     let app = installed(READING);
     let mut window = app.window();
     let words = shown(&window);
@@ -165,17 +167,23 @@ fn the_tree_indents_children_under_their_parent_and_the_flat_list_does_not() {
         .expect("a parent");
     let sshd = words
         .iter()
-        .position(|text| text.starts_with("  ") && text.ends_with("sshd"))
-        .unwrap_or_else(|| panic!("a child, indented: {words:?}"));
+        .position(|text| text == "sshd")
+        .expect("child process");
     assert!(sshd > systemd, "the child follows its parent: {words:?}");
+    let fold = of_kind(window.tree(), "ui.Button")
+        .into_iter()
+        .find(|node| node.props.get("label") == Some(&Value::text("Collapse")))
+        .expect("the parent has a fold control");
+    window.fire(&fold.key, "press").unwrap();
+    window.poll_patches().unwrap();
+    assert!(has(&window, "systemd"));
+    assert!(!has(&window, "sshd"));
+    assert!(!has(&window, "bash"));
+    assert!(has(&window, "Expand"));
 
     pick(&mut window, "tree", Value::Bool(false));
-    let words = shown(&window);
-    assert!(words.iter().any(|text| text.ends_with("sshd")), "{words:?}");
-    assert!(
-        !words.iter().any(|text| text.starts_with("  ")),
-        "no indentation flat: {words:?}"
-    );
+    assert!(has(&window, "sshd") && has(&window, "bash"));
+    assert!(!has(&window, "Collapse") && !has(&window, "Expand"));
 }
 
 #[test]
@@ -209,6 +217,34 @@ fn the_filter_narrows_the_list() {
         !words.iter().any(|text| text.ends_with("systemd")),
         "{words:?}"
     );
+}
+
+#[test]
+fn filtering_or_closing_details_never_targets_another_process() {
+    let app = installed(READING);
+    let mut window = app.window();
+    assert!(!has(&window, "Process details"));
+    let bash = find(window.tree(), &|s| s.ends_with("bash")).expect("shell process");
+    window
+        .fire(&bash.key, "activate")
+        .expect("open the process");
+    window.poll_patches().unwrap();
+    assert!(has(&window, "bash --login"));
+    pick(&mut window, "filter", Value::text("sshd"));
+    assert!(!has(&window, "Close details"));
+    assert!(!has(&window, "Command line"));
+    for query in ["  --LOGIN ", "so.tilo.terminal"] {
+        pick(&mut window, "filter", Value::text(query));
+        assert!(has(&window, "bash --login"));
+    }
+    let close = find(window.tree(), &|s| s == "Close details").expect("close details");
+    window
+        .fire(&close.key, "press")
+        .expect("return to the list");
+    window.poll_patches().unwrap();
+    assert!(!has(&window, "Command line"));
+    assert!(has(&window, "bash"));
+    assert!(!contains(&window, "sshd"));
 }
 
 #[test]

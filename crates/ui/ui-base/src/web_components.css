@@ -4718,6 +4718,24 @@ button.w-change-mark {
   & .tilo-glyph { width: 15px; height: 15px; flex: none; }
   & span + span { color: var(--tilo-text); }
 }
+.w-obj-header {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  & > .tilo-glyph {
+    width: var(--tilo-icon-lg, 24px);
+    height: var(--tilo-icon-lg, 24px);
+    flex: none;
+    color: var(--tilo-text-dim);
+  }
+  & > div { min-width: 0; overflow-wrap: anywhere; }
+  & .secondary { margin-top: 2px; font-size: 13px; }
+}
+.w-row > .w-obj-header[data-fill] { flex: 1 1 0%; }
+@media (pointer: coarse) {
+  .w-row:has(> .w-obj-header) > .w-btn.icon-only { min-width: 44px; min-height: 44px; }
+}
 .w-props { margin: 0; display: flex; flex-direction: column; gap: 6px; width: 100%; min-width: 0; }
 .w-prop-row {
   overflow-wrap: anywhere;
@@ -4756,7 +4774,7 @@ button.w-change-mark {
 .w-table tr:hover td { background: var(--tilo-hover); }
 
 /* ── Charts & Stat Tiles ── */
-.w-stat-group { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; width: 100%; }
+.w-stat-group { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; width: 100%; }
 .w-stat-tile {
   appearance: none;
   text-align: left;
@@ -4770,6 +4788,17 @@ button.w-change-mark {
   color: var(--tilo-text);
   font: inherit;
 }
+/* Adjacent readings already share a grid. Let the numbers and traces
+   carry the hierarchy and show the surface only on interaction. */
+:is(.w-grid,.w-stat-group) > .w-stat-tile {
+  min-width: 0;
+  padding: 8px;
+  gap: 4px;
+  border-color: transparent;
+  background: transparent;
+  & .w-stat-val { font-size: clamp(17px, 4.5vw, 21px); overflow-wrap: anywhere; }
+  & .w-sparkline { margin-top: auto; }
+}
 .w-stat-label { font-size: 12px; color: var(--tilo-text-dim); }
 .w-stat-val-row { display: flex; align-items: baseline; gap: 6px; }
 .w-stat-val { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -4778,10 +4807,22 @@ button.w-change-mark {
 .w-stat-change.trend-up { color: var(--tilo-success); }
 .w-stat-change.trend-down { color: var(--tilo-danger); }
 .w-stat-note { font-size: 12px; color: var(--tilo-text-dim); }
-.w-sparkline-wrap[data-expanded] { width: 100%; }
+.w-sparkline-wrap { width: 100%; min-width: 0; }
 .w-sparkline-wrap[data-expanded] .w-sparkline { height: 48px; }
 .w-sparkline { width: 100%; height: 32px; display: block; }
-.w-sparkline > polyline { vector-effect: non-scaling-stroke; }
+.w-sparkline > path { vector-effect: non-scaling-stroke; }
+@media (prefers-reduced-motion: no-preference) {
+  .w-sparkline > path { transition: d var(--tilo-move, 160ms) var(--tilo-settle, ease-out); }
+  button.w-stat-tile { transition: background-color var(--tilo-fade), scale var(--tilo-move) var(--tilo-settle); }
+}
+button.w-stat-tile { cursor: pointer; }
+@media (hover: hover) {
+  button.w-stat-tile:hover { background: var(--tilo-hover); }
+}
+button.w-stat-tile:active { background: var(--tilo-press); }
+@media (prefers-reduced-motion: no-preference) {
+  button.w-stat-tile:active { scale: .985; }
+}
 .w-chart { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: var(--tilo-radius, 10px); background: var(--tilo-raised); border: 1px solid var(--tilo-border); }
 .w-chart-title { font-size: 13.5px; font-weight: 600; }
 .w-chart-empty { font-size: 13px; color: var(--tilo-text-dim); padding: 16px 0; text-align: center; }
@@ -7194,6 +7235,7 @@ dialog.w-emoji-pane {
 @media (prefers-reduced-motion: reduce) {
   /* Drawings have no transition-end handlers. Skip even the global
      minimum duration so every reading lands in its first frame. */
+  .w-sparkline > path,
   .w-drawing > .w-drawing-svg > * { transition-property: none; }
 }
 .w-drawing-svg { border-radius: var(--tilo-radius, 8px); border: 1px solid var(--tilo-border); overflow: hidden; display: block; }

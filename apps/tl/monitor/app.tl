@@ -85,43 +85,38 @@ fn uptime_words(seconds: Int) -> Text {
     } else if hours > 0 { std.say("{hours}h {minutes}m") } else { std.say("{minutes}m") }
 }
 
-/// The indentation of a row at `depth`, two spaces a step.
-fn indent(depth: Int) -> Text {
-    if depth <= 0 { "" } else if depth == 1 { "  " } else { "  " + indent(depth - 1) }
-}
-
-/// `items` in reverse, one at a time.
-fn reversed(items: List<device.Process>, at: Int) -> List<device.Process> {
-    if at < 0 {
-        []
-    } else if let item = items.at(at) {
-        [[item], reversed(items, at - 1)].flat_map(one -> one)
-    } else { [] }
-}
-
-/// `items` in the order the chosen column asks, rising or falling.
+/// Sort in the requested direction without recursively copying the list on every sample.
 fn sorted(items: List<device.Process>, key: Text, descending: Bool) -> List<device.Process> {
-    let rising = if key == "name" {
-        items.sort_by(process -> process.name.lower())
+    if key == "name" {
+        if descending {
+            items.sort_by(p -> p.name.lower(), desc)
+        } else { items.sort_by(p -> p.name.lower()) }
     } else if key == "user" {
-        items.sort_by(process -> process.user.lower())
+        if descending {
+            items.sort_by(p -> p.user.lower(), desc)
+        } else { items.sort_by(p -> p.user.lower()) }
     } else if key == "pid" {
-        items.sort_by(process -> process.pid)
+        if descending { items.sort_by(p -> p.pid, desc) } else { items.sort_by(p -> p.pid) }
     } else if key == "memory" {
-        items.sort_by(process -> process.memory_bytes)
+        if descending {
+            items.sort_by(p -> p.memory_bytes, desc)
+        } else { items.sort_by(p -> p.memory_bytes) }
     } else if key == "threads" {
-        items.sort_by(process -> process.threads)
-    } else { items.sort_by(process -> process.cpu) }
-    if descending { reversed(rising, rising.len() - 1) } else { rising }
+        if descending { items.sort_by(p -> p.threads, desc) } else { items.sort_by(p -> p.threads) }
+    } else {
+        if descending { items.sort_by(p -> p.cpu, desc) } else { items.sort_by(p -> p.cpu) }
+    }
 }
 
 /// Whether a process matches the words typed in the filter.
 fn matches(process: device.Process, query: Text) -> Bool {
-    let wanted = query.trim().lower()
+    let wanted = query
     wanted == ""
         or process.name.lower().contains(wanted)
         or process.user.lower().contains(wanted)
         or "{process.pid}".contains(wanted)
+        or (process.cmd ?? "").lower().contains(wanted)
+        or (process.app_id ?? "").lower().contains(wanted)
 }
 
 /// The processes under `parent`, flattened depth first, each with how deep it stands. A process
@@ -151,24 +146,16 @@ fn tree_rows(
             process -> if matches(process, query) {
                 [
                     [
-                        Row(
-                            process: process,
-                            depth: depth,
-                            has_children: all.any(
-                                child -> (child.ppid ?? 0) == process.pid
+                        reading(
+                            process,
+                            depth,
+                            all.any(
+                                child -> child.ppid == .some(process.pid)
                                     and (kernel or not child.kernel_thread)
                                     and matches(child, query),
                             ),
-                            expanded: not closed.contains(process.pid),
-                            cpu: if with_children {
-                                process.cpu + subtree_cpu(all, process.pid, 0)
-                            } else { process.cpu },
-                            memory_bytes: if with_children {
-                                process.memory_bytes + subtree_memory(all, process.pid, 0)
-                            } else { process.memory_bytes },
-                            threads: if with_children {
-                                process.threads + subtree_threads(all, process.pid, 0)
-                            } else { process.threads },
+                            not closed.contains(process.pid),
+                            if with_children { descendants(all, process.pid, left) } else { [] },
                         ),
                     ],
                     if not closed.contains(process.pid) {
@@ -212,6 +199,7 @@ fn flat_rows(
     descending: Bool,
     kernel: Bool,
     query: Text,
+    with_children: Bool,
 ) -> List<Row> {
     sorted(
             all.filter(
@@ -221,50 +209,55 @@ fn flat_rows(
             descending,
         )
         .map(
-            process -> Row(
-                process: process,
-                depth: 0,
-                has_children: false,
-                cpu: process.cpu,
-                memory_bytes: process.memory_bytes,
-                threads: process.threads,
+            process -> reading(
+                process,
+                0,
+                false,
+                false,
+                if with_children { descendants(all, process.pid, all.len()) } else { [] },
             ),
         )
 }
 
-/// What the processes directly under `parent` use, and everything under them, summed.
-fn subtree_cpu(all: List<device.Process>, parent: Int, at: Int) -> Float {
-    if at >= all.len() {
-        0.0
-    } else if let process = all.at(at) {
-        if (process.ppid ?? 0) == parent {
-            process.cpu + subtree_cpu(all, process.pid, 0) + subtree_cpu(all, parent, at + 1)
-        } else { subtree_cpu(all, parent, at + 1) }
-    } else { 0.0 }
+// Collect each descendant once for all three readings. Depth follows
+// the tree, not the number of unrelated processes on the machine.
+fn descendants(all: List<device.Process>, parent: Int, left: Int) -> List<device.Process> {
+    if left == 0 {
+        []
+    } else {
+        all
+            .filter(p -> p.ppid == .some(parent))
+            .flat_map(p -> [p] + descendants(all, p.pid, left - 1))
+    }
 }
 
-fn subtree_memory(all: List<device.Process>, parent: Int, at: Int) -> Int {
-    if at >= all.len() {
-        0
-    } else if let process = all.at(at) {
-        if (process.ppid ?? 0) == parent {
-            process.memory_bytes
-                + subtree_memory(all, process.pid, 0)
-                + subtree_memory(all, parent, at + 1)
-        } else { subtree_memory(all, parent, at + 1) }
-    } else { 0 }
+fn reading(
+    process: device.Process,
+    depth: Int,
+    branch: Bool,
+    expanded: Bool,
+    children: List<device.Process>,
+) -> Row {
+    Row(
+        process: process,
+        depth: depth,
+        has_children: branch,
+        expanded: expanded,
+        cpu: process.cpu + children.map(p -> p.cpu).sum(),
+        memory_bytes: process.memory_bytes + children.map(p -> p.memory_bytes).sum(),
+        threads: process.threads + children.map(p -> p.threads).sum(),
+    )
 }
 
-fn subtree_threads(all: List<device.Process>, parent: Int, at: Int) -> Int {
-    if at >= all.len() {
-        0
-    } else if let process = all.at(at) {
-        if (process.ppid ?? 0) == parent {
-            process.threads
-                + subtree_threads(all, process.pid, 0)
-                + subtree_threads(all, parent, at + 1)
-        } else { subtree_threads(all, parent, at + 1) }
-    } else { 0 }
+// The current reading adds both directions. Align history by the newest
+// sample, including when one counter has only just become available.
+fn combined(a: List<Float>, b: List<Float>) -> List<Float> {
+    if a.len() < b.len() {
+        combined(b, a)
+    } else {
+        let offset = a.len() - b.len()
+        a.map((value, i) -> if i < offset { value } else { value + (b.at(i - offset) ?? 0.0) })
+    }
 }
 
 /// Asks every process of an app to close.
@@ -310,15 +303,6 @@ fn lifetime(process: device.Process) -> Text {
 /// Whether `process` stands above any other in `all`.
 fn has_descendants(all: List<device.Process>, process: device.Process) -> Bool {
     all.any(child -> (child.ppid ?? 0) == process.pid)
-}
-
-/// The threads every process of `items` runs, counted one at a time.
-fn thread_total(items: List<device.Process>, at: Int) -> Int {
-    if at >= items.len() {
-        0
-    } else {
-        (items.at(at)?.threads ?? 0) + thread_total(items, at + 1)
-    }
 }
 
 /// Keeps this device's reading at the cadence the person watches it by.
@@ -486,32 +470,7 @@ view processes_pane(
     if let problem = now.problem {
         ui.Banner(problem, kind: .error, icon: .triangle_alert)
     }
-    ui.StatGroup {
-        ui.StatTile("CPU", "{machine.cpu.total.round()}", unit: "%", samples: machine.cpu.history) {
-            on activate: set(tab, "resources")
-        }
-        ui.StatTile(
-            "Memory in use",
-            std.size(machine.memory.total - machine.memory.available, .bin),
-            samples: machine.memory.history,
-        ) {
-            on activate: set(tab, "resources")
-        }
-        ui.StatTile(
-            "Network",
-            "{std.rate(machine.network.rx_per_sec + machine.network.tx_per_sec, .si)}",
-            samples: machine.network.rx_history,
-        ) {
-            on activate: set(tab, "resources")
-        }
-        ui.StatTile(
-            "Disk",
-            "{std.rate((machine.disk_read_history.last() ?? 0.0) + (machine.disk_write_history.last() ?? 0.0), .si)}",
-            samples: machine.disk_read_history,
-        ) {
-            on activate: set(tab, "resources")
-        }
-    }
+    let query = filter.trim().lower()
     let rows = if tree {
         tree_rows(
             now.processes,
@@ -521,129 +480,243 @@ view processes_pane(
             sort,
             descending,
             kernel,
-            filter,
+            query,
             with_children,
             closed,
         )
     } else {
-        flat_rows(now.processes, sort, descending, kernel, filter)
+        flat_rows(now.processes, sort, descending, kernel, query, with_children)
     }
-    let active_key = if chosen != ""
-        and now.processes.find(item -> lifetime(item) == chosen) != .none {
-        chosen
-    } else if let first = rows.first() { lifetime(first.process) } else { "" }
-    split(side: .leading, collapse: .stack) {
-        primary(min: 24rem) {
-            row(gap: .related, align: .center) {
-                ui.Text("{now.processes.len()} processes", role: .caption, secondary: true)
-                spacer
-                ui.Facts {
-                    ui.Fact(std.say("CPU"))
-                    ui.Fact(std.say("Memory"))
-                    ui.Fact(std.say("Threads"))
-                    ui.Fact(std.say("PID"))
-                }
+    // Only a visible row with the same start time can own the inspector.
+    let selected = if chosen != "" {
+        rows.find(line -> lifetime(line.process) == chosen)
+    } else { .none }
+    let narrow = space.width < 56.0
+    if narrow and selected != .none {
+        if let line = selected {
+            process_detail(line, now, with_children, chosen)
+        }
+    } else {
+        grid(columns: if space.width < 46.0 { 2 } else { 4 }, gap: .group) {
+            ui.StatTile(
+                "CPU",
+                "{machine.cpu.total.round()}",
+                unit: "%",
+                samples: machine.cpu.history,
+            ) {
+                on activate: set(tab, "resources")
             }
-            if rows.is_empty() {
-                ui.EmptyState("No processes match the search", icon: .activity)
-            } else {
-                ui.Scroll(label: "Processes", fill_height: true) {
-                    stack(gap: .none) {
-                        for line in rows {
-                            process_row(line, chosen, active_key, closed)
-                        }
-                    }
-                }
+            ui.StatTile(
+                "Memory in use",
+                std.size(machine.memory.total - machine.memory.available, .bin),
+                samples: machine.memory.history,
+            ) {
+                on activate: set(tab, "resources")
+            }
+            ui.StatTile(
+                "Network",
+                "{std.rate(machine.network.rx_per_sec + machine.network.tx_per_sec, .si)}",
+                samples: combined(machine.network.rx_history, machine.network.tx_history),
+            ) {
+                on activate: set(tab, "resources")
+            }
+            ui.StatTile(
+                "Disk",
+                "{std.rate((machine.disk_read_history.last() ?? 0.0) + (machine.disk_write_history.last() ?? 0.0), .si)}",
+                samples: combined(machine.disk_read_history, machine.disk_write_history),
+            ) {
+                on activate: set(tab, "resources")
             }
         }
-        secondary(min: 18rem) {
-            if let process = now.processes.find(item -> lifetime(item) == active_key) {
-                process_detail(process, now, with_children)
-            } else {
-                ui.EmptyState("No process selected", icon: .activity)
+        if let line = selected {
+            split(side: .leading, collapse: .stack) {
+                primary(min: 24rem) {
+                    process_list(rows, chosen, closed, false)
+                }
+                secondary(min: 18rem) {
+                    process_detail(line, now, with_children, chosen)
+                }
+            }
+        } else {
+            if chosen != "" {
+                ui.Text("No process selected", role: .caption, secondary: true)
+            }
+            process_list(rows, chosen, closed, space.width >= 40.0)
+        }
+    }
+}
+
+view process_list(rows: List<Row>, chosen: State<Text>, closed: State<List<Int>>, full: Bool) {
+    if rows.is_empty() {
+        ui.EmptyState("No processes match the search", icon: .activity)
+    } else {
+        ui.Scroll(label: "Processes", fill_height: true) {
+            stack(gap: .none) {
+                if full {
+                    ui.ListRow("{rows.len()} processes", dense: true) {
+                        trailing: {
+                            measurements(.none)
+                        }
+                    }
+                } else {
+                    ui.Text("{rows.len()} processes", role: .caption, secondary: true)
+                }
+                for line in rows {
+                    process_row(line, chosen, closed, full)
+                }
             }
         }
     }
 }
 
-/// One process in the list: its name and user, and what it uses. Its menu ends it, copies its
-/// number and folds what stands under it.
-view process_row(line: Row, chosen: State<Text>, active_key: Text, closed: State<List<Int>>) {
-    let process = line.process
-    let branch = if not line.has_children { "" } else if line.expanded { "▾ " } else { "▸ " }
-    ui.ListRow(
-        indent(line.depth) + branch + process.name,
-        secondary: process.user,
-        value: std.size(line.memory_bytes, .bin),
-        meta: percent_words(line.cpu),
-        dense: true,
-        selected: active_key == lifetime(process),
-    ) {
-        trailing: {
-            row(gap: .related) {
-                ui.Text("{line.threads}", role: .caption, numeric: true, secondary: true)
-                ui.Text("{process.pid}", role: .caption, numeric: true, secondary: true)
+// Use the same tracks for the header and live readings. A changing number
+// must never move the next column or the name of a running process.
+view measurements(line: Option<Row>) {
+    row(gap: .related, align: .center) {
+        if space.width >= 54.0 {
+            stack(min: 8rem, max: 8rem, align: .end) {
+                if let r = line {
+                    if r.cpu == r.process.cpu {
+                        ui.Sparkline(
+                            r.process.cpu_history,
+                            label: std.say("CPU"),
+                            unit: "%",
+                            smooth: true,
+                            leading_dot: 2.0,
+                        )
+                    }
+                }
             }
         }
-        on activate: set(chosen, lifetime(process))
+        stack(min: 4rem, max: 4rem, align: .end) {
+            if let r = line {
+                ui.Text(percent_words(r.cpu), role: .label, numeric: true)
+            } else {
+                ui.Text("CPU", role: .caption, secondary: true)
+            }
+        }
+        stack(min: 5.5rem, max: 5.5rem, align: .end) {
+            if let r = line {
+                ui.Text(std.size(r.memory_bytes, .bin), role: .label, numeric: true)
+            } else {
+                ui.Text("Memory", role: .caption, secondary: true)
+            }
+        }
+        stack(min: 5rem, max: 5rem, align: .end) {
+            if let r = line {
+                ui.Text("{r.threads}", role: .caption, numeric: true, secondary: true)
+            } else {
+                ui.Text("Threads", role: .caption, secondary: true)
+            }
+        }
+        stack(min: 5rem, max: 5rem, align: .end) {
+            if let r = line {
+                ui.Text("{r.process.pid}", role: .caption, numeric: true, secondary: true)
+            } else {
+                ui.Text("PID", role: .caption, secondary: true)
+            }
+        }
     }
-    ui.ContextMenu {
-        if line.has_children {
-            ui.MenuItem(
-                if line.expanded { "Collapse" } else { "Expand" },
-                icon: if line.expanded { .chevron_up } else { .chevron_down },
-            ) {
-                on choose: set(
-                    closed,
-                    if line.expanded {
-                        closed + [process.pid]
-                    } else { closed.filter(pid -> pid != process.pid) },
-                )
+}
+
+view process_row(line: Row, chosen: State<Text>, closed: State<List<Int>>, full: Bool) {
+    let process = line.process
+    let folded = if line.expanded {
+        closed + [process.pid]
+    } else { closed.filter(pid -> pid != process.pid) }
+    row(gap: .none, align: .center) {
+        if line.depth > 0 {
+            let offset = 1rem * line.depth.to_float().min(if full { 8.0 } else { 3.0 })
+            stack(min: offset, max: offset) {
             }
-            ui.MenuSeparator()
         }
-        ui.MenuItem("Copy PID", icon: .copy) {
-            on choose: copy_pid(process)
-        }
-        if process.endable {
-            ui.MenuSeparator()
-            ui.MenuItem("End process", icon: .square) {
-                on choose: end_process(process)
+        if line.has_children or line.depth > 0 {
+            let slot = 48dp
+            stack(min: slot, max: slot, align: .center) {
+                if line.has_children {
+                    ui.Button(
+                        if line.expanded { "Collapse" } else { "Expand" },
+                        icon: if line.expanded { .chevron_down } else { .chevron_right },
+                        role: .plain,
+                        icon_only: true,
+                        size: .regular,
+                    ) {
+                        on press: set(closed, folded)
+                    }
+                }
             }
-            ui.MenuItem("Kill process", icon: .x, destructive: true) {
-                on choose: kill_process(process)
+        }
+        layers(fill) {
+            if full {
+                ui.ListRow(
+                    process.name,
+                    secondary: process.user,
+                    dense: true,
+                    selected: chosen == lifetime(process),
+                ) {
+                    trailing: {
+                        measurements(.some(line))
+                    }
+                    on activate: set(chosen, lifetime(process))
+                }
+            } else {
+                ui.ListRow(
+                    process.name,
+                    secondary: "{process.user} · {process.pid}",
+                    dense: true,
+                    selected: chosen == lifetime(process),
+                    meta: percent_words(line.cpu),
+                    value: std.size(line.memory_bytes, .bin),
+                ) {
+                    on activate: set(chosen, lifetime(process))
+                }
+            }
+            ui.ContextMenu {
+                if line.has_children {
+                    ui.MenuItem(
+                        if line.expanded { "Collapse" } else { "Expand" },
+                        icon: if line.expanded { .chevron_down } else { .chevron_right },
+                    ) {
+                        on choose: set(closed, folded)
+                    }
+                    ui.MenuSeparator()
+                }
+                ui.MenuItem("Copy PID", icon: .copy) {
+                    on choose: copy_pid(process)
+                }
+                if process.endable {
+                    ui.MenuSeparator()
+                    ui.MenuItem("End process", icon: .square) {
+                        on choose: end_process(process)
+                    }
+                    ui.MenuItem("Kill process", icon: .x, destructive: true) {
+                        on choose: kill_process(process)
+                    }
+                }
             }
         }
     }
 }
 
 /// The chosen process: what it uses, what it is, and the verbs that end it.
-view process_detail(process: device.Process, now: device.Processes, with_children: Bool) {
+view process_detail(line: Row, now: device.Processes, with_children: Bool, chosen: State<Text>) {
+    let process = line.process
     ui.Scroll(label: "Process details", fill_height: true) {
         stack(gap: .group, padding: .group) {
-            ui.ObjectHeader(process.name, caption: process.user, icon: .activity)
+            row(align: .center) {
+                ui.ObjectHeader(process.name, caption: process.user, icon: .activity, fill)
+                ui.Button("Close details", icon: .x, role: .plain, icon_only: true) {
+                    on press: set(chosen, "")
+                }
+            }
             ui.StatGroup {
-                ui.StatTile(
-                    "CPU",
-                    "{process.cpu.to_int()}",
-                    unit: "%",
-                    samples: process.cpu_history,
-                )
+                ui.StatTile("CPU", percent_words(process.cpu), samples: process.cpu_history)
                 ui.StatTile("Memory (RSS)", std.size(process.memory_bytes, .bin))
             }
             ui.PropertyList {
                 if with_children and has_descendants(now.processes, process) {
-                    ui.Property(
-                        "CPU with children",
-                        percent_words(process.cpu + subtree_cpu(now.processes, process.pid, 0)),
-                    )
-                    ui.Property(
-                        "Memory with children",
-                        std.size(
-                            process.memory_bytes + subtree_memory(now.processes, process.pid, 0),
-                            .bin,
-                        ),
-                    )
+                    ui.Property("CPU with children", percent_words(line.cpu))
+                    ui.Property("Memory with children", std.size(line.memory_bytes, .bin))
                 }
                 ui.Property("PID", "{process.pid}", copyable: true)
                 ui.Property("User", process.user)
@@ -825,7 +898,7 @@ view resources_pane(now: device.Processes) {
                 machine.load_average.map(load -> load_words(load)).join(", "),
             )
             ui.Property("Processes", "{now.processes.len()}")
-            ui.Property("Threads", "{thread_total(now.processes, 0)}")
+            ui.Property("Threads", "{now.processes.map(p -> p.threads).sum()}")
             ui.Property("Uptime", uptime_words(machine.uptime_secs))
         }
     }

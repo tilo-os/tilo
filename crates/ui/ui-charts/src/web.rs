@@ -13,7 +13,7 @@ use tilo_ui_base::widget::Tone;
 use crate::candlestick_chart::{CandlestickChart, CandlestickChartProps};
 use crate::cartesian_plot::{CartesianPlot, CartesianPlotProps};
 use crate::category_chart::{BarChartProps, CategoryChart, CategoryLayout};
-use crate::chart::{Chart, ChartProps, Sparkline};
+use crate::chart::{Chart, ChartProps, Sparkline, TrendFill, TrendRange, TrendStyle, trend_path};
 use crate::distribution_chart::{DistributionChart, DistributionChartProps};
 use crate::funnel_chart::{FunnelChart, FunnelChartProps};
 use crate::heatmap::{Heatmap, HeatmapProps};
@@ -59,48 +59,64 @@ fn fmt_num(v: f64) -> String {
 fn sparkline_svg(
     samples: &[f64],
     max_override: Option<f64>,
-    filled: bool,
+    style: TrendStyle,
     color: &str,
     out: &mut String,
 ) {
-    if samples.is_empty() {
-        return;
-    }
-    let w = 120.0_f64;
-    let h = 32.0_f64;
-    let crate::chart::TrendRange {
-        lo: min_v,
-        hi: max_v,
-    } = crate::chart::TrendRange::samples(samples, max_override);
-    let span = max_v - min_v;
-    let step = if samples.len() > 1 {
-        w / (samples.len() - 1) as f64
-    } else {
-        w
-    };
-    let mut pts = String::new();
-    for (i, &v) in samples.iter().enumerate() {
-        let x = i as f64 * step;
-        let y = h - 3.0 - ((v - min_v) / span).clamp(0.0, 1.0) * (h - 6.0);
-        if i > 0 {
-            pts.push(' ');
+    use vello::kurbo::{PathEl, Rect};
+    let range = TrendRange::samples(samples, max_override);
+    let dot = style.leading_dot.unwrap_or_default().clamp(0.0, 12.0);
+    let pad = dot.max(3.0);
+    let plot = Rect::new(dot, pad, 120.0 - dot, 32.0 - pad);
+    let points = Sparkline::points(plot, samples, range);
+    let Some(last) = points.last() else { return };
+    // Use the native projection and curve. Round only at serialization,
+    // keeping large histories small enough for frequently updated views.
+    let mut line = String::new();
+    for segment in trend_path(&points, style.curve).elements() {
+        match segment {
+            PathEl::MoveTo(p) => {
+                let _ = write!(line, "M{:.1} {:.1}", p.x, p.y);
+            }
+            PathEl::LineTo(p) => {
+                let _ = write!(line, "L{:.1} {:.1}", p.x, p.y);
+            }
+            PathEl::CurveTo(a, b, p) => {
+                let _ = write!(
+                    line,
+                    "C{:.1} {:.1} {:.1} {:.1} {:.1} {:.1}",
+                    a.x, a.y, b.x, b.y, p.x, p.y
+                );
+            }
+            PathEl::QuadTo(a, p) => {
+                let _ = write!(line, "Q{:.1} {:.1} {:.1} {:.1}", a.x, a.y, p.x, p.y);
+            }
+            PathEl::ClosePath => line.push('Z'),
         }
-        let _ = write!(pts, "{x:.1},{y:.1}");
     }
-    let _ = write!(
-        out,
-        "<svg class=\"w-sparkline\" viewBox=\"0 0 {w} {h}\" preserveAspectRatio=\"none\" aria-hidden=\"true\">"
-    );
-    if filled && samples.len() > 1 {
+    out.push_str(r#"<svg class="w-sparkline" viewBox="0 0 120 32" preserveAspectRatio="none" aria-hidden="true">"#);
+    if style.fill != TrendFill::None && samples.len() > 1 {
         let _ = write!(
             out,
-            "<polygon points=\"0,{h} {pts} {w},{h}\" fill=\"{color}\" fill-opacity=\"0.16\"/>"
+            r#"<path d="{line}V32H{dot:.1}Z" fill="{color}" fill-opacity="0.14"/>"#
         );
     }
+    let width = style.line_width;
     let _ = write!(
         out,
-        "<polyline points=\"{pts}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+        r#"<path d="{line}" fill="none" stroke="{color}" stroke-width="{width}" stroke-linecap="round" stroke-linejoin="round"/>"#
     );
+    if dot > 0.0 {
+        // Round line caps stay circular even on a wide, shallow SVG.
+        let _ = write!(
+            out,
+            r#"<path d="M{:.1} {:.1}h0" stroke="{color}" stroke-width="{}" stroke-linecap="round"/>"#,
+            last.x,
+            last.y,
+            dot * 2.0
+        );
+    }
+    out.push_str("</svg>");
 }
 
 // ── Sparkline ───────────────────────────────────────────────────────────────
@@ -112,10 +128,10 @@ impl WebRender for Sparkline {
         out: &mut String,
     ) {
         let color = match props.tone {
-            Some(Tone::Success) => "#22c55e",
-            Some(Tone::Warning) => "#f59e0b",
+            Some(Tone::Success) => "var(--tilo-success)",
+            Some(Tone::Warning) => "var(--tilo-warning)",
             Some(Tone::Danger) => "var(--tilo-danger, #ef4444)",
-            Some(Tone::Info) => "#06b6d4",
+            Some(Tone::Info) => "var(--tilo-info)",
             _ => "var(--tilo-accent)",
         };
         out.push_str("<div class=\"w-sparkline-wrap\" role=\"img\"");
@@ -130,7 +146,11 @@ impl WebRender for Sparkline {
         sparkline_svg(
             &props.samples,
             props.max,
-            props.filled.unwrap_or(true),
+            TrendStyle::inline(
+                props.filled.unwrap_or(true),
+                props.smooth,
+                props.leading_dot,
+            ),
             color,
             out,
         );
@@ -190,7 +210,13 @@ fn render_stat_tile_props(props: &StatTileProps, ctx: &WebRenderCtx<'_>, out: &m
         let _ = write!(out, "<div class=\"w-stat-note\">{}</div>", escape(note));
     }
     if !props.samples.is_empty() {
-        sparkline_svg(&props.samples, None, true, "var(--tilo-accent)", out);
+        sparkline_svg(
+            &props.samples,
+            None,
+            TrendStyle::READING,
+            "var(--tilo-accent)",
+            out,
+        );
     }
     let _ = write!(out, "</{tag}>");
 }

@@ -351,7 +351,9 @@ impl<'a> StatTileFace<'a> {
         if let Some(samples) = self.sparkline {
             y += m.tight;
             let h = m.sparkline(ctx.text);
-            let ink = self.tone.map_or(theme.text_dim, |tone| tone.colour(theme));
+            let ink = self
+                .tone
+                .map_or(theme.tokens.colors.intent.accent, |tone| tone.colour(theme));
             crate::Sparkline::paint(
                 ctx.scene,
                 ctx.transform,
@@ -359,7 +361,7 @@ impl<'a> StatTileFace<'a> {
                 samples,
                 crate::chart::TrendRange::fit(samples),
                 ink,
-                &crate::chart::TrendStyle::SPARKLINE,
+                &crate::chart::TrendStyle::READING,
             );
         }
 

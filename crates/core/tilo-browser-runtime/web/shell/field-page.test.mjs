@@ -7281,6 +7281,71 @@ test('a short dock picker fits the choices and keeps its filter still as results
   assert.deepEqual(result.many, result.one);
 });
 
+test('live chart readings interpolate on the same path and settle immediately with reduced motion', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    document.body.innerHTML = '<svg class="w-sparkline" viewBox="0 0 120 32"><path d="M2 16L118 24"/></svg>';
+  })()`);
+  for (const reduce of [false,true]) {
+    await tab.send('Emulation.setEmulatedMedia', {features:[
+      {name:'prefers-reduced-motion',value:reduce ? 'reduce' : 'no-preference'},
+    ]});
+    const result = await tab.evaluate(`(async () => {
+      const {morphChildren} = await import('/shell/tilolang-view.mjs');
+      const graph = document.querySelector('.w-sparkline');
+      const line = graph.firstElementChild;
+      const next = graph.cloneNode(true);
+      const before = getComputedStyle(line).d;
+      next.firstElementChild.setAttribute('d', ${reduce} ? 'M2 16L118 24' : 'M2 16L118 5');
+      morphChildren(graph, next);
+      const motions = line.getAnimations();
+      for (const motion of motions) {
+        motion.pause();
+        motion.currentTime = motion.effect.getTiming().duration / 2;
+      }
+      const middle = getComputedStyle(line).d;
+      for (const motion of motions) motion.finish();
+      const after = getComputedStyle(line).d;
+      return {updated:line.isConnected && before !== after, count:motions.length,
+        between:middle !== before && middle !== after};
+    })()`);
+    assert.deepEqual(result, {updated:true, count:reduce ? 0 : 1, between:!reduce});
+  }
+});
+
+test('a trailing reading opens the row while a trailing control keeps its own action', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      window.actions = [];
+      return JSON.stringify({ok:true, handle:1, body:
+        '<div class="w-list-row interactive" data-k="process" data-ev="activate">Editor' +
+        '<div class="w-row-trail" data-stop-prop="true"><span class="w-text">12%</span></div></div>' +
+        '<div class="w-list-row interactive" data-k="device" data-ev="activate">Device' +
+        '<div class="w-row-trail" data-stop-prop="true"><button data-k="mute" data-ev="press">Mute</button></div></div>'});
+    }
+    export function web_act(handle, raw) {
+      window.actions.push(JSON.parse(raw).key);
+      return JSON.stringify({ok:true});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => {
+      window.pane = mountTilolangApp({container:document.body, appDir:'apps/tl/monitor',
+        appId:'so.tilo.monitor', client:{onChanges(){return ()=>{};}}, onReady});
+    });
+    const [reading, control] = document.querySelectorAll('.w-row-trail');
+    reading.firstElementChild.click();
+    control.click();
+    control.firstElementChild.click();
+  })()`);
+  assert.deepEqual(await tab.evaluate('window.actions'), ['process', 'mute']);
+});
+
 test('file grid keys follow resized rows without opening files or taking toolbar keys', async t => {
   const tab = await fixture(t, `
     export default function init() {}

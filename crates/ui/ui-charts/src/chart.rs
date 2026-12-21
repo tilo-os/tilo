@@ -231,6 +231,26 @@ impl TrendStyle {
         leading_dot: None,
     };
 
+    /// A live reading in a summary tile. Keep the newest value distinct.
+    pub(crate) const READING: Self = Self {
+        leading_dot: Some(2.0),
+        ..Self::SPARKLINE
+    };
+
+    pub(crate) fn inline(filled: bool, smooth: bool, leading_dot: Option<f64>) -> Self {
+        let mut style = TrendStyle::SPARKLINE;
+        if !filled {
+            style = style.with_fill(TrendFill::None);
+        }
+        if smooth {
+            style = style.with_curve(TrendCurve::CatmullRom);
+        }
+        if let Some(radius) = leading_dot {
+            style = style.with_leading_dot(radius);
+        }
+        style
+    }
+
     pub const CHART: Self = Self {
         line_width: LINE_WIDTH,
         fill: TrendFill::Area,
@@ -285,7 +305,7 @@ fn map_point(plot: Rect, idx: usize, len: usize, value: f64, range: TrendRange) 
     Point::new(x, y)
 }
 
-fn trend_path(points: &[Point], curve: TrendCurve) -> BezPath {
+pub(crate) fn trend_path(points: &[Point], curve: TrendCurve) -> BezPath {
     let mut path = BezPath::new();
     let (Some(&first), Some(&last)) = (points.first(), points.last()) else {
         return path;
@@ -920,17 +940,7 @@ impl Sparkline {
     /// sample.
     pub fn set_look(&mut self, filled: bool, smooth: bool, leading_dot: Option<f64>) {
         self.dirty = true;
-        let mut style = TrendStyle::SPARKLINE;
-        if !filled {
-            style = style.with_fill(TrendFill::None);
-        }
-        if smooth {
-            style = style.with_curve(TrendCurve::CatmullRom);
-        }
-        if let Some(radius) = leading_dot {
-            style = style.with_leading_dot(radius);
-        }
-        self.style = style;
+        self.style = TrendStyle::inline(filled, smooth, leading_dot);
     }
 
     fn painted_colour(&self, theme: &Theme) -> Color {
