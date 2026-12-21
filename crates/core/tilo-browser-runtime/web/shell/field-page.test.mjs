@@ -11007,6 +11007,51 @@ test('a streaming reply copies its visible code once and only confirms successfu
     writes:['const response = ' + 'value'.repeat(28) + ';',code,code,'return 42;','return 42;'], errors:['Fehler','Fehler']});
 });
 
+test('Assistant keeps reply lines centred when a growing draft starts and stops transcript scrolling', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:1080,height:800,deviceScaleFactor:1,mobile:false});
+  await tab.evaluate(`(async()=>{
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    try {
+      app.setReading('thread', '<main class="w-nav-main"><div class="w-docked" style="height:620px;flex:none">' +
+        '<div class="w-docked-content"><div class="w-vlist" data-page-column data-follow-end>' +
+        '<div class="w-msg" data-agent style="min-height:480px">Please try the installer today and send feedback.</div>' +
+        '</div><div class="w-history-jump"></div></div><div class="w-docked-foot">' +
+        '<textarea class="w-input w-rich-input" data-autogrow data-submit rows="1"></textarea></div></div></main>');
+      const find = selector => app.surface.querySelector(selector);
+      const pane = find('.w-docked'), transcript = find('.w-docked-content');
+      const reply = find('.w-msg'), draft = find('textarea');
+      const type = async text => {
+        draft.value = text;
+        draft.dispatchEvent(new Event('input',{bubbles:true}));
+        await new Promise(requestAnimationFrame);
+        return reply.getBoundingClientRect();
+      };
+      for (const dir of ['ltr','rtl']) for (const width of [320,390,600,760,780,1000]) {
+        pane.dir = dir;
+        pane.style.width = width+'px';
+        const start = await type('Hello');
+        if (transcript.scrollHeight > transcript.clientHeight) throw Error('Expected a short conversation');
+        const full = await type('A long draft '.repeat(180));
+        if (transcript.scrollHeight <= transcript.clientHeight) throw Error('Draft did not cause overflow');
+        const end = await type('');
+        const foot = find('.w-docked-foot').getBoundingClientRect();
+        for (const box of [start,full,end]) {
+          if (Math.abs(box.left-start.left) > .5 || Math.abs(box.right-start.right) > .5 ||
+              Math.abs(box.left + box.right - foot.left - foot.right) > 1 ||
+              transcript.scrollWidth > transcript.clientWidth) {
+            throw Error('Reply moved at '+width+' '+dir+': '+JSON.stringify({start,full,end,foot}));
+          }
+        }
+      }
+    } finally { app.dispose(); }
+  })()`);
+});
+
 test('the Assistant question index reveals distinct drafts without moving its marks or covering the closed transcript', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.send('Emulation.setDeviceMetricsOverride',{width:1080,height:800,deviceScaleFactor:1,mobile:false});

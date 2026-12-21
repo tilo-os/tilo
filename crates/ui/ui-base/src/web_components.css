@@ -187,9 +187,10 @@ html, body {
   /* A size container needs a definite share of the available height. */
   & > .w-docked-content:has(.w-empty.inline + .w-col > .w-btn[data-fill]) { flex: 1 1 0%; }
 }
+.w-nav-main .w-docked { --page-measure: 760px; }
 .w-nav-main .w-docked-content > :is(.w-col, .w-vlist[data-page-column]) {
   width: 100%;
-  max-width: 760px;
+  max-width: var(--page-measure, 760px);
   margin-inline: auto;
 }
 .w-docked-foot {
@@ -204,7 +205,7 @@ html, body {
   padding-top: 0;
 }
 .w-nav-main .w-docked-foot {
-  max-width: 760px;
+  max-width: var(--page-measure, 760px);
   margin-inline: auto;
   padding: 10px 20px 20px;
   border-top: 0;
@@ -3270,6 +3271,9 @@ button.w-change-mark {
   flex: 1 1 0%;
   min-height: 0;
   min-width: 0;
+  /* When typing or streaming first makes the transcript scroll, its
+     lines must keep the same breaks. */
+  & > .w-docked-content { scrollbar-gutter: stable; }
   /* At the live edge the transcript follows each new line itself. Native
      anchoring would move it before the frame starts. Keep native anchoring
      while the reader is looking back, including during pane reflow. */
@@ -4458,12 +4462,24 @@ button.w-change-mark {
     & .w-msg .w-row > .w-menu-wrap > .w-btn.icon-only { width: 44px; height: 44px; }
   }
 }
+/* Balance the transcript around the same centre as the composer,
+   including in a narrow document split and in right-to-left layouts. */
+[data-tl-app="so.tilo.assistant"] .w-conversation > .w-docked-content {
+  scrollbar-gutter: stable both-edges;
+}
 /* Direct questions and answers share their byline with Chat. Keep the
    full column for prose, code and the workspace views an agent returns. */
 [data-tl-app="so.tilo.assistant"] .w-vlist[data-page-column] {
   /* Transcript navigation has its own row. Align the text with the
      draft below, leaving a little extra measure for the outer bubble. */
   padding-inline: clamp(12px, 6% - 8px, 36px);
+  @container draft-pane (width > 0px) {
+    /* Take the gutters out of the page padding only where they reduce
+       the column width. Overlay scrollbars need no compensation. */
+    --page-inset: clamp(12px, 6cqi - 8px, 36px);
+    --page-gutter: calc((min(var(--page-measure), 100cqi) - min(var(--page-measure), 100%)) / 2);
+    padding-inline: max(10px, var(--page-inset) - var(--page-gutter));
+  }
   & > .w-day-sep { margin-block: 0; }
   & + .w-history-jump { padding-inline: 8px; }
   container: conversation / inline-size;
