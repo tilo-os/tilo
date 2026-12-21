@@ -657,25 +657,51 @@ action set_shortcut_badge(item: DockItem, style: DockBadge) (label: "Shortcut ba
 
 // Resolve the current row every time. A reorder or a removal on another
 // device must never make the inspector act on the old slot's new occupant.
-view shortcut_tools(s: Shell, item: DockItem, extra: Option<ExtraDock>, keys: List<Text>) {
+view shortcut_tools(
+    s: Shell,
+    item: DockItem,
+    extra: Option<ExtraDock>,
+    keys: List<Text>,
+    compact: Bool,
+    width: Float,
+) {
     let at = keys.index_of(item.key) ?? -1
     let edge = extra?.edge ?? s.dock_edge
     let side = edge == .left or edge == .right
     let look = extra?.look ?? s.dock_look
+    let remove = if let d = extra {
+        remove_shortcut(d, item).then(edit_desktop(s, s.editing))
+    } else if item.key == "launcher" {
+        set_dock_launcher(s, false).then(edit_desktop(s, "dock"))
+    } else {
+        unpin(s, item).then(edit_desktop(s, "dock"))
+    }
+    let narrow = width < 32.0 + 14.0 * space.rem
     row(align: .center, gap: .related) {
         ui.Button("Back to dock", icon: .arrow_left, role: .plain, icon_only: true) {
             on press: edit_desktop(s, s.editing)
         }
-        ui.Icon(
-            if item.icon == "" { .app_window } else { item.icon },
-            size: .large,
-            tile: look == .tiles,
-        )
+        // At larger text sizes the selected tile is already visible
+        // beside the panel. Give its name the space between both buttons.
+        if not compact or width >= 128.0 + 6.0 * space.rem {
+            ui.Icon(
+                if item.icon == "" { .app_window } else { item.icon },
+                size: .large,
+                tile: look == .tiles,
+            )
+        }
         ui.Text(dock_item_name(item), role: .heading, fill, lines: 2, truncate)
+        if compact and at >= 0 {
+            ui.Button("Remove shortcut", icon: .pin_off, role: .plain, icon_only: true) {
+                on press: remove
+            }
+        }
     }
     if at >= 0 {
         row(align: .center, gap: .related, wrap: true) {
-            ui.Text("Position", role: .label)
+            if not narrow {
+                ui.Text("Position", role: .label)
+            }
             spacer
             row(align: .center, gap: .related, fill: 0) {
                 ui.Button(
@@ -701,6 +727,9 @@ view shortcut_tools(s: Shell, item: DockItem, extra: Option<ExtraDock>, keys: Li
                         arrange_shortcut(d, item, at + 1)
                     } else { place_item(s, item, at + 1) }
                 }
+            }
+            if narrow {
+                spacer
             }
         }
         if item.key != "launcher" {
@@ -734,13 +763,9 @@ view shortcut_tools(s: Shell, item: DockItem, extra: Option<ExtraDock>, keys: Li
                 }
             }
         }
-        ui.Button("Remove shortcut", icon: .x, role: .plain) {
-            on press: if let d = extra {
-                remove_shortcut(d, item).then(edit_desktop(s, s.editing))
-            } else if item.key == "launcher" {
-                set_dock_launcher(s, false).then(edit_desktop(s, "dock"))
-            } else {
-                unpin(s, item).then(edit_desktop(s, "dock"))
+        if not compact {
+            ui.Button("Remove shortcut", icon: .pin_off, role: .plain) {
+                on press: remove
             }
         }
     } else {
@@ -978,9 +1003,7 @@ view edit_panel(
         let rows = ((device.apps.installed.len() + 1).to_float() / columns.to_float()).ceil()
         room.min(rows.to_float() * 8.0 * space.rem)
     } else if picked != .none {
-        let height = if compact {
-            if width < 244.0 { 256.0 } else { 232.0 }
-        } else { 160.0 }
+        let height = if compact { 168.0 } else { 160.0 }
         let badge = if picked?.key != .some("launcher") { 72.0 } else { 0.0 }
         room.min((height + badge) * (space.rem / 14.0).max(1.0))
     } else if let d = selected {
@@ -1210,7 +1233,9 @@ view edit_panel(
                             ) {
                                 scroll(height: 1dp * page_height) {
                                     stack(
-                                        gap: if compact and styling { .tight } else { .related },
+                                        gap: if compact and (styling or picked != .none) {
+                                            .tight
+                                        } else { .related },
                                     ) {
                                         if choosing {
                                             shortcut_picker(
@@ -1221,7 +1246,7 @@ view edit_panel(
                                             )
                                         } else if let item = picked {
                                             let keys = saved_shortcuts(s, selected).map(i -> i.key)
-                                            shortcut_tools(s, item, selected, keys)
+                                            shortcut_tools(s, item, selected, keys, compact, width)
                                         } else if s.editing == "layout" {
                                             workspace_gallery(viewing, panel_width: width)
                                         } else if s.editing == "windows" {

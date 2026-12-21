@@ -2023,6 +2023,37 @@ fn changing_one_docks_size_leaves_the_other_at_its_chosen_size() {
 }
 
 #[test]
+fn a_short_phone_can_move_and_unpin_a_shortcut_without_scrolling() {
+    let mut shell = StagedWindow::staged(
+        "editing a dock shortcut",
+        (320, 568),
+        tilo_ui_base::Theme::dark(),
+    );
+    settle(&mut shell);
+    shell.tap("Move earlier");
+    settle(&mut shell);
+    assert!(shell.shows("1 / 3"), "{:?}", shell.said());
+    shell.tap("Dot");
+    settle(&mut shell);
+    assert!(shell.shows("Mail, new activity"));
+    shell.tap("To bottom dock");
+    settle(&mut shell);
+    assert!(
+        shell.shows("3 / 3") && shell.shows("Mail, new activity"),
+        "{:?}",
+        shell.said()
+    );
+    shell.tap("Remove shortcut");
+    settle(&mut shell);
+    assert!(!shell.shows("Mail, new activity") && !shell.shows("Back to dock"));
+    assert!(
+        shell.shows("Notes") && shell.shows("Files"),
+        "{:?}",
+        shell.said()
+    );
+}
+
+#[test]
 fn shortcut_badge_follows_the_item_and_keeps_the_unread_count() {
     let mut shell = StagedWindow::staged(
         "editing a dock shortcut",
