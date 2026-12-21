@@ -1,6 +1,6 @@
 //! `MediaCard` and `MediaGrid`: albums, videos, books, photos, apps.
 
-mod binding;
+pub(crate) mod binding;
 
 use std::cell::Cell;
 use std::collections::HashMap;

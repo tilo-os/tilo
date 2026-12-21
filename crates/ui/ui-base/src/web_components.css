@@ -1062,25 +1062,86 @@ html, body {
   display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,var(--card-width)),1fr));
   gap: 16px 10px; align-items: start; align-content: start; overflow: auto; padding: 6px;
 }
-.w-media-grid:has(> .w-media-card > .portrait) {
-  grid-template-columns: repeat(auto-fill,minmax(min(100%,var(--card-width),9rem),1fr));
+/* One scrolling shelf. A filling grid must not squeeze its preceding
+   Continue reading row down to zero or obscure it on a short screen. */
+.w-nav-content[data-kind="grid"]:has(> .w-col > .w-media-grid[data-fill]) {
+  padding: 0;
+  & > .w-col:has(> .w-media-grid[data-fill]) {
+    flex: none !important;
+    & > .w-col { margin-inline: 0 !important; }
+    & > .w-media-grid { overflow: visible; }
+  }
+}
+.w-media-entry {
+  position: relative; min-width: 0;
+  & > .w-media-card { width: 100%; }
+}
+.w-media-more {
+  position: absolute; top: 8px; inset-inline-end: 8px; padding: 0;
+  width: 36px; height: 36px; border: 0; border-radius: 50%;
+  display: grid; place-items: center; color: var(--tilo-text); background: transparent; cursor: pointer;
+  & > svg {
+    background: var(--tilo-raised); border-radius: 50%; box-sizing: content-box;
+    padding: 5px; width: 18px; height: 18px; box-shadow: 0 1px 3px #0002;
+  }
+  &:is(:hover, :focus-visible, [aria-expanded="true"]) > svg { background: var(--tilo-selected); }
+}
+@media (hover: hover) and (pointer: fine) {
+  .w-media-entry:not(:hover, :focus-within) > .w-media-more[aria-expanded="false"] {
+    opacity: 0; pointer-events: none;
+  }
+}
+@media (any-pointer: coarse) {
+  .w-media-more { width: 44px; height: 44px; top: 6px; inset-inline-end: 6px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .w-media-more { transition: opacity var(--tilo-fade) ease; }
+}
+.w-media-grid:has(.w-media-card > .portrait) {
+  grid-template-columns: repeat(auto-fill,minmax(min(100%,var(--card-width),max(7.5rem, (100% - 10px) / 2),10rem),1fr));
+  padding-inline: 0;
+}
+.w-media-card:has(> .portrait):not([data-compact]) {
+  & > .w-row-title, & > .w-row-sub {
+    white-space: normal; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  }
+  & > .w-row-title { line-height: 1.35; }
 }
 .w-media-card {
   background: none; padding: 6px; border-radius: var(--tilo-radius, 12px);
   min-width: 0; display: grid; grid-template-columns: 100%; gap: 4px;
   text-align: start; font: inherit; color: inherit; border: 0;
-  transition: background var(--tilo-fade) ease, transform var(--tilo-move) var(--tilo-settle);
+  transition: background var(--tilo-fade) ease;
 }
 .w-media-card[data-a] { cursor: pointer; }
-.w-media-card[data-a]:hover { background: var(--tilo-raised); }
-.w-media-card[data-a]:active { transform: scale(.975); }
+@media (hover: hover) {
+  .w-media-card[data-a]:hover { background: var(--tilo-raised); }
+}
+.w-media-card[data-a]:active { background: var(--tilo-selected); }
 .w-media-card.selected { background: var(--tilo-selected); box-shadow: inset 0 0 0 1.5px var(--tilo-accent); }
 .w-media-art {
   display: grid; place-items: center; aspect-ratio: 1; overflow: hidden; margin-bottom: 4px;
   background: var(--tilo-raised); border-radius: var(--tilo-control-radius, 8px);
 }
 .w-media-art img { width: 100%; height: 100%; object-fit: cover; transition: transform var(--tilo-move) var(--tilo-settle); }
-.w-media-card[data-a]:hover img { transform: scale(1.035); }
+/* Move the art without moving the hit box or cropping a book cover. */
+@media (prefers-reduced-motion: no-preference) {
+  .w-media-card[data-a]:not([data-compact]) > .w-media-art {
+    transition: translate var(--tilo-move) var(--tilo-settle), scale var(--tilo-move) var(--tilo-settle),
+      box-shadow var(--tilo-move) ease;
+  }
+  .w-media-card[data-a]:not([data-compact]):active > .w-media-art { scale: .975; }
+  @media (hover: hover) {
+    .w-media-card[data-a]:hover .w-media-art:not(.portrait) img { transform: scale(1.035); }
+    .w-media-card[data-a]:not([data-compact]):hover:not(:active) { --jacket-lift: -4px; }
+  }
+  .w-media-card[data-a]:not([data-compact]):focus-visible:not(:active) { --jacket-lift: -4px; }
+  .w-media-card > .portrait {
+    translate: 0 var(--jacket-lift, 0px);
+    box-shadow: 0 1px 2px #0002, 0 calc(5px - var(--jacket-lift, 0px)) calc(10px - var(--jacket-lift, 0px)) #0002;
+  }
+}
 .w-media-art .tilo-glyph { width: 32px; height: 32px; color: var(--tilo-text-dim); }
 /* The artwork sizes its own grid cell. Loading a picture never shifts
    titles or progress, and a missing cover still identifies the item. */
@@ -1104,22 +1165,42 @@ html, body {
   background: radial-gradient(circle at 84% 86%, #ffffff30 0 24%, transparent 24.5%),
     linear-gradient(135deg, var(--tilo-accent), color-mix(in srgb, var(--tilo-accent), black 45%));
 }
-.w-media-art.portrait .w-media-monogram {
-  font-size: 12cqw; line-height: 1.14; font-weight: 600;
-  text-align: center; text-wrap: balance; overflow-wrap: anywhere; padding: 18% 12% 20% 15%; overflow: hidden;
-  background: radial-gradient(circle at 20% 100%, #ffffff16 0 35%, transparent 35.5%),
-    radial-gradient(circle at 88% 105%, #ffffff14 0 45%, transparent 45.5%),
-    linear-gradient(155deg, color-mix(in srgb, var(--tilo-accent), black 20%), color-mix(in srgb, var(--tilo-accent), black 66%));
-  color: white;
+.w-list-row > .w-media-art.portrait {
+  flex: none; width: 40px; margin: 0; border-radius: 2px 5px 5px 2px;
 }
-.w-media-art.portrait .w-media-monogram > span {
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 7; overflow: hidden;
+.w-jacket {
+  position: absolute; inset: 0; text-align: center; line-height: 1.15; font-weight: 600;
+  & > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  & > span, & > small { position: absolute; left: 13%; width: 81%; }
+  & > span {
+    top: 32%; translate: 0 -50%; text-wrap: balance; overflow-wrap: anywhere;
+    font-size: 30cqw; max-height: 65cqw; overflow: hidden;
+  }
+  &.classic > span, & > span:last-child { font-family: var(--tilo-font-serif, serif); font-weight: 500; }
+  & > small {
+    top: 55%; font-size: 6.8cqw; font-weight: 400;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
 }
-.w-media-art.portrait .w-media-monogram::before {
-  content: ""; position: absolute; inset: 10% 11% 10% 14%;
-  border-block: 1px solid currentColor; opacity: .55;
+.w-media-entry .w-jacket > span:has(+ small) {
+  top: 36%; max-height: 51cqw;
 }
 .w-media-art img { position: absolute; inset: 0; }
+.w-media-art.portrait img { object-fit: contain; background: var(--tilo-raised); }
+/* Keep the printed jacket through loading or a failed image. The host
+   marks a portrait ready only once the decoder has actual pixels. */
+.ts-tl-host .w-media-art > img.w-portrait {
+  opacity: 0;
+  &[data-ready] { opacity: 1; }
+  @media (prefers-reduced-motion: no-preference) {
+    transition: opacity var(--tilo-fade, 130ms) ease-out;
+  }
+}
+.w-media-card:has(> .portrait) > .w-media-progress { margin-block: -4px; }
+@media (forced-colors: active) {
+  .w-jacket > svg { display: none; }
+  .w-media-art.portrait { outline: 1px solid CanvasText; }
+}
 .w-media-progress { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--tilo-accent) var(--share), var(--tilo-value-track) var(--share)); }
 .w-media-card[data-compact] { display: flex; align-items: center; gap: 8px; padding: 2px 8px; border-radius: 999px; }
 .w-media-card[data-compact] .w-media-art { width: 26px; margin: 0; flex: none; }

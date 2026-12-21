@@ -4,7 +4,7 @@
 use super::{MediaArt, MediaMetrics, PaintCtx, TextRenderer, TextStyle};
 use tilo_ui_base::num::{f32_of_f64, f64_of_usize};
 use tilo_ui_base::tokens::colors::{PresenceHue, mix8};
-use vello::kurbo::{Affine, BezPath, Circle, Ellipse, Point, Rect, RoundedRect, Stroke};
+use vello::kurbo::{Affine, BezPath, Circle, Ellipse, Point, Rect, RoundedRect, Shape, Stroke};
 use vello::peniko::{BlendMode, Brush, Color, Fill, Gradient};
 
 /// Let the first letters influence the design as much as the last ones.
@@ -80,12 +80,8 @@ pub(super) fn paint(
     menu: f64,
 ) {
     let colors = &ctx.theme.tokens.colors;
-    let hue = PresenceHue::of_identity(title);
-    let dye = colors.presence.hue(hue);
-    let seed = design(title);
-    let saturation = 0.23 + f32_of_f64(f64::from((seed >> 12) % 4) * 0.10);
-    let cloth = mix8(colors.surfaces.raised, dye, saturation);
-    let ink = colors.ink_on(cloth, ctx.theme.text_primary, 7.0);
+    let print = Jacket::new(ctx.theme, title);
+    let Jacket { cloth, ink, .. } = print;
     let w = art.width();
     let h = art.height();
     let x = art.x0 + w * 0.535;
@@ -99,18 +95,7 @@ pub(super) fn paint(
     );
     ctx.scene
         .fill(Fill::NonZero, ctx.transform, cloth, None, &art);
-    let shift = if seed & (1 << 17) == 0 { 3 } else { 5 };
-    let accent = colors
-        .presence
-        .hue(PresenceHue::from_slot(hue.slot() + shift));
-    match seed % 7 {
-        4 if seed & (1 << 17) == 0 => botanical(ctx, art, accent, dye, ink),
-        4 => botanical(ctx, art, dye, accent, ink),
-        5 if seed & 1024 != 0 => sunrise(ctx, art, cloth, dye, accent),
-        5 => orbits(ctx, art, dye, accent, ink),
-        6 => arcade(ctx, art, cloth, dye, accent),
-        _ => landscape(ctx, art, seed, cloth, dye, accent, ink),
-    }
+    print.illustrate(ctx, art);
     // A translucent hinge carries the illustration all the way around the
     // spine. The highlight stays on the raised edge in either theme.
     let shade = ctx.theme.tokens.elevation.contact.color;
@@ -181,15 +166,90 @@ pub(super) fn paint(
     ctx.scene.pop_layer();
 }
 
+struct Jacket {
+    seed: u32,
+    cloth: Color,
+    dye: Color,
+    ink: Color,
+    accent: Color,
+}
+
+impl Jacket {
+    fn new(theme: &super::Theme, title: &str) -> Self {
+        let colors = &theme.tokens.colors;
+        let hue = PresenceHue::of_identity(title);
+        let dye = colors.presence.hue(hue);
+        let seed = design(title);
+        let saturation = 0.23 + f32_of_f64(f64::from((seed >> 12) % 4) * 0.10);
+        let cloth = mix8(colors.surfaces.raised, dye, saturation);
+        let ink = colors.ink_on(cloth, theme.text_primary, 7.0);
+        let shift = if seed & (1 << 17) == 0 { 3 } else { 5 };
+        let accent = colors
+            .presence
+            .hue(PresenceHue::from_slot(hue.slot() + shift));
+
+        Self {
+            seed,
+            cloth,
+            dye,
+            ink,
+            accent,
+        }
+    }
+
+    fn illustrate(&self, ctx: &mut impl Print, art: Rect) {
+        let Self {
+            seed,
+            cloth,
+            dye,
+            ink,
+            accent,
+        } = *self;
+        match seed % 7 {
+            4 if seed & (1 << 17) == 0 => botanical(ctx, art, accent, dye, ink),
+            4 => botanical(ctx, art, dye, accent, ink),
+            5 if seed & 1024 != 0 => sunrise(ctx, art, cloth, dye, accent),
+            5 => orbits(ctx, art, dye, accent, ink),
+            6 => arcade(ctx, art, cloth, dye, accent),
+            _ => landscape(ctx, art, seed, cloth, dye, accent, ink),
+        }
+    }
+}
+
+/// Keep the jacket illustration identical on the shelf, in lists and in a browser.
+/// The native painter draws the original curves directly without allocating SVG.
+trait Print {
+    fn transform(&self) -> Affine;
+    fn solid(&mut self, transform: Affine, color: Color, shape: &impl Shape);
+    fn outline(&mut self, width: f64, transform: Affine, color: Color, shape: &impl Shape);
+}
+impl Print for PaintCtx<'_> {
+    fn transform(&self) -> Affine {
+        self.transform
+    }
+    fn solid(&mut self, transform: Affine, color: Color, shape: &impl Shape) {
+        self.scene
+            .fill(Fill::NonZero, transform, color, None, shape);
+    }
+    fn outline(&mut self, width: f64, transform: Affine, color: Color, shape: &impl Shape) {
+        self.scene
+            .stroke(&Stroke::new(width), transform, color, None, shape);
+    }
+}
+
+mod web;
+pub(crate) use web::write_jacket;
+
 /// Draw the lower illustration in units of cover width, centred on the
 /// fore-edge side of the hinge. The jacket itself clips the bleed.
-fn print_transform(ctx: &PaintCtx<'_>, art: Rect) -> Affine {
-    ctx.transform
+
+fn print_transform(ctx: &impl Print, art: Rect) -> Affine {
+    ctx.transform()
         * Affine::translate((art.x0 + art.width() * 0.535, art.y1))
         * Affine::scale(art.width())
 }
 
-fn botanical(ctx: &mut PaintCtx<'_>, art: Rect, dye: Color, accent: Color, ink: Color) {
+fn botanical(ctx: &mut impl Print, art: Rect, dye: Color, accent: Color, ink: Color) {
     let transform = print_transform(ctx, art);
     let stem = mix8(dye, ink, 0.45);
     for (x, y, size) in [
@@ -200,34 +260,26 @@ fn botanical(ctx: &mut PaintCtx<'_>, art: Rect, dye: Color, accent: Color, ink: 
         let mut branch = BezPath::new();
         branch.move_to((x, y));
         branch.quad_to((x * 0.6, y * 0.5), (x * 0.7, 0.04));
-        ctx.scene
-            .stroke(&Stroke::new(0.009), transform, stem, None, &branch);
+        ctx.outline(0.009, transform, stem, &branch);
         for side in [-1.0, 1.0] {
             let leaf = Ellipse::new(
                 (x * 0.75 + side * 0.055, y * 0.34),
                 (0.085, 0.035),
                 -side * 0.8,
             );
-            ctx.scene.fill(Fill::NonZero, transform, stem, None, &leaf);
+            ctx.solid(transform, stem, &leaf);
         }
         let bloom = transform * Affine::translate((x, y)) * Affine::scale(size);
         for i in 0..8 {
             let petal = Ellipse::new((0.0, -0.51), (0.23, 0.5), 0.0);
             let rotate = Affine::rotate(f64::from(i) * std::f64::consts::FRAC_PI_4);
-            ctx.scene
-                .fill(Fill::NonZero, bloom * rotate, dye, None, &petal);
+            ctx.solid(bloom * rotate, dye, &petal);
         }
-        ctx.scene.fill(
-            Fill::NonZero,
-            bloom,
-            accent,
-            None,
-            &Circle::new(Point::ORIGIN, 0.34),
-        );
+        ctx.solid(bloom, accent, &Circle::new(Point::ORIGIN, 0.34));
     }
 }
 
-fn sunrise(ctx: &mut PaintCtx<'_>, art: Rect, cloth: Color, dye: Color, accent: Color) {
+fn sunrise(ctx: &mut impl Print, art: Rect, cloth: Color, dye: Color, accent: Color) {
     let transform = print_transform(ctx, art) * Affine::translate((0.08, 0.02));
     let ray = mix8(cloth, dye, 0.64);
     let mut fan = BezPath::new();
@@ -239,17 +291,11 @@ fn sunrise(ctx: &mut PaintCtx<'_>, art: Rect, cloth: Color, dye: Color, accent: 
         fan.line_to((end.cos() * 0.54, -end.sin() * 0.54));
         fan.close_path();
     }
-    ctx.scene.fill(Fill::NonZero, transform, ray, None, &fan);
-    ctx.scene.fill(
-        Fill::NonZero,
-        transform,
-        accent,
-        None,
-        &Circle::new(Point::ORIGIN, 0.24),
-    );
+    ctx.solid(transform, ray, &fan);
+    ctx.solid(transform, accent, &Circle::new(Point::ORIGIN, 0.24));
 }
 
-fn orbits(ctx: &mut PaintCtx<'_>, art: Rect, dye: Color, accent: Color, ink: Color) {
+fn orbits(ctx: &mut impl Print, art: Rect, dye: Color, accent: Color, ink: Color) {
     let transform = print_transform(ctx, art) * Affine::translate((-0.15, 0.07));
     let line = mix8(dye, ink, 0.37);
     for (r, angle) in [
@@ -258,32 +304,14 @@ fn orbits(ctx: &mut PaintCtx<'_>, art: Rect, dye: Color, accent: Color, ink: Col
         (0.46, -2.25),
         (0.57, -1.15),
     ] {
-        ctx.scene.stroke(
-            &Stroke::new(0.006),
-            transform,
-            line,
-            None,
-            &Circle::new(Point::ORIGIN, r),
-        );
+        ctx.outline(0.006, transform, line, &Circle::new(Point::ORIGIN, r));
         let planet = Circle::new((r * angle.cos(), r * angle.sin()), r * 0.115);
-        ctx.scene.fill(
-            Fill::NonZero,
-            transform,
-            if r > 0.5 { accent } else { line },
-            None,
-            &planet,
-        );
+        ctx.solid(transform, if r > 0.5 { accent } else { line }, &planet);
     }
-    ctx.scene.fill(
-        Fill::NonZero,
-        transform,
-        dye,
-        None,
-        &Circle::new(Point::ORIGIN, 0.16),
-    );
+    ctx.solid(transform, dye, &Circle::new(Point::ORIGIN, 0.16));
 }
 
-fn arcade(ctx: &mut PaintCtx<'_>, art: Rect, cloth: Color, dye: Color, accent: Color) {
+fn arcade(ctx: &mut impl Print, art: Rect, cloth: Color, dye: Color, accent: Color) {
     let transform = print_transform(ctx, art);
     for (i, color) in [dye, cloth, dye, cloth, accent].into_iter().enumerate() {
         let radius = 0.43 - 0.062 * f64_of_usize(i);
@@ -294,14 +322,14 @@ fn arcade(ctx: &mut PaintCtx<'_>, art: Rect, cloth: Color, dye: Color, accent: C
             0.4,
             radius,
         );
-        ctx.scene.fill(Fill::NonZero, transform, color, None, &arch);
+        ctx.solid(transform, color, &arch);
     }
 }
 
 /// A small print in three planes. Vary the composition separately from the dye
 /// so two books of the same colour remain distinguishable on a shelf.
 fn landscape(
-    ctx: &mut PaintCtx<'_>,
+    ctx: &mut impl Print,
     art: Rect,
     seed: u32,
     cloth: Color,
@@ -318,23 +346,14 @@ fn landscape(
     };
     let sun_x = 0.50 + f64::from((seed >> 3) % 25) * 0.01;
     let sun = Circle::new(point(sun_x, 0.735), art.width() * 0.15);
-    ctx.scene.fill(
-        Fill::NonZero,
-        ctx.transform,
-        mix8(cloth, accent, 0.74),
-        None,
-        &sun,
-    );
+    ctx.solid(ctx.transform(), mix8(cloth, accent, 0.74), &sun);
     if seed & 256 != 0 {
         let moon = Circle::new(point(sun_x - 0.052, 0.71), art.width() * 0.133);
-        ctx.scene
-            .fill(Fill::NonZero, ctx.transform, cloth, None, &moon);
+        ctx.solid(ctx.transform(), cloth, &moon);
         for (x, y) in [(0.23, 0.665), (0.37, 0.69), (0.79, 0.65), (0.85, 0.70)] {
-            ctx.scene.fill(
-                Fill::NonZero,
-                ctx.transform,
+            ctx.solid(
+                ctx.transform(),
                 ink,
-                None,
                 &Circle::new(point(x, y), art.width() * 0.006),
             );
         }
@@ -384,8 +403,7 @@ fn landscape(
         }
         path.line_to(point(1.0, 1.0));
         path.close_path();
-        ctx.scene
-            .fill(Fill::NonZero, ctx.transform, color, None, &path);
+        ctx.solid(ctx.transform(), color, &path);
     }
 }
 

@@ -7096,6 +7096,73 @@ test('two-line filenames keep the first line whole and the suffix visible throug
   await tab.waitFor('fitsName(list.firstElementChild)', {timeout:4000});
 });
 
+test('a book keeps its jacket until a cover loads and returns to it on a failed replacement', async t => {
+  const {tab, css} = await assistantReadingFixture(t);
+  await tab.evaluate(`(async () => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.app = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/ebook',appId:'so.tilo.ebook',onReady}));
+    window.cover = src => app.setReading('shelf', '<button class="w-media-card" style="width:140px">' +
+      '<span class="w-media-art portrait" style="aspect-ratio:2/3"><span class="w-jacket">The Tide Glass</span>' +
+      '<img class="w-portrait" src="' + src + '" alt=""></span><span class="w-row-title">The Tide Glass</span></button>');
+    window.photo = () => app.surface.querySelector('img');
+    window.caption = () => app.surface.querySelector('.w-row-title').getBoundingClientRect().top;
+    cover('data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==');
+  })()`);
+  await tab.waitFor('photo().naturalWidth && getComputedStyle(photo()).opacity === "1"', {timeout:3000});
+  const top = await tab.evaluate('caption()');
+  await tab.evaluate('cover("data:image/png;base64,AA==")');
+  await tab.waitFor('photo().complete && !photo().naturalWidth', {timeout:3000});
+  assert.equal(await tab.evaluate('getComputedStyle(photo()).opacity'), '0');
+  assert.equal(await tab.evaluate('caption()'), top);
+});
+
+test('a small shelf leaves Resume clear and lifts only the focused cover', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:320,height:568,deviceScaleFactor:1,mobile:false});
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const book = '<div class="w-media-entry"><button class="w-media-card" data-a="open">' +
+      '<span class="w-media-art portrait" style="aspect-ratio:2/3"></span>' +
+      '<span class="w-row-title">A Natural History of the North Atlantic Coast</span></button>' +
+      '<button class="w-media-more" aria-expanded="false">…</button></div>';
+    document.body.innerHTML = '<main class="w-nav-content" data-kind="grid" style="height:568px">' +
+      '<div class="w-col" style="padding:16px;flex:1 1 0%"><div class="w-col">' +
+      '<h3>Continue reading</h3><button class="w-list-row">The Winter Sea</button></div>' +
+      '<div class="w-media-grid" style="--card-width:8lh" data-fill="1">' + book.repeat(14) + '</div></div></main>';
+    window.cards = [...document.querySelectorAll('.w-media-card')];
+    window.box = el => el.getBoundingClientRect();
+    window.hit = el => {
+      const r = box(el);
+      return el.contains(document.elementFromPoint(r.left+r.width/2, r.top+r.height/2));
+    };
+  })()`);
+  assert.ok(await tab.evaluate(`(() => {
+    const resume = document.querySelector('.w-list-row'), menu = document.querySelector('.w-media-more');
+    return hit(resume) && box(resume).bottom < box(cards[0]).top && box(cards[1]).top === box(cards[0]).top &&
+      box(menu).width >= 44 && hit(menu) && hit(cards[0]) && box(cards[1]).right <= innerWidth;
+  })()`));
+  for (const reduced of [false,true]) {
+    await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:reduced?'reduce':'no-preference'}]});
+    const result = await tab.evaluate(`(async () => {
+      const card = cards[0], art = card.firstChild;
+      const start = box(card), cover = box(art);
+      card.focus();
+      await Promise.all(art.getAnimations().map(a => a.finished));
+      const lifted = box(art).top < cover.top;
+      const steady = box(card).top === start.top && box(card).height === start.height && hit(card);
+      card.blur();
+      await Promise.all(art.getAnimations().map(a => a.finished));
+      return {steady,lifted,restored:box(art).top===cover.top};
+    })()`);
+    assert.deepEqual(result, {steady:true,lifted:!reduced,restored:true});
+  }
+  assert.ok(await tab.evaluate('cards.at(-1).focus(),hit(cards.at(-1))'));
+});
+
 test('a touch file grid keeps two columns, folder navigation and selection separate', async t => {
   const tab = await fixture(t);
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');

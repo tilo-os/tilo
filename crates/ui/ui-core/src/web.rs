@@ -489,6 +489,16 @@ impl WebRender for ListRow {
             out.push_str("<div class=\"w-row-lead\">");
             ctx.render_part("leading", out);
             out.push_str("</div>");
+        } else if props.aspect == Some(tilo_ui_base::widget::MediaAspect::Portrait) {
+            media_art(
+                ctx,
+                out,
+                props.picture.as_ref().map(|p| p.src.as_str()),
+                None,
+                &props.title,
+                tilo_ui_base::widget::MediaAspect::Portrait,
+                None,
+            );
         } else if let Some(icon) = props.glyph() {
             if props.file_icon {
                 out.push_str(r#"<span class="w-row-icon file-preview">"#);
@@ -1950,6 +1960,7 @@ fn media_art(
     icon: Option<tilo_ui_base::icons::Icon>,
     title: &str,
     aspect: tilo_ui_base::widget::MediaAspect,
+    author: Option<&str>,
 ) {
     use tilo_ui_base::widget::MediaAspect;
     let shape = match aspect {
@@ -1964,23 +1975,26 @@ fn media_art(
     );
     if let Some(icon) = icon {
         out.push_str(&ctx.icon_svg(icon));
+    } else if aspect == MediaAspect::Portrait && !title.is_empty() {
+        crate::widget::media_card::binding::write_jacket(out, ctx.theme(), title, author);
     } else if !title.is_empty() {
         let _ = write!(
             out,
             r#"<span class="w-media-monogram"><span>{}</span></span>"#,
-            escape(&if aspect == MediaAspect::Portrait {
-                title.to_owned()
-            } else {
-                initials(title)
-            })
+            escape(&initials(title))
         );
     } else {
         out.push_str(&ctx.icon_svg(tilo_ui_base::icons::Icon::Image));
     }
     if let Some(src) = src.filter(|src| web_image(src)) {
+        let portrait = if aspect == MediaAspect::Portrait {
+            r#" class="w-portrait""#
+        } else {
+            ""
+        };
         let _ = write!(
             out,
-            r#"<img src="{}" alt="" loading="lazy" decoding="async">"#,
+            r#"<img{portrait} src="{}" alt="" loading="lazy" decoding="async">"#,
             escape(src)
         );
     }
@@ -2082,6 +2096,7 @@ impl WebRender for DeclaredTransport {
                 None,
                 props.art_name.as_deref().unwrap_or(&props.title),
                 tilo_ui_base::widget::MediaAspect::Square,
+                None,
             );
             let _ = write!(
                 out,
@@ -2190,6 +2205,14 @@ impl WebRender for DeclaredTransport {
 
 impl WebRender for MediaCard {
     fn render_web(props: MediaCardProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let menu = ctx.has_part("menu");
+        if menu {
+            let _ = write!(
+                out,
+                r#"<div class="w-media-entry" data-ctx-menu="{}">"#,
+                escape(ctx.key())
+            );
+        }
         let sel = if props.selected { " selected" } else { "" };
         let _ = write!(out, r#"<button type="button" class="w-media-card{sel}""#);
         ctx.write_key_attr(out);
@@ -2207,6 +2230,7 @@ impl WebRender for MediaCard {
             props.icon,
             props.title.as_deref().unwrap_or(""),
             props.aspect.unwrap_or_default(),
+            Some(props.meta.first().map_or("", String::as_str)),
         );
         if let Some(progress) = props.progress {
             let share = progress.clamp(0.0, 1.0) * 100.0;
@@ -2239,6 +2263,33 @@ impl WebRender for MediaCard {
             out.push_str("</span>");
         }
         out.push_str("</button>");
+        if menu {
+            use tilo_ui_base::i18n::{ArgValue, widget_format};
+            let key = escape(ctx.key());
+            let open = ctx.is_menu_open(ctx.key());
+            let label = match props.title.filter(|t| !t.is_empty()) {
+                Some(title) => widget_format(
+                    "window-toolbar-more-about",
+                    &[("about", ArgValue::Text(title))],
+                ),
+                None => widget_format("window-toolbar-more", &[]),
+            };
+            let _ = write!(
+                out,
+                r#"<button type="button" class="w-media-more" data-a="menu_toggle" data-menu-toggle="{key}" data-k="{key}" aria-haspopup="menu" aria-expanded="{open}" aria-label="{}">{}</button>"#,
+                escape(&label),
+                ctx.icon_svg(tilo_ui_base::icons::Icon::MoreHorizontal)
+            );
+            if open {
+                let _ = write!(
+                    out,
+                    r#"<div class="w-menu-popup w-ctx-popup" role="menu" data-menu-for="{key}">"#
+                );
+                ctx.render_part("menu", out);
+                out.push_str("</div>");
+            }
+            out.push_str("</div>");
+        }
     }
 }
 

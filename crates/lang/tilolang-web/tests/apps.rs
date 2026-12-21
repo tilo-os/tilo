@@ -4015,6 +4015,29 @@ fn an_ebook_without_cover_art_still_has_a_titled_portrait_cover() {
             .expect("book jacket")
             .contains("The Tide Glass")
     );
+    let h = handle(&library);
+    let key = art
+        .split_once(r#"data-menu-toggle=""#)
+        .expect("book commands")
+        .1
+        .split('"')
+        .next()
+        .expect("command key");
+    let cmd = serde_json::json!({"kind":"menu_toggle","key":key});
+    let opened: Json =
+        serde_json::from_str(&tilolang_web::web_act(h, &cmd.to_string())).expect("book menu");
+    let menu = opened["body"]
+        .as_str()
+        .expect("shelf")
+        .split_once(r#"role="menu" data-menu-for="#)
+        .expect("open commands")
+        .1;
+    let marked = fire(h, button_with_label(menu, ">Favorite<"));
+    let book = button_with_label(
+        marked["body"].as_str().expect("updated shelf"),
+        "The Tide Glass",
+    );
+    assert!(book.contains(r#"aria-label="Favorite""#), "{book}");
     assert!(tilolang_web::app_close(handle(&library)));
 }
 
