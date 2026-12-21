@@ -991,11 +991,24 @@ impl WebWindow {
                 out.push_str("</div></div>");
             }
             "layer" | "layers" | "overlay" | "zstack" => {
+                // Attached commands belong to the layer, not to any one
+                // painted child (a shortcut also has a running mark).
+                let menu = node.children.iter().find(|child| {
+                    component_name(&child.kind) == Some("ContextMenu") && !child.children.is_empty()
+                });
                 out.push_str("<div class=\"w-layer\"");
                 write_node_key(node, out);
+                if let Some(menu) = menu {
+                    let _ = write!(out, r#" data-ctx-menu="{}""#, escape(&menu.key));
+                }
                 out.push('>');
                 for child in &node.children {
                     self.render_node(level, child, out);
+                }
+                if let Some(menu) = menu
+                    && self.open_menus.contains(&menu.key)
+                {
+                    self.render_menu_popup(level, menu, node_menu_children(menu), out);
                 }
                 out.push_str("</div>");
             }
@@ -3601,11 +3614,9 @@ fn node_menu_children(node: &Node) -> Vec<&Node> {
             for item in &child.children {
                 push_items(item, &mut out);
             }
-        } else if matches!(
-            component_name(&child.kind),
-            Some("MenuItem" | "MenuSeparator")
-        ) {
-            out.push(child);
+        } else {
+            // Loops produce fragments in attached menus as well as named slots.
+            push_items(child, &mut out);
         }
     }
     out

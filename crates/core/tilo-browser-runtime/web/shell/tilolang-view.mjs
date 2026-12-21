@@ -4793,6 +4793,7 @@ function dockMotion(surface, followDock) {
   });
   bounds.observe(surface);
   const shortcut = '.w-magnify > button.icon-only[aria-label]';
+  let shortcutMenu = null;
   const laneOf = node => node?.closest?.('.w-chrome-body .w-scroll:has(.w-magnify)')
     ?? node?.closest?.('.w-drag-run') ?? null;
   let target, shownTarget, delay, restoreTitle, hintFrame, slideFrame, metrics, keyboard, crossing, discoverAt;
@@ -5024,7 +5025,7 @@ function dockMotion(surface, followDock) {
     hintFrame = win.requestAnimationFrame(showHint);
   }
   function offerHint(event) {
-    if (sizing) return;
+    if (sizing || shortcutMenu) return;
     // A jump can land on a tile's padding just before its face grows
     // under the pointer. Transfer an existing label on that first frame.
     const button = event.target.closest?.(shortcut) ??
@@ -5770,6 +5771,16 @@ function dockMotion(surface, followDock) {
   // manual scrolling until a different item becomes the requested one.
   const kept = new WeakMap();
   function refresh(hasDeparture) {
+    // The menu lives inside the lane, but crossing its rows must not
+    // make the shortcuts underneath it follow the pointer.
+    const menu = surface.querySelector('.w-layer > .w-magnify ~ .w-ctx-popup');
+    if (menu !== shortcutMenu) {
+      shortcutMenu = menu;
+      if (menu) {
+        hideHint();
+        active?.leave();
+      } else resumeHover = true;
+    }
     const destinations = hasDeparture && new Set([...surface.querySelectorAll('[data-flight-to]')]
       .map(frame => frame.dataset.flightTo));
     for (const lane of surface.querySelectorAll('.w-chrome-body .w-scroll.strip[data-keep]')) {
@@ -5795,6 +5806,7 @@ function dockMotion(surface, followDock) {
     for (const wave of waves.values()) wave.refreshLane();
   }
   function move(event) {
+    if (shortcutMenu) return;
     if (event.target.closest?.('[data-sorting]')) return;
     if (reduced.matches) return stop();
     if (event.pointerType === 'touch') return;
@@ -8549,6 +8561,8 @@ export function mountTilolangApp({
   const messageMenu = '.w-msg > .w-row > .w-menu-wrap.open > .w-menu-popup';
   const menuAnchors = new Map();
   function watchMenu(menu, trigger, pointer) {
+    const shortcut = trigger?.matches('.w-layer') ? trigger.querySelector(':scope > .w-magnify > button') : null;
+    const edge = shortcut && trigger.closest('.w-chrome-body')?.dataset.edge;
     const win = doc.defaultView;
     const events = new AbortController();
     const {signal} = events;
@@ -8575,6 +8589,24 @@ export function mountTilolangApp({
       // of CSS viewport units. Keep the trigger visible and scroll long menus.
       menu.style.setProperty('--menu-width', Math.max(0, right - x - 8) + 'px');
       const width = menu.offsetWidth;
+      // Centre shortcut actions on the resting slot, not the transient
+      // position of a magnified face. A side dock opens into the desktop.
+      if (edge && rect) {
+        const side = edge === 'leading' || edge === 'trailing';
+        const gap = 14;
+        const room = side ? bottom - y - 8 : edge === 'top' ? bottom - rect.bottom - gap : rect.top - y - 8 - gap;
+        menu.style.setProperty('--menu-room', Math.max(0, room) + 'px');
+        const height = menu.offsetHeight;
+        const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+        const left = Math.max(x + 8, Math.min(right - width, side
+          ? edge === 'leading' ? rect.right + gap : rect.left - width - gap : cx - width / 2));
+        const top = Math.max(y + 8, Math.min(bottom - height, side
+          ? cy - height / 2 : edge === 'top' ? rect.bottom + gap : rect.top - height - gap));
+        menu.style.transformOrigin = Math.max(0, Math.min(width, cx - left)) + 'px ' +
+          Math.max(0, Math.min(height, cy - top)) + 'px';
+        placeMenu(menu, left, top);
+        return;
+      }
       const rail = !pointer && !trigger.closest('.w-toolbar') && rect.left < x + 64 &&
         rect.width <= 48 && rect.right + width + 8 <= right && rect.top + menu.scrollHeight <= bottom;
       const anchorX = pointer?.x ?? (rail ? rect.right + 8 : rect.left);
@@ -8611,7 +8643,7 @@ export function mountTilolangApp({
     doc.addEventListener('scroll', schedule, {signal, capture:true, passive:true});
     viewport?.addEventListener('resize', schedule, {signal});
     viewport?.addEventListener('scroll', schedule, {signal});
-    return {trigger, pointer, place, dispose() {
+    return {trigger, pointer, place, shortcut, dispose() {
       events.abort();
       observer.disconnect();
       visible.disconnect();
@@ -8671,6 +8703,9 @@ export function mountTilolangApp({
           menuAnchors.set(menu, watchMenu(menu, trigger, pointer));
         }
         menuAnchors.get(menu).place();
+        if (!previous && menuAnchors.get(menu).shortcut) {
+          menu.querySelector('button:enabled')?.focus({preventScroll:true});
+        }
       } else if (trigger) {
         const tr = trigger.getBoundingClientRect();
         const rect = menu.getBoundingClientRect();
@@ -10388,6 +10423,7 @@ export function mountTilolangApp({
 
   // Right-click context menu on any NavItem or ListItem declaring a `part menu:` in tilolang
   surface.addEventListener('contextmenu', ev => {
+    if (ev.defaultPrevented || ev.target.closest?.('.w-menu-popup')) return;
     const target = ev.target;
     if (target?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
     const ctxEl = target?.closest?.('[data-ctx-menu]');
@@ -10396,7 +10432,7 @@ export function mountTilolangApp({
     if (!key) return;
     ev.preventDefault();
     ev.stopPropagation();
-    ctxMenuAnchor = {key, x: ev.clientX, y: ev.clientY};
+    ctxMenuAnchor = ctxEl.matches('.w-layer:has(> .w-magnify)') ? null : {key, x: ev.clientX, y: ev.clientY};
     sendWebCmd({kind: 'menu_open', key});
   });
 
@@ -11065,6 +11101,13 @@ export function mountTilolangApp({
     // The IME owns Enter and Escape while a candidate is being chosen.
     // Some browsers finish composition before dispatching the final keydown.
     if (ev.isComposing || ev.keyCode === 229 || ev.defaultPrevented) return;
+    if ((ev.key === 'ContextMenu' || (ev.key === 'F10' && ev.shiftKey)) &&
+        ev.target.matches('.w-layer[data-ctx-menu] > .w-magnify > button')) {
+      ev.preventDefault();
+      ctxMenuAnchor = null;
+      if (!ev.repeat) sendWebCmd({kind:'menu_open', key:ev.target.closest('.w-layer').dataset.ctxMenu});
+      return;
+    }
     const actions = ev.target.parentElement;
     if (actions?.matches(messageActions)) {
       navigateStrip(ev, actions, actionButtons, actions.matches(':popover-open'));
@@ -11129,9 +11172,10 @@ export function mountTilolangApp({
     }
     if (ev.key === 'Escape' && surface.querySelector('.w-menu-wrap.open, .w-menu-popup[data-menu-for]')) {
       ev.preventDefault();
+      const anchor = menuAnchors.get(ev.target.closest('.w-menu-popup'));
       const trigger = railMenu?.menu.parentElement.querySelector('button[data-a=menu_toggle]')
         ?? ev.target.closest('.w-docked-foot .w-menu-wrap.open')?.querySelector(':scope > button[data-a=menu_toggle]')
-        ?? menuAnchors.get(ev.target.closest('.w-menu-popup'))?.trigger
+        ?? anchor?.shortcut ?? anchor?.trigger
         ?? surface.querySelector('.w-toolbar > button[data-menu-toggle][aria-expanded=true]');
       ctxMenuAnchor = null;
       sendWebCmd({kind: 'menu_close'});

@@ -13354,6 +13354,65 @@ test('a job moving into history keeps keyboard access without pulling a reader b
   assert.deepEqual(quiet, ['activeA',0,true]);
 });
 
+test('dock shortcut menus open inward, return focus and choose without launching', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() {}
+    let edge = '';
+    function dock(side) {
+      const menu = edge === side ? '<div class="w-menu-popup w-ctx-popup" role="menu" data-menu-for="' + side +
+        '"><button class="w-menu-item" data-k="new" data-ev="choose">New window</button>' +
+        '<button class="w-menu-item" data-k="edit" data-ev="choose">Edit desktop</button></div>' : '';
+      return '<div class="w-chrome-body" data-edge="' + side + '" style="position:fixed;' +
+        (side === 'bottom' ? 'bottom:10px;left:45%' : 'left:10px;top:25%') + '">' +
+        '<div class="w-drag-run" data-reorder="pins"><div data-run-item><div class="w-layer" data-ctx-menu="' + side +
+        '"><div class="w-magnify tiled" style="--grow:0.6"><button class="w-btn tile icon-only" aria-label="Notes" ' +
+        'data-ev="press" data-k="launch">N</button></div>' + menu + '</div></div></div></div>';
+    }
+    export function web_open_app() {
+      return JSON.stringify({ok:true,handle:1,body:dock('bottom') + dock('leading')});
+    }
+    export function web_act(handle, raw) {
+      const cmd = JSON.parse(raw);
+      edge = cmd.kind === 'menu_open' ? cmd.key : '';
+      if (cmd.kind === 'fire') (window.chosen ??= []).push(cmd.key);
+      return web_open_app();
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    await new Promise(onReady => {
+      window.app = mountTilolangApp({container:document.body, appDir:'apps/tl/shell', appId:'so.tilo.shell',
+        client:{onChanges(){return () => {}}},onReady});
+    });
+    window.press = key => document.activeElement.dispatchEvent(new KeyboardEvent('keydown',
+      {key,shiftKey:key==='F10',bubbles:true,cancelable:true}));
+  })()`);
+  for (const side of ['bottom','leading']) {
+    const point = await tab.evaluate(`(() => {
+      window.tile = document.querySelector('[data-ctx-menu="${side}"] button');
+      const r = tile.getBoundingClientRect();
+      return {x:r.x+r.width/2,y:r.y+r.height/2};
+    })()`);
+    for (const type of ['mouseMoved','mousePressed','mouseReleased']) {
+      await tab.send('Input.dispatchMouseEvent', {type,...point,button:'right',clickCount:1,buttons:+(type==='mousePressed')*2});
+    }
+    assert.equal(await tab.evaluate('document.activeElement.dataset.k'), 'new');
+    assert.ok(await tab.evaluate(`(() => {
+      const r = document.querySelector('.w-ctx-popup').getBoundingClientRect();
+      const slot = tile.closest('.w-layer').getBoundingClientRect();
+      return !document.querySelector('.w-dock-label') && r.left >= 0 && r.top >= 0 &&
+        r.right <= innerWidth && r.bottom <= innerHeight &&
+        ('${side}' === 'bottom' ? r.bottom <= slot.top : r.left >= slot.right);
+    })()`));
+    assert.ok(await tab.evaluate("press('Escape'); document.activeElement === tile && !document.querySelector('.w-ctx-popup')"));
+    await tab.evaluate("press('F10'); press('ArrowDown'); document.activeElement.click()");
+  }
+  assert.deepEqual(await tab.evaluate('window.chosen'), ['edit','edit']);
+});
+
 test('right-click opens a cursor-anchored context menu, autofocuses inline rename, and dismisses cleanly', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `

@@ -3374,6 +3374,41 @@ fn notification_actions_and_preview_privacy_across_shell_sizes() {
 }
 
 #[test]
+fn dock_menu_edits_the_selected_shortcut() {
+    let files = files_json(&app_files());
+    let initial = open(
+        &files,
+        "apps/tl/shell",
+        r#"{"scenario":"the dock on the left","width":1280,"height":800}"#,
+    );
+    let shell = handle(&initial);
+    let key = initial["body"]
+        .as_str()
+        .and_then(|html| html.split_once(r#"data-title="Notes""#))
+        .and_then(|(_, rest)| rest.split('>').nth(1))
+        .and_then(|tag| tag.split_once(r#"data-ctx-menu=""#))
+        .and_then(|(_, rest)| rest.split('"').next())
+        .expect("Notes shortcut menu");
+    let cmd = serde_json::json!({"kind":"menu_open","key":key});
+    let opened: Json = serde_json::from_str(&tilolang_web::web_act(shell, &cmd.to_string()))
+        .expect("open dock commands");
+    let menu = opened["body"]
+        .as_str()
+        .expect("shell with commands")
+        .split_once("w-ctx-popup")
+        .expect("open menu")
+        .1;
+    assert!(menu.contains("Remove from the dock"));
+    assert!(menu.contains("Launch checklist"));
+    assert!(menu.contains(r#"aria-checked="true""#));
+    let edited = fire(shell, button_with_label(menu, "Edit desktop"));
+    let editor = edited["body"].as_str().expect("shortcut inspector");
+    assert!(editor.contains("Back to dock") && editor.contains("Move later"));
+    assert!(!editor.contains("w-ctx-popup"));
+    tilolang_web::app_close(shell);
+}
+
+#[test]
 fn minimize_lands_on_its_restore_tile_and_releases_the_frame() {
     for (width, height) in [(1280, 800), (390, 844), (320, 640)] {
         minimize_and_restore(width, height);

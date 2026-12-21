@@ -7823,15 +7823,15 @@ dialog.w-emoji-pane {
    under :nth-child invalidates descendants of unrelated reordered lists.
    The base follows its parent's hit testing, including in a nested layer. */
 :where(.w-layer) > * > * { pointer-events: var(--overlay-hit, inherit); }
-.w-layer > :nth-child(1 of :where(:not([hidden]))) {
+.w-layer > :nth-child(1 of :where(:not([hidden], .w-ctx-popup))) {
   --overlay-hit: initial;
   flex: 1; min-height: 0; width: 100%; height: 100%;
 }
-.w-layer > :nth-child(n+2 of :where(:not([hidden]))) {
+.w-layer > :nth-child(n+2 of :where(:not([hidden], .w-ctx-popup))) {
   position: absolute; z-index: 10; height: auto; pointer-events: none;
   --overlay-hit: auto;
   &:empty { display: none; }
-  &:nth-last-child(1 of :where(:not([hidden]))):not([data-at]) {
+  &:nth-last-child(1 of :where(:not([hidden], .w-ctx-popup))):not([data-at]) {
     bottom: 8px; left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: center;
   }
 }
@@ -7862,11 +7862,11 @@ dialog.w-emoji-pane {
    their width available to the canvas underneath. */
 .w-layer > .w-row[data-at="bottom"]:has(> .w-chrome-body[data-edge="bottom"]) { inset: auto 0 0; }
 .w-layer > .w-row[data-at="top"]:has(> .w-chrome-body[data-edge="top"]) { inset: 0 0 auto; }
-.w-layer > [data-at="trailing"], .w-layer > :nth-child(2 of :where(:not([hidden]))):not([data-at]) { top: 12px; right: 12px; }
+.w-layer > [data-at="trailing"], .w-layer > :nth-child(2 of :where(:not([hidden], .w-ctx-popup))):not([data-at]) { top: 12px; right: 12px; }
 
 /* The outgoing compact window overlays the next one. Its content still
    fills the same frame while the dock takes its new size. */
-.w-layer > .w-window-frame[data-flight-to]:nth-child(n+2 of :where(:not([hidden]))):not([data-at]) {
+.w-layer > .w-window-frame[data-flight-to]:nth-child(n+2 of :where(:not([hidden], .w-ctx-popup))):not([data-at]) {
   inset: 0; height: 100%; width: 100%; align-items: stretch; justify-content: start;
 }
 
@@ -8326,6 +8326,17 @@ dialog.w-emoji-pane {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+.w-layer > .w-ctx-popup[data-menu-for] {
+  max-height: min(65dvh, var(--menu-room, 100dvh));
+  pointer-events: auto;
+  & > .w-menu-item { white-space: normal; }
+  &:has(> .w-menu-item > svg) > .w-menu-item:not(:has(> svg))::before {
+    content: ""; flex: none; width: 16px;
+  }
+  @media (pointer: fine) {
+    & > .w-menu-item { min-height: 32px; padding-block: 5px; }
+  }
 }
 .w-ctx-popup[data-menu-for],
 .w-msg > .w-row > .w-menu-wrap.open > .w-menu-popup {
