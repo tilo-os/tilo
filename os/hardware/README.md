@@ -868,6 +868,20 @@ qualification or production update channel.
 | Radxa ROCK 5B | `rock-5b` | RK3588 | `rk3588-rock-5b.dtb` |
 | Radxa ROCK 5C | `rock-5c` | RK3588S2 | `rk3588s-rock-5c.dtb` |
 | Radxa ROCK 5 ITX | `rock-5-itx` | RK3588 | `rk3588-rock-5-itx.dtb` |
+| FriendlyELEC CM3588 NAS | `cm3588-nas` | RK3588 | `rk3588-friendlyelec-cm3588-nas.dtb` |
+| Cool Pi 4B | `coolpi-4b` | RK3588S | `rk3588s-coolpi-4b.dtb` |
+| Indiedroid Nova | `indiedroid-nova` | RK3588S | `rk3588s-indiedroid-nova.dtb` |
+
+For the [CM3588 NAS kit](https://wiki.friendlyelec.com/wiki/index.php/CM3588),
+check the carrier board as well as the module. Use an HDMI output and leave
+the NAS drives disconnected while testing the spare card. A different CM3588
+carrier needs its own device tree.
+
+The [Cool Pi 4B](https://forum.cool-pi.com/topic/130/coolpi-4b-product-spec-introduction)
+and [Indiedroid Nova](https://wiki.indiedroid.us/en/Nova/user-guide) have
+different RK3588S trees and loaders. Select the exact board, use microSD
+and connect a micro-HDMI display. Keep a USB keyboard handy. Wireless,
+Ethernet and eMMC boot are unverified on both boards.
 
 The [NanoPi R6C](https://wiki.friendlyelec.com/wiki/index.php/NanoPi_R6C)
 has two Ethernet ports. The [R6S](https://wiki.friendlyelec.com/wiki/index.php/NanoPi_R6S)

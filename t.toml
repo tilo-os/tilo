@@ -8516,7 +8516,7 @@ isolation = "vm"
 timeout_secs = 900
 default = false
 [check.matrix]
-board = ["orangepi-3b-v1-1", "orangepi-3b-v2-1", "orangepi-5", "orangepi-5-plus", "orangepi-5-max", "orangepi-5-ultra", "nanopi-r6c", "nanopi-r6s", "nanopc-t6", "nanopc-t6-lts", "odroid-m2", "armsom-sige7", "rock-5a", "rock-5b", "rock-5c", "rock-5-itx"]
+board = ["orangepi-3b-v1-1", "orangepi-3b-v2-1", "orangepi-5", "orangepi-5-plus", "orangepi-5-max", "orangepi-5-ultra", "nanopi-r6c", "nanopi-r6s", "nanopc-t6", "nanopc-t6-lts", "odroid-m2", "armsom-sige7", "rock-5a", "rock-5b", "rock-5c", "rock-5-itx", "cm3588-nas", "coolpi-4b", "indiedroid-nova"]
 
 # The hardware images share the dev toolchain without VM test clients.
 [[check]]
@@ -8584,6 +8584,9 @@ board = [
   { board = "rock-5b", boot = "rockchip" },
   { board = "rock-5c", boot = "rockchip" },
   { board = "rock-5-itx", boot = "rockchip" },
+  { board = "cm3588-nas", boot = "rockchip" },
+  { board = "coolpi-4b", boot = "rockchip" },
+  { board = "indiedroid-nova", boot = "rockchip" },
   { board = "raspberry-pi-4b", boot = "pi" },
   { board = "raspberry-pi-400", boot = "pi" },
   { board = "raspberry-pi-cm4-io", boot = "pi" },
@@ -8756,7 +8759,7 @@ outputs = ["/target/publish/os-board-sd/{board}/**"]
 timeout_secs = 1800
 default = false
 [check.matrix]
-board = ["orangepi-3b-v1-1", "orangepi-3b-v2-1", "orangepi-5", "orangepi-5-plus", "orangepi-5-max", "orangepi-5-ultra", "nanopi-r6c", "nanopi-r6s", "nanopc-t6", "nanopc-t6-lts", "odroid-m2", "armsom-sige7", "rock-5a", "rock-5b", "rock-5c", "rock-5-itx", "raspberry-pi-4b", "raspberry-pi-400", "raspberry-pi-cm4-io", "raspberry-pi-5", "raspberry-pi-5-d0"]
+board = ["orangepi-3b-v1-1", "orangepi-3b-v2-1", "orangepi-5", "orangepi-5-plus", "orangepi-5-max", "orangepi-5-ultra", "nanopi-r6c", "nanopi-r6s", "nanopc-t6", "nanopc-t6-lts", "odroid-m2", "armsom-sige7", "rock-5a", "rock-5b", "rock-5c", "rock-5-itx", "cm3588-nas", "coolpi-4b", "indiedroid-nova", "raspberry-pi-4b", "raspberry-pi-400", "raspberry-pi-cm4-io", "raspberry-pi-5", "raspberry-pi-5-d0"]
 
 [[check]]
 name = "sign-dev-os-board-{board}"

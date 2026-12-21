@@ -106,6 +106,15 @@ usr_bytes = 8_800_000_000
 [flavour.board-rock-5-itx]
 usr_bytes = 8_800_000_000
 
+[flavour.board-cm3588-nas]
+usr_bytes = 8_800_000_000
+
+[flavour.board-coolpi-4b]
+usr_bytes = 8_800_000_000
+
+[flavour.board-indiedroid-nova]
+usr_bytes = 8_800_000_000
+
 # The Pi development images share the other ARM boards' /usr limit.
 [flavour.board-raspberry-pi-4b]
 usr_bytes = 8_800_000_000

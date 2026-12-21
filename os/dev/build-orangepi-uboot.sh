@@ -36,6 +36,9 @@ check_fit() {
     nanopi-r6c|nanopi-r6s) expected_board=friendlyarm,$board ;;
     odroid-m2) expected_board=hardkernel,odroid-m2 ;;
     armsom-sige7) expected_board=armsom,sige7 ;;
+    cm3588-nas) expected_board=friendlyarm,cm3588-nas ;;
+    coolpi-4b) expected_board=coolpi,pi-4b ;;
+    indiedroid-nova) expected_board=indiedroid,nova ;;
     nanopc-t6|nanopc-t6-lts)
       # SPL chooses between these two configurations using the hardware ID.
       local node models

@@ -307,6 +307,9 @@ tilo_test_env::scenario! {
             ("radxa,rock-5b", "rk3588", "Radxa ROCK 5B"),
             ("radxa,rock-5c", "rk3588s", "Radxa ROCK 5C"),
             ("radxa,rock-5-itx", "rk3588", "Radxa ROCK 5 ITX"),
+            ("friendlyarm,cm3588-nas", "rk3588", "FriendlyELEC CM3588 NAS"),
+            ("coolpi,pi-4b", "rk3588s", "Cool Pi 4B"),
+            ("indiedroid,nova", "rk3588s", "Indiedroid Nova"),
         ] {
             write(root.path(), path, &format!("{board}\0rockchip,{soc}\0"));
             let bytes = linux::probe_root(root.path()).to_json().unwrap();

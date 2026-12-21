@@ -45,7 +45,7 @@ stage_loader() {
 
 # Same SoC, different wiring. Reject a mismatched image before installation
 # and a mismatched loader at export.
-boards=(orangepi-5-plus orangepi-5 orangepi-5-max orangepi-5-ultra nanopi-r6c nanopi-r6s nanopc-t6 nanopc-t6-lts odroid-m2 armsom-sige7 rock-5a rock-5b rock-5c rock-5-itx orangepi-3b-v1-1 orangepi-3b-v2-1)
+boards=(orangepi-5-plus orangepi-5 orangepi-5-max orangepi-5-ultra nanopi-r6c nanopi-r6s nanopc-t6 nanopc-t6-lts odroid-m2 armsom-sige7 rock-5a rock-5b rock-5c rock-5-itx cm3588-nas coolpi-4b indiedroid-nova orangepi-3b-v1-1 orangepi-3b-v2-1)
 board=${boards[0]}
 esp="$raw@@16777216"
 python3 -I os/tests/board_boot_fixture.py "$work" "$esp" "${boards[@]}"

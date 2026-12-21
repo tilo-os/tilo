@@ -69,12 +69,17 @@ fn select_profile(
         "FriendlyELEC",
         "FriendlyARM",
         "ArmSoM",
+        "Cool Pi",
+        "CoolPi",
+        "Indiedroid",
     ]
     .iter()
     .any(|s| vendor.eq_ignore_ascii_case(s))
         || board_id.starts_with("raspberrypi,")
         || board_id.starts_with("xunlong,orangepi-")
-        || board_id.starts_with("friendlyarm,nano")
+        || board_id.starts_with("friendlyarm,")
+        || board_id.starts_with("coolpi,")
+        || board_id.starts_with("indiedroid,")
         || board_id.starts_with("armsom,")
         || board_id.starts_with("hardkernel,odroid-")
         || (vendor.eq_ignore_ascii_case("Hardkernel") && model.eq_ignore_ascii_case("ODROID-M2"))

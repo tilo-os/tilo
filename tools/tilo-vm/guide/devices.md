@@ -32,6 +32,9 @@ suffix changes which boot files you need.
 | Radxa ROCK 5B | `t outputs os-board-sd-rock-5b --to ./rock-5b` |
 | Radxa ROCK 5C | `t outputs os-board-sd-rock-5c --to ./rock-5c` |
 | Radxa ROCK 5 ITX | `t outputs os-board-sd-rock-5-itx --to ./rock-5-itx` |
+| FriendlyELEC CM3588 NAS | `t outputs os-board-sd-cm3588-nas --to ./cm3588-nas` |
+| Cool Pi 4B | `t outputs os-board-sd-coolpi-4b --to ./coolpi-4b` |
+| Indiedroid Nova | `t outputs os-board-sd-indiedroid-nova --to ./indiedroid-nova` |
 
 For a Raspberry Pi, choose the exact model and revision in
 `os/hardware/README.md` first.

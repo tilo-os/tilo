@@ -658,6 +658,9 @@ tilo_test_env::scenario! {
             "radxa,rock-5b",
             "radxa,rock-5c",
             "radxa,rock-5-itx",
+            "friendlyarm,cm3588-nas",
+            "coolpi,pi-4b",
+            "indiedroid,nova",
         ] {
             let mut scan = report(Some("aarch64"), vec![supported_graphics()]);
             scan.identity.board = Some(board.into());
@@ -672,6 +675,9 @@ tilo_test_env::scenario! {
             ("FriendlyELEC", "NanoPi R6C", "", "installer-preview-target-sd-board"),
             ("Hardkernel", "ODROID-M2", "", "installer-preview-target-sd-board"),
             ("ArmSoM", "Sige7", "", "installer-preview-target-sd-board"),
+            ("FriendlyELEC", "CM3588 NAS", "", "installer-preview-target-sd-board"),
+            ("Cool Pi", "4B", "", "installer-preview-target-sd-board"),
+            ("Indiedroid", "Nova", "", "installer-preview-target-sd-board"),
             ("Radxa", "ROCK 5B", "", "installer-preview-target-sd-board"),
             ("HP", "EliteBook Ultra G1q 14 inch Notebook PC", "", "installer-preview-target-snapdragon"),
             ("Medion", "SPRCHRGD 14 S1", "", "installer-preview-target-snapdragon"),

@@ -34,6 +34,9 @@ ROCKCHIP_BOARDS = {
     "rock-5b": "rock5b-rk3588",
     "rock-5c": "rock-5c-rk3588s",
     "rock-5-itx": "rock-5-itx-rk3588",
+    "cm3588-nas": "cm3588-nas-rk3588",
+    "coolpi-4b": "coolpi-4b-rk3588s",
+    "indiedroid-nova": "nova-rk3588s",
 }
 BOARD_FILES = {
     "raspberry-pi-4b": ("start4.elf", "fixup4.dat", "bcm2711-rpi-4-b.dtb"),
