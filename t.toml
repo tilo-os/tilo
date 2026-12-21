@@ -8499,6 +8499,7 @@ name = "os-rockchip-loader-{board}"
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = """
 set -eu
+bash os/dev/configure-fedora-mirrors.sh
 bash tools/ci/publish/rockchip-tools.sh
 bash os/dev/build-orangepi-uboot.sh /tmp/loader {board}
 fdtget -l /tmp/loader/u-boot.itb /configurations

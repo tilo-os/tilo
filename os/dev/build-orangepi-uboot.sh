@@ -127,11 +127,17 @@ rm -rf "$work"
 mkdir -p "$work"
 tar -xzf "$src/u-boot-v2026.07.tar.gz" -C "$work"
 tar -xzf "$src/arm-trusted-firmware-v2.14.0.tar.gz" -C "$work"
-make -C "$work/arm-trusted-firmware-2.14.0" CROSS_COMPILE="$tfa_cross" PLAT="$plat" -j"$(nproc)" bl31
+# Small assembler guests expose 16 CPUs even below 1 GiB. Budget 128 MiB
+# per compiler so the parallel host tools and pylibfdt can finish together.
+# shellcheck source=_common.sh
+source "$(dirname "$0")/_common.sh"
+jobs="$(cargo_build_jobs 0.125)"
+printf 'Building Rockchip firmware with %s parallel jobs\n' "$jobs"
+make -C "$work/arm-trusted-firmware-2.14.0" CROSS_COMPILE="$tfa_cross" PLAT="$plat" -j"$jobs" bl31
 export BL31="$work/arm-trusted-firmware-2.14.0/build/$plat/release/bl31/bl31.elf"
 export ROCKCHIP_TPL="$src/$ddr"
 make -C "$work/u-boot-2026.07" CROSS_COMPILE="$uboot_cross" "${config}_defconfig"
-make -C "$work/u-boot-2026.07" CROSS_COMPILE="$uboot_cross" -j"$(nproc)"
+make -C "$work/u-boot-2026.07" CROSS_COMPILE="$uboot_cross" -j"$jobs"
 install -m 0644 "$work/u-boot-2026.07/idbloader.img" "$out/idbloader.img"
 install -m 0644 "$work/u-boot-2026.07/u-boot.itb" "$out/u-boot.itb"
 check_fit "$out/u-boot.itb"
