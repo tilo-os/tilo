@@ -5748,6 +5748,37 @@ test('a scrolling dock keeps its ends and distant shortcuts steady through a jum
   await tab.evaluate('app.dispose()');
 });
 
+test('a shortcut at either scroll boundary rises into view without moving the dock', async t => {
+  const {tab,resize} = await floatingDock(t,31,[1]);
+  await resize(520);
+  await tab.evaluate(`(() => {
+    for (const tile of lane.querySelectorAll('.w-magnify')) {
+      tile.removeAttribute('data-fixed');
+      tile.style.setProperty('--grow','.65');
+    }
+    window.button = lane.querySelectorAll('button')[15];
+    window.faceBox = () => button.getBoundingClientRect();
+    window.sizes = () => [faceBox().width, faceBox().left];
+    window.stripBox = () => lane.getBoundingClientRect();
+  })()`);
+  for (const edge of ['left','right']) {
+    const rest = await tab.evaluate(`(() => {
+      const edge = '${edge}';
+      lane.scrollLeft += faceBox()[edge] - stripBox()[edge] + (edge === 'left' ? -5 : 5);
+      const r = faceBox();
+      return {x:r.x+r.width/2,y:r.y+r.height/2,width:r.width,scroll:lane.scrollLeft};
+    })()`);
+    await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved', x:rest.x, y:rest.y});
+    await settledDock(tab,false);
+    assert.ok(await tab.evaluate(`faceBox().width > ${rest.width}*1.15 &&
+      faceBox().left >= stripBox().left && faceBox().right <= stripBox().right &&
+      lane.scrollLeft === ${rest.scroll} && button.contains(document.elementFromPoint(${rest.x},${rest.y}))`),edge);
+    await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved', x:1, y:1});
+    await settledDock(tab,false);
+  }
+  await tab.evaluate('app.dispose()');
+});
+
 test('a full shelf scrolls past a filling row to the last shortcut by wheel, key and touch', async t => {
   const {tab, resize} = await floatingDock(t, 31, [1]);
   await resize(390);

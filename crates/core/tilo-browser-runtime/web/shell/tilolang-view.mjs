@@ -5778,6 +5778,8 @@ function dockMotion(surface, followDock) {
         for (const grip of run.querySelectorAll('.w-drawing[data-drag-start]')) grip.style.removeProperty('--grip-shift');
         body?.style.removeProperty('--handle-shift');
         run.removeAttribute('data-wave-room');
+        run.style.removeProperty('--dock-start-limit');
+        run.style.removeProperty('--dock-end-limit');
         run.style.removeProperty('--dock-pack');
         run.style.removeProperty('--dock-density');
         for (const layer of run.querySelectorAll('.w-layer:has(> .w-magnify)')) {
@@ -5825,8 +5827,9 @@ function dockMotion(surface, followDock) {
       const vertical = tiles[0].classList.contains('vertical');
       const span = vertical ? 'offsetHeight' : 'offsetWidth';
       const viewport = surface.getBoundingClientRect();
+      const laneBox = run.getBoundingClientRect();
       if (initialBoxes === undefined) {
-        initialBoxes = new Map([[surface, viewport], [run, run.getBoundingClientRect()]]);
+        initialBoxes = new Map([[surface, viewport], [run, laneBox]]);
         const strip = run.firstElementChild;
         if (strip) initialBoxes.set(strip, strip.getBoundingClientRect());
       }
@@ -5911,7 +5914,7 @@ function dockMotion(surface, followDock) {
           const first = Math.max(0,Math.min(item.index - 4,items.length - count));
           let space = 0;
           for (let i = first; i < first + count; i++) space += items[i].inset;
-          if (item.grow) budget = Math.min(budget,space);
+          budget = Math.min(budget,space);
           item.group = {first,end:first + count,space};
         }
       }
@@ -5956,7 +5959,7 @@ function dockMotion(surface, followDock) {
       // Keep the painted clearance constant through a sweep. Slot padding
       // changes near the ends where one shoulder of the wave is missing.
       const density = stretch && slack ? Math.max(0, (Math.min(peakDemand, growth) - available) / slack) : 0;
-      return {vertical, items, sliding, grips, split, body, hasHandle, available, growth, support, travel, peakDemand, density,
+      return {vertical, items, sliding, grips, split, body, hasHandle, laneBox, reversed, available, growth, support, travel, peakDemand, density,
         balance:geometry?.vertical === vertical ? geometry.balance : undefined,
         start, end,
         stretch, slack, local, budget, bleed, scale, size: body?.[span] * scale, duration};
@@ -5980,9 +5983,21 @@ function dockMotion(surface, followDock) {
         if (pack) run.style.setProperty('--dock-pack', pack.toFixed(4));
         else run.style.removeProperty('--dock-pack');
       }
+      // Recede with the painted face so the overflow cue never washes
+      // out a raised icon. Keep the other edge and the scroll position.
+      const {local, laneBox, reversed} = geometry;
+      const low = vertical ? laneBox.top : laneBox.left;
+      const high = vertical ? laneBox.bottom : laneBox.right;
+      let near = 24, far = 24;
       for (const item of items) {
         const {layer, lift, extent, advance, center, trackLight} = item;
         const shift = offset + advance;
+        if (local && lift > 0) {
+          const half = extent * (1 + lift) / 2;
+          const floor = Math.max(4, 24 - 80 * lift);
+          near = Math.min(near, Math.max(floor, (center + shift - half - low) / scale));
+          far = Math.min(far, Math.max(floor, (high - center - shift - half) / scale));
+        }
         // Most icons in a long run only slide. Leave the resting face and
         // its descendants alone when the pointer moves over a distant app.
         if (restore || item.lastPack !== item.pack) {
@@ -6007,6 +6022,12 @@ function dockMotion(surface, followDock) {
           light(layer, vertical, (axis - center - shift) / (extent * (1 + lift)));
         }
       }
+      fadeLimit('--dock-start-limit', reversed ? far : near);
+      fadeLimit('--dock-end-limit', reversed ? near : far);
+    }
+    function fadeLimit(key, limit) {
+      if (limit < 24) run.style.setProperty(key, limit.toFixed(1) + 'px');
+      else run.style.removeProperty(key);
     }
     function light(layer, vertical, delta) {
       const position = Math.max(-.5, Math.min(.5, delta));
@@ -6030,6 +6051,10 @@ function dockMotion(surface, followDock) {
       if (fixedSlot.delta === delta) return;
       fixedSlot.delta = delta;
       light(tile.parentElement, vertical, delta);
+    }
+    function borrow({first,end,space}, extra) {
+      const share = extra / space;
+      for (let i = first; i < end; i++) geometry.items[i].pack += share;
     }
     function paint(now) {
       frame = null;
@@ -6120,9 +6145,18 @@ function dockMotion(surface, followDock) {
       if (geometry.local) {
         for (const item of items) {
           if (!item.weight || !item.group.space) continue;
-          const {first,end,space} = item.group;
-          const share = strength * gain * item.extent * item.weight / space;
-          for (let i = first; i < end; i++) items[i].pack += share;
+          // At a scroll boundary borrow from the visible side. Blend
+          // continuously as the lane rolls beneath a stationary pointer.
+          const {laneBox} = geometry;
+          const before = item.center - (vertical ? laneBox.top : laneBox.left);
+          const after = (vertical ? laneBox.bottom : laneBox.right) - item.center;
+          const inward = falloff(Math.min(before, after) / (2 * item.extent));
+          const extra = strength * gain * item.extent * item.weight;
+          borrow(item.group, extra * (1 - inward));
+          if (inward) {
+            const index = Math.max(0, Math.min(items.length - 1, item.index + (before < after ? 4 : -4)));
+            borrow(items[index].group, extra * inward);
+          }
         }
       }
       let extraSpace = 0, tracked;

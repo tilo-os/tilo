@@ -8236,6 +8236,8 @@ dialog.w-emoji-pane {
 }
 /* Only soften an edge when there are more items beyond it. Follow the
    actual scroll distance, including touch flings, without a wheel loop. */
+@property --dock-start-limit { syntax: "<length>"; inherits: false; initial-value: 24px; }
+@property --dock-end-limit { syntax: "<length>"; inherits: false; initial-value: 24px; }
 @property --strip-start-fade { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --strip-end-fade { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @keyframes strip-start { from { --strip-start-fade: 0px; } to { --strip-start-fade: 24px; } }
@@ -8271,8 +8273,8 @@ dialog.w-emoji-pane {
   .w-docked-foot .w-scroll.strip.across:has(.w-chip-rm),
   .w-chrome-body .w-scroll.strip:has(.w-magnify):not([data-wave-room],[data-sliding]) {
     --run-direction: to bottom;
-    mask-image: linear-gradient(var(--run-direction), transparent, black var(--label-edge, var(--strip-start-fade)),
-      black calc(100% - var(--strip-end-fade)), transparent);
+    mask-image: linear-gradient(var(--run-direction), transparent, black var(--label-edge, min(var(--strip-start-fade), var(--dock-start-limit))),
+      black calc(100% - min(var(--strip-end-fade), var(--dock-end-limit))), transparent);
     animation: strip-start linear both, strip-end linear both;
     animation-timeline: scroll(self block);
     animation-range: 0px 24px, calc(100% - 24px) 100%;
