@@ -15,7 +15,7 @@ import {failedInvocation, invocationFailureKind, lookupFor, trackLookup, isAutho
 import {paintSlider, sliderSnapshot, syncSlider} from './slider.mjs';
 import {readingCopies} from './reading-copy.mjs';
 import {replyMotion, selectedReply} from './reply-motion.mjs';
-import {followPaneFocus, followDraftEnd} from './visible-viewport.mjs';
+import {firstVisibleRow, followPaneFocus, followDraftEnd} from './visible-viewport.mjs';
 import {followReplyModels} from './reply-models.mjs';
 
 const failureText = {
@@ -3773,14 +3773,7 @@ function inViewReports(surface, send) {
     const rows = [...list.querySelectorAll('[data-row]')].filter(row => row.closest('.w-vlist') === list);
     const {top, bottom} = clipOf(list);
     if (bottom - top <= SLIVER) return [];
-    // Rows stand in order down the list: find the first one reaching into view.
-    let low = 0;
-    let high = rows.length;
-    while (low < high) {
-      const mid = (low + high) >> 1;
-      if (rows[mid].getBoundingClientRect().bottom - SLIVER > top) high = mid;
-      else low = mid + 1;
-    }
+    const low = firstVisibleRow(rows, top, SLIVER);
     let last = -1;
     for (let at = low; at < rows.length && rows[at].getBoundingClientRect().top + SLIVER < bottom; at++) last = at;
     return last < low ? [] : [rows[low].dataset.row, rows[last].dataset.row];

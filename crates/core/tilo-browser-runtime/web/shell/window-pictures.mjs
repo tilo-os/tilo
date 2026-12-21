@@ -1,3 +1,5 @@
+import {firstVisibleRow} from './visible-viewport.mjs';
+
 // A layout miniature of a mounted local view. Only paint the shapes of
 // visible lines and controls. Never copy text, field values, media, URLs
 // or an embedded document into the shell.
@@ -62,8 +64,26 @@ function paintLayout(source, canvas) {
       ctx.rect((box.left - root.left) * sx, (box.top - root.top) * sy, box.width * sx, box.height * sy);
       ctx.clip();
     }
-    for (let child = node.firstChild; child && budget > 0; child = child.nextSibling) {
-      visit(child, clips ? box : clip);
+    // A scroll nested inside a pane can be much taller than the visible
+    // part of that pane. Keep the outer limits when seeking into its rows.
+    const visible = clips ? {
+      left: Math.max(clip.left, box.left), right: Math.min(clip.right, box.right),
+      top: Math.max(clip.top, box.top), bottom: Math.min(clip.bottom, box.bottom),
+    } : clip;
+    if (node.matches('.w-vlist, .w-list-group[open]') && node.childElementCount > 32) {
+      // Spend the drawing budget on the current page, even near row 10,000.
+      // Include the partially visible row at either end. A sticky summary
+      // paints above those rows even after its normal position scrolls away.
+      const rows = node.children;
+      const summary = rows[0].matches('summary') ? rows[0] : null;
+      const start = box.top < visible.top ? firstVisibleRow(rows, visible.top) : 0;
+      const end = box.bottom > visible.bottom ? firstVisibleRow(rows, visible.bottom) + 1 : rows.length;
+      for (let i = start; i < end && rows[i] && budget > 0; i++) {
+        if (rows[i] !== summary) visit(rows[i], visible);
+      }
+      if (summary) visit(summary, visible);
+    } else {
+      for (let child = node.firstChild; child && budget > 0; child = child.nextSibling) visit(child, visible);
     }
     if (clips) ctx.restore();
   }

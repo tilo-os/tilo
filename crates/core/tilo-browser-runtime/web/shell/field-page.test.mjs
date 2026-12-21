@@ -15407,6 +15407,27 @@ test('dock and switcher share a local layout picture and clear on revocation wit
     window.authorize = override => pane.setReading('session:windows', {all:[
       {key:'note',workspace_key:'home',preview:'live',elsewhere:false,...override}
     ]});
+    // A long Files list inside a clipped pane. Both pictures should follow
+    // partially visible rows even when the inner clip is taller than the pane.
+    window.showList = () => {
+      const list = document.createElement('div');
+      list.className = 'w-vlist';
+      list.innerHTML = '<div class="w-list-item" style="height:20px"></div>'.repeat(10000);
+      list.children[5000].style.backgroundColor = 'rgb(10,90,190)';
+      list.children[9999].style.backgroundColor = 'rgb(245,165,65)';
+      const inner = document.createElement('div');
+      inner.style.overflow = 'hidden';
+      inner.append(list);
+      source.style.overflow = 'auto';
+      source.replaceChildren(inner);
+      source.scrollTop = 100010;
+    };
+    window.bothShow = (y, rgb) => canvases.every(canvas =>
+      [...canvas.getContext('2d').getImageData(100,y,1,1).data].join() === rgb + ',255');
+    window.showEnd = () => {
+      source.style.setProperty('--tilo-ground','#181c20');
+      source.scrollTop = source.scrollHeight;
+    };
     window.change = () => source.querySelector('p').textContent += ' and reminders';
     authorize();
   })()`);
@@ -15414,6 +15435,10 @@ test('dock and switcher share a local layout picture and clear on revocation wit
   assert.equal(await tab.evaluate('new Set(pixels()).size'), 1);
   await tab.evaluate('window.before = pixels()[0]; change()');
   assert.equal(await tab.evaluate('painted(before)'), true);
+  assert.equal(await tab.evaluate('before = pixels()[0]; showList(); painted(before)'), true);
+  assert.equal(await tab.evaluate("bothShow(5,'10,90,190') && bothShow(15,'255,255,255')"), true);
+  assert.equal(await tab.evaluate('before = pixels()[0]; showEnd(); painted(before)'), true);
+  assert.equal(await tab.evaluate("bothShow(5,'24,28,32') && bothShow(190,'245,165,65')"), true);
   for (const denied of [{preview:'withheld'}, {elsewhere:true}, {workspace_key:'away'}, {key:'unknown'}]) {
     assert.equal(await tab.evaluate(`authorize(${JSON.stringify(denied)}) && pixels().every(value => value === blank)`), true);
     await tab.evaluate('authorize()');

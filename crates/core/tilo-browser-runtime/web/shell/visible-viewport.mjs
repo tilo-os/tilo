@@ -1,3 +1,15 @@
+// Rows stand in order down a vertical list. Accept a live children
+// collection as well as the keyed rows used for in_view reports.
+export function firstVisibleRow(rows, top, sliver = 0) {
+  let low = 0, high = rows.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (rows[mid].getBoundingClientRect().bottom - sliver > top) high = mid;
+    else low = mid + 1;
+  }
+  return low;
+}
+
 // On phones a keyboard can pan and shorten the visual viewport while
 // layout, including dvh, still extends under it. Share one measurement
 // between the first draft, docked apps and their fixed overlays.
