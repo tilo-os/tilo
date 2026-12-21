@@ -372,7 +372,28 @@ pub(super) fn plan_columns(inputs: &Inputs, w: f64, h: f64) -> NavGeometry {
     let band = m.hysteresis;
     let content_min = inputs.content_min();
     let content_need = ow + content_min;
-    let beside_need = inputs.beside_sidebar_min(ow);
+    // In a collection with a drawer, keep the selected item beside its
+    // list. Budget both columns before docking navigation. Use the same
+    // width for a list and its grid so changing views never moves the
+    // preview. Closing the inspector gives the space back to the content
+    // without opening navigation on the other side.
+    let collection = inputs.has_sidebar
+        && inputs.has_inspector
+        && inputs.has_content
+        && !inputs.has_overview
+        && inputs.mode != NavMode::Docked
+        && inputs.sidebar_collapse == super::SidebarCollapse::Drawer
+        && matches!(inputs.kind, ContentKind::List | ContentKind::Grid);
+    let beside_need = if collection {
+        m.beside_sidebar_min(ContentKind::List).max(content_min)
+    } else {
+        inputs.beside_sidebar_min(ow)
+    };
+    let dock_need = if collection {
+        beside_need + iw
+    } else {
+        beside_need
+    };
     let rail_sidebar = inputs.mode == NavMode::Docked;
 
     g.size = Vec2::new(w, h);
@@ -380,11 +401,13 @@ pub(super) fn plan_columns(inputs: &Inputs, w: f64, h: f64) -> NavGeometry {
     let preferred = inputs.sidebar_width().min(w);
     let narrowest = if rail_sidebar {
         preferred
+    } else if collection {
+        m.sidebar.min(preferred)
     } else {
         m.sidebar_min.min(preferred)
     };
     g.breakpoint = if inputs.has_sidebar && !rail_sidebar {
-        narrowest + beside_need
+        narrowest + dock_need
     } else {
         0.0
     };
@@ -405,7 +428,7 @@ pub(super) fn plan_columns(inputs: &Inputs, w: f64, h: f64) -> NavGeometry {
         }
     };
     let sw = if g.sidebar == SidebarPlacement::Docked && !rail_sidebar {
-        preferred.min(w - beside_need).max(narrowest)
+        preferred.min(w - dock_need).max(narrowest)
     } else {
         preferred
     };
@@ -425,7 +448,7 @@ pub(super) fn plan_columns(inputs: &Inputs, w: f64, h: f64) -> NavGeometry {
 
     // 2. The inspector docks while the pane it leaves keeps the content's width; narrower, it
     // is a sheet up from the window's foot.
-    let between = if g.sidebar == SidebarPlacement::Docked {
+    let between = if collection || g.sidebar == SidebarPlacement::Docked {
         beside_need
     } else {
         content_need

@@ -60,6 +60,47 @@ fn top_at(h: &Driver, detent: SheetDetent) -> f64 {
     }
 }
 
+#[test]
+fn a_collection_keeps_the_selection_beside_it_when_navigation_needs_a_drawer() {
+    for kind in [ContentKind::List, ContentKind::Grid] {
+        let shell = NavShell::new()
+            .content_kind(kind)
+            .sidebar_collapse(SidebarCollapse::Drawer)
+            .sidebar(TestLeaf::fill("places").boxed().0)
+            .content(TestLeaf::fill("files").boxed().0)
+            .inspector(TestLeaf::fill("preview").boxed().0);
+        let mut h = harness(shell, 1280, 800, Theme::light());
+        settle(&mut h, 1280, 800);
+        let places = child_rect(&h, "places").expect("locations");
+        assert!(places.width() > 0.0);
+        settle(&mut h, 960, 800);
+        let g = geometry(&h);
+        assert_eq!(g.sidebar, SidebarPlacement::Drawer);
+        assert_eq!(g.inspector, InspectorPlacement::Docked);
+        let files = child_rect(&h, "files").expect("file list");
+        let preview = child_rect(&h, "preview").expect("the selected item");
+        assert!(files.width() > 400.0 && files.x1 <= preview.x0 && preview.width() > 0.0);
+        let toggle = g.toggle.center();
+        h.click_at(toggle.x, toggle.y);
+        settle(&mut h, 960, 800);
+        assert_eq!(geometry(&h).test_open_drawer(), Some(Column::Sidebar));
+        assert_eq!(child_rect(&h, "files"), Some(files));
+        assert_eq!(child_rect(&h, "preview"), Some(preview));
+        h.click_at(600.0, 300.0);
+        settle(&mut h, 960, 800);
+        assert_eq!(geometry(&h).test_open_drawer(), None);
+
+        h.root_mut::<NavShell>().close_inspector();
+        settle(&mut h, 960, 800);
+        assert_eq!(child_rect(&h, "files").unwrap().width(), 960.0);
+        settle(&mut h, 390, 800);
+        assert_eq!(geometry(&h).inspector, InspectorPlacement::Sheet);
+        settle(&mut h, 1280, 800);
+        assert_eq!(child_rect(&h, "places"), Some(places));
+        assert!(!h.root::<NavShell>().is_inspector_open());
+    }
+}
+
 tilo_test_env::scenario! {
     fn a_narrow_inspector_is_a_sheet_that_steps_between_its_detents;
 
