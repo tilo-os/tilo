@@ -7233,7 +7233,11 @@ test('a book keeps its jacket until a cover loads and returns to it on a failed 
     window.caption = () => app.surface.querySelector('.w-row-title').getBoundingClientRect().top;
     cover('data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==');
   })()`);
-  await tab.waitFor('photo().naturalWidth && getComputedStyle(photo()).opacity === "1"', {timeout:3000});
+  // A fade finishing doesn't mutate the DOM, so wait for the decode and the
+  // browser's transition separately. Reduced motion has no transition to await.
+  await tab.waitFor('photo().naturalWidth && photo().hasAttribute("data-ready")', {timeout:3000});
+  await tab.evaluate('Promise.all(photo().getAnimations().map(a => a.finished)).then(() => true)');
+  assert.equal(await tab.evaluate('getComputedStyle(photo()).opacity'), '1');
   const top = await tab.evaluate('caption()');
   await tab.evaluate('cover("data:image/png;base64,AA==")');
   await tab.waitFor('photo().complete && !photo().naturalWidth', {timeout:3000});
