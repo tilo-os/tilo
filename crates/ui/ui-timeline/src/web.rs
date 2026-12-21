@@ -51,20 +51,9 @@ fn render_month(props: &TimelineProps, attrs: &str, out: &mut String) {
     let (anchor, _) = crate::timeline::local_day_minute(props.start);
     let today = tilo_ui_base::clock::today();
     let grid = crate::timeline::month_grid(anchor);
-    let mut events = vec![Vec::new(); grid.len()];
-    for item in &props.items {
-        let (start, minute) = crate::timeline::local_day_minute(item.start);
-        let end = item
-            .end
-            .map_or(start, |at| crate::timeline::local_day_minute(at).0);
-        let first = grid.partition_point(|day| *day < start);
-        let after = grid.partition_point(|day| *day <= end);
-        for bucket in &mut events[first..after.max(first)] {
-            bucket.push((minute, item));
-        }
-    }
-    for (day, mut bucket) in grid.into_iter().zip(events) {
-        bucket.sort_by_key(|(minute, item)| (!item.all_day, *minute, &item.key));
+    let events = columns(&props.items, &grid);
+    for (day, mut column) in grid.into_iter().zip(events) {
+        column.all_day.sort_by(|a, b| a.key.cmp(&b.key));
         let outside = if day.month() == anchor.month() {
             ""
         } else {
@@ -93,9 +82,13 @@ fn render_month(props: &TimelineProps, attrs: &str, out: &mut String) {
         if action.is_some() {
             out.push_str("</button>");
         }
-        for (minute, item) in bucket {
+        let all_day = column.all_day.into_iter().map(|item| (item, None));
+        let timed = column
+            .timed
+            .into_iter()
+            .map(|slot| (slot.item, Some(minute_text(slot.start))));
+        for (item, time) in all_day.chain(timed) {
             let title = item.title.as_deref().unwrap_or("Event");
-            let time = (!item.all_day).then(|| crate::timeline::minute_text(minute));
             let label = time
                 .as_ref()
                 .map_or_else(|| title.to_owned(), |at| format!("{at} {title}"));
@@ -136,9 +129,11 @@ fn columns<'a>(items: &'a [TimelineItemProps], days: &[jiff::civil::Date]) -> Ve
     for item in items {
         let (first, start) = local_day_minute(item.start);
         let (last, end) = item.end.map_or((first, MINUTES_PER_DAY), local_day_minute);
-        for (&day, col) in days.iter().zip(&mut cols) {
-            if day < first || day > last {
-                continue;
+        // Only visit the visible dates this event touches, even in a six-week month.
+        let index = days.partition_point(|day| *day < first);
+        for (&day, col) in days[index..].iter().zip(&mut cols[index..]) {
+            if day > last {
+                break;
             }
             if item.all_day {
                 col.all_day.push(item);
@@ -406,7 +401,16 @@ mod tests {
             end: Some(moment(1, end)),
             ..Default::default()
         };
-        let items = [meeting(0), meeting(2)];
+        let items = [
+            TimelineItemProps {
+                key: "ends".into(),
+                ..meeting(0)
+            },
+            TimelineItemProps {
+                key: "continues".into(),
+                ..meeting(2)
+            },
+        ];
         let cols = columns(&items, &days);
         assert_eq!(cols[0].timed.len(), 2);
         assert_eq!(cols[1].timed.len(), 1);
@@ -416,6 +420,35 @@ mod tests {
         render_slots(&cols[0].timed, 64.0, &mut html);
         assert!(html.contains("--lane:0;--lanes:2"));
         assert!(html.contains("--lane:1;--lanes:2"));
+
+        html.clear();
+        let [ends, continues] = items;
+        render_month(
+            &TimelineProps {
+                range: TimelineMode::Month,
+                start: moment(0, 12),
+                items: vec![
+                    ends,
+                    continues,
+                    TimelineItemProps {
+                        key: "all-day".into(),
+                        all_day: true,
+                        start: moment(0, 0),
+                        end: Some(moment(1, 0)),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+            "",
+            &mut html,
+        );
+        let tomorrow = html.split_once("datetime=\"2026-03-19\"").unwrap().1;
+        assert_eq!(html.matches(r#"data-k="ends""#).count(), 1);
+        assert!(!tomorrow.contains(r#"data-k="ends""#));
+        assert_eq!(html.matches(r#"data-k="all-day""#).count(), 2);
+        assert_eq!(html.matches(r#"data-k="continues""#).count(), 2);
+        assert!(tomorrow.contains(&format!("<span>{}</span>", minute_text(0))));
     }
 
     #[test]
