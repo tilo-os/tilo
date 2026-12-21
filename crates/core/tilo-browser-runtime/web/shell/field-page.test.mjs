@@ -15426,7 +15426,17 @@ test('dock and switcher share a local layout picture and clear on revocation wit
       [...canvas.getContext('2d').getImageData(100,y,1,1).data].join() === rgb + ',255');
     window.showEnd = () => {
       source.style.setProperty('--tilo-ground','#181c20');
-      source.scrollTop = source.scrollHeight;
+      // Files scrolls the list itself, leaving the list box stationary.
+      const list = source.querySelector('.w-vlist');
+      list.style.cssText = 'height:200px;overflow:auto';
+      list.scrollTop = list.scrollHeight;
+    };
+    window.showMenu = open => {
+      // A closed overflow menu can still have measurable layout boxes.
+      const menu = source.querySelector('details') ?? document.createElement('details');
+      menu.innerHTML = '<summary>Actions</summary><div style="height:80px;background:rgb(32,96,160)"></div>';
+      menu.open = open;
+      source.replaceChildren(menu);
     };
     window.change = () => source.querySelector('p').textContent += ' and reminders';
     authorize();
@@ -15439,6 +15449,10 @@ test('dock and switcher share a local layout picture and clear on revocation wit
   assert.equal(await tab.evaluate("bothShow(5,'10,90,190') && bothShow(15,'255,255,255')"), true);
   assert.equal(await tab.evaluate('before = pixels()[0]; showEnd(); painted(before)'), true);
   assert.equal(await tab.evaluate("bothShow(5,'24,28,32') && bothShow(190,'245,165,65')"), true);
+  assert.equal(await tab.evaluate('before = pixels()[0]; showMenu(true); painted(before)'), true);
+  assert.equal(await tab.evaluate("bothShow(50,'32,96,160')"), true);
+  assert.equal(await tab.evaluate('before = pixels()[0]; showMenu(false); painted(before)'), true);
+  assert.equal(await tab.evaluate("bothShow(50,'24,28,32')"), true);
   for (const denied of [{preview:'withheld'}, {elsewhere:true}, {workspace_key:'away'}, {key:'unknown'}]) {
     assert.equal(await tab.evaluate(`authorize(${JSON.stringify(denied)}) && pixels().every(value => value === blank)`), true);
     await tab.evaluate('authorize()');

@@ -43,6 +43,13 @@ function paintLayout(source, canvas) {
     }
     if (node.nodeType !== 1 || node.matches('iframe,video,audio,img,canvas,object,embed,input,textarea,select,[contenteditable],[hidden]')) return;
     const style = win.getComputedStyle(node);
+    // Closed details can report geometry for their unpainted popup.
+    // They expose only the summary, even when the menu has many actions.
+    if (node.matches('details:not([open])')) {
+      const summary = node.querySelector(':scope > summary');
+      if (summary && style.visibility === 'visible' && style.opacity !== '0') visit(summary, clip);
+      return;
+    }
     if (style.display === 'contents') {
       for (let child = node.firstChild; child && budget > 0; child = child.nextSibling) visit(child, clip);
       return;
@@ -51,7 +58,13 @@ function paintLayout(source, canvas) {
     if (!box.width || !box.height || box.bottom <= clip.top || box.top >= clip.bottom ||
         box.right <= clip.left || box.left >= clip.right) return;
     if (style.visibility !== 'visible' || style.opacity === '0') return;
-    if (node.matches('svg,.w-icon,.w-avatar,.w-badge')) {
+    // A single-line label is one stroke at thumbnail scale. Measuring
+    // every path segment separately can starve the adjacent inspector.
+    if (node.matches('.w-row-title:not(.multiline),.w-row-val,.w-row-meta')) {
+      draw(box, ink, .56, true);
+      return;
+    }
+    if (node.matches('svg,.w-icon,.w-row-icon,.w-avatar,.w-badge')) {
       draw(box, accent, .8);
       return;
     }
@@ -76,9 +89,11 @@ function paintLayout(source, canvas) {
       // paints above those rows even after its normal position scrolls away.
       const rows = node.children;
       const summary = rows[0].matches('summary') ? rows[0] : null;
-      const start = box.top < visible.top ? firstVisibleRow(rows, visible.top) : 0;
-      const end = box.bottom > visible.bottom ? firstVisibleRow(rows, visible.bottom) + 1 : rows.length;
-      for (let i = start; i < end && rows[i] && budget > 0; i++) {
+      // The list itself can be the scrollport. Its bounds stay fixed
+      // while both the first and last row move outside the visible area.
+      const start = firstVisibleRow(rows, visible.top);
+      const end = Math.min(rows.length, firstVisibleRow(rows, visible.bottom) + 1);
+      for (let i = start; i < end && budget > 0; i++) {
         if (rows[i] !== summary) visit(rows[i], visible);
       }
       if (summary) visit(summary, visible);
