@@ -53,7 +53,7 @@ pub fn shown_brief(node: &UiNode, name: &str, under: Option<&str>) -> Option<Str
         "date" => day_of(&text).map_or(text, |day| {
             tilo_ui_base::format::day_fact_today(day, paired_time(node, name)).text
         }),
-        "time" => moment_text(&text).unwrap_or(text),
+        "time" => moment_text(&text, tilo_ui_base::format::list_date).unwrap_or(text),
         "duration" => duration_of(&text).map_or(text, tilo_ui_base::format::duration),
         "span" => tilo_ui_base::format::span(&text),
         _ => text,
@@ -245,29 +245,25 @@ fn formatted(node: &UiNode, name: &str, date: impl Fn(Date) -> String) -> Option
     };
     Some(match kind.as_str() {
         "date" => day_of(&text).map_or(text, date),
-        "time" => moment_text(&text).unwrap_or(text),
+        "time" => moment_text(&text, tilo_ui_base::format::timestamp).unwrap_or(text),
         "duration" => duration_of(&text).map_or(text, tilo_ui_base::format::duration),
         "span" => tilo_ui_base::format::span(&text),
         _ => text,
     })
 }
 
-/// A moment's text as the person reads it, as the page shows a day or a time of day: an instant
-/// in their clock and zone; a wall time a calendar keeps (`2026-06-30T15:00:00`) as its day and
-/// time of day; and a wall time at midnight as the day it names, with no time of day to read.
-fn moment_text(text: &str) -> Option<String> {
-    let (day, time) = if let Some(at) = moment_of(text) {
-        let at = tilo_ui_base::clock::at(at);
-        (at.date(), Some(at.time()))
-    } else {
-        let wall: jiff::civil::DateTime = tilo_failure::ignored!(
-            "a value that is no wall time is shown as the text it is",
-            jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M:%S", text).ok()
-        )?;
-        let time = (wall.time() != jiff::civil::time(0, 0, 0, 0)).then_some(wall.time());
-        (wall.date(), time)
-    };
-    Some(tilo_ui_base::format::day_fact_today(day, time).text)
+/// Instants follow the column's density and the person's time zone.
+/// A calendar wall time keeps its own clock in both presentations.
+fn moment_text(text: &str, instant: impl Fn(&jiff::Timestamp) -> String) -> Option<String> {
+    if let Some(at) = moment_of(text) {
+        return Some(instant(&at));
+    }
+    tilo_formats::wall_fact(
+        formats(),
+        text,
+        tilo_ui_base::clock::today(),
+        format_words(),
+    )
 }
 
 fn moment_of(text: &str) -> Option<jiff::Timestamp> {
@@ -365,23 +361,22 @@ mod tests {
     /// and a time at midnight as the day alone, never as its ISO words.
     #[test]
     fn a_wall_time_reads_as_its_day_and_time_and_a_midnight_as_its_day() {
-        let day = jiff::civil::date(2026, 6, 30);
-        let after = node(&[("value", "2026-06-30T15:00:00"), ("value:as", "time")]);
-        let fact = tilo_ui_base::format::day_fact_today(day, Some(jiff::civil::time(15, 0, 0, 0)));
-        assert_eq!(shown(&after, "value").as_deref(), Some(fact.text.as_str()));
+        let yesterday = tilo_ui_base::clock::today() - jiff::Span::new().days(1);
+        let local = format!("{yesterday}T15:00:00");
+        let after = node(&[("value", &local), ("value:as", "time")]);
+        let fact = tilo_ui_base::format::span(&local);
+        assert_eq!(shown(&after, "value").as_deref(), Some(fact.as_str()));
         assert_eq!(
             shown_brief(&after, "value", None).as_deref(),
-            Some(fact.text.as_str())
+            Some(fact.as_str())
         );
-        let midnight = node(&[("value", "2026-07-01T00:00:00"), ("value:as", "time")]);
-        let fact = tilo_ui_base::format::day_fact_today(jiff::civil::date(2026, 7, 1), None);
-        assert_eq!(
-            shown(&midnight, "value").as_deref(),
-            Some(fact.text.as_str())
-        );
+        let local = format!("{yesterday}T00:00:00");
+        let midnight = node(&[("value", &local), ("value:as", "time")]);
+        let day = tilo_ui_base::format::day_done_today(yesterday);
+        assert_eq!(shown(&midnight, "value").as_deref(), Some(day.as_str()));
         assert_eq!(
             shown_brief(&midnight, "value", None).as_deref(),
-            Some(fact.text.as_str())
+            Some(day.as_str())
         );
         let iso = node(&[("value", "2026-07-01T00:00:00")]);
         assert_eq!(
@@ -419,6 +414,23 @@ mod tests {
         let at = tilo_ui_base::clock::instant_of(jiff::civil::date(2026, 6, 30).at(hour, 0, 0, 0))
             .expect("nine in the morning exists");
         format!("{at:.0}")
+    }
+
+    #[test]
+    fn file_rows_show_a_short_modification_time_and_details_keep_the_clock() {
+        let yesterday = tilo_ui_base::clock::today() - jiff::Span::new().days(1);
+        let changed =
+            tilo_ui_base::clock::instant_of(yesterday.at(9, 0, 0, 0)).expect("local morning");
+        let entry = node(&[("meta", &format!("{changed:.0}")), ("meta:as", "time")]);
+        assert_eq!(
+            shown_brief(&entry, "meta", None),
+            Some(tilo_ui_base::format::list_date(&changed))
+        );
+        assert_eq!(
+            shown(&entry, "meta"),
+            Some(tilo_ui_base::format::timestamp(&changed))
+        );
+        assert_eq!(shown_tone(&entry, "meta", None), None);
     }
 
     #[test]

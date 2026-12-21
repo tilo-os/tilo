@@ -160,7 +160,8 @@ fn span_fact(
 
 /// A local timestamp names when something happened. Only a due date
 /// can be overdue. Preserve the calendar convention of omitting midnight.
-fn wall_fact(
+#[must_use]
+pub fn wall_fact(
     formats: RegionFormats,
     value: &str,
     today: Date,
