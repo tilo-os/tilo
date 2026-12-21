@@ -3233,17 +3233,16 @@ fn place_listing(s: Session) -> Option<Listing> {
     s.listings.find(l -> l.path == s.here)
 }
 
-/// The file type of `e`, as the inspector names it: "Folder", "PNG image", "Markdown text", or
-/// its extension.
+/// Name source and table formats by their extension, as the grid does.
 fn kind_of(e: Entry) -> Text {
     if e.folder {
         "Folder"
     } else if is_picture(e.name) {
         "Image"
-    } else if is_table(e.name) {
-        extension(e.name).upper()
-    } else if is_text(e.name) {
+    } else if extension(e.name) == "txt" {
         "Text"
+    } else if is_text(e.name) {
+        extension(e.name).upper()
     } else if extension(e.name) == "" { "File" } else { extension(e.name).upper() + " file" }
 }
 
@@ -3376,7 +3375,7 @@ view selection_preview(f: Files) {
                         // The scroll area needs the card's full height. A
                         // content-sized excerpt cannot size its own viewport.
                         scroll(fill) {
-                            text_excerpt(s, e, .canvas)
+                            text_excerpt(s, e, .canvas, 38.0)
                         }
                     } else if thumbnail != "" {
                         ui.Image(src: thumbnail, alt: e.name, fit: .contain, fill)
@@ -3717,10 +3716,11 @@ view files(f: Files) {
                         if visible.is_empty() {
                             spacer()
                         }
-                        // Budget 16rem for the preview, 20rem for the bars and
-                        // four per row. Keep the list still as the reading arrives.
+                        // Keep the list's four-row minimum and top inset stable
+                        // when a preview arrives. Reserve 16rem for bars and gutters.
+                        let available = space.height - 16.0 - 4.0 * visible.len().max(4).to_float()
                         if space.width_class == .compact
-                            and space.height >= 36.0 + 4.0 * visible.len().to_float()
+                            and available >= 8.0
                             and not s.grid
                             and not s.columns {
                             let editing = typing
@@ -3745,12 +3745,20 @@ view files(f: Files) {
                                     ui.DisclosureBand {
                                         stack(gap: .none) {
                                             divider()
-                                            layers(height: 16rem) {
-                                                stack(gap: .related, padding: .section, fill) {
+                                            stack(gap: .related, padding: .section) {
+                                                // The selected row already names the file on short screens.
+                                                let heading = available >= 16.0
+                                                if heading {
                                                     selected_file(f, e)
-                                                    ui.Swapped(shown: e.path, fill) {
-                                                        file_excerpt(s, e, .below_list)
-                                                    }
+                                                }
+                                                let room = available - if heading { 7.0 } else { 0.0 }
+                                                ui.Swapped(shown: e.path) {
+                                                    file_excerpt(
+                                                        s,
+                                                        e,
+                                                        .below_list,
+                                                        room.clamp(9.0, 24.0),
+                                                    )
                                                 }
                                             }
                                         }
@@ -5198,14 +5206,17 @@ view table_excerpt(sample: TableSample, e: Entry) {
 
 // Show only the excerpt already read for the current selection. Keep
 // source literal and selectable, even for markup and incomplete JSON.
-view text_excerpt(s: Session, e: Entry, placement: ExcerptPlacement) {
+view text_excerpt(s: Session, e: Entry, placement: ExcerptPlacement, room: Float) {
     let canvas = placement == .canvas
     let short = placement == .below_list
     let ext = extension(e.name)
     if ext == "txt" or ext == "md" {
         let words = s.words.replace("\r\n", "\n")
         if short {
-            scroll(height: 9rem) {
+            let lines = words.split("\n").len().to_float()
+            let columns = (space.width - 3.0).max(1.0) * 1.8
+            let measure = (lines + words.len().to_float() / columns) * 1.5
+            scroll(height: 1rem * measure.clamp(9.0, room)) {
                 prose_excerpt(words, ext == "md")
             }
         } else if not canvas and (words.len() > 240 or words.split("\n").len() > 8) {
@@ -5216,6 +5227,8 @@ view text_excerpt(s: Session, e: Entry, placement: ExcerptPlacement) {
             prose_excerpt(words, ext == "md")
         }
     } else {
+        // The editor fits the actual lines up to the available height.
+        // Allow for the text insets and 1.5rem per line.
         ui.CodeEditor(
             bind: s.words,
             language: if ext == "rs" {
@@ -5226,7 +5239,7 @@ view text_excerpt(s: Session, e: Entry, placement: ExcerptPlacement) {
             read_only: true,
             gutter: canvas,
             min_lines: 3,
-            max_lines: if short { 5 } else if canvas { 24 } else { 10 },
+            max_lines: ((room - 2.0) / 1.5).to_int().max(5),
         )
     }
 }
@@ -5256,28 +5269,22 @@ view prose_excerpt(words: Text, markdown: Bool) {
 
 /// The inspector and column browser show the same excerpt. A current
 /// thumbnail can stand in while the full preview is being read.
-view file_excerpt(s: Session, e: Entry, placement: ExcerptPlacement) {
+view file_excerpt(s: Session, e: Entry, placement: ExcerptPlacement, room: Float) {
     let short = placement == .below_list
     let thumbnail = picture_url(s, e)
     if s.previewed == e.path and s.table != .none {
         if let sample = s.table {
-            layers(
-                height: if short {
-                    9.0 * space.rem * 1dp
-                } else {
-                    (sample.rows.to_float().min(8.0) * 28.0 + 16.0) * 1dp
-                },
-            ) {
+            layers(height: (room * space.rem).min(sample.rows.to_float() * 28.0 + 16.0) * 1dp) {
                 table_excerpt(sample, e)
             }
         }
     } else if s.previewed == e.path and s.preview == .none and s.words != "" {
-        text_excerpt(s, e, placement)
+        text_excerpt(s, e, placement, room)
     } else {
         let url = if s.previewed == e.path { s.preview?.url ?? thumbnail } else { thumbnail }
         if url != "" {
             if short {
-                layers(height: 9rem) {
+                layers(height: 1rem * room) {
                     ui.Image(src: url, alt: e.name, fit: .contain, fill)
                 }
             } else {
@@ -5399,7 +5406,7 @@ view entry_columns(
                             text(std.size(e.size, .si), role: .caption, secondary: true)
                         }
                         ui.Swapped(shown: e.path) {
-                            file_excerpt(s, e, .beside_list)
+                            file_excerpt(s, e, .beside_list, 17.0)
                         }
                         ui.Button("Open", icon: .external_link, role: .primary, size: .small) {
                             on press: open_entry(f, e.path)
@@ -5517,7 +5524,8 @@ view inspected(
                         )
                         ui.Text(e.name, path: true, role: .title, fill, lines: 4)
                     }
-                    file_excerpt(s, e, .beside_list)
+                    // Leave space for Open, the file properties and access.
+                    file_excerpt(s, e, .beside_list, (space.height - 30.0).clamp(20.0, 29.0))
                 }
             }
             row(gap: .tight, align: .center, wrap: true) {
