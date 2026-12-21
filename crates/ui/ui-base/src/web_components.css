@@ -7120,14 +7120,14 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-reading ul, .w-reading ol { margin: 0; padding-inline-start: 20px; display: flex; flex-direction: column; gap: 4px; }
 /* Read-only tasks share the control artwork. Keep the box in the
    first line's gutter so links, emphasis and wrapped words flow together. */
-.w-reading :is(ul, ol):has(> li > .w-reading-check) {
+.w-reading :is(ul, ol):has(> li > label > .w-reading-check) {
   padding-inline-start: 1.6em;
   gap: .45em;
 }
-.w-reading li:has(> .w-reading-check) {
+.w-reading li:has(> label > .w-reading-check) {
   position: relative;
   min-block-size: 1lh;
-  & > .w-reading-check {
+  & > label > .w-reading-check {
     position: absolute;
     inset-inline-start: -1.6em;
     inset-block-start: calc((1lh - 1em) / 2);
@@ -7139,10 +7139,10 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
     &::before { width: .74em; height: .74em; }
   }
 }
-.w-reading ul > li:has(> .w-reading-check)::marker { content: ""; }
-.w-reading ol > li:has(> .w-reading-check) {
+.w-reading ul > li:has(> label > .w-reading-check)::marker { content: ""; }
+.w-reading ol > li:has(> label > .w-reading-check) {
   padding-inline-start: 1.6em;
-  & > .w-reading-check { inset-inline-start: 0; }
+  & > label > .w-reading-check { inset-inline-start: 0; }
 }
 .w-reading blockquote {
   margin: 4px 0;

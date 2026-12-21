@@ -233,24 +233,29 @@ fn render_rich_doc(doc: &tilo_ui_graph::rich::RichText, out: &mut String) {
                 }
             }
             out.push_str("<li>");
-            if kind == "task"
+            let task = kind == "task"
                 || matches!(
                     block.attrs.get("checked"),
                     Some(tilo_ui_graph::rich::Attr::Bool(_))
-                )
-            {
+                );
+            if task {
+                // Use the rendered words for the accessible name. The source
+                // run of a reference can differ from what this reader sees.
+                out.push_str("<label>");
                 let checked = matches!(
                     block.attrs.get("checked"),
                     Some(tilo_ui_graph::rich::Attr::Bool(true))
                 );
                 let _ = write!(
                     out,
-                    "<input type=\"checkbox\" class=\"w-reading-check\" aria-label=\"{}\" disabled{}> ",
-                    escape(&block.text),
+                    "<input type=\"checkbox\" class=\"w-reading-check\" disabled{}> ",
                     if checked { " checked" } else { "" }
                 );
             }
             render_rich_inline(&block.text, &block.marks, doc, out);
+            if task {
+                out.push_str("</label>");
+            }
             out.push_str("</li>");
             idx += 1;
             continue;
@@ -444,7 +449,10 @@ fn render_embed_card(
             (title.as_str(), detail.as_deref())
         }
         Some(tilo_ui_graph::rich::InlineView::Person { name, .. }) => (name.as_str(), None),
-        Some(tilo_ui_graph::rich::InlineView::Unreadable) => ("Private item", None),
+        Some(tilo_ui_graph::rich::InlineView::Unreadable) => {
+            out.push_str(&escape(&crate::rich_doc::unreadable_phrase()));
+            return;
+        }
         _ => (fallback_text, None),
     };
     let _ = write!(
@@ -549,6 +557,10 @@ fn render_rich_inline(
                     if !title.is_empty() =>
                 {
                     title.clone()
+                }
+                Some(tilo_ui_graph::rich::InlineView::Unreadable) => {
+                    out.push_str(&escape(&crate::rich_doc::unreadable_phrase()));
+                    continue;
                 }
                 _ => slice.clone(),
             };
@@ -689,9 +701,39 @@ mod tests {
         };
         let mut html = String::new();
         super::render_rich_doc(&reply, &mut html);
-        assert!(html.contains(r#"aria-label="Review &lt;draft&gt;" disabled>"#));
-        assert!(html.contains(r#"aria-label="Ship &quot;Preview&quot;" disabled checked>"#));
+        assert!(html.contains("disabled> Review &lt;draft&gt;</label>"));
+        assert!(html.contains("disabled checked> Ship &quot;Preview&quot;</label>"));
         assert!(html.contains("<li>Next week</li>"));
+    }
+
+    #[test]
+    fn tasks_and_cards_never_repeat_a_withheld_reference_title() {
+        use tilo_ui_graph::rich::{Embed, InlineView, Mark};
+        for (kind, name) in [("task", "mention"), ("paragraph", "embed")] {
+            let reply = RichText {
+                blocks: vec![Block {
+                    kind: kind.into(),
+                    text: "Secret".into(),
+                    marks: vec![Mark {
+                        start: 0,
+                        end: 6,
+                        name: name.into(),
+                        value: Attr::Text("ref-id".into()),
+                    }],
+                    ..Block::default()
+                }],
+                embeds: vec![Embed {
+                    reference: "ref-id".into(),
+                    view: InlineView::Unreadable,
+                    preview: None,
+                }],
+                ..RichText::default()
+            };
+            let mut html = String::new();
+            super::render_rich_doc(&reply, &mut html);
+            assert!(html.contains(&crate::rich_doc::unreadable_phrase()));
+            assert!(!html.contains("Secret") && !html.contains("ref-id"));
+        }
     }
 
     #[test]

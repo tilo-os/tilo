@@ -198,6 +198,22 @@ tilo_test_env::scenario! {
         }
     }
 
+    phase a_reply_groups_tasks_and_separates_the_next_set_of_steps;
+    {
+        let mut editor = page(vec![
+            Block::checklist(0, true, "Reviewed"),
+            Block::checklist(0, false, "Pending"),
+            Block::numbered(0, "Install"),
+            Block::numbered(0, "Restart"),
+        ]).with_read_only(true);
+        lay_out_and_draw(&mut editor, &Theme::dark());
+        let gap = |index: usize| {
+            let (above, height) = editor.blocks[index - 1].line.first_row_band();
+            editor.blocks[index].line.first_row_band().0 - above - height
+        };
+        assert!(gap(2) > gap(1) && gap(2) > gap(3));
+    }
+
     phase consecutive_list_items_sit_closer_than_paragraphs;
     {
         let theme = Theme::dark();

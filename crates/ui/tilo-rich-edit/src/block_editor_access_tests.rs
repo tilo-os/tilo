@@ -67,3 +67,65 @@ fn block_rows_are_named_items_a_reader_opens_and_a_checklist_it_ticks() {
         "ticking the box is the same edit a press on it makes"
     );
 }
+
+#[test]
+fn a_read_only_reply_exposes_list_markers_without_enabling_task_edits() {
+    use tilo_ui_graph::rich::{Attr, Block as RichBlock, RichText};
+
+    let mut editor = BlockEditor::new().with_read_only(true);
+    editor.show_rich_text(&RichText {
+        blocks: vec![
+            RichBlock {
+                kind: "task".into(),
+                text: "Send the notes".into(),
+                ..RichBlock::default()
+            },
+            RichBlock {
+                kind: "task".into(),
+                text: "Book the room".into(),
+                attrs: [("checked".into(), Attr::Bool(true))].into(),
+                ..RichBlock::default()
+            },
+            RichBlock {
+                kind: "numbered".into(),
+                text: "First".into(),
+                ..RichBlock::default()
+            },
+            RichBlock {
+                kind: "bullet".into(),
+                text: "Details".into(),
+                ..RichBlock::default()
+            },
+        ],
+        ..RichText::default()
+    });
+    assert!(matches!(
+        editor.blocks()[2].kind,
+        BlockKind::Numbered { .. }
+    ));
+    assert!(matches!(editor.blocks()[3].kind, BlockKind::Bullet { .. }));
+    let node = Widget::accessibility(&editor).expect("reply");
+    let boxes: Vec<_> = node
+        .children
+        .iter()
+        .flat_map(|row| &row.children)
+        .filter(|child| child.role == tilo_ui_base::a11y::Role::Checkbox)
+        .collect();
+    assert_eq!(boxes.len(), 2);
+    for (index, item) in boxes.iter().enumerate() {
+        assert_eq!(item.state.checked, Some(index == 1));
+        assert!(item.state.read_only && !item.state.focusable);
+        assert!(item.action_target.is_none());
+        let target = format!("notes.block-check:{}", editor.blocks()[index].id);
+        let mut doc = AutoCommit::new();
+        assert!(!Widget::perform_semantic_action(
+            &mut editor,
+            &target,
+            &tilo_ui_base::a11y::Action::ToggleCheck,
+            &mut tilo_ui_base::widget::Edits::lend(&mut doc),
+            &automerge::ROOT,
+        ));
+        assert_eq!(editor.try_toggle_check(index), None);
+    }
+    assert!(editor.take_pending_semantic_ops().is_empty());
+}

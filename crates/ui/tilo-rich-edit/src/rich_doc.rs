@@ -919,6 +919,23 @@ pub(crate) fn read_view(
     reading: &Reading,
 ) -> BlockView {
     let mut view = view_of(block, paragraph_place(index));
+    // The read-only renderer accepts both explicit list kinds and the
+    // document's attributed list items. Leave the stored blocks untouched.
+    match block.kind.as_str() {
+        "task" => {
+            view.kind = "list_item".into();
+            view.attrs
+                .entry("checked".into())
+                .or_insert(tilo_doc::AttrVal::Bool(false));
+        }
+        "numbered" => {
+            view.kind = "list_item".into();
+            view.attrs
+                .insert("ordered".into(), tilo_doc::AttrVal::Bool(true));
+        }
+        "bullet" => view.kind = "list_item".into(),
+        _ => {}
+    }
     relabel(&mut view, |name, value, run| match name {
         REFERENCE_MARK | EMBED_MARK => rich.embed(value).map(|embed| reference_label(embed, run)),
         TIME_MARK => InlineTime::of_mark(value)

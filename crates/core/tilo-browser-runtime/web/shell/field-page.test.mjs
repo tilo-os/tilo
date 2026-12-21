@@ -10932,7 +10932,7 @@ test('reply checklists align wrapped lines, preserve numbering and keep intentio
       return ['ltr','rtl'].map(dir => {
         const title = dir === 'rtl' ? 'مراجعة ملاحظات الإصدار قبل اجتماع الفريق يوم الجمعة' :
           'Check the shortcuts with the team before the Friday release';
-        const task = '<li><input type="checkbox" class="w-reading-check" disabled checked> ' + title + '</li>';
+        const task = '<li><label><input type="checkbox" class="w-reading-check" disabled checked> ' + title + '</label></li>';
         app.setReading('thread','<article class="w-reading" style="width:176px" dir="'+dir+'">' +
           '<h2>Friday</h2><p></p><ul>'+task+'<li>Notes</li></ul><p></p><ol>'+task+'</ol>' +
           '<p></p><p></p><p>Later</p></article>');
@@ -10943,7 +10943,7 @@ test('reply checklists align wrapped lines, preserve numbering and keep intentio
           const lines = [...range.getClientRects()].filter(r => r.width);
           const edge = dir === 'rtl' ? 'right' : 'left';
           const rect = box.getBoundingClientRect();
-          return lines.length > 1 && lines.every(r => Math.abs(r[edge]-lines[0][edge]) < 1 &&
+          return box.labels[0].innerText.trim() === title && lines.length > 1 && lines.every(r => Math.abs(r[edge]-lines[0][edge]) < 1 &&
             (dir === 'rtl' ? r.right < rect.left : r.left > rect.right)) &&
             Math.abs(rect.top + rect.height/2 - lines[0].top - lines[0].height/2) < 3;
         });

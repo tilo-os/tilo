@@ -1810,6 +1810,9 @@ impl BlockEditor {
     }
 
     pub fn set_read_only(&mut self, read_only: bool) {
+        if self.read_only != read_only && self.compact_paragraph_spacing {
+            self.restack();
+        }
         self.read_only = read_only;
         if read_only {
             Self::set_focus(self, false);
@@ -4251,8 +4254,15 @@ impl BlockEditor {
         if let Some(checked) = checked {
             let mut checkbox = AccessNode::new(Role::Checkbox)
                 .with_name(name.clone())
-                .with_action_target(format!("notes.block-check:{}", block.id))
-                .with_state(AccessState::new().checked(checked).focusable(true));
+                .with_state(
+                    AccessState::new()
+                        .checked(checked)
+                        .read_only(read_only)
+                        .focusable(!read_only),
+                );
+            if !read_only {
+                checkbox = checkbox.with_action_target(format!("notes.block-check:{}", block.id));
+            }
             if let Some(bounds) = self.checklist_box_rect(block) {
                 checkbox = checkbox.with_bounds(bounds);
             }
@@ -5515,6 +5525,9 @@ impl BlockEditor {
     }
 
     pub fn try_toggle_check(&mut self, idx: usize) -> Option<bool> {
+        if self.read_only {
+            return None;
+        }
         self.note_edit_anywhere();
         self.begin_edit();
         let b = self.blocks.get_mut(idx)?;
@@ -9042,17 +9055,6 @@ impl BlockEditor {
         let code_headers: Vec<f64> = (0..self.blocks.len())
             .map(|index| code_header_height(&self.blocks, index, self.text_scale))
             .collect();
-        let is_list_item: Vec<bool> = self
-            .blocks
-            .iter()
-            .scan(false, |in_list, block| {
-                *in_list = block.kind.supports_indent()
-                    || (*in_list
-                        && matches!(block.kind, BlockKind::Paragraph)
-                        && block.indent() > 0);
-                Some(*in_list)
-            })
-            .collect();
         self.stack_boxes.clear();
         let embeds: Vec<bool> = self
             .blocks
@@ -9086,6 +9088,7 @@ impl BlockEditor {
         let space_after_above: Vec<Option<f32>> =
             looks.iter().map(|(look, _)| look.space_after).collect();
         let prose_leading = theme.text(TextRole::Body).line_height;
+        let mut previous_marker = None;
         for (i, b) in self.blocks.iter_mut().enumerate() {
             let (look, run_look) = looks.get(i).cloned().unwrap_or_default();
             b.line.set_run_look(run_look);
@@ -9208,17 +9211,27 @@ impl BlockEditor {
                 || i.checked_sub(1)
                     .and_then(|previous| embeds.get(previous).copied())
                     .unwrap_or(false);
-            // The items of one list are one unit: each sits half a paragraph
-            // gap from the one before, while the list as a whole keeps the
-            // paragraph gap from the prose around it.
-            let list_item_pair = is_list_item[i]
-                && i.checked_sub(1)
-                    .is_some_and(|previous| is_list_item[previous]);
-            let rhythm = &theme.tokens.spacing.rhythm;
-            let paragraph_gap = if self.compact_paragraph_spacing {
-                rhythm.tight
+            // A new top-level marker starts a group. Nested items and
+            // indented continuation paragraphs stay with their parent.
+            let marker = if b.kind.supports_indent() {
+                Some((b.indent(), std::mem::discriminant(&b.kind)))
+            } else if matches!(b.kind, BlockKind::Paragraph) && b.indent() > 0 {
+                previous_marker
             } else {
-                rhythm.related
+                None
+            };
+            let list_item_pair =
+                previous_marker
+                    .zip(marker)
+                    .is_some_and(|((above, before), (depth, current))| {
+                        above != 0 || depth != 0 || before == current
+                    });
+            previous_marker = marker;
+            let rhythm = &theme.tokens.spacing.rhythm;
+            let item_gap = if self.compact_paragraph_spacing && !self.read_only {
+                rhythm.tight / 2.0
+            } else {
+                rhythm.related / 2.0
             };
             stack_box.margin_top = if i == 0 || b.soft_break || continues_code_block {
                 0.0
@@ -9231,7 +9244,7 @@ impl BlockEditor {
             } else if heading_below {
                 rhythm.tight * theme.text_scale
             } else if list_item_pair {
-                paragraph_gap / 2.0 * theme.text_scale
+                item_gap * theme.text_scale
             } else if compact_paragraph_pair {
                 rhythm.tight * theme.text_scale
             } else {
@@ -11772,6 +11785,9 @@ impl Widget for BlockEditor {
             return handled;
         }
         if let Some(id) = target.strip_prefix("notes.block-check:") {
+            if self.read_only {
+                return false;
+            }
             let Some(index) = self.blocks.iter().position(|block| block.id == id) else {
                 return false;
             };
