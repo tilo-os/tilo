@@ -2739,8 +2739,8 @@ pub(crate) mod tests {
                 (width, height),
                 tilo_ui_base::Theme::light(),
                 None,
-                // Today excludes the July 2 step at capture time. The project groups
-                // both dates and keeps the later step beside its own day's heading.
+                // Today excludes the July 2 step at capture time. The project
+                // includes both dates, grouped on desktop and inline on phones.
                 &["home.chosen=project:Move flat".to_owned()],
             )
             .expect("the scenario stages");
@@ -2749,12 +2749,14 @@ pub(crate) mod tests {
                 // The scenario answers with the task, which a narrow window shows in front of the
                 // list: the shell's back reads the list it stands over.
                 back_to_the_list(&mut staged, (width, height));
-                a_step_due_another_day_stands_at_its_lists_first_level(&staged);
+                check_project_step_columns(&staged, width, height);
                 // A window too narrow for the list and the item at once: the task's row opens its
                 // page in front of the list, and the steps stand in the page.
                 let id = super::super::button_named(&staged.harness().inspection().root, task)
                     .expect("the task's row is a row of the list");
                 staged.press(&id, false).expect("the row presses");
+            } else {
+                check_project_step_columns(&staged, width, height);
             }
             let root = &staged.harness().inspection().root;
             let heading = named(
@@ -2786,17 +2788,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// A step the sort put under another day's heading stands on the level its list starts at, and
-    /// says which task it is a step of: indented, it would stand under a row that is not there, and
-    /// the person reading the day could not tell what it belongs to.
-    ///
-    /// `staged` is the tasks app's "a task that is late" at 390×844 in the light theme, laid out
-    /// once and not yet pressed: this reads it and leaves it as it stood.
-    fn a_step_due_another_day_stands_at_its_lists_first_level(staged: &Staged) {
-        let (width, height) = (390_u32, 844_u32);
-        // A step due the day its task is due keeps its place under
-        // it; one due another day opens the group its own day
-        // heads.
+    /// A phone lists each step under its task with any differing due date inline.
+    /// In day groups a step separated from its task must name it and start a new branch.
+    fn check_project_step_columns(staged: &Staged, width: u32, height: u32) {
         let task = "Call the landlord about the boiler";
         let same_day = "Find the last service date";
         let other_day = "Book the engineer's visit";
@@ -2818,6 +2812,15 @@ pub(crate) mod tests {
              {nested} against {top}"
         );
         let (row, found) = row_of(other_day);
+        if width <= 390 {
+            assert_eq!(found, nested, "steps stay together in the compact project");
+            let said = spoken(row);
+            assert!(
+                said.contains("Today"),
+                "the step says its own date: {said:?}"
+            );
+            return;
+        }
         assert_eq!(
             found, top,
             "a step another day's heading opens stands at the first level of its list at \
