@@ -3251,7 +3251,17 @@ impl Widget for Button {
             );
             return;
         }
-        let (label, hint) = self.content();
+        // Returning from a detail page can restore a header action before
+        // its row has refitted the label. Honour the square slot even on
+        // that first paint, keeping the full name for measurement and speech.
+        let (label, hint) = if self.header_action
+            && self.icon.is_some()
+            && self.rect.width() <= self.rect.height() + 0.5
+        {
+            (String::new(), None)
+        } else {
+            self.content()
+        };
         // The app's primary action says its whole words: where the box it stands in holds them
         // but not the key hint beside them, the hint gives way rather than the words it stands
         // beside.
