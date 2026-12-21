@@ -3450,69 +3450,73 @@ view model_controls(ag: workspace.Agent, place: State<Text>) {
                         let chat_models = if provider.models.any(m -> m.tool_calling) {
                             provider.models.filter(m -> m.tool_calling)
                         } else { provider.models }
-                        row(gap: .related, align: .center) {
-                            if provider.icon != .none {
-                                ui.Icon(provider.icon)
+                        stack(gap: .tight) {
+                            row(gap: .related, align: .center) {
+                                if provider.icon != .none {
+                                    ui.Icon(provider.icon)
+                                }
+                                ui.Text(provider.name, role: .label, lines: 1, truncate, fill)
                             }
-                            ui.Text(provider.name, role: .label, lines: 1, truncate, fill)
-                        }
-                        if not chat_models.is_empty() {
-                            for m in chat_models {
-                                let current = active_provider?.id == .some(provider.id)
-                                    and (active_model == m.id or active_model == m.label)
-                                ui.ListRow(
-                                    m.label,
-                                    secondary: model_subtitle(m),
-                                    selected: current,
-                                    wrap_title: true,
-                                ) {
-                                    trailing: {
-                                        if current {
-                                            ui.Icon(.check, size: .small)
+                            if not chat_models.is_empty() {
+                                for m in chat_models {
+                                    let current = active_provider?.id == .some(provider.id)
+                                        and (active_model == m.id or active_model == m.label)
+                                    ui.ListRow(
+                                        m.label,
+                                        secondary: model_subtitle(m),
+                                        selected: current,
+                                        wrap_title: true,
+                                    ) {
+                                        trailing: {
+                                            if current {
+                                                ui.Icon(.check, size: .small)
+                                            }
+                                        }
+                                        on activate: if ag.model != .none {
+                                            models
+                                                .set_default(
+                                                    provider: provider.id,
+                                                    model: m.id,
+                                                )
+                                                .then(
+                                                    workspace.set_agent_model(
+                                                        workspace.agents,
+                                                        agent: ag.id,
+                                                        model: .none,
+                                                    ),
+                                                )
+                                                .then(
+                                                    set(refresh_note, ""),
+                                                )
+                                        } else {
+                                            models
+                                                .set_default(
+                                                    provider: provider.id,
+                                                    model: m.id,
+                                                )
+                                                .then(
+                                                    set(refresh_note, ""),
+                                                )
                                         }
                                     }
-                                    on activate: if ag.model != .none {
-                                        models
-                                            .set_default(
-                                                provider: provider.id,
-                                                model: m.id,
-                                            )
-                                            .then(
-                                                workspace.set_agent_model(
-                                                    workspace.agents,
-                                                    agent: ag.id,
-                                                    model: .none,
-                                                ),
-                                            )
-                                            .then(
-                                                set(refresh_note, ""),
-                                            )
-                                    } else {
-                                        models
-                                            .set_default(
-                                                provider: provider.id,
-                                                model: m.id,
-                                            )
-                                            .then(
-                                                set(refresh_note, ""),
-                                            )
-                                    }
                                 }
-                            }
-                        } else {
-                            ui.ListRow(
-                                std.say("Load models"),
-                                secondary: std.say("Fetch live catalog from {provider.name}"),
-                                icon: .refresh,
-                            ) {
-                                on activate: {
-                                    let listed = models.refresh_models(provider: provider.id)
-                                    set(
-                                        refresh_note,
-                                        if listed.problem != .none {
-                                            std.say("Couldn't refresh models for {provider.name}")
-                                        } else { "" },
-                                    )
+                            } else {
+                                ui.ListRow(
+                                    std.say("Load models"),
+                                    secondary: std.say("Fetch live catalog from {provider.name}"),
+                                    icon: .refresh,
+                                ) {
+                                    on activate: {
+                                        let listed = models.refresh_models(provider: provider.id)
+                                        set(
+                                            refresh_note,
+                                            if listed.problem != .none {
+                                                std.say(
+                                                    "Couldn't refresh models for {provider.name}",
+                                                )
+                                            } else { "" },
+                                        )
+                                    }
                                 }
                             }
                         }

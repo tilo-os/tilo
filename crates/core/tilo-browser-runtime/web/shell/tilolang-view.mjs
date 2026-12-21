@@ -8219,6 +8219,75 @@ export function mountTilolangApp({
   /** Cursor anchor for right-click `.w-ctx-popup` menus, cleared on close/toggle. */
   let ctxMenuAnchor = null;
 
+  // The catalogue owns its scroll. Moving through models must leave the
+  // document and the draft where they are, including in a zoomed window.
+  function revealChoice(choice, center = false) {
+    const list = choice.closest('.w-popover-body > .w-col > .w-scroll');
+    if (!list) return;
+    const clip = list.getBoundingClientRect();
+    const scale = clip.height / list.offsetHeight;
+    if (!scale) return;
+    const item = choice.getBoundingClientRect();
+    const start = (item.top - clip.top) / scale;
+    const end = (item.bottom - clip.top) / scale;
+    const top = parseFloat(doc.defaultView.getComputedStyle(list).scrollPaddingTop) || 0;
+    const bottom = list.clientHeight - 3;
+    if (start >= top && end <= bottom) return;
+    const to = center && end - start < bottom - top ? (start + end - top - bottom) / 2
+      : start < top || end - start > bottom - top ? start - top : end - bottom;
+    list.scrollTop += to;
+  }
+
+  // Like a native choice list, typing moves focus without committing.
+  // Scope the prefix to the open panel so it never follows a later picker.
+  const choicePrefixes = new WeakMap();
+  function moveChoice(ev) {
+    if (ev.altKey || ev.metaKey || ev.ctrlKey ||
+        !ev.target.matches('button[data-a=menu_toggle], .w-list-row[data-ev=activate]')) return;
+    const wrap = ev.target.closest('.w-docked-foot .w-menu-wrap.open');
+    const popup = wrap?.querySelector(':scope > .w-popover-body');
+    if (!popup) return;
+    const arrows = ['ArrowDown','ArrowUp','Home','End'].includes(ev.key);
+    if (arrows ? ev.shiftKey : ev.key.length !== 1 || !ev.key.trim()) return;
+    const choices = [...popup.querySelectorAll('.w-list-row[data-ev=activate][tabindex="0"]')];
+    if (!choices.length) return;
+    const at = choices.indexOf(ev.target);
+    let choice;
+    if (arrows) {
+      choicePrefixes.delete(popup);
+      const step = ev.key === 'ArrowDown' ? 1 : -1;
+      choice = ev.key === 'Home' ? choices[0] : ev.key === 'End' ? choices.at(-1)
+        : at >= 0 ? choices[(at + step + choices.length) % choices.length]
+        : choices.find(item => item.classList.contains('selected')) ?? choices.at(step > 0 ? 0 : -1);
+    } else {
+      const last = choicePrefixes.get(popup);
+      const letter = ev.key.toLocaleLowerCase();
+      const prefix = last && ev.timeStamp - last.time < 750 ? last.text : '';
+      // A shared provider prefix often precedes the distinguishing word.
+      const match = (text, first) => {
+        for (let i = 0; i < choices.length; i++) {
+          const row = choices[(first + i) % choices.length];
+          const name = (row.querySelector('.w-row-title') ?? row).textContent.trim().toLocaleLowerCase();
+          if (name.startsWith(text) || name.includes(' ' + text)) return row;
+        }
+      };
+      let text = prefix + letter;
+      choice = match(text, prefix ? Math.max(0, at) : at + 1);
+      if (!choice && prefix) {
+        text = letter;
+        choice = match(text, at + 1);
+      }
+      if (!choice) {
+        choicePrefixes.delete(popup);
+        return;
+      }
+      choicePrefixes.set(popup, {text, time:ev.timeStamp});
+    }
+    ev.preventDefault();
+    choice.focus({preventScroll:!!choice.closest('.w-popover-body > .w-col > .w-scroll')});
+    revealChoice(choice);
+  }
+
   // Only open panels need geometry tracking. A draft can wrap or a reply
   // can scroll under the header without another app render.
   const panels = new Map();
@@ -8226,14 +8295,17 @@ export function mountTilolangApp({
     const draft = !!popover.closest('.w-docked-foot');
     const composer = draft && row.matches('.w-row:has(> textarea.w-rich-input) + .w-row')
       ? row.parentElement : null;
+    const viewport = doc.defaultView.visualViewport;
+    let listHeight;
     const place = () => {
       const area = pane.getBoundingClientRect();
       // In landscape the tools sit alongside the field. The whole composer
       // then positions the popup, even as the field grows to several lines.
       const base = composer && popover.offsetParent === composer ? composer : row;
       const anchor = base.getBoundingClientRect();
-      const top = Math.max(0, area.top);
-      const bottom = Math.min(doc.defaultView.innerHeight, area.bottom);
+      const offset = viewport?.offsetTop ?? 0;
+      const top = Math.max(offset, area.top);
+      const bottom = Math.min(offset + (viewport?.height ?? doc.defaultView.innerHeight), area.bottom);
       if (anchor.bottom <= top || anchor.top >= bottom) {
         popover.style.visibility = 'hidden';
         return;
@@ -8245,11 +8317,11 @@ export function mountTilolangApp({
       const below = (bottom - anchor.bottom) / scale - 6;
       // Include rows hidden inside a scrolled catalogue so growing the
       // pane restores the same panel size as opening it at that size.
-      const list = composer && popover.querySelector(':scope > .w-col > .w-scroll');
+      const list = composer ? popover.querySelector(':scope > .w-col > .w-scroll') : null;
       const hidden = list ? list.scrollHeight - list.clientHeight : 0;
       const needed = Math.min(360, popover.scrollHeight + 2 + hidden);
       const flipped = popover.hasAttribute('data-flipped');
-      const flip = draft ? below >= needed
+      const flip = draft ? below >= needed || (above < needed && below > above)
         : above >= needed && below >= needed ? flipped : below > above;
       const room = Math.max(0, (flip ? below : above) - (composer ? 4 : 0));
       // Clear the entire draft whenever it fits. On a short screen allow
@@ -8258,7 +8330,10 @@ export function mountTilolangApp({
       if (composer && base === row) {
         const box = composer.getBoundingClientRect();
         const inset = (flip ? box.bottom - anchor.bottom : anchor.top - box.top) / scale;
-        clearance = Math.max(0, Math.min(inset, room - needed - 1));
+        // A scrolling catalogue can give up extra rows to keep the draft
+        // readable. Keep room for the heading, two choices and the footer.
+        const minimum = list ? Math.min(needed, 220) : needed;
+        clearance = Math.max(0, Math.min(inset, room - minimum - 1));
       }
       popover.style.visibility = '';
       popover.toggleAttribute('data-flipped', flip);
@@ -8268,6 +8343,13 @@ export function mountTilolangApp({
         // show. Keep the cap through a resize instead of toggling it off.
         popover.style.setProperty('--draft-clearance', clearance + 'px');
         popover.style.setProperty('--draft-room', Math.floor(room - clearance) + 'px');
+        if (list) {
+          const height = list.clientHeight;
+          list.toggleAttribute('data-pin-headings', height >= 96);
+          // Live updates must not pull a manual scroll back to the focused row.
+          if (height !== listHeight && list.contains(doc.activeElement)) revealChoice(doc.activeElement);
+          listHeight = height;
+        }
       } else {
         // Avoid changing layout on every pixel of scroll when the panel fits.
         popover.style.maxHeight = room >= needed ? '' : room + 'px';
@@ -8279,9 +8361,13 @@ export function mountTilolangApp({
     observer.observe(popover);
     const content = draft ? row.closest('.w-docked-foot') : row.closest('.w-vlist');
     if (content) observer.observe(content);
+    viewport?.addEventListener('resize', place);
+    viewport?.addEventListener('scroll', place);
     pane.addEventListener('scroll', place, {passive:true});
     return {pane, row, place, dispose() {
       observer.disconnect();
+      viewport?.removeEventListener('resize', place);
+      viewport?.removeEventListener('scroll', place);
       pane.removeEventListener('scroll', place);
     }};
   }
@@ -8470,13 +8556,7 @@ export function mountTilolangApp({
       if (!panel && popover.closest('.w-docked-foot')) {
         const list = popover.querySelector(':scope > .w-col > .w-scroll');
         const selected = list?.querySelector('.w-list-row.selected');
-        if (selected) {
-          const item = selected.getBoundingClientRect();
-          const clip = list.getBoundingClientRect();
-          if (item.bottom > clip.bottom || item.top < clip.top) {
-            list.scrollTop += item.top - clip.top - (clip.height - item.height) / 2;
-          }
-        }
+        if (selected) revealChoice(selected, true);
       }
     }
     for (const menu of surface.querySelectorAll('.w-menu-popup[data-menu-for], .w-menu-wrap.open > .w-menu-popup')) {
@@ -10966,24 +11046,8 @@ export function mountTilolangApp({
         return;
       }
     }
-    // Navigate choices from their trigger or a row. Leave editors and the
-    // footer in the regular tab order, including when a picker is open.
-    if (['ArrowDown','ArrowUp','Home','End'].includes(ev.key) &&
-        !ev.altKey && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey &&
-        ev.target.matches('button[data-a=menu_toggle], .w-list-row[data-ev=activate]')) {
-      const wrap = ev.target.closest('.w-docked-foot .w-menu-wrap.open');
-      const choices = wrap?.querySelectorAll(':scope > .w-popover-body .w-list-row[data-ev=activate][tabindex="0"]');
-      if (choices?.length) {
-        ev.preventDefault();
-        const at = Array.prototype.indexOf.call(choices, ev.target);
-        const step = ev.key === 'ArrowDown' ? 1 : -1;
-        const index = ev.key === 'Home' ? 0 : ev.key === 'End' ? choices.length - 1
-          : at >= 0 ? (at + step + choices.length) % choices.length
-          : Array.prototype.findIndex.call(choices, item => item.classList.contains('selected'));
-        choices[index >= 0 ? index : step > 0 ? 0 : choices.length - 1].focus();
-        return;
-      }
-    }
+    moveChoice(ev);
+    if (ev.defaultPrevented) return;
     const menuEnd = (ev.key === 'Home' || ev.key === 'End') && ev.target.matches('button, summary')
       ? ev.target.closest('.w-menu-popup') : null;
     if (menuEnd || ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {

@@ -12196,6 +12196,68 @@ test('draft choices clear the field and open from its edge as the available spac
   await tab.evaluate('app.dispose()');
 });
 
+test('a long draft picker keeps the provider and keyboard choice visible above the phone keyboard', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  await phoneKeyboard(tab);
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:'reduce'}]});
+  const result = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady => app = mountTilolangApp({container:document.body, appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant', client:{onChanges() {}}, onReady}));
+    const provider = (name, selected) => '<div class="w-col"><div class="w-row">' + name + '</div>' +
+      ['Core','Light','Long','Fast','Lite','Plus','Pro'].map(label =>
+        '<div class="w-list-row interactive' + (selected === label ? ' selected' : '') + '" tabindex="0" data-ev="activate">' +
+          '<span class="w-row-title">' + name + ' ' + label + '</span></div>').join('') + '</div>';
+    app.setReading('thread','<main class="w-nav-main" style="flex:none;width:390px;height:620px">' +
+      '<div class="w-docked"><div class="w-docked-content">Reply</div><div class="w-docked-foot"><div class="w-col">' +
+      '<div class="w-row"><textarea class="w-input w-rich-input">My draft</textarea></div><div class="w-row">' +
+      '<div class="w-menu-wrap open"><button class="w-btn" data-a="menu_toggle">East Plus</button>' +
+      '<div class="w-popover-body" data-side="above"><div class="w-col"><div class="w-scroll">' +
+      '<div class="w-col">' + provider('West') + provider('East','Plus') + '</div></div>' +
+      '<hr class="w-rule"><div class="w-row"><button class="w-btn">Refresh</button></div>' +
+      '</div></div></div></div></div></div></div></main>');
+    await keyboard(780);
+    const popup = app.surface.querySelector('.w-popover-body');
+    const list = popup.querySelector('.w-scroll');
+    const trigger = popup.parentElement.querySelector(':scope > button[data-a=menu_toggle]');
+    const key = (key, options) => document.activeElement.dispatchEvent(
+      new KeyboardEvent('keydown', {key,bubbles:true,cancelable:true,...options}));
+    const visible = () => {
+      const choice = document.activeElement;
+      const heading = choice.parentElement.firstElementChild;
+      const box = el => el.getBoundingClientRect();
+      return box(heading).top >= box(list).top - 1 && box(heading).bottom <= box(choice).top + 1 &&
+        box(choice).bottom <= box(list).bottom + 1 && box(popup).top >= visualViewport.offsetTop &&
+        box(popup).bottom <= visualViewport.offsetTop + visualViewport.height;
+    };
+    const draft = app.surface.querySelector('.w-docked-foot > .w-col');
+    const idle = getComputedStyle(draft).boxShadow;
+    app.surface.querySelector('textarea').focus();
+    if (getComputedStyle(draft).boxShadow === idle) throw Error('Composer focus did not move to the field');
+    trigger.focus();
+    key('ArrowDown');
+    const selected = visible() && document.activeElement.textContent === 'East Plus' &&
+      popup.getBoundingClientRect().bottom < draft.getBoundingClientRect().top;
+    key('l');
+    key('o');
+    const jump = visible() && document.activeElement.textContent === 'West Long' &&
+      getComputedStyle(draft).boxShadow === idle && parseFloat(getComputedStyle(document.activeElement).outlineOffset) < 0;
+    const ignored = key('p',{ctrlKey:true}) && key('p',{isComposing:true}) && document.activeElement.textContent === 'West Long';
+    await keyboard(330,300);
+    const resized = visible();
+    key('End');
+    const end = visible() && document.activeElement.textContent === 'East Pro';
+    await keyboard(330,310);
+    const scrolled = visible();
+    const unchanged = list.querySelector('.selected').textContent === 'East Plus' && app.surface.querySelector('textarea').value === 'My draft';
+    app.dispose();
+    return {selected,jump,ignored,resized,end,scrolled,unchanged};
+  })()`);
+  assert.deepEqual(result, {selected:true,jump:true,ignored:true,resized:true,end:true,scrolled:true,unchanged:true});
+});
+
 test('a draft picker opens at the chosen model and keeps its actions in reach', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.send('Emulation.setDeviceMetricsOverride', {width:390, height:720, deviceScaleFactor:1, mobile:false});

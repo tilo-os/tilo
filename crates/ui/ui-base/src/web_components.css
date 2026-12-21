@@ -262,8 +262,9 @@ html, body {
     transition: border-color var(--tilo-fade) ease, box-shadow var(--tilo-fade) ease;
   }
 }
-.w-card:has(> .w-card-body > textarea.w-rich-input[data-submit]):focus-within,
-.w-docked-foot .w-col:has(> .w-row > textarea.w-rich-input):has(> .w-row + .w-row):focus-within {
+/* Pickers and tool buttons draw their own focus ring. */
+.w-card:has(> .w-card-body > textarea.w-rich-input[data-submit]:focus),
+.w-docked-foot .w-col:has(> .w-row > textarea.w-rich-input:focus):has(> .w-row + .w-row) {
   border-color: var(--tilo-focus);
   box-shadow: var(--draft-shadow), 0 0 0 3px color-mix(in srgb, var(--tilo-focus) 13%, transparent);
 }
@@ -428,6 +429,7 @@ html, body {
         & .w-row-sub { white-space: normal; overflow-wrap: anywhere; }
       }
     }
+    & .w-list-row:focus-visible { outline-offset: -2px; }
     /* Let the catalogue yield space before its actions. Shrinking the
        action row leaves its buttons overflowing into a second scroller. */
     & > .w-col:has(> .w-scroll) {
@@ -436,6 +438,21 @@ html, body {
         min-height: 48px;
         overscroll-behavior: contain;
         scrollbar-width: thin;
+        /* Keep a section's name with its choices while browsing a long
+           catalogue. Let the heading scroll away in a one-row viewport. */
+        &[data-pin-headings]:has(> .w-col > .w-col > .w-row:first-child + .w-list-row) {
+          scroll-padding-block: 36px 3px;
+          & > .w-col > .w-col > .w-row:first-child:has(+ .w-list-row) {
+            position: sticky; top: 0; z-index: 2;
+            background: var(--tilo-floating-ground);
+            box-shadow: 0 1px var(--tilo-border), 0 3px 3px var(--tilo-floating-ground);
+          }
+        }
+        & > .w-col > .w-col:has(> .w-list-row) {
+          gap: 3px !important;
+          & > .w-list-row { padding-block: 6px; }
+          & > .w-row:first-child { min-height: 30px; padding-inline: 8px; }
+        }
       }
       & > :not(.w-scroll) { flex: none; }
       & > .w-rule { margin: 0; }
