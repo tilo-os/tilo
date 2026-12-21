@@ -159,6 +159,17 @@ const BROUGHT_ALIGN: u64 = 1 << 20;
 const BROUGHT_TOO_BIG: &str =
     "The folders to bring along do not fit on this drive: choose fewer, or a larger drive.";
 
+// This is a directory in a tar archive, never a login or a shell argument.
+// Keep the spelling of the old profile, including spaces and Unicode.
+fn transfer_person(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 255
+        && name.trim() == name
+        && !name.starts_with('.')
+        && !name.contains(['/', '\\', ':'])
+        && !name.contains(char::is_control)
+}
+
 /// Stage `folders` of `person`'s home on `system` (`Windows`, `macOS` or `Linux`) under `root`
 /// to be brought on the installer medium. Each is a folder, under its own plain name, and no two
 /// share one.
@@ -175,7 +186,7 @@ pub fn stage_brought_folders(
     if !matches!(system, "Windows" | "macOS" | "Linux") {
         return Err(format!("{system} is no system Tilo brings folders from"));
     }
-    if !home_file_name_is_safe(person) {
+    if !transfer_person(person) {
         return Err(format!("{person:?} is not a plain account name"));
     }
     check_brought_folders(folders)?;
@@ -211,13 +222,24 @@ pub fn check_brought_folders(folders: &[PathBuf]) -> Result<(), String> {
             .and_then(|name| name.to_str())
             .filter(|name| !name.is_empty() && !name.starts_with('.'))
             .ok_or_else(|| format!("{} has no plain folder name", folder.display()))?;
-        if !folder.is_dir() {
+        let meta = fs::symlink_metadata(folder)
+            .map_err(|error| format!("Cannot open {}: {error}", folder.display()))?;
+        if meta.is_symlink() {
+            return Err(format!(
+                "Choose the folder itself instead of a link: {}",
+                folder.display()
+            ));
+        }
+        if !meta.is_dir() {
             return Err(format!("{} is not a folder", folder.display()));
         }
         if !names.insert(name.to_owned()) {
             return Err(format!("Two folders are called {name}: bring one of them"));
         }
-        if folder.to_str().is_none_or(|path| path.contains('\n')) {
+        if folder
+            .to_str()
+            .is_none_or(|path| path.contains(['\n', '\r']))
+        {
             return Err(format!("{} has no plain path", folder.display()));
         }
     }
@@ -291,7 +313,7 @@ pub fn this_person() -> Option<String> {
         .filter_map(std::env::var_os)
         .map(PathBuf::from)
         .find_map(|home| home.file_name()?.to_str().map(str::to_owned))
-        .filter(|name| home_file_name_is_safe(name))
+        .filter(|name| transfer_person(name))
 }
 
 /// One block of the tar stream: every header, and the unit a file's content is padded to.
@@ -311,9 +333,16 @@ impl Brought {
         let line = |file: &str| -> io::Result<String> {
             Ok(fs::read_to_string(dir.join(file))?.trim().to_owned())
         };
+        let person = line("person")?;
+        if !transfer_person(&person) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid transfer profile name",
+            ));
+        }
         Ok(Self {
             system: line("system")?,
-            person: line("person")?,
+            person,
             identity: line("identity")?.into(),
             folders: fs::read_to_string(dir.join("folders"))?
                 .lines()
@@ -399,6 +428,12 @@ fn stream_brought(
         while let Some((from, to)) = stack.pop() {
             let meta = fs::symlink_metadata(&from)?;
             if !meta.is_dir() || !owned(&meta, owner) {
+                if from == *folder {
+                    return Err(io::Error::other(format!(
+                        "The selected folder is no longer available: {}",
+                        from.display()
+                    )));
+                }
                 continue;
             }
             refuse_identity_dir(folder, &from).map_err(io::Error::other)?;
@@ -1137,7 +1172,7 @@ mod brought_tests {
         fs::write(documents.join("notes.txt"), b"notes").unwrap();
         std::os::unix::fs::symlink("/etc/passwd", documents.join("passwd")).unwrap();
         let stage = tempfile::tempdir().unwrap();
-        stage_brought_folders(stage.path(), "Windows", "ada", &[documents.clone()]).unwrap();
+        stage_brought_folders(stage.path(), "Windows", "Zoë García", &[documents.clone()]).unwrap();
         let drive = tempfile::tempdir().unwrap();
         let image_len = 3 << 20;
         let device_len = 64 << 20;
@@ -1177,10 +1212,13 @@ mod brought_tests {
             found.insert(path.trim_end_matches('/').to_owned(), text);
         }
         assert_eq!(found["brought-from"], "Windows\n");
-        assert_eq!(found["Users/ada/Documents/Taxes/2025.pdf"], "%PDF-1.7");
-        assert_eq!(found["Users/ada/Documents/notes.txt"], "notes");
+        assert_eq!(
+            found["Users/Zoë García/Documents/Taxes/2025.pdf"],
+            "%PDF-1.7"
+        );
+        assert_eq!(found["Users/Zoë García/Documents/notes.txt"], "notes");
         assert!(
-            !found.contains_key("Users/ada/Documents/passwd"),
+            !found.contains_key("Users/Zoë García/Documents/passwd"),
             "{found:?}"
         );
         let payload = pack_setup_handoff(stage.path()).unwrap();
@@ -1429,6 +1467,24 @@ mod brought_tests {
         assert!(!stage.path().join(BROUGHT_NOTE).exists());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_link_cannot_take_the_place_of_the_chosen_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let selected = home.path().join("Projects");
+        let moved = home.path().join("Archive");
+        fs::create_dir(&selected).unwrap();
+        let stage = tempfile::tempdir().unwrap();
+        let folders = std::slice::from_ref(&selected);
+        stage_brought_folders(stage.path(), "Linux", "李 明", folders).unwrap();
+        fs::rename(&selected, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &selected).unwrap();
+        assert!(brought_sizes(folders).is_err());
+        let device = medium(home.path(), 64 << 20);
+        assert!(embed_setup_handoff(&device, 3 << 20, 64 << 20, stage.path()).is_err());
+        assert!(!stage.path().join(BROUGHT_NOTE).exists());
+    }
+
     /// Only a folder under a plain name is staged, once, from a system Tilo brings folders from.
     #[test]
     fn only_plain_folders_are_staged() {
@@ -1438,6 +1494,21 @@ mod brought_tests {
         fs::create_dir_all(&one).unwrap();
         fs::create_dir_all(&two).unwrap();
         let stage = tempfile::tempdir().unwrap();
+        for person in [
+            "",
+            ".hidden",
+            "..",
+            "A/B",
+            "A\\B",
+            "C:drive",
+            "name\nother",
+            "name ",
+        ] {
+            assert!(
+                stage_brought_folders(stage.path(), "Windows", person, std::slice::from_ref(&one))
+                    .is_err()
+            );
+        }
         let twice =
             stage_brought_folders(stage.path(), "Linux", "ada", &[one.clone(), two]).unwrap_err();
         assert!(twice.contains("Two folders are called Photos"), "{twice}");
