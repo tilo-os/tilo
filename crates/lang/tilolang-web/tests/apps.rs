@@ -3471,7 +3471,15 @@ fn minimize_and_restore(width: u32, height: u32) {
         let opened: Json = serde_json::from_str(&tilolang_web::web_act(shell, &cmd.to_string()))
             .expect("open Window");
         let menu = body(&opened);
-        assert!(menu.contains(">Paste<") && menu.contains(">Select all<"));
+        assert!(menu.contains(">New window<") && menu.contains(">Search this window<"));
+        let edit = menu
+            .split_once(">Edit</span></summary>")
+            .and_then(|(_, rows)| rows.split_once("</details>"))
+            .expect("compact Edit menu")
+            .0;
+        for command in ["Undo", "Redo", "Cut", "Copy", "Paste", "Select all"] {
+            assert!(edit.contains(&format!(">{command}<")), "missing {command}");
+        }
         assert!(menu.contains(">History of this window<") && menu.contains(">Full screen<"));
         let command = menu
             .split("<button ")
