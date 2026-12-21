@@ -49,6 +49,19 @@ class InstalledDesktopTabs(unittest.TestCase):
             client.check_launch(store, 0, "App Store", ("Steam", "Only built for x86_64"))
         self.assertEqual(bus.call_count, 3)
 
+    def test_browser_replaces_its_field_before_the_first_frame_takes_focus(self):
+        browser = client.AtspiClient("fixture", "session@/duplicate")
+        frames = [{path: (client.ADDRESS_FIELD, [])} for path in ("/initial", "/mapped")]
+        with (
+            patch.object(client, "window_nodes", side_effect=frames),
+            patch.object(browser, "interfaces", return_value="org.a11y.atspi.EditableText"),
+            patch.object(browser, "call") as focus,
+            patch.object(browser, "focused", side_effect=lambda path: path == "/mapped"),
+            patch.object(client.time, "sleep"),
+        ):
+            client.wait_for_keyboard_focus(browser, client.ADDRESS_FIELD, 1)
+        focus.assert_called_with("/mapped", "org.a11y.atspi.Component.GrabFocus", check=False)
+
     def test_editor_failure_survives_a_blocked_close(self):
         with (
             patch.object(client, "package_id_for", return_value="so.tilo.notes"),

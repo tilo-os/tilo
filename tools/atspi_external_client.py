@@ -101,7 +101,6 @@ LAUNCH_TIMEOUT_SECONDS = 120
 PAGE_TITLE = "Tilo browser engine check"
 # Typing the address and starting the engine, under emulation on some jobs.
 PAGE_TIMEOUT_SECONDS = 300
-BROWSER_TREE_NODE_LIMIT = 512
 
 
 class CheckError(RuntimeError):
@@ -932,9 +931,11 @@ def close_app(pid: int) -> None:
         pass
 
 
-def wait_for_tree(client: AtspiClient, names: tuple[str, ...], subject: str) -> dict[str, str]:
+def wait_for_tree(
+    client: AtspiClient, names: tuple[str, ...], subject: str, *, timeout: float = START_TIMEOUT_SECONDS,
+) -> dict[str, str]:
     """Match all names in one frame of this window, including a page opened by Search."""
-    deadline = time.monotonic() + START_TIMEOUT_SECONDS
+    deadline = time.monotonic() + timeout
     latest: dict[str, str] = {}
     while time.monotonic() < deadline:
         try:
@@ -995,22 +996,6 @@ def serve_page(title: str) -> tuple[http.server.ThreadingHTTPServer, str, list[s
     return server, f"http://127.0.0.1:{server.server_address[1]}/", requests
 
 
-def wait_for_names(client: AtspiClient, names: tuple[str, ...], timeout: float) -> dict[str, str]:
-    deadline = time.monotonic() + timeout
-    latest: dict[str, str] = {}
-    while time.monotonic() < deadline:
-        try:
-            latest = client.tree(BROWSER_TREE_NODE_LIMIT)
-        except CheckError:
-            time.sleep(POLL_SECONDS)
-            continue
-        if all(client.named(latest, name) for name in names):
-            return latest
-        time.sleep(POLL_SECONDS * 4)
-    observed = ", ".join(sorted({value.strip() for value in latest.values() if value.strip()}))
-    raise CheckError(f"Browser never exposed {', '.join(names)}; it exposed: {observed}")
-
-
 ADDRESS_FIELD = "Address and search"
 
 
@@ -1026,26 +1011,26 @@ def wait_for_keyboard_focus(client: AtspiClient, field: str, timeout: float) -> 
     its window holds keyboard focus, so the focused state is the signal that
     real key presses will arrive."""
     deadline = time.monotonic() + timeout
-    target = None
+    previous = None
     while True:
-        if target is None:
-            try:
-                tree = client.tree(BROWSER_TREE_NODE_LIMIT)
-            except CheckError:
-                tree = {}
+        try:
             target = next(
-                (path for path, name in tree.items()
-                 if is_typing_target(client, path, property_text(name), field)),
+                (path for path, name in app_labels(client).items()
+                 if is_typing_target(client, path, name, field)),
                 None,
             )
             if target is not None:
-                client.call(target, "org.a11y.atspi.Component.GrabFocus", check=False)
-        if target is not None and client.focused(target):
-            return
+                if target != previous:
+                    client.call(target, "org.a11y.atspi.Component.GrabFocus", check=False)
+                if client.focused(target):
+                    return
+            previous = target
+            what = "not present" if target is None else "not focused"
+        except CheckError as error:
+            what = str(error)
         if time.monotonic() >= deadline:
-            what = "never appeared" if target is None else "never took keyboard focus"
-            raise CheckError(f"Browser's editable {field!r} {what}; "
-                            f"session log: {app_log('Browser')}")
+            raise CheckError(f"Browser's editable {field!r} in {client.root}: {what}; "
+                             f"session log: {app_log('Browser')}")
         time.sleep(POLL_SECONDS * 4)
 
 
@@ -1057,11 +1042,10 @@ def load_page(address: str, title: str) -> str:
         bus_name, pid = open_in_session(address, "Browser")
         client = AtspiClient(address, bus_name)
         try:
-            wait_for_names(client, (ADDRESS_FIELD,), START_TIMEOUT_SECONDS * 3)
             wait_for_keyboard_focus(client, ADDRESS_FIELD, START_TIMEOUT_SECONDS * 3)
             print(f"ready {url}", flush=True)
             try:
-                wait_for_names(client, (title,), PAGE_TIMEOUT_SECONDS)
+                wait_for_tree(client, (title,), "Browser", timeout=PAGE_TIMEOUT_SECONDS)
             except CheckError as error:
                 raise CheckError(
                     f"{error}; the page server saw {requests or 'no request'}; "
