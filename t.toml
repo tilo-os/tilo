@@ -12360,3 +12360,14 @@ python3 os/tests/installed_material_audit.py
 requires = ["arch=x86_64"]
 isolation = "vm"
 on = ["idle:120m", "stable", "dispatch"]
+
+[[check]]
+name = "finish-os-gen1"
+dispatch_inputs = { bundle = "" }
+egress = { to = ["0.0.0.0/0", "::/0"] }
+run = "bash tools/ci/publish/finish-gen1.sh"
+needs = ["signing-tools"]
+image = "registry.tilo.so/tilo/skopeo@sha256:7e735527d9d64c7456fc82d7f954c380b4a5dd1a8173115ce2ed7b3442ef36e0"
+outputs = ["/target/publish/os-release/index/digest", "/target/publish/os-release/index/*json"]
+on = ["dispatch"]
+id_token = ["registry.tilo.so"]
