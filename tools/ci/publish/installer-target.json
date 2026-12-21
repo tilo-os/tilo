@@ -1,1 +1,7 @@
-null
+{
+  "index": "sha256:325714b386de28d4050d6b4e4b66e371379bfb5b39f748c223912b42d7fe305d",
+  "source_revision": "3f7af92eef621a1d8365e3ef920a562d05ffcc7e",
+  "generation": 1,
+  "x86_64": "sha256:0efa63c5096f3073bd712b298eaa8307455ea8564e8cc5f7df9b08764698388b",
+  "aarch64": "sha256:52dfcd54450c9eedf6ea84dbf54fc366a479fc0f51f802f38f346adb74ff960a"
+}
