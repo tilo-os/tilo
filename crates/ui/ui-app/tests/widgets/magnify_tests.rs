@@ -1536,7 +1536,12 @@ fn the_mail_counter_leaves_more_of_the_enlarged_icon_visible() {
 
 #[test]
 fn switching_active_tiles_changes_only_paint_and_settles() {
-    for reduced in [false, true] {
+    for (theme, animates) in [
+        (Theme::light(), true),
+        (Theme::dark(), true),
+        (Theme::light().with_reduce_motion(true), false),
+        (Theme::high_contrast(), false),
+    ] {
         let props = |active| MagnifyProps {
             active,
             tile: Some("folder".into()),
@@ -1553,7 +1558,7 @@ fn switching_active_tiles_changes_only_paint_and_settles() {
             tilo_ui_app::State::new(),
             Row::new().push(Box::new(item)),
             (240, 100),
-            Theme::light().with_reduce_motion(reduced),
+            theme,
         );
         driver.hover_at(220., 80.);
         assert!(settle(&mut driver, &mut Vec::new()));
@@ -1567,7 +1572,7 @@ fn switching_active_tiles_changes_only_paint_and_settles() {
             driver.relayout();
             assert_eq!(
                 driver.with_widget_mut(|item: &mut Magnify| Widget::needs_animation_frame(item)),
-                Some(!reduced)
+                Some(animates)
             );
             assert!(settle(&mut driver, &mut Vec::new()));
             assert_eq!(driver.targets()["files"], start);

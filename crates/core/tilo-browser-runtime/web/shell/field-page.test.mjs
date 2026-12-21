@@ -5188,6 +5188,60 @@ test('crossing the gap above the shelf keeps the next raised app reachable', asy
   await tab.evaluate('pane.dispose()');
 });
 
+test('taskbar selection grows behind the artwork and stays distinct from focus in contrast mode', async t => {
+  const tab = await dockFixture(t);
+  await tab.evaluate(`(() => {
+    window.faces = [...document.querySelector('.w-drag-run').querySelectorAll('.w-magnify')].slice(0,2);
+    for (const face of faces) {
+      face.dataset.fixed = '';
+      face.style.setProperty('--grow', '0');
+      face.style.setProperty('--tilo-accent', 'royalblue');
+      face.style.setProperty('--tilo-focus', 'royalblue');
+    }
+    faces[0].querySelector('button').innerHTML += '<span class="w-badge tone-accent">3</span>';
+    faces[1].querySelector('button').innerHTML += '<span class="w-dot tone-warning"></span>';
+    window.hit = () => faces.map(face => face.querySelector('button').getBoundingClientRect().toJSON());
+    window.plate = () => getComputedStyle(faces[0], '::after');
+    window.idle = hit();
+  })()`);
+  const motion = await tab.evaluate(`(() => {
+    faces[0].dataset.active = '';
+    const animations = faces[0].getAnimations({subtree:true});
+    for (const animation of animations) {
+      animation.pause();
+      animation.currentTime = animation.effect.getTiming().duration / 2;
+    }
+    const mid = Number(plate().scale);
+    const visible = Number(plate().opacity);
+    for (const animation of animations) animation.finish();
+    return mid > 0 && mid < 1 && visible > 0 && visible < 1 &&
+      Number(plate().scale) === 1 && JSON.stringify(hit()) === JSON.stringify(idle);
+  })()`);
+  assert.equal(motion, true);
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  assert.equal(await tab.evaluate(`(() => {
+    delete faces[0].dataset.active;
+    return Number(plate().opacity) === 0 && !faces[0].getAnimations({subtree:true}).length;
+  })()`), true);
+  for (const [name,value] of [['prefers-contrast','more'], ['forced-colors','active']]) {
+    await tab.send('Emulation.setEmulatedMedia', {features:[{name,value}]});
+    assert.equal(await tab.evaluate(`(() => {
+      faces[0].dataset.active = '';
+      const other = faces[1].querySelector('button');
+      other.focus();
+      const rim = face => parseFloat(getComputedStyle(face, '::before').borderTopWidth);
+      return rim(faces[0]) > rim(faces[1]) && getComputedStyle(other).outlineStyle !== 'none' &&
+        JSON.stringify(hit()) === JSON.stringify(idle);
+    })()`), true, name);
+  }
+  assert.equal(await tab.evaluate(`faces.every(face => {
+    const button = face.querySelector('button');
+    const badge = getComputedStyle(button.lastElementChild);
+    return badge.backgroundColor !== getComputedStyle(button).backgroundColor &&
+      badge.backgroundColor !== badge.color && badge.boxShadow !== 'none';
+  })`), true);
+});
+
 test('fixed taskbar lights and lifts one face on focus and hover without moving the button', async t => {
   const tab = await dockFixture(t, undefined, {
     args: ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'],

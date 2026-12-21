@@ -1943,6 +1943,16 @@ html, body {
   transform: scale(calc(min(1, 1.125 / var(--dock-scale, 1)) / (1 + var(--dock-lift, 0))));
   pointer-events: none;
 }
+/* Forced colours flatten a dot into its button and remove the halo
+   around a count. Use the person's system ink and paper for both. */
+@media (forced-colors: active) {
+  .w-magnify > .w-btn.icon-only > :is(.w-badge, .w-dot) {
+    forced-color-adjust: none;
+    background: CanvasText;
+    color: Canvas;
+    box-shadow: 0 0 0 1.5px Canvas;
+  }
+}
 .w-btn.tile:hover:not(:disabled) { background: rgb(255 255 255 / 12%); }
 .w-btn.tile:active:not(:disabled) { background: rgb(0 0 0 / 14%); }
 :is(.w-btn.tile,.w-icon.app-tile,.w-icon.file-preview,.w-row-icon.file-preview) .tile-mark { width: 75%; height: 75%; flex: none; }
@@ -7558,21 +7568,36 @@ dialog.w-emoji-pane {
    and the outward running indicator in their original hit boxes. */
 .w-magnify.tiled { border-radius: max(28%, var(--tilo-control-radius, 8px)); }
 @media (forced-colors: none) and (prefers-contrast: no-preference) {
-  .w-magnify.tiled[data-active] {
+  /* The selected plate grows from behind the app. Keep it separate
+     from the hover wash so a reversal cannot dim or move the icon. */
+  .w-magnify.tiled:not([data-landing])::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -2;
+    border-radius: inherit;
+    pointer-events: none;
     --plate-ink: var(--tilo-accent-ink, var(--tilo-accent));
-    --plate-rim: inset 0 0 0 1px color-mix(in srgb, var(--plate-ink) 22%, transparent);
-    background-color: color-mix(in srgb, var(--plate-ink) 12%, transparent);
-    box-shadow: var(--plate-rim);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--plate-ink) 22%, transparent);
+    background-color: light-dark(color-mix(in srgb, var(--plate-ink) 11%, transparent),
+      color-mix(in srgb, var(--plate-ink) 20%, transparent));
+    opacity: 0;
+    scale: .82;
+    @media (prefers-reduced-motion: no-preference) {
+      transition: scale var(--tilo-move, 160ms) var(--tilo-settle, ease-out),
+        opacity var(--tilo-fade, 120ms) ease;
+    }
   }
+  .w-magnify.tiled[data-active]:not([data-landing])::after { opacity: 1; scale: 1; }
 }
 @media (hover: hover) and (forced-colors: none) and (prefers-contrast: no-preference) {
   .w-magnify.tiled[data-fixed][data-raised] {
-    box-shadow: var(--plate-rim, inset 0 0 0 1px transparent), inset 0 0 0 100px color-mix(in srgb, var(--tilo-text) 7%, transparent);
+    box-shadow: inset 0 0 0 100px color-mix(in srgb, var(--tilo-text) 7%, transparent);
   }
 }
 @media (hover: hover) and (prefers-reduced-motion: reduce) and (forced-colors: none) and (prefers-contrast: no-preference) {
   .w-magnify.tiled:not([data-landing]):hover {
-    box-shadow: var(--plate-rim, inset 0 0 0 1px transparent), inset 0 0 0 100px color-mix(in srgb, var(--tilo-text) 7%, transparent);
+    box-shadow: inset 0 0 0 100px color-mix(in srgb, var(--tilo-text) 7%, transparent);
   }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -7933,6 +7958,8 @@ dialog.w-emoji-pane {
 }
 @media (forced-colors: active), (prefers-contrast: more) {
   .w-icon.app-tile, .w-magnify.tiled::before { background: Canvas; border: 1px solid ButtonText; }
+  /* Keep the focus outline outside, even on the current app. */
+  .w-magnify.tiled[data-active]:not([data-landing])::before { border-width: 3px; }
 }
 
 .w-layer { position: relative; flex: 1; min-height: 0; height: 100%; display: flex; flex-direction: column; overflow: hidden; }

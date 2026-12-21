@@ -641,6 +641,15 @@ impl Magnify {
         use tilo_ui_base::motion::unit_opacity;
         use vello::peniko::Fill;
 
+        // A contrast theme uses a solid keyline on the artwork itself.
+        // Switch it immediately so the old and new item never look selected
+        // together, and avoid scheduling frames for an invisible wash.
+        let colors = &theme.tokens.colors;
+        if theme.colors_are_forced() || colors.palette.high_contrast {
+            self.selection.snap(f64::from(self.active));
+            self.selection_pending = false;
+            return;
+        }
         self.selection.set(
             f64::from(self.active),
             ControlChange::grow(theme.motion()),
@@ -652,16 +661,19 @@ impl Magnify {
         if (selected == 0.0 && hover == 0.0) || self.tile.is_none() || self.destination.is_some() {
             return;
         }
-        let colors = &theme.tokens.colors;
-        if theme.colors_are_forced() || colors.palette.high_contrast {
-            return;
-        }
         // Follow the outer silhouette of the app tile. Keep the rim inside
         // the hit box even when two adjacent items share a boundary.
         let side = self.rect.width().min(self.rect.height());
         let radius = (side * 0.28).max(f64::from(theme.tokens.radii.control));
         let plate = self.rect.to_rounded_rect(radius);
         if selected > 0.0 {
+            // Unfold the selection from behind the icon. Only the plate
+            // moves. The hover wash, running mark and target stay put.
+            let transform = transform
+                * vello::kurbo::Affine::scale_about(
+                    0.82 + 0.18 * f64::from(selected),
+                    self.rect.center(),
+                );
             let accent = colors.intent.accent_ink;
             let strength = if colors.palette.dark { 0.20 } else { 0.105 };
             scene.fill(
@@ -1144,6 +1156,23 @@ impl Widget for Magnify {
                 depth,
                 self.light_at,
             );
+            if self.active
+                && (theme.colors_are_forced() || theme.tokens.colors.palette.high_contrast)
+            {
+                // Inside the face, clear of the keyboard focus ring and
+                // the indicator on the shelf. The glyph paints on top.
+                let face = tilo_ui_base::icons::tile::surface(self.rect);
+                scene.stroke(
+                    &vello::kurbo::Stroke::new(2.5),
+                    ink,
+                    theme.tokens.colors.text_primary,
+                    None,
+                    &face
+                        .rect()
+                        .inset(-1.25)
+                        .to_rounded_rect(face.radii().top_left - 1.25),
+                );
+            }
         }
         self.child.draw_child(scene, ink, text, theme, &env);
     }
