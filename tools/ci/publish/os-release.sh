@@ -340,7 +340,7 @@ cmd_publish() {
   for a in x86_64 aarch64; do
     publish_tags "$dir/$a" "resume:gen{generation}-$a"
   done
-  publish_tags "$dir/index" 'once:gen{generation}' 'final:{version}' latest
+  TILO_PUBLISH_INDEX_ONLY=1 publish_tags "$dir/index" 'once:gen{generation}' 'final:{version}' latest
 }
 
 cmd_reproduce() {
