@@ -5191,13 +5191,16 @@ test('crossing the gap above the shelf keeps the next raised app reachable', asy
 test('taskbar selection grows behind the artwork and stays distinct from focus in contrast mode', async t => {
   const tab = await dockFixture(t);
   await tab.evaluate(`(() => {
-    window.faces = [...document.querySelector('.w-drag-run').querySelectorAll('.w-magnify')].slice(0,2);
-    for (const face of faces) {
+    // A fixed taskbar has no magnifying neighbours. Otherwise keyboard
+    // focus can move both measured buttons while the media query changes.
+    const tiles = [...document.querySelector('.w-drag-run').querySelectorAll('.w-magnify')];
+    for (const face of tiles) {
       face.dataset.fixed = '';
       face.style.setProperty('--grow', '0');
       face.style.setProperty('--tilo-accent', 'royalblue');
       face.style.setProperty('--tilo-focus', 'royalblue');
     }
+    window.faces = tiles.slice(0, 2);
     faces[0].querySelector('button').innerHTML += '<span class="w-badge tone-accent">3</span>';
     faces[1].querySelector('button').innerHTML += '<span class="w-dot tone-warning"></span>';
     window.hit = () => faces.map(face => face.querySelector('button').getBoundingClientRect().toJSON());
@@ -5225,10 +5228,13 @@ test('taskbar selection grows behind the artwork and stays distinct from focus i
   })()`), true);
   for (const [name,value] of [['prefers-contrast','more'], ['forced-colors','active']]) {
     await tab.send('Emulation.setEmulatedMedia', {features:[{name,value}]});
-    assert.equal(await tab.evaluate(`(() => {
+    await tab.evaluate(`(() => {
       faces[0].dataset.active = '';
+      faces[1].querySelector('button').focus();
+    })()`);
+    await settledDock(tab, false);
+    assert.equal(await tab.evaluate(`(() => {
       const other = faces[1].querySelector('button');
-      other.focus();
       const rim = face => parseFloat(getComputedStyle(face, '::before').borderTopWidth);
       return rim(faces[0]) > rim(faces[1]) && getComputedStyle(other).outlineStyle !== 'none' &&
         JSON.stringify(hit()) === JSON.stringify(idle);
