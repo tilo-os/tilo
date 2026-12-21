@@ -10199,14 +10199,14 @@ test('a selection keeps its controls in reach through scrolling, paging and chan
     stale:false, confirmed:'Copied'});
 });
 
-async function assistantReadingFixture(t) {
+async function assistantReadingFixture(t, browserOptions) {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `
     export default function init() {}
     export function web_open_app() { return JSON.stringify({ok:true, handle:1, body:'<div></div>'}); }
     export function web_set_reading(handle, key, body) { return JSON.stringify({ok:true, body}); }
     export function web_close_app() {}
-  `);
+  `, {}, browserOptions);
   return {css, tab};
 }
 
@@ -13566,6 +13566,51 @@ test('a finished answer hands focus to its own draft and keeps touch actions rea
     assert.deepEqual(state,[true,'Existing words',key==='reply',true]);
   }
   await tab.evaluate('app.dispose()');
+});
+
+test('short earlier answers share their byline with actions without narrowing the prose', async t => {
+  const {css, tab} = await assistantReadingFixture(t, {
+    args: ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'],
+  });
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    const answer = (text, caption='') => '<div class="w-list-item w-msg" data-agent="1">' +
+      '<div class="w-msg-head"><span class="w-msg-avatar"></span><span class="w-msg-author">' +
+      'Project assistant '.repeat(8) + '</span><time class="w-msg-time">11:59 PM</time></div>' +
+      '<article class="w-reading">' + text + '</article>' + caption +
+      '<div class="w-row"><button class="w-btn icon-only" data-icon="copy"></button>' +
+      '<button class="w-btn icon-only" data-icon="reply"></button></div><div class="w-part"></div></div>';
+    const show = text => app.setReading('chat','<div class="w-vlist" data-page-column data-dialogue>' +
+      answer(text, '<div class="w-row"><span class="role-caption truncate fill">Answered by GPT-5</span></div>') +
+      answer('<pre>let x = 1</pre>') + answer('Latest reply') + '</div>');
+    const boxes = () => [...document.querySelectorAll('.w-msg')].map(msg=>{
+      const rect = sel => msg.querySelector(sel).getBoundingClientRect();
+      const actions = rect('[data-icon="copy"]'), time = rect('time'), body = rect('article');
+      return actions.top >= body.bottom ? 'below' :
+        actions.bottom <= body.top && actions.top <= time.bottom && actions.bottom >= time.top &&
+        (actions.left >= time.right || actions.right <= time.left) &&
+        body.width === msg.getBoundingClientRect().width ? 'beside' : 'overlap';
+    });
+    show('The installer is ready.');
+    const list = document.querySelector('.w-vlist');
+    list.style.width = '580px';
+    const wide = boxes();
+    list.dir = 'rtl';
+    const rtl = boxes();
+    list.style.width = '320px';
+    const narrow = boxes();
+    show('Review the installer. '.repeat(30));
+    document.querySelector('.w-vlist').style.width = '580px';
+    const long = boxes();
+    app.dispose();
+    return {wide, rtl, narrow, long};
+  })()`);
+  const wide = ['beside','below','below'], narrow = ['below','below','below'];
+  assert.deepEqual(result, {wide, rtl:wide, narrow, long:narrow});
 });
 
 test('earlier Assistant actions appear in place on hover and keyboard focus', async t => {

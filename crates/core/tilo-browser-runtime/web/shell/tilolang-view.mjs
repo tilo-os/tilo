@@ -831,6 +831,9 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
         existing.dataset.k === next.dataset.k && existing.dataset.record === next.dataset.record) continue;
     if (attr === 'aria-busy' && existing.matches('textarea.w-rich-input[data-submit]') &&
         existing.dataset.record === next.dataset.record && existing.dataset.k === next.dataset.k) continue;
+    // The dialogue pass below updates this after patching the prose. Avoid
+    // invalidating every short byline twice as the latest answer streams.
+    if (attr === 'data-brief' && next.matches('.w-row:has(> button[data-icon="reply"])')) continue;
     if (attr === 'data-copied' && next.dataset.icon === 'copy' && existing.dataset.k === next.dataset.k) continue;
     if (attr === 'disabled' && existing.classList.contains('w-tool-page')) continue;
     if ((attr === 'data-paged' || attr === 'data-slots') && existing.classList.contains('document-tools')) continue;
@@ -9975,6 +9978,16 @@ export function mountTilolangApp({
     if (features.has('data-dialogue')) {
       for (const row of surface.querySelectorAll(messageActions)) {
         row.setAttribute('role', 'toolbar');
+        // Short prose can share the byline with its tools. Keep long
+        // replies, code and attached views actionable at their last line.
+        // Use the document here to avoid a synchronous layout per reply.
+        if (row.matches('.w-row') && row.parentElement.hasAttribute('data-agent')) {
+          const [head, body, after, tools] = row.parentElement.children;
+          const plain = after === row || (tools === row && after.matches('.w-row:has(> .role-caption.truncate)'));
+          row.toggleAttribute('data-brief', plain && head.matches('.w-msg-head') && body.matches('.w-reading') &&
+            body.childElementCount <= 3 && !body.querySelector('pre, table, img, li, br') &&
+            body.textContent.length <= 240);
+        }
         messageStop(row);
       }
     }
