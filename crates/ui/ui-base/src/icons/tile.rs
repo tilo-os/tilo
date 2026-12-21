@@ -104,6 +104,17 @@ fn tile_stops(
     ramps.each_ref().map(|ramp| ramp.hue(hue))
 }
 
+/// The same middle stop used on the app badge, for its window miniature.
+#[must_use]
+pub fn miniature_ink(theme: &crate::theme::Theme, identity: &str) -> Color {
+    let colors = &theme.tokens.colors;
+    if theme.colors_are_forced() || colors.palette.high_contrast {
+        colors.text_primary
+    } else {
+        tile_stops(tile_hue(identity), colors.palette.dark, identity)[1]
+    }
+}
+
 /// CSS gradient stops shared by the live dock and app thumbnails.
 pub fn write_stops(out: &mut String, identity: &str) {
     let hue = tile_hue(identity);

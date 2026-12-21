@@ -779,9 +779,17 @@ fn hover_front_minimize(shell: &mut StagedWindow) -> (f64, f64) {
 
 #[test]
 fn a_minimized_window_returns_from_its_own_dock_item() {
+    for (name, theme) in [
+        ("light", tilo_ui_base::Theme::light()),
+        ("dark", tilo_ui_base::Theme::dark()),
+    ] {
+        minimize_and_restore(name, theme);
+    }
+}
+
+fn minimize_and_restore(name: &str, mut theme: tilo_ui_base::Theme) {
     let previews = tilo_ui_window_widgets::Previews::new();
     let _preview_host = tilo_ui_window_widgets::window_preview::install(previews.clone());
-    let mut theme = tilo_ui_base::Theme::light();
     theme.reduce_motion = false;
     let mut shell = StagedWindow::staged("the macos preset", (1280, 800), theme);
     settle(&mut shell);
@@ -833,7 +841,7 @@ fn a_minimized_window_returns_from_its_own_dock_item() {
     assert_eq!(target.intersect(well), well);
     shell
         .harness
-        .render_png(&out.join("dock-minimized-light.png"));
+        .render_png(&out.join(format!("dock-minimized-{name}.png")));
     shell.harness.hover_at(target.center().x, target.center().y);
     settle(&mut shell);
     check_dock_spacing(&shell, 7);
@@ -841,7 +849,7 @@ fn a_minimized_window_returns_from_its_own_dock_item() {
     assert!(grown.width() > well.width(), "{well:?} -> {grown:?}");
     shell
         .harness
-        .render_png(&out.join("dock-minimized-hover-light.png"));
+        .render_png(&out.join(format!("dock-minimized-hover-{name}.png")));
     // The switcher's larger preview can temporarily take over this
     // same window without losing the current position of the dock.
     let switcher = Rect::new(250., 300., 570., 500.);

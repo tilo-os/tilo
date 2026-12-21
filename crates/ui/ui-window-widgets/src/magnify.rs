@@ -1111,15 +1111,27 @@ impl Widget for Magnify {
         {
             let mini = Miniature::new(self.rect);
             let hover = tilo_ui_base::motion::unit_opacity(self.painted_lift);
-            mini.paint(scene, transform, theme, hover);
+            mini.paint(scene, transform, theme, identity, hover);
             // The full button still handles input. Only its badge compresses,
             // leaving the compositor picture registered to the window frame.
+            // Scale the painted square, whose optical inset stops growing
+            // at large sizes. Keep the release pulse inside the gap below
+            // the live picture, even at maximum magnification.
+            let face = tilo_ui_base::icons::tile::surface(self.rect);
+            let extent = (0.38 * (1.0 - self.painted_compression)).min(0.40);
             let badge = transform
                 * vello::kurbo::Affine::translate(mini.badge - self.rect.center())
                 * vello::kurbo::Affine::scale_about(
-                    0.48 * (1.0 - self.painted_compression),
+                    extent * mini.side / face.rect().width().max(1.0),
                     self.rect.center(),
                 );
+            scene.stroke(
+                &vello::kurbo::Stroke::new(2.0 / extent.max(0.1)),
+                badge,
+                theme.tokens.colors.surfaces.raised,
+                None,
+                &face,
+            );
             self.light_at = self.shoulder();
             tilo_ui_base::icons::tile::lit_background(
                 scene,
@@ -1340,6 +1352,7 @@ impl Miniature {
         scene: &mut vello::Scene,
         transform: vello::kurbo::Affine,
         theme: &Theme,
+        identity: &str,
         hover: f32,
     ) {
         use vello::kurbo::{Circle, RoundedRect, Stroke};
@@ -1366,6 +1379,15 @@ impl Miniature {
             None,
             &body,
         );
+        let ink = tilo_ui_base::icons::tile::miniature_ink(theme, identity);
+        if !contrast && !theme.reduce_transparency {
+            let wash =
+                vello::peniko::Gradient::new_linear((frame.x0, frame.y0), (frame.x1, frame.y1))
+                    .with_stops(
+                        [ink.with_alpha(0.10 + 0.08 * hover), ink.with_alpha(0.)].as_slice(),
+                    );
+            scene.fill(Fill::NonZero, transform, &wash, None, &body);
+        }
         scene.stroke(
             &Stroke::new(1.),
             transform,
@@ -1407,7 +1429,11 @@ impl Miniature {
             scene.fill(
                 Fill::NonZero,
                 transform,
-                colors.border_standard,
+                if index == 0 || contrast {
+                    ink
+                } else {
+                    colors.text_dim.with_alpha(0.49)
+                },
                 None,
                 &RoundedRect::from_rect(line, 2.5 * unit),
             );
