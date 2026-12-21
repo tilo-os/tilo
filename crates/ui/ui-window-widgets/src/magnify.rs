@@ -99,18 +99,23 @@ impl DockPointer {
             return None;
         };
         let previous = self.last.replace(at)?;
-        if !dock.get_rect().contains(at) {
+        let bounds = dock.get_rect();
+        if !bounds.contains(at) {
             self.offset = 0.0;
             self.skew = 0.0;
             return None;
         }
         let horizontal = matches!(edge, ChromeEdge::Top | ChromeEdge::Bottom);
-        let distance = if horizontal {
-            at.x - previous.x
+        // Re-entry can be perpendicular to the shelf. Resolve the hit
+        // like a jump, but preserve the first move after keyboard focus
+        // (no previous pointer) as an ordinary handoff.
+        let distance = if !bounds.contains(previous) {
+            f64::INFINITY
+        } else if horizontal {
+            (at.x - previous.x).abs()
         } else {
-            at.y - previous.y
-        }
-        .abs();
+            (at.y - previous.y).abs()
+        };
         if distance > 0.0 {
             // Give the correction back as the pointer travels, never on
             // a timer while the reader is deciding whether to click.
@@ -794,6 +799,12 @@ impl Magnify {
         let target = self.target();
         let timing = ControlChange::magnify(self.motion);
         let previous = self.extra.target();
+        // When catching a displaced face mid-return, all of its
+        // neighbours contribute to the hit. Discard the unpainted
+        // retreat and its velocity before retargeting the whole run.
+        if jumping && previous == 0.0 && self.applied > 0.0 {
+            self.extra.snap(self.applied);
+        }
         if !jumping && target > 0.0 && previous > 0.0 && !timing.is_instant() {
             // A spring alone still shows the previous pointer position on
             // the frame that retargets it. Carry nearby movement into this

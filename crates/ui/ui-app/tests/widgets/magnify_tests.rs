@@ -373,14 +373,36 @@ fn jumping_to_a_displaced_shortcut_keeps_it_under_the_pointer() {
         // The outside of the displaced face can be beyond the centre
         // of another resting shortcut. Keep the actual hit throughout
         // the approach and through the click in both directions.
-        for (index, direction) in [(4, 1.0), (2, -1.0)] {
+        for (index, direction, returning) in [
+            (4, 1.0, false),
+            (2, -1.0, false),
+            (4, 1.0, true),
+            (2, -1.0, true),
+        ] {
             let middle = driver.targets()["t3"].center();
             driver.hover_at(middle.x, middle.y);
             assert!(settle(&mut driver, &mut Vec::new()));
             let name = format!("t{index}");
-            let face = driver.targets()[&name];
-            let point = face.center() + Vec2::new(direction * (face.width() / 2.0 - 3.0), 0.0);
-            let start = Instant::now();
+            let edge =
+                |rect: Rect| rect.center() + Vec2::new(direction * (rect.width() / 2.0 - 3.0), 0.0);
+            let mut start = Instant::now();
+            let (face, point) = if returning {
+                let x = edge(driver.targets()[&name]).x;
+                with_monotonic_time(start, || driver.hover_at(x, 4.0));
+                start += Duration::from_millis(16);
+                with_monotonic_time(start, || {
+                    // Aim at the face after the exit frame has actually
+                    // been painted. Return perpendicular to the shelf.
+                    driver.poll_frame().unwrap();
+                    let face = driver.targets()[&name];
+                    let point = edge(face);
+                    driver.hover_at(point.x, 4.0);
+                    (face, point)
+                })
+            } else {
+                let face = driver.targets()[&name];
+                (face, edge(face))
+            };
             with_monotonic_time(start, || driver.hover_at(point.x, point.y));
             for ms in [0, 16, 32, 48, 80, 128, 200, 400] {
                 with_monotonic_time(start + Duration::from_millis(ms), || {
