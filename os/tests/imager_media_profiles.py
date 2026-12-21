@@ -136,6 +136,11 @@ class MediaProfilesTests(unittest.TestCase):
                 result = self.package(arch)
                 sidecar.unlink()
                 self.assertEqual(result.returncode, 0, result.stderr)
+                archive = self.assets / f"tilo-installer-linux-{arch}.img.zst"
+                digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+                self.assertEqual(archive.with_suffix(".zst.sha256").read_text(), f"{digest}  {archive.name}\n")
+                fragment = json.loads((self.assets / f"catalog-{arch}.json").read_text())
+                self.assertEqual(fragment["archive_sha256"], digest)
             generic_out = self.root / "catalog-generic"
             result = self.catalog(generic_out)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -171,6 +176,41 @@ class MediaProfilesTests(unittest.TestCase):
             self.assertIn("provenance sidecar", result.stderr)
             self.assertFalse(self.assets.exists())
 
+    def test_release_rechecks_original_bytes_after_bundle_export(self):
+        self.packaging_fixture()
+        arch = os.uname().machine
+        disk = self.root / "disk.qcow2"
+        self.qcow.rename(disk)
+        sidecar = self.generic_sidecar(arch, disk)
+        digest = provenance.digest(disk)
+        (self.root / "disk.qcow2.sha256").write_text(f"{digest}  disk.qcow2\n")
+        (self.root / "source.json").write_text(json.dumps({
+            "architecture": arch, "source_image_digest": IMAGE_ID, "medium_file": disk.name,
+            "medium_sha256": digest, "media_provenance_sha256": provenance.digest(sidecar),
+        }))
+        repo = self.root / "repo"
+        exporter = repo / "os/dev/export-internal-bundle.sh"
+        exporter.write_text("""
+set -eu
+mkdir -p "$4/bundle"
+echo '{}' > "$4/internal-catalog-$2.json"
+if [[ -n $CHANGE ]]; then echo changed >> "$(dirname "$1")/$CHANGE"; fi
+""")
+        modprobe = self.root / "bin/modprobe"
+        modprobe.write_text("#!/bin/sh\nexit 0\n")
+        modprobe.chmod(0o755)
+        for change in ("", disk.name, f"tilo-installer-linux-{arch}.img.zst"):
+            with self.subTest(change=change):
+                result = subprocess.run(
+                    ["bash", str(repo / "tools/ci/publish/installer-release-medium.sh"),
+                     "--package", arch, str(self.root), str(self.assets)],
+                    env=self.env | {"CHANGE": change}, text=True, capture_output=True, timeout=15)
+                if change:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("do not match their own checksums", result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_corrupt_archive_never_gets_a_catalog_entry(self):
         self.packaging_fixture()
         self.generic_sidecar("aarch64")
@@ -183,6 +223,8 @@ class MediaProfilesTests(unittest.TestCase):
     def packaging_fixture(self):
         checkout = self.root / "repo"
         for relative in (
+            "tools/ci/publish/installer-release-medium.sh",
+            "tools/ci/publish/lib.sh", "tools/ci/publish/build-lib.sh",
             "apps/imager/packaging/package-install-medium.sh",
             "apps/imager/packaging/compress-raw.sh",
             "apps/imager/packaging/build-release-catalog.sh",

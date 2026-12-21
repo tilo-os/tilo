@@ -111,6 +111,7 @@ if [[ $mode == disk ]]; then
   exit 0
 fi
 
+archive=
 if [ -n "${TILO_INSTALLER_TARGET_OCI:-}" ]; then
   # A preloaded target's medium is written to a disk by the Windows host; the raw payload and
   # the internal bundle would package the same bytes again for a path that never reads them.
@@ -127,10 +128,9 @@ else
   catalog="catalog-$arch.json"
   [[ -s $out/$archive && -s $out/$archive.sha256 && -s $out/$catalog ]] \
     || die "the release payload is incomplete"
-  (cd "$out" && sha256sum --check --strict "$archive.sha256" >/dev/null) \
-    || die "the release payload does not match its checksum"
-  [[ $(jq -er '.archive_sha256' "$out/$catalog") == "$(sha256sum "$out/$archive" | awk '{print $1}')" ]] \
-    || die "the catalog names other bytes than the payload it ships"
+  archive_sha=$(jq -er '.archive_sha256' "$out/$catalog")
+  [[ $archive_sha =~ ^[0-9a-f]{64}$ && $(<"$out/$archive.sha256") == "$archive_sha  $archive" ]] \
+    || die "the catalog and checksum disagree about the release payload"
   [[ $(jq -er '.image_sha256' "$out/$catalog") =~ ^[0-9a-f]{64}$ ]] \
     || die "the catalog names no image"
   (cd "$out" && sha256sum "$catalog") > "$out/$catalog.sha256"
@@ -148,8 +148,15 @@ else
   printf 'TILO_INSTALLER_MEDIUM_TIMING phase=bundle seconds=%s\n' "$((SECONDS - started))"
 fi
 
-(cd "$out" && find . -type f ! -name artifacts.sha256 -printf '%P\n' | LC_ALL=C sort \
-  | while IFS= read -r file; do sha256sum "$file"; done) > "$out/artifacts.sha256"
+# Pin the two large files to the digests recorded by their producers.
+# The final read must match those original bytes, even after bundle export.
+(
+  cd "$out"
+  printf '%s  disk.qcow2\n' "$medium_sha"
+  if [[ -n $archive ]]; then printf '%s  %s\n' "$archive_sha" "$archive"; fi
+  find . -type f ! -path ./artifacts.sha256 ! -path ./disk.qcow2 ! -path "./$archive" -printf '%P\0' \
+    | xargs -0 -r sha256sum --
+) | LC_ALL=C sort -k2 > "$out/artifacts.sha256"
 (cd "$out" && sha256sum --check --strict artifacts.sha256 >/dev/null) \
   || die "the artifacts do not match their own checksums"
 printf 'built the %s installer release medium from %s\n' "$arch" "$source_digest"

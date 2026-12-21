@@ -50,7 +50,7 @@ image_size="$(stat -c %s "$raw")"
 image_sha256="$(bash "$(dirname "${BASH_SOURCE[0]}")/compress-raw.sh" "$raw" "$archive" --threads=0 --ultra -19)"
 archive_sha256="$(sha256sum "$archive" | awk '{print $1}')"
 archive_size="$(stat -c %s "$archive")"
-(cd "$out" && sha256sum "$(basename "$archive")") >"$archive.sha256"
+printf '%s  %s\n' "$archive_sha256" "${archive##*/}" >"$archive.sha256"
 rm -f "$raw"
 
 jq -n \
