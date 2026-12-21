@@ -107,11 +107,10 @@ fn a_task_marked_done_in_its_window_is_done_in_what_the_workspace_publishes() {
     );
     wait_drawn(&device, TASK);
 
-    // The box beside the task's title, by the words the window names it with, and the press a
-    // person makes on it.
-    let box_name = format!("Mark {TASK} done");
-    wait_drawn(&device, &box_name);
-    device.press(&box_name);
+    // Click the drawn box just as we clicked the entry. Activating it by
+    // name would ask as a program and could require the person's approval.
+    let checkbox = wait_drawn(&device, &format!("Mark {TASK} done"));
+    click(&device, &checkbox);
 
     // Every read the app publishes, asked as the person is, the way the walk reads it back: one
     // of them holds the task done.
