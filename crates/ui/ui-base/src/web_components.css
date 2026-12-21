@@ -5605,8 +5605,10 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   position: absolute; box-sizing: border-box; pointer-events: none; border-radius: var(--tilo-radius, 12px);
   border: 1.5px solid var(--tilo-accent); background: var(--tilo-selection-tint);
 }
-/* Let the window shadows fade across the gap above a floating dock. */
-.w-layer:has(> .w-map[data-fixed]),
+/* The desktop, its overlays and the edit layer share a clipping edge.
+   Let shadows reach the dock gap through every wrapper, including before
+   and after a minimize flight. Pannable canvases keep their own clip. */
+.w-layer:has(.w-map.canvas[data-fixed]),
 .w-map.canvas[data-fixed] {
   overflow: clip;
   overflow-clip-margin: 80px;

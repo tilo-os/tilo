@@ -7565,6 +7565,43 @@ test('a merged document header moves its window from the free space beside the t
   }
 });
 
+test('a desktop window casts its shadow across the dock gap without taking clicks there', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const gap = await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    document.body.style.background = 'white';
+    document.body.innerHTML = '<div class="w-layer" style="width:400px;height:200px">' +
+      '<div class="w-layer"><div class="w-layer"><div class="w-map canvas" data-fixed>' +
+      '<div class="w-map-pins"><div class="w-map-pin canvas-pin" style="left:40px;bottom:0;width:300px;height:140px">' +
+      '<section class="w-window-frame focused"></section></div></div></div></div></div></div>';
+    const frame = document.querySelector('.w-window-frame').getBoundingClientRect();
+    const x = frame.left + frame.width / 2, y = frame.bottom + 8;
+    return {x,y,hit:!!document.elementFromPoint(x,y)?.closest('.w-layer')};
+  })()`);
+  assert.equal(gap.hit, false);
+  const shade = async () => {
+    const {result:{data}} = await tab.send('Page.captureScreenshot', {
+      format:'png', clip:{x:gap.x,y:gap.y,width:4,height:4,scale:1},
+    });
+    return tab.evaluate(`(async () => {
+      const image = new Image();
+      image.src = 'data:image/png;base64,${data}';
+      await image.decode();
+      const ctx = document.createElement('canvas').getContext('2d');
+      ctx.drawImage(image,0,0);
+      return 255 - ctx.getImageData(1,1,1,1).data[0];
+    })()`);
+  };
+  const rest = await shade();
+  assert.ok(rest > 0, 'the shadow fades into the gap below the frame');
+  await tab.evaluate("document.querySelector('.w-window-frame').setAttribute('data-flight-to','notes')");
+  assert.equal(await shade(), rest, 'starting the flight leaves the shadow continuous');
+  await tab.evaluate(`document.querySelector('.w-window-frame').removeAttribute('data-flight-to');
+    document.querySelector('.w-map').removeAttribute('data-fixed')`);
+  assert.equal(await shade(), 0, 'a pannable canvas still clips its contents');
+});
+
 test('fixed desktop drags stop at the work area and commit the visible geometry', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `
