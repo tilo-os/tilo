@@ -1567,16 +1567,24 @@ async fn a_removed_invited_server_writes_nothing_and_re_enters_by_a_deliberate_a
         .await
         .expect("the server stops serving the studio");
     assert!(removed, "the laptop said it let the studio go");
-    // The row stays for the admission it carries, and is no longer one of the studio's devices.
-    assert!(
-        hosted
+    // Keeping the signed admission for history must not keep the machine's access.
+    {
+        let studio_state = hosted
             .state(&studio)
             .await
-            .expect("the studio is hosted here")
-            .permissions(device, now())
-            .is_ok(),
-        "the removed machine's row stays for the history it carries"
-    );
+            .expect("the studio is hosted here");
+        assert_eq!(
+            studio_state.workspace_certificate(&device).as_ref(),
+            Some(&laptop_cert),
+            "the studio retains the invited machine's certificate"
+        );
+        assert!(
+            studio_state
+                .governance()
+                .removed_from_member_list(&laptop_cert)
+        );
+        assert!(studio_state.permissions(device, now()).is_err());
+    }
 
     // Its write, from the copy it kept, is refused.
     let later = tilo_peer_state::HeldCopy {
