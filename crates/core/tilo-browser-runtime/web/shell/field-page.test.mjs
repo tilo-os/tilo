@@ -3446,6 +3446,38 @@ test('desktop editor keeps tabs and dock reachable while scrolling a long page',
   })()`), [true,true,true,true]);
 });
 
+test('a keypad press leaves its edge clickable and respects reduced motion', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const point = await tab.evaluate(`(() => {
+    const style = document.createElement('style');
+    style.textContent = ${JSON.stringify(css)};
+    document.head.append(style);
+    document.body.style.cssText = '--tilo-raised:white;--tilo-secondary-hover:silver;--tilo-secondary-press:gray';
+    document.body.innerHTML = '<button class="w-btn key large" style="width:120px"><span>7</span></button>';
+    window.keypad = document.querySelector('button');
+    window.presses = 0;
+    keypad.onclick = () => presses++;
+    const box = keypad.getBoundingClientRect();
+    return {x:box.left + 1, y:box.top + box.height / 2};
+  })()`);
+  for (const value of ['no-preference', 'reduce']) {
+    await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion', value}]});
+    const mouse = type => tab.send('Input.dispatchMouseEvent', {type, ...point, button:'left', clickCount:1});
+    await mouse('mousePressed');
+    await tab.waitFor('getComputedStyle(keypad).backgroundColor === "rgb(128, 128, 128)"');
+    const scale = await tab.evaluate(`(async () => {
+      const legend = keypad.firstChild;
+      await Promise.all(legend.getAnimations().map(a => a.finished));
+      return getComputedStyle(legend).scale;
+    })()`);
+    if (value === 'reduce') assert.equal(scale, 'none');
+    else assert.ok(Number(scale) < 1);
+    await mouse('mouseReleased');
+  }
+  assert.equal(await tab.evaluate('presses'), 2);
+});
+
 test('a scrolling chart stays over its readings and a preview glyph fills its box', async t => {
   const tab = await fixture(t);
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
