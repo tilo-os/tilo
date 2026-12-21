@@ -17,8 +17,8 @@ contract to the website only after the matching artifacts pass promotion.
 
 Back up the computer. For a Windows dual boot, save the BitLocker recovery key,
 turn off Fast Startup, and use Windows Disk Management to shrink Windows. Leave
-at least **34 GiB unallocated**. Tilo creates a dedicated 2 GiB EFI System
-Partition and uses the rest for its encrypted root. It intentionally does not
+at least **35 GiB unallocated** in one region. Tilo creates a 2 GiB EFI System
+Partition, a 1 GiB boot partition and an encrypted root of at least 32 GiB. It intentionally does not
 resize NTFS: Windows understands BitLocker, hibernation, and its recovery
 partitions better than an offline Linux tool can.
 
@@ -263,13 +263,13 @@ switching install methods clears that confirmation.
 ### Install alongside
 
 This preserves the GPT and existing OS partitions. The guided path is offered
-when the disk has an aligned, unallocated GPT extent of at least 34 GiB. When
-several extents are eligible, choose one explicitly; changing that choice clears
+when the disk has an aligned, unallocated GPT extent of at least 35 GiB. When
+several extents are eligible, choose one explicitly. Changing that choice clears
 the destructive confirmation. The review names the exact extent and the new
-2 GiB Tilo ESP plus >=32 GiB root. The privileged backend locks the disk,
-revalidates its stable hardware identity, GPT UUID, logical sector size, and the
-PARTUUID/start/size of every existing partition, then appends only those two new
-partitions. It never deletes, moves, resizes, or formats an existing partition.
+2 GiB Tilo ESP, 1 GiB boot partition and encrypted root of at least 32 GiB.
+The privileged backend locks the disk and revalidates its hardware
+identity, GPT UUID, logical sector size and each partition’s PARTUUID, start
+and size. It then adds the three partitions, leaving existing ones intact.
 
 If power is lost after the new GPT entries become durable, a fresh installer
 does not automatically format or reinitialize them. Partition names, labels,
@@ -277,7 +277,7 @@ UUIDs, checksums, and other records on the destination are all writable by an
 attacker, so none can authenticate that Tilo created the partitions or that the
 owner approved erasing them. The failure screen clears the selected target and
 returns to storage review. Use the recovery console to inspect or remove the
-partial pair before starting again; Tilo deliberately does not turn a typed
+partial installation before starting again. Tilo deliberately does not turn a typed
 device name into authorization to reuse an otherwise ineligible target.
 
 This means an interrupted encrypted alongside install may require explicit
@@ -286,16 +286,18 @@ outside the writable destination and a reproducible recovery factor established
 before the first partitioning write. Until that architecture exists, Tilo fails
 closed instead of presenting an unsafe or misleading Resume action.
 
-The expert prepared-partition path remains available when the disk has both:
+For the expert path, prepare one of each on the same GPT disk. Leave all
+three unmounted.
 
-1. an unmounted FAT32 EFI System Partition of at least 2 GiB, with at least
-   1 GiB currently available for Tilo's signed boot images; and
-2. an unmounted, signature-free Linux partition of at least 32 GiB.
+1. A healthy FAT32 EFI System Partition of at least 2 GiB with 1 GiB free.
+2. An unformatted Linux filesystem partition of at least 1 GiB and less
+   than 32 GiB for boot.
+3. An unformatted Linux root partition of at least 32 GiB.
 
-For the prepared path, the review page names both partitions. The privileged backend independently
-checks their device ancestry, GPT types, size, mount state, signatures, FAT
-filesystem health, and EFI free space just before formatting. It formats only the named Tilo root and
-mounts the EFI partition without formatting it. Small Windows/Linux EFI
+Check the three partitions in the review. The privileged backend checks
+device ancestry, GPT types, sizes, mount states, signatures, FAT health and
+EFI free space. It formats the root and boot partitions and adds files to the
+EFI partition without formatting it. Small Windows/Linux EFI
 partitions are deliberately ignored: they cannot hold Tilo's rollback, staged
 update, and repair boot images safely. If anything changed since discovery,
 install stops. Automatic filesystem shrinking is rejected; free-space choices

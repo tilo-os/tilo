@@ -23,9 +23,24 @@ assert contract["completeSystem"]["usbCapacity"] == {
     "catalogField": "image_size",
     "unit": "bytes",
 }
+# Check the published sizes against the same inputs used by Imager and tilo-install.
+sizes = dict(re.findall(
+    r"^TILO_(\w+)_BYTES=(\d+)$",
+    (ROOT / "os/usr/share/tilo/install-sizes").read_text(),
+    re.MULTILINE,
+))
+
+
+def gib(name: str) -> int:
+    whole, remainder = divmod(int(sizes[name]), 1 << 30)
+    assert whole > 0 and not remainder, f"{name} must be a positive whole GiB"
+    return whole
+
+
 assert contract["completeSystem"]["alongside"] == {
-    "rootMinimumGiB": 32,
-    "efiMinimumGiB": 2,
+    "rootMinimumGiB": gib("MIN_ROOT"),
+    "bootMinimumGiB": gib("BOOT"),
+    "efiMinimumGiB": gib("ESP"),
     "efiMinimumFreeGiB": 1,
     "resizesExistingFilesystems": False,
 }
@@ -39,7 +54,7 @@ staged_installer = contract["completeSystem"]["stagedLiveInstaller"]
 assert staged_installer == {
     "classification": "development",
     "liveInstallerModes": ["guided-alongside"],
-    "targetMinimumGiB": 34,
+    "targetMinimumGiB": gib("MIN_ROOT") + gib("BOOT") + gib("ESP"),
     "reclaimsStagingAfterFirstSession": True,
     "resizesExistingFilesystems": False,
 }

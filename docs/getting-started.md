@@ -163,22 +163,23 @@ The Imager authenticates Tilo images selected from its bundled release catalog,
 writes the selected USB drive, reads it back, and can carry account name, host
 name, locale, keyboard, time zone, and a Btrfs (recommended), Ext4, or XFS
 choice into the live installer. Local image files remain visibly unverified and
-write-only even when their filename or volume label says Tilo. The
-removable-media workflow does not inspect or copy your files, resize an internal
-disk, or carry a password or recovery secret.
+write-only even when their filename or volume label says Tilo. Writing the USB leaves
+your internal disk alone. If you add folders or a Wi-Fi password, the USB
+stores them unencrypted. Keep the drive with you and keep your backup separate.
 
 Boot the USB in UEFI mode and test the hardware. The live installer offers:
 
 - **Erase disk**, which removes every partition from the named destination.
-- **Install alongside**, which can create a dedicated 2 GiB Tilo EFI partition
-  and encrypted root inside one unallocated GPT extent of at least 34 GiB.
-  Existing partitions are not resized, moved, deleted, or formatted. The expert
-  path can instead use a prepared empty Linux root and healthy 2 GiB FAT ESP.
+- **Install alongside**, which needs at least 35 GiB in one aligned,
+  unallocated region of a GPT disk. Tilo creates a 2 GiB EFI partition,
+  a 1 GiB boot partition and an encrypted root of at least 32 GiB there.
+  If you already prepared partitions, check the
+  [requirements for all three](installer-walkthrough.md#install-alongside).
 
-The live USB installer does not shrink existing partitions. On Windows, save the
-BitLocker recovery key, disable Fast Startup, and shrink Windows with Windows
-Disk Management, leaving at least 34 GiB unallocated. The Tilo installer safely
-creates its own partitions there after showing the exact plan.
+The live USB installer leaves existing partitions in place. Free space inside
+a filesystem doesn’t count as unallocated space. If you need to make room on
+Windows, save the BitLocker recovery key, disable Fast Startup and use Windows
+Disk Management before booting the USB. Leave the new space unallocated.
 
 The final review names the disk and every partition that will change. Create a
 fresh startup secret on the target computer, save the generated recovery key
@@ -191,7 +192,10 @@ space Tilo starts with. For example, choosing 64 GiB can require up to
 106 GiB on the disk. That includes up to 42 GiB for the installer. After
 your first sign-in, that temporary space becomes part of Tilo’s storage.
 
-Check the partition change on the review screen. If Tilo can fit between
+If you close guided setup before installing, it remembers your size choice.
+When you reopen it, setup checks the disk again. If that size no longer fits,
+the storage page offers a new suggestion. Check the size and the partition
+change on the review screen. If Tilo can fit between
 existing partitions, their sizes stay the same. If the plan would shrink
 your current system’s partition, review both sizes before you proceed.
 

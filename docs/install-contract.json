@@ -67,6 +67,7 @@
     "minimumVmDiskGiB": 40,
     "alongside": {
       "rootMinimumGiB": 32,
+      "bootMinimumGiB": 1,
       "efiMinimumGiB": 2,
       "efiMinimumFreeGiB": 1,
       "resizesExistingFilesystems": false
@@ -74,7 +75,7 @@
     "stagedLiveInstaller": {
       "classification": "development",
       "liveInstallerModes": ["guided-alongside"],
-      "targetMinimumGiB": 34,
+      "targetMinimumGiB": 35,
       "reclaimsStagingAfterFirstSession": true,
       "resizesExistingFilesystems": false
     }
@@ -88,7 +89,7 @@
   ],
   "principles": [
     "Tilo Imager authenticates the selected installer before writing and verifies the medium after writing.",
-    "The media-writing route carries only secret-free setup choices and does not migrate files or resize an internal disk.",
+    "Writing media does not resize the internal disk. Optional folders and Wi-Fi credentials are stored unencrypted on the USB drive.",
     "The development guided-import route copies explicitly selected local folders where native durability is supported, preserves originals, and does not authorize synchronization or sharing.",
     "Development routes are under development: they are not a public support claim, and each stays until its platform path has passed the release walkthrough.",
     "The live installer never resizes an existing filesystem.",

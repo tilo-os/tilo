@@ -79,9 +79,9 @@ original placement only when the privileged journal matches the plan digest.
 ```
 
 - **Target free extent**: left unallocated. The live installer creates the target
-  ESP (2 GiB) and target root inside it with the existing `--guided-alongside`
-  mode. It must be ≥ 34 GiB (installer minimum). The default is 64 GiB. The user
-  can pick more, up to what the shrink allows.
+  ESP (2 GiB), boot partition (1 GiB) and encrypted root (at least 32 GiB) using
+  `--guided-alongside`. The minimum is 35 GiB and the default is 64 GiB. The
+  user can pick more, up to what the shrink allows.
 - **Staging ESP**: GPT type ESP `c12a7328-f81f-11d2-ba4b-00a0c93ec93b`, name
   `Tilo installer boot`, size = bundle `minimum_partition_bytes` of `staging-esp`.
 - **Staging root**: GPT type Tilo staging root `d4c4daf6-f72c-43ee-b8e3-5ba32550311d`,
@@ -411,7 +411,7 @@ remedy action.
 | `not-gpt` | system disk is MBR | none |
 | `disk-unsupported` | Storage Spaces, dynamic disk, RAID/Intel RST, removable, or a virtual disk that is not the boot disk | none |
 | `hibernation` | hibernate file present or Fast Startup enabled (Windows) | explain; "Turn off Fast Startup" (`powercfg /h off` needs an admin prompt) |
-| `insufficient-space` | cannot fit staging + 34 GiB target even after the maximum safe shrink | show numbers |
+| `insufficient-space` | cannot fit staging + 35 GiB target even after the maximum safe shrink | show numbers |
 | `on-battery` | on battery below 50 % | ask to plug in |
 | `pending-operation` | an unfinished staging record exists | "Continue" / "Remove Tilo installer" |
 | `arch-mismatch` | no bundle for this architecture | none |
