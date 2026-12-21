@@ -7709,9 +7709,12 @@ dialog.w-emoji-pane {
 }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .w-magnify:hover { z-index: 2; --lift: var(--grow); }
-  .w-layer:has(> .w-magnify:hover) { z-index: 2; }
-  .w-layer:has(+ .w-layer > .w-magnify:hover) > .w-magnify,
-  .w-layer:has(> .w-magnify:hover) + .w-layer > .w-magnify { --lift: calc(var(--grow) * .35); }
+  /* Hover the slot directly. Tracking a hovered descendant with :has()
+     makes Chrome restyle enclosing layers all the way up to the desktop
+     on every crossing. The running mark ignores pointer input. */
+  .w-layer:hover:has(> .w-magnify) { z-index: 2; }
+  .w-layer:has(+ .w-layer:hover > .w-magnify) > .w-magnify,
+  .w-layer:hover:has(> .w-magnify) + .w-layer > .w-magnify { --lift: calc(var(--grow) * .35); }
 }
 @media (forced-colors: active), (prefers-contrast: more) {
   .w-icon.app-tile, .w-magnify.tiled::before { background: Canvas; border: 1px solid ButtonText; }
