@@ -796,7 +796,10 @@ view dock_tile(
                     }
                 }
             }
-            ui.MenuItem("Edit desktop", icon: .settings) {
+            if item.key != "launcher" {
+                ui.MenuSeparator()
+            }
+            ui.MenuItem("Edit desktop", icon: .pencil) {
                 on choose: edit_desktop(s, element, shortcut: item.key)
             }
             ui.MenuItem("Style settings", icon: .settings) {
