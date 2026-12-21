@@ -308,7 +308,11 @@ impl Described for Button {
 
 impl Button {
     fn update_icon_count(&mut self, props: &ButtonProps, count: Option<BadgeContent>) {
-        let old = self.count.as_ref().map(|badge| &badge.content);
+        let old = self
+            .count
+            .as_ref()
+            .filter(|_| self.count_exit.is_none())
+            .map(|badge| &badge.content);
         let escalated = props.alert
             && self
                 .count
@@ -324,11 +328,16 @@ impl Button {
         if !self.count_arrived {
             self.count_pulse = None;
         }
-        self.count = count.map(|content| super::CountBadge {
-            content,
-            style: count_style(props.alert),
-            metrics: None,
-        });
+        if count.is_none() && self.count_rect().is_some() {
+            self.count_exit = Some(Box::new(tilo_ui_base::motion::Presence::opened()));
+        } else {
+            self.count_exit = None;
+            self.count = count.map(|content| super::CountBadge {
+                content,
+                style: count_style(props.alert),
+                metrics: None,
+            });
+        }
         let name = props.accessible_name.as_deref().unwrap_or(&props.label);
         self.set_accessible_name(name);
         self.set_description(props.description.clone().filter(|s| !s.trim().is_empty()));

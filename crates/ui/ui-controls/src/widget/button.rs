@@ -88,8 +88,9 @@ pub struct Button {
     /// measured, in `adjust_layout_style`.
     count: Option<CountBadge>,
     count_size: vello::kurbo::Size,
-    // Only an incoming notification needs a motion. The first draw
-    // supplies the active theme and starts it on the presentation clock.
+    // Only retain the old corner for painting. Its name and unread state
+    // change immediately, even when the pointer is held on the icon.
+    count_exit: Option<Box<tilo_ui_base::motion::Presence>>,
     count_arrived: bool,
     count_pulse: Option<Box<tilo_ui_base::motion::Attention>>,
     /// Stretch to the parent's width instead of sizing to the label.
@@ -237,6 +238,7 @@ impl Button {
             badge: None,
             count: None,
             count_size: vello::kurbo::Size::ZERO,
+            count_exit: None,
             count_arrived: false,
             count_pulse: None,
             fill_width: false,
@@ -563,6 +565,7 @@ impl Button {
         content: crate::widget::BadgeContent,
         style: crate::widget::ChipStyle,
     ) -> Self {
+        self.count_exit = None;
         self.count = crate::widget::badge::shows(&content).then_some(CountBadge {
             content,
             style,
@@ -574,6 +577,9 @@ impl Button {
 
     pub fn shows_count(&self, content: Option<&crate::widget::BadgeContent>, alert: bool) -> bool {
         use crate::widget::BadgeContent;
+        if self.count_exit.is_some() {
+            return content.is_none();
+        }
         let same = |a: &BadgeContent, b: &BadgeContent| match (a, b) {
             (BadgeContent::Count(a), BadgeContent::Count(b)) => a == b,
             (BadgeContent::Dot, BadgeContent::Dot) => true,
@@ -2909,6 +2915,7 @@ impl Widget for Button {
     fn needs_animation_frame(&self) -> bool {
         self.fade_from.is_some()
             || self.count_pulse.is_some()
+            || self.count_exit.is_some()
             || self.resize.is_moving(tilo_ui_base::motion::frame_now())
             || tilo_ui_base::widget::defaults::needs_animation_frame(&|visit| {
                 self.for_each_child(visit)
@@ -3123,6 +3130,24 @@ impl Widget for Button {
         });
         let on = self.is_toggled();
         let now = tilo_ui_base::motion::frame_now();
+        let mut visibility = 1.0;
+        if let Some(exit) = &mut self.count_exit {
+            self.dirty = true;
+            exit.show(
+                false,
+                tilo_ui_base::motion::Appear::SPEC,
+                theme.motion(),
+                tilo_ui_base::motion::recent_input(now).unwrap_or_default(),
+                now,
+            );
+            if theme.motion().reduced() || !exit.is_moving(now) {
+                self.count_exit = None;
+                self.count = None;
+                self.count_size = vello::kurbo::Size::ZERO;
+            } else {
+                visibility = exit.progress(now);
+            }
+        }
         if std::mem::take(&mut self.count_arrived) && !theme.motion().reduced() {
             self.count_pulse
                 .get_or_insert_with(Box::default)
@@ -3284,11 +3309,24 @@ impl Widget for Button {
                 .count_pulse
                 .as_ref()
                 .map_or(1.0, |pulse| pulse.scale(now));
-            let transform = Affine::scale_about(scale, rect.center());
+            let transform = Affine::scale_about(scale * (0.72 + 0.28 * visibility), rect.center());
+            let scene = self.face.scene_mut();
+            if visibility < 1.0 {
+                scene.push_layer(
+                    vello::peniko::Fill::NonZero,
+                    vello::peniko::BlendMode::default(),
+                    f32_of_f64(visibility),
+                    Affine::IDENTITY,
+                    &rect.inset(2.0),
+                );
+            }
             if self.role == ButtonRole::Tile {
-                count.paint_tile(self.face.scene_mut(), transform, rect, text_renderer, theme);
+                count.paint_tile(scene, transform, rect, text_renderer, theme);
             } else {
-                count.paint(self.face.scene_mut(), transform, rect, text_renderer, theme);
+                count.paint(scene, transform, rect, text_renderer, theme);
+            }
+            if visibility < 1.0 {
+                scene.pop_layer();
             }
         }
         self.painted_hit = hit.map(|hit| Affine::translate(-self.rect.origin().to_vec2()) * hit);
@@ -3308,6 +3346,7 @@ impl Widget for Button {
     fn needs_redraw(&self) -> bool {
         self.dirty
             || self.count_pulse.is_some()
+            || self.count_exit.is_some()
             || self.fade_from.is_some()
             || self.resize.is_moving(tilo_ui_base::motion::frame_now())
             || self.i18n_revision != tilo_ui_base::i18n::I18nManager::revision()

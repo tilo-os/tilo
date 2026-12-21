@@ -1487,6 +1487,28 @@ fn new_mail_while_pressing_a_tile_preserves_its_press_and_settles() {
             assert!(host.root_mut::<Button>().set_props(mail(0)));
             host.relayout();
             assert_eq!(host.targets()["mail"], rest);
+            assert!(host.root_mut::<Button>().shows_count(None, false));
+            assert_eq!(
+                host.root_mut::<Button>().why_disabled(),
+                Some("Mail, 0 new")
+            );
+            let painted = |host: &Driver| {
+                host.root_widget()
+                    .test_rects()
+                    .iter()
+                    .any(|(name, _)| name == "count")
+            };
+            assert_eq!(painted(&host), !reduced);
+            // A new delivery during the exit owns the corner immediately.
+            assert!(host.root_mut::<Button>().set_props(mail(1)));
+            host.relayout();
+            assert!(settle(&mut host, &mut Vec::new()));
+            assert!(painted(&host));
+            assert!(host.root_mut::<Button>().set_props(mail(0)));
+            host.relayout();
+            assert!(settle(&mut host, &mut Vec::new()));
+            assert!(!painted(&host));
+            assert_eq!(host.targets()["mail"], rest);
             assert!(!host.root_widget().has_held_press());
         }
     }
