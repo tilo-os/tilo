@@ -10920,6 +10920,42 @@ test('a reply opens for typing and a live patch leaves focus in the subject', as
   assert.deepEqual(result,[true,true,true]);
 });
 
+test('reply checklists align wrapped lines, preserve numbering and keep intentional paragraph breaks', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  const result = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    try {
+      return ['ltr','rtl'].map(dir => {
+        const title = dir === 'rtl' ? 'مراجعة ملاحظات الإصدار قبل اجتماع الفريق يوم الجمعة' :
+          'Check the shortcuts with the team before the Friday release';
+        const task = '<li><input type="checkbox" class="w-reading-check" disabled checked> ' + title + '</li>';
+        app.setReading('thread','<article class="w-reading" style="width:176px" dir="'+dir+'">' +
+          '<h2>Friday</h2><p></p><ul>'+task+'<li>Notes</li></ul><p></p><ol>'+task+'</ol>' +
+          '<p></p><p></p><p>Later</p></article>');
+        const body = app.surface.querySelector('article');
+        const aligned = [...body.querySelectorAll('input')].every(box => {
+          const range = document.createRange();
+          range.selectNodeContents(box.nextSibling);
+          const lines = [...range.getClientRects()].filter(r => r.width);
+          const edge = dir === 'rtl' ? 'right' : 'left';
+          const rect = box.getBoundingClientRect();
+          return lines.length > 1 && lines.every(r => Math.abs(r[edge]-lines[0][edge]) < 1 &&
+            (dir === 'rtl' ? r.right < rect.left : r.left > rect.right)) &&
+            Math.abs(rect.top + rect.height/2 - lines[0].top - lines[0].height/2) < 3;
+        });
+        const markers = [...body.querySelectorAll('li')].map(li=>getComputedStyle(li,'::marker').content);
+        return [aligned, markers[0] === '""', markers[1] === 'normal', markers[2] === 'normal',
+          [...body.querySelectorAll('p:empty')].map(p=>p.getClientRects().length > 0)];
+      });
+    } finally { app.dispose(); }
+  })()`);
+  for (const row of result) assert.deepEqual(row,[true,true,true,true,[false,false,true,true]]);
+});
+
 test('reply tables keep short row labels while scrolling, then release a wide first column', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.evaluate(`(async () => {

@@ -2435,7 +2435,7 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 }
 
 @media (forced-colors: none) {
-  :is(.w-checkbox input, .w-row-check) {
+  :is(.w-checkbox input, .w-row-check, .w-reading-check) {
     appearance: none;
     box-sizing: border-box;
     background-color: var(--tilo-raised);
@@ -7104,7 +7104,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-reading p { margin: 0; }
 /* A single Markdown paragraph break already gets the column gap.
    Keep additional blank lines and the space of an empty document. */
-.w-reading > p:not(:empty) + p:empty:has(+ p:not(:empty)) { display: none; }
+.w-reading > :not(p:empty) + p:empty:has(+ :not(p:empty)) { display: none; }
 .w-reading :is(h1,h2,h3,h4,h5,h6) {
   margin: 8px 0 2px;
   font-weight: 650;
@@ -7118,6 +7118,32 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-reading h2 { font-size: 1.22em; }
 .w-reading h3 { font-size: 1.09em; }
 .w-reading ul, .w-reading ol { margin: 0; padding-inline-start: 20px; display: flex; flex-direction: column; gap: 4px; }
+/* Read-only tasks share the control artwork. Keep the box in the
+   first line's gutter so links, emphasis and wrapped words flow together. */
+.w-reading :is(ul, ol):has(> li > .w-reading-check) {
+  padding-inline-start: 1.6em;
+  gap: .45em;
+}
+.w-reading li:has(> .w-reading-check) {
+  position: relative;
+  min-block-size: 1lh;
+  & > .w-reading-check {
+    position: absolute;
+    inset-inline-start: -1.6em;
+    inset-block-start: calc((1lh - 1em) / 2);
+    font: inherit;
+    width: 1em;
+    height: 1em;
+    margin: 0;
+    pointer-events: none;
+    &::before { width: .74em; height: .74em; }
+  }
+}
+.w-reading ul > li:has(> .w-reading-check)::marker { content: ""; }
+.w-reading ol > li:has(> .w-reading-check) {
+  padding-inline-start: 1.6em;
+  & > .w-reading-check { inset-inline-start: 0; }
+}
 .w-reading blockquote {
   margin: 4px 0;
   padding: 6px 12px;

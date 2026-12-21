@@ -245,7 +245,8 @@ fn render_rich_doc(doc: &tilo_ui_graph::rich::RichText, out: &mut String) {
                 );
                 let _ = write!(
                     out,
-                    "<input type=\"checkbox\" class=\"w-reading-check\" disabled{}> ",
+                    "<input type=\"checkbox\" class=\"w-reading-check\" aria-label=\"{}\" disabled{}> ",
+                    escape(&block.text),
                     if checked { " checked" } else { "" }
                 );
             }
@@ -661,6 +662,36 @@ mod tests {
         }
         assert_eq!(style(Some(-1.0)), r#" style="--tilo-document-zoom:0.4""#);
         assert_eq!(style(Some(f64::MAX)), r#" style="--tilo-document-zoom:3""#);
+    }
+
+    #[test]
+    fn reading_names_task_states_without_turning_ordinary_bullets_into_controls() {
+        let reply = RichText {
+            blocks: vec![
+                Block {
+                    kind: "task".into(),
+                    text: "Review <draft>".into(),
+                    ..Block::default()
+                },
+                Block {
+                    kind: "list_item".into(),
+                    text: r#"Ship "Preview""#.into(),
+                    attrs: [("checked".into(), Attr::Bool(true))].into(),
+                    ..Block::default()
+                },
+                Block {
+                    kind: "bullet".into(),
+                    text: "Next week".into(),
+                    ..Block::default()
+                },
+            ],
+            ..RichText::default()
+        };
+        let mut html = String::new();
+        super::render_rich_doc(&reply, &mut html);
+        assert!(html.contains(r#"aria-label="Review &lt;draft&gt;" disabled>"#));
+        assert!(html.contains(r#"aria-label="Ship &quot;Preview&quot;" disabled checked>"#));
+        assert!(html.contains("<li>Next week</li>"));
     }
 
     #[test]
