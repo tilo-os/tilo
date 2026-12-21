@@ -1537,13 +1537,25 @@ impl ImagerApp {
         }
         Ok(Effected::done())
     }
+    fn clear_image_review(&mut self) {
+        self.submit(Imager::CLEAR_SOURCE.invoke());
+        self.source = None;
+        self.source_file = None;
+        self.selected = None;
+        self.dirty = true;
+    }
     fn open_image(&mut self, file: std::fs::File, path: PathBuf) -> Result<(), String> {
         if self.preparation.is_some() {
             return Err(CATALOG.t("imager-status-download-busy"));
         }
         if !crate::model::is_image_archive(&path) {
-            return self.review_file(file.into(), &path);
+            // A rejected replacement must not leave Continue pointing at
+            // the previous image and drive. Cancelling the picker is separate.
+            return self
+                .review_file(file.into(), &path)
+                .inspect_err(|_| self.clear_image_review());
         }
+        self.clear_image_review();
         if !file
             .metadata()
             .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
@@ -1555,10 +1567,6 @@ impl ImagerApp {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        self.submit(Imager::CLEAR_SOURCE.invoke());
-        self.source = None;
-        self.source_file = None;
-        self.selected = None;
         self.status_is_error = false;
         self.set_status(&CATALOG.t("imager-unpacking"));
         let control = crate::release::DownloadControl::default();

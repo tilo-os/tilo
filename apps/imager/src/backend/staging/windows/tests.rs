@@ -327,7 +327,7 @@ impl Fixture {
 }
 
 #[test]
-fn local_archive_needs_both_partition_tables_even_at_a_clean_frame_boundary() {
+fn local_disks_need_both_partition_tables_before_and_after_unpacking() {
     use crate::release::{DownloadControl, expand_local_image};
     use ruzstd::encoding::{CompressionLevel, compress_to_vec};
     use std::io::{Seek, Write};
@@ -351,17 +351,24 @@ fn local_archive_needs_both_partition_tables_even_at_a_clean_frame_boundary() {
         put(&mut disk, (backup_entries * sector) as usize, &entries);
         put(&mut disk, (127 * sector) as usize, &backup);
 
-        let review = |disk: &[u8]| {
+        let review = |disk: &[u8], valid: bool| {
+            let mut raw = tempfile::tempfile().unwrap();
+            raw.write_all(disk).unwrap();
+            let path = std::path::Path::new("unpacked.img");
+            let source = crate::backend::probe::inspect_source_file(&mut raw, path);
+            assert_eq!(source.is_some(), valid, "raw, {sector}-byte sectors");
+
             let mut archive = tempfile::tempfile().unwrap();
             archive
                 .write_all(&compress_to_vec(disk, CompressionLevel::Fastest))
                 .unwrap();
             archive.rewind().unwrap();
-            expand_local_image(archive, &DownloadControl::default(), |_| {})
+            let image = expand_local_image(archive, &DownloadControl::default(), |_| {});
+            assert_eq!(image.is_ok(), valid, "archive, {sector}-byte sectors");
         };
-        review(&disk).unwrap();
-        assert!(review(&disk[..512]).is_err());
-        assert!(review(&disk[..(64 * sector) as usize]).is_err());
+        review(&disk, true);
+        review(&disk[..512], false);
+        review(&disk[..(64 * sector) as usize], false);
         for offset in [
             sector,
             sector + 56,
@@ -370,7 +377,7 @@ fn local_archive_needs_both_partition_tables_even_at_a_clean_frame_boundary() {
             127 * sector + 56,
         ] {
             disk[offset as usize] ^= 1;
-            assert!(review(&disk).is_err());
+            review(&disk, false);
             disk[offset as usize] ^= 1;
         }
     }

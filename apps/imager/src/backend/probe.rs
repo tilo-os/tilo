@@ -405,7 +405,17 @@ pub fn inspect_source_file(file: &mut std::fs::File, path: &Path) -> Option<Sour
         return None;
     }
 
-    inspect_expanded_file(file, path)
+    let source = inspect_expanded_file(file, path)?;
+    // An external unpacker can leave a partial disk behind. Apply the same
+    // check as the built-in decoder, on the descriptor the chooser granted.
+    // Optical images can carry hybrid partition maps for USB boot.
+    if ext != "iso" {
+        if source.size == 0 {
+            return None;
+        }
+        check_image_gpt(file, source.size).ok()?;
+    }
+    Some(source)
 }
 
 /// An archive can end between two valid zstd frames and still be missing

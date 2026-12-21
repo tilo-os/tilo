@@ -1277,6 +1277,37 @@ fn local_archive_review_uses_the_expanded_file_and_never_offers_installation() {
     assert_eq!(bytes.iter().zip(&disk).position(|(a, b)| a != b), None);
 }
 
+#[test]
+fn cancelling_keeps_the_review_but_a_truncated_replacement_cannot_continue() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("working.img");
+    let replacement = dir.path().join("partial.raw");
+    std::fs::write(&old, [0; 1024]).unwrap();
+    // A protective MBR alone, with the rest of the GPT disk missing.
+    let mut mbr = [0; 512];
+    mbr[450] = 0xee;
+    mbr[510..].copy_from_slice(&[0x55, 0xaa]);
+    std::fs::write(&replacement, mbr).unwrap();
+
+    let mut host = TestHost::capture(Some("source"));
+    host.with_widget::<ImagerApp, _>(|app| {
+        app.take_chosen_image(Some(chosen_handle(&old))).unwrap();
+        app.select_target(0);
+        app.take_chosen_image(None).unwrap();
+        assert!(app.can_advance(Step::Source));
+        assert!(app.target().is_some());
+        assert!(
+            app.take_chosen_image(Some(chosen_handle(&replacement)))
+                .is_err()
+        );
+        assert!(!app.can_advance(Step::Source));
+        assert!(app.target().is_none());
+        assert!(app.source_file.is_none());
+    })
+    .unwrap();
+    assert!(host.state().source.is_none());
+}
+
 fn chosen_handle(path: &std::path::Path) -> tilo_process_services::portal::ChosenHandle {
     let file = std::fs::File::open(path).unwrap();
     let name = path
