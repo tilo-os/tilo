@@ -259,8 +259,8 @@ pub struct KindSurface {
     resource: Arc<Surface>,
     /// Store actions on other resources in the same file that return this kind.
     producers: Vec<String>,
-    /// Record actions declared on a kind that stores this kind directly.
-    parent_actions: Vec<String>,
+    /// Record actions on a kind that owns this one, by declaration id.
+    parent_actions: BTreeMap<String, (ActionKind, String)>,
     record_editable: bool,
 }
 
@@ -272,7 +272,7 @@ impl KindSurface {
             record_editable: record_unit_editable(&resource.fields),
             resource,
             producers: Vec::new(),
-            parent_actions: Vec::new(),
+            parent_actions: BTreeMap::new(),
         }
     }
 
@@ -289,24 +289,11 @@ impl KindSurface {
             })
             .map(|verb| verb.id.clone())
             .collect();
-        let parent_actions = file
-            .resources
-            .iter()
-            .filter(|owner| in_store && owner.kind != resource.kind)
-            .filter(|owner| stores_child(owner, &resource.kind))
-            .flat_map(|owner| &owner.verbs)
-            .filter(|verb| {
-                verb.kind == ActionKind::Undoable
-                    && verb.field.is_none()
-                    && !verb.id.starts_with('$')
-                    && !tilo_actions::surface::direct_edit(&verb.id)
-                    && verb
-                        .writes
-                        .iter()
-                        .any(|unit| unit == tilo_actions::surface::RESOURCE_UNIT)
-            })
-            .map(|verb| verb.id.clone())
-            .collect();
+        let parent_actions = if in_store {
+            parent_actions(file, resource)
+        } else {
+            BTreeMap::new()
+        };
         Self {
             parent_actions,
             record_editable: if in_store {
@@ -318,6 +305,48 @@ impl KindSurface {
             producers,
         }
     }
+}
+
+/// Follow writable placements up to their owners. A book holds contacts
+/// which in turn hold phone numbers. A merge can move both in one change.
+/// Visit each kind once, including when a collection can contain itself.
+fn parent_actions(
+    file: &SurfaceFile,
+    resource: &Surface,
+) -> BTreeMap<String, (ActionKind, String)> {
+    let mut seen = std::collections::BTreeSet::from([&resource.kind]);
+    let mut pending = vec![&resource.kind];
+    let mut actions = BTreeMap::new();
+    while let Some(child) = pending.pop() {
+        for owner in &file.resources {
+            if seen.contains(&owner.kind) || !stores_child(owner, child) {
+                continue;
+            }
+            seen.insert(&owner.kind);
+            pending.push(&owner.kind);
+            for verb in &owner.verbs {
+                if verb.kind != ActionKind::Read
+                    && verb.field.is_none()
+                    && !verb.id.starts_with('$')
+                    && !tilo_actions::surface::direct_edit(&verb.id)
+                    && verb
+                        .writes
+                        .iter()
+                        .any(|unit| unit == tilo_actions::surface::RESOURCE_UNIT)
+                {
+                    // An ambiguous id does not name a grant.
+                    actions
+                        .entry(verb.id.clone())
+                        .and_modify(|found| *found = None)
+                        .or_insert_with(|| Some((verb.kind, verb.offered().to_owned())));
+                }
+            }
+        }
+    }
+    actions
+        .into_iter()
+        .filter_map(|(id, action)| Some((id, action?)))
+        .collect()
 }
 
 /// Only direct, writable child slots of a store record. A reference to
@@ -456,8 +485,10 @@ impl ReceiptSurface for KindSurface {
         self.producers.iter().any(|id| id == action)
     }
 
-    fn edits_child(&self, action: &str) -> bool {
-        self.parent_actions.iter().any(|id| id == action)
+    fn parent_action(&self, action: &str) -> Option<(ActionKind, &str)> {
+        self.parent_actions
+            .get(action)
+            .map(|(kind, name)| (*kind, name.as_str()))
     }
 
     fn action_name<'a>(&'a self, action: &str) -> Option<&'a str> {
@@ -900,12 +931,8 @@ writes = ["document", "comments.*"]
         }
     }
 
-    #[test]
-    fn an_import_edits_only_its_editable_children_with_both_grants() {
-        use crate::claim::{ChangeClaim, name_record_kinds};
-        use crate::receipt::{Allows, Receipt, ReceiptRefusal, Surfaces, check_claims_by_kind};
-
-        let json = canonical(&serde_json::json!({"resources": [
+    fn book_surface() -> String {
+        canonical(&serde_json::json!({"resources": [
             {"kind":"Book","label":"Book","version":1,"fields":[
                 {"path":"people","stored":"collection","type":{"collection":{"resource":"Person"}}},
                 {"path":"report","stored":"record","type":{"resource":"Report"}},
@@ -913,10 +940,16 @@ writes = ["document", "comments.*"]
                 {"path":"link","stored":"value","type":{"resource":"Other"}}
             ],"verbs":[
                 {"id":"$create","label":"Create","kind":"undoable"},
-                {"id":"import","label":"Import","kind":"undoable"}
+                {"id":"import","label":"Import","kind":"undoable"},
+                {"id":"m123","name":"merge","label":"Merge","kind":"outside","destructive":true},
+                {"id":"list","label":"List","kind":"read"}
             ]},
             {"kind":"Person","label":"Person","version":1,"fields":[
-                {"path":"name","stored":"value","type":"text"}
+                {"path":"name","stored":"value","type":"text"},
+                {"path":"phones","stored":"collection","type":{"collection":{"resource":"Phone"}}}
+            ],"verbs":[{"id":"$create","label":"Create","kind":"undoable"}]},
+            {"kind":"Phone","label":"Phone","version":1,"fields":[
+                {"path":"number","stored":"value","type":"text"}
             ]},
             {"kind":"Report","label":"Report","version":1,"fields":[
                 {"path":"summary","stored":"value","type":"text"}
@@ -927,7 +960,15 @@ writes = ["document", "comments.*"]
             {"kind":"Other","label":"Other","version":1,"fields":[
                 {"path":"name","stored":"value","type":"text"}
             ]}
-        ]}));
+        ]}))
+    }
+
+    #[test]
+    fn a_book_action_needs_both_grants_to_edit_a_held_record() {
+        use crate::claim::{ChangeClaim, name_record_kinds};
+        use crate::receipt::{Allows, Receipt, ReceiptRefusal, Surfaces, check_claims_by_kind};
+
+        let json = book_surface();
         let hash = *blake3::hash(json.as_bytes()).as_bytes();
         let source = Arc::new(ContentSurfaces::new(move |_, _| {
             Some(json.as_bytes().to_vec())
@@ -938,10 +979,10 @@ writes = ["document", "comments.*"]
             app: "contacts",
             document: "*/book#0",
         };
-        let decide = |kind: &str, allows: &Allows<'_>| {
+        let decide = |action: &str, kind: &str, allows: &Allows<'_>| {
             let mut claims = [ChangeClaim {
                 change: [1; 32],
-                action: ClaimedAction::store_write("import"),
+                action: ClaimedAction::store_write(action),
                 units: vec![vec![]],
                 invoker: None,
                 call: None,
@@ -966,17 +1007,35 @@ writes = ["document", "comments.*"]
         };
         let all: &Allows<'_> = &|_, _, _| true;
         for child in ["Person", "Report"] {
-            assert_eq!(decide(child, all), Ok(Receipt::Admit));
+            assert_eq!(decide("import", child, all), Ok(Receipt::Admit));
             for missing in ["field-edit", "import"] {
                 assert!(matches!(
-                    decide(child, &|_, node, _| !node.to_string().contains(missing)),
+                    decide("import", child, &|_, node, _| !node
+                        .to_string()
+                        .contains(missing)),
                     Err(ReceiptRefusal::NotGranted { .. })
                 ));
             }
         }
+        assert_eq!(
+            decide("m123", "Phone", &|_, node, kind| match kind {
+                ActionKind::Outside => node.to_string().contains("merge"),
+                ActionKind::Undoable => node.to_string().contains("field-edit"),
+                ActionKind::Read => false,
+            }),
+            Ok(Receipt::Admit)
+        );
+        assert!(matches!(
+            decide("m123", "Phone", &|_, _, kind| kind != ActionKind::Outside),
+            Err(ReceiptRefusal::NotGranted { .. })
+        ));
+        assert!(matches!(
+            decide("list", "Phone", all),
+            Err(ReceiptRefusal::OutsideFootprint { .. })
+        ));
         for child in ["Log", "Other"] {
             assert!(matches!(
-                decide(child, all),
+                decide("import", child, all),
                 Err(ReceiptRefusal::OutsideFootprint { .. })
             ));
         }

@@ -2925,8 +2925,9 @@ impl collab_types::ReceiptSurface for Both {
     fn produced_by(&self, action: &str) -> bool {
         self.named.produced_by(action) && self.running.produced_by(action)
     }
-    fn edits_child(&self, action: &str) -> bool {
-        self.named.edits_child(action) && self.running.edits_child(action)
+    fn parent_action(&self, action: &str) -> Option<(tilo_action_types::ActionKind, &str)> {
+        let named = self.named.parent_action(action)?;
+        (self.running.parent_action(action)? == named).then_some(named)
     }
     fn action_name<'a>(&'a self, action: &str) -> Option<&'a str> {
         self.named.action_name(action)

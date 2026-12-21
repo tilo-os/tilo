@@ -101,10 +101,10 @@ pub trait ReceiptSurface {
     fn produced_by(&self, _action: &str) -> bool {
         false
     }
-    /// Whether an action on a parent can edit this kind in a declared child field.
-    /// This never authorizes initialization of a protected record.
-    fn edits_child(&self, _action: &str) -> bool {
-        false
+    /// The kind and policy name of an owning action allowed to edit this
+    /// child. This never authorizes initialization of a protected record.
+    fn parent_action(&self, _action: &str) -> Option<(ActionKind, &str)> {
+        None
     }
     /// The name the app publishes `action` under to the workspace's policy, where a change
     /// records its declaration id instead: a tilolang app keeps an action's id across a rename,
@@ -303,6 +303,9 @@ pub fn claim_node(
             };
             let named = surface
                 .action_name(&action.action)
+                .or_else(|| {
+                    placement_action(document, surface, &action.action).map(|(_, name)| name)
+                })
                 .unwrap_or(action.action.as_str());
             match surface.verb(&action.action).and_then(|(_, field)| field) {
                 Some(field) => node.field(&field),
@@ -549,9 +552,23 @@ fn edits_placement(
     verb: &str,
 ) -> bool {
     crate::placed_owner(document.document).is_some()
-        && (surface.produced_by(verb) || surface.edits_child(verb))
+        && (surface.produced_by(verb) || surface.parent_action(verb).is_some())
         && surface.verb(verb).is_none()
         && surface.editable(&[])
+}
+
+/// An action on an owner still needs its own grant on the child. In
+/// particular a destructive merge retains its outside classification
+/// even though the child's own change queues nothing.
+fn placement_action<'a>(
+    document: &WrittenDocument<'_>,
+    surface: &'a dyn ReceiptSurface,
+    verb: &str,
+) -> Option<(ActionKind, &'a str)> {
+    if !edits_placement(document, surface, verb) {
+        return None;
+    }
+    surface.parent_action(verb)
 }
 
 /// A protected result cannot be edited wholesale. Its own creation verb can
@@ -658,6 +675,7 @@ pub fn check_claims(
         if store_verb.is_some() {
             footprint.extend(surface.footprint(&claim.action));
         }
+        let parent = store_verb.and_then(|verb| placement_action(document, surface, verb));
         for member in claim.action.members() {
             let store_member = store_verb.is_some();
             let kind = match member {
@@ -705,10 +723,11 @@ pub fn check_claims(
                     unread,
                 )?,
             };
-            let kind = match kind {
+            let kind = match (member, parent) {
                 _ if queues => ActionKind::Outside,
-                ActionKind::Outside if queued_nothing => ActionKind::Undoable,
-                kind => kind,
+                (ClaimedAction::Verb { .. }, Some((declared, _))) => declared,
+                _ if queued_nothing && kind == ActionKind::Outside => ActionKind::Undoable,
+                _ => kind,
             };
             // An action grant alone must never let its holder overwrite an
             // existing result. Check the edit grant on that record as well.
@@ -1783,8 +1802,8 @@ impl ReceiptSurface for AllowedUnits<'_> {
     fn produced_by(&self, action: &str) -> bool {
         self.of.produced_by(action)
     }
-    fn edits_child(&self, action: &str) -> bool {
-        self.of.edits_child(action)
+    fn parent_action(&self, action: &str) -> Option<(ActionKind, &str)> {
+        self.of.parent_action(action)
     }
     fn editable(&self, path: &[PathStep]) -> bool {
         self.of.editable(path)
