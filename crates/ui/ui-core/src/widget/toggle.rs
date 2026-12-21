@@ -794,7 +794,9 @@ impl Widget for Toggle {
             width: known_dimensions
                 .width
                 .or(available)
-                .unwrap_or(lead + label_width),
+                // A row snaps the switch to whole pixels. Rounding its
+                // natural width down can wrap the final glyph at paint time.
+                .unwrap_or_else(|| (lead + label_width).ceil()),
             height: known_dimensions
                 .height
                 .unwrap_or_else(|| label_height.max(target)),

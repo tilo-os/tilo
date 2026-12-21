@@ -1,6 +1,7 @@
 use super::test_support::*;
 use super::*;
 use automerge::{AutoCommit, ReadDoc, transaction::Transactable};
+use taffy::prelude::TaffyMaxContent;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_controls::testing::Dispatch;
 use winit::event::{ElementState, MouseButton, WindowEvent};
@@ -82,6 +83,27 @@ tilo_test_env::scenario! {
         }
     }
 
+}
+
+#[test]
+fn a_switch_at_its_natural_pixel_width_keeps_its_label_on_one_line() {
+    let mut text = TextRenderer::new();
+    for label in ["Ganztägig", "All day", "Notifications", "Bluetooth"] {
+        let mut toggle = Toggle::given("setting", false).with_label(label);
+        let _ = crate::test_support::lay_out_intrinsic(&mut toggle, &Theme::light());
+        let available = Size::MAX_CONTENT;
+        let natural = toggle.measure(Size::default(), available, &mut text);
+        // A flex row assigns a pixel-aligned rectangle before the label is drawn.
+        let allocated = Size {
+            width: Some(natural.width.round()),
+            height: None,
+        };
+        let fitted = toggle.measure(allocated, available, &mut text);
+        assert!(
+            fitted.height <= natural.height,
+            "{label} wrapped at {allocated:?}"
+        );
+    }
 }
 
 #[test]
