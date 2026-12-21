@@ -463,6 +463,60 @@ fn a_menu_near_the_trailing_edge_opens_its_send_to_box_in_the_window() {
     crate::shared_selection::set_send_host_available(false);
 }
 
+/// On the first frame the panel is still growing from the bar. A fast
+/// press at a published row must never reach its destructive neighbour.
+#[test]
+fn a_strip_menu_keeps_rename_under_the_pointer_and_finger_as_it_opens() {
+    use tilo_process_services::time::testing::with_monotonic_time;
+    let mut text = TextRenderer::new();
+    let theme = Theme::dark();
+    let presence = PresenceCtx::default();
+    for finger in [false, true] {
+        with_monotonic_time(tilo_process_services::time::now(), || {
+            tilo_ui_base::motion::note_source(tilo_ui_base::tokens::MotionSource::Pointer);
+            let mut menu = ContextMenu::with_items(vec![
+                MenuItem::selection("Strip 1"),
+                MenuItem::selection("Strip 2"),
+                MenuItem::selection("New strip"),
+                MenuItem::selection("Rename Strip 2"),
+                MenuItem::destructive_selection("Delete Strip 2"),
+                MenuItem::selection("Move Strip 2 left"),
+            ]);
+            menu.open_anchored(
+                Rect::new(340., 4., 418., 36.),
+                Rect::new(0., 0., 1280., 800.),
+            );
+            menu.draw_overlay(&mut tilo_ui_base::draw::DrawCtx::new(
+                &mut Scene::new(),
+                Affine::IDENTITY,
+                &mut text,
+                &theme,
+                presence.draw_env(),
+            ));
+            assert!(menu.needs_animation_frame());
+            let target = Widget::accessibility(&menu)
+                .unwrap()
+                .children
+                .iter()
+                .find(|row| row.name.as_deref() == Some("Rename Strip 2"))
+                .unwrap()
+                .bounds
+                .unwrap()
+                .to_rect()
+                .center();
+            if finger {
+                dispatch(&mut menu, &touch(TouchPhase::Started, 1, target));
+                dispatch(&mut menu, &touch(TouchPhase::Ended, 1, target));
+            } else {
+                dispatch(&mut menu, &cursor_at(target));
+                dispatch(&mut menu, &mouse_press());
+                dispatch(&mut menu, &mouse_release());
+            }
+            assert_eq!(menu.take_selection(), Some(3));
+        });
+    }
+}
+
 /// A context menu a click opens comes from the pointer (`motion::Appear`):
 /// its rows are hit where they are drawn while it arrives, it is drawn
 /// while it leaves but takes no input then, and a nested menu that
@@ -500,7 +554,7 @@ fn a_clicked_menu_comes_from_the_pointer_and_fades_when_it_closes() {
         // The pointer it opened at is the origin: the menu leans that way,
         // up and to the left of its centre, by its whole reach.
         let corner = Point::new(40.0, 40.0);
-        let drawn = menu.drawn.to_drawn(corner);
+        let drawn = menu.panel_pose().to_drawn(corner);
         assert!(
             ((drawn - corner).hypot() - tilo_ui_base::motion::Appear::REACH).abs() < 1e-6,
             "the corner comes toward the pointer by its reach: {drawn:?}"
@@ -510,7 +564,7 @@ fn a_clicked_menu_comes_from_the_pointer_and_fades_when_it_closes() {
     with_monotonic_time(at(400), || {
         let _ = paint(&mut menu, &mut text);
         assert!(!menu.needs_animation_frame(), "it rests");
-        assert!(menu.drawn.is_rest());
+        assert!(menu.panel_pose().is_rest());
         menu.open_submenu(1, false);
         let _ = paint(&mut menu, &mut text);
         assert!(

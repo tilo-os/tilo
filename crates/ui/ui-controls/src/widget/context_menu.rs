@@ -722,9 +722,6 @@ pub struct ContextMenu {
     /// Its coming from the pointer or the control that opened it, and
     /// going back (`motion::Appear`).
     appear: tilo_ui_base::motion::Appearing,
-    /// The pose it was last drawn in: rows are hit where they are drawn
-    /// while it moves.
-    drawn: tilo_ui_base::motion::Pose,
     /// What the menu acts on, which a typed question is about.
     about: Option<tilo_ui_base::shared_subject::SharedSelection>,
     /// Where the row this menu adds itself (asking the typed sentence)
@@ -803,7 +800,6 @@ impl ContextMenu {
             interaction: tilo_ui_base::interaction::InteractionEnvironment::default(),
             trailing_width: 0.0,
             appear: tilo_ui_base::motion::Appearing::closed(),
-            drawn: tilo_ui_base::motion::Pose::REST,
             about: None,
             own_rows: None,
             rows_are_the_owners: false,
@@ -1538,7 +1534,7 @@ impl ContextMenu {
             return false;
         }
         if let WindowEvent::CursorMoved { position, .. } = event {
-            self.last_cursor = self.drawn.to_local(ctx.logical(position));
+            self.last_cursor = ctx.logical(position);
         }
         let p = self.last_cursor;
         let over = self
@@ -1759,6 +1755,10 @@ impl ContextMenu {
         }
     }
 
+    fn panel_pose(&self) -> tilo_ui_base::motion::Pose {
+        self.appear.pose(self.rect, self.appear_anchor())
+    }
+
     /// Where the menu comes from: the control, row or point it stands
     /// against.
     fn appear_anchor(&self) -> Point {
@@ -1912,7 +1912,6 @@ impl Widget for ContextMenu {
         // takes no input.
         self.appear.follow(self.open, theme.motion());
         if !self.appear.is_drawn() {
-            self.drawn = tilo_ui_base::motion::Pose::REST;
             self.paint_send_to(scene, transform, text_renderer, theme);
             return;
         }
@@ -1930,8 +1929,7 @@ impl Widget for ContextMenu {
                 &tilo_ui_base::surface::edge_outline(row, f64::from(theme.tokens.radii.item)),
             );
         }
-        let pose = self.appear.pose(self.rect, self.appear_anchor());
-        self.drawn = pose;
+        let pose = self.panel_pose();
         let elevation = &theme.tokens.elevation.floating;
         let reach = f64::from(elevation.blur) * 2.0 + f64::from(elevation.offset_y).abs() + 2.0;
         let bounds = self.rect.inflate(reach, reach);
@@ -1991,8 +1989,11 @@ impl Widget for ContextMenu {
                 // the pointer's area are the region's to track.
                 self.scroll_event(event, ctx);
                 let at = ctx.logical(position);
-                // Rows are hit where they are drawn while the menu arrives.
-                self.last_cursor = self.drawn.to_local(at);
+                // The opening scale belongs to the panel. Its rows fade in
+                // once it has landed. Inverting that scale for an early
+                // press can send a click on Rename to Delete one row down.
+                // Use the same fixed targets as touch and accessibility.
+                self.last_cursor = at;
                 // Hover follows the pointer once it moves; until then the
                 // row the menu opened on (or the keyboard moved to) stays.
                 // The pointer's own place is what is compared: the menu still
@@ -2158,7 +2159,7 @@ impl Widget for ContextMenu {
                 }
             }
             WindowEvent::Touch(touch) => {
-                let point = self.drawn.to_local(ctx.logical(touch.location));
+                let point = ctx.logical(touch.location);
                 match touch.phase {
                     winit::event::TouchPhase::Started if self.active_touch.is_none() => {
                         self.active_touch = Some(touch.id);
