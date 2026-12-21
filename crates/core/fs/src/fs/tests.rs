@@ -3413,6 +3413,7 @@ mod one_account {
             opened.is_ok(),
             "the hosted app opens the person's file to write"
         );
+        fs.fsync_request(hosted(4720), diary).unwrap();
         fs.release_request(diary, opened.unwrap()).unwrap();
         assert!(
             fs.create_request(hosted(4720), ROOT_INO, b"made.txt", 0o644, libc::O_WRONLY)
@@ -3594,9 +3595,10 @@ mod one_account {
         )
         .unwrap();
         let (_, fs, _) = files_service(&procs, Vec::new());
-        written(&fs, ROOT_INO, b"diary.txt");
+        let diary = written(&fs, ROOT_INO, b"diary.txt");
 
         for pid in [4730, 4740] {
+            assert_eq!(fs.fsync_request(hosted(pid), diary), Err(libc::EACCES));
             assert_eq!(
                 fs.lookup_request(hosted(pid), ROOT_INO, b"diary.txt")
                     .map(|_| ()),

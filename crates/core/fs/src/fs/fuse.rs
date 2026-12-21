@@ -896,23 +896,21 @@ impl QuickFS {
         _datasync: bool,
         reply: ReplyEmpty,
     ) {
-        let _answering = self.activity.begin();
-        let Node::Tree(ino) = self.layout.node(ino.0) else {
-            reply.ok();
-            return;
-        };
-        let ino = INodeNo(ino);
-        let _writer = match self.note_writer(req.pid()) {
-            Ok(writer) => writer,
-            Err(errno) => {
-                reply.error(to_errno(errno));
-                return;
-            }
-        };
-        match self.fsync_inode(ino.0) {
+        match self.fsync_request(req, ino.0) {
             Ok(()) => reply.ok(),
             Err(errno) => reply.error(to_errno(errno)),
         }
+    }
+
+    pub(crate) fn fsync_request(&self, req: Asker, ino: u64) -> Result<(), i32> {
+        let _answering = self.activity.begin();
+        let Node::Tree(ino) = self.layout.node(ino) else {
+            return Ok(());
+        };
+        // Preserve the account and request time across the worker queue, as
+        // flush does. The thread id alone may already belong to another writer.
+        let _writer = self.note_writer(req)?;
+        self.fsync_inode(ino)
     }
 
     #[allow(
