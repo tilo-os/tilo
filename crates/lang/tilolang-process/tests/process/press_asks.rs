@@ -89,26 +89,15 @@ fn effect_count(host: &TilolangProcess) -> i64 {
     }
 }
 
-/// Press the window's one button, as a person does, and answer the invocation the press began.
-fn press_only_button(
+/// Fire a specific page control with the serial of the person's press.
+fn press_button(
     host: &mut TilolangProcess,
     window: &mut Window,
     sent: &Sent,
+    label: &str,
 ) -> tilo_actions::InvocationId {
     settle(host, window);
-    let (key, event) = {
-        let root = window.root.as_ref().expect("the window shows the log");
-        root.of_kind("ui.Button")
-            .into_iter()
-            .find_map(|button| {
-                button
-                    .events
-                    .keys()
-                    .next()
-                    .map(|event| (button.key.clone(), event.clone()))
-            })
-            .expect("the Mark button is drawn, with the press it runs")
-    };
+    let (key, event) = window.page_button(label);
     tilo_ui_base::press::note(7);
     window.send(&[
         ToApp::Pressed(Some(7)),
@@ -132,40 +121,13 @@ fn press_send(
     window: &mut Window,
     sent: &Sent,
 ) -> tilo_actions::InvocationId {
-    settle(host, window);
-    let (key, event) = {
-        let root = window.root.as_ref().expect("the window shows the draft");
-        root.of_kind("ui.Button")
-            .into_iter()
-            .find_map(|button| {
-                button
-                    .events
-                    .keys()
-                    .next()
-                    .map(|event| (button.key.clone(), event.clone()))
-            })
-            .expect("the Send button is drawn, with the press it runs")
-    };
-    // The serial is the person's press, which the window sends before what it runs.
-    tilo_ui_base::press::note(7);
-    window.send(&[
-        ToApp::Pressed(Some(7)),
-        ToApp::Fire {
-            level: Level::Root,
-            key,
-            event,
-            value: None,
-            gesture: None,
-        },
-    ]);
-    settle(host, window);
-    assert_eq!(window.took, 1, "the instance took the press");
+    let press = press_button(host, window, sent, "Send");
     assert_eq!(sent_count(host), 0, "nothing ran before the person's yes");
     assert!(
         host.instances().next().unwrap().waits_on_calls(),
         "the press waits on the person's yes"
     );
-    announce(sent)
+    press
 }
 
 /// The calls `sent` carries, each as the app made it.
@@ -451,19 +413,7 @@ tilo_test_env::scenario! {
     {
         let (mut host, mut window, sent, _inbox, route) = running_app("ada", EFFECT, effect_app());
         settle(&mut host, &mut window);
-        let (key, event) = {
-            let root = window.root.as_ref().expect("the window shows the log");
-            root.of_kind("ui.Button")
-                .into_iter()
-                .find_map(|button| {
-                    button
-                        .events
-                        .keys()
-                        .next()
-                        .map(|event| (button.key.clone(), event.clone()))
-                })
-                .expect("the Mark button is drawn, with the press it runs")
-        };
+        let (key, event) = window.page_button("Mark");
         // The page's window hands the instance the act the person's browser signed, and the
         // serial of the press the device attested for it, around the control firing.
         let act =
@@ -528,7 +478,7 @@ tilo_test_env::scenario! {
     phase the_press_runs_at_once_and_answers_without_asking;
     {
         let (mut host, mut window, sent, inbox, _route) = running_app("ada", EFFECT, effect_app());
-        let press = press_only_button(&mut host, &mut window, &sent);
+        let press = press_button(&mut host, &mut window, &sent, "Mark");
         assert_eq!(
             effect_count(&host),
             1,
@@ -766,7 +716,7 @@ tilo_test_env::scenario! {
     {
         let daemon = daemon_line();
         let (mut host, mut window, sent, inbox, _route) = running_app("ada", LOOKER, looker());
-        let press = press_only_button(&mut host, &mut window, &sent);
+        let press = press_button(&mut host, &mut window, &sent, "Look");
         // The dispatch has not registered the press yet: a call continuing it would name an
         // invocation it does not know, so it waits, and the press with it.
         assert_eq!(
@@ -804,7 +754,7 @@ tilo_test_env::scenario! {
     {
         let daemon = daemon_line();
         let (mut host, mut window, sent, inbox, _route) = running_app("ada", LOOKER, looker());
-        let press = press_only_button(&mut host, &mut window, &sent);
+        let press = press_button(&mut host, &mut window, &sent, "Look");
         // The person closes the window: the instance keeps the run the press made, which still
         // waits for the dispatch.
         drop(window);
@@ -841,7 +791,7 @@ tilo_test_env::scenario! {
 fn a_press_answered_so_makes_no_call(status: tilo_actions::remote::ReceiptStatus, said: &str) {
     let daemon = daemon_line();
     let (mut host, mut window, sent, inbox, _route) = running_app("ada", LOOKER, looker());
-    let press = press_only_button(&mut host, &mut window, &sent);
+    let press = press_button(&mut host, &mut window, &sent, "Look");
     press_answered(&inbox, press, status);
     settle(&mut host, &mut window);
     assert_eq!(

@@ -81,42 +81,9 @@ fn items_under(sent: &Sent, app: &str) -> Vec<String> {
         .collect()
 }
 
-/// The one button of the window whose words are `label`: its key, and the event a press fires.
-fn button(window: &Window, label: &str) -> (String, String) {
-    fn visit<'a>(node: &'a patch::Node, label: &str, out: &mut Vec<&'a patch::Node>) {
-        if node.kind == "ui.Button"
-            && node
-                .props
-                .get("label")
-                .is_some_and(|value| matches!(value, patch::Value::Text(text) if text == label))
-        {
-            out.push(node);
-        }
-        for child in &node.children {
-            visit(child, label, out);
-        }
-    }
-    let mut found = Vec::new();
-    visit(
-        window.root.as_ref().expect("the window shows"),
-        label,
-        &mut found,
-    );
-    let pressed = found
-        .first()
-        .unwrap_or_else(|| panic!("the window shows {label}"));
-    let event = pressed
-        .events
-        .keys()
-        .next()
-        .expect("the button fires")
-        .clone();
-    (pressed.key.clone(), event)
-}
-
 /// Press the window's button `label`, as a person does.
 fn press(host: &mut TilolangProcess, window: &mut Window, label: &str) {
-    let (key, event) = button(window, label);
+    let (key, event) = window.page_button(label);
     window.fire(key, event);
     settle(host, window);
 }

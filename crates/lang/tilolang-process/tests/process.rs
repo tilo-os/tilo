@@ -408,6 +408,27 @@ impl Window {
         (plus.key.clone(), event)
     }
 
+    /// The button on the page itself. The actions menu can offer the same
+    /// command, as well as unrelated commands such as Export and Copy link.
+    fn page_button(&self, label: &str) -> (String, String) {
+        let mut matches = buttons(self).into_iter().filter(|button| {
+            matches!(button.props.get("label"), Some(patch::Value::Text(text)) if text == label)
+                && button.props.get("in_menu") != Some(&patch::Value::Bool(true))
+        });
+        let button = matches
+            .next()
+            .unwrap_or_else(|| panic!("the page shows {label}"));
+        assert!(
+            matches.next().is_none(),
+            "more than one {label} button on the page"
+        );
+        let event = button
+            .events
+            .get_key_value("press")
+            .unwrap_or_else(|| panic!("{label} has a press event"));
+        (button.key.clone(), event.0.clone())
+    }
+
     fn fire(&mut self, key: String, event: String) {
         self.send(&[ToApp::Fire {
             level: Level::Root,
