@@ -838,10 +838,15 @@ impl Running {
         let open = || self.open_state();
         let mut records = Records::of(&open, cx.place, &self.device, key);
         let mut run = None;
+        let mut suggestions = Vec::new();
         let mut told = |told: engine::Told<'_>| match told {
             engine::Told::Begun(begun) => {
                 run = Some(begun.id.clone());
                 records.begun(begun)
+            }
+            engine::Told::AccountSuggestions(items) => {
+                suggestions = items;
+                Ok(())
             }
             engine::Told::Landed {
                 keys,
@@ -874,7 +879,7 @@ impl Running {
         let ended = if run.is_some() {
             cx.place
                 .journal(key)
-                .and_then(|journal| records.ended(&journal))
+                .and_then(|journal| records.ended(&journal, &suggestions))
         } else if let Err(error) = &ran {
             records.refused(&format!("{error:#}"))
         } else {

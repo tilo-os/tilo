@@ -262,6 +262,8 @@ fn of(row: &'static Row) -> &'static dyn Source {
 pub enum Told<'a> {
     /// The run `0` began, or resumed under its own id.
     Begun(&'a Invocation),
+    /// Optional provider sign-ins for the receipt, never import choices.
+    AccountSuggestions(Vec<state::Item>),
     /// `keys` reached the workspace as `count` things of `kind`, and `already` more were there
     /// before.
     Landed {

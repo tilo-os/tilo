@@ -97,7 +97,7 @@ impl std::fmt::Display for Sealed {
 }
 
 /// Now, in Unix seconds: what a cookie's expiry is measured against.
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| {
@@ -154,7 +154,9 @@ fn profiles_by_key(home: &Path, config: &Path) -> BTreeMap<String, BrowserProfil
     profiles
 }
 
-fn read(profile: &BrowserProfile) -> Read {
+// The review inventories all parts. On import, don't reopen a keyring or
+// cookie database for someone who chose only bookmarks or history.
+fn read(profile: &BrowserProfile, wants: impl Fn(&str) -> bool) -> Read {
     use browser_continuity::sources::{
         GrantedProfile, parse_chromium_bookmarks_bundle, parse_chromium_history_bundle,
         parse_firefox_places_bundle, parse_safari_bookmarks_bundle, parse_safari_history_bundle,
@@ -163,6 +165,7 @@ fn read(profile: &BrowserProfile) -> Read {
         .and_then(GrantedProfile::from_directory)
         .ok();
     let (bookmarks, history) = match (&granted, profile.engine) {
+        _ if !wants("bookmarks") && !wants("history") => (None, None),
         (Some(granted), Engine::Chromium) => (
             parse_chromium_bookmarks_bundle(granted).ok(),
             parse_chromium_history_bundle(granted).ok(),
@@ -181,10 +184,12 @@ fn read(profile: &BrowserProfile) -> Read {
         bookmarks: bookmarks.map(|bundle| bundle.bookmark_bundle()),
         history: history.map(|bundle| bundle.history_bundle()),
         logins: match profile.sealed_by {
+            _ if !wants("passwords") => Ok(Vec::new()),
             Some(system) if !browsers::runs_here(system) => Err(Sealed::On(system)),
             _ => browsers::saved_logins(profile).map_err(|error| Sealed::Not(error.to_string())),
         },
         sign_ins: match profile.sealed_by {
+            _ if !wants("sign-ins") => Ok(Vec::new()),
             Some(system) => Err(crate::thunderbird::LoginsError::Unreadable(format!(
                 "{system} keeps the sites {} is signed in to locked to its own sign-in, so they \
                  come over only from {system} itself",
@@ -270,17 +275,18 @@ fn session_only_said(profile: &BrowserProfile, cookies: &[Cookie]) -> Option<Str
 /// brought in: the browser's cookies are no grant for the account's mail, calendars and files.
 pub const ACCOUNT_TO_CONNECT: &str = "account-to-connect";
 
-/// The accounts `profile`, listed under `key`, was signed in to (`{key}/account/google`): each
-/// titled by its provider, with a mailbox hint only when the profile suggests a single address.
-fn accounts_to_connect(key: &str, profile: &BrowserProfile, held: &Read) -> Vec<Item> {
-    let mut accounts = match &held.sign_ins {
-        Ok(cookies) => browsers::sign_ins::accounts(cookies),
-        Err(_) => Vec::new(),
-    };
+/// Only sign-ins actually imported can suggest providers. A mailbox hint
+/// comes from saved passwords, so it requires that separate selection too.
+fn accounts_to_connect(
+    key: &str,
+    profile: &BrowserProfile,
+    cookies: &[Cookie],
+    logins: &[crate::thunderbird::SavedLogin],
+) -> Vec<Item> {
+    let mut accounts = browsers::sign_ins::accounts(cookies);
     if browsers::sign_ins::discord_signed_in(profile) {
         accounts.push(browsers::sign_ins::Account::Discord);
     }
-    let logins = held.logins.as_deref().unwrap_or_default();
     accounts
         .into_iter()
         .map(|account| Item {
@@ -296,15 +302,9 @@ fn accounts_to_connect(key: &str, profile: &BrowserProfile, held: &Read) -> Vec<
         .collect()
 }
 
-/// What a person reads, once a run is done, of the accounts `review` found its profiles signed
-/// in to.
-fn accounts_said(review: &Review) -> Option<String> {
-    let mut names: Vec<&str> = review
-        .items
-        .iter()
-        .filter(|item| item.kind == ACCOUNT_TO_CONNECT)
-        .map(|item| item.title.as_str())
-        .collect();
+/// The providers a completed import can offer to connect separately.
+fn accounts_said(accounts: &[Item]) -> Option<String> {
+    let mut names: Vec<&str> = accounts.iter().map(|item| item.title.as_str()).collect();
     names.sort_unstable();
     names.dedup();
     let (last, rest) = names.split_last()?;
@@ -327,7 +327,7 @@ pub fn review(home: &Path, config: &Path) -> Review {
     let mut unreadable = Vec::new();
     let mut live = Vec::new();
     for (key, profile) in profiles_by_key(home, config) {
-        let held = read(&profile);
+        let held = read(&profile, |_| true);
         let mut parts = Vec::new();
         if let Some(bundle) = &held.bookmarks {
             parts.push(("bookmarks", bookmark_count(bundle), None));
@@ -391,7 +391,6 @@ pub fn review(home: &Path, config: &Path) -> Review {
                 note,
             });
         }
-        items.extend(accounts_to_connect(&key, &profile, &held));
     }
     Review {
         source: "browsers".to_owned(),
@@ -543,6 +542,7 @@ fn for_browser(piece: &ImportBundle, part: &str, folders: &BTreeMap<String, Stri
 pub fn land(home: &Path, config: &Path, review: &Review, lander: &mut Lander<'_>) -> Result<()> {
     let profiles = profiles_by_key(home, config);
     let mut chosen = BTreeSet::new();
+    let mut suggestions = Vec::new();
     for item in review.chosen() {
         let Some(parent) = &item.within else { continue };
         if !profiles.contains_key(parent) {
@@ -558,7 +558,7 @@ pub fn land(home: &Path, config: &Path, review: &Review, lander: &mut Lander<'_>
         if !PARTS.iter().any(|part| wants(part)) {
             continue;
         }
-        let held = read(&profile);
+        let held = read(&profile, wants);
         if wants("bookmarks")
             && let Some(bundle) = &held.bookmarks
         {
@@ -593,7 +593,7 @@ pub fn land(home: &Path, config: &Path, review: &Review, lander: &mut Lander<'_>
             }
         }
         if wants("passwords") {
-            let logins = held.logins.map_err(|why| {
+            let logins = held.logins.as_deref().map_err(|why| {
                 anyhow!(
                     "{}'s passwords can't be read ({why}). Close the browser, or for a primary \
                      password export them from the browser, then start again",
@@ -601,7 +601,7 @@ pub fn land(home: &Path, config: &Path, review: &Review, lander: &mut Lander<'_>
                 )
             })?;
             lander.open("passwords");
-            for login in &logins {
+            for login in logins {
                 let name = site_of(&login.origin);
                 lander.once(
                     &format!("{key}/login/{}/{}", login.origin, login.username),
@@ -632,9 +632,26 @@ pub fn land(home: &Path, config: &Path, review: &Review, lander: &mut Lander<'_>
                 )
             })?;
             land_sign_ins(&profile, &key, &cookies, lander)?;
+            let logins = held.logins.as_deref().unwrap_or_default();
+            let accounts = accounts_to_connect(&key, &profile, &cookies, logins);
+            if review.source == "disk" {
+                suggestions.extend(super::disk::browser_items(accounts));
+            } else {
+                suggestions.extend(accounts);
+            }
         }
     }
-    if let Some(said) = accounts_said(review) {
+    // The same mailbox can appear in several profiles. Keep distinct
+    // addresses, but offer each provider/address pair just once.
+    let mut seen = BTreeSet::new();
+    suggestions.retain(|item| {
+        seen.insert((
+            item.title.clone(),
+            item.note.as_deref().unwrap_or_default().to_lowercase(),
+        ))
+    });
+    if let Some(said) = accounts_said(&suggestions) {
+        (lander.told)(super::Told::AccountSuggestions(suggestions))?;
         lander.say(&said);
     }
     Ok(())
@@ -975,55 +992,6 @@ mod tests {
             ),
             "{}",
             note("firefox/default-release/sign-ins")
-        );
-    }
-
-    /// The accounts a profile was signed in to are listed under it for Migrations to offer once
-    /// the run is done, bringing nothing in of their own.
-    #[test]
-    fn a_profiles_accounts_are_listed_to_connect_through_their_own_sign_in() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().join("home");
-        crate::browsers::sign_ins::tests::firefox_home(&home, now());
-        crate::browsers::sign_ins::tests::firefox_signed_in(
-            &home,
-            now(),
-            &[("SID", ".google.com"), ("sp_dc", ".spotify.com")],
-        );
-        let review = review(&home, &home.join(".config"));
-        let listed: Vec<(&str, &str, Option<&str>)> = review
-            .items
-            .iter()
-            .filter(|item| item.kind == ACCOUNT_TO_CONNECT)
-            .map(|item| {
-                (
-                    item.key.as_str(),
-                    item.title.as_str(),
-                    item.within.as_deref(),
-                )
-            })
-            .collect();
-        assert_eq!(
-            listed,
-            [
-                (
-                    "firefox/default-release/account/google",
-                    "Google",
-                    Some("firefox/default-release")
-                ),
-                (
-                    "firefox/default-release/account/spotify",
-                    "Spotify",
-                    Some("firefox/default-release")
-                ),
-            ]
-        );
-        assert_eq!(
-            accounts_said(&review).as_deref(),
-            Some(
-                "These browsers were also signed in to Google and Spotify: connect them as the \
-                 workspace's accounts in Migrations, each through its own sign-in page"
-            )
         );
     }
 }

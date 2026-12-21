@@ -338,6 +338,7 @@ action choose_keys(g: Migration, keys: List<Text>, chosen: Bool, only: Bool) {
 /// The device began the run `run`, or resumed it: it is running. A new run starts its counts
 /// again; a resumed one goes on counting.
 action begun(g: Migration, run: Text, title: Text) {
+    g.items.remove_where(i -> i.kind == "account-to-connect")
     g.state = .running
     if g.run != run {
         for c in g.brought {
@@ -408,6 +409,7 @@ action forgot_run(g: Migration, run: Text) {
         g.runs.remove(r)
     }
     if g.run == run {
+        g.items.remove_where(i -> i.kind == "account-to-connect")
         g.state = .reviewed
         for c in g.brought {
             g.brought.remove(c)

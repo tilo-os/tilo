@@ -326,6 +326,78 @@ fn address_book(review: &Value) -> String {
 }
 
 #[test]
+fn account_suggestions_follow_imported_sign_ins_and_skip_other_profiles() {
+    use crate::browsers::sign_ins::tests::{firefox_home, firefox_signed_in};
+    let (device, migrations) = device();
+    let home = device.home();
+    let other = home.join(".var/app/org.mozilla.firefox");
+    let now = crate::engine::browsers::now();
+    for profile in [&home, &other] {
+        firefox_home(profile, now);
+        firefox_signed_in(profile, now, &[("SID", ".google.com")]);
+    }
+    firefox_signed_in(&other, now, &[("sp_dc", ".spotify.com")]);
+    let review = run(&migrations, "review", json!({"source": "browsers"}));
+    let items = value(&review)["items"].as_array().unwrap();
+    assert!(
+        items
+            .iter()
+            .all(|item| item["kind"] != "account-to-connect")
+    );
+    let selected = items
+        .iter()
+        .find(|item| {
+            item["kind"] == "sign-ins"
+                && !item["title"]
+                    .as_str()
+                    .unwrap()
+                    .contains("org.mozilla.firefox")
+        })
+        .unwrap();
+    let suggestions = || {
+        device
+            .told_whole()
+            .into_iter()
+            .filter_map(|(_, item)| (item["kind"] == "account-to-connect").then_some(item))
+            .collect::<Vec<_>>()
+    };
+    value(&run(
+        &migrations,
+        "choose",
+        json!({"source":"browsers","items":[selected["key"]],"only":true}),
+    ));
+    assert!(suggestions().is_empty());
+    let first = run(&migrations, "start", json!({"source":"browsers"}));
+    assert_eq!(value(&first)["state"], "complete");
+    let offered = suggestions();
+    assert_eq!(offered.len(), 1);
+    assert_eq!(offered[0]["title"], "Google");
+    assert_eq!(offered[0]["within"], selected["within"]);
+    assert_eq!(offered[0]["note"], "");
+    assert!(!value(&first)["said"].to_string().contains("Spotify"));
+
+    let both: Vec<_> = items
+        .iter()
+        .filter(|item| item["kind"] == "sign-ins")
+        .map(|item| &item["key"])
+        .collect();
+    value(&run(
+        &migrations,
+        "choose",
+        json!({"source":"browsers","items":both,"only":true}),
+    ));
+    let second = run(&migrations, "start", json!({"source":"browsers"}));
+    assert_eq!(value(&second)["state"], "complete");
+    let again = suggestions();
+    let mut names: Vec<_> = again[offered.len()..]
+        .iter()
+        .map(|item| item["title"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["Google", "Spotify"]);
+}
+
+#[test]
 fn a_profile_comes_over_through_the_devices_actions() {
     let (device, migrations) = device();
     let reviewed = run(&migrations, "review", json!({"source": "thunderbird"}));

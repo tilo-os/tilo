@@ -137,6 +137,11 @@ fn prefixed(items: Vec<Item>, prefix: &str) -> impl Iterator<Item = Item> {
     })
 }
 
+/// Browser choices and their account suggestions share a profile key on disk.
+pub(super) fn browser_items(items: Vec<Item>) -> impl Iterator<Item = Item> {
+    prefixed(items, BROWSERS)
+}
+
 /// The folders of `review`: those it lists by their paths.
 fn folders(review: &Review) -> Review {
     let selected: BTreeMap<_, _> = review
@@ -215,7 +220,7 @@ pub fn review_of(old: &OldHome, source: &str) -> Review {
     let browsers = super::browsers::review(&old.home, &old.home.join(".config"));
     unreadable.extend(browsers.unreadable);
     review.live = browsers.live;
-    items.extend(prefixed(browsers.items, BROWSERS));
+    items.extend(browser_items(browsers.items));
     if old.os == old_system::Os::Linux {
         match super::settings::hidden_files(&old.home, source) {
             Ok(settings) => {

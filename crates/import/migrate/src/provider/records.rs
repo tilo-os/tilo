@@ -11,7 +11,7 @@ use anyhow::{Context as _, Result, anyhow};
 use serde_json::{Value, json};
 
 use crate::engine::services::created_id;
-use crate::engine::state::{Journal, Place, Review, RunState};
+use crate::engine::state::{Item, Journal, Place, Review, RunState};
 use crate::engine::writer::{Invocation, Workspace};
 
 /// The app whose records these are, as a call's path starts.
@@ -104,20 +104,7 @@ impl<'a> Records<'a> {
         self.place.keep_field(&self.source, RECORD, &id)?;
         let path = path_of(&id);
         for item in &review.items {
-            self.ask(
-                &path,
-                "review_item",
-                json!({
-                    "key": item.key,
-                    "kind": item.kind,
-                    "title": item.title,
-                    "count": item.count,
-                    "counts": item.counts,
-                    "within": item.within.as_deref().unwrap_or_default(),
-                    "note": item.note.as_deref().unwrap_or_default(),
-                    "chosen": item.chosen,
-                }),
-            )?;
+            self.review_item(&path, item)?;
         }
         let keep: Vec<&str> = review.items.iter().map(|item| item.key.as_str()).collect();
         self.ask(&path, "forget_items", json!({ "keep": keep }))?;
@@ -128,6 +115,24 @@ impl<'a> Records<'a> {
             self.ask(&path, "while_it_runs", json!({ "what": what }))?;
         }
         Ok(path)
+    }
+
+    fn review_item(&mut self, path: &str, item: &Item) -> Result<()> {
+        self.ask(
+            path,
+            "review_item",
+            json!({
+                "key": item.key,
+                "kind": item.kind,
+                "title": item.title,
+                "count": item.count,
+                "counts": item.counts,
+                "within": item.within.as_deref().unwrap_or_default(),
+                "note": item.note.as_deref().unwrap_or_default(),
+                "chosen": item.chosen,
+            }),
+        )
+        .map(drop)
     }
 
     /// What of `review` is chosen now, exactly.
@@ -186,13 +191,18 @@ impl<'a> Records<'a> {
     ///
     /// # Errors
     /// The app refused, or could not be reached.
-    pub fn ended(&mut self, journal: &Journal) -> Result<()> {
+    pub fn ended(&mut self, journal: &Journal, suggestions: &[Item]) -> Result<()> {
         let path = self.record()?;
         let state = match journal.state {
             RunState::Reviewed | RunState::Running | RunState::Failed => RunState::Failed,
             RunState::Stopped => RunState::Stopped,
             RunState::Complete => RunState::Complete,
         };
+        if state == RunState::Complete {
+            for item in suggestions {
+                self.review_item(&path, item)?;
+            }
+        }
         self.ask(
             &path,
             "ended",

@@ -293,7 +293,15 @@ impl Place {
     /// # Errors
     /// The kept review could not be read.
     pub fn review(&self, source: &str) -> Result<Option<Review>> {
-        self.field(source, REVIEW)
+        let mut review = self.field::<Review>(source, REVIEW)?;
+        // Earlier versions kept account hints as selectable review items.
+        // Recompute them from this run's selected sign-ins instead.
+        if let Some(review) = &mut review {
+            review
+                .items
+                .retain(|item| item.kind != super::browsers::ACCOUNT_TO_CONNECT);
+        }
+        Ok(review)
     }
 
     /// Keep `review`.
