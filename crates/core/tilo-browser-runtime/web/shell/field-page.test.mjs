@@ -3446,6 +3446,36 @@ test('desktop editor keeps tabs and dock reachable while scrolling a long page',
   })()`), [true,true,true,true]);
 });
 
+test('a scrolling chart stays over its readings and a preview glyph fills its box', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const html = '<span class="w-icon file-preview" data-icon-size="preview"><svg class="tilo-glyph"></svg></span>' +
+    '<div class="w-scroll across strip" style="width:215px"><div class="w-col">' +
+    '<div class="w-row" style="gap:0"><div class="w-col" style="width:30px"></div>' +
+    '<div class="w-col" style="width:420px;max-width:100%"><svg class="w-sparkline"></svg></div></div>' +
+    '<div class="w-row" style="gap:0">' +
+    '<div class="w-col" style="width:60px;max-width:100%">12:00</div>'.repeat(8) + '</div></div></div>';
+  const result = await tab.evaluate(`(() => {
+    const style = document.createElement('style');
+    style.textContent = ${JSON.stringify(css)};
+    document.head.append(style);
+    document.body.innerHTML = ${JSON.stringify(html)};
+    const strip = document.querySelector('.w-scroll');
+    const box = selector => document.querySelector(selector).getBoundingClientRect();
+    const sample = (edge, child) => {
+      const cell = box('.w-row:last-child > :' + child + '-child');
+      return box('.w-sparkline')[edge] - (cell.left + cell.width / 2);
+    };
+    const first = sample('left', 'first');
+    strip.scrollLeft = strip.scrollWidth;
+    return [first, sample('right', 'last'), strip.scrollLeft, box('.tilo-glyph').width, box('.file-preview').width];
+  })()`);
+  const [first, last, scrolled, glyph, preview] = result;
+  assert.ok(scrolled > 0);
+  assert.ok(Math.abs(first) < 1 && Math.abs(last) < 1, JSON.stringify(result));
+  assert.equal(glyph, preview);
+});
+
 test('desktop handles only offer matching edges and commit once on release', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tile = name => '<div class="w-magnify tiled"><button class="w-btn icon-only" data-k="' + name +

@@ -3320,10 +3320,17 @@ fn write_layout_style(node: &Node, is_col: bool, out: &mut String) {
     if let Some(height) = layout_length(node, "height") {
         let _ = write!(css, "height:{height};flex-shrink:0;");
     }
+    let min = layout_length(node, "min");
     if let Some(max) = layout_length(node, "max") {
-        let _ = write!(css, "max-width:{max};width:100%;margin-inline:auto;");
+        if min.as_ref() == Some(&max) {
+            // A fixed cell contributes its own width to an intrinsic scroll
+            // strip. A percentage would measure only the cell's contents.
+            let _ = write!(css, "width:{max};max-width:100%;");
+        } else {
+            let _ = write!(css, "max-width:{max};width:100%;margin-inline:auto;");
+        }
     }
-    if let Some(min) = layout_length(node, "min") {
+    if let Some(min) = min {
         let _ = write!(css, "min-width:min(100%,{min});");
     }
     if let Some(align) = node.props.get("align").and_then(wire_text) {

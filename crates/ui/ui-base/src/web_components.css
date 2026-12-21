@@ -864,6 +864,10 @@ html, body {
 .w-split[data-stack] > * { flex: var(--share, 1) 1 0px; min-width: min(100%, var(--pane-min, 16rem)); height: auto; }
 .w-scroll { flex: 1 1 0%; min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 .w-scroll.across { overflow-x: auto; overflow-y: hidden; }
+/* Stacked rows in a horizontal strip share one scrolling width. */
+.w-scroll.strip.across > .w-col:only-child {
+  width: max-content;
+}
 .w-spacer { flex: 1 1 auto; min-width: 4px; min-height: 4px; }
 .w-box { min-width: 0; min-height: 0; }
 .w-page {
@@ -4486,6 +4490,7 @@ button.w-change-mark {
 .w-sparkline-wrap[data-expanded] { width: 100%; }
 .w-sparkline-wrap[data-expanded] .w-sparkline { height: 48px; }
 .w-sparkline { width: 100%; height: 32px; display: block; }
+.w-sparkline > polyline { vector-effect: non-scaling-stroke; }
 .w-chart { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: var(--tilo-radius, 10px); background: var(--tilo-raised); border: 1px solid var(--tilo-border); }
 .w-chart-title { font-size: 13.5px; font-weight: 600; }
 .w-chart-empty { font-size: 13px; color: var(--tilo-text-dim); padding: 16px 0; text-align: center; }
@@ -6840,7 +6845,7 @@ dialog.w-emoji-pane {
 /* A drawing may include an unpainted shape as a larger hit target,
    such as the full space between a resize handle's two rails. */
 .w-drawing[data-hover] .w-drawing-svg > :is(rect, ellipse)[data-idx][fill="none"] { pointer-events: all; }
-.w-drawing:is([aria-hidden], [data-drag-start]) > .w-drawing-svg { border: none; border-radius: 0; }
+.w-drawing:is([aria-hidden], [data-drag-start], [data-chart]) > .w-drawing-svg { border: none; border-radius: 0; }
 .w-drawing:is([data-drag-start],[data-drag],[data-drag-end],[data-press-at],[data-drag-at],[data-release-at]) {
   touch-action: none;
   user-select: none;
@@ -7286,7 +7291,7 @@ dialog.w-emoji-pane {
   & > .tilo-glyph { flex: none; width: var(--tile-size); height: var(--tile-size); }
 }
 .w-icon.file-preview { display: inline-flex; width: var(--tile-size, 48px); height: var(--tile-size, 48px); flex: none; }
-.w-icon.file-preview > :is(.tile-mark,.tilo-glyph) { width: 100%; height: 100%; }
+.w-icon.file-preview > :is(.tile-mark,.tilo-glyph) { flex: none; width: 100%; height: 100%; }
 .w-icon.app-tile {
   display: inline-grid; place-items: center; width: var(--tile-size); height: var(--tile-size);
   flex: none; border-radius: 25%;

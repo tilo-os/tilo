@@ -93,6 +93,9 @@ impl WebRender for Drawing {
                 .iter()
                 .any(|shape| matches!(shape, Shape::Mesh { .. }));
         out.push_str(r#"<div class="w-drawing""#);
+        if props.meaning == Meaning::Chart {
+            out.push_str(" data-chart");
+        }
         if props.meaning == Meaning::Decoration {
             out.push_str(r#" aria-hidden="true""#);
         } else {
