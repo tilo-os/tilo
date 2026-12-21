@@ -3834,6 +3834,106 @@ function drawingGestures(surface, send, resizeGrip) {
   };
 }
 
+// Follow the pointer in the layer's logical pixels, even on a zoomed
+// desktop. Only the release writes a position or width to the resource.
+function panelGestures(surface, send) {
+  const win = surface.ownerDocument.defaultView;
+  const controller = new win.AbortController();
+  const listen = (node, name, fn) => node.addEventListener(name, fn, {signal:controller.signal});
+  let drag;
+  const settling = new Map();
+  function clear(panel) {
+    settling.delete(panel);
+    delete panel.dataset.handling;
+    panel.style.removeProperty('--held-x');
+    panel.style.removeProperty('--held-y');
+    panel.style.removeProperty('--held-width');
+  }
+  function cancel() {
+    if (!drag) return;
+    const {panel, id} = drag;
+    drag = null;
+    if (panel.hasPointerCapture(id)) panel.releasePointerCapture(id);
+    clear(panel);
+  }
+  function valid() {
+    return drag && surface.contains(drag.panel) && drag.panel.dataset.k === drag.key &&
+      drag.panel.hasAttribute(drag.resize ? 'data-resizable' : 'data-movable');
+  }
+  listen(surface, 'pointerdown', e => {
+    if (drag || !e.isPrimary || e.button !== 0 || e.target.closest('button,input,select,textarea,a,[contenteditable],[data-ev]')) return;
+    const panel = e.target.closest('.w-layer > .w-panel[data-positioned][data-k]');
+    if (!panel) return;
+    const resize = e.target === panel && panel.matches('[data-resizable]:has(> .w-panel-body:not(:empty))');
+    if (!resize && !e.target.closest('.w-panel[data-movable] > .w-panel-head')) return;
+    const parent = panel.parentElement;
+    const room = parent.getBoundingClientRect(), box = panel.getBoundingClientRect();
+    const scale = room.width / parent.offsetWidth;
+    if (!Number.isFinite(scale) || scale <= 0 || (resize && box.right-e.clientX > 8*scale)) return;
+    e.preventDefault();
+    clear(panel);
+    panel.setPointerCapture(e.pointerId);
+    drag = {id:e.pointerId, panel, key:panel.dataset.k, resize, room, box, scale, x:e.clientX, y:e.clientY};
+  });
+  function paint({panel,resize,value}) {
+    panel.dataset.handling = resize ? 'resize' : 'move';
+    if (resize) panel.style.setProperty('--held-width',value+'px');
+    else {
+      panel.style.setProperty('--held-x',value[0]+'px');
+      panel.style.setProperty('--held-y',value[1]+'px');
+    }
+  }
+  function update(e, release) {
+    if (!drag || drag.id !== e.pointerId) return;
+    if (!valid()) return cancel();
+    const {room,box,scale,x,y,resize} = drag;
+    const dx = e.clientX-x, dy = e.clientY-y;
+    if (drag.value == null && Math.hypot(dx,dy) < 4*scale) return;
+    const position = (at, free) => {
+      let p = at / scale;
+      const end = free / scale;
+      if (release && Math.abs(p) < 32) p = 16;
+      else if (release && Math.abs(end-p) < 32) p = end-16;
+      return Math.round(Math.max(0,Math.min(p,end)));
+    };
+    drag.value = resize ? Math.round(Math.max(200,Math.min(640,(box.width+dx)/scale)))
+      : [position(box.left-room.left+dx,room.width-box.width), position(box.top-room.top+dy,room.height-box.height)];
+    paint(drag);
+  }
+  listen(surface,'pointermove',e => update(e,false));
+  listen(surface,'pointerup',e => {
+    if (drag?.id !== e.pointerId) return;
+    update(e,true);
+    if (!drag) return;
+    if (drag.value == null) return cancel();
+    // Keep the drop visible through the command's immediate render, which
+    // may still contain the old settings. A newer drag owns its own preview.
+    const drop = drag;
+    const {panel,key,resize,value} = drop;
+    drag = null;
+    settling.set(panel,drop);
+    const finish = () => { if (settling.get(panel) === drop) clear(panel); };
+    send({kind:'fire',key,event:resize?'resized':'moved',value}).then(finish,finish);
+  });
+  for (const event of ['pointercancel','lostpointercapture']) {
+    listen(surface,event,e => { if (drag?.id === e.pointerId) cancel(); });
+  }
+  listen(win,'blur',cancel);
+  listen(win,'resize',cancel);
+  listen(win,'keydown',e => { if (drag && e.key === 'Escape') { e.preventDefault(); cancel(); } });
+  return {
+    refresh() {
+      for (const [panel,drop] of settling) {
+        if (!surface.contains(panel) || panel.dataset.k !== drop.key) clear(panel);
+        else paint(drop);
+      }
+      if (!valid()) cancel();
+      else if (drag.value != null) paint();
+    },
+    dispose() { cancel(); for (const panel of settling.keys()) clear(panel); controller.abort(); },
+  };
+}
+
 // Presentation stays local while a gesture is in progress. Only the final
 // logical rectangle or resource move goes through the app's action protocol.
 function canvasMotion(surface, send) {
@@ -6455,7 +6555,7 @@ export function settingSwitches(surface, current, notify) {
 // response. A full scan per absent widget is costly for large collections.
 // These are hints only. The adapters still check the actual controls.
 const pageMarkers = new RegExp([
-  'data-panel-dismiss', 'data-inspector-requested', 'data-dialogue', 'data-reorder', 'data-follow-end', 'w-modal-backdrop', 'data-flight-to', 'data-landing',
+  'data-panel-dismiss', 'data-positioned', 'data-inspector-requested', 'data-dialogue', 'data-reorder', 'data-follow-end', 'w-modal-backdrop', 'data-flight-to', 'data-landing',
   'w-path-lines', 'w-magnify', 'w-block-editor', 'w-nav-head', 'w-view-tabs', 'w-toolbar-spacer', 'w-toolbar',
   'w-window-frame', 'w-tab-strip', 'w-seg-group', 'data-opens-item', 'w-history-jump', 'w-timeline-month', 'w-autocomplete',
   'data-tree-toggle', 'w-tree-node', 'aria-checked="mixed"', 'w-board', 'w-map canvas',
@@ -7081,7 +7181,7 @@ export function mountTilolangApp({
       ? entry.source : null;
   }
   let emojiPicker;
-  let dock, runs, boards, flights, canvases, drawings, inView, edges, disposeDrops, dragPane, audio, tools, paths;
+  let dock, runs, panelDrag, boards, flights, canvases, drawings, inView, edges, disposeDrops, dragPane, audio, tools, paths;
   surface.style.cssText = 'flex:1;min-height:0;width:100%;height:100%;position:relative;display:flex;flex-direction:column;';
 
   // The desktop scrolls its canvas, documents and docks independently.
@@ -9737,6 +9837,17 @@ export function mountTilolangApp({
     pictures?.refresh();
     if (!drawings && features.has('w-drawing')) drawings = drawingGestures(surface, sendWebCmd, grip => dock?.resizeGrip(grip));
     drawings?.refresh();
+    if (!panelDrag && features.has('data-positioned')) {
+      panelDrag = panelGestures(surface, async cmd => {
+        const response = sendWebCmd(cmd);
+        if (!response?.pressed?.length) return;
+        await forwardChain;
+        if (disposed) return;
+        clearTimeout(hydrateDebounceTimer);
+        await hydrateFromWorkspace({force:true});
+      });
+    }
+    panelDrag?.refresh();
     if (!inView && features.has('data-in-view')) inView = inViewReports(surface, sendWebCmd);
     inView?.refresh();
     if (features.has('data-drop-ev') || features.has('w-drag-source')) {
@@ -11802,6 +11913,7 @@ export function mountTilolangApp({
       dock?.dispose();
       canvases?.dispose();
       drawings?.dispose();
+      panelDrag?.dispose();
       inView?.dispose();
       disposeDrops?.();
       edges?.dispose();

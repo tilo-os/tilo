@@ -1667,6 +1667,12 @@ impl WebRender for DeclaredPanel {
         }
         if position.is_some() {
             out.push_str(" data-positioned");
+            if ctx.has_event("moved") {
+                out.push_str(" data-movable");
+            }
+            if ctx.has_event("resized") {
+                out.push_str(" data-resizable");
+            }
         }
         if width.is_some() || position.is_some() {
             out.push_str(" style=\"");

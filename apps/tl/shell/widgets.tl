@@ -55,7 +55,7 @@ view widget(
             x: widget_left(room, place.at(0) ?? 0.5, width),
             y: widget_top(room, place.at(1) ?? 0.5, widget_height(kind, unfolded)),
         ) {
-            on moved(at): place_widget(kind, at, room, display)
+            on moved(at): place_widget(kind, at, room, display, unfolded: unfolded)
             // The trailing edge draws the card wider or narrower, and the width stays with the
             // person's settings for the next time the card opens.
             on resized(w): settings.resize_widget(
@@ -188,13 +188,21 @@ view widget_removed(kind: WidgetKind, removed: State<Option<WidgetKind>>) {
 
 /// Puts the widget `kind` where a drag let go, at `at` on this display: the place the person
 /// left it at, as fractions of the room it can move in there.
-action place_widget(kind: WidgetKind, at: List<Int>, room: List<Float>, display: Int) (
-    label: "Move a widget",
-) {
+action place_widget(
+    kind: WidgetKind,
+    at: List<Int>,
+    room: List<Float>,
+    display: Int,
+    unfolded: Bool = false,
+) (label: "Move a widget") {
     let x = (at.at(0) ?? 0).to_float() - widget_margin() - (room.at(0) ?? 0.0)
     let y = (at.at(1) ?? 0).to_float() - widget_margin() - (room.at(1) ?? 0.0)
-    let aside = ((room.at(2) ?? 0.0) - 2.0 * widget_margin()).max(1.0)
-    let along = ((room.at(3) ?? 0.0) - 2.0 * widget_margin()).max(1.0)
+    // Invert the same travel used to lay the widget out. Dividing by the
+    // entire room pulls every drop toward the leading corner.
+    let width = widget_width(kind, widget_prefs(kind), unfolded)
+    let aside = (widget_left(room, 1.0, width) - widget_left(room, 0.0, width)).max(1.0)
+    let height = widget_height(kind, unfolded)
+    let along = (widget_top(room, 1.0, height) - widget_top(room, 0.0, height)).max(1.0)
     settings.place_widget(
         settings.widgets,
         widget: widget_key(kind),

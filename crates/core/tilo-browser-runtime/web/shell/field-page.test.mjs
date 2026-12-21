@@ -12153,6 +12153,51 @@ test('desktop widgets keep their positions and leave the dock reachable between 
   })()`), [170,58,220,282,true]);
 });
 
+test('a zoomed widget moves and resizes locally, committing only on release', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      window.writes=[];
+      return JSON.stringify({ok:true,handle:1,body:
+        '<div class="w-root"><div class="w-layer" style="width:660px;height:440px;transform:scale(.75);transform-origin:top left">' +
+        '<div class="w-panel" data-k="calendar" data-positioned data-movable data-resizable data-sized ' +
+        'style="--panel-x:80px;--panel-y:60px;--panel-width:240px">' +
+        '<div class="w-panel-head">Calendar<button>Open</button></div><div class="w-panel-body">Tuesday</div></div></div></div>'});
+    }
+    export function web_act(_, raw) { writes.push(JSON.parse(raw)); return '{"ok":true}'; }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent=${JSON.stringify(css)}+'*{box-sizing:border-box}';
+    await new Promise(onReady=>window.pane=mountTilolangApp({container:document.body,
+      appDir:'apps/tl/shell',appId:'so.tilo.shell',client:{onChanges(){return ()=>{}}},onReady}));
+    window.box=()=>document.querySelector('.w-panel').getBoundingClientRect();
+  })()`);
+  const mouse = (type,x,y) => tab.send('Input.dispatchMouseEvent',
+    {type,x,y,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1});
+  const [x,y,w] = await tab.evaluate('[box().left,box().top,box().width]');
+  const drag = async () => {
+    await mouse('mousePressed',x+18,y+14);
+    await mouse('mouseMoved',x+78,y+44);
+    assert.deepEqual(await tab.evaluate('[box().left,box().top,writes.length]'), [x+60,y+30,0]);
+  };
+  await drag();
+  await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await mouse('mouseReleased',x+78,y+44);
+  assert.deepEqual(await tab.evaluate('[box().left,box().top,writes.length]'), [x,y,0]);
+  await drag();
+  await mouse('mouseReleased',x+78,y+44);
+  assert.deepEqual(await tab.evaluate('writes.map(c=>[c.event,c.key,c.value])'), [['moved','calendar',[160,100]]]);
+  await mouse('mousePressed',x+w-2,y+14);
+  await mouse('mouseMoved',x+w+28,y+14);
+  assert.deepEqual(await tab.evaluate('[box().width,writes.length]'), [w+30,1]);
+  await mouse('mouseReleased',x+w+28,y+14);
+  assert.deepEqual(await tab.evaluate('writes.map(c=>[c.event,c.value])'), [['moved',[160,100]],['resized',280]]);
+  await tab.evaluate('pane.dispose()');
+});
+
 test('a utility panel opens above its trigger and dismisses without touching the window underneath', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `

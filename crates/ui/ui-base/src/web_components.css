@@ -7924,8 +7924,19 @@ dialog.w-emoji-pane {
     position: absolute; inset: 0 auto auto 0; margin: 0;
     height: auto; max-height: min(560px, 78dvh, 100%); pointer-events: auto;
     & > .w-panel-body:empty { display: none; }
+    &[data-movable] > .w-panel-head { touch-action: none; user-select: none; cursor: grab; }
+    &[data-handling] { z-index: 20; }
+    &[data-handling="resize"] {
+      width: var(--held-width, var(--panel-width, 100%));
+      max-width: 100%;
+    }
+    &[data-handling] > .w-panel-head { cursor: grabbing; }
+    &[data-resizable]:has(> .w-panel-body:not(:empty))::after {
+      content: ""; position: absolute; inset: 0 0 0 auto; width: 8px;
+      cursor: ew-resize; touch-action: none;
+    }
     & > .w-panel-head:has(+ .w-panel-body:empty) { border-bottom: none; }
-    translate: clamp(0px, var(--panel-x), 100cqw - 100%) clamp(0px, var(--panel-y), 100cqh - 100%);
+    translate: clamp(0px, var(--held-x, var(--panel-x)), 100cqw - 100%) clamp(0px, var(--held-y, var(--panel-y)), 100cqh - 100%);
   }
 }
 .w-layer > .w-layer:has(> .w-panel[data-positioned]):not([data-at]):nth-child(n+2) {

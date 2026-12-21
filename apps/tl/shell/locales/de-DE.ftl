@@ -2651,6 +2651,8 @@ d-6dc6ihf7-room = Raum
 
 d-6dc6ihf7-display = Bildschirm
 
+d-6dc6ihf7-unfolded = Ausgeklappt
+
 d-vvqlyiwr = Widget-Name
     .w-music = Musik
     .w-people-here = Personen hier
