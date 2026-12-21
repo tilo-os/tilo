@@ -4,6 +4,7 @@
 use super::{Decorator, HashMap, RichInput, Theme, Widget};
 use tilo_ui_base::motion::{Thumb, frame_now, unit_opacity};
 use tilo_ui_base::surface;
+use tilo_ui_base::tokens::colors::mix8;
 use tilo_ui_base::tokens::{MotionSource, Rhythm};
 use tilo_ui_base::widget::DrawChild;
 use ui::widget::arrange::{Align, Row, Stack};
@@ -39,7 +40,7 @@ impl ComposerRow {
     /// own hit targets and layout while the column paints the shared edge.
     #[must_use]
     pub fn with_tools(stack: Stack) -> Self {
-        Self::surface(stack.gap(Rhythm::None), Chrome::WithTools)
+        Self::surface(stack.gap(Rhythm::Tight), Chrome::WithTools)
     }
 
     fn surface(row: Row, chrome: Chrome) -> Self {
@@ -93,7 +94,13 @@ impl ComposerRow {
                 break;
             }
             if let Some(draft) = any.downcast_mut::<Self>() {
-                draft.chrome = Chrome::Embedded;
+                // The outer column already owns the inset. Keep the same
+                // row, input and pending action transitions across edits.
+                if draft.chrome != Chrome::Embedded {
+                    let row = std::mem::replace(&mut draft.row, Row::row());
+                    draft.row = row.padding(Rhythm::None);
+                    draft.chrome = Chrome::Embedded;
+                }
                 break;
             }
             first = any
@@ -130,7 +137,11 @@ impl Decorator for ComposerRow {
         if self.chrome == Chrome::WithTools {
             self.embed_draft();
         }
-        self.shadow = (self.chrome != Chrome::Embedded).then_some(theme.tokens.elevation.contact);
+        self.shadow = match self.chrome {
+            Chrome::Embedded => None,
+            Chrome::Row => Some(theme.tokens.elevation.contact),
+            Chrome::WithTools => Some(theme.tokens.elevation.window.with_alpha_scaled(0.45)),
+        };
         if self.chrome == Chrome::WithTools {
             return self.row.build_layout(taffy, theme, node_map);
         }
@@ -188,17 +199,19 @@ impl Decorator for ComposerRow {
                 .go(target, theme.motion(), MotionSource::Pointer, now);
         }
         self.pending = self.focus.is_moving(now);
-        if !contrast {
-            surface::shadow(
-                scene,
-                transform,
-                rect,
-                radius,
-                &theme.tokens.elevation.contact,
-            );
-        }
-        surface::card(scene, transform, rect, radius, colors.surfaces.raised);
         let level = unit_opacity(self.focus.get(now));
+        let mut fill = colors.surfaces.raised;
+        if !contrast {
+            if let Some(shadow) = &self.shadow {
+                surface::shadow(scene, transform, rect, radius, shadow);
+            }
+            // A writing surface sits closer to the page than the controls
+            // on it. Bring it gently toward the page as the caret enters.
+            if self.chrome == Chrome::WithTools {
+                fill = mix8(colors.surfaces.content, fill, 0.44 - 0.12 * level);
+            }
+        }
+        surface::card(scene, transform, rect, radius, fill);
         if level > 0.0 {
             let width = surface::selected_edge_width(theme);
             let inset = width / 2.0;

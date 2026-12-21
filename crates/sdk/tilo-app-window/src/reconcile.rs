@@ -3291,13 +3291,29 @@ mod tests {
             tools.children.push(text("model", "Model"));
             stack("composer", vec![call, tools])
         };
+        let check_inset = |field: &mut dyn tilo_ui_base::widget::Widget| {
+            let draft = first_draft(field).get_rect();
+            let tools = field
+                .children_mut()
+                .into_iter()
+                .nth(1)
+                .expect("tools")
+                .get_rect();
+            assert!(
+                (draft.x0 - tools.x0).abs() < 1.0,
+                "{draft:?} above {tools:?}"
+            );
+            assert!(draft.y1 <= tools.y0);
+        };
         let mut window = reconciler();
         let old = view("Send");
         let mut field = window.build(&old);
         lay_out(field.as_mut(), 480.0, 120.0).unwrap();
+        check_inset(field.as_mut());
         first_draft(field.as_mut()).set_focus(true);
         let mut next = window.update(field, &old, &view("Stop"));
         lay_out(next.as_mut(), 300.0, 140.0).unwrap();
+        check_inset(next.as_mut());
         assert!(first_draft(next.as_mut()).is_focused());
     }
 
