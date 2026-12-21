@@ -960,7 +960,7 @@ fn compass(degrees_from: Float) -> Text {
 fn glyph(code: Int, day: Bool) -> Text {
     if code == 0 or code == 1 {
         if day { "sun" } else { "moon" }
-    } else if code == 45 or code == 48 {
+    } else if code == 3 or code == 2 and not day or code == 45 or code == 48 {
         "cloud"
     } else if code == 51 or code == 53 or code == 55 {
         "cloud_rain"
@@ -1169,17 +1169,23 @@ fn forecast_temperature(here: PlaceReading, hour: Hour) -> Float {
 /// The tile of one hour: its clock, its sky, its temperature and how likely rain is.
 // ---------------------------------------------------------------- the window
 view hour_tile(hour: Hour, imperial: Bool, now_at: Text, temperature: Float) {
-    stack(gap: .tight, align: .center, min: 3.5rem) {
+    stack(gap: .tight, align: .center, min: 4.5rem, max: 4.5rem) {
         ui.Text(
             if hour.at == now_at { "Now" } else { hhmm(hour.at) },
             role: .caption,
             secondary: true,
         )
-        ui.Icon(hour.icon, description: condition(hour.code))
+        ui.Icon(
+            hour.icon,
+            description: condition(hour.code),
+            tone: if hour.code <= 1 and hour.day {
+                .warning
+            } else if hour.code >= 51 { .info } else { .neutral },
+        )
         ui.Text(degree_words(temperature, imperial), role: .body, numeric: true)
         if hour.chance > 0.0 {
             row(gap: .tight, align: .center) {
-                ui.Icon(.droplet, size: .small, secondary: true)
+                ui.Icon(.droplet, size: .small, accent: true)
                 ui.Text("{hour.chance.round()}%", role: .caption, secondary: true)
             }
         }
@@ -1191,10 +1197,33 @@ view hours_strip(here: PlaceReading, imperial: Bool, now_at: Text) {
     if here.hours.is_empty() {
         ui.Text("No hour-by-hour forecast yet.", role: .caption, secondary: true)
     } else {
-        scroll(axis: .horizontal) {
-            row(gap: .related, padding: .related) {
-                for hour in here.hours {
-                    hour_tile(hour, imperial, now_at, forecast_temperature(here, hour))
+        // A sample sits over the centre of its hour. Scroll the line and
+        // the readings together so a peak always names the same time.
+        let span = (here.hours.len() - 1).to_float() * 4.5
+        ui.Scroll(across: true, strip: true) {
+            stack(gap: .related, padding: .related) {
+                if span > 0.0 {
+                    row(gap: .none) {
+                        stack(min: 2.25rem, max: 2.25rem) {
+                        }
+                        stack(min: 1rem * span, max: 1rem * span) {
+                            ui.Sparkline(
+                                here.hours.map(
+                                    hour -> scaled(forecast_temperature(here, hour), imperial),
+                                ),
+                                label: "Temperature over the next hours",
+                                unit: "°",
+                                smooth: true,
+                                filled: true,
+                                expanded: true,
+                            )
+                        }
+                    }
+                }
+                row(gap: .none, align: .start) {
+                    for hour in here.hours {
+                        hour_tile(hour, imperial, now_at, forecast_temperature(here, hour))
+                    }
                 }
             }
         }
@@ -1204,39 +1233,59 @@ view hours_strip(here: PlaceReading, imperial: Bool, now_at: Text) {
 /// One day of the week ahead: its name, its sky, how likely rain is, and the span of its
 /// temperatures along the week's own scale, so the days are read against each other.
 view day_row(day: Day, low: Float, high: Float, imperial: Bool, today: Text, tomorrow: Text) {
-    let coldest = degrees(low, imperial)
-    let warmest = degrees(high, imperial)
+    let coldest = degrees(day.low, imperial)
+    let warmest = degrees(day.high, imperial)
     let span = (high - low).max(0.1)
-    let from = ((day.low - low) / span).clamp(0.0, 1.0)
-    let width = ((day.high - low) / span - from).clamp(0.02, 1.0)
-    // The day's name, its sky and its span of temperatures stand on one line where they fit; on
-    // a phone the span and the highs wrap under the name rather than reaching past the row.
-    row(gap: .related, align: .center, wrap: true) {
-        ui.Text(day_name(day, today, tomorrow), role: .body, min: 5rem)
-        ui.Icon(day.icon, description: condition(day.code))
-        ui.Text(condition(day.code), role: .body, secondary: true, truncate)
-        ui.Text(
-            "UV {day.uv.round()}. Wind {day.wind.round()}.",
-            role: .caption,
-            secondary: true,
-            truncate,
-        )
-        if day.chance > 0.0 {
-            ui.Text("{day.chance.round()}%", role: .caption, secondary: true)
+    let from = ((day.low - low) / span).clamp(0.0, 0.98)
+    let width = ((day.high - low) / span - from).clamp(0.02, 1.0 - from)
+    // Keep the forecast and its range together. The second line can
+    // wrap independently when a condition or a localised day name grows.
+    stack(gap: .tight) {
+        row(gap: .related, align: .center, wrap: true) {
+            ui.Icon(
+                day.icon,
+                description: condition(day.code),
+                tone: if day.code <= 1 {
+                    .warning
+                } else if day.code >= 51 { .info } else { .neutral },
+            )
+            ui.Text(day_name(day, today, tomorrow), role: .body)
+            spacer()
+            row(gap: .related, align: .center) {
+                ui.Text(
+                    degree_words(day.low, imperial),
+                    role: .body,
+                    secondary: true,
+                    numeric: true,
+                )
+                ui.Drawing(
+                    [
+                        .rect(x: 0.0, y: 0.25, w: 1.0, h: 0.5, round: 1.0, fill: .track),
+                        .rect(x: from, y: 0.25, w: width, h: 0.5, round: 1.0, fill: .accent),
+                    ],
+                    meaning: .chart,
+                    label: "{coldest} to {warmest} degrees",
+                    width: 96.0,
+                    height: 8.0,
+                )
+                ui.Text(degree_words(day.high, imperial), role: .body, numeric: true)
+            }
         }
-        spacer()
-        ui.Text("{degrees(day.low, imperial)}°", role: .body, secondary: true, numeric: true)
-        ui.Drawing(
-            [
-                .rect(x: 0.0, y: 0.4, w: 1.0, h: 0.2, round: 1.0, fill: .track),
-                .rect(x: from, y: 0.4, w: width, h: 0.2, round: 1.0, fill: .accent),
-            ],
-            meaning: .chart,
-            label: "{coldest} to {warmest} degrees",
-            width: 96.0,
-            height: 8.0,
-        )
-        ui.Text("{degrees(day.high, imperial)}°", role: .body, numeric: true)
+        row(gap: .related, align: .center, wrap: true) {
+            ui.Text(condition(day.code), role: .caption, secondary: true)
+            if day.chance > 0.0 {
+                row(gap: .tight, align: .center) {
+                    ui.Icon(.droplet, size: .small, accent: true)
+                    ui.Text("{day.chance.round()}%", role: .caption, secondary: true)
+                }
+            }
+            spacer()
+            ui.Text(
+                "UV {day.uv.round()} · Wind {speed(day.wind, imperial)} {speed_unit(imperial)}",
+                role: .caption,
+                secondary: true,
+            )
+        }
     }
 }
 
@@ -1244,28 +1293,40 @@ view day_row(day: Day, low: Float, high: Float, imperial: Bool, today: Text, tom
 /// old the reading is.
 view hero(place: Place, here: PlaceReading, imperial: Bool) {
     let reading = here.current
-    // A phone's column has the room for the sky and the numbers, not for the clock beside them:
-    // there it stands under them, on its own line.
-    if space.compact {
-        stack(gap: .related) {
+    stack(gap: .related) {
+        row(gap: .group, align: .center, wrap: true) {
             row(gap: .group, align: .center) {
-                ui.Icon(reading.icon, size: .large, description: condition(reading.code))
-                hero_words(place, here, imperial)
+                ui.Icon(
+                    reading.icon,
+                    size: .preview,
+                    tone: if reading.code <= 1 and reading.day {
+                        .warning
+                    } else if reading.code >= 51 { .info } else { .neutral },
+                    description: condition(reading.code),
+                )
+                hero_words(here, imperial)
             }
-            hero_clock(place)
-        }
-    } else {
-        row(gap: .group, align: .center) {
-            ui.Icon(reading.icon, size: .large, description: condition(reading.code))
-            hero_words(place, here, imperial)
             spacer()
             hero_clock(place)
+        }
+        row(gap: .related, align: .center, wrap: true) {
+            ui.Text(subtitle(place), role: .caption, secondary: true)
+            spacer()
+            row(gap: .tight, align: .center) {
+                if let fetched = here.fetched {
+                    ui.Time(fetched, role: .caption, past: true, secondary: true)
+                }
+                if here.stale {
+                    ui.Icon(.triangle_alert, size: .small, tone: .warning)
+                    ui.Text("Out of date", role: .caption)
+                }
+            }
         }
     }
 }
 
-/// The temperature, what it is doing, the day's span and where this is.
-view hero_words(place: Place, here: PlaceReading, imperial: Bool) {
+/// The temperature, what it is doing, the day's span.
+view hero_words(here: PlaceReading, imperial: Bool) {
     let reading = here.current
     stack(gap: .tight) {
         ui.Text(degree_words(reading.temperature, imperial), role: .display, numeric: true)
@@ -1276,16 +1337,6 @@ view hero_words(place: Place, here: PlaceReading, imperial: Bool) {
                 ui.Text("Low {degrees(today.low, imperial)}°", role: .body, secondary: true)
             }
         }
-        ui.Text(subtitle(place), role: .caption, secondary: true)
-        row(gap: .tight, align: .center) {
-            if let fetched = here.fetched {
-                ui.Time(fetched, role: .caption, past: true, secondary: true)
-            }
-            if here.stale {
-                ui.Icon(.triangle_alert, size: .small, tone: .warning)
-                ui.Text("Out of date", role: .caption)
-            }
-        }
     }
 }
 
@@ -1293,7 +1344,7 @@ view hero_words(place: Place, here: PlaceReading, imperial: Bool) {
 view hero_clock(place: Place) {
     ui.Clock(
         zone: if place.timezone == "auto" { .none } else { .some(place.timezone) },
-        facts: true,
+        facts: space.width > 29.0,
         secondary: true,
     )
 }
@@ -1414,29 +1465,69 @@ view place_page(place: Place) {
                 }
                 if here.read {
                     hero(place, here, imperial)
-                    readings(here.current, imperial)
                     if let today = here.days.first() {
                         if let fraction = daylight_fraction(here.current.at, today) {
-                            ui.BarGauge(
-                                fraction,
-                                label: "Daylight",
-                                readout: "{hhmm(today.rise)} – {hhmm(today.set)}",
-                                neutral: true,
-                                compact: true,
-                            )
+                            // Keep the marker on the same parabola as the daylight trace.
+                            let arc = [0.0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0]
+                                .flat_map(
+                                    x -> [0.05 + 0.9 * x, 0.2 + 2.4 * (x - 0.5) * (x - 0.5)],
+                                )
+                            let x = 0.05 + 0.9 * fraction
+                            let y = 0.2 + 2.4 * (fraction - 0.5) * (fraction - 0.5)
+                            row(gap: .related, align: .center, wrap: true) {
+                                ui.Text("Daylight", role: .body)
+                                spacer()
+                                row(gap: .related, align: .center) {
+                                    ui.Text(
+                                        hhmm(today.rise),
+                                        role: .caption,
+                                        numeric: true,
+                                        secondary: true,
+                                    )
+                                    ui.Drawing(
+                                        [
+                                            .line(
+                                                x1: 0.0,
+                                                y1: 0.8,
+                                                x2: 1.0,
+                                                y2: 0.8,
+                                                stroke: .track,
+                                                weight: .hairline,
+                                            ),
+                                            .path(
+                                                points: arc,
+                                                smooth: true,
+                                                stroke: .some(.warning),
+                                            ),
+                                            .ellipse(
+                                                cx: x,
+                                                cy: y,
+                                                rx: 0.05,
+                                                ry: 0.15,
+                                                fill: if here.current.day {
+                                                    .some(.warning)
+                                                } else { .none },
+                                                stroke: if here.current.day {
+                                                    .some(.surface)
+                                                } else { .none },
+                                            ),
+                                        ],
+                                        width: 96.0,
+                                        height: 32.0,
+                                        meaning: .chart,
+                                        label: "Daylight",
+                                    )
+                                    ui.Text(
+                                        hhmm(today.set),
+                                        role: .caption,
+                                        numeric: true,
+                                        secondary: true,
+                                    )
+                                }
+                            }
                         }
                     }
                     ui.Section("Next 24 hours") {
-                        ui.Sparkline(
-                            here.hours.map(
-                                hour -> scaled(forecast_temperature(here, hour), imperial),
-                            ),
-                            label: "Temperature over the next hours",
-                            unit: "°",
-                            smooth: true,
-                            filled: true,
-                            expanded: true,
-                        )
                         hours_strip(here, imperial, here.current.at)
                     }
                     ui.Section("The week ahead") {
@@ -1444,12 +1535,13 @@ view place_page(place: Place) {
                         let highs = here.days.map(d -> d.high).sort_by(x -> x)
                         let low = lows.first() ?? 0.0
                         let high = highs.last() ?? 1.0
-                        stack(gap: .related) {
+                        stack(gap: .group) {
                             for day in here.days {
                                 day_row(day, low, high, imperial, w.today, w.tomorrow)
                             }
                         }
                     }
+                    readings(here.current, imperial)
                     if here.has_air {
                         ui.Section("Air quality") {
                             air_quality(here.air)
@@ -1505,7 +1597,13 @@ view places_side(w: Locations, shown: Option<Place>, chosen: State<Option<Place>
         for place in w.places {
             let here = reading_of(readings, place)
             if here.read {
-                ui.NavItem(place.id(), place.name, icon: here.current.icon, item: place) {
+                ui.NavItem(
+                    place.id(),
+                    place.name,
+                    icon: here.current.icon,
+                    secondary: "{degree_words(here.current.temperature, settings.locale.measurement == .Imperial)} · {condition(here.current.code)}",
+                    item: place,
+                ) {
                     on select: set(chosen, place)
                 }
             } else {
@@ -1529,12 +1627,9 @@ view weather_window(w: Locations) {
     ui.NavShell(content_kind: .page, sidebar_title: "Weather", title: place?.name ?? "Weather") {
         actions: {
             ui.SearchButton()
-            ui.Button("Add place", icon: .plus, role: .primary, keys: ["+"]) {
+            ui.Button("Add place", icon: .map_pin, icon_only: true, role: .plain, keys: ["+"]) {
                 on press: set(adding, true).then(begin_search(w))
             }
-            // What stands on the place the window shows: its forecast read again, its place in
-            // the window kept first, and its way out of the list. The bar keeps three in its row
-            // and the rest in its More menu.
             if let shown = place {
                 ui.Button(
                     "Refresh",
@@ -1545,17 +1640,29 @@ view weather_window(w: Locations) {
                 ) {
                     on press: refresh(w, place: .some(shown))
                 }
-                ui.Button("Show first", icon: .pin, icon_only: true, role: .plain) {
-                    on press: use_as_default(w, shown)
-                }
-                ui.Button("Move to top", icon: .arrow_up, icon_only: true, role: .plain) {
-                    on press: move_to_top(w, shown)
-                }
-                ui.Button("Rename", icon: .pencil, icon_only: true, role: .plain) {
-                    on press: rename_place(w, shown)
-                }
-                ui.Button("Delete place", icon: .trash_2, icon_only: true, role: .destructive) {
-                    on press: remove_place(w, shown)
+                ui.MenuButton(
+                    shown.name,
+                    icon: .sliders_horizontal,
+                    role: .plain,
+                    icon_only: true,
+                ) {
+                    ui.MenuItem("Show first", icon: .pin, checked: w.default == .some(shown)) {
+                        on choose: use_as_default(w, shown)
+                    }
+                    ui.MenuItem(
+                        "Move to top",
+                        icon: .arrow_up,
+                        disabled: w.places.index_of(shown) == .some(0),
+                    ) {
+                        on choose: move_to_top(w, shown)
+                    }
+                    ui.MenuItem("Rename", icon: .pencil) {
+                        on choose: rename_place(w, shown)
+                    }
+                    ui.MenuSeparator()
+                    ui.MenuItem("Delete place", icon: .trash_2, destructive: true) {
+                        on choose: remove_place(w, shown)
+                    }
                 }
             }
         }

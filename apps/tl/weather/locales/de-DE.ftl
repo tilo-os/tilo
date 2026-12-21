@@ -290,18 +290,19 @@ d-46yntdob = Stundenkachel
     .w-now = Jetzt
 
 d-md7zkdhz = Stundenleiste
+    .w-temperature-over-the-next-hours = Temperatur in den nächsten Stunden
     .w-no-hour-by-hour-forecast-yet = Noch keine Vorhersage Stunde für Stunde.
 
 d-5je2us5k = Tageszeile
-    .w-uv-wind = UV { $round }. Wind { $round2 }.
+    .w-uv-wind = UV { $round } · Wind { $speed } { $speed_unit }
     .w-to-degrees = { $coldest } bis { $warmest } Grad
 
 d-muxhyqlx = Kopf
+    .w-out-of-date = Nicht mehr aktuell
 
 d-lvlbdyzw = Kopfwerte
     .w-high = Höchstwert { $degrees }°
     .w-low = Tiefstwert { $degrees }°
-    .w-out-of-date = Nicht mehr aktuell
 
 d-65ktmcja = Wetteruhr
 
@@ -340,7 +341,6 @@ d-dg52uuxd = Vorhersage
     .w-the-week-ahead = Die Woche voraus
     .w-air-quality = Luftqualität
     .w-reading-the-forecast = Die Vorhersage wird gelesen…
-    .w-temperature-over-the-next-hours = Temperatur in den nächsten Stunden
     .w-reading-the-air = Die Luft wird gelesen…
     .w-no-air-quality-reading-for-this = Keine Luftqualitätsmessung für diesen Ort.
 
