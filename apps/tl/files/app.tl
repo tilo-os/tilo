@@ -5047,7 +5047,7 @@ view applications(f: Files) {
 /// The files opened recently, each opening again.
 view recent_files(f: Files, s: Session) {
     if f.recent.is_empty() {
-        ui.EmptyState("No recent files", icon: .clock, message: "Files you open will appear here.")
+        ui.EmptyState("No recent files", icon: .clock)
     } else {
         ui.VirtualList(name: "Recent files", in_column: true) {
             for r in f.recent.sort_by(x -> x.opened, desc) {
