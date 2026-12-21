@@ -30,7 +30,7 @@ import {readBrowserAccounts} from './browser-accounts.mjs';
 import {idbStorage, openDeviceKey} from './device-key.mjs';
 import {setupOrigin} from './identity-actions.mjs';
 import {showRecoveryWords} from './recovery-words.mjs';
-import {firstScreen, openSignIn, readSetup, setupDone} from './first-screen.mjs';
+import {firstScreen, openSignIn, readSetup, setupDone, setupLater} from './first-screen.mjs';
 import {fetchPersonProfile} from './profile-photos.mjs';
 import {deviceLabel, ofThisSite, PAIRING_SIGNING_IN, PAIRING_WAIT, PAIRING_WHOSE, pairingFailure, pairingStatus, pairingWhere, pairingWhose} from './pairing.mjs';
 import {browserIdentity, browserPerson, currentIdentity, fetchEnvelope, keepRecoveryWordsShown, keptIdentity, recoveryWords, recoveryWordsShown, signInWithPasskey} from './identity.mjs';
@@ -648,8 +648,7 @@ export async function startEntryPage({mode, signInRequested = false}) {
     return (userPublicKey, signedIn) => deps.pairDevice({origin: listed.host.origin,
       workspace: listed.workspace ?? null, userPublicKey, signedIn, listed});
   }
-  // A new visitor and a returning passkey holder both land in their own
-  // workspace. Only a deliberate connection in progress resumes setup.
+  // After setup or sign-in, open the person’s own workspace when the host keeps it.
   async function openPersonalWorkspace(page) {
     const own = page.peer ? await askOwnWorkspace(page.peer) : null;
     if (!own) return openWorkspacePage(page);
@@ -671,7 +670,9 @@ export async function startEntryPage({mode, signInRequested = false}) {
    */
   function holdFirstScreen(page) {
     if (embed) return false;
-    if (firstScreen?.held || (bareEntry() && signedInByPasskey())) {
+    // The hold is admission pending. Only a sign-in or an earlier decision
+    // to defer setup lets us skip the choice on a first visit.
+    if ((bareEntry() && signedInByPasskey()) || (firstScreen?.held && setupLater())) {
       firstScreen?.close();
       setupDone();
       void openPersonalWorkspace(page);

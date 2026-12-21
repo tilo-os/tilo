@@ -1,7 +1,7 @@
 (()=>{
-// Resume a connection the person already began. A new visitor goes
-// directly to their workspace after admission. Invitations, pairing
-// links and embedded pages keep their own destination.
+// Resume a connection the person already began. A new visitor sees setup
+// once the site admits them. Invitations, pairing links and embedded pages
+// keep their own destination.
 var root=document.documentElement,secrets=globalThis.__tiloLinkSecrets||{};
 var fresh=function(){
  var kept=['tilo-host-memberships','tilo-entered-workspaces'];
@@ -20,11 +20,10 @@ try{
  if(!setup||typeof setup!=='object'||typeof setup.step!=='string'){
   setup=null;
   if(!bare||!fresh())return;
-  // Wait for admission before opening a personal workspace. The agent
-  // connection screen is available from Devices and access on demand.
+  // A site that requires an invitation may take the visitor to a wait list.
   root.setAttribute('data-first-screen-hold','');
   return;
- }else if(setup.step==='later'||setup.step==='start'){
+ }else if(setup.step==='later'||(setup.step==='start'&&!setup.offer)){
   if(bare&&fresh())root.setAttribute('data-first-screen-hold','');
   return;
  }

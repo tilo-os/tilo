@@ -894,6 +894,8 @@ test('the kept setup alone decides the step a bare entry opens on, whatever the 
   const code = {code: 'K7Q-MX2P', expiresAt: Date.now() + 300_000, follow: 'f'.repeat(64)};
   assert.equal(shows('https://tilo.example/', {stored: {...lounge, ...kept({step: 'start'})}, step: true}), null,
     'an idle setup does not block the workspace');
+  assert.equal(shows('https://tilo.example/', {stored: {...lounge, ...kept({step: 'start', offer: code})}, step: true}), '',
+    'a prompt the person requested but has not copied survives a reload');
   assert.equal(shows('https://tilo.example/', {stored: {...lounge, ...kept({step: 'waiting', code})}, step: true}), 'waiting');
   assert.equal(shows('https://tilo.example/', {stored: kept({step: 'waiting', code: {...code, expiresAt: Date.now() - 1}}), step: true}), 'expired',
     'a code that ran out while the tab was closed has run out');
