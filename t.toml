@@ -9297,7 +9297,8 @@ on = ["schedule:15 */6 * * *", "idle:240m", "stable"]
 # head of stable: keyed by what it and its needs read, so only a commit that changes the payload
 # builds it, and a failure on main is bisected to the commit that caused it. The schedule is what
 # keeps an image break on main's board on a busy day, when t never has room for idle work.
-egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
+# A published offline runtime needs Cosign's trust root and transparency log.
+egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443", "tuf-repo-cdn.sigstore.dev:443", "rekor.sigstore.dev:443"], pinned = true }
 run = "bash os/image/build-layer.sh image payload {arch} /target/os/{arch}/payload"
 needs = ["os-fonts", "os-base-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-builder-{arch}", "os-compiled-apps-{arch}", "os-chromium-{arch}", "runtime-package-bun-{arch}", "os-assets-runtime-bun-{arch}"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
