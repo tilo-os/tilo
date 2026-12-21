@@ -1470,6 +1470,12 @@ pub trait RowSource {
     /// The key of the row showing the resource `id`, rendered or not.
     fn key_presenting(&self, id: &str) -> Option<String>;
 
+    /// Recover the resource of a previously open row after the list has been rebuilt.
+    /// A host nesting loops in other rows also knows which part of the key is the scope.
+    fn item_presented(&self, key: &str) -> Option<String> {
+        key.split_once('/').map(|(_, item)| item.to_owned())
+    }
+
     /// What changed since it was asked last, each change against the rows the one before it left.
     fn take_changes(&mut self) -> Vec<crate::collection_transition::ListModelChange<String>>;
 

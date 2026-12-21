@@ -962,7 +962,10 @@ impl ListModel for DescribedRows {
         {
             return item.item.as_ref().map(|shown| shown.0.clone());
         }
-        key.split_once('/').map(|(_, item)| item.to_owned())
+        if let Held::Rendered(rows) = &self.held {
+            return rows.try_borrow().ok()?.item_presented(key);
+        }
+        None
     }
 }
 

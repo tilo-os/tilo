@@ -602,6 +602,16 @@ impl RemoteRows {
         }
     }
 
+    /// The enclosing view can itself be a row, so its scope can contain slashes.
+    /// Take the scope from the list, never from the resource path, which can
+    /// contain both separators (for example files/folder~Projekte/Ölmalerei).
+    fn split_row_key<'a>(&self, key: &'a str) -> Option<(&'a str, &'a str)> {
+        let scope = self.list.rsplit_once('~').map_or("", |(scope, _)| scope);
+        let local = key.strip_prefix(scope).unwrap_or(key);
+        let (_, id) = local.split_once('/')?;
+        Some((key.strip_suffix(id)?.strip_suffix('/')?, id))
+    }
+
     fn index_of_key(&self, key: &str) -> Option<usize> {
         let mut index = self.index.borrow_mut();
         let found = index.get_or_insert_with(|| {
@@ -828,9 +838,13 @@ impl RowSource for RemoteRows {
     /// the key of the row showing `id`, when the list holds it.
     fn key_presenting(&self, id: &str) -> Option<String> {
         let first = self.keys.iter().flatten().next()?;
-        let (prefix, _) = first.split_once('/')?;
+        let (prefix, _) = self.split_row_key(first)?;
         let key = format!("{prefix}/{id}");
         self.index_of_key(&key).map(|_| key)
+    }
+
+    fn item_presented(&self, key: &str) -> Option<String> {
+        self.split_row_key(key).map(|(_, id)| id.to_owned())
     }
 
     fn take_changes(&mut self) -> Vec<ListModelChange<String>> {
@@ -949,6 +963,23 @@ mod tests {
         assert!(rows.row("v/c").is_none());
         assert_eq!(rows.key_at(0).as_deref(), Some("v/b"));
         assert_eq!(rows.revision("v/b"), Some(other));
+    }
+
+    #[test]
+    fn a_list_in_a_window_finds_its_parent_before_the_parent_is_rendered() {
+        let mut rows = rows();
+        rows.list = "desktop/layout/place~tasks~list".into();
+        let parent = "desktop/layout/place~tasks~items/tasks/call";
+        let child = "desktop/layout/place~tasks~items/tasks/invoice";
+        rows.rows(2, 0, vec![parent.into(), child.into()], Vec::new());
+        assert_eq!(rows.key_presenting("tasks/call").as_deref(), Some(parent));
+        assert_eq!(rows.key_presenting("tasks/absent"), None);
+        assert_eq!(rows.item_presented(child).as_deref(), Some("tasks/invoice"));
+        let folder = "desktop/layout/place~tasks~items/files/folder~Projekte/Ölmalerei";
+        rows.rows(1, 0, vec![folder.into()], Vec::new());
+        let id = "files/folder~Projekte/Ölmalerei";
+        assert_eq!(rows.item_presented(folder).as_deref(), Some(id));
+        assert_eq!(rows.key_presenting(id).as_deref(), Some(folder));
     }
 
     #[test]
