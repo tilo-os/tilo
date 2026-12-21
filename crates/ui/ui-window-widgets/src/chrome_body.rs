@@ -105,6 +105,7 @@ pub struct ChromeBody {
     /// Length before any tile rises. Measuring the growing run would make
     /// the permitted growth change in response to its own animation.
     rest_along: Option<f64>,
+    local_wave: bool,
     tiles: usize,
     painted_tiles: usize,
     // Only the painted ground moves. The row already animates its own
@@ -167,6 +168,7 @@ impl Described for ChromeBody {
             ground_pending: false,
             rest_across: None,
             rest_along: None,
+            local_wave: false,
             tiles: 0,
             painted_tiles: 0,
             rim: None,
@@ -222,6 +224,7 @@ impl Described for ChromeBody {
             self.pointer = crate::magnify::DockPointer::default();
             self.rest_across = None;
             self.rest_along = None;
+            self.local_wave = false;
             self.resting_style = None;
         }
         self.name = props.name;
@@ -662,6 +665,22 @@ impl Decorator for ChromeBody {
         node
     }
 
+    fn size_before_solve(
+        &mut self,
+        tree: &mut TaffyTree<()>,
+        node: NodeId,
+        text: &mut TextRenderer,
+    ) {
+        self.container.size_before_solve(tree, node, text);
+        if self.reserve
+            && self.shape == ChromeShape::Rounded
+            && self.local_wave
+            && (self.resting_style.is_some() || self.container.magnification() > 1.0 + 1e-4)
+        {
+            crate::magnify::pack_strip(&self.container, tree);
+        }
+    }
+
     fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
         let growth = self.container.magnification() - 1.0;
         let growing = growth > 1e-4;
@@ -717,6 +736,10 @@ impl Decorator for ChromeBody {
         });
         if !growing {
             self.rest_across = Some(self.across(self.container.get_rect()));
+            // A wave reaches two neighbours on either side. Once two
+            // such groups fit, jumping between them should never push
+            // the destination out from under the pointer.
+            self.local_wave = self.rest_along.is_none() || self.tiles >= 10;
         }
     }
 

@@ -179,6 +179,131 @@ fn jump_offset(widget: &dyn Widget, at: Point, distance: f64, horizontal: bool) 
     found
 }
 
+/// On long shelves spend the nearest gaps
+/// before shifting the entire run. Work on the flex items so their buttons,
+/// badges, drag handles and hit tests all receive the same solved geometry.
+pub(crate) fn pack_strip(shelf: &dyn Widget, tree: &mut TaffyTree<()>) {
+    use taffy::tree::TraversePartialTree as _;
+    type Groups = HashMap<NodeId, Vec<(NodeId, f64)>>;
+    // Layers, badges and context menus can wrap the actual button.
+    // Find its slot in the first shared flex row or column.
+    fn collect(widget: &dyn Widget, tree: &TaffyTree<()>, groups: &mut Groups) {
+        let Some(tile) = widget.as_any().and_then(|w| w.downcast_ref::<Magnify>()) else {
+            widget.for_each_child(&mut |child| collect(child, tree, groups));
+            return;
+        };
+        let Some(mut node) = tile.node else { return };
+        while let Some(parent) = tree.parent(node) {
+            if tree.child_count(parent) > 1
+                && tree
+                    .style(parent)
+                    .is_ok_and(|s| s.display == taffy::Display::Flex)
+            {
+                // Only borrow space from layout wrappers. Direct children
+                // own their margins and may measure themselves from them.
+                if Some(node) == tile.node {
+                    return;
+                }
+                let length = match tile.axis {
+                    MagnifyAxis::Horizontal => tile.rest.width(),
+                    MagnifyAxis::Vertical => tile.rest.height(),
+                };
+                groups
+                    .entry(parent)
+                    .or_default()
+                    .push((node, length * tile.applied));
+                break;
+            }
+            node = parent;
+        }
+    }
+    let mut groups = Groups::new();
+    collect(shelf, tree, &mut groups);
+    // Only change a run composed entirely of magnifying controls.
+    for (parent, slots) in groups {
+        let count = slots.len();
+        if count < 3
+            || count != tree.child_count(parent)
+            || slots
+                .iter()
+                .enumerate()
+                .any(|(i, (slot, _))| tree.get_child_id(parent, i) != *slot)
+        {
+            continue;
+        }
+        let Ok(row) = tree.style(parent) else {
+            continue;
+        };
+        let direction = row.flex_direction;
+        let gap = if matches!(
+            direction,
+            taffy::FlexDirection::Row | taffy::FlexDirection::RowReverse
+        ) {
+            row.gap.width
+        } else {
+            row.gap.height
+        }
+        .into_raw();
+        if gap.tag() != taffy::CompactLength::LENGTH_TAG || gap.value() <= 0.0 {
+            continue;
+        }
+        // Start with the two gaps beside each rising tile. Share
+        // overflow equally until one side runs out. The remaining
+        // gaps on the other side then keep the end tile on screen.
+        let mut take = vec![0.0_f64; count - 1];
+        let capacity = f64::from(gap.value());
+        for (i, &(_, mut growth)) in slots.iter().enumerate() {
+            if growth <= 0.0 {
+                continue;
+            }
+            let (before, after) = take.split_at_mut(i);
+            for step in 0..before.len().max(after.len()) {
+                let left = before
+                    .len()
+                    .checked_sub(step + 1)
+                    .and_then(|j| before.get_mut(j));
+                let right = after.get_mut(step);
+                let part = if left.is_some() && right.is_some() {
+                    growth * 0.5
+                } else {
+                    growth
+                };
+                for space in [left, right].into_iter().flatten() {
+                    let used = part.min(capacity - *space);
+                    *space += used;
+                    growth -= used;
+                }
+                if growth <= 1e-4 {
+                    break;
+                }
+            }
+        }
+        for (&(slot, _), share) in slots.iter().skip(1).zip(take) {
+            let Ok(style) = tree.style(slot) else {
+                continue;
+            };
+            let mut margins = style.margin;
+            let margin = match direction {
+                taffy::FlexDirection::Row => &mut margins.left,
+                taffy::FlexDirection::RowReverse => &mut margins.right,
+                taffy::FlexDirection::Column => &mut margins.top,
+                taffy::FlexDirection::ColumnReverse => &mut margins.bottom,
+            };
+            let original = margin.into_raw();
+            if original.tag() != taffy::CompactLength::LENGTH_TAG || original.value() > 0.0 {
+                continue;
+            }
+            let value = taffy::LengthPercentageAuto::length(-tilo_ui_base::num::f32_of_f64(share));
+            if *margin != value {
+                *margin = value;
+                let mut style = style.clone();
+                style.margin = margins;
+                let _ = tree.set_style(slot, style);
+            }
+        }
+    }
+}
+
 impl RunLayout {
     pub(crate) fn placed_tiles() -> usize {
         RUN.get().tiles.unwrap_or_default()
@@ -282,6 +407,7 @@ pub struct Magnify {
     axis: MagnifyAxis,
     edge: ChromeEdge,
     child: Element,
+    node: Option<NodeId>,
     /// How much larger than its own size the item stands this frame, and the motion taking it
     /// there.
     extra: MotionValue<f64>,
@@ -336,6 +462,7 @@ impl Magnify {
             destination: None,
             preview: None,
             child,
+            node: None,
             extra: MotionValue::new(0.0),
             release: tilo_ui_base::motion::Attention::default(),
             lift: MotionValue::new(0.0),
@@ -758,6 +885,7 @@ impl Widget for Magnify {
         self.follow(now);
         self.child.set_visual_scale(self.child_scale(self.applied));
         let node = self.child.build_layout(taffy, theme, node_map);
+        self.node = Some(node);
         // A hugging wrapper aligns itself at the start by default. A tile
         // should follow the row's outer edge just like a bare icon, or
         // smaller neighbours ride up with the tallest tile in the wave.

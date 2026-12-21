@@ -1100,6 +1100,72 @@ fn crowded_side_shelf() -> Driver {
 }
 
 #[test]
+fn a_long_floating_dock_keeps_distant_shortcuts_still_during_jumps() {
+    use tilo_ui_app::widget::arrange::{Align, Row as Shelf};
+    use tilo_ui_app::widget::{ButtonRole, ControlSize};
+
+    let mut row = Shelf::row().gap(Rhythm::Tight).align(Align::End);
+    for index in 0..30 {
+        let key = format!("app-{index}");
+        let button = Button::icon_only(&format!("t{index}"), Icon::Mail, &key)
+            .role(ButtonRole::Tile)
+            .control_size(ControlSize::Large);
+        row = row.push(Box::new(Magnify::from_props(
+            &key,
+            MagnifyProps {
+                scale: Some(0.85),
+                tile: Some(key.clone()),
+                zoom: 0.65,
+                body: Some(Box::new(button)),
+                ..Default::default()
+            },
+        )));
+    }
+    let lane = Scrollable::from_props(
+        "strip",
+        ScrollProps {
+            across: true,
+            strip: true,
+            content: Some(Box::new(row)),
+            ..Default::default()
+        },
+    );
+    let mut driver = Driver::for_root(
+        tilo_ui_app::State::new(),
+        Column::new()
+            .with_no_padding()
+            .with_extra_top_padding(86.0)
+            .push(Box::new(bottom_shelf(Box::new(lane)))),
+        (770, 160),
+        Theme::dark().with_reduce_motion(false),
+    );
+    driver.relayout();
+    for width in [770, 1280] {
+        driver.resize((width, 160)).unwrap();
+        driver.hover_at(2., 2.);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        let rest = driver.targets();
+        for (index, distant) in [(1, "t16"), (10, "t0"), (2, "t16"), (15, "t0")] {
+            let name = format!("t{index}");
+            let aim = rest[&name].center();
+            driver.hover_at(aim.x, aim.y);
+            assert!(settle(&mut driver, &mut Vec::new()));
+            let tiles = driver.targets();
+            assert!(tiles[&name].contains(aim));
+            assert!(tiles[&name].height() > rest[&name].height() * 1.5);
+            assert!((tiles[distant].x0 - rest[distant].x0).abs() <= 1.0);
+            assert_eq!(driver.drawn_tooltip().unwrap().0, format!("app-{index}"));
+            for i in 1..17 {
+                assert!(tiles[&format!("t{}", i - 1)].x1 <= tiles[&format!("t{i}")].x0);
+            }
+        }
+        driver.hover_at(2., 2.);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        assert_eq!(driver.targets(), rest);
+    }
+}
+
+#[test]
 fn a_crowded_dock_opens_around_the_hovered_tile_without_scrolling() {
     for side in [false, true] {
         let mut driver = if side {
