@@ -8,7 +8,7 @@ does not fan out into unrelated builds:
 | Server, Lounge, web entry, `tilo` and `tilolang` commands | A `vX.Y.Z` tag (t's `tag:vX.Y.Z` checks), or a dispatch of one of them on that tag | The frozen RPM set of each architecture that has a build node, the images, the musl builds of both commands | Images under `sha-<commit>`, the version and `latest`; the CLI archives (`tilo-<os>-<arch>.tar.gz` and `tilolang-<os>-<arch>.tar.gz` under one signed SHA256SUMS); the published `set-<fingerprint>-<arch>` RPM snapshots |
 | Apps | A dispatch of t's app release checks (`apps-build-{arch}`, `sign-apps-{arch}`, `app-reproducible-{arch}`, `app-release-smoke-{arch}`) | Both native architectures: the compile, the signed package, and the render/engine smoke | Signed, reproducible tapps built on t; `publish-apps-{arch}`, dispatched on main, puts them, the Tilo and tilolang runtimes and the language packs in the registry at apps.tilo.so |
 | Desktop session | A dispatch of `desktop-package-{arch}`; `publish-desktop-payload` publishes the OS payload | Both native architectures' host-package jobs, run serially per architecture | Install-tested Debian, RPM, Arch and Nix packages; the immutable OS payload under `publish-desktop-payload` |
-| OS | `tools/ci/publish/os-release.sh` dispatched on a `vX.Y.Z` tag | Release image, sealed-image boot, boot signing, independent rebuild | Signed generation image, SBOM, provenance and freshness |
+| OS | `publish-os-release` dispatched on a protected `vos-<date>.<attempt>` or `vX.Y.Z` tag | Release image, sealed-image boot, boot signing, independent rebuild | Signed generation image, SBOM, provenance and freshness |
 | Server OS | A dispatch on a `vX.Y.Z` tag (t's `publish-host`) | The server's programs, the package-snapshot base, the sealed image booted in a VM under Secure Boot | The signed server image, its UKI signed for Secure Boot, in `registry.tilo.so/tilo/tilo-host` under `sha-<commit>`, `gen<N>`, `<version>` and `latest` |
 | Tilo Installer | Relevant protected `main` pushes build the native packages; `imager-vX.Y.Z` for releases, with t's installer media checks dispatched on the published OS release | Six native host-package jobs; `medium/disk-{arch}` builds the live disk, `medium/imager-{arch}` packages it and its internal bundle while `medium/cycle-{arch}` proves the graphical install, `release/internal-cycle-{arch}` the USB-free round trip with each packaged Linux installer, `medium/whpx-aarch64` and `target-policy/imager-{arch}` the Windows on ARM medium and the TPM boot bundle | Signed Linux/Windows and signed/notarized macOS downloads; immutable source-revision prereleases on main |
 | Python and TypeScript SDKs | A `vX.Y.Z` tag (t's `publish-sdks`, `on = ["tag:v…"]`) | The two packages built and read back, and their suites, which the publish needs | `tilo-sdk` on PyPI and `tilo-sdk` on npm, at the tag's version; re-running the tag's step skips what is already published |
@@ -360,8 +360,26 @@ cache kept in the directory it is given. It is the only definition of these step
 
 ## OS releases
 
-An OS release is run on a `vMAJOR.MINOR.PATCH` tag, one step of
-tools/ci/publish/os-release.sh at a time:
+For an OS-only release, tag the reviewed release branch with a new protected
+tag such as `vos-2026.12.21.2`. The last number identifies the attempt.
+The build reads the signed registry history to choose one generation for both architectures.
+A coordinated release can use its `vMAJOR.MINOR.PATCH` tag instead.
+
+Use `t dispatch sign-os-release --repo tilo --ref tag:TAG --publish` to
+exercise production signing alone. This uses the release keys and writes
+public transparency records. It leaves registry tags untouched. For a
+rehearsal with disposable keys, use the two `os-release-rehearsal-{arch}`
+checks instead.
+
+To publish, substitute the reviewed tag for `TAG` in
+`t dispatch publish-os-release --repo tilo --ref tag:TAG --publish`.
+This includes signing and advances `latest` even for an OS-only release.
+Only a final `vMAJOR.MINOR.PATCH` adds the numeric version alias. Save
+the publication run's receipts for [installer selection](imager-release-operations.md#select-the-os-before-tagging-the-installer).
+Signing can run again, so take the digests from those receipts. The generic
+ARM64 image alone does not qualify any laptop or board.
+
+The checks run `tools/ci/publish/os-release.sh` in stages:
 
 - The release image (os/image/build-layer.sh with `TILO_OS_FLAVOUR=release`) is the
   development image's layers (os/image/layers.toml) with those marked `release` built again
