@@ -5482,6 +5482,7 @@ function dockMotion(surface, followDock) {
         run.style.removeProperty('--dock-pack');
         run.style.removeProperty('--dock-density');
         for (const layer of run.querySelectorAll('.w-layer:has(> .w-magnify)')) {
+          layer.style.removeProperty('--dock-pack');
           layer.style.removeProperty('--dock-light');
           layer.style.removeProperty('--dock-lift');
           layer.style.removeProperty('--dock-shift');
@@ -5541,7 +5542,7 @@ function dockMotion(surface, followDock) {
         // its unzoomed size. Keep two pixels of breathing room per button.
         const inset = button && grow && tile[span]
           ? Math.max(0, extent * (1 - button[span] / tile[span]) - 2 * scale) : 0;
-        return {layer, button, rect, center, extent, grow, inset, vertical, zoom:1};
+        return {layer, button, rect, center, extent, grow, inset, vertical, zoom:1, pack:0};
       });
       // A dock has either a divider or a resize handle at each end.
       // Record the gap each one occupies in physical order, including RTL.
@@ -5594,11 +5595,27 @@ function dockMotion(surface, followDock) {
       const bleed = stretch && body.hasAttribute('data-glass')
         ? Math.ceil(items.reduce((peak,item) => Math.max(peak,item.extent * item.grow), 0) * 2.5 / scale) : 0;
       const split = grips.find(g => g.gap > 0 && g.gap < items.length)?.gap;
+      // A scrolling shelf cannot stretch outside its clip. Let each
+      // rising tile borrow inset from up to eight nearby shortcuts,
+      // shifting the group inward at the two ends. Cache the
+      // budget so a sweep needs no further layout reads.
+      let budget = Infinity;
+      if (!stretch && body?.classList.contains('rounded') && slack > 0) {
+        const count = Math.min(9,items.length);
+        for (const item of items) {
+          const first = Math.max(0,Math.min(item.index - 4,items.length - count));
+          let space = 0;
+          for (let i = first; i < first + count; i++) space += items[i].inset;
+          if (item.grow) budget = Math.min(budget,space);
+          item.group = {first,end:first + count,space};
+        }
+      }
+      const local = budget > 0 && Number.isFinite(budget);
       // A jump starts on a painted face that has already moved away
       // from its rest position. Leave a margin inside half the narrowest
       // button for the return trip. Let neighbouring icons rise in a
       // narrower wave rather than taking all the lift from its peak.
-      const packed = stretch && (split > 0 || run.querySelector('.w-drag-run[data-reorder]'));
+      const packed = local || stretch && (split > 0 || run.querySelector('.w-drag-run[data-reorder]'));
       // With a fixed radius, once the shelf runs out of travel the gain
       // below cancels every further increase of the magnification slider.
       // Keep the full shoulders at low zoom, then progressively concentrate
@@ -5615,7 +5632,7 @@ function dockMotion(surface, followDock) {
       // making the peak surge as the pointer crosses the shelf. The curve
       // reaches just over two pitches. Keep the live cap for uneven slots.
       let peakDemand = 0;
-      if (stretch) {
+      if (stretch || local) {
         for (let i = 0; i < items.length; i++) {
           let demand = 0;
           for (let j = Math.max(0, i - 2); j <= i + 2 && j < items.length; j++) {
@@ -5626,11 +5643,11 @@ function dockMotion(surface, followDock) {
       }
       // Keep the painted clearance constant through a sweep. Slot padding
       // changes near the ends where one shoulder of the wave is missing.
-      const density = slack ? Math.max(0, (Math.min(peakDemand, growth) - available) / slack) : 0;
+      const density = stretch && slack ? Math.max(0, (Math.min(peakDemand, growth) - available) / slack) : 0;
       return {vertical, items, sliding, grips, split, body, hasHandle, available, growth, support, travel, peakDemand, density,
         balance:geometry?.vertical === vertical ? geometry.balance : undefined,
         start, end,
-        stretch, slack, bleed, scale, size: body?.[span] * scale, duration};
+        stretch, slack, local, budget, bleed, scale, size: body?.[span] * scale, duration};
     }
     // A shell patch replaces inline styles. Reapply a held wave without
     // advancing it or remeasuring the handle under the pointer.
@@ -5656,13 +5673,22 @@ function dockMotion(surface, followDock) {
         const shift = offset + advance;
         // Most icons in a long run only slide. Leave the resting face and
         // its descendants alone when the pointer moves over a distant app.
+        if (restore || item.lastPack !== item.pack) {
+          if (item.pack) layer.style.setProperty('--dock-pack',item.pack.toFixed(4));
+          else layer.style.removeProperty('--dock-pack');
+          item.lastPack = item.pack;
+        }
         if (restore || item.lastShift !== shift) {
-          const percent = extent ? shift / extent * 100 : 0;
-          layer.style.setProperty('--dock-shift', percent.toFixed(3) + '%');
+          if (geometry.local && !shift) layer.style.removeProperty('--dock-shift');
+          else {
+            const percent = extent ? shift / extent * 100 : 0;
+            layer.style.setProperty('--dock-shift', percent.toFixed(3) + '%');
+          }
           item.lastShift = shift;
         }
         if (restore || item.lastLift !== lift) {
-          layer.style.setProperty('--dock-lift', lift.toFixed(4));
+          if (geometry.local && !lift) layer.style.removeProperty('--dock-lift');
+          else layer.style.setProperty('--dock-lift', lift.toFixed(4));
           item.lastLift = lift;
         }
         if (trackLight && lift > 0) {
@@ -5739,6 +5765,7 @@ function dockMotion(surface, followDock) {
       if (leaving && !strength) return stop();
       let requested = 0, moving = false;
       for (const item of items) {
+        if (geometry.local) item.pack = 0;
         // On exit shrink the wave that was actually painted. Continuing
         // toward the last sample can lift a new tile after the hand has left.
         if (leaving) {
@@ -5773,17 +5800,29 @@ function dockMotion(surface, followDock) {
       // empty inset around buttons before limiting growth. Never shrink a
       // button or take space from the grip or a live preview.
       const room = stretch && size && requested > 0;
-      const gain = room ? Math.min(1, geometry.growth / Math.max(requested, geometry.peakDemand)) : 1;
+      const limit = geometry.local ? geometry.budget : geometry.growth;
+      const gain = room || (geometry.local && requested > 0) ? Math.min(1, limit / Math.max(requested, geometry.peakDemand)) : 1;
       const squeeze = room && slack ? Math.min(1, Math.max(0, (requested * gain - geometry.available) / slack)) : 0;
+      // Repay each lift within its own group, even when two distant
+      // peaks cross-fade. All slots beyond the group stay at rest.
+      if (geometry.local) {
+        for (const item of items) {
+          if (!item.weight || !item.group.space) continue;
+          const {first,end,space} = item.group;
+          const share = strength * gain * item.extent * item.weight / space;
+          for (let i = first; i < end; i++) items[i].pack += share;
+        }
+      }
       let extraSpace = 0, tracked;
       for (const item of items) {
         item.lift = item.weight * strength * gain;
         item.arrival = leaving ? item.lift : item.wanted * strength * gain;
-        const extra = item.extent * item.lift - strength * squeeze * item.inset;
+        const extra = item.extent * item.lift - (item.pack + strength * squeeze) * item.inset;
         item.start = extraSpace;
         item.advance = extraSpace + extra / 2;
         if (item.button === target) tracked = item;
         extraSpace += extra;
+        if (geometry.local && Math.abs(extraSpace) < 1e-8) extraSpace = 0;
       }
       // At either end grow inward so the first and last targets stay
       // reachable in a scrolling lane. Keep the middle of the run centred.
@@ -5792,7 +5831,7 @@ function dockMotion(surface, followDock) {
         : (1 - edge(items[0]) + edge(items.at(-1))) / 2;
       const drift = ((geometry.balance ?? desired) - desired) * tracking;
       geometry.balance = Math.abs(drift) < .0003 ? desired : desired + drift;
-      if (!room && geometry.balance !== desired) moving = true;
+      if (!room && !geometry.local && geometry.balance !== desired) moving = true;
       const balance = room && extraSpace > 0
         ? Math.min(start / extraSpace, Math.max(0.5, 1 - end / extraSpace))
         : geometry.balance;

@@ -5353,6 +5353,45 @@ test('a busy floating dock fits the last app and recovers its preferred size on 
   await tab.waitFor('face() > 37 && lane.scrollWidth <= lane.clientWidth');
 });
 
+test('a scrolling dock keeps its ends and distant shortcuts steady through a jump', async t => {
+  const {tab,resize} = await floatingDock(t,31,[.85]);
+  await resize(770);
+  await tab.evaluate(`(() => {
+    for (const tile of lane.querySelectorAll('.w-magnify')) {
+      tile.removeAttribute('data-fixed');
+      tile.style.setProperty('--grow','.65');
+    }
+    window.apps = [...lane.querySelectorAll('button')];
+    window.rect = i => apps.at(i).getBoundingClientRect();
+    window.point = i => {
+      const r = rect(i);
+      return {x:r.x+r.width/2,y:r.y+r.height/2};
+    };
+    window.hits = (i,p) => apps.at(i).contains(document.elementFromPoint(p.x,p.y));
+    window.rest = apps.map((_,i)=>point(i));
+    window.faceWidth = rect(0).width;
+    window.sizes = () => apps.map(el => el.getBoundingClientRect().width);
+  })()`);
+  const hover = async i => {
+    const point = await tab.evaluate(`rest[${i}]`);
+    await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
+    await settledDock(tab,false);
+    await tab.waitFor(`rect(${i}).width > faceWidth*1.15 &&
+      document.querySelector('.w-dock-label')?.textContent === 'App ${i}'`,{timeout:3000});
+    assert.ok(await tab.evaluate(`hits(${i},rest[${i}])`));
+  };
+  await hover(1);
+  assert.ok(await tab.evaluate('rect(0).left >= lane.getBoundingClientRect().left && hits(0,rest[0])'));
+  assert.deepEqual(await tab.evaluate('point(11)'),await tab.evaluate('rest[11]'));
+  await hover(11);
+  assert.deepEqual(await tab.evaluate('point(2)'),await tab.evaluate('rest[2]'));
+  await hover(2);
+  await tab.evaluate('apps.at(-2).focus()');
+  await tab.waitFor('rect(-2).width > faceWidth*1.15 && lane.scrollLeft > 0',{timeout:3000});
+  assert.ok(await tab.evaluate('rect(-1).right <= lane.getBoundingClientRect().right && hits(-1,point(-1))'));
+  await tab.evaluate('app.dispose()');
+});
+
 test('a full shelf scrolls past a filling row to the last shortcut by wheel, key and touch', async t => {
   const {tab, resize} = await floatingDock(t, 31, [1]);
   await resize(390);
