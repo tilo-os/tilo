@@ -341,6 +341,11 @@ fn jumping_to_a_displaced_shortcut_keeps_it_under_the_pointer() {
                     );
                 });
             }
+            let settled = driver.targets();
+            assert!(
+                settled[&name].height() > settled["t3"].height(),
+                "{name} should rise above the previous shortcut at {zoom}: {settled:?}"
+            );
             with_monotonic_time(start + Duration::from_millis(420), || {
                 driver.click_at(point.x, point.y);
             });

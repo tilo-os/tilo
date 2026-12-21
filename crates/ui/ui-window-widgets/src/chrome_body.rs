@@ -729,6 +729,7 @@ impl Decorator for ChromeBody {
             spare,
             held: false,
             focus: None,
+            skew: 0.0,
         };
         self.tiles = crate::magnify::layout_run(run, || {
             self.container.apply_layout(taffy, node, origin);

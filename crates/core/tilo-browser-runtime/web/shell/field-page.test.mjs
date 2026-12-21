@@ -4969,6 +4969,44 @@ test('small dock sweeps and reversals track the pointer on the first frame', asy
   }
 });
 
+test('jumping to the outer edge of a raised dock shortcut puts the peak on the app under the pointer', async t => {
+  const tab = await dockFixture(t);
+  for (const vertical of [false, true]) {
+    const move = async (index, direction) => {
+      const point = await tab.evaluate(`(() => {
+        const lane = document.querySelectorAll('.w-drag-run')[+${vertical}];
+        const face = lane.children[${index}].querySelector('button').getBoundingClientRect();
+        const offset = ${direction} * ((${vertical} ? face.height : face.width) / 2 - 3);
+        return {x:face.x + face.width/2 + (${vertical} ? 0 : offset),
+          y:face.y + face.height/2 + (${vertical} ? offset : 0)};
+      })()`);
+      await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+      const hit = `document.elementFromPoint(${point.x},${point.y}).closest('button')?.ariaLabel`;
+      if (direction) {
+        const hits = await tab.evaluate(`(async () => {
+          const hits = [];
+          for (let i = 0; i < 8; i++) {
+            hits.push(${hit});
+            await new Promise(requestAnimationFrame);
+          }
+          return hits;
+        })()`);
+        assert.deepEqual([...new Set(hits)], ['App ' + index]);
+      }
+      const sizes = await settledDock(tab, vertical);
+      assert.equal(await tab.evaluate(hit), 'App ' + index);
+      assert.equal(sizes.indexOf(Math.max(...sizes)), index, JSON.stringify(sizes));
+    };
+    for (const direction of [1, -1]) {
+      await move(2, 0);
+      await move(2 + direction, direction);
+      await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:2, y:2});
+      await settledDock(tab, vertical);
+    }
+  }
+  await tab.evaluate('pane.dispose()');
+});
+
 test('a jump across the dock transfers lift directly and reverses without a flash in the middle', async t => {
   const tab = await dockFixture(t);
   for (const vertical of [false, true]) {

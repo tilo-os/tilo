@@ -30,6 +30,8 @@ pub(crate) struct RunLayout {
     pub held: bool,
     /// Shared keyboard anchor or corrected pointer for the magnification wave.
     pub focus: Option<Point>,
+    /// Signed displacement of the wave on either side of the pointed tile.
+    pub skew: f64,
 }
 
 thread_local! {
@@ -43,6 +45,7 @@ thread_local! {
         spare: f64::INFINITY,
         held: false,
         focus: None,
+        skew: 0.0,
     }) };
 }
 
@@ -86,6 +89,7 @@ fn focused_anchor(widget: &dyn Widget, anchor: Option<Point>) -> Option<Point> {
 pub(crate) struct DockPointer {
     last: Option<Point>,
     offset: f64,
+    skew: f64,
 }
 
 impl DockPointer {
@@ -97,6 +101,7 @@ impl DockPointer {
         let previous = self.last.replace(at)?;
         if !dock.get_rect().contains(at) {
             self.offset = 0.0;
+            self.skew = 0.0;
             return None;
         }
         let horizontal = matches!(edge, ChromeEdge::Top | ChromeEdge::Bottom);
@@ -109,11 +114,13 @@ impl DockPointer {
         if distance > 0.0 {
             // Give the correction back as the pointer travels, never on
             // a timer while the reader is deciding whether to click.
+            self.skew = self.skew.signum() * (self.skew.abs() - distance).max(0.0);
             self.offset = self.offset.signum() * (self.offset.abs() - distance).max(0.0);
             if distance > REACH
-                && let Some(offset) = jump_offset(dock, at, distance, horizontal)
+                && let Some((offset, skew)) = jump_offset(dock, at, distance, horizontal)
             {
                 self.offset = offset;
+                self.skew = skew;
             }
         }
         if self.offset == 0.0 {
@@ -126,7 +133,12 @@ impl DockPointer {
     }
 }
 
-fn jump_offset(widget: &dyn Widget, at: Point, distance: f64, horizontal: bool) -> Option<f64> {
+fn jump_offset(
+    widget: &dyn Widget,
+    at: Point,
+    distance: f64,
+    horizontal: bool,
+) -> Option<(f64, f64)> {
     if let Some(tile) = widget.as_any().and_then(|v| v.downcast_ref::<Magnify>()) {
         if tile.zoom <= 0.0
             || tile.rest.is_zero_area()
@@ -158,17 +170,17 @@ fn jump_offset(widget: &dyn Widget, at: Point, distance: f64, horizontal: bool) 
         // the pre-jump geometry, just as for a hit on the painted centre.
         if delta * shift < 0.0 {
             let overhang = ((delta - shift).abs() - width * 0.5).max(0.0);
-            // At high zoom even the centre can overhang. Blend back to
-            // a centred peak there, including subpixel landing positions.
-            // A centred shelf puts half its added width on each side.
-            let bias = (2.0 * overhang.min(delta.abs())).min(width);
-            return Some(shift - delta + shift.signum() * bias);
+            // Keep the peak on the hit shortcut. Skew its neighbours
+            // toward the incoming side instead of moving the whole peak
+            // back onto the app the pointer just left.
+            let skew = (2.0 * overhang.min(delta.abs())).min(0.65 * width);
+            return Some((shift - delta, shift.signum() * skew));
         }
         // A jump to the resting centre must give the same wave from
         // either direction. Only compensate when the painted centre
         // is closer, tapering to zero halfway between the two.
         let reach = 0.5 * width.min(shift.abs());
-        return (reach > 0.0).then(|| shift * falloff(delta.abs() / reach));
+        return (reach > 0.0).then(|| (shift * falloff(delta.abs() / reach), 0.0));
     }
     let mut found = None;
     widget.for_each_child(&mut |child| {
@@ -328,6 +340,7 @@ impl RunLayout {
         Self {
             held: reserve && shelf.has_held_press(),
             focus,
+            skew: pointer.skew,
             ..RUN.get()
         }
     }
@@ -429,6 +442,7 @@ pub struct Magnify {
     /// so its own growth never chases the pointer that caused it.
     rest: Rect,
     focus: Option<Point>,
+    skew: f64,
     /// Largest growth in this shelf at its last layout, zero at rest.
     run_growth: f64,
     /// Space left for the wave along a floating shelf, in logical pixels.
@@ -474,6 +488,7 @@ impl Magnify {
             device_scale: 1.0,
             rest: Rect::ZERO,
             focus: None,
+            skew: 0.0,
             run_growth: 0.0,
             spare: f64::INFINITY,
             scroll: Vec2::ZERO,
@@ -604,6 +619,13 @@ impl Magnify {
         // and both shoulders. Do not introduce scrolling just by hovering.
         let radius = self.support() * extent;
         let zoom = self.zoom.min(self.spare / radius);
+        // Apply the shift outside the centre, tapering continuously as
+        // the hand moves again. The pointed tile still reaches full size.
+        let delta = if self.skew == 0.0 {
+            delta
+        } else {
+            delta + self.skew * falloff(1.0 - delta.abs() / (1.5 * extent))
+        };
         zoom * falloff(delta.abs() / radius) * falloff(outside / REACH)
     }
 
@@ -696,6 +718,11 @@ impl Magnify {
     fn follow(&mut self, now: tilo_clock::time::Instant) {
         self.retarget = false;
         self.focus = RUN.get().focus;
+        // On a jump the previous face can have a tiny step while the
+        // destination has a large one. Start both on the spring together
+        // so the outer edge cannot retreat on the input frame.
+        let jumping = RUN.get().skew.abs() > self.skew.abs();
+        self.skew = RUN.get().skew;
         // Every neighbour contributes to the position of the pressed face.
         // Hold the last applied sizes, including on a partial spring frame.
         // Compression and release are paint effects and continue independently.
@@ -709,7 +736,7 @@ impl Magnify {
         let target = self.target();
         let timing = ControlChange::magnify(self.motion);
         let previous = self.extra.target();
-        if target > 0.0 && previous > 0.0 && !timing.is_instant() {
+        if !jumping && target > 0.0 && previous > 0.0 && !timing.is_instant() {
             // A spring alone still shows the previous pointer position on
             // the frame that retargets it. Carry nearby movement into this
             // frame, leaving the remaining travel and reversals to the
