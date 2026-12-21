@@ -100,6 +100,10 @@ impl WebRender for Card {
             // presentational, so keep groups with their own controls intact.
             if !props.activate.is_none() && !has_tools && ctx.has_only_label_content() {
                 out.push_str(r#" role="button""#);
+                // Only choices that declare selection have a pressed state.
+                if ctx.raw_prop_text("selected").is_some() {
+                    let _ = write!(out, r#" aria-pressed="{}""#, props.selected);
+                }
             }
         }
         if interactive {

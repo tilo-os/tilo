@@ -2617,7 +2617,9 @@ impl WebHost for WebNodeHost<'_> {
             }
             match node.kind.as_str() {
                 "part" | "slot" | "fragment" | "row" | "hstack" | "column" | "vstack" | "stack"
-                | "group" => node.children.iter().all(label),
+                | "group" | "layer" | "layers" | "overlay" | "zstack" => {
+                    node.children.iter().all(label)
+                }
                 _ => matches!(component_name(&node.kind), Some("Text" | "Icon")),
             }
         }

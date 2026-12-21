@@ -2009,8 +2009,12 @@ function cardGridKey(event) {
   if (key === 'Home') destination = event.ctrlKey ? 0 : start;
   else if (key === 'End') destination = event.ctrlKey ? cards.length - 1 : end;
   else if (key === 'ArrowUp') destination = index - columns;
-  else if (key === 'ArrowDown') destination = index + columns;
-  else {
+  else if (key === 'ArrowDown') {
+    // A short final row may have no card directly underneath this one.
+    // Reach its nearest card, then stop at the bottom without moving sideways.
+    if (end === cards.length - 1) return;
+    destination = Math.min(index + columns, cards.length - 1);
+  } else {
     const forward = (key === 'ArrowRight') !== (style.direction === 'rtl');
     destination = forward ? Math.min(index + 1, end) : Math.max(index - 1, start);
   }

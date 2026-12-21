@@ -2960,6 +2960,7 @@ fn launch_cards_adapt_to_the_pane_and_files_keep_their_phone_grid() {
                     .unwrap();
                 assert!(tag.contains(&format!(r#"aria-label="{name}""#)), "{tag}");
                 assert!(tag.contains(r#"role="button""#), "{name} {tag}");
+                assert!(!tag.contains("aria-pressed"), "{name} launches an app");
                 assert!(
                     tag.contains(r#"tabindex="0""#)
                         && tag.contains(r#"data-a="fire""#)
@@ -5476,7 +5477,13 @@ fn desktop_editor_toggles_several_shortcuts_without_leaving_the_picker() {
         let before = tile(&page, name);
         assert_ne!(before.contains("w-card selected"), added);
         page = fire(shell, &before);
-        assert_eq!(tile(&page, name).contains("w-card selected"), added);
+        let after = tile(&page, name);
+        assert_eq!(after.contains("w-card selected"), added);
+        assert!(after.contains(r#"role="button""#), "{after}");
+        assert!(
+            after.contains(&format!(r#"aria-pressed="{added}""#)),
+            "{after}"
+        );
         let body = page["body"].as_str().unwrap();
         assert_eq!(
             body.contains(&format!(r#"data-title="{name}""#)),

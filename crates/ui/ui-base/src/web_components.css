@@ -2759,6 +2759,43 @@ button.w-change-mark {
   &.selected { background: var(--tilo-selected-hover, var(--tilo-selected)); }
   transition-duration: 0s;
 }
+/* Leave a focus gutter around the shortcut grid. Three single-line
+   rows fit the inspector's 8rem per row, including both gaps. */
+.w-panel-body .w-grid:has(> .w-card[data-compact] .app-tile) {
+  gap: 6px !important;
+  padding: 4px;
+  & > .w-card[data-compact] {
+    padding-block: 5px;
+    @media (max-height: 600px) {
+      --tilo-icon-preview: 36px;
+      & .w-layer > .w-col:has(> .app-tile) {
+        padding-block: 2px !important;
+        gap: 6px !important;
+      }
+    }
+    & .w-text { text-align: center; }
+    & .w-layer > [data-at="top_trailing"] {
+      inset: auto;
+      inset-block-start: 0;
+      inset-inline-end: 0;
+      width: fit-content;
+      & > .w-icon.tone-accent {
+        padding: 2px;
+        border-radius: 50%;
+        color: var(--tilo-on-accent);
+        background: var(--tilo-accent);
+        box-shadow: 0 0 0 2px var(--tilo-selected);
+        --glyph-stroke: 2px;
+        @media (prefers-reduced-motion: no-preference) {
+          animation: card-check-in var(--tilo-move, 160ms) var(--tilo-settle, ease-out);
+        }
+      }
+    }
+  }
+}
+@keyframes card-check-in {
+  from { opacity: 0; scale: .6; }
+}
 /* A grid selection is a separate target. Fit the illustration
    between the corner controls and keep its layout fixed on hover. */
 .w-grid > .w-card.interactive:has(> .w-hover-toolbar) {
@@ -8192,6 +8229,15 @@ dialog.w-emoji-pane {
     & > .w-col:has(> .w-swapped) {
       min-height: 0;
       flex-shrink: 1 !important;
+    }
+    /* Use the measured clearance above the live dock for the shortcut
+       picker. Keep filtered results in a stable frame as matches change. */
+    & > .w-row:has(input) { flex: none; }
+    & > .w-row:not(:has(input)) + .w-col:has(> .w-swapped .w-grid > .w-card[data-compact] .app-tile) {
+      height: max-content !important;
+    }
+    & > .w-row:has(input) + .w-col:has(> .w-swapped) {
+      height: var(--inspector-page, 520px) !important;
     }
     /* Reserve the same space across dock tabs. The measured clearance
        between live docks caps this on landscape phones. */

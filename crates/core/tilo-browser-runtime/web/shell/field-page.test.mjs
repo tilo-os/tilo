@@ -7247,6 +7247,40 @@ test('a selected tile keeps its tint and only the tile itself depresses', async 
   assert.deepEqual(await tab.evaluate('tileState()'), hovered);
 });
 
+test('a short dock picker fits the choices and keeps its filter still as results narrow', async t => {
+  const tab = await fixture(t);
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:320,height:568,deviceScaleFactor:1,mobile:false});
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const result = await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const card = '<section class="w-card interactive selected" data-compact><div class="w-card-body">' +
+      '<div class="w-layer"><div class="w-col" style="align-items:center;padding:6px;gap:10px">' +
+      '<span class="w-icon app-tile" data-icon-size="preview"></span><span>Notes</span></div>' +
+      '<div class="w-col" data-at="top_trailing"><span class="w-icon tone-accent">✓</span></div>' +
+      '</div></div></section>';
+    document.body.innerHTML = '<div class="w-layer" style="height:568px"><div></div>' +
+      '<div class="w-col" data-at="center"><div class="w-panel" data-sized style="width:288px;--editor-room:408px">' +
+      '<header class="w-panel-head" style="height:56px"></header><div class="w-panel-body"><div class="w-col">' +
+      '<div class="w-row" style="height:44px">Shortcuts</div><div class="w-col" style="height:140px">' +
+      '<div class="w-swapped" data-fill><div class="w-scroll"><div class="w-col">' +
+      '<div class="w-grid" style="grid-template-columns:repeat(2,1fr)">' + card.repeat(5) + '</div>'.repeat(10);
+    const grid = document.querySelector('.w-grid'), scroll = grid.closest('.w-scroll');
+    const fits = scroll.clientHeight > 0 && scroll.scrollHeight === scroll.clientHeight;
+    const mark = grid.querySelector('[data-at]').getBoundingClientRect();
+    const icon = grid.querySelector('.app-tile').getBoundingClientRect();
+    const input = document.createElement('input');
+    document.querySelector('.w-row').replaceChildren(input);
+    grid.innerHTML = card.repeat(14);
+    const box = () => [input.getBoundingClientRect().y, scroll.clientHeight];
+    const many = box();
+    const scrolls = scroll.scrollHeight > scroll.clientHeight;
+    grid.replaceChildren(grid.firstElementChild);
+    return {fits, trailing:mark.left >= icon.right, scrolls, many, one:box()};
+  })()`);
+  assert.ok(result.fits && result.trailing && result.scrolls, JSON.stringify(result));
+  assert.deepEqual(result.many, result.one);
+});
+
 test('file grid keys follow resized rows without opening files or taking toolbar keys', async t => {
   const tab = await fixture(t, `
     export default function init() {}
@@ -7284,6 +7318,10 @@ test('file grid keys follow resized rows without opening files or taking toolbar
   await press('ArrowDown','file4');
   await press('End','file5');
   await press('ArrowRight','file5');
+  await press('ArrowDown','file7');
+  await press('ArrowLeft','file6');
+  await press('ArrowDown','file6');
+  await press('ArrowUp','file3');
   await press('Home','file3');
   await tab.evaluate("grid.style.width='260px'; grid.dir='rtl'");
   await press('ArrowUp','file1');
