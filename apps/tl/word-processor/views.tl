@@ -215,26 +215,25 @@ view writer(d: Document) {
                         }
                         page {
                             stack(gap: .related) {
-                                row(gap: .tight, align: .center) {
-                                    if is_preview(d) {
-                                        text(d.title, role: .heading)
-                                        spacer()
-                                    } else {
+                                if is_preview(d) {
+                                    text(d.title, role: .heading)
+                                } else {
+                                    row(gap: .tight, align: .center) {
                                         ui.TextInput(
                                             bind: d.title,
                                             title: true,
                                             placeholder: "Untitled Document",
                                         )
+                                        if d.reactions.keys().is_empty() {
+                                            ui.Reactions(reactions: d.reactions) {
+                                                on toggle(e): react(d, e)
+                                            }
+                                        }
                                     }
-                                    if d.reactions.keys().is_empty() {
+                                    if not d.reactions.keys().is_empty() {
                                         ui.Reactions(reactions: d.reactions) {
                                             on toggle(e): react(d, e)
                                         }
-                                    }
-                                }
-                                if not d.reactions.keys().is_empty() {
-                                    ui.Reactions(reactions: d.reactions) {
-                                        on toggle(e): react(d, e)
                                     }
                                 }
                                 stack(gap: .related) {

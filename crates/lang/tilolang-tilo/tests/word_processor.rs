@@ -238,6 +238,7 @@ view member_row(p: Member) {
         assert_eq!(writer.text("title"), "Plan", "{late:?}");
         assert!(!matches!(late, Ok(tilolang_runtime::EditOutcome::Applied)));
         assert!(title_input(&view).is_none());
+        assert!(of_kind(view.tree(), "ui.Reactions").is_empty());
         assert!(texts(&view).iter().any(|s| s == "Plan"));
         let late = view.edit_rich(&editor, &gesture(&base, &["Late body"], false));
         assert!(!matches!(late, Ok(tilolang_runtime::EditOutcome::Applied)));
@@ -247,6 +248,7 @@ view member_row(p: Member) {
             vec![Value::resource(&writer.doc), Value::text("blank")],
         );
         view.poll_patches().unwrap();
+        assert_eq!(of_kind(view.tree(), "ui.Reactions").len(), 1);
         view.edit(&title_input(&view).unwrap(), &Value::text("Independent"))
             .unwrap();
         assert_eq!(writer.text("title"), "Independent");
