@@ -200,15 +200,14 @@ impl NativeSetup {
             && matches!(self.internal_install.plan(), Some(Ok(_)))
     }
 
-    /// What the finished check found: the facts and plan the guided pages
-    /// continue from.
-    pub(super) fn checked(&self) -> Result<(HostFacts, crate::backend::plan::Plan), String> {
-        match (&self.check_facts, self.internal_install.plan()) {
-            (Some(facts), Some(Ok(plan))) if self.check_ready() => {
-                Ok((facts.clone(), plan.clone()))
-            }
-            _ => Err(t("imager-setup-check-not-ready")),
-        }
+    /// The check verifies that an install fits. Its provisional size is not
+    /// a choice the person made on the storage page.
+    pub(super) fn checked(&self) -> Result<HostFacts, String> {
+        self.check_facts
+            .as_ref()
+            .filter(|_| self.check_ready())
+            .cloned()
+            .ok_or_else(|| t("imager-setup-check-not-ready"))
     }
 
     pub(super) fn projection(&self) -> crate::setup::actions::SetupProjection {

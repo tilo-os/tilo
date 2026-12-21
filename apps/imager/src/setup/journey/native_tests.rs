@@ -998,7 +998,7 @@ tilo_test_env::scenario! {
         let mut staged = super::super::storage::Storage::default();
         staged.stage();
         fixture.setup.check_facts = staged.facts.clone();
-        let (facts, _) = fixture.setup.checked().unwrap();
+        let facts = fixture.setup.checked().unwrap();
         let guid = facts.basis.as_ref().unwrap().disk.guid.clone();
         let mut preview = InstallerPreview {
             live: true,
@@ -1007,10 +1007,13 @@ tilo_test_env::scenario! {
             ..InstallerPreview::default()
         };
         preview.journey.destination = Some(Destination::Computer);
+        preview.storage.preferred_gib = Some(117);
         preview.open_native(fixture.setup, false);
         preview
             .apply_native(InstallerPreviewEffect::ContinuePreview)
             .unwrap();
+        assert_eq!(preview.storage.selected(), 117);
+        preview.storage.admit().unwrap();
         assert!(preview.native.is_none());
         assert_eq!(preview.error, None);
         assert_eq!(preview.journey.page, Page::Migrate);

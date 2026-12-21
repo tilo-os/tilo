@@ -96,14 +96,13 @@ impl InstallerPreview {
         if native.handoff != Handoff::Check {
             return Err(CANNOT_CONTINUE.into());
         }
-        let (facts, plan) = native.checked().inspect_err(|error| {
+        let facts = native.checked().inspect_err(|error| {
             native.notice = Some(error.clone());
         })?;
         self.native = None;
         self.storage.accept(facts);
-        let gib = crate::setup::internal_install_flow::target_extent_bytes(&plan) >> 30;
-        if let Err(error) = self.storage.set_size(gib) {
-            self.error = Some(error);
+        if self.storage.admit().is_err() {
+            self.error = Some("installer-preview-storage-unavailable");
         } else if let Err(error) = self.advance_journey() {
             self.error = Some(error);
         }

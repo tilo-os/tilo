@@ -11,6 +11,8 @@ pub(super) struct Storage {
     pub bounds: Option<(u64, u64)>,
     pub details: bool,
     worker: Option<Receiver<probe::HostFacts>>,
+    /// A preference is never a plan. Only a fresh probe can apply it.
+    pub preferred_gib: Option<u64>,
     selected: u64,
 }
 
@@ -24,6 +26,7 @@ impl Default for Storage {
             bounds: None,
             details: false,
             worker: None,
+            preferred_gib: None,
             selected,
         }
     }
@@ -100,7 +103,11 @@ impl Storage {
         });
         self.facts = Some(facts);
         if let Some((min, max)) = self.bounds {
-            self.selected = self.selected.clamp(min, max);
+            // A stale choice must not turn into a request for the whole disk.
+            self.preferred_gib = self.preferred_gib.filter(|gib| (min..=max).contains(gib));
+            self.selected = self
+                .preferred_gib
+                .unwrap_or_else(|| (staging::DEFAULT_TARGET_BYTES >> 30).clamp(min, max));
             self.size.set(self.selected as f64);
         }
         self.recompute();
@@ -111,6 +118,7 @@ impl Storage {
         if !(min..=max).contains(&gib) {
             return Err("installer-preview-storage-range-error");
         }
+        self.preferred_gib = Some(gib);
         self.selected = gib;
         self.size.set(gib as f64);
         self.recompute();

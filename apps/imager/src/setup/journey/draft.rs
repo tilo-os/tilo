@@ -31,6 +31,9 @@ pub(super) struct Choices {
     /// `computer`, `another` or `desktop`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     destination: Option<String>,
+    /// Only the size the person picked, never a disk identifier or a layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) computer_size_gib: Option<u64>,
     /// Empty when the person kept the suggested name.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     device_name: String,
@@ -90,18 +93,21 @@ pub(super) struct TargetChoices {
 impl Choices {
     /// The choices `journey` and `target` hold now, with the suggestions they
     /// start from left out so a later default change reaches them.
-    pub(super) fn current(journey: &Journey, target: &Target, default_name: &str) -> Self {
+    pub(super) fn current(
+        journey: &Journey,
+        target: &Target,
+        default_name: &str,
+        computer_size_gib: Option<u64>,
+    ) -> Self {
         let mut choices = Self {
             schema: SCHEMA,
-            destination: None,
-            device_name: String::new(),
-            purpose: String::new(),
-            plan: None,
-            target: None,
+            destination: journey
+                .destination
+                .map(|destination| destination.key().to_owned()),
+            computer_size_gib: computer_size_gib
+                .filter(|_| journey.destination == Some(Destination::Computer)),
+            ..Self::default()
         };
-        if let Some(destination) = journey.destination {
-            choices.destination = Some(destination.key().to_owned());
-        }
         if !journey.device_name.is_empty() && journey.device_name != default_name {
             choices.device_name.clone_from(&journey.device_name);
         }
@@ -295,6 +301,7 @@ pub(super) fn save(choices: &Choices) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::setup::journey::{InstallerPreview, InstallerPreviewEffect as Effect, Page};
 
     #[test]
     fn a_named_computer_and_its_plan_come_back() {
@@ -307,7 +314,8 @@ mod tests {
         let mut target = Target::default();
         target.set_fields("Test Vendor", "Test Laptop", "BOARD", "", "");
 
-        let choices = Choices::current(&journey, &target, "This computer");
+        let choices = Choices::current(&journey, &target, "This computer", Some(100));
+        assert_eq!(choices.computer_size_gib, None);
         let encoded = serde_json::to_vec(&choices).unwrap();
         let decoded: Choices = serde_json::from_slice(&encoded).unwrap();
         assert_eq!(decoded, choices);
@@ -328,19 +336,14 @@ mod tests {
         let mut journey = Journey::new();
         journey.destination = Some(Destination::Computer);
         journey.device_name = "This computer".into();
-        let choices = Choices::current(&journey, &Target::default(), "This computer");
+        let choices = Choices::current(&journey, &Target::default(), "This computer", None);
         assert!(choices.device_name.is_empty());
         assert!(choices.plan.is_none());
         assert!(choices.target.is_none());
         assert_eq!(choices.destination.as_deref(), Some("computer"));
     }
 
-    #[test]
-    fn closing_and_opening_the_setup_keeps_its_choices() {
-        use crate::setup::journey::InstallerPreview;
-        use crate::setup::journey::InstallerPreviewEffect as Effect;
-
-        let home = tilo_test_env::TestHome::new().unwrap();
+    fn open_setup() -> InstallerPreview {
         let store = crate::hosting::Store::open();
         let mut preview = InstallerPreview {
             live: true,
@@ -350,6 +353,53 @@ mod tests {
             ..InstallerPreview::default()
         };
         preview.restore_choices();
+        preview
+    }
+
+    #[test]
+    fn reopening_restores_a_size_only_after_reading_the_disk_again() {
+        let home = tilo_test_env::TestHome::new().unwrap();
+        let mut preview = open_setup();
+        preview
+            .apply(Effect::ChoosePreview {
+                choice: "computer".into(),
+            })
+            .unwrap();
+        preview.journey.page = Page::Storage;
+        preview.storage.stage();
+        let suggestion = preview.storage.selected();
+        preview.apply(Effect::SetStorageSize { gib: 117 }).unwrap();
+        assert!(
+            preview
+                .apply(Effect::SetStorageSize { gib: u64::MAX })
+                .is_err()
+        );
+        drop(preview);
+
+        let mut reopened = open_setup();
+        assert_eq!(reopened.journey.page, Page::Destination);
+        assert!(reopened.storage.admit().is_err());
+        reopened.storage.stage();
+        assert_eq!(reopened.storage.selected(), 117);
+        reopened.storage.admit().unwrap();
+
+        // The same choice no longer fits. Don't silently install at the maximum.
+        let mut facts = reopened.storage.facts.clone().unwrap();
+        let disk = &mut facts.basis.as_mut().unwrap().disk;
+        disk.size_bytes = 256 << 30;
+        disk.last_usable_lba = disk.size_bytes / disk.sector_bytes - 34;
+        reopened.storage.accept(facts);
+        assert_eq!(reopened.storage.selected(), suggestion);
+        assert!(reopened.choices().computer_size_gib.is_none());
+        reopened.storage.admit().unwrap();
+        reopened.apply(Effect::RestartPreview).unwrap();
+        assert!(!draft_file(&home).exists());
+    }
+
+    #[test]
+    fn closing_and_opening_the_setup_keeps_its_choices() {
+        let home = tilo_test_env::TestHome::new().unwrap();
+        let mut preview = open_setup();
         preview
             .apply(Effect::ChoosePreview {
                 choice: "another".into(),
@@ -372,17 +422,7 @@ mod tests {
         preview.persist_choices();
         assert!(draft_file(&home).is_file(), "the choices are kept");
 
-        let mut reopened = InstallerPreview {
-            live: true,
-            full_os_host: false,
-            capabilities: guided(),
-            port: crate::hosting::Port::new(
-                crate::hosting::Store::open(),
-                tilo_process_services::wake::WakeHandle::new(),
-            ),
-            ..InstallerPreview::default()
-        };
-        reopened.restore_choices();
+        let mut reopened = open_setup();
         assert_eq!(reopened.journey.destination, Some(Destination::Another));
         assert_eq!(reopened.journey.device_name, "cupboard");
         assert_eq!(reopened.target.model(), "Test Laptop");
@@ -404,9 +444,6 @@ mod tests {
 
     #[test]
     fn a_window_over_memory_keeps_nothing() {
-        use crate::setup::journey::InstallerPreview;
-        use crate::setup::journey::InstallerPreviewEffect as Effect;
-
         let _home = tilo_test_env::TestHome::new().unwrap();
         let mut preview = InstallerPreview {
             live: true,

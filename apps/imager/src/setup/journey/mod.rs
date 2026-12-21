@@ -722,6 +722,7 @@ impl InstallerPreview {
             &self.journey,
             &self.target,
             &t("installer-preview-device-default"),
+            self.storage.preferred_gib,
         )
     }
 
@@ -756,6 +757,9 @@ impl InstallerPreview {
         }
         if journey.destination != Some(Destination::Desktop) && !self.guided_host_available() {
             journey.destination = None;
+        }
+        if journey.destination == Some(Destination::Computer) {
+            self.storage.preferred_gib = choices.as_ref().and_then(|c| c.computer_size_gib);
         }
         self.journey = journey;
         self.field_values[1].set(self.journey.device_name.clone());
