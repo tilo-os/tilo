@@ -607,8 +607,7 @@ type NewestRows = (Vec<(String, Version)>, bool);
 
 /// A page of a document's newest versions, as the store answered it ([`Store::newest_page`]),
 /// and the resources of it that moved since: a window's change mark reads the page whenever it
-/// draws, and between two reads only the resources that moved are read again, each by its newest
-/// version, never the page.
+/// draws. Small changes refresh individual rows. A large batch reads a new page.
 struct NewestPage {
     /// How many resources the page holds at most.
     page: usize,
@@ -1920,18 +1919,22 @@ impl ResourceStore {
         page: usize,
     ) -> Result<Option<NewestRows>, StoreError> {
         let (mut rows, mut more, moved) = {
-            let mut held = self.inner.newest.borrow_mut();
-            let Some(read) = held.get_mut(doc).filter(|read| read.page == page) else {
+            let held = self.inner.newest.borrow();
+            let Some(read) = held.get(doc).filter(|read| read.page == page) else {
                 return Ok(None);
             };
             if read.moved.is_empty() {
                 return Ok(Some((read.rows.clone(), read.more)));
             }
-            (
-                read.rows.clone(),
-                read.more,
-                std::mem::take(&mut read.moved),
-            )
+            // Each changed row can cost two trips (VersionEnd and MadeFrom).
+            // Once that costs a trip per page slot, ask for the bounded page
+            // and its links together. Keep a single edit on the row path.
+            if read.moved.len() > 1 && read.moved.len() >= page.div_ceil(2) {
+                return Ok(None);
+            }
+            // A read can still be pending. Keep the invalidations until the
+            // refresh succeeds so the next frame cannot reuse a stale page.
+            (read.rows.clone(), read.more, read.moved.clone())
         };
         for id in &moved {
             let Some(mut at) = ResourceRef::parse_id(id, String::new()) else {
@@ -1971,6 +1974,7 @@ impl ResourceStore {
         if let Some(read) = self.inner.newest.borrow_mut().get_mut(doc) {
             read.rows.clone_from(&rows);
             read.more = more;
+            read.moved.clear();
         }
         Ok(Some((rows, more)))
     }

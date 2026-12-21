@@ -324,6 +324,45 @@ fn only_a_live_listing_needs_positions_before_a_write() {
     assert_eq!(store.listing(&t.list, &items).unwrap().len(), 3);
 }
 
+#[test]
+fn a_batch_refreshes_window_activity_in_a_bounded_number_of_reads() {
+    use collab_types::store::wire::Command;
+    use tilolang_runtime::store::Store as _;
+
+    let port = Rc::new(Asked(
+        Rc::new(tilo_resource_store::LocalPort::in_memory()),
+        <_>::default(),
+    ));
+    let store = ResourceStore::new(port.clone());
+    store.set_now(|| "2026-01-01T00:00:00Z".into());
+    let t = Todo::over(store.clone(), compile());
+    t.rt.set_clock(|| "2026-01-01T00:00:01Z".into());
+    let activity = |s: &ResourceStore| s.newest_page(&t.list.doc, 10).unwrap();
+    let before = activity(&store);
+    for i in 0..15 {
+        t.add(&format!("item {i}"));
+    }
+    port.1.take();
+    let after = activity(&store);
+    let reads = port.1.take();
+    assert!(reads.len() <= 2, "activity asked {} times", reads.len());
+    assert_ne!(before, after);
+    assert!(after.1, "more activity follows the first page");
+    let fresh = ResourceStore::new(port.clone());
+    fresh.declare(&t.meta);
+    assert_eq!(after, activity(&fresh));
+
+    t.rt.set_clock(|| "2026-01-01T00:00:02Z".into());
+    t.call(
+        "rename",
+        vec![Value::resource(&t.list), Value::text("Today")],
+    );
+    port.1.take();
+    assert_ne!(activity(&store), after);
+    let reads = port.1.take();
+    assert!(!reads.iter().any(|c| matches!(c, Command::Newest { .. })));
+}
+
 /// A batch an action makes asks the store as often as one item does: where its new items stand
 /// in the listings it changed is one read for all of them, never one for each. An app runs apart
 /// from the store, so each read is a trip there: a list of 200 tasks that asked for each one's
