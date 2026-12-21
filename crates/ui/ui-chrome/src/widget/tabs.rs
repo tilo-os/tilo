@@ -1291,11 +1291,7 @@ impl TabBar {
         // Chip strength ramps 0→1 as the trailing zone opens, full once it clears the chip;
         // close-hover tints red, tab-hover a subtle white, both suppressed on pinned and
         // idle-inactive pills.
-        let zone = self
-            .reveal_px
-            .get(i)
-            .copied()
-            .unwrap_or_else(|| Reveal::None.reserve());
+        let zone = self.drawn_reserve(i, r);
         let pill = PillPaint {
             i,
             tab: t,
@@ -1381,12 +1377,7 @@ impl TabBar {
         };
         let title_x = title_x0(r, leading_shift + self.author_slot(t.id));
         let title_y = r.center().y - f64::from(th) / 2.0;
-        let clip_x1 = r.x1
-            - self
-                .reveal_px
-                .get(i)
-                .copied()
-                .unwrap_or_else(|| Reveal::None.reserve());
+        let clip_x1 = r.x1 - self.drawn_reserve(i, r);
         if self.renaming() == Some(t.id) {
             return;
         }
@@ -1690,11 +1681,7 @@ impl TabBar {
     /// before what its trailing edge reveals.
     fn pill_faces_x0(&self, i: usize, r: Rect) -> f64 {
         let faces = self.pill_faces.get(i).copied().unwrap_or_default();
-        let reserve = self
-            .reveal_px
-            .get(i)
-            .copied()
-            .unwrap_or_else(|| Reveal::None.reserve());
+        let reserve = self.drawn_reserve(i, r);
         let metrics = self.face_metrics;
         r.x1 - reserve - faces.width(metrics) + metrics.gap
     }
@@ -2368,13 +2355,29 @@ impl TabBar {
         (x0, (x1 - faces).max(x0))
     }
 
-    fn title_zone_without_faces(&self, i: usize, r: Rect) -> (f64, f64) {
-        let x0 = r.x0 + PILL_PAD_X + self.leading_zone(i);
+    /// A selected tab gains room for its close chip as it widens. Spending the
+    /// full inset at the start would briefly elide an otherwise complete title.
+    /// Keep the title, faces and chip on the same moving edge.
+    fn drawn_reserve(&self, i: usize, r: Rect) -> f64 {
         let reserve = self
             .reveal_px
             .get(i)
             .copied()
             .unwrap_or_else(|| Reveal::None.reserve());
+        if let Some((_, to, _)) = self.selection_move
+            && self.tabs.get(i).is_some_and(|tab| tab.id == to)
+            && let Some(target) = self.tab_rects.get(i)
+            && r.width() < target.width()
+        {
+            let missing = target.width() - r.width();
+            return (reserve - missing).max(Reveal::None.reserve().min(reserve));
+        }
+        reserve
+    }
+
+    fn title_zone_without_faces(&self, i: usize, r: Rect) -> (f64, f64) {
+        let x0 = r.x0 + PILL_PAD_X + self.leading_zone(i);
+        let reserve = self.drawn_reserve(i, r);
         let x1 = r.x1 - reserve;
         (x0, x1.max(x0))
     }

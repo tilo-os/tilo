@@ -189,3 +189,43 @@ fn no_tab_cluster_pixel_lands_past_the_bar_pill_cap_at_1280() {
         );
     }
 }
+
+#[test]
+fn choosing_a_tab_keeps_its_whole_title_while_the_close_appears() {
+    let mut bar = TabBar::new(
+        "notes",
+        vec![
+            TabDescriptor::new(1, "quarterly plan"),
+            TabDescriptor::new(2, "standups"),
+        ],
+        2,
+    )
+    .without_new_tab();
+    bar.set_show_maximize(false);
+    bar.set_closable(true);
+    let theme = Theme::light();
+    let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+    tests::lay_out_at_width_with(&mut bar, 630.0, &theme);
+    assert_eq!(
+        bar.visible_title(0, &mut text, &theme).as_deref(),
+        Some("quarterly plan")
+    );
+    tests::lay_out_at_width_with(&mut bar, 630.0, &theme);
+    let before = bar.tab_rects[0];
+    bar.set_active(1);
+    tests::lay_out_at_width_with(&mut bar, 630.0, &theme);
+    let after = bar.tab_rects[0];
+    assert!(after.width() > before.width());
+    let midway = Rect::new(
+        before.x0,
+        before.y0,
+        before.x1.midpoint(after.x1),
+        before.y1,
+    );
+    for rect in [before, midway, after] {
+        assert_eq!(
+            bar.visible_title_in(0, &mut text, &theme, rect).as_deref(),
+            Some("quarterly plan")
+        );
+    }
+}
