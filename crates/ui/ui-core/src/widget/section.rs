@@ -468,7 +468,11 @@ impl<'a> SectionHeaderFace<'a> {
         let theme = ctx.theme;
         let m = HeaderMetrics::new(theme);
         let style = theme.text(self.level.role());
-        let spare = (rect.width() - self.trailing_width(ctx.text, theme, &m)).max(1.0);
+        let reserved = self.trailing_width(ctx.text, theme, &m);
+        // A tiny pane still needs to identify the group. Keep its count
+        // in the accessibility tree when a badge would crowd out the title.
+        let show_count = band.is_none() || rect.width() >= reserved + m.control;
+        let spare = (rect.width() - if show_count { reserved } else { 0.0 }).max(1.0);
         let width = tilo_ui_base::num::f32_of_f64(spare);
         let wrap = band.is_none().then_some(width);
         let mut title = std::borrow::Cow::Borrowed(self.title);
@@ -526,13 +530,13 @@ impl<'a> SectionHeaderFace<'a> {
             }
         };
         ctx.text(&title, &style, ink, Point::new(rect.x0, top), wrap);
-        if let Some(count) = self.count {
+        if let Some(count) = self.count.filter(|_| show_count) {
             let label = count.to_string();
             let (w, h) = m.count_size(ctx.text, &label);
             let x = rect.x0 + f64::from(title_w).min(spare) + m.gap;
             paint_count(ctx, Rect::new(x, cy - h / 2.0, x + w, cy + h / 2.0), &label);
         }
-        if let Some(count) = self.trailing_count {
+        if let Some(count) = self.trailing_count.filter(|_| show_count) {
             let label = count.to_string();
             let (w, h) = ctx.text.measure_style(&label, None, &m.count);
             let x = rect.x1 - f64::from(w);

@@ -1,6 +1,8 @@
 //! The groups of a [`super::VirtualList`]: the heading a run of its rows stands under, the band it
 //! is drawn in, and whether the run is open.
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ops::Range;
 
 use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect};
@@ -43,6 +45,9 @@ pub(super) struct Band {
 #[derive(Default)]
 pub(super) struct Groups {
     open: HashMap<String, bool>,
+    // A sticky heading can point anywhere inside its run. Reuse the count
+    // while scrolling, painting and reading the accessibility tree.
+    counts: RefCell<HashMap<String, (Range<usize>, usize)>>,
     pub(super) bands: Vec<Band>,
     folded: Vec<usize>,
     held: Option<String>,
@@ -357,6 +362,7 @@ impl VirtualRows {
     pub(super) fn regrouped(&mut self) {
         self.row_groups.clear();
         self.heads_nothing.set(None);
+        self.groups.counts.get_mut().clear();
     }
 
     pub(super) fn regroup_keys<'k>(&mut self, keys: impl IntoIterator<Item = &'k ListKey>)
@@ -364,6 +370,7 @@ impl VirtualRows {
         ListKey: 'k,
     {
         self.heads_nothing.set(None);
+        self.groups.counts.get_mut().clear();
         for key in keys {
             self.row_groups.remove(key);
         }
@@ -682,28 +689,28 @@ impl VirtualRows {
             let hovered = cursor.is_some_and(|point| rect.contains(point));
             let held = self.groups.held() == Some(band.heading.as_str());
             let has_keyboard = focused.as_deref() == Some(band.heading.as_str());
-            // The heading reads in the column its rows stand in, its chevron in the gutter
-            // left of it, and how many of the rows it holds are left to do on the edge their
-            // facts end on, where that number says something the rows do not.
-            let count = self.shown_heading_count(band);
-            SectionHeaderFace::group(&heading_words(&band.heading, band.date.as_deref()))
+            // Keep the total with its label, clear of the rows' IDs, dates and flags.
+            let title = heading_words(&band.heading, band.date.as_deref());
+            let mut header = SectionHeaderFace::group(&title)
                 .tone(band.tone)
-                .accent(on_today(band.date.as_deref()))
-                .trailing_count(count)
-                .paint_band(
-                    &mut ctx,
-                    self.header_rect(band.top),
-                    Interaction {
-                        hovered,
-                        pressed: hovered && held,
-                        focused: has_keyboard,
-                        ..Interaction::default()
-                    },
-                    self.groups
-                        .turns
-                        .get(&band.heading)
-                        .map_or_else(|| f64::from(!band.closed), |turn| turn.get(now)),
-                );
+                .accent(on_today(band.date.as_deref()));
+            if let Some(count) = self.shown_heading_count(band) {
+                header = header.count(count);
+            }
+            header.paint_band(
+                &mut ctx,
+                self.header_rect(band.top),
+                Interaction {
+                    hovered,
+                    pressed: hovered && held,
+                    focused: has_keyboard,
+                    ..Interaction::default()
+                },
+                self.groups
+                    .turns
+                    .get(&band.heading)
+                    .map_or_else(|| f64::from(!band.closed), |turn| turn.get(now)),
+            );
         }
     }
 
@@ -719,11 +726,24 @@ impl VirtualRows {
     /// not done with, since a number beside a heading says what is left ([`heading_count`]). The
     /// tail heads the rows done with, so it counts every one of them.
     pub(super) fn heading_open_rows(&self, band: &Band) -> usize {
-        let rows = self.heading_under(band);
-        if band.tail {
-            return rows.count();
+        if let Some((range, count)) = self.groups.counts.borrow().get(&band.heading)
+            && range.contains(&band.index)
+        {
+            return *count;
         }
-        rows.filter(|index| !self.model.done(*index)).count()
+        let rows = self.heading_under(band);
+        let count = if band.tail {
+            rows.len()
+        } else {
+            rows.clone()
+                .filter(|index| !self.model.done(*index))
+                .count()
+        };
+        self.groups
+            .counts
+            .borrow_mut()
+            .insert(band.heading.clone(), (rows, count));
+        count
     }
 
     fn heading_under(&self, band: &Band) -> std::ops::Range<usize> {

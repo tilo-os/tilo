@@ -2008,3 +2008,71 @@ fn rows_added_above_the_view_leave_the_rows_told_on_screen_and_tell_nothing() {
     assert_eq!(told.borrow().last(), Some(&Some((5_002, 5_011))));
     assert_eq!(on_screen(&list), Some((5_002, 5_011)));
 }
+
+#[test]
+fn a_sticky_group_count_follows_edits_without_rereading_the_list_on_each_frame() {
+    struct Queue {
+        completed: Option<usize>,
+        reads: Cell<usize>,
+    }
+    impl ListModel for Queue {
+        type Key = usize;
+        fn len(&self) -> usize {
+            10_000
+        }
+        fn key_at(&self, index: usize) -> Option<usize> {
+            (index < self.len()).then_some(index)
+        }
+        fn index_of(&self, key: &usize) -> Option<usize> {
+            self.key_at(*key)
+        }
+        fn group_at(&self, index: usize) -> Option<RowGroup> {
+            self.key_at(index).map(|_| RowGroup::heading("Today"))
+        }
+        fn done(&self, index: usize) -> bool {
+            self.reads.set(self.reads.get() + 1);
+            self.completed == Some(index)
+        }
+    }
+    let mut list = VirtualList::new(
+        Queue {
+            completed: None,
+            reads: Cell::new(0),
+        },
+        32.0,
+        |_, _, key| {
+            Box::new(ProbeRow::new(
+                key.to_string(),
+                32.0,
+                false,
+                Rc::new(Cell::new(0)),
+            ))
+        },
+    )
+    .with_viewport_height(180.0);
+    let _ = lay_out(&mut list, 320.0);
+    let expected = |n| vec![("Today".to_owned(), Some(n), false)];
+    assert_eq!(list.headings_drawn(), expected(10_000));
+    list.model().reads.set(0);
+    list.set_scroll_offset(8_000.0);
+    let _ = lay_out(&mut list, 320.0);
+    for _ in 0..5 {
+        assert_eq!(list.headings_drawn(), expected(10_000));
+    }
+    assert!(list.model().reads.get() < 100);
+    list.update_model_changes(
+        &[ListModelChange::RowsChanged { keys: vec![9_999] }],
+        |queue| {
+            queue.completed = Some(9_999);
+        },
+    );
+    let _ = lay_out(&mut list, 320.0);
+    assert_eq!(list.headings_drawn(), expected(9_999));
+    let semantics = Widget::accessibility(&list).unwrap();
+    let heading = semantics
+        .children
+        .iter()
+        .find(|node| node.name.as_deref() == Some("Today"))
+        .unwrap();
+    assert_eq!(heading.value.as_deref(), Some("9999"));
+}

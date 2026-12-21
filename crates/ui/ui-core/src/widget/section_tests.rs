@@ -150,3 +150,26 @@ fn a_list_heading_keeps_long_names_inside_its_band() {
         }
     }
 }
+
+#[test]
+fn a_group_badge_yields_to_the_title_when_the_band_is_too_narrow() {
+    use tilo_ui_base::offscreen::OffscreenRenderer;
+    let mut renderer = OffscreenRenderer::new(260, 64);
+    let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+    for theme in [Theme::light(), Theme::dark().with_text_scale(1.5)] {
+        let mut draw = |right: f64, header: SectionHeaderFace<'_>| {
+            let mut scene = vello::Scene::new();
+            header.paint_band(
+                &mut PaintCtx::new(&mut scene, Affine::IDENTITY, &mut text, &theme),
+                Rect::new(28.0, 0.0, right, 48.0),
+                Interaction::default(),
+                1.0,
+            );
+            renderer.render(&scene, theme.tokens.colors.surfaces.content)
+        };
+        let header = SectionHeaderFace::group("Today");
+        let counted = header.clone().count(10_000);
+        assert_ne!(draw(240.0, header.clone()), draw(240.0, counted.clone()));
+        assert_eq!(draw(76.0, header), draw(76.0, counted));
+    }
+}
