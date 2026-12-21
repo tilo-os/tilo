@@ -1102,11 +1102,18 @@ async function startupCatalogue(base, mod) {
   return {apps, bundle: await res.text()};
 }
 
+const webBase = new URL('../tilolang-web/', import.meta.url).href;
+// A stylesheet mounted inline otherwise resolves its fonts against the
+// document root, even in a tab still running a previous release.
+function appStyles(css) {
+  return css.replaceAll('url("/tilolang-web/fonts/', `url("${webBase}fonts/`);
+}
+
 let enginePromise = null;
 
 // Stay with this shell's engine across deployments, including lazy app loads
 // from a tab that was open before the new version arrived.
-export function loadTilolangEngine(baseUrl = new URL('../tilolang-web/', import.meta.url).href) {
+export function loadTilolangEngine(baseUrl = webBase) {
   if (enginePromise) return enginePromise;
   enginePromise = (async () => {
     const cleanBase = baseUrl.replace(/\/$/, '');
@@ -12028,7 +12035,7 @@ export function mountTilolangApp({
       // The new handle binds to that same node, without replaying input.
       const openingFocus = doc.activeElement;
       if (windowBar?.blank && isBrowser() && windowBar.selected()) {
-        styleEl.textContent = windowBar.blank.css;
+        styleEl.textContent = appStyles(windowBar.blank.css);
         host.append(styleEl, surface);
         applyWebBody(windowBar.blank.body);
         addressField()?.focus({preventScroll:true});
@@ -12114,7 +12121,7 @@ export function mountTilolangApp({
       host.dataset.tlApp = resolvedAppId;
       onAppId(resolvedAppId);
 
-      styleEl.textContent = opened.css || '';
+      styleEl.textContent = appStyles(opened.css || '');
       if (surface.parentNode !== host) host.replaceChildren(styleEl, surface);
       if (resolvedAppId === 'so.tilo.assistant' && !documentView && client) {
         replyModels = followReplyModels(client, engine.mod, handle, applyWebBody);
@@ -12330,7 +12337,7 @@ export function mountTilolangApp({
       try {
         const res = JSON.parse(engine.mod.web_set_theme(handle, isDark));
         if (!res?.ok) return false;
-        if (typeof res.css === 'string') styleEl.textContent = res.css;
+        if (typeof res.css === 'string') styleEl.textContent = appStyles(res.css);
         return true;
       } catch {
         return false;

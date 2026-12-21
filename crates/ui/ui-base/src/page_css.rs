@@ -449,7 +449,7 @@ pub fn theme_css(theme: &Theme) -> String {
     );
     let [close, minimize, zoom] = colors.window_lights.map(rgba);
     let semantic_props = format!(
-        "--tilo-window-close:{close};--tilo-window-minimize:{minimize};--tilo-window-zoom:{zoom};--tilo-success:{};--tilo-success-wash:{};--tilo-warning:{};--tilo-warning-wash:{};--tilo-info:{};--tilo-info-wash:{};--tilo-danger:{};--tilo-danger-wash:{};--tilo-on-state:{};--tilo-on-state-mark:{};--tilo-value-fill:{};--tilo-value-track:{};--tilo-slider-track:{};--tilo-field-bg:{};--tilo-font-mono:ui-monospace,\"SF Mono\",Menlo,Consolas,monospace;--tilo-font-serif:Georgia,\"Iowan Old Style\",\"Palatino Linotype\",serif;",
+        "--tilo-window-close:{close};--tilo-window-minimize:{minimize};--tilo-window-zoom:{zoom};--tilo-success:{};--tilo-success-wash:{};--tilo-warning:{};--tilo-warning-wash:{};--tilo-info:{};--tilo-info-wash:{};--tilo-danger:{};--tilo-danger-wash:{};--tilo-on-state:{};--tilo-on-state-mark:{};--tilo-value-fill:{};--tilo-value-track:{};--tilo-slider-track:{};--tilo-field-bg:{};--tilo-font-mono:\"SF Mono\",Menlo,Consolas,\"Noto Sans Mono\",\"DejaVu Sans Mono\",\"Liberation Mono\",\"Droid Sans Mono\",\"Tilo Code\",ui-monospace,monospace;--tilo-font-serif:Georgia,\"Iowan Old Style\",\"Palatino Linotype\",serif;",
         rgba(success),
         rgba(success_wash),
         rgba(warning),

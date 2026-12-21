@@ -106,7 +106,9 @@ for font in manifest["font"]:
     if font["scope"] == "product" and font.get("browser_startup"):
         shutil.copyfile(pathlib.Path(sys.argv[1]) / font["file"], pathlib.Path(sys.argv[2]) / font["file"])
 PY
-# Optional CSS fallback for browsers without a local color emoji font.
+# CSS loads these only when a device lacks a suitable local face.
+cp "$fonts/NotoSansMono[wght].ttf" "$out/fonts/NotoSansMono.ttf"
+cp crates/ui/ui-core/assets/fonts/LICENSES/{Noto-Latin-Greek-Cyrillic-OFL,FONT-COPYRIGHT-NOTICES}.txt "$out/fonts/"
 cp "$fonts/Noto-COLRv1.ttf" crates/ui/ui-core/assets/fonts/LICENSES/Noto-Color-Emoji-OFL.txt "$out/fonts/"
 web="$(python3 -I tools/font-catalog.py root crates/ui/ui-core/assets/fonts --scope web)"
 cp "$web"/*.woff2 "$out/fonts/"

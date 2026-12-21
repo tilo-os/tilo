@@ -33,6 +33,24 @@ try {
     });
   })`);
   await until(tab, "document.body.innerText.includes('Desktop layout')", 'the Shell settings window');
+  // No fonts are served at the document root. Check actual glyph advances
+  // and the shipped fallback even when the worker has local code fonts.
+  const faces = await tab.evaluate(`(async () => {
+    const code = document.createElement('pre');
+    code.className = 'w-reading-code';
+    code.style.width = 'max-content';
+    document.querySelector('.ts-tl-host').append(code);
+    const loaded = await document.fonts.load('400 13px "Tilo Code"');
+    const sans = await document.fonts.load('400 14px "Tilo Sans"', 'Desktop');
+    const widths = ['iiiiiiiiii', 'WWWWWWWWWW'].map(text => {
+      code.textContent = text;
+      return code.getBoundingClientRect().width;
+    });
+    code.remove();
+    return [loaded.length, sans.length, ...widths];
+  })()`);
+  assert.ok(faces[0] && faces[1], 'code and body fonts load from the deployed release');
+  assert.ok(faces[2] > 0 && faces[2] === faces[3], 'columns align in code listings');
   await tab.evaluate('settings.dispose()');
   await tab.evaluate(`import('/v/previous/shell/host.mjs').then(({mountWebShell}) => {
     window.allowed = true;
