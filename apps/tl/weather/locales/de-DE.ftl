@@ -294,7 +294,8 @@ d-md7zkdhz = Stundenleiste
     .w-no-hour-by-hour-forecast-yet = Noch keine Vorhersage Stunde für Stunde.
 
 d-5je2us5k = Tageszeile
-    .w-uv-wind = UV { $round } · Wind { $speed } { $speed_unit }
+    .w-uv = UV { $round }
+    .w-wind = Wind { $speed } { $speed_unit }
     .w-to-degrees = { $coldest } bis { $warmest } Grad
 
 d-muxhyqlx = Kopf

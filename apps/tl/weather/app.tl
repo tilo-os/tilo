@@ -1280,8 +1280,9 @@ view day_row(day: Day, low: Float, high: Float, imperial: Bool, today: Text, tom
                 }
             }
             spacer()
+            ui.Text("UV {day.uv.round()}", role: .caption, secondary: true)
             ui.Text(
-                "UV {day.uv.round()} · Wind {speed(day.wind, imperial)} {speed_unit(imperial)}",
+                "Wind {speed(day.wind, imperial)} {speed_unit(imperial)}",
                 role: .caption,
                 secondary: true,
             )
