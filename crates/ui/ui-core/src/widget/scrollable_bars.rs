@@ -241,6 +241,16 @@ impl Scrollable {
                 ContentEdge::Trailing => self.content_w - self.viewport_w - self.offset_x,
             })
             .max(0.0);
+            // Use the same balance as the lift, including its release.
+            // Only the edge beside the raised shortcut yields its fade.
+            let bias = 1.0 - 2.0 * self.strip_balance;
+            let near = match edge {
+                ContentEdge::Top | ContentEdge::Leading => bias,
+                ContentEdge::Bottom | ContentEdge::Trailing => -bias,
+            };
+            let width = tilo_ui_base::surface::CONTENT_FADE_PX;
+            let reveal = near.max(0.0) * (self.strip_lift * 4.0).min(1.0);
+            let inset = inset.min(width - (width - 4.0) * reveal);
             match edge {
                 ContentEdge::Top => band.y1 = band.y1.min(band.y0 + inset),
                 ContentEdge::Bottom => band.y0 = band.y0.max(band.y1 - inset),

@@ -184,6 +184,7 @@ pub struct Scrollable {
     /// Resting length and the part of the magnification placed before the pointer.
     strip_rest: f32,
     strip_balance: f64,
+    strip_lift: f64,
     strip_shift: f64,
     /// Lets `MouseInput::Pressed` hit-test the thumb/track without a prior
     /// hover edge.
@@ -406,6 +407,7 @@ impl Scrollable {
             strip_span: None,
             strip_rest: 0.0,
             strip_balance: 0.5,
+            strip_lift: 0.0,
             strip_shift: 0.0,
             last_cursor: Point::ZERO,
             cursor_initialized: false,
@@ -755,7 +757,8 @@ impl Scrollable {
         } else {
             (self.content_h, self.viewport_h)
         };
-        if self.magnification() <= 1.0 + 1e-4 {
+        self.strip_lift = (self.magnification() - 1.0).max(0.0);
+        if self.strip_lift <= 1e-4 {
             self.strip_rest = length;
             self.strip_balance = 0.5;
             return;
@@ -776,8 +779,10 @@ impl Scrollable {
             } else {
                 (p.y - self.rect.y0, self.rect.width())
             };
-            let start = at + f64::from(self.offset_along_axis());
-            let end = f64::from(self.strip_rest) - start;
+            // After a scroll it is the viewport that clips a rising tile,
+            // even when many more shortcuts stand beyond that edge.
+            let start = at;
+            let end = f64::from(room) - at;
             let edge = |gap: f64| (1.5 - gap / pitch.max(1.0)).clamp(0.0, 1.0);
             self.strip_balance = (1.0 - edge(start) + edge(end)) * 0.5;
         }

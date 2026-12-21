@@ -1218,6 +1218,42 @@ fn a_long_floating_dock_keeps_distant_shortcuts_still_during_jumps() {
         driver.hover_at(2., 2.);
         assert!(settle(&mut driver, &mut Vec::new()));
         assert_eq!(driver.targets(), rest);
+        if width == 770 {
+            // Scroll a middle shortcut to each visible edge. Neither end
+            // of the underlying list is anywhere near the pointer.
+            for (key, leading) in [("t6", true), ("t22", false)] {
+                let lane = driver.widget_mut::<Scrollable>().unwrap();
+                let clip = lane.content_viewport_rect();
+                let offset = if leading {
+                    rest[key].x0 - clip.x0 - 2.0
+                } else {
+                    rest[key].x1 - clip.x1 + 2.0
+                };
+                lane.keep_offset(tilo_ui_base::num::f32_of_f64(offset), 0.0);
+                driver.relayout();
+                let settled = driver.targets()[key];
+                let point = settled.center();
+                driver.hover_at(point.x, point.y);
+                assert!(settle(&mut driver, &mut Vec::new()));
+                let grown = driver.targets()[key];
+                assert!(
+                    grown.width() > settled.width() * 1.4 && grown.contains(point),
+                    "{key}: {settled:?} -> {grown:?}"
+                );
+                assert!(
+                    grown.x0 >= clip.x0 && grown.x1 <= clip.x1,
+                    "{key}: {grown:?} grew outside {clip:?}"
+                );
+                driver.hover_at(2., 2.);
+                assert!(settle(&mut driver, &mut Vec::new()));
+                assert_eq!(driver.targets()[key], settled);
+            }
+            driver
+                .widget_mut::<Scrollable>()
+                .unwrap()
+                .keep_offset(0., 0.);
+            driver.relayout();
+        }
     }
 }
 

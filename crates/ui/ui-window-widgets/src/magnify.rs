@@ -231,7 +231,7 @@ fn slot_gap(row: &taffy::Style) -> f64 {
 /// badges, drag handles and hit tests all receive the same solved geometry.
 pub(crate) fn pack_strip(shelf: &dyn Widget, tree: &mut TaffyTree<()>) {
     use taffy::tree::TraversePartialTree as _;
-    type Groups = HashMap<NodeId, Vec<(NodeId, f64)>>;
+    type Groups = HashMap<NodeId, Vec<(NodeId, f64, f64)>>;
     fn collect(widget: &dyn Widget, tree: &TaffyTree<()>, groups: &mut Groups) {
         let Some(tile) = widget.as_any().and_then(|w| w.downcast_ref::<Magnify>()) else {
             widget.for_each_child(&mut |child| collect(child, tree, groups));
@@ -249,10 +249,21 @@ pub(crate) fn pack_strip(shelf: &dyn Widget, tree: &mut TaffyTree<()>) {
             MagnifyAxis::Horizontal => tile.rest.width(),
             MagnifyAxis::Vertical => tile.rest.height(),
         };
+        // A gap outside the viewport cannot make room for a visible
+        // button without pulling it under the clip. As a gap enters the
+        // strip, lend it gradually so a wheel step cannot snap the wave.
+        let share = tile.clip.map_or(1.0, |clip| {
+            let visible = tile.rest.intersect(clip);
+            let span = match tile.axis {
+                MagnifyAxis::Horizontal => visible.width(),
+                MagnifyAxis::Vertical => visible.height(),
+            };
+            (span / length.max(1.0)).clamp(0.0, 1.0)
+        });
         groups
             .entry(parent)
             .or_default()
-            .push((node, length * tile.applied));
+            .push((node, length * tile.applied, share));
     }
     let mut groups = Groups::new();
     collect(shelf, tree, &mut groups);
@@ -264,7 +275,7 @@ pub(crate) fn pack_strip(shelf: &dyn Widget, tree: &mut TaffyTree<()>) {
             || slots
                 .iter()
                 .enumerate()
-                .any(|(i, (slot, _))| tree.get_child_id(parent, i) != *slot)
+                .any(|(i, (slot, _, _))| tree.get_child_id(parent, i) != *slot)
         {
             continue;
         }
@@ -279,8 +290,11 @@ pub(crate) fn pack_strip(shelf: &dyn Widget, tree: &mut TaffyTree<()>) {
         // Start with the two gaps beside each rising tile. Share
         // overflow equally until one side runs out. The remaining
         // gaps on the other side then keep the end tile on screen.
-        let mut take = vec![0.0_f64; count - 1];
-        for (i, &(_, mut growth)) in slots.iter().enumerate() {
+        let mut take: Vec<_> = slots
+            .windows(2)
+            .map(|pair| (0.0_f64, capacity * pair[0].2.min(pair[1].2)))
+            .collect();
+        for (i, &(_, mut growth, _)) in slots.iter().enumerate() {
             if growth <= 0.0 {
                 continue;
             }
@@ -289,15 +303,16 @@ pub(crate) fn pack_strip(shelf: &dyn Widget, tree: &mut TaffyTree<()>) {
                 let left = before
                     .len()
                     .checked_sub(step + 1)
-                    .and_then(|j| before.get_mut(j));
-                let right = after.get_mut(step);
+                    .and_then(|j| before.get_mut(j))
+                    .filter(|(used, limit)| *used < *limit);
+                let right = after.get_mut(step).filter(|(used, limit)| *used < *limit);
                 let part = if left.is_some() && right.is_some() {
                     growth * 0.5
                 } else {
                     growth
                 };
-                for space in [left, right].into_iter().flatten() {
-                    let used = part.min(capacity - *space);
+                for (space, limit) in [left, right].into_iter().flatten() {
+                    let used = part.min(*limit - *space);
                     *space += used;
                     growth -= used;
                 }
@@ -306,7 +321,7 @@ pub(crate) fn pack_strip(shelf: &dyn Widget, tree: &mut TaffyTree<()>) {
                 }
             }
         }
-        for (&(slot, _), share) in slots.iter().skip(1).zip(take) {
+        for (&(slot, _, _), (share, _)) in slots.iter().skip(1).zip(take) {
             let Ok(style) = tree.style(slot) else {
                 continue;
             };
