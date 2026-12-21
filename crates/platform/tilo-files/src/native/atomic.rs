@@ -301,6 +301,18 @@ pub fn create_with_temp_opener(
 /// the name is published only while it is still absent. A taken name is an `AlreadyExists` error,
 /// so a caller that must not overwrite someone else's file fails closed.
 pub fn create_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    create_private_streaming(path, |file| file.write_all(bytes))
+}
+
+/// Stream a new owner-only file into place. An interrupted write leaves no partial destination.
+///
+/// # Errors
+/// Returns the writer's error, a filesystem error, or `AlreadyExists` if another writer took
+/// the name before publication.
+pub fn create_private_streaming(
+    path: &Path,
+    write_into: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
     let opened = |tmp: &Path| {
         let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true);
@@ -308,7 +320,7 @@ pub fn create_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         options.open(tmp)
     };
-    if create_with_temp_opener(path, bytes, opened)? {
+    if publish_with(path, opened, Publish::CreateNew, write_into)? {
         return Ok(());
     }
     Err(io::Error::new(
@@ -557,6 +569,26 @@ mod tests {
     use super::*;
 
     use tempfile::TempDir;
+
+    #[test]
+    fn a_stream_cannot_replace_a_competing_writer_or_publish_a_partial_file() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("report");
+        let interrupted = create_private_streaming(&path, |file| {
+            file.write_all(b"partial")?;
+            Err(io::ErrorKind::Interrupted.into())
+        });
+        assert_eq!(interrupted.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+
+        let lost = create_private_streaming(&path, |file| {
+            file.write_all(b"migration")?;
+            fs::write(&path, b"mine")
+        });
+        assert_eq!(lost.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&path).unwrap(), b"mine");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 
     #[cfg(unix)]
     #[test]
