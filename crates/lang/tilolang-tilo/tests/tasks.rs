@@ -984,7 +984,7 @@ fn on_a_projects_board_a_dropped_task_lands_in_its_column_where_it_was_dropped()
     for title in [
         "Order boxes",
         "Book the van",
-        "Pack the books",
+        "Pack boxes",
         "Measure the bedworkspace",
     ] {
         let t = call(
@@ -1001,6 +1001,20 @@ fn on_a_projects_board_a_dropped_task_lands_in_its_column_where_it_was_dropped()
     };
     let mut view = ada.host.open_resource(&at.target, None).unwrap();
     view.poll_patches().unwrap();
+    let search = |view: &mut ViewInstance, query: &str| {
+        let shell = key_of(view, "ui.NavShell", &|node| {
+            node.events.contains_key("search")
+        });
+        view.fire_with(&shell, "search", Some(&Value::text(query)))
+            .unwrap();
+        view.poll_patches().unwrap();
+    };
+    search(&mut view, "boxes");
+    assert_eq!(
+        home_list_titles(&ada, &mut view),
+        ["Order boxes", "Pack boxes"]
+    );
+    search(&mut view, "");
     // The project's window opens as its list and switches to the board from the bar's tabs.
     let tabs = key_of(&view, "ui.ViewTabs", &|_| true);
     view.fire_with(&tabs, "change", Some(&Value::Int(1)))
@@ -1057,6 +1071,18 @@ fn on_a_projects_board_a_dropped_task_lands_in_its_column_where_it_was_dropped()
     );
     assert_eq!(status_of(&ada, &van), "in_progress");
     assert_eq!(status_of(&ada, &bedworkspace), "backlog");
+
+    // Only the two matching cards remain. The hidden van still precedes
+    // them after the last card is dropped before the first visible one.
+    search(&mut view, "boxes");
+    assert_eq!(lists(&view).len(), 1);
+    assert_eq!(lists(&view)[0].2, ids(&[&books, &boxes]));
+    drop(&mut view, "In progress", &boxes, 0);
+    ada.commit();
+    view.poll_patches().unwrap();
+    assert_eq!(lists(&view)[0].2, ids(&[&boxes, &books]));
+    search(&mut view, "");
+    assert_eq!(lists(&view)[2].2, ids(&[&van, &boxes, &books]));
 }
 
 /// The drawn row of the task held by `item`.

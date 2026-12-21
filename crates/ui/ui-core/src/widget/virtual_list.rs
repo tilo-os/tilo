@@ -3599,7 +3599,10 @@ impl Widget for VirtualRows {
             tilo_ui_base::widget::ListLayout {
                 heads_rows,
                 lead: tilo_ui_base::num::f32_of_f64(self.viewport.edges().0),
-                heading_band: heads_rows.then(|| tilo_ui_base::num::f32_of_f64(self.groups.height)),
+                // The first row may be ungrouped even when later rows
+                // have headings, such as a list ending in a Done section.
+                heading_band: (heads_rows || !self.groups.bands.is_empty())
+                    .then(|| tilo_ui_base::num::f32_of_f64(self.groups.height)),
                 pill: self.pill_layout(),
             },
         ))
