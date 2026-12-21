@@ -277,6 +277,53 @@ impl tilo_resource_store::Port for Asked {
     }
 }
 
+#[test]
+fn only_a_live_listing_needs_positions_before_a_write() {
+    use collab_types::store::wire::Command;
+    use tilolang_runtime::store::{FieldSpec, Store as _};
+
+    let port = Rc::new(Asked(
+        Rc::new(tilo_resource_store::LocalPort::in_memory()),
+        <_>::default(),
+    ));
+    let store = ResourceStore::new(port.clone());
+    let t = Todo::over(store.clone(), compile());
+    let items = FieldSpec {
+        id: t
+            .meta
+            .types
+            .iter()
+            .find(|ty| ty.name == "TodoList")
+            .unwrap()
+            .fields
+            .iter()
+            .find(|field| field.name == "items")
+            .unwrap()
+            .id
+            .clone(),
+        kind: tilolang_runtime::meta::FieldKind::Collection,
+    };
+    t.add("first");
+    let before = store.listing(&t.list, &items).unwrap();
+    t.add("second");
+    assert_eq!(before.len(), 1);
+    assert_eq!(store.listing(&t.list, &items).unwrap().len(), 2);
+
+    // The second listing has no reader. Keeping the first snapshot alive does
+    // not require another trip to find positions in the second one.
+    port.1.take();
+    t.add("third");
+    assert!(
+        !port
+            .1
+            .take()
+            .iter()
+            .any(|c| matches!(c, Command::Positions { .. }))
+    );
+    assert_eq!(before.len(), 1);
+    assert_eq!(store.listing(&t.list, &items).unwrap().len(), 3);
+}
+
 /// A batch an action makes asks the store as often as one item does: where its new items stand
 /// in the listings it changed is one read for all of them, never one for each. An app runs apart
 /// from the store, so each read is a trip there: a list of 200 tasks that asked for each one's

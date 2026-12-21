@@ -4007,7 +4007,7 @@ impl ResourceStore {
         written: &BTreeMap<String, BTreeSet<String>>,
         which: impl Fn(&str, &Pages) -> bool,
     ) {
-        let frozen: Vec<(String, Rc<Pages>)> = {
+        let frozen: Vec<Rc<Pages>> = {
             let mut listings = self.inner.listings.borrow_mut();
             // A listing's key leads with its kind, so the listings of the kinds written are the
             // run of keys from each kind: a write that names one kind never looks at a listing of
@@ -4031,12 +4031,17 @@ impl ResourceStore {
                 .map(str::to_owned)
                 .collect();
             keys.into_iter()
-                .filter_map(|key| listings.remove(&key).map(|(_, pages)| (key, pages)))
+                .filter_map(|key| listings.remove(&key).map(|(_, pages)| pages))
                 .collect()
         };
-        for (_, pages) in frozen {
-            let ids = written.get(&pages.kind).cloned().unwrap_or_default();
-            pages.freeze(&ids);
+        for pages in frozen {
+            // Dropping the cached Listing above releases its reference to the pages
+            // unless a reader still holds it. Only readers need the old positions.
+            if Rc::strong_count(&pages) > 1
+                && let Some(ids) = written.get(&pages.kind)
+            {
+                pages.freeze(ids);
+            }
         }
     }
 
