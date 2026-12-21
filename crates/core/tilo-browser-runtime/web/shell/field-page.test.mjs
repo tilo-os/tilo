@@ -13617,9 +13617,10 @@ test('the phone keyboard leaves room for answers, tools and expanded work withou
       '<div class="w-row"><span class="w-icon"></span><span class="role-caption fill">1 workspace change</span>' +
       '<button class="w-btn plain">Undo</button></div></div></div></div></div>' +
       '<div class="w-history-jump" data-show="unread"><button class="w-btn" data-jump="unread">Jump to unread</button></div></div>' +
-      '<div class="w-docked-foot"><div class="w-col"><div class="w-row"><textarea class="w-input w-rich-input" rows="1"></textarea>' +
-      '<button class="w-btn icon-only" aria-label="Send"><svg class="tilo-glyph"></svg></button></div><div class="w-row"><button class="w-btn icon-only">+</button>' +
-      tool('Claude Sonnet 4') + tool('Effort: Default') + '<div class="w-spacer"></div></div></div></div></div></main>';
+      '<div class="w-docked-foot"><div class="w-col"><div class="w-row"><textarea class="w-input w-rich-input" rows="1" data-submit="ask"></textarea>' +
+      '<button class="w-btn icon-only" data-icon="send" aria-label="Send"><svg class="tilo-glyph"></svg></button></div><div class="w-row"><button class="w-btn icon-only">+</button>' +
+      tool('Claude Sonnet 4') + '<div class="w-menu-wrap"><button class="w-btn plain icon-only" aria-label="Effort: Default">' +
+      '<svg class="tilo-glyph"></svg></button></div>' + '<div class="w-spacer"></div></div></div></div></div></main>';
   })()`);
   for (const dir of ['ltr','rtl']) {
     const result = await tab.evaluate(`(() => {
@@ -13628,7 +13629,7 @@ test('the phone keyboard leaves room for answers, tools and expanded work withou
       main.style.width = '390px';
       main.style.height = '275px';
       const field = main.querySelector('textarea');
-      field.value = 'Send the note to Mia';
+      field.value = 'Send the note to Mia and include the outstanding questions about the release plan.';
       field.focus();
       field.setSelectionRange(5,13);
       const box = node => node.getBoundingClientRect();
@@ -13646,7 +13647,10 @@ test('the phone keyboard leaves room for answers, tools and expanded work withou
       main.style.width = '320px';
       const pane = main.querySelector('.w-docked-content');
       const tools = main.querySelector('.w-menu-wrap').parentElement;
-      const compact = pane.clientHeight >= 135 && box(field).width >= 90 && box(tools).top < box(field).bottom;
+      const readable = pane.clientHeight >= 100 && box(field).width >= 250 && box(tools).top >= box(field).bottom;
+      main.style.height = '200px';
+      const compact = pane.clientHeight >= 85 && box(tools).top < box(field).bottom;
+      main.style.height = '275px';
       const touch = [...main.querySelectorAll('.w-docked-foot button')].every(button => {
         const r = box(button);
         return r.width >= 44 && r.height >= 44 &&
@@ -13662,10 +13666,10 @@ test('the phone keyboard leaves room for answers, tools and expanded work withou
       model.classList.remove('open');
       main.style.height = '460px';
       const restored = box(tools).top >= box(field).bottom && box(model.querySelector("span")).width > 50;
-      return {joined,expanded,translated,compact,touch,fits,restored,
+      return {joined,expanded,translated,readable,compact,touch,fits,restored,
         kept:document.activeElement === field && field.selectionStart === 5 && field.selectionEnd === 13};
     })()`);
-    assert.deepEqual(result,{joined:true,expanded:true,translated:true,compact:true,touch:true,fits:true,restored:true,kept:true},dir);
+    assert.deepEqual(result,{joined:true,expanded:true,translated:true,readable:true,compact:true,touch:true,fits:true,restored:true,kept:true},dir);
   }
 });
 

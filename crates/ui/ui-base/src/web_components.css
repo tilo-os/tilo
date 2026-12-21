@@ -640,9 +640,10 @@ html, body {
 }
 
 /* A phone keyboard can leave only a few lines for the conversation.
-   Keep one line of controls when every picker has a glyph. Keep their
-   names for assistive technology and the full draft width for extra tools. */
-@container draft-pane (height < 330px) and (320px <= width < 540px) {
+   Beside three tools and Send, a 320px pane leaves barely 100px for
+   writing. Stack the tools below the draft on narrow phones unless
+   even two lines of reply would be crowded out. */
+@container draft-pane (height < 330px) and (320px <= width < 540px) and ((width >= 430px) or (height < 220px)) {
   .w-nav-main .w-docked-foot:has(textarea.w-rich-input) { padding-inline: 12px; }
   .w-conversation + .w-docked-foot .w-col:has(> .w-row > textarea.w-rich-input + .w-btn.icon-only:last-child):has(
     > .w-row + .w-row > .w-menu-wrap
@@ -700,6 +701,16 @@ html, body {
       }
     }
     & > .w-row + .w-row {
+      /* Open from the outside of the stacked composer, keeping the two
+         visible lines of the draft clear while comparing models. */
+      @container draft-pane (220px <= height < 330px) and (width < 430px) {
+        .w-conversation + .w-docked-foot &:not(:has(> .w-spacer + .w-row)) {
+          position: static;
+          & > .w-menu-wrap > .w-popover-body[data-side="above"] {
+            max-height: min(var(--draft-room, 360px), 65dvh, 100cqh - 100% - 26px);
+          }
+        }
+      }
       padding-inline-end: calc(var(--submit-size) + 4px);
       min-height: var(--submit-size);
       /* Keep the actions in a single row. On small screens, group the
