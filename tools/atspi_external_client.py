@@ -57,6 +57,7 @@ from __future__ import annotations
 import argparse
 from collections import deque
 from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 import html
 import http.server
 import json
@@ -1346,6 +1347,25 @@ def is_typing_target(client: AtspiClient, path: str, name: str | None, field: st
     return client.role(path) in DOCUMENT_ROLES and "Component" in client.interfaces(path)
 
 
+@contextmanager
+def editor_window(client: AtspiClient, pid: int, *, leave_open: bool = False) -> Iterator[None]:
+    """Keep the edit failure when a prompt or a stalled app blocks Close too."""
+    failure = None
+    try:
+        yield
+    except CheckError as error:
+        failure = error
+        raise
+    finally:
+        if failure is not None or not leave_open:
+            try:
+                close_window(client, pid)
+            except CheckError as cleanup:
+                if failure is None:
+                    raise
+                raise CheckError(f"{failure}\nClosing the editor also failed: {cleanup}") from failure
+
+
 def prepare_typing(
     address: str, app_name: str, create: str, state: Path, field: str | None = None
 ) -> None:
@@ -1358,7 +1378,7 @@ def prepare_typing(
     bus_name, pid = open_in_session(address, app_name, package=package_id_for(app_name))
     client = AtspiClient(address, bus_name)
     new_note = (app_name, create) == ("Notes", "New note")
-    try:
+    with editor_window(client, pid, leave_open=True):
         if new_note:
             # The first layout exposes the toolbar before the compositor
             # has mapped this window. Wait for the button to take focus
@@ -1405,14 +1425,6 @@ def prepare_typing(
                     f"session log: {app_log(app_name)}"
                 )
             time.sleep(POLL_SECONDS * 4)
-    except CheckError as failure:
-        # A prompt can cover the window controls. Keep the cause of the
-        # failed edit even when the shell cannot close the window either.
-        try:
-            close_window(client, pid)
-        except CheckError as cleanup:
-            raise CheckError(f"{failure}\nClosing {app_name} also failed: {cleanup}") from failure
-        raise
     state.write_text(f"{bus_name} {pid}\n")
     print(f"{app_name}: a new document has keyboard focus; type into it now")
 
@@ -1420,15 +1432,24 @@ def prepare_typing(
 MEDIA_UNREACHABLE = "document media service is"
 
 
+@contextmanager
+def prepared_editor(address: str, state: Path, *, keep_open: bool = False) -> Iterator[AtspiClient]:
+    """Consume the window saved by prepare_typing for the next document check."""
+    bus_name, pid_text = state.read_text().split()
+    client = AtspiClient(address, bus_name)
+    try:
+        with nullcontext() if keep_open else editor_window(client, int(pid_text)):
+            yield client
+    finally:
+        state.unlink(missing_ok=True)
+
+
 def check_present(address: str, state: Path, app_name: str, name: str) -> None:
     """APP_NAME's document opened by `prepare_typing` gained a node named NAME (an
     image block is named after its alt text), and the app's launch reached
     the document media service that keeps such content with the document."""
-    bus_name, pid_text = state.read_text().split()
-    pid = int(pid_text)
-    client = AtspiClient(address, bus_name)
     deadline = time.monotonic() + TYPING_TIMEOUT_SECONDS
-    try:
+    with prepared_editor(address, state) as client:
         while time.monotonic() < deadline:
             try:
                 pictures = client.named(client.tree(TYPING_TREE_NODE_LIMIT), name)
@@ -1449,9 +1470,6 @@ def check_present(address: str, state: Path, app_name: str, name: str) -> None:
         if MEDIA_UNREACHABLE in log:
             raise CheckError(f"the app could not reach the document media service: {log}")
         print(f"the document shows {name!r}, kept by the document media service")
-    finally:
-        close_window(client, pid)
-        state.unlink(missing_ok=True)
 
 
 def check_typed(
@@ -1460,12 +1478,9 @@ def check_typed(
 ) -> None:
     """The document opened by `prepare_typing` holds exactly EXPECTED and,
     with STATUS, the app names its save state STATUS and no other."""
-    bus_name, pid_text = state.read_text().split()
-    pid = int(pid_text)
-    client = AtspiClient(address, bus_name)
     deadline = time.monotonic() + TYPING_TIMEOUT_SECONDS
     texts: dict[str, str] = {}
-    try:
+    with prepared_editor(address, state, keep_open=keep_open) as client:
         while time.monotonic() < deadline:
             try:
                 texts = text_nodes(client)
@@ -1483,10 +1498,6 @@ def check_typed(
             time.sleep(POLL_SECONDS * 4)
         seen = sorted({(len(text), text[:80]) for text in texts.values() if text})
         raise CheckError(f"typed {len(expected)} characters, but the document holds (length, prefix) {seen!r}")
-    finally:
-        if not keep_open:
-            close_window(client, pid)
-        state.unlink(missing_ok=True)
 
 
 SESSION_LOG = Path.home() / ".local/state/tilo/session-logs/latest.log"
@@ -1518,7 +1529,7 @@ def reopen_history(address: str, app_name: str, package: str, expect_text: str) 
     start = len(session_log_lines())
     bus_name, pid = open_in_session(address, app_name, package=package)
     client = AtspiClient(address, bus_name)
-    try:
+    with editor_window(client, pid):
         startup = wait_for_log_line(
             start, f"stderr] APP-STARTUP app={package} ", app_name, LAUNCH_TIMEOUT_SECONDS)
         print(startup)
@@ -1554,8 +1565,6 @@ def reopen_history(address: str, app_name: str, package: str, expect_text: str) 
             time.sleep(POLL_SECONDS)
         else:
             raise CheckError(f"{app_name} History did not list changes with actions")
-    finally:
-        close_window(client, pid)
 
 
 SAVE_STATES = ("Saved", "Saving…", "Save failed", "Not saved")
@@ -1591,12 +1600,9 @@ def check_described(address: str, state: Path, name: str, expected: str) -> None
     """The document opened by `prepare_typing` has a node named NAME whose
     accessible description is EXPECTED: how a screen reader learns structure
     the text alone does not carry, such as how deep a block is nested."""
-    bus_name, pid_text = state.read_text().split()
-    pid = int(pid_text)
-    client = AtspiClient(address, bus_name)
     deadline = time.monotonic() + TYPING_TIMEOUT_SECONDS
     seen: set[str] = set()
-    try:
+    with prepared_editor(address, state) as client:
         while time.monotonic() < deadline:
             try:
                 for path, label in app_labels(client).items():
@@ -1611,9 +1617,6 @@ def check_described(address: str, state: Path, name: str, expected: str) -> None
                 pass
             time.sleep(POLL_SECONDS * 4)
         raise CheckError(f"no node named {name!r} reads {expected!r}; saw {sorted(seen)}")
-    finally:
-        close_window(client, pid)
-        state.unlink(missing_ok=True)
 
 
 SCREEN_COORDS = "0"

@@ -61,6 +61,23 @@ class InstalledDesktopTabs(unittest.TestCase):
         self.assertIn("no focus", str(caught.exception))
         self.assertIn("no Close", str(caught.exception))
 
+    def test_long_note_save_failure_survives_a_blocked_close(self):
+        text = "a" * 2000
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(client, "text_nodes", return_value={"paragraph": text}),
+            patch.object(client, "check_save_status", side_effect=client.CheckError("Save failed")),
+            patch.object(client, "close_window", side_effect=client.CheckError("still open")) as close,
+        ):
+            state = Path(directory) / "note"
+            state.write_text("session@notes 0")
+            with self.assertRaises(client.CheckError) as caught:
+                client.check_typed("bus", state, text, status="Saved")
+            self.assertIn("Save failed", str(caught.exception))
+            self.assertIn("still open", str(caught.exception))
+            close.assert_called_once()
+            self.assertFalse(state.exists())
+
     def check_tabs(self, windows, expected, clicks):
         # Drive the actual strip assertion and both close waits. The clock advances
         # between polls, so an unchanged window list reaches the real deadline.
