@@ -2735,7 +2735,7 @@ button.w-change-mark {
   }
   /* When one name wraps, keep the size and type on the same baseline
      across the grid row. Short names still take a single line. */
-  &:has(.w-text.path.multiline + .w-row) {
+  &:has(.w-text.path.role-label + .w-row) {
     padding-block: 12px;
     & > .w-card-body, & > .w-card-body > .w-col:only-child { flex: 1; }
     & :is(.w-drag-source, .w-drop-target, .w-col:has(> .w-text.path)) { height: 100%; }
@@ -7507,6 +7507,7 @@ dialog.w-emoji-pane {
 .w-icon[data-icon-size="small"] { --tile-size: var(--tilo-icon-sm, 14px); --glyph-stroke: var(--tilo-icon-sm-stroke); }
 .w-icon[data-icon-size="regular"] { --tile-size: var(--tilo-icon-md, 20px); --glyph-stroke: var(--tilo-icon-md-stroke); }
 .w-icon[data-icon-size="large"] { --tile-size: var(--tilo-icon-lg, 24px); --glyph-stroke: var(--tilo-icon-lg-stroke); }
+.w-icon[data-icon-size="thumbnail"] { --tile-size: calc(1.5 * var(--tilo-icon-preview, 48px)); --glyph-stroke: var(--tilo-icon-preview-stroke); }
 .w-icon[data-icon-size="preview"] { --tile-size: var(--tilo-icon-preview, 48px); --glyph-stroke: var(--tilo-icon-preview-stroke); }
 .w-icon[data-icon-size] {
   & > .tilo-glyph[stroke] {

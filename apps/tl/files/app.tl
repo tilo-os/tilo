@@ -3376,7 +3376,7 @@ view selection_preview(f: Files) {
                         ui.Image(src: thumbnail, alt: e.name, fit: .contain, fill)
                     } else {
                         row(fill, align: .center, distribute: .center) {
-                            entry_art(e, false)
+                            entry_art(e, 1)
                         }
                     }
                 }
@@ -4848,11 +4848,11 @@ view nearby_row(f: Files, t: NearbyTransfer) {
 
 /// Use the same kind artwork while the thumbnail is being made and when
 /// the device cannot preview the file. Compact cards have one line of space.
-view entry_art(e: Entry, compact: Bool) {
+view entry_art(e: Entry, zoom: Int) {
     ui.Icon(
         if e.folder { .folder } else { .file },
-        file_name: if not e.folder { e.name },
-        size: if compact { .large } else { .preview },
+        file_name: e.name,
+        size: if zoom == 0 { .large } else if zoom == 2 { .thumbnail } else { .preview },
         accent: e.folder,
     )
 }
@@ -4866,10 +4866,17 @@ view entry_card(s: Session, e: Entry) {
             if picture != "" {
                 ui.Image(src: picture, alt: e.name, fit: .contain, fill)
             } else {
-                entry_art(e, s.zoom == 0)
+                entry_art(e, s.zoom)
             }
         }
-        ui.Text(e.name, path: true, role: .label, lines: 2, truncate, fill)
+        ui.Text(
+            e.name,
+            path: true,
+            role: .label,
+            lines: if s.zoom == 0 { 1 } else { 2 },
+            truncate,
+            fill,
+        )
         row(gap: .related, align: .center) {
             let ext = extension(e.name)
             ui.Text(

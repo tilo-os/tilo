@@ -1422,12 +1422,16 @@ impl WebRender for IconWidget {
         };
         let icon = props.glyph();
         let size = props.size.unwrap_or_default();
-        let preview = size == crate::widget::IconSize::Preview || props.file_name.is_some();
+        let preview = matches!(
+            size,
+            crate::widget::IconSize::Preview | crate::widget::IconSize::Thumbnail
+        ) || props.file_name.is_some();
         let scale = match size {
             crate::widget::IconSize::Small => "small",
             crate::widget::IconSize::Regular => "regular",
             crate::widget::IconSize::Large => "large",
             crate::widget::IconSize::Preview => "preview",
+            crate::widget::IconSize::Thumbnail => "thumbnail",
         };
         let tile = if props.tile {
             " app-tile"

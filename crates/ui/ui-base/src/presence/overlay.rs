@@ -36,6 +36,7 @@ impl PresenceCtx {
             .collect();
         DrawEnv {
             viewport: self.viewport.get(),
+            preview_lift: 0.0,
             marks_changing: self.shows_writes(crate::time::now()),
             marks_generation: self.written_generation(),
             overlay: Some(self),

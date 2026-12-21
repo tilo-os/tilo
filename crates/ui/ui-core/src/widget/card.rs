@@ -955,18 +955,51 @@ impl Widget for Card {
             self.lift = CardLift::default();
             return;
         }
-        let state = self.activation.state;
+        let mut state = self.activation.state;
         let reveal = self.selected || state.focused;
+        let cursor = self.cursor;
         if let Some(tools) = self.tool_layer() {
             tools.set_card_revealed(reveal);
+            // A corner button has its own feedback. Don't lift the file
+            // as though pressing that button would open it.
+            if state.hovered && tools.claims_pointer(cursor) {
+                state.hovered = false;
+            }
         }
-        let fill = self.lift.fill(
+        let mut fill = self.lift.fill(
             theme,
             state,
             self.activation.is_bound(),
             self.selected,
             theme.motion(),
         );
+        env.preview_lift = 0.0;
+        if self.has_tools
+            && self.activation.is_bound()
+            && !theme.colors_are_forced()
+            && !theme.tokens.colors.palette.high_contrast
+        {
+            // Match the web grid's quieter resting surface. Both the
+            // background and artwork ride the existing card animation.
+            let now = frame_now();
+            let level = self.lift.level.get(now);
+            let hover = unit_opacity(2.0 * level);
+            let selection = self
+                .lift
+                .selection
+                .as_ref()
+                .map_or(0.0, |mark| mark.level(now));
+            let strength = hover.max(selection);
+            if strength < 1.0 {
+                fill = tilo_ui_base::tokens::colors::composite(
+                    fill.with_alpha(0.42 + 0.58 * strength),
+                    theme.tokens.colors.surfaces.content,
+                );
+            }
+            if !theme.motion().reduced() {
+                env.preview_lift = 3.0 * (1.0 - (2.0 * level - 1.0).abs()).max(0.0);
+            }
+        }
         paint_surface(
             &mut PaintCtx::new(scene, transform, text, theme),
             self.parts.rect,

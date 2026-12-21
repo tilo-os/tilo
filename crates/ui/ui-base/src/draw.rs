@@ -47,6 +47,9 @@ pub trait WidgetOverlay {
 pub struct DrawEnv<'a> {
     /// The visibility window in scene pixels, for spatial culling.
     pub viewport: Option<Rect>,
+    /// Paint-only rise of preview artwork inside the current selectable card.
+    /// The caption, hit target and selection control stay in layout coordinates.
+    pub preview_lift: f64,
     /// Whether a host-drawn mark on text is changing now, so a widget that
     /// keeps the drawing it made of its subtree must make it again.
     pub marks_changing: bool,

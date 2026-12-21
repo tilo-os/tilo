@@ -46,8 +46,7 @@ enum Tint {
     Fixed(Color),
 }
 
-/// A glyph at caption, control, title or preview size
-/// (14, 20, 24 and 48 by default).
+/// A glyph sized for a caption, control, title or thumbnail.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum IconSize {
     Small,
@@ -56,6 +55,8 @@ pub enum IconSize {
     Large,
     /// A file without a thumbnail. Twice the title glyph, with room for detail.
     Preview,
+    /// A large thumbnail in a zoomed grid, three times the title glyph.
+    Thumbnail,
 }
 
 impl IconSize {
@@ -68,6 +69,7 @@ impl IconSize {
             Self::Regular => metrics.icon_md,
             Self::Large => metrics.icon_lg,
             Self::Preview => metrics.icon_lg * 2.0,
+            Self::Thumbnail => metrics.icon_lg * 3.0,
         }
     }
 }
@@ -236,13 +238,17 @@ impl Widget for IconWidget {
             }
             return;
         }
-        if (self.props.size == Some(IconSize::Preview) || self.props.file_name.is_some())
+        let preview = matches!(
+            self.props.size,
+            Some(IconSize::Preview | IconSize::Thumbnail)
+        ) || self.props.file_name.is_some();
+        if preview
             && !theme.colors_are_forced()
             && !theme.tokens.colors.palette.high_contrast
             && tilo_ui_base::icons::tile::preview::paint(
                 scene,
                 transform,
-                self.rect,
+                self.rect - vello::kurbo::Vec2::new(0.0, env.preview_lift),
                 self.props.icon,
             )
         {

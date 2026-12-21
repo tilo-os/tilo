@@ -665,7 +665,8 @@
                   "small",
                   "regular",
                   "large",
-                  "preview"
+                  "preview",
+                  "thumbnail"
                 ]
               }
             }
@@ -1661,7 +1662,7 @@
         },
         {
           "name": "size",
-          "doc": "How large it is: `regular` unless said, `small` beside a caption, `large` beside a title, or `preview` to stand in for a file thumbnail.",
+          "doc": "How large it is: `regular` unless said, `small` beside a caption, `large` beside a title, or `preview` and `thumbnail` for regular and enlarged file artwork.",
           "type": {
             "option": {
               "choice": {
@@ -1670,7 +1671,8 @@
                   "small",
                   "regular",
                   "large",
-                  "preview"
+                  "preview",
+                  "thumbnail"
                 ]
               }
             }

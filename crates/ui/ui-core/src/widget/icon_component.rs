@@ -12,6 +12,7 @@ tilo_ui_base::choice!(IconSize, "IconSize", {
     Regular => "regular",
     Large => "large",
     Preview => "preview",
+    Thumbnail => "thumbnail",
 });
 
 /// One glyph from the icon set, in the theme's ink.
@@ -30,7 +31,7 @@ pub struct IconProps {
     #[builders(no_builder, no_set)]
     pub file_name: Option<String>,
     /// How large it is: `regular` unless said, `small` beside a caption, `large` beside a title,
-    /// or `preview` to stand in for a file thumbnail.
+    /// or `preview` and `thumbnail` for regular and enlarged file artwork.
     #[builders(setter = "sized", into, clear)]
     pub size: Option<IconSize>,
     /// Recede beside its label, in secondary ink.
@@ -66,7 +67,10 @@ impl IconProps {
     pub(crate) fn glyph(&self) -> Icon {
         self.file_name.as_deref().map_or(
             self.icon,
-            |name| match tilo_ui_base::icons::icon_for_path(std::path::Path::new(name), false) {
+            |name| match tilo_ui_base::icons::icon_for_path(
+                std::path::Path::new(name),
+                self.icon == Icon::Folder,
+            ) {
                 Icon::File => self.icon,
                 other => other,
             },

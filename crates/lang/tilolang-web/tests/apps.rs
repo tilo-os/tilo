@@ -4098,6 +4098,58 @@ fn channel_creation_belongs_in_the_group_menu() {
 }
 
 #[test]
+fn files_grid_zoom_resizes_the_artwork_and_preserves_selection() {
+    let initial = open(
+        &files_json(&app_files()),
+        "apps/tl/files",
+        r#"{"scenario":"a grid of files","width":1280,"height":800}"#,
+    );
+    let page = handle(&initial);
+    let mut state = fire(
+        page,
+        button_with_label(initial["body"].as_str().unwrap(), "Select Draft.pdf"),
+    );
+    for (command, size) in [
+        ("Larger", "thumbnail"),
+        ("Actual size", "preview"),
+        ("Smaller", "large"),
+    ] {
+        let trigger = button_with_label(
+            state["body"].as_str().unwrap(),
+            r#"aria-label="View options""#,
+        );
+        let key = trigger
+            .split_once(r#"data-k=""#)
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        let cmd = serde_json::json!({"kind":"menu_open","key":key});
+        let opened: Json =
+            serde_json::from_str(&tilolang_web::web_act(page, &cmd.to_string())).unwrap();
+        let menu = opened["body"].as_str().unwrap();
+        state = fire(page, button_with_label(menu, &format!(">{command}<")));
+        let body = state["body"].as_str().unwrap();
+        for name in ["Originals", "Draft.pdf"] {
+            let file = body
+                .split_once(&format!(r#"aria-label="{name}""#))
+                .unwrap()
+                .1
+                .split("</section>")
+                .next()
+                .unwrap();
+            assert!(
+                file.contains(&format!(r#"data-icon-size="{size}""#)) && file.contains("tile-mark"),
+                "{command} on {name}"
+            );
+        }
+        assert!(body.contains("Deselect Draft.pdf"));
+    }
+    assert!(tilolang_web::app_close(page));
+}
+
+#[test]
 fn files_grid_selects_without_opening_and_keeps_the_other_files_selected() {
     let files = files_json(&app_files());
     let initial = open(

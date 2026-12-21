@@ -688,3 +688,49 @@ fn a_file_card_exposes_selection_before_the_first_tap() {
         assert_eq!(driver.targets()["open"], bounds);
     }
 }
+
+#[test]
+fn hovering_a_file_lifts_its_artwork_without_moving_the_selection_control() {
+    for reduced in [false, true] {
+        let card = Card::from_props(
+            "file",
+            CardProps {
+                body: vec![Box::new(
+                    IconWidget::new(Icon::Folder).sized(IconSize::Thumbnail),
+                )],
+                tools: vec![Box::new(
+                    Button::icon_only("select", Icon::Check, "Select Workshop").on_click(|| {}),
+                )],
+                ..Default::default()
+            },
+        )
+        .on_activate("open", || {});
+        let mut driver = Driver::for_root(
+            tilo_ui_app::State::new(),
+            card,
+            (240, 156),
+            Theme::light().with_reduce_motion(reduced),
+        );
+        let capture = |driver: &mut Driver, point: Point| {
+            driver.hover_at(point.x, point.y);
+            assert!(driver.settle_for_capture(Duration::from_secs(3)));
+            // Find the top of the blue folder, clear of the corner button.
+            driver
+                .render_rgba()
+                .chunks_exact(240 * 4)
+                .position(|row| {
+                    row[..160 * 4]
+                        .chunks_exact(4)
+                        .any(|px| px[2].saturating_sub(px[0]) > 80)
+                })
+                .expect("folder artwork")
+        };
+        let rest = capture(&mut driver, Point::new(260., 180.));
+        let start = driver.targets();
+        let raised = capture(&mut driver, start["open"].center());
+        assert_eq!(raised + if reduced { 0 } else { 3 }, rest);
+        assert_eq!(driver.targets()["open"], start["open"]);
+        assert_eq!(driver.targets()["select"], start["select"]);
+        assert_eq!(capture(&mut driver, start["select"].center()), rest);
+    }
+}
