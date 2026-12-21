@@ -1514,6 +1514,49 @@ test('a paragraph offer that arrives after a workspace switch cannot write the n
   await tab.evaluate('window.pane.dispose()');
 });
 
+test('live progress rings and gauges reverse in place and reset on a different record', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  await tab.evaluate(`(async()=>{
+    const {morphChildren} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    window.show = (n, id='one') => {
+      const next = document.createElement('div');
+      next.innerHTML = '<div class="w-ring" data-k="ring" data-record="'+id+'" aria-valuenow="'+n+'">' +
+        '<svg width="24" height="24"><circle r="10" cx="12" cy="12" stroke="blue" stroke-dasharray="'+n+' 100"/></svg></div>' +
+        '<div class="w-gauge" data-k="gauge" data-record="'+id+'"><div class="w-progress-track">' +
+        '<div class="w-progress-fill" style="--gauge-rest:'+(100-n)+'%"></div></div></div>';
+      morphChildren(document.body, next);
+    };
+    window.read = () => [
+      parseFloat(getComputedStyle(document.querySelector('circle')).strokeDasharray),
+      parseFloat(getComputedStyle(document.querySelector('.w-progress-fill')).clipPath.match(/([0-9.]+)%/)[1])
+    ];
+    show(10);
+  })()`);
+  assert.deepEqual(await tab.evaluate('read()'), [10,90]);
+  const result = await tab.evaluate(`(()=>{
+    show(90);
+    for (const a of document.getAnimations()) {
+      a.pause();
+      a.currentTime = a.effect.getTiming().duration / 2;
+    }
+    const mid = read();
+    const reported = document.querySelector('.w-ring').ariaValueNow;
+    show(10);
+    const after = read();
+    show(60,'two');
+    return {mid, reported, after, reset:read(), pending:document.getAnimations().length};
+  })()`);
+  assert.equal(result.reported, '90');
+  assert.ok(result.mid.every(n => n > 10 && n < 90));
+  assert.deepEqual(result.after, result.mid);
+  assert.deepEqual(result.reset, [60,40]);
+  assert.equal(result.pending, 0);
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  assert.deepEqual(await tab.evaluate("show(20,'two'); [read(), document.getAnimations().length]"), [[20,80],0]);
+});
+
 test('removing progress above the composer preserves a live caret without pulling it back', async t => {
   const tab = await fixture(t);
   const rows = await tab.evaluate(`(async () => {

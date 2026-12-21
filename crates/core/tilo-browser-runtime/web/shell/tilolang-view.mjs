@@ -914,7 +914,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     // in place so a transition can reverse from its current frame. A different
     // figure lands immediately, as do icons and directly manipulated charts.
     if (existing.isEqualNode(next)) return;
-    if (existing.matches('.w-drawing[data-reading] > .w-drawing-svg') &&
+    if (existing.matches('.w-drawing[data-reading] > .w-drawing-svg, .w-ring > svg') &&
         existing.childElementCount === next.childElementCount &&
         Array.from(existing.children).every((shape, i) =>
           shape.localName === next.children[i].localName && shape.dataset.idx === next.children[i].dataset.idx)) {

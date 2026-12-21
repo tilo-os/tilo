@@ -4983,7 +4983,12 @@ fn tasks_checks_a_subtask_in_place_and_updates_progress() {
         .find(|tag| tag.contains(r#"aria-label="Outline""#))
         .expect("the Outline checkbox");
     assert!(outline.contains(" checked"));
-    assert!(body.contains(r#"aria-valuenow="33""#));
+    let ring = body
+        .split('<')
+        .find(|tag| tag.contains(r#"class="w-ring""#))
+        .expect("subtask progress");
+    assert!(ring.contains(r#"aria-label="Subtasks""#));
+    assert!(ring.contains(r#"aria-valuenow="33""#));
     let next = fire(h, outline);
     let updated = next["body"].as_str().expect("updated task");
     assert!(updated.contains(r#"aria-valuenow="0""#));

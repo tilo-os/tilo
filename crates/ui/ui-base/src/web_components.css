@@ -5617,12 +5617,47 @@ button.w-link {
     min-width: 48px; min-height: 48px;
   }
 }
-.w-ring { position: relative; display: inline-flex; align-items: center; justify-content: center; }
-.w-ring-center { position: absolute; display: flex; flex-direction: column; align-items: center; text-align: center; }
+.w-ring { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; }
+.w-ring-center {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  width: 74%;
+  text-align: center;
+  line-height: 1.25;
+}
+.w-ring-center > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.w-ring > svg[width="112"] + .w-ring-center {
+  .w-ring-val { font-size: 21px; }
+  .w-ring-cap { font-size: 12px; }
+}
 .w-ring-val { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .w-ring-cap { font-size: 10px; color: var(--tilo-text-dim); }
-.w-gauge { display: flex; flex-direction: column; gap: 6px; width: 100%; }
-.w-gauge-head { display: flex; justify-content: space-between; font-size: 12.5px; }
+/* Keep the track at its final size while the reading changes. Clipping
+   preserves the round ends even when only a sliver is filled. */
+.w-gauge { display: flex; flex-direction: column; gap: 6px; width: 100%; min-width: 0; }
+.w-gauge-head { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; }
+.w-gauge-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-gauge-readout {
+  flex: none;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+.w-gauge-label + .w-gauge-readout { max-width: calc(100% - 8px); }
+.w-gauge .w-progress-fill {
+  clip-path: inset(0 var(--gauge-rest, 0%) 0 0 round 999px);
+  &:dir(rtl) { clip-path: inset(0 0 0 var(--gauge-rest, 0%) round 999px); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .w-ring > svg > circle[stroke-dasharray], .w-gauge .w-progress-fill {
+    transition-duration: var(--tilo-move, 180ms);
+    transition-timing-function: var(--tilo-settle, ease-out);
+    transition-property: stroke-dasharray, stroke-opacity, stroke;
+  }
+  .w-gauge .w-progress-fill { transition-property: clip-path, background-color; }
+}
 .w-spinner { display: inline-flex; align-items: center; justify-content: center; }
 .w-spinner-ring { width: 18px; height: 18px; border: 2px solid var(--tilo-value-track, var(--tilo-border)); border-top-color: var(--tilo-value-fill, var(--tilo-accent)); border-radius: 50%; }
 .w-spinner.inline { flex: none; }

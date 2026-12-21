@@ -702,6 +702,19 @@ impl WebRender for ProgressBar {
 
 // ── ProgressRing ────────────────────────────────────────────────────────────
 
+// A progressbar's descendants are presentational in the accessibility tree.
+// Keep the unit and the actual reading even when only the arc is painted.
+fn reading_attrs(out: &mut String, label: Option<&str>, readout: Option<&str>) {
+    let value = readout.filter(|s| !s.is_empty());
+    let name = label.filter(|s| !s.is_empty());
+    if let Some(name) = name.or(value) {
+        let _ = write!(out, " aria-label=\"{}\"", escape(name));
+    }
+    if let Some(value) = value {
+        let _ = write!(out, " aria-valuetext=\"{}\"", escape(value));
+    }
+}
+
 impl WebRender for ProgressRing {
     fn render_web(props: ProgressRingProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let frac = props.value.clamp(0.0, 1.0);
@@ -724,18 +737,21 @@ impl WebRender for ProgressRing {
         };
         out.push_str("<div class=\"w-ring\" role=\"progressbar\"");
         ctx.write_key_attr(out);
+        reading_attrs(out, props.caption.as_deref(), props.readout.as_deref());
         let _ = write!(
             out,
             " aria-valuenow=\"{:.0}\" aria-valuemin=\"0\" aria-valuemax=\"100\">",
             frac * 100.0
         );
+        // A round cap on a zero-length dash would leave a dot at the top.
+        let opacity = u8::from(frac > 0.0);
         let cx = dim / 2.0;
         let _ = write!(
             out,
             "<svg width=\"{dim}\" height=\"{dim}\" viewBox=\"0 0 {dim} {dim}\">\
              <circle cx=\"{cx}\" cy=\"{cx}\" r=\"{r:.2}\" fill=\"none\" stroke=\"var(--tilo-value-track)\" stroke-width=\"{stroke}\"/>\
              <circle cx=\"{cx}\" cy=\"{cx}\" r=\"{r:.2}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{stroke}\" stroke-linecap=\"round\" \
-              stroke-dasharray=\"{dash:.2} {circ:.2}\" transform=\"rotate(-90 {cx} {cx})\"/></svg>"
+              stroke-opacity=\"{opacity}\" stroke-dasharray=\"{dash:.2} {circ:.2}\" transform=\"rotate(-90 {cx} {cx})\"/></svg>"
         );
         if props.size != Some(ProgressRingSize::Small) {
             let readout = props
@@ -773,6 +789,7 @@ impl WebRender for BarGauge {
         let compact = if props.compact { " compact" } else { "" };
         let _ = write!(out, "<div class=\"w-gauge{compact}\" role=\"progressbar\"");
         ctx.write_key_attr(out);
+        reading_attrs(out, props.label.as_deref(), props.readout.as_deref());
         let _ = write!(
             out,
             " aria-valuenow=\"{pct:.0}\" aria-valuemin=\"0\" aria-valuemax=\"100\">"
@@ -789,7 +806,8 @@ impl WebRender for BarGauge {
         }
         let _ = write!(
             out,
-            "<div class=\"w-progress-track\"><div class=\"w-progress-fill {cls}\" style=\"width:{pct:.1}%\"></div></div></div>"
+            "<div class=\"w-progress-track\"><div class=\"w-progress-fill {cls}\" style=\"--gauge-rest:{:.2}%\"></div></div></div>",
+            100.0 - pct
         );
     }
 }
