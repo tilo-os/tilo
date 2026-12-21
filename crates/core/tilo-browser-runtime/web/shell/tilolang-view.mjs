@@ -627,7 +627,7 @@ export function morphChildren(parent, nextParent, activeEl, preserveInputValue) 
 
   while (parent.childNodes.length > nextChildren.length) {
     const tail = parent.lastChild;
-    if (!tail) break;
+    if (!tail || badgeExits.get(parent)?.badge === tail) break;
     tail.remove();
   }
 }
@@ -670,6 +670,38 @@ function revealSwap(node, duration) {
   animation.onfinish = animation.oncancel = () => {
     if (swaps.get(node) === animation) swaps.delete(node);
   };
+}
+
+function fadeDuration(node) {
+  const fade = node.ownerDocument.defaultView.getComputedStyle(node).getPropertyValue('--tilo-fade').trim() || '130ms';
+  return parseFloat(fade) * (fade.endsWith('ms') ? 1 : 1000);
+}
+
+// Keep the outgoing corner on the moving tile, outside the accessible
+// name and the hit target. A new delivery takes it back immediately.
+const badgeExits = new WeakMap();
+function clearCorner(button, badge) {
+  const doc = button.ownerDocument;
+  if (!badge.animate || doc.hidden) return;
+  const reduced = doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)');
+  if (reduced.matches) return;
+  const duration = fadeDuration(button);
+  if (!(duration > 0)) return;
+  badge.setAttribute('aria-hidden', 'true');
+  badge.style.pointerEvents = 'none';
+  button.append(badge);
+  const motion = badge.animate([{opacity:1, scale:'1'}, {opacity:0, scale:'.72'}],
+    {duration, easing:'ease-out', fill:'forwards'});
+  function remove() {
+    reduced.removeEventListener('change', remove);
+    badgeExits.delete(button);
+    badge.remove();
+    motion.onfinish = motion.oncancel = null;
+    motion.cancel();
+  }
+  badgeExits.set(button, {badge, remove});
+  reduced.addEventListener('change', remove);
+  motion.onfinish = motion.oncancel = remove;
 }
 
 // A new count belongs to the corner of the live button. Keep a burst
@@ -815,6 +847,11 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   const reactionCount = existing.tagName === 'BUTTON' && existing.classList.contains('w-reaction')
     && existing.lastElementChild?.textContent;
   const priorCount = changedBadge && existing.dataset.unread;
+  if (existing.tagName === 'BUTTON' && (next.dataset.unread || existing.dataset.icon !== next.dataset.icon)) {
+    badgeExits.get(existing)?.remove();
+  }
+  const corner = priorCount && !next.dataset.unread && existing.closest('.w-magnify') &&
+    existing.querySelector(':scope > .w-badge, :scope > .w-dot');
   const previousFormat = existing.dataset?.richFormat;
   const nextNames = new Set(next.getAttributeNames());
   // The reader owns a native disclosure across streaming patches. When
@@ -942,6 +979,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     updateBadge(existing, reactionCount, existing.lastElementChild?.textContent);
   }
   if (changedBadge) updateBadge(existing, priorCount, existing.dataset.unread, escalated);
+  if (corner && !corner.parentNode) clearCorner(existing, corner);
 }
 
 // Use the same signed workspace action as desktop. A display name does not bind a recipient.
@@ -5236,10 +5274,6 @@ function dockMotion(surface, followDock) {
   // A shell embedded on a zoomed canvas writes lengths in local CSS pixels.
   function scaleOf(node, bounds) {
     return node.offsetWidth && bounds.width ? bounds.width / node.offsetWidth : 1;
-  }
-  function fadeDuration(node) {
-    const fade = win.getComputedStyle(node).getPropertyValue('--tilo-fade').trim() || '130ms';
-    return parseFloat(fade) * (fade.endsWith('ms') ? 1 : 1000);
   }
   // Anchor the tip to the new shortcut immediately. Only the text moves,
   // within the padding, from the side the pointer just left.

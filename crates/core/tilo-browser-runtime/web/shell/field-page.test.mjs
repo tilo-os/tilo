@@ -4769,6 +4769,48 @@ test('plain and compact dock badges never shift neighbouring shortcuts or collap
   assert.deepEqual(results,[[true,true,true,1],[true,true,true,1]]);
 });
 
+test('clearing dock mail releases the count immediately and only fades its artwork', async t => {
+  const tab = await dockFixture(t);
+  const during = await tab.evaluate(`(async () => {
+    const {morphChildren} = await import('/shell/tilolang-view.mjs');
+    const tile = document.querySelector('.w-magnify');
+    const button = tile.querySelector('button');
+    const empty = tile.cloneNode(true);
+    const full = tile.cloneNode(true);
+    const face = full.querySelector('button');
+    face.dataset.unread = '3';
+    face.setAttribute('aria-label', 'Mail, 3 new');
+    face.insertAdjacentHTML('beforeend', '<span class="w-badge">3</span>');
+    window.deliver = unread => morphChildren(tile, (unread ? full : empty).cloneNode(true), document.activeElement, false);
+    deliver(true);
+    const badge = button.querySelector('.w-badge');
+    await Promise.all(badge.getAnimations().map(a => a.finished));
+    button.focus();
+    const before = button.getBoundingClientRect();
+    deliver(false);
+    const exit = badge.getAnimations().find(a => a.constructor === Animation);
+    exit.pause();
+    exit.currentTime = exit.effect.getTiming().duration / 2;
+    deliver(false);
+    const alpha = Number(getComputedStyle(badge).opacity);
+    const rect = button.getBoundingClientRect();
+    const result = [!button.dataset.unread && button.ariaLabel === empty.querySelector('button').ariaLabel,
+      badge.ariaHidden === 'true' && alpha > 0 && alpha < 1, document.activeElement === button,
+      rect.x === before.x && rect.width === before.width];
+    deliver(true);
+    result.push(!badge.isConnected && button.querySelectorAll('.w-badge').length === 1);
+    deliver(false);
+    return result;
+  })()`);
+  assert.deepEqual(during, [true,true,true,true,true]);
+  const none = "!document.querySelector('.w-magnify .w-badge')";
+  await tab.waitFor(none, {timeout:3000});
+  await tab.evaluate("deliver(true); deliver(false); document.querySelector('.w-badge').getAnimations().forEach(a => a.pause()); true");
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await tab.waitFor(none, {timeout:3000});
+  assert.ok(await tab.evaluate('deliver(true); deliver(false); ' + none));
+});
+
 test('new dock mail pulses once on the held shortcut without moving its hit target', async t => {
   const tab = await dockFixture(t);
   const point = await tab.evaluate(`(async () => {
