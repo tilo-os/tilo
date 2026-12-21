@@ -1275,6 +1275,29 @@ for (const fallback of [false, true]) {
         preserved:field.value === question && field.selectionStart === 15 && field.selectionEnd === 23};
     })()`);
     assert.deepEqual(result, {compact:true, reading:true, restored:true, focused:true, preserved:true});
+    // A first question can fill the space normally used by replies. The
+    // greeting yields while the model and submit buttons remain reachable.
+    await tab.evaluate(`(() => {
+      app.setReading('draft', '<main class="w-nav-main" style="flex:none;width:390px;height:287px">' +
+        '<div class="w-docked" data-centre><div class="w-docked-content"><div class="w-col"><div class="w-col">' +
+        '<div class="w-empty inline"><div class="w-empty-title">What can I do for you?</div></div>' +
+        '<div class="w-col"></div></div></div></div><div class="w-docked-foot"><div class="w-col"><div class="w-row">' +
+        '<textarea class="w-input w-rich-input" rows="1" data-autogrow data-submit></textarea>' +
+        '<button class="w-btn icon-only" data-icon="send">Send</button></div><div class="w-row">' +
+        '<div class="w-menu-wrap"><button class="w-btn">Model</button></div></div></div></div></div></main>');
+      app.surface.querySelector('textarea').focus();
+    })()`);
+    await tab.send('Input.insertText', {text:Array.from({length:9}, (_, i) => 'Line ' + i).join('\n')});
+    assert.ok(await tab.evaluate(`(() => {
+      const main = app.surface.querySelector('main'), field = main.querySelector('textarea');
+      const visible = el => {
+        const r = el.getBoundingClientRect();
+        return r.bottom <= main.getBoundingClientRect().bottom && r.top >= field.getBoundingClientRect().bottom &&
+          el.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+      };
+      return field.value.endsWith('Line 8') && field.scrollHeight <= field.clientHeight + 1 &&
+        [...main.querySelectorAll('button')].every(visible);
+    })()`));
     // Two lines fit without a scrollbar even when JavaScript sizes the field.
     await tab.evaluate(`(() => {
       app.setReading('draft', '<main class="w-nav-main" style="flex:none;width:320px;height:360px">' +
@@ -11067,7 +11090,7 @@ test('a new Assistant chat keeps the first question together as the keyboard ope
       field.value = Array.from({length:12}, (_, i) => 'Question ' + i).join('\\n');
       field.setSelectionRange(2,7);
       pane.style.width = '320px';
-      for (const [height, lines] of [[520,7],[281,5],[212,3],[281,5]]) {
+      for (const [height, lines] of [[520,12],[281,8],[212,5],[281,8]]) {
         pane.style.height = height + 'px';
         field.scrollTop = field.scrollHeight;
         const line = parseFloat(getComputedStyle(field).lineHeight);

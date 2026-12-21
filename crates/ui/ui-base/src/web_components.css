@@ -1684,7 +1684,12 @@ html, body {
    Keep the greeting and field together. The greeting gives up space
    first so a tall draft can always reach its tools. */
 .w-nav-main .w-docked-content:has(> .w-col > .w-col:only-child > .w-empty.inline + .w-col:empty):has(+ .w-docked-foot textarea.w-rich-input) {
-  flex: 0 1 auto;
+  /* Size the greeting from the space left after the question wraps.
+     A taller draft can spend the mark's space before scrolling the text. */
+  flex: 0 1 clamp(44px, 80cqh - 150px, 132px);
+  container: greeting / size;
+  padding-block: 0;
+  justify-content: safe center;
   margin-block-start: auto;
   & > .w-col, & > .w-col > .w-col { display: contents; }
   & .w-spacer, & .w-empty.inline + .w-col { display: none; }
@@ -1696,18 +1701,22 @@ html, body {
     @media (prefers-reduced-motion: no-preference) {
       transition: opacity var(--tilo-fade, 120ms) ease;
     }
-    padding: 0 16px clamp(4px, 6cqh - 16px, 14px);
-    gap: clamp(0px, 12cqh - 28px, 16px);
+    padding: 0 16px;
+    gap: clamp(0px, 25cqh - 14px, 16px);
+    @container greeting (height < 36px) { display: none; }
     flex: none;
     & .w-empty-icon {
       /* An SVG without an intrinsic ratio otherwise reserves 150px. */
-      --mark-size: clamp(0px, 40cqh - 86px, 56px);
+      --mark-size: clamp(0px, 100cqh - 54px, 56px);
       width: var(--mark-size); height: var(--mark-size); margin: 0; border-radius: 32%;
-      @container draft-pane (height < 270px) { visibility: hidden; }
+      @media (prefers-reduced-motion: no-preference) {
+        transition: opacity var(--tilo-fade, 120ms) ease;
+      }
+      @container greeting (height < 72px) { opacity: 0; }
       & > .tilo-glyph { width: 62%; height: 62%; }
     }
     & .w-empty-title {
-      font-size: clamp(18px, min(14px + 2cqw, 7cqh), 30px);
+      font-size: clamp(18px, min(14px + 2cqw, 12px + 14cqh), 30px);
       line-height: 1.2; letter-spacing: -.03em;
     }
   }
@@ -1715,19 +1724,28 @@ html, body {
     margin-block-end: auto;
     --draft-inset: clamp(4px, 4cqh - 4px, 12px);
     padding-block: var(--draft-inset);
-    /* Balance the greeting above the first draft and leave room for a
-       small picker below it, without moving the trigger when it opens. */
-    &:has(.w-menu-wrap) {
-      padding-block-end: calc(var(--draft-inset) + clamp(0px, 40cqh - 140px, 72px));
-    }
     & textarea.w-rich-input { min-height: clamp(36px, 20cqh - 30px, 60px); }
     /* With no replies or attachments, longer questions can use the spare
        room below the greeting. Keep the tools reachable above the keyboard. */
-    &:not(:has(.w-scroll.strip.across .w-chip-rm)) textarea.w-rich-input {
-      --draft-limit: min(18lh, max(100cqh - 300px, min(180px, 44cqh, 100cqh - 116px)));
+    &:not(:has(.w-scroll.strip.across .w-chip-rm)) {
+      /* A single row of touch controls, its border, gap and padding. */
+      --draft-tools: 68px;
+      @container draft-pane (height < 410px) { --draft-tools: 56px; }
+      @container draft-pane (width < 540px) {
+        &:has(.w-spacer + .w-row) { --draft-tools: 100px; }
+      }
+      & textarea.w-rich-input {
+        --draft-limit: min(18lh, 100cqh - 2 * var(--draft-inset) - var(--draft-tools));
+      }
     }
     & textarea.w-rich-input ~ .w-btn.icon-only { align-self: flex-start; }
   }
+}
+/* Balance a short first question with room for a picker below it.
+   Let that space shrink with the greeting as the person writes. */
+.w-nav-main .w-docked:has(> .w-docked-content .w-empty.inline + .w-col:empty):has(> .w-docked-foot .w-menu-wrap):has(> .w-docked-foot textarea.w-rich-input)::after {
+  content: "";
+  flex: 0 1 clamp(0px, 40cqh - 140px, 72px);
 }
 /* In a roomy conversation, keep the first draft next to the question.
    Leave the editor mounted when the first message arrives or the keyboard
