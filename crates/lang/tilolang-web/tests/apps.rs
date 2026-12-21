@@ -4222,24 +4222,41 @@ fn files_grid_selects_without_opening_and_keeps_the_other_files_selected() {
 }
 
 #[test]
-fn files_keeps_source_read_only_and_scrollable_to_the_last_line() {
-    let initial = open(
-        &files_json(&app_files()),
-        "apps/tl/files",
-        r#"{"scenario":"a source preview","width":1280,"height":800}"#,
-    );
-    let page = handle(&initial);
-    let body = initial["body"].as_str().expect("Files");
-    let preview = body
-        .split_once("<pre class=\"w-code-pre\"")
-        .expect("read-only code")
-        .1
-        .split_once("</pre>")
-        .unwrap()
-        .0;
-    assert!(preview.contains("max-block-size:10lh"));
-    assert!(preview.contains("[station]") && preview.contains("channel = 2"));
-    assert!(tilolang_web::app_close(page));
+fn files_fits_source_to_the_preview_and_preserves_scrollable_lines() {
+    let files = files_json(&app_files());
+    for (width, height) in [(1280, 800), (390, 844), (320, 568)] {
+        let initial = open(
+            &files,
+            "apps/tl/files",
+            &format!(r#"{{"scenario":"a source preview","width":{width},"height":{height}}}"#),
+        );
+        let page = handle(&initial);
+        let body = initial["body"].as_str().expect("Files");
+        let preview = body
+            .split_once("<pre class=\"w-code-pre\"")
+            .expect("read-only code")
+            .1
+            .split_once("</pre>")
+            .unwrap()
+            .0;
+        assert!(preview.contains("[station]") && preview.contains("channel = 2"));
+        let limit = preview
+            .split_once("max-block-size:")
+            .unwrap()
+            .1
+            .split_once("lh")
+            .unwrap()
+            .0
+            .parse::<usize>()
+            .unwrap();
+        let lines = preview.lines().count();
+        if height < 600 {
+            assert!(limit < lines, "{width}x{height} shows {limit} of {lines}");
+        } else {
+            assert!(limit >= lines, "{width}x{height} shows {limit} of {lines}");
+        }
+        assert!(tilolang_web::app_close(page));
+    }
 }
 
 #[test]
