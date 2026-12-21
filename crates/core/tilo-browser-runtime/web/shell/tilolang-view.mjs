@@ -6279,13 +6279,19 @@ function dockMotion(surface, followDock) {
     // Match the native dock's jump correction. Read the last painted
     // shift once, never chase the transforms produced by the correction.
     function aimJump(event, next) {
-      if (!pointer || pointer.layer || !geometry?.wave || geometry.scrolled || geometry.stale) return;
+      if (pointer?.layer || !geometry?.wave || geometry.scrolled || geometry.stale) return;
       const at = geometry.vertical ? event.clientY : event.clientX;
-      const distance = Math.abs(at - (geometry.vertical ? pointer.y : pointer.x));
-      const remaining = (value = 0) => Math.sign(value) * Math.max(0, Math.abs(value) - distance);
-      next.bias = remaining(pointer.bias);
-      next.skew = remaining(pointer.skew);
-      if (distance <= 6) return;
+      // On re-entry the pointer history is gone but the tiles are still
+      // settling. Aim at the painted face as for a fresh jump, without
+      // carrying a correction from the previous visit.
+      let distance = Infinity;
+      if (pointer) {
+        distance = Math.abs(at - (geometry.vertical ? pointer.y : pointer.x));
+        const remaining = (value = 0) => Math.sign(value) * Math.max(0, Math.abs(value) - distance);
+        next.bias = remaining(pointer.bias);
+        next.skew = remaining(pointer.skew);
+        if (distance <= 6) return;
+      } else if (!leaving) return;
       const button = event.target.closest?.(shortcut);
       const item = button && geometry.items.find(tile => tile.button === button);
       if (!item?.grow || distance < item.extent / 2) return;

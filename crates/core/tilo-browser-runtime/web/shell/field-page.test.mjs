@@ -5147,7 +5147,7 @@ test('small dock sweeps and reversals track the pointer on the first frame', asy
 test('jumping to the outer edge of a raised dock shortcut puts the peak on the app under the pointer', async t => {
   const tab = await dockFixture(t);
   for (const vertical of [false, true]) {
-    const move = async (index, direction) => {
+    const move = async (index, direction, returning = false) => {
       const point = await tab.evaluate(`(() => {
         const lane = document.querySelectorAll('.w-drag-run')[+${vertical}];
         const face = lane.children[${index}].querySelector('button').getBoundingClientRect();
@@ -5155,7 +5155,26 @@ test('jumping to the outer edge of a raised dock shortcut puts the peak on the a
         return {x:face.x + face.width/2 + (${vertical} ? 0 : offset),
           y:face.y + face.height/2 + (${vertical} ? offset : 0)};
       })()`);
-      await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+      if (returning) {
+        // Leave and return between paints, while the neighbour is still
+        // displaced. A real round trip via CDP can outlast the entire exit.
+        const initial = await tab.evaluate(`(() => {
+          const lane = document.querySelectorAll('.w-drag-run')[+${vertical}];
+          const old = lane.children[2].querySelector('button');
+          const next = document.elementFromPoint(${point.x}, ${point.y});
+          const send = (el, type, relatedTarget) => el.dispatchEvent(new PointerEvent(type, {
+            bubbles:true, pointerType:'mouse', pointerId:1, relatedTarget,
+            clientX:${point.x}, clientY:${point.y},
+          }));
+          send(old, 'pointerout', document.body);
+          send(next, 'pointerover', document.body);
+          send(next, 'pointermove', null);
+          return next.closest('button')?.ariaLabel;
+        })()`);
+        assert.equal(initial, 'App ' + index);
+      } else {
+        await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+      }
       const hit = `document.elementFromPoint(${point.x},${point.y}).closest('button')?.ariaLabel`;
       if (direction) {
         const hits = await tab.evaluate(`(async () => {
@@ -5172,9 +5191,9 @@ test('jumping to the outer edge of a raised dock shortcut puts the peak on the a
       assert.equal(await tab.evaluate(hit), 'App ' + index);
       assert.equal(sizes.indexOf(Math.max(...sizes)), index, JSON.stringify(sizes));
     };
-    for (const direction of [1, -1]) {
+    for (const [direction, returning] of [[1,false], [-1,false], [1,true], [-1,true]]) {
       await move(2, 0);
-      await move(2 + direction, direction);
+      await move(2 + direction, direction, returning);
       await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:2, y:2});
       await settledDock(tab, vertical);
     }
