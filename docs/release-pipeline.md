@@ -390,15 +390,20 @@ tools/ci/publish/os-release.sh at a time:
 - `inventory` checks the resulting archive digest, scans it with Syft and
   writes the SPDX SBOM and SLSA provenance. It runs outside the installer
   VM so a scan can use more memory or retry from the same signed image.
-- Each architecture also compiles from scratch with compiler caches disabled.
+- Both release compiles use fresh Cargo profiles in separate sandboxes at
+  the same absolute paths. Both bypass compiler caches because the compiler
+  wrapper affects Rust metadata. Unchanged checks can reuse complete outputs.
+  The initramfs greeter builds in parallel with the desktop. Its own cold
+  build joins the independent image at assembly, so app packaging can start
+  as soon as both desktop builds finish.
   One isolated VM packages the two builds separately with layer reuse disabled.
   It generates a temporary key for each publisher (apps, native runtime and
   browser) and uses the same keys for both passes so signatures can match.
   Private keys stay in the VM. These keys cannot sign an OS release.
 - `reproduce` uses the second payload and fresh layers to rebuild each image.
-  The complete image digest must match the first build. A mismatch fails the
-  check and produces a report of where the images differ. Preview builds
-  skip this second pass.
+  On success the check saves the matching digest in `reproduce/digest` and
+  discards the duplicate image. A mismatch fails the check and leaves
+  `reproduce/diff.txt` as evidence. Preview builds skip this second pass.
 - `index` joins the two native archives offline. For each platform it checks
   the child manifest digest, generation, base and kernel against that build’s
   provenance. The index records each architecture’s kernel and frozen RPM
