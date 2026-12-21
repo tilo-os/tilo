@@ -3,7 +3,7 @@
 # signed by a different key has a different package id, even for identical
 # bytes. Keep each publisher's key local to this pair of builds.
 pack_release_pair() (
-  local keys publisher cold=$os/recompiled-release
+  local keys publisher
   keys=$(mktemp -d /dev/shm/tilo-publishers.XXXXXXXX)
   trap 'rm -rf -- "$keys"' EXIT
   for publisher in apps runtime browser; do
@@ -16,7 +16,6 @@ pack_release_pair() (
   export_targets payload "$os/release-payload"
 
   # Start from the independent compile, including its own Chromium host.
-  export TILO_COMPILED=$scratch/recompiled-apps TILO_CHROMIUM_ENGINE=$cold
-  bash os/image/compile.sh --apps "$cold" "$TILO_COMPILED"
+  export TILO_COMPILED=$os/recompiled-apps TILO_CHROMIUM_ENGINE=$os/recompiled-release
   export_targets payload "$os/recompiled-payload"
 )
