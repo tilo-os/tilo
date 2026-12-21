@@ -111,6 +111,12 @@ file = "apps/tl/calendar/0006-a-new-event.scenario.tl"
 title = "a new event"
 
 [[scenario]]
+name = "calendar/a-meeting-with-guests"
+app = "calendar"
+file = "apps/tl/calendar/0007-a-meeting-with-guests.scenario.tl"
+title = "a meeting with guests"
+
+[[scenario]]
 name = "camera/a-camera-with-recent-captures"
 app = "camera"
 file = ""

@@ -717,6 +717,7 @@ action remove_category(e: Event, category: Text) (
 action organize(e: Event, who: Text) (
     group: "Change",
     label: "Organiser",
+    did: "changed the organiser",
     icon: .user,
     shows: [e.title, (who, .addresses), (guests(e), .addresses)],
 ) {
@@ -1441,7 +1442,7 @@ fn pristine(e: Event) -> Bool {
 
 /// Moves an event to a day, keeping the time of day it starts and how long it lasts, and its
 /// reminder at the same distance from its start.
-action move_to_day(e: Event, day: Date) uses time (group: "Days", settles: e.day) {
+action move_to_day(e: Event, day: Date) uses time (group: "Days", settles: e.day, did: "moved it") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require e.day != day "It is on that day already"
@@ -1462,7 +1463,7 @@ action move_to_day(e: Event, day: Date) uses time (group: "Days", settles: e.day
 }
 
 /// Moves an event to the day a moment names, keeping the time of day it starts.
-action change_day(e: Event, at: Time) uses time (group: "Days") {
+action change_day(e: Event, at: Time) uses time (group: "Days", did: "moved it") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     move_to_day(e, at.day())
@@ -1476,7 +1477,10 @@ fn picked_clock(e: Event, at: Time, ending: Bool) -> Option<Time> {
     Time.from_wall(zone_of(e), wall)
 }
 
-action change_clock(e: Event, at: Time, ending: Bool) uses time (group: "Days") {
+action change_clock(e: Event, at: Time, ending: Bool) uses time (
+    group: "Days",
+    did: "changed the time",
+) {
     require picked_clock(e, at, ending) != .none "That time does not exist in this time zone"
     if let picked = picked_clock(e, at, ending) {
         if ending { change_end(e, picked) } else { change_start(e, picked) }
@@ -1485,7 +1489,7 @@ action change_clock(e: Event, at: Time, ending: Bool) uses time (group: "Days") 
 
 /// Sets the time of day an event starts, its end keeping how long it lasts. A day the moment
 /// names is the day it moves to.
-action change_start(e: Event, at: Time) uses time (group: "Days") {
+action change_start(e: Event, at: Time) uses time (group: "Days", did: "changed the start time") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     let zone = zone_of(e)
@@ -1502,7 +1506,7 @@ action change_start(e: Event, at: Time) uses time (group: "Days") {
 }
 
 /// Sets when an event ends.
-action change_end(e: Event, at: Time) uses time (group: "Days") {
+action change_end(e: Event, at: Time) uses time (group: "Days", did: "changed the end time") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require at > starts(e) "An event ends after it starts"
@@ -1513,7 +1517,7 @@ action change_end(e: Event, at: Time) uses time (group: "Days") {
 /// Ends an event on the day a moment names, keeping the time of day it ends at: a day after the
 /// one it starts on makes it run through every day between, and a whole-day event ends at the
 /// midnight after its last day, which is the day it shows on.
-action move_end_day(e: Event, at: Time) uses time (group: "Days") {
+action move_end_day(e: Event, at: Time) uses time (group: "Days", did: "changed the end date") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     end_on_day(e, at.day())
@@ -1521,7 +1525,11 @@ action move_end_day(e: Event, at: Time) uses time (group: "Days") {
 
 /// Ends an event on a day, keeping the time of day it ends at, as `move_end_day` does with the
 /// day a moment names.
-action end_on_day(e: Event, end_day: Date) uses time (group: "Days", settles: e.end_day) {
+action end_on_day(e: Event, end_day: Date) uses time (
+    group: "Days",
+    settles: e.end_day,
+    did: "changed the end date",
+) {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require end_day >= (Date.parse(e.start, near: now) ?? today) "An event does not end before it starts"
@@ -1559,7 +1567,11 @@ fn ends_after_start(e: Event, start: Time, end: Time) -> Bool {
 
 /// Moves an event to a new start and a new end at once: the length and the day follow, as they
 /// do when either ends alone is changed.
-action reschedule(e: Event, start: Time, end: Time) uses time (group: "Days", label: "Reschedule") {
+action reschedule(e: Event, start: Time, end: Time) uses time (
+    group: "Days",
+    label: "Reschedule",
+    did: "rescheduled the event",
+) {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require ends_after_start(e, start, end) "An event cannot end before it starts"
@@ -3993,6 +4005,7 @@ template view event_body(e: Event) {
     state times: Text = ""
     state category: Text = ""
     state organiser: Text = ""
+    state editing_organiser: Bool = false
     state at_time: Option<Time> = Time.from_wall("floating", e.start)
     state to_time: Option<Time> = Time.from_wall("floating", e.end)
     stack(gap: .group) {
@@ -4085,7 +4098,11 @@ template view event_body(e: Event) {
                         }
                     }
                 }
-                ui.TextInput(bind: e.location, placeholder: std.say("Add a place"))
+                ui.TextInput(
+                    bind: e.location,
+                    placeholder: std.say("Add a place"),
+                    placeholder_icon: .map_pin,
+                )
                 if e.location.starts_with("https://") or e.location.starts_with("http://") {
                     ui.Link(e.location, label: std.say("Join link"))
                 }
@@ -4279,6 +4296,174 @@ template view event_body(e: Event) {
                     }
                 }
             }
+            section(std.say("Guests")) {
+                if e.attendees.len() > 1 {
+                    let yes = e.attendees.filter(g -> g.status == "accepted").len()
+                    let maybe = e.attendees.filter(g -> g.status == "tentative").len()
+                    let no = e.attendees.filter(g -> g.status == "declined").len()
+                    let pending = e.attendees.len() - yes - maybe - no
+                    ui.Facts {
+                        if yes > 0 {
+                            ui.Fact(std.say("{yes} accepted"))
+                        }
+                        if maybe > 0 {
+                            ui.Fact(std.say("{maybe} maybe"))
+                        }
+                        if no > 0 {
+                            ui.Fact(std.say("{no} declined"))
+                        }
+                        if pending > 0 {
+                            ui.Fact(std.say("{pending} awaiting"))
+                        }
+                    }
+                }
+                // Who called the meeting stands with the people it is called to, not with what
+                // the event is filed under.
+                if e.organizer != "" and not editing_organiser {
+                    ui.ListRow(e.organizer, secondary: std.say("Organiser")) {
+                        trailing: {
+                            ui.Button(
+                                "",
+                                icon: .pencil,
+                                icon_only: true,
+                                accessible_name: std.say("Edit organiser"),
+                            ) {
+                                on press: set(organiser, e.organizer)
+                                    .then(
+                                        set(editing_organiser, true),
+                                    )
+                            }
+                        }
+                    }
+                } else {
+                    row(align: .center, gap: .tight) {
+                        stack(fill) {
+                            ui.TextInput(
+                                bind: organiser,
+                                placeholder: std.say("Organiser's email address"),
+                                placeholder_icon: .mail,
+                                autofocus: editing_organiser,
+                            ) {
+                                on submit: organize(e, organiser)
+                                    .then(set(organiser, ""))
+                                    .then(
+                                        set(editing_organiser, false),
+                                    )
+                            }
+                        }
+                        if editing_organiser or organiser != "" {
+                            ui.Button(
+                                "",
+                                icon: .check,
+                                icon_only: true,
+                                accessible_name: std.say("Save organiser"),
+                            ) {
+                                on press: organize(e, organiser)
+                                    .then(set(organiser, ""))
+                                    .then(
+                                        set(editing_organiser, false),
+                                    )
+                            }
+                            ui.Button(
+                                "",
+                                icon: .x,
+                                icon_only: true,
+                                accessible_name: std.say("Cancel"),
+                            ) {
+                                on press: set(organiser, "").then(set(editing_organiser, false))
+                            }
+                        }
+                    }
+                }
+                for g in e.attendees {
+                    let said = if g.status == "accepted" {
+                        std.say("Accepted")
+                    } else if g.status == "tentative" {
+                        std.say("Maybe")
+                    } else if g.status == "declined" {
+                        std.say("Declined")
+                    } else { std.say("Awaiting response") }
+                    ui.ListRow(
+                        if g.name == "" { g.email } else { g.name },
+                        secondary: if g.name == g.email or g.name == "" { "" } else { g.email },
+                        meta: said,
+                        motion: .brisk,
+                    ) {
+                        trailing: {
+                            row(gap: .tight) {
+                                ui.MenuButton(std.say("Answer"), icon: .check) {
+                                    ui.MenuItem(
+                                        std.say("Accepted"),
+                                        icon: .check,
+                                        checked: g.status == "accepted",
+                                    ) {
+                                        on choose: if own_guest(e, g) {
+                                            answer_and_tell(e, g, "accepted")
+                                        } else { answer(e, g, "accepted") }
+                                    }
+                                    ui.MenuItem(
+                                        std.say("Declined"),
+                                        icon: .x,
+                                        checked: g.status == "declined",
+                                    ) {
+                                        on choose: if own_guest(e, g) {
+                                            answer_and_tell(e, g, "declined")
+                                        } else { answer(e, g, "declined") }
+                                    }
+                                    ui.MenuItem(
+                                        std.say("Maybe"),
+                                        icon: .circle_help,
+                                        checked: g.status == "tentative",
+                                    ) {
+                                        on choose: if own_guest(e, g) {
+                                            answer_and_tell(e, g, "tentative")
+                                        } else { answer(e, g, "tentative") }
+                                    }
+                                }
+                                ui.Button(
+                                    "",
+                                    icon: .mail,
+                                    icon_only: true,
+                                    accessible_name: std.say("Invite by mail"),
+                                ) {
+                                    on press: invite_by_mail(e, g)
+                                }
+                                ui.Button(
+                                    "",
+                                    icon: .x,
+                                    icon_only: true,
+                                    accessible_name: std.say("Remove guest"),
+                                ) {
+                                    on press: uninvite(e, g)
+                                }
+                            }
+                        }
+                    }
+                }
+                // Anyone the workspace's address book knows, invited by the name and address the
+                // book keeps; a guest the book does not know is typed by their address.
+                if book_has_email(contacts.book) {
+                    ui.MenuButton(std.say("From Contacts"), icon: .user_plus) {
+                        for who in contacts.book.contacts {
+                            for reach in who.emails {
+                                if reach.value != ""
+                                    and not e.attendees.any(g -> g.email == reach.value) {
+                                    ui.MenuItem(who.name, icon: .user, description: reach.value) {
+                                        on choose: invite(e, who.name, reach.value)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                ui.TextInput(
+                    bind: guest,
+                    placeholder: std.say("Invite by email address"),
+                    placeholder_icon: .user_plus,
+                ) {
+                    on submit: invite(e, guest, guest).then(set(guest, ""))
+                }
+            }
             section(std.say("Filed under")) {
                 row(gap: .related, align: .center, wrap: true) {
                     ui.MenuButton(
@@ -4349,106 +4534,12 @@ template view event_body(e: Event) {
                         }
                     }
                 }
-                ui.TextInput(bind: category, placeholder: std.say("Add a category")) {
+                ui.TextInput(
+                    bind: category,
+                    placeholder: std.say("Add a category"),
+                    placeholder_icon: .tag,
+                ) {
                     on submit: add_category(e, category).then(set(category, ""))
-                }
-            }
-            section(std.say("Guests")) {
-                if not e.attendees.is_empty() {
-                    let yes = e.attendees.filter(g -> g.status == "accepted").len()
-                    let maybe = e.attendees.filter(g -> g.status == "tentative").len()
-                    let no = e.attendees.filter(g -> g.status == "declined").len()
-                    let pending = e.attendees.len() - yes - maybe - no
-                    ui.Facts {
-                        ui.Fact(std.say("{yes} accepted"))
-                        ui.Fact(std.say("{maybe} maybe"))
-                        ui.Fact(std.say("{no} declined"))
-                        ui.Fact(std.say("{pending} awaiting"))
-                    }
-                }
-                // Who called the meeting stands with the people it is called to, not with what
-                // the event is filed under.
-                ui.TextInput(bind: organiser, placeholder: std.say("Organiser's email address")) {
-                    on submit: organize(e, organiser).then(set(organiser, ""))
-                }
-                for g in e.attendees {
-                    let said = if g.status == "accepted" {
-                        std.say("Accepted")
-                    } else if g.status == "tentative" {
-                        std.say("Maybe")
-                    } else if g.status == "declined" {
-                        std.say("Declined")
-                    } else { std.say("Awaiting response") }
-                    ui.ListRow(g.name, secondary: g.email, meta: said) {
-                        trailing: {
-                            row(gap: .tight) {
-                                ui.MenuButton(std.say("Answer"), icon: .check) {
-                                    ui.MenuItem(
-                                        std.say("Accepted"),
-                                        icon: .check,
-                                        checked: g.status == "accepted",
-                                    ) {
-                                        on choose: if own_guest(e, g) {
-                                            answer_and_tell(e, g, "accepted")
-                                        } else { answer(e, g, "accepted") }
-                                    }
-                                    ui.MenuItem(
-                                        std.say("Declined"),
-                                        icon: .x,
-                                        checked: g.status == "declined",
-                                    ) {
-                                        on choose: if own_guest(e, g) {
-                                            answer_and_tell(e, g, "declined")
-                                        } else { answer(e, g, "declined") }
-                                    }
-                                    ui.MenuItem(
-                                        std.say("Maybe"),
-                                        icon: .circle_help,
-                                        checked: g.status == "tentative",
-                                    ) {
-                                        on choose: if own_guest(e, g) {
-                                            answer_and_tell(e, g, "tentative")
-                                        } else { answer(e, g, "tentative") }
-                                    }
-                                }
-                                ui.Button(
-                                    "",
-                                    icon: .mail,
-                                    icon_only: true,
-                                    accessible_name: std.say("Invite by mail"),
-                                ) {
-                                    on press: invite_by_mail(e, g)
-                                }
-                                ui.Button(
-                                    "",
-                                    icon: .x,
-                                    icon_only: true,
-                                    accessible_name: std.say("Remove guest"),
-                                ) {
-                                    on press: uninvite(e, g)
-                                }
-                            }
-                        }
-                    }
-                }
-                // Anyone the workspace's address book knows, invited by the name and address the
-                // book keeps; a guest the book does not know is typed by their address.
-                if book_has_email(contacts.book) {
-                    ui.MenuButton(std.say("From Contacts"), icon: .user_plus) {
-                        for who in contacts.book.contacts {
-                            for reach in who.emails {
-                                if reach.value != ""
-                                    and not e.attendees.any(g -> g.email == reach.value) {
-                                    ui.MenuItem(who.name, icon: .user, description: reach.value) {
-                                        on choose: invite(e, who.name, reach.value)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                ui.TextInput(bind: guest, placeholder: std.say("Invite by email address")) {
-                    on submit: invite(e, guest, guest).then(set(guest, ""))
                 }
             }
             // Nothing links to or happened to an event nothing was put in yet: its page reads

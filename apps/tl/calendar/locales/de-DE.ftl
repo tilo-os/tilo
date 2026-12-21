@@ -469,7 +469,8 @@ d-uwnaecvd = Remove a category
 
 d-uwnaecvd-category = Category
 
-d-5eqjpk6o = Organiser
+d-5eqjpk6o = Organisator
+    .did = hat den Organisator geändert
     .doc = Makes someone the organiser of an event.
     .w-this-calendar-is-connected-for-reading = Dieser Kalender ist nur zum Lesen verbunden, darin wird nichts geändert
     .w-that-entry-is-its-person-s = Dieser Termin gehört seiner Person: Ein Agent ändert nur, was er selbst eingetragen hat
@@ -702,22 +703,25 @@ d-awfwvmso = Diesen Termin verwerfen
 
 d-awfwvmso-e = E
 
-d-qg4djklq = Move to day
+d-qg4djklq = Auf einen anderen Tag verschieben
+    .did = hat den Termin verschoben
     .doc = Moves an event to a day, keeping the time of day it starts and how long it lasts, and its reminder at the same distance from its start.
     .w-this-calendar-is-connected-for-reading = Dieser Kalender ist nur zum Lesen verbunden, darin wird nichts geändert
     .w-it-is-on-that-day-already = It is on that day already
     .w-that-entry-is-its-person-s = Dieser Termin gehört seiner Person: Ein Agent ändert nur, was er selbst eingetragen hat
 
-d-qg4djklq-day = Anzahl
+d-qg4djklq-day = Tag
 
-d-ifyhqlkq = Change day
+d-ifyhqlkq = Tag ändern
+    .did = hat den Termin verschoben
     .doc = Moves an event to the day a moment names, keeping the time of day it starts.
     .w-this-calendar-is-connected-for-reading = Dieser Kalender ist nur zum Lesen verbunden, darin wird nichts geändert
     .w-that-entry-is-its-person-s = Dieser Termin gehört seiner Person: Ein Agent ändert nur, was er selbst eingetragen hat
 
-d-ifyhqlkq-at = K
+d-ifyhqlkq-at = Datum
 
 d-7yt2jfuf = Uhrzeit ändern
+    .did = hat die Uhrzeit geändert
     .w-that-time-does-not-exist-in = Diese Uhrzeit gibt es an diesem Tag in dieser Zeitzone nicht.
 
 d-7yt2jfuf-at = Uhrzeit
@@ -726,22 +730,25 @@ d-7yt2jfuf-ending = Endzeit ändern
 
 d-ruanlk5d = Uhrzeit ändern
 
-d-e7aimj6j = Change start
+d-e7aimj6j = Beginn ändern
+    .did = hat den Beginn geändert
     .doc = Sets the time of day an event starts, its end keeping how long it lasts.
     .w-this-calendar-is-connected-for-reading = Dieser Kalender ist nur zum Lesen verbunden, darin wird nichts geändert
     .w-that-entry-is-its-person-s = Dieser Termin gehört seiner Person: Ein Agent ändert nur, was er selbst eingetragen hat
 
-d-e7aimj6j-at = Name
+d-e7aimj6j-at = Beginn
 
-d-4fezz4oa = Change end
+d-4fezz4oa = Ende ändern
+    .did = hat die Endzeit geändert
     .doc = Sets when an event ends.
     .w-this-calendar-is-connected-for-reading = Dieser Kalender ist nur zum Lesen verbunden, darin wird nichts geändert
     .w-an-event-ends-after-it-starts = Der Termin muss nach seinem Beginn enden.
     .w-that-entry-is-its-person-s = Dieser Termin gehört seiner Person: Ein Agent ändert nur, was er selbst eingetragen hat
 
-d-4fezz4oa-at = At
+d-4fezz4oa-at = Ende
 
 d-zrdjom25 = Endtag verschieben
+    .did = hat das Enddatum geändert
     .doc = Beendet einen Termin an dem Tag, den ein Zeitpunkt nennt, und behält dabei die Uhrzeit seines Endes: ein Tag nach seinem Beginn lässt ihn jeden Tag dazwischen dauern, und ein ganztägiger Termin endet um Mitternacht nach seinem letzten Tag, dem Tag, an dem er erscheint.
     .w-this-calendar-is-connected-for-reading = Dieser Kalender ist nur zum Lesen verbunden, darin wird nichts geändert
     .w-that-entry-is-its-person-s = Dieser Termin gehört seiner Person: Ein Agent ändert nur, was er selbst eingetragen hat
@@ -749,6 +756,7 @@ d-zrdjom25 = Endtag verschieben
 d-zrdjom25-at = Zeitpunkt
 
 d-674w4zdj = Endet am Tag
+    .did = hat das Enddatum geändert
     .w-an-event-ends-after-it-starts = Der Termin muss nach seinem Beginn enden.
     .doc = Beendet einen Termin an einem Tag und behält dabei die Uhrzeit seines Endes, wie es „Endtag verschieben“ mit dem Tag tut, den ein Zeitpunkt nennt.
     .w-an-event-does-not-end-before = Ein Termin endet nicht vor seinem Beginn
@@ -1324,20 +1332,24 @@ d-jd6ftqrt = Moment page
     .w-restore-this-date = Restore this date
     .w-cancel-this-date = Cancel this date
     .w-skip-this-date = Skip this date
-    .w-filed-under = Filed under
-    .w-remove-a-category = Remove a category
-    .w-add-a-category = Add a category
-    .w-organiser-s-email-address = Organiser's email address
-    .w-guests = Guests
+    .w-filed-under = Abgelegt unter
+    .w-remove-a-category = Kategorie entfernen
+    .w-add-a-category = Kategorie hinzufügen
+    .w-organiser-s-email-address = E-Mail-Adresse des Organisators
+    .w-organiser = Organisator
+    .w-edit-organiser = Organisator ändern
+    .w-save-organiser = Organisator speichern
+    .w-cancel = Abbrechen
+    .w-guests = Gäste
     .w-accepted-2 = Zugesagt
     .w-maybe-2 = Vielleicht
     .w-declined-2 = Abgesagt
     .w-awaiting-response = Antwort ausstehend
-    .w-answer = Male
-    .w-invite-by-mail = Invite by mail
-    .w-remove-guest = Remove guest
+    .w-answer = Antwort
+    .w-invite-by-mail = Per E-Mail einladen
+    .w-remove-guest = Gast entfernen
     .w-from-contacts = Aus den Kontakten
-    .w-invite-by-email-address = Invite by email address
+    .w-invite-by-email-address = Per E-Mail-Adresse einladen
     .w-join-link = Link öffnen
     .w-min-before = { $remind_min } Min. vorher
     .w-accepted = { $yes } zugesagt
@@ -1390,20 +1402,24 @@ d-qy4w4m3w = Event page
     .w-restore-this-date = Restore this date
     .w-cancel-this-date = Cancel this date
     .w-skip-this-date = Skip this date
-    .w-filed-under = Filed under
-    .w-remove-a-category = Remove a category
-    .w-add-a-category = Add a category
-    .w-organiser-s-email-address = Organiser's email address
-    .w-guests = Guests
+    .w-filed-under = Abgelegt unter
+    .w-remove-a-category = Kategorie entfernen
+    .w-add-a-category = Kategorie hinzufügen
+    .w-organiser-s-email-address = E-Mail-Adresse des Organisators
+    .w-organiser = Organisator
+    .w-edit-organiser = Organisator ändern
+    .w-save-organiser = Organisator speichern
+    .w-cancel = Abbrechen
+    .w-guests = Gäste
     .w-accepted-2 = Zugesagt
     .w-maybe-2 = Vielleicht
     .w-declined-2 = Abgesagt
     .w-awaiting-response = Antwort ausstehend
-    .w-answer = Male
-    .w-invite-by-mail = Invite by mail
-    .w-remove-guest = Remove guest
+    .w-answer = Antwort
+    .w-invite-by-mail = Per E-Mail einladen
+    .w-remove-guest = Gast entfernen
     .w-from-contacts = Aus den Kontakten
-    .w-invite-by-email-address = Invite by email address
+    .w-invite-by-email-address = Per E-Mail-Adresse einladen
     .w-join-link = Link öffnen
     .w-min-before = { $remind_min } Min. vorher
     .w-accepted = { $yes } zugesagt
@@ -1587,6 +1603,7 @@ d-xrlwop3x-k = Kalender
 d-xrlwop3x-color = Farbe
 
 d-k7e6vscz = Neu planen
+    .did = hat den Termin neu geplant
     .doc = Verschiebt einen Termin auf einen neuen Beginn und ein neues Ende zugleich: die Dauer und der Tag folgen, wie wenn jeweils nur eines geändert wird.
     .w-that-entry-is-its-person-s = Dieser Termin gehört seiner Person: Ein Agent ändert nur, was er selbst eingetragen hat
     .w-this-calendar-is-connected-for-reading = Dieser Kalender ist nur zum Lesen verbunden, darin wird nichts geändert
