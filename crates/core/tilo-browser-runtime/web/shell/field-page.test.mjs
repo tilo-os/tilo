@@ -12162,7 +12162,7 @@ test('a desktop widget reverses a fold at its visible bounds and respects reduce
       return JSON.stringify({ok:true,handle:1,body:
         '<div class="w-root"><div class="w-layer" style="width:660px;height:440px;transform:scale(.75);transform-origin:top left">' +
         '<div class="w-panel" data-k="calendar" data-positioned data-sized ' +
-        'style="--panel-x:500px;--panel-y:440px;--panel-width:'+(open?320:200)+'px">' +
+        'style="--panel-x:2000px;--panel-y:2000px;--panel-width:'+(open?320:200)+'px">' +
         '<div class="w-panel-head"><button data-k="toggle" data-ev="press">Calendar</button></div>' +
         '<div class="w-panel-body">'+(open?'<div style="height:160px">Tuesday</div>':'')+'</div></div></div></div>'});
     }
@@ -12177,7 +12177,10 @@ test('a desktop widget reverses a fold at its visible bounds and respects reduce
     window.card=document.querySelector('.w-panel');
     window.pose=()=>{
       const r=card.getBoundingClientRect();
-      return [r.right,r.bottom,r.width,r.height].map(Math.round);
+      // The shell itself may still be entering. Measure the widget's
+      // anchor in its layer, independent of the host's viewport offset.
+      const layer=card.parentElement.getBoundingClientRect();
+      return [layer.right-r.right,layer.bottom-r.bottom,r.width,r.height].map(Math.round);
     };
     window.toggle=()=>card.querySelector('button').click();
     window.seek=f=>{
@@ -12189,6 +12192,7 @@ test('a desktop widget reverses a fold at its visible bounds and respects reduce
     };
   })()`);
   const start = await tab.evaluate('pose()');
+  assert.deepEqual(start.slice(0,2),[0,0]);
   assert.deepEqual(await tab.evaluate('toggle(); seek(0)'), start);
   const mid = await tab.evaluate('seek(.2)');
   assert.deepEqual(mid.slice(0,2),start.slice(0,2));
