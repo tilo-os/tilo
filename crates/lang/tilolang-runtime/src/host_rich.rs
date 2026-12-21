@@ -36,6 +36,21 @@ pub const PART_IMAGES: i32 = 5;
 /// `r.links`: the addresses the document's links name, in the order they stand, each once: a page
 /// of a bundle (`#page-…`), a resource (`tilo://open#…`), or one outside (`https://…`).
 pub const PART_LINKS: i32 = 6;
+/// `r.checkboxes`: one state per checklist item, in reading order.
+pub const PART_CHECKBOXES: i32 = 7;
+
+fn checkbox_states(blocks: &[tilo_doc::snapshot::BlockView], out: &mut Vec<Value>) {
+    for block in blocks {
+        if block.kind == "list_item"
+            && let Some(done) = block.bool_attr("checked")
+        {
+            out.push(Value::Bool(done));
+        }
+        if !block.children.is_empty() {
+            checkbox_states(&block.children, out);
+        }
+    }
+}
 
 // Document find reports bytes. Reading, selection and RichText edits count characters.
 // Advance through each block once, even when a short word occurs thousands of times.
@@ -69,10 +84,24 @@ fn match_ranges(rich: &RichValue, query: &str) -> Value {
 }
 
 impl Core {
-    /// `r.part`: one of a text's parts ([`PART_EXCERPT`] … [`PART_MARKDOWN`]).
+    /// `r.part`: one of a text's parts ([`PART_EXCERPT`] … [`PART_CHECKBOXES`]).
     fn rich_part(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
+        let which = a.h(1)?;
+        if which == PART_CHECKBOXES {
+            // Read just the block attributes in place, even on a long page
+            // with pictures and references. No prose needs resolving here.
+            let states = self.with_val(a.h(0)?, |value| {
+                let Value::Rich(r) = value else {
+                    return trap(format!("expected rich text, got {}", value.kind_name()));
+                };
+                let mut states = Vec::new();
+                checkbox_states(&r.blocks, &mut states);
+                Ok(states)
+            })?;
+            return self.ret_h(Value::List(states));
+        }
         let r = self.rich_arg(a.h(0)?)?;
-        let part = match a.h(1)? {
+        let part = match which {
             PART_EXCERPT => Value::Text(self.read_rich(&r, true)),
             PART_TEXT => Value::Text(self.read_rich(&r, false)),
             PART_MARKDOWN => Value::Text(tilo_doc_codecs::rich::markdown_of_blocks(&r.blocks)),

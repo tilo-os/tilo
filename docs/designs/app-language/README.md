@@ -224,6 +224,10 @@ A resource's document body is its `RichText` field, whether it is kept as `RichT
 paragraphs, lists, quotes, tables and code kept as such) or as `Text` (the body kept as
 Markdown); the document's own view places the editor for it, `ui.BlockEditor(bind: note.body)`.
 
+`body.checkboxes` returns a `List<Bool>` in reading order, with `true` for each checked item
+and `false` for each unchecked item. Ordinary bullets, code and literal checkbox text are
+skipped. For example, `body.checkboxes.count(done -> done)` counts completed items.
+
 `body.match_ranges(words)` returns a `List<List<Int>>` in reading order. Each match is
 `[block, start, end]`, with zero-based character offsets within the block and an exclusive
 end, just like a selection in `ui.Reading`. Matching ignores case, stays within a block and

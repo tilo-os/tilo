@@ -1018,12 +1018,13 @@ impl Checker<'_> {
             "people" => (3, Ty::List(Box::new(Ty::Actor))),
             "images" => (5, Ty::List(Box::new(Ty::Text))),
             "links" => (6, Ty::List(Box::new(Ty::Text))),
+            "checkboxes" => (7, Ty::List(Box::new(Ty::Bool))),
             other => {
                 self.err(
                     "E021",
                     name.span,
                     format!(
-                        "`RichText` has the members `excerpt`, `text`, `markdown`, `references`, `people`, `images` and `links`, not `{other}`"
+                        "`RichText` has the members `excerpt`, `text`, `markdown`, `references`, `people`, `images`, `links` and `checkboxes`, not `{other}`"
                     ),
                 );
                 return Ex::error();
