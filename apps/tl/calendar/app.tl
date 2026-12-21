@@ -4320,7 +4320,7 @@ template view event_body(e: Event) {
                 // Who called the meeting stands with the people it is called to, not with what
                 // the event is filed under.
                 if e.organizer != "" and not editing_organiser {
-                    ui.ListRow(e.organizer, secondary: std.say("Organiser")) {
+                    ui.ListRow(e.organizer, secondary: std.say("Organiser"), wrap_title: true) {
                         trailing: {
                             ui.Button(
                                 "",
@@ -4387,6 +4387,7 @@ template view event_body(e: Event) {
                         if g.name == "" { g.email } else { g.name },
                         secondary: if g.name == g.email or g.name == "" { "" } else { g.email },
                         meta: said,
+                        wrap_title: true,
                         motion: .brisk,
                     ) {
                         trailing: {
