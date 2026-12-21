@@ -85,6 +85,7 @@ pub struct DragSource {
     activate: tilo_ui_base::component::Event,
     /// Where the pointer last was, in this widget's logical coordinates.
     cursor: Point,
+    focused: bool,
     dirty: bool,
 }
 
@@ -114,6 +115,7 @@ impl DragSource {
             lift: None,
             activate: tilo_ui_base::component::Event::None,
             cursor: Point::ZERO,
+            focused: false,
             dirty: true,
         }
     }
@@ -318,6 +320,15 @@ impl Decorator for DragSource {
         )]
         let (scene, transform, text, theme, mut env) = ctx.parts();
         self.column.draw_child(scene, transform, text, theme, &env);
+        if self.focused && self.links_resource() {
+            tilo_ui_controls::widget::paint_focus_ring(
+                scene,
+                transform,
+                self.rect,
+                f64::from(theme.tokens.radii.control),
+                theme,
+            );
+        }
         self.dirty = false;
     }
 
@@ -402,6 +413,19 @@ impl Decorator for DragSource {
                 return;
             }
             WindowEvent::KeyboardInput { event, .. }
+                if self.focused
+                    && self.links_resource()
+                    && self.lift.is_none()
+                    && event.state == ElementState::Pressed
+                    && event.logical_key == Key::Named(NamedKey::Enter) =>
+            {
+                if !event.repeat {
+                    self.activate.fire(None);
+                }
+                *ctx.handled = true;
+                return;
+            }
+            WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed
                     && event.logical_key == Key::Named(NamedKey::Escape)
                     && self.lift.is_some() =>
@@ -417,11 +441,25 @@ impl Decorator for DragSource {
         self.column.handle_event(event, ctx);
     }
 
+    fn is_focusable(&self) -> bool {
+        self.links_resource()
+    }
+
+    fn is_focused(&self) -> bool {
+        self.focused && self.links_resource()
+    }
+
+    fn set_focus(&mut self, focused: bool) {
+        self.dirty |= self.focused != focused;
+        self.focused = focused;
+    }
+
     fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
-        use tilo_ui_base::a11y::{AccessNode, Role};
+        use tilo_ui_base::a11y::{AccessNode, AccessState, Role};
         if self.links_resource() {
             Some(
                 AccessNode::new(Role::Link)
+                    .with_state(AccessState::new().focusable(true).focused(self.focused))
                     .with_item(self.resource.clone())
                     .with_name(self.title.clone()),
             )
@@ -448,7 +486,10 @@ impl Decorator for DragSource {
     }
 
     fn cursor_shape(&self, point: Point) -> Option<winit::window::CursorIcon> {
-        self.column.cursor_shape(point)
+        self.column.cursor_shape(point).or_else(|| {
+            (self.links_resource() && self.takes(point))
+                .then_some(winit::window::CursorIcon::Pointer)
+        })
     }
 
     fn get_rect(&self) -> Rect {
