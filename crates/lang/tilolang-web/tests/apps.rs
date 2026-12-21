@@ -4231,15 +4231,14 @@ fn files_grid_selects_without_opening_and_keeps_the_other_files_selected() {
 
 #[test]
 fn files_fits_source_to_the_preview_and_preserves_scrollable_lines() {
-    let files = files_json(&app_files());
-    for (width, height) in [(1280, 800), (390, 844), (320, 568)] {
-        let initial = open(
-            &files,
-            "apps/tl/files",
-            &format!(r#"{{"scenario":"a source preview","width":{width},"height":{height}}}"#),
-        );
-        let page = handle(&initial);
-        let body = initial["body"].as_str().expect("Files");
+    let initial = open(
+        &files_json(&app_files()),
+        "apps/tl/files",
+        r#"{"scenario":"a source preview","width":1280,"height":800}"#,
+    );
+    let page = handle(&initial);
+    let check = |view: &Json, width, height| {
+        let body = view["body"].as_str().expect("Files");
         let preview = body
             .split_once("<pre class=\"w-code-pre\"")
             .expect("read-only code")
@@ -4263,8 +4262,13 @@ fn files_fits_source_to_the_preview_and_preserves_scrollable_lines() {
         } else {
             assert!(limit >= lines, "{width}x{height} shows {limit} of {lines}");
         }
-        assert!(tilolang_web::app_close(page));
+    };
+    check(&initial, 1280, 800);
+    for (width, height) in [(390, 844), (320, 568), (1280, 800)] {
+        let resized = tilolang_web::app_resize(page, width, height);
+        check(&serde_json::from_str(&resized).unwrap(), width, height);
     }
+    assert!(tilolang_web::app_close(page));
 }
 
 #[test]
