@@ -14,6 +14,12 @@ Launch the installed app on Windows to check its interface.
 | Windows x86-64, ARM64 | `build/windows-{arch}`, `package/windows-{arch}`: portable `.exe`, `.zip`, setup `.exe` | `wine/windows-x86_64-install` |
 | macOS Apple silicon, Intel | `package/macos-{arch}`: `.zip`, `.dmg` (Intel cross-built on Apple silicon) | `install/macos-{arch}` (Intel under Rosetta) |
 
+For a change to the [Linux instructions](installer-linux.md) or launcher,
+run `t test package/linux-x86_64 package/linux-aarch64`. Each package uses
+the matching `build/linux-imager-{arch}` binary. A packaging edit can reuse
+that compile without fetching the Flatpak SDK. Release tags always rebuild
+the installer with the tag’s own catalogue and internal installation checks.
+
 The native and Flatpak builds run in parallel. Use `t test package/flatpak-aarch64`
 to exercise just the ARM64 sandbox and its device probe. Use `t test install/linux-aarch64`
 to install all three packages together in a separate VM.

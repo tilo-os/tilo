@@ -29,6 +29,7 @@ unset TILO_IMAGER_INTERNAL_INSTALL
 guided=0
 case "${T_REF:-}" in
   tag:imager-v*)
+    unset TILO_IMAGER_BINARY
     # The installer offers the media this tag built: release-catalog/imager's catalogue.
     export TILO_RELEASE_CATALOG=/target/imager-release/catalog/tilo-installer-catalog-v2.json
     [ -s "$TILO_RELEASE_CATALOG" ] \

@@ -34,9 +34,12 @@ if [ "$require_signing" = 1 ]; then
       ;;
   esac
 fi
-"${CARGO:-cargo}" build --locked --release -p imager --bin imager --features host-media-writer
-# What the build above wrote: Cargo's target directory is the job's own on t.
-binary="${TILO_IMAGER_BINARY:-${CARGO_TARGET_DIR:-target}/release/imager}"
+if [[ -n ${TILO_IMAGER_BINARY:-} ]]; then
+  binary="$TILO_IMAGER_BINARY"
+else
+  "${CARGO:-cargo}" build --locked --release -p imager --bin imager --features host-media-writer
+  binary="${CARGO_TARGET_DIR:-target}/release/imager"
+fi
 mkdir -p "$out"
 
 write_digest() {

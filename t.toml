@@ -6482,14 +6482,32 @@ default = false
 [check.matrix]
 arch = ["x86_64", "aarch64"]
 
-# The native and Flatpak installers link against different runtimes. Build them in
-# parallel in separate VMs so each can reuse its own result and install its own tools.
+# Keep the locked native build reusable when packaging tools or instructions
+# change. Flatpak links against its own SDK. Release tags compile separately
+# with the signed catalogue and the rehearsed internal installer enabled.
+[[check]]
+name = "build/linux-imager-{arch}"
+egress = { to = ["code.tilo.so:443"], pinned = true }
+run = """
+set -eu
+cargo build --locked --release -p imager --bin imager --features host-media-writer
+install -Dm755 "$CARGO_TARGET_DIR/release/imager" /target/linux/{arch}/build/imager
+"""
+env = { TILO_IMAGER_INTERNAL_INSTALL = "0" }
+requires = ["arch={arch}"]
+outputs = ["/target/linux/{arch}/build/imager"]
+timeout_secs = 7200
+default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
 [[check]]
 name = "package/linux-{arch}"
 # Fetches from mirrors, registries and Flathub: no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/linux-imager/package.sh {arch} /target/linux/{arch}/package native"
-needs = ["os-assets-appimage-{arch}"]
+needs = ["os-assets-appimage-{arch}", "build/linux-imager-{arch}"]
+env = { TILO_IMAGER_BINARY = "/target/linux/{arch}/build/imager" }
 requires = ["arch={arch}"]
 outputs = ["/target/linux/{arch}/package/*.tar.gz*", "/target/linux/{arch}/package/*.AppImage*"]
 isolation = "vm"
