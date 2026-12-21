@@ -10,7 +10,6 @@ use super::files::Sink;
 use super::registry;
 use super::state::Place;
 use super::tests::test_env::{Recorded, Told, land_as, with_cx};
-use super::writer::Invocation;
 
 /// One run of what `review` chose, as `start` makes it, its files copied into `into`: what the
 /// workspace was asked, and the journal the run left.
@@ -22,10 +21,13 @@ fn landed(
 ) -> anyhow::Result<(Recorded, super::state::Journal)> {
     let row = registry::named("disk").unwrap();
     let mut workspace = Recorded::default();
-    let invocation = Invocation {
-        id: "run-disk".into(),
-        title: Disk.summary(row, review),
-    };
+    // As in setup, only a stopped or interrupted run keeps its History id.
+    let invocation = super::begin(
+        place,
+        row.key,
+        &mut place.journal(row.key)?,
+        Disk.summary(row, review),
+    )?;
     let journal = land_as(
         place,
         row.key,

@@ -498,6 +498,12 @@ pub fn start(
         Ok(held) => held,
         Err(error) => return failed(place, source, &mut journal, error),
     };
+    if matches!(sink, Some(files::Sink::Folder(_))) {
+        // Mounted transfers recheck every chosen file on resume. Count the
+        // current pass once, including files verified against this run's undo log.
+        journal.brought.remove("files");
+        journal.already_there = 0;
+    }
     let result = {
         let mut lander = Lander {
             workspace: &mut *held,

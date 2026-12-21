@@ -212,7 +212,10 @@ fn stopping_during_the_last_file_leaves_a_clean_retry() {
             self.local.files(key)
         }
 
-        fn write_to(&self, _: &files::Entry, to: &mut dyn std::io::Write) -> Result<()> {
+        fn write_to(&self, entry: &files::Entry, to: &mut dyn std::io::Write) -> Result<()> {
+            if entry.path.starts_with("Projects/") {
+                return self.local.write_to(entry, to);
+            }
             to.write_all(b"note")?;
             self.stop.store(true, Ordering::Relaxed);
             let error = tilo_test_env::wait_for("the copy to stop accepting bytes", || {
@@ -225,7 +228,7 @@ fn stopping_during_the_last_file_leaves_a_clean_retry() {
     let dir = tempfile::tempdir().unwrap();
     let place = Place::at(&dir.path().join("state"));
     let folder = dir.path().join("Acme");
-    let review = chosen("home", &["Documents"], 1);
+    let review = chosen("home", &["Projects", "Documents"], 1);
     let mut told = Told::default();
     let tree = Interrupted {
         local: files::Local {
@@ -233,13 +236,27 @@ fn stopping_during_the_last_file_leaves_a_clean_retry() {
         },
         stop: told.stop.clone(),
     };
+    // One project is already in the workspace. The other arrives before
+    // stopping in Documents. Only the latter two files belong to this run.
+    let existing = "Projects/mine.txt";
+    std::fs::create_dir_all(folder.join("Projects")).unwrap();
+    for root in [&folder, &tree.local.home] {
+        std::fs::write(root.join(existing), "mine").unwrap();
+    }
+    let begin = || {
+        super::begin(
+            &place,
+            "home",
+            &mut place.journal("home").unwrap(),
+            "Import".into(),
+        )
+        .unwrap()
+    };
+    let first = begin();
     let stopped = land_as(
         &place,
         "home",
-        &Invocation {
-            id: "first".into(),
-            title: "Import".into(),
-        },
+        &first,
         &mut Recorded::default(),
         &mut told,
         |lander| {
@@ -253,14 +270,24 @@ fn stopping_during_the_last_file_leaves_a_clean_retry() {
         },
     );
     assert!(stopped.unwrap_err().is::<super::Stopped>());
-    assert!(files_under(&folder).is_empty());
-    let retry = import_documents(&place, &tree.local, &review, &folder, "first").unwrap();
-    assert_eq!(retry.brought.get("files"), Some(&1));
-    assert_eq!(retry.already_there, 0);
+    assert_eq!(files_under(&folder), [existing, "Projects/site/index.html"]);
+    let partial = place.journal("home").unwrap();
+    assert_eq!(partial.brought.get("files"), Some(&1));
+    assert_eq!(partial.already_there, 1);
+    let resumed = begin();
+    assert_eq!(resumed.id, first.id);
+    let retry = import_documents(&place, &tree.local, &review, &folder, &resumed.id).unwrap();
+    assert_eq!(retry.brought.get("files"), Some(&2));
+    assert_eq!(retry.already_there, 1);
     assert_eq!(
         std::fs::read(folder.join("Documents/0/0/note-0.txt")).unwrap(),
         b"note 0\n"
     );
+    assert_eq!(
+        files::undo_written(&place, "home", &first.id).unwrap(),
+        Some(2)
+    );
+    assert_eq!(files_under(&folder), [existing]);
 }
 
 #[test]

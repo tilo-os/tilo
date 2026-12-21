@@ -476,6 +476,7 @@ pub fn land(
     lander: &mut Lander<'_>,
 ) -> Result<()> {
     let started = Instant::now();
+    let mut copies = None;
     let mut total_bytes = 0_u64;
     let mut total_files = 0_usize;
     let mut failed = Vec::new();
@@ -505,7 +506,13 @@ pub fn land(
         }
         left_out.extend(unread);
         let counts = match sink {
-            Sink::Folder(root) => copy_into(tree, &entries, root, place, lander)?,
+            Sink::Folder(root) => {
+                let log = match &copies {
+                    Some(log) => log,
+                    None => copies.insert(CopyLog::load(place, lander, root)?),
+                };
+                copy_into(tree, &entries, root, place, lander, log)?
+            }
             Sink::Upload(under) => upload(tree, &entries, under, lander)?,
         };
         let failed_here = std::mem::take(
@@ -587,6 +594,39 @@ fn written_by_others(place: &Place, source: &str, invocation: &str) -> Result<BT
     Ok(paths)
 }
 
+/// Read the run's undo record once for all the selected folders. Only a
+/// matching path and digest can credit an existing file to this run.
+struct CopyLog {
+    field: String,
+    previous: BTreeMap<PathBuf, String>,
+    written: Mutex<Written>,
+}
+
+impl CopyLog {
+    fn load(place: &Place, lander: &Lander<'_>, root: &Path) -> Result<Self> {
+        let field = written_field(&lander.invocation().id);
+        let written = place
+            .field::<Written>(lander.source(), &field)?
+            .unwrap_or_else(|| Written {
+                root: root.to_path_buf(),
+                files: Vec::new(),
+            });
+        let previous = written
+            .files
+            .iter()
+            .filter_map(|(proof, path)| match proof {
+                Proof::Digest(hash) => Some((path.clone(), hash.clone())),
+                Proof::SizeOnly(_) => None,
+            })
+            .collect();
+        Ok(Self {
+            field,
+            previous,
+            written: Mutex::new(written),
+        })
+    }
+}
+
 /// Copy `entries` into the mounted folder `root`, many at once.
 fn copy_into(
     tree: &dyn Tree,
@@ -594,21 +634,9 @@ fn copy_into(
     root: &Path,
     place: &Place,
     lander: &mut Lander<'_>,
+    log: &CopyLog,
 ) -> Result<Counts> {
     let counts = Counts::default();
-    let (source, field) = (
-        lander.source().to_owned(),
-        written_field(&lander.invocation().id),
-    );
-    // Undo empties folders up to `root` and no further.
-    let written = Mutex::new(
-        place
-            .field::<Written>(&source, &field)?
-            .unwrap_or_else(|| Written {
-                root: root.to_path_buf(),
-                files: Vec::new(),
-            }),
-    );
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
     let mut reported = (0_usize, 0_usize);
@@ -631,14 +659,14 @@ fn copy_into(
         // The last worker closes the channel. Claiming the last entry says
         // nothing about how long its contents will still take to arrive.
         let (running, finished) = std::sync::mpsc::channel::<()>();
-        let (stop, next, counts, written) = (&stop, &next, &counts, &written);
+        let (stop, next, counts) = (&stop, &next, &counts);
         for _ in 0..COPIES_AT_ONCE.min(entries.len()) {
             let worker = running.clone();
             scope.spawn(move || {
                 while !stop.load(Ordering::Relaxed) {
                     let at = next.fetch_add(1, Ordering::Relaxed);
                     let Some(entry) = entries.get(at) else { break };
-                    copy_one(tree, entry, root, counts, written, stop);
+                    copy_one(tree, entry, root, counts, log, stop);
                 }
                 drop(worker);
             });
@@ -661,10 +689,11 @@ fn copy_into(
     // Always keep the undo record for files already published, even when
     // reporting progress failed while the workers were finishing.
     place.keep_field(
-        &source,
-        &field,
-        &written
-            .into_inner()
+        lander.source(),
+        &log.field,
+        &*log
+            .written
+            .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner),
     )?;
     progress?;
@@ -724,12 +753,12 @@ fn copy_one(
     entry: &Entry,
     root: &Path,
     counts: &Counts,
-    written: &Mutex<Written>,
+    log: &CopyLog,
     stop: &AtomicBool,
 ) {
     match copy_new(tree, entry, root, stop) {
-        Ok(Some((path, hash, bytes))) => {
-            written
+        Ok(CopyOutcome::Created(path, hash, bytes)) => {
+            log.written
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .files
@@ -737,8 +766,16 @@ fn copy_one(
             counts.copied.fetch_add(1, Ordering::Relaxed);
             counts.bytes.fetch_add(bytes, Ordering::Relaxed);
         }
-        Ok(None) => {
-            counts.already.fetch_add(1, Ordering::Relaxed);
+        Ok(CopyOutcome::Existing(path, hash)) => {
+            if log
+                .previous
+                .get(&path)
+                .is_some_and(|digest| digest == hash.to_hex().as_str())
+            {
+                counts.copied.fetch_add(1, Ordering::Relaxed);
+            } else {
+                counts.already.fetch_add(1, Ordering::Relaxed);
+            }
         }
         Err(error) => counts.fail(entry, &error),
     }
@@ -773,14 +810,14 @@ fn destination_parent(path: &Path) -> Result<std::sync::Arc<PinnedDirectory>> {
     Ok(dir)
 }
 
+enum CopyOutcome {
+    Created(PathBuf, blake3::Hash, u64),
+    Existing(PathBuf, blake3::Hash),
+}
+
 /// Publish a whole file once. A name taken during the copy gets the same content check as
 /// one present from the start, without reading the source a second time.
-fn copy_new(
-    tree: &dyn Tree,
-    entry: &Entry,
-    root: &Path,
-    stop: &AtomicBool,
-) -> Result<Option<(PathBuf, blake3::Hash, u64)>> {
+fn copy_new(tree: &dyn Tree, entry: &Entry, root: &Path, stop: &AtomicBool) -> Result<CopyOutcome> {
     let relative = Path::new(&entry.path);
     if !relative
         .components()
@@ -817,7 +854,7 @@ fn copy_new(
             },
         )?;
         if hash.finalize() == existing {
-            return Ok(None);
+            return Ok(CopyOutcome::Existing(to, existing));
         }
     } else {
         let result = tilo_files::native::atomic::create_private_streaming(&to, |file| {
@@ -837,10 +874,11 @@ fn copy_new(
             dir.validate()
         });
         match result {
-            Ok(()) => return Ok(Some((to, hash.finalize(), hash.count()))),
+            Ok(()) => return Ok(CopyOutcome::Created(to, hash.finalize(), hash.count())),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                if existing()? == hash.finalize() {
-                    return Ok(None);
+                let existing = existing()?;
+                if existing == hash.finalize() {
+                    return Ok(CopyOutcome::Existing(to, existing));
                 }
             }
             Err(e) => return Err(e.into()),
