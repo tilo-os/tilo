@@ -1,6 +1,6 @@
 use vello::kurbo::{Point, Rect};
 
-use super::{Anchor, Drawing, Ink, Shape, Weight};
+use super::{Anchor, Drawing, Ink, Meaning, Shape, Weight};
 use tilo_clock::time::Duration;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::{component::PropType, component::Value};
@@ -285,6 +285,24 @@ tilo_test_env::scenario! {
             state,
             button: MouseButton::Left,
         };
+
+        // Artwork inside a card leaves the enclosing control its entire click.
+        let mut preview = Drawing {
+            rect: drawing.rect,
+            meaning: Meaning::Decoration,
+            ..Drawing::default()
+        };
+        for button in [MouseButton::Left, MouseButton::Middle] {
+            let input = |state| WindowEvent::MouseInput {
+                device_id: DeviceId::dummy(),
+                state,
+                button,
+            };
+            assert!(!preview.gesture(&moved(50.0, 25.0), 1.0));
+            assert!(!preview.gesture(&input(ElementState::Pressed), 1.0));
+            assert!(!preview.gesture(&moved(51.0, 25.0), 1.0));
+            assert!(!preview.gesture(&input(ElementState::Released), 1.0));
+        }
 
         // A pointer move inside reports its place as fractions of the box.
         assert!(!drawing.gesture(&moved(50.0, 25.0), 1.0));

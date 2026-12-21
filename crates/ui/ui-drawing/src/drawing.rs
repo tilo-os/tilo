@@ -1151,6 +1151,20 @@ impl Drawing {
                 button: MouseButton::Left,
                 ..
             } if self.rect.contains(self.drag.cursor) => {
+                // A preview inside a card must leave both halves of the click
+                // to the card. Holding a passive drawing swallows the release.
+                if self.on_press.is_none()
+                    && self.on_press_at.is_none()
+                    && self.on_drag_start.is_none()
+                    && self.on_drag.is_none()
+                    && self.on_drag_at.is_none()
+                    && self.on_drag_end.is_none()
+                    && self.on_drag_cancel.is_none()
+                    && self.on_release_at.is_none()
+                    && self.on_pen.is_none()
+                {
+                    return false;
+                }
                 self.drag.held = Some(self.rect);
                 self.dirty |= self.resize_side().is_some();
                 let (x, y) = Self::fraction(self.rect, self.drag.cursor);
@@ -1173,6 +1187,12 @@ impl Drawing {
                 button: MouseButton::Middle,
                 ..
             } if self.rect.contains(self.drag.cursor) => {
+                if self.on_pan_start.is_none()
+                    && self.on_pan_at.is_none()
+                    && self.on_pan_end.is_none()
+                {
+                    return false;
+                }
                 self.panning = true;
                 let (x, y) = Self::fraction(self.rect, self.drag.cursor);
                 if let Some(start) = self.on_pan_start.as_mut() {
