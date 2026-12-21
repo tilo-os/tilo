@@ -1349,6 +1349,20 @@ impl Apps {
         self.launched.process_of(pid)
     }
 
+    /// The app whose sandbox issued a file request. The registered process is
+    /// the launcher, and the actual file descriptor can be used by its child.
+    /// Identify that launch without giving the child its own instance line.
+    pub(crate) fn hosted_file_app(&self, pid: u32) -> Option<(String, String)> {
+        match self.launched.recorded_above(pid)?.1 {
+            ProcessOf::Started {
+                app,
+                workspace,
+                own: true,
+            } => Some((app, workspace)),
+            _ => None,
+        }
+    }
+
     /// Record `pid` as the process this runtime started to run `app` in `workspace`, so a
     /// connection from it is admitted as that app: a tilolang instance, an origin connector or a
     /// task's host.

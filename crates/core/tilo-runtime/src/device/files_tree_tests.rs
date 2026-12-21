@@ -136,6 +136,17 @@ async fn daemon(
         &socket,
         &own,
         daemons,
+        {
+            let workspace = site.workspace.clone();
+            Arc::new(move |pid| match pid {
+                601 => Some(("so.tilo.contacts".to_owned(), workspace.clone())),
+                602 => Some((
+                    "so.tilo.contacts".to_owned(),
+                    "another workspace".to_owned(),
+                )),
+                _ => None,
+            })
+        },
         dir.join("identity.sock"),
         (hex::encode(person), device),
     )
@@ -1235,6 +1246,14 @@ async fn a_file_a_mount_writes_is_in_the_workspace_folder_reading() {
         }
     })
     .await;
+    // Only live assignments in the workspace that opened this connection
+    // can identify a writer, even for the same app on the same device.
+    assert_eq!(
+        mount.service.hosted_app(601).await.as_deref(),
+        Some("so.tilo.contacts")
+    );
+    assert_eq!(mount.service.hosted_app(602).await, None);
+    assert_eq!(mount.service.hosted_app(603).await, None);
     assert!(
         mount.holds("walk.md"),
         "the tree holds the file at its root"

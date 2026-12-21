@@ -131,34 +131,7 @@ impl WriterResolver {
     /// started after it is not the one that asked, but one its id was given to again, and is
     /// [`Writer::Unnamed`].
     pub fn resolve_asked(&self, pid: u32, account: Option<u32>, asked: Option<u64>) -> Writer {
-        let Some(status) = self.read_proc(pid, "status") else {
-            return Writer::Unnamed;
-        };
-        // The thread's own start: a thread started in an old process may hold a given-out id.
-        let thread = asked.map(|_| self.read_proc(pid, "stat").as_deref().and_then(parse_stat));
-        if let (Some(asked), Some(thread)) = (asked, &thread)
-            && thread.as_ref().is_none_or(|stat| stat.start > asked)
-        {
-            return Writer::Unnamed;
-        }
-        let thread_id = pid;
-        let field = |name: &str| status.lines().find_map(|line| line.strip_prefix(name));
-        if let Some(account) = account {
-            // The filesystem uid, last of the four: the one the kernel checks file access by.
-            let uid: Option<u32> =
-                field("Uid:").and_then(|uids| uids.split_whitespace().nth(3)?.parse().ok());
-            if uid != Some(account) {
-                return Writer::Unnamed;
-            }
-        }
-        let pid = field("Tgid:")
-            .and_then(|tgid| tgid.trim().parse().ok())
-            .unwrap_or(pid);
-        let stat = match thread {
-            Some(Some(stat)) if pid == thread_id => Some(stat),
-            _ => self.read_proc(pid, "stat").as_deref().and_then(parse_stat),
-        };
-        let Some(stat) = stat else {
+        let Some((pid, stat)) = self.process(pid, account, asked) else {
             return Writer::Unnamed;
         };
         let key = (pid, stat.start);
@@ -180,6 +153,59 @@ impl WriterResolver {
         }
         remembered.insert(key, writer.clone());
         writer
+    }
+
+    /// An app on the device's apps account has either a launch scope or a
+    /// process the daemon assigned to it. Never cache an assignment: a spare
+    /// starts with no app, and a launch can end while its process still runs.
+    pub(crate) fn hosted(
+        &self,
+        thread: u32,
+        uid: u32,
+        asked: Option<u64>,
+        assignment: impl FnOnce(u32) -> Option<String>,
+    ) -> Writer {
+        let Some((pid, stat)) = self.process(thread, Some(uid), asked) else {
+            return Writer::Unnamed;
+        };
+        let Some(id) = self.app_of(pid).or_else(|| assignment(pid)) else {
+            return Writer::Unnamed;
+        };
+        // Resolving a launch can cross a socket. Check the thread and its
+        // process again before accepting the answer.
+        match self.process(thread, Some(uid), asked) {
+            Some((group, now)) if group == pid && now.start == stat.start => Writer::App { id },
+            _ => Writer::Unnamed,
+        }
+    }
+
+    fn process(&self, pid: u32, account: Option<u32>, asked: Option<u64>) -> Option<(u32, Stat)> {
+        let status = self.read_proc(pid, "status")?;
+        // The thread's own start: a thread started in an old process may hold a given-out id.
+        let thread = asked.map(|_| self.read_proc(pid, "stat").as_deref().and_then(parse_stat));
+        if let (Some(asked), Some(thread)) = (asked, &thread)
+            && thread.as_ref().is_none_or(|stat| stat.start > asked)
+        {
+            return None;
+        }
+        let thread_id = pid;
+        let field = |name: &str| status.lines().find_map(|line| line.strip_prefix(name));
+        if let Some(account) = account {
+            // The filesystem uid, last of the four: the one the kernel checks file access by.
+            let uid: Option<u32> =
+                field("Uid:").and_then(|uids| uids.split_whitespace().nth(3)?.parse().ok());
+            if uid != Some(account) {
+                return None;
+            }
+        }
+        let pid = field("Tgid:")
+            .and_then(|tgid| tgid.trim().parse().ok())
+            .unwrap_or(pid);
+        let stat = match thread {
+            Some(Some(stat)) if pid == thread_id => Some(stat),
+            _ => self.read_proc(pid, "stat").as_deref().and_then(parse_stat),
+        };
+        Some((pid, stat?))
     }
 
     /// The Tilo app the thread or process `pid` was launched as, by its scope alone: `None` for

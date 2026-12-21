@@ -45,6 +45,7 @@ pub(crate) fn serve(
     path: &Path,
     workspaces: &Arc<ServiceWorkspaces>,
     daemons: Arc<Daemons>,
+    hosted_app: socket::HostedApp,
     identity: PathBuf,
     (person, device): (String, [u8; 32]),
 ) -> Option<FilesTree> {
@@ -116,6 +117,7 @@ pub(crate) fn serve(
         Arc::new(|_, _| true),
         Offers {
             daemons,
+            hosted_app,
             keys,
             access,
             policy,

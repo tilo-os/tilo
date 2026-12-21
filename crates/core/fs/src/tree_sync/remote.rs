@@ -53,7 +53,7 @@ pub const FRAMING: wire_frame::Framing = wire_frame::Framing::little_endian(64 <
 /// reads through are the same build, and two of different builds refuse each other rather than
 /// read each other's frames in a layout neither meant. A change to any frame both sides send
 /// moves it.
-pub const WIRE: u32 = 2;
+pub const WIRE: u32 = 3;
 
 /// What the daemon asks the session.
 #[derive(Debug, Serialize, Deserialize)]
@@ -102,6 +102,8 @@ pub enum Ask {
     /// The first frame: the workspace whose tree this connection syncs, and the folder protocol
     /// this build speaks ([`WIRE`]), which the service refuses when it speaks another.
     HelloAt { workspace: String, wire: u32 },
+    /// Which app the daemon started in this tree's workspace for this process.
+    HostedApp { id: u64, pid: u32 },
 }
 
 /// What the session tells the daemon.
@@ -176,6 +178,11 @@ pub enum Told {
     /// The policy of the workspace the session shows, with its id (JSON): what the apps the
     /// device hosts are decided by on the mount ([`crate::admission::ToldPolicy`]).
     Policy(String),
+    /// A live launch in this workspace, or none. Never a file permission.
+    HostedApp {
+        id: u64,
+        app: Option<String>,
+    },
 }
 
 /// Hold `workspace`'s tree, kept in `kept_at` between runs, as the device whose key is `device`
@@ -387,6 +394,24 @@ impl Service {
     #[must_use]
     pub fn policy(&self) -> Arc<crate::admission::ToldPolicy> {
         Arc::clone(&self.link.policy)
+    }
+
+    /// Ask the device which app a process runs now. A spare can acquire a
+    /// launch after it starts, so its process id alone is never a cached answer.
+    pub async fn hosted_app(&self, pid: u32) -> Option<String> {
+        let mut request = 0;
+        let answer = self.link.ask(|id| {
+            request = id;
+            Ask::HostedApp { id, pid }
+        })?;
+        if let Ok(Ok(Told::HostedApp { app, .. })) =
+            tokio::time::timeout(Duration::from_secs(2), answer).await
+        {
+            app
+        } else {
+            self.link.waiting.lock_recover().remove(&request);
+            None
+        }
     }
 
     /// Say that this mount is done with the workspace for good (it is unmounted, or the person
@@ -628,6 +653,7 @@ impl Link {
             | Told::Written { id, .. }
             | Told::Served { id, .. }
             | Told::Content { id, .. }
+            | Told::HostedApp { id, .. }
             | Told::Keys { id, .. }
             | Told::Goodbye { id } => *id,
         };

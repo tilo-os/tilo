@@ -2311,6 +2311,7 @@ tilo_test_env::scenario! {
             }),
             "a connector or a task's host is not the app's own tilolang process"
         );
+        assert_eq!(apps.hosted_file_app(pid), None);
         assert!(apps.launched.record_own_tilolang(pid, VIEWER, WORKSPACE));
         assert!(
             matches!(
@@ -2329,6 +2330,21 @@ tilo_test_env::scenario! {
             None,
             "a process the daemon did not start itself is no app"
         );
+        assert_eq!(apps.hosted_file_app(below.id()), None);
+        // The launcher and the child using the chosen file need not have
+        // the same pid. The child remains an ordinary descendant.
+        let launcher = std::process::id();
+        assert!(apps.launched.record_own_tilolang(launcher, VIEWER, WORKSPACE));
+        assert_eq!(
+            apps.hosted_file_app(below.id()),
+            Some((VIEWER.to_owned(), WORKSPACE.to_owned()))
+        );
+        assert!(matches!(
+            apps.process_of(below.id()),
+            Some(super::ProcessOf::Started { own: false, .. })
+        ));
+        apps.forget_started(launcher);
+        assert_eq!(apps.hosted_file_app(below.id()), None);
         below.kill().unwrap();
         below.wait().unwrap();
         apps.forget_started(pid);

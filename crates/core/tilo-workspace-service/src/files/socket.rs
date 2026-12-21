@@ -41,6 +41,9 @@ pub type Keys = Arc<
         + Sync,
 >;
 
+/// The device's live record of the app and workspace of a hosted process.
+pub type HostedApp = Arc<dyn Fn(u32) -> Option<(String, String)> + Send + Sync>;
+
 /// What the service offers an admitted connection beside its tree.
 #[derive(Clone)]
 pub struct Offers {
@@ -48,6 +51,8 @@ pub struct Offers {
     pub daemons: Arc<Daemons>,
     /// The keys of a workspace's tree.
     pub keys: Keys,
+    /// Identifies a hosted process. The mount checks the app's grants separately.
+    pub hosted_app: HostedApp,
     /// The capability list (JSON) the mounts enforce, as the workspaces' member lists and the
     /// shell's grants decide it now; `None` until decided.
     pub access: watch::Receiver<Option<String>>,
@@ -311,6 +316,7 @@ async fn serve_one(
         workspace,
         source: Arc::new(source),
         keys: offers.keys,
+        hosted_app: offers.hosted_app,
         folders: folders.clone(),
         shown: offers.shown,
         written,
@@ -497,6 +503,7 @@ struct Connection {
     /// The workspace as the source of the bytes the daemon lacks.
     source: Arc<super::WorkspaceSource>,
     keys: Keys,
+    hosted_app: HostedApp,
     folders: super::Folders,
     /// The workspace this device's session shows, told to the mount as it changes.
     shown: watch::Receiver<Option<String>>,
@@ -613,6 +620,20 @@ impl Connection {
         tell_peer(&self.copy, &self.named, &self.told, &self.tell, always);
     }
 
+    /// Reading the launcher's process tree can block. Keep serving file
+    /// requests while the device checks this mount's workspace.
+    fn send_hosted_app(&self, id: u64, pid: u32) {
+        let launch = Arc::clone(&self.hosted_app);
+        let workspace = self.copy.name.clone();
+        let tell = self.tell.clone();
+        tokio::task::spawn_blocking(move || {
+            let app = launch(pid)
+                .filter(|(_, held)| *held == workspace)
+                .map(|(app, _)| app);
+            let _ = tell.send(Told::HostedApp { id, app });
+        });
+    }
+
     /// Answer ask `id` with the keys of this connection's workspace, once they are handed over.
     fn send_keys(&self, id: u64) {
         let (keys, tell) = ((self.keys)(self.workspace), self.tell.clone());
@@ -658,6 +679,7 @@ impl Connection {
             Ask::Shown => {
                 let _ = self.tell.send(Told::Shown(self.shown.borrow().clone()));
             }
+            Ask::HostedApp { id, pid } => self.send_hosted_app(id, pid),
             Ask::Open(chunk) => {
                 self.name(chunk);
                 self.copy.open(chunk);

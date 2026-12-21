@@ -50,6 +50,46 @@ impl Procs {
     }
 }
 
+#[test]
+fn a_hosted_thread_needs_a_live_assignment_and_the_same_process_after_lookup() {
+    let procs = Procs::new();
+    procs.spawn(600, 1, 1, false, "/");
+    procs.spawn(601, 1, 2, false, "/");
+    let status = procs.root().join("601/status");
+    let thread = std::fs::read_to_string(&status).unwrap();
+    std::fs::write(status, thread.replace("Tgid:\t601", "Tgid:\t600")).unwrap();
+    let resolver = procs.resolver();
+    let assigned = |pid| {
+        assert_eq!(pid, 600);
+        Some("so.tilo.contacts".to_owned())
+    };
+    assert_eq!(
+        resolver.hosted(601, ACCOUNT, Some(3), |_| None),
+        Writer::Unnamed
+    );
+    assert_eq!(
+        resolver.hosted(601, ACCOUNT, Some(3), assigned),
+        Writer::App {
+            id: "so.tilo.contacts".to_owned()
+        }
+    );
+    assert_eq!(
+        resolver.hosted(601, ACCOUNT, Some(3), |_| None),
+        Writer::Unnamed
+    );
+    assert_eq!(
+        resolver.hosted(601, ACCOUNT + 1, Some(3), assigned),
+        Writer::Unnamed
+    );
+    assert_eq!(
+        resolver.hosted(601, ACCOUNT, Some(3), |pid| {
+            procs.spawn(pid, 1, 4, false, "/");
+            assigned(pid)
+        }),
+        Writer::Unnamed
+    );
+}
+
 tilo_test_env::scenario! {
     fn a_write_is_named_for_the_app_or_person_its_process_acts_for;
 

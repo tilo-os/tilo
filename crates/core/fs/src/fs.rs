@@ -764,6 +764,8 @@ pub struct QuickFS {
     actor: Option<fs_protocol::FileActor>,
     /// Who writes, from the process each request names ([`crate::writer`]).
     writers: Option<Arc<crate::writer::WriterResolver>>,
+    #[cfg(feature = "tree-sync")]
+    tree_service: Option<crate::tree_sync::remote::Service>,
     /// Whether the workspace takes a file action from that writer ([`crate::admission`]).
     admission: Option<Arc<crate::admission::FileAdmission>>,
     prepare_content: Option<Arc<ReserveContent>>,
@@ -846,6 +848,8 @@ impl QuickFS {
 
             actor: None,
             writers: None,
+            #[cfg(feature = "tree-sync")]
+            tree_service: None,
             admission: None,
             prepare_content: None,
             written: None,
@@ -2265,6 +2269,21 @@ impl QuickFS {
         self
     }
 
+    /// The same device connection supplies the mount's policy, hosted
+    /// launches and destination for written versions.
+    #[cfg(feature = "tree-sync")]
+    #[must_use]
+    pub fn with_tree_service(
+        mut self,
+        service: crate::tree_sync::remote::Service,
+        apps: Option<(u32, u32)>,
+    ) -> Self {
+        self = self.with_hosted_apps(apps, &service.policy());
+        self.written = Some(service.written());
+        self.tree_service = Some(service);
+        self
+    }
+
     /// Name who writes from the process each request comes from: an agent session, a
     /// Tilo app, another program, or the person ([`crate::writer`]).
     #[must_use]
@@ -2337,6 +2356,26 @@ impl QuickFS {
         self.apps.map(|(uid, _)| uid).filter(|&uid| uid != 0)
     }
 
+    fn hosted_writer(
+        &self,
+        writers: &crate::writer::WriterResolver,
+        pid: u32,
+        uid: u32,
+        asked: Option<u64>,
+    ) -> crate::writer::Writer {
+        if self.admission.is_none() {
+            return crate::writer::Writer::Unnamed;
+        }
+        writers.hosted(pid, uid, asked, |group| {
+            #[cfg(feature = "tree-sync")]
+            if let Some(service) = &self.tree_service {
+                return self.hydrator.block_on(service.hosted_app(group));
+            }
+            let _ = group;
+            None
+        })
+    }
+
     /// Who the process `caller` names writes for.
     ///
     /// # Errors
@@ -2353,23 +2392,17 @@ impl QuickFS {
         };
         let account = self.account().ok_or(libc::EACCES)?;
         let apps = self.apps_uid();
-        // An app the device's app host runs writes as the app its launch is named, decided by
-        // what decides apps here, or not at all.
-        let hosted = |writer: crate::writer::Writer| match writer {
-            crate::writer::Writer::App { .. } if self.admission.is_some() => writer,
-            _ => crate::writer::Writer::Unnamed,
-        };
         // The kernel's header names the account of a request it sends with one; the process
         // table, read for the process, names it for one it sends with none.
         let writer = match uid {
             Some(uid) if uid == account => writers.resolve_asked(pid, None, asked),
             // The app's process is its account's still, and started before it asked: a process
             // id given out again names no app.
-            Some(uid) if Some(uid) == apps => hosted(writers.resolve_asked(pid, Some(uid), asked)),
+            Some(uid) if Some(uid) == apps => self.hosted_writer(writers, pid, uid, asked),
             Some(_) => return Err(libc::EACCES),
             None => match (writers.resolve(pid, Some(account)), apps) {
                 (crate::writer::Writer::Unnamed, Some(apps)) => {
-                    hosted(writers.resolve(pid, Some(apps)))
+                    self.hosted_writer(writers, pid, apps, None)
                 }
                 (writer, _) => writer,
             },
@@ -2568,11 +2601,11 @@ impl QuickFS {
         let _timing = OpTimer::new("app-read");
         // The account was answered for already, from the kernel's header; an app's process is
         // that account's still, and started before it asked.
-        let writer = writers.resolve_asked(
-            caller.pid(),
-            hosted.then_some(caller.uid()),
-            Some(caller.asked),
-        );
+        let writer = if hosted {
+            self.hosted_writer(writers, caller.pid(), caller.uid(), Some(caller.asked))
+        } else {
+            writers.resolve_asked(caller.pid(), None, Some(caller.asked))
+        };
         match writer {
             crate::writer::Writer::App { .. } => {}
             crate::writer::Writer::Unnamed => return Err(libc::EACCES),

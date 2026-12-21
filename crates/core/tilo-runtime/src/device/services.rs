@@ -4211,6 +4211,10 @@ impl Daemon {
                 .join(tilo_device_identity::login::FILES_TREE_SOCKET),
             &workspaces,
             files_daemons,
+            {
+                let apps = Arc::downgrade(&apps);
+                Arc::new(move |pid| apps.upgrade()?.hosted_file_app(pid))
+            },
             identity_socket.clone(),
             (actor.clone(), identity.key.verifying_key().to_bytes()),
         );

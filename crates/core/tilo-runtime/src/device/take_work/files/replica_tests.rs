@@ -467,6 +467,7 @@ fn a_refused_folder_protocol_ends_the_connection() {
         &socket,
         &writer,
         daemons,
+        Arc::new(|_| None),
         root.join("identity.sock"),
         (hex::encode(person), cert.device_public_key),
     )

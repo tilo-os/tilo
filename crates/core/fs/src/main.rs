@@ -817,12 +817,7 @@ async fn serve(
             availability,
             eviction_queue,
             actor: mount_actor,
-            written: service
-                .as_ref()
-                .map(tilo_fs::tree_sync::remote::Service::written),
-            apps_policy: service
-                .as_ref()
-                .map_or_else(Arc::default, tilo_fs::tree_sync::remote::Service::policy),
+            service: service.clone(),
         },
     )
     .await?;

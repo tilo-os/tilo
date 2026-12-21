@@ -61,12 +61,7 @@ pub(super) struct MountServices {
     pub(super) availability: Option<Arc<Mutex<tilo_fs::AvailabilityRegistry>>>,
     pub(super) eviction_queue: Option<Arc<tokio::sync::Mutex<tilo_fs::eviction::EvictionQueue>>>,
     pub(super) actor: Option<fs_protocol::FileActor>,
-    /// Told each version written through the mount: the session, which pushes it to the device
-    /// serving the workspace.
-    pub(super) written: Option<Arc<tilo_fs::WrittenContent>>,
-    /// The policy of the workspace the mount serves, as the device daemon tells it: what the
-    /// apps the device hosts are decided by.
-    pub(super) apps_policy: Arc<tilo_fs::admission::ToldPolicy>,
+    pub(super) service: Option<tilo_fs::tree_sync::remote::Service>,
 }
 
 #[allow(
@@ -96,8 +91,7 @@ pub(super) async fn run_mount(
         availability,
         eviction_queue,
         actor,
-        written,
-        apps_policy,
+        service,
     } = services;
     let content = Arc::clone(&hydrator.store);
     // Before anything is served: from here on a stop signal ends the mount through the final save
@@ -158,9 +152,17 @@ pub(super) async fn run_mount(
         Some(actor) => fs.with_actor(actor),
         None => fs,
     };
-    let fs = match written {
-        Some(written) => fs.with_written_content(written),
-        None => fs,
+    let apps = account_named(APPS_ACCOUNT);
+    if apps.is_none() {
+        eprintln!(
+            "{}: the device has no {APPS_ACCOUNT} account, so no app it hosts reaches the \
+             folder; apps the person's session runs still do.",
+            mount_point.display()
+        );
+    }
+    let fs = match service {
+        Some(service) => fs.with_tree_service(service, apps),
+        None => fs.with_hosted_apps(apps, &Arc::default()),
     };
     // Who writes, from the process each request comes from: an agent session, an app, another
     // program, or the person (the same resolver a computer's `tilo login` folder uses).
@@ -366,15 +368,7 @@ pub(super) async fn run_mount(
         // A mount point that cannot be read names root: the mount then answers nobody.
         None => Some(mount_point_owner(&mount_point).unwrap_or((0, 0))),
     };
-    let apps = account_named(APPS_ACCOUNT);
-    if apps.is_none() {
-        eprintln!(
-            "{}: the device has no {APPS_ACCOUNT} account, so no app it hosts reaches the \
-             folder; apps the person's session runs still do.",
-            mount_point.display()
-        );
-    }
-    let fs = fs.with_owner(owner).with_hosted_apps(apps, &apps_policy);
+    let fs = fs.with_owner(owner);
     // Only the account the files are presented as owned by asks anything of the mount.
     if fs.account().is_none() {
         eprintln!(
