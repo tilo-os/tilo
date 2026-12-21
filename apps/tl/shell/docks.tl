@@ -407,11 +407,16 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         // Count both halves of the tray for a centred run. Budget the
         // largest status group even when a device disconnects, so pins
         // stay still as readings arrive. Never remove a grip mid-drag.
-        let divider = not fitting and s.editing == "" and loose > 0 and tiles > loose
+        let divider = not fitting and loose > 0 and tiles > loose
         let lane = tiles.to_float() * (54.0 * s.dock_scale).max(52.0)
             + if divider { 20.0 } else { 0.0 }
         let spare = (span - lane) / if centered { 2.0 } else { 1.0 } - tray_room
+        let readings = 144.0 + 3.0 * space.rem
+        let expanded = spare >= readings
         let controls = tray and s.dock_status and not fitting and spare >= 48.0
+        // The host can lay out a narrower frame before this view receives
+        // its new span. Protect the controls still present in that frame.
+        let status_room = if not controls { 0.0 } else if expanded { readings } else { 48.0 }
         row(fill, gap: if fitting or centered { .none } else { .sibling }, align: .center) {
             // Balance the move and resize controls against the tray. Opening
             // the inspector must not move a centred app under the pointer.
@@ -426,10 +431,9 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                 stack(min: 6dp) {
                 }
             }
-            // Fixed tiles only lift within their inset. The chrome supplies
-            // the outer padding. Keep the extra clearance for the wave and
-            // for the resize rails in the desktop editor.
-            let clearance = if not s.dock_zoom and s.editing == "" { 8.0 } else { 16.0 }
+            // The editor grip fits the resting face. Reserve extra height
+            // only when the icons can grow beyond their inset.
+            let clearance = if s.dock_zoom { 16.0 } else { 8.0 }
             let extent = if space.compact {
                 1dp * (clearance + 48.0 * shown.max(1.0))
             } else if dock_button_size(s, .none) == .large {
@@ -487,7 +491,14 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                         }
                     }
                     if divider {
-                        dock_grip(s, preview)
+                        if s.editing == "" {
+                            dock_grip(s, preview)
+                        } else {
+                            // The editor moves the grip beside the handle. Keep
+                            // its slot so neither group shifts on entry.
+                            stack(min: 16dp) {
+                            }
+                        }
                     }
                     dock_running_tiles(s, running, front, preview: shown)
                     if compact_width == 0.0 and not held.is_empty() {
@@ -499,7 +510,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                 gap: if pack { .none } else if space.compact { .related } else { .tight },
                 align: .center,
                 distribute: .end,
-                min: if centered { tray_room * 1dp } else { 0dp },
+                min: if centered { (tray_room + status_room) * 1dp } else { 0dp },
                 fill: if centered { 1 } else { 0 },
             ) {
                 if not space.compact {
@@ -514,7 +525,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                     capture_status(true)
                 }
                 if controls {
-                    taskbar_status(spare >= 144.0 + 3.0 * space.rem)
+                    taskbar_status(expanded)
                 }
                 clock_or_news(fitting, bar_is_narrow(space.width), true, tight_tray: tight or pack)
             }

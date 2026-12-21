@@ -1069,26 +1069,45 @@ fn resizing_the_taskbar_keeps_shortcuts_centred_until_the_tray_needs_room() {
         tilo_ui_base::Theme::dark().with_reduce_motion(true),
     );
     settle(&mut shell);
-    for width in [960, 840, 610, 840] {
-        if width == 610 {
-            shell.harness.set_interaction_environment(
-                tilo_ui_base::interaction::InteractionEnvironment::TOUCH,
-            );
-        }
-        shell.harness.resize((width, 800)).unwrap();
-        settle(&mut shell);
-        let icons = dock(&shell);
-        assert_eq!(icons.len(), 6, "{width}: {icons:?}");
-        let left = icons[0].x0;
-        let right = icons[5].x1;
-        let settings = shell
+    let settings = |shell: &StagedWindow| {
+        shell
             .accessible()
             .into_iter()
             .find_map(|node| {
                 let rect = node.bounds?;
                 (node.name.as_deref() == Some("Edit desktop") && rect.y0 > 700.).then_some(rect)
             })
-            .expect("taskbar settings");
+            .expect("taskbar settings")
+    };
+    for width in [960, 840, 610, 840, 1280, 610] {
+        if width == 610 {
+            shell.harness.set_interaction_environment(
+                tilo_ui_base::interaction::InteractionEnvironment::TOUCH,
+            );
+        }
+        shell.harness.resize((width, 800)).unwrap();
+        // The first frame still carries the previous width's status controls.
+        // The scroll viewport must end before the tray, even when some icons
+        // temporarily lie beyond the clip.
+        let lane = shell
+            .harness
+            .targets()
+            .into_iter()
+            .find_map(|(path, rect)| {
+                (path.ends_with("/Scrollable[0]") && rect.y0 > 700. && rect.y1 > 760.)
+                    .then_some(rect)
+            })
+            .expect("taskbar scroll lane");
+        let tray = settings(&shell);
+        assert!(lane.x1 <= tray.x0, "{width}: {lane:?} {tray:?}");
+        // Deliver the new viewport to the shell before inspecting the layout
+        // it chooses for that size.
+        shell.exchange();
+        let icons = dock(&shell);
+        assert_eq!(icons.len(), 6, "{width}: {icons:?}");
+        let left = icons[0].x0;
+        let right = icons[5].x1;
+        let settings = settings(&shell);
         assert!(
             left >= 0. && right <= settings.x0,
             "{width}: {icons:?} {settings:?}"
@@ -1120,7 +1139,7 @@ fn editing_the_taskbar_keeps_pins_and_running_apps_in_place() {
     assert_eq!(preview.len(), editing.len());
     for (before, after) in editing.iter().zip(&preview) {
         assert!(
-            (before.center().x - after.center().x).abs() <= 1.0,
+            before.center().distance(after.center()) <= 1.0,
             "the editor shifted a shortcut: {before:?} to {after:?}"
         );
     }
