@@ -7602,6 +7602,15 @@ dialog.w-emoji-pane {
    run as a minimum so clipping lift at its edges never hides shortcuts
    from the scroll range. */
 .w-chrome-body .w-scroll.across:has(.w-magnify) > .w-row { min-width: max-content; }
+/* On touch, a shelf that fits is sortable. Only prepare the scrolling
+   shelf and its single row for a swipe, never a layer per shortcut.
+   Release them as soon as the row fits or a hover wave takes over. */
+@media (any-pointer: coarse) {
+  .w-chrome-body .w-scroll.strip.across:not([data-touch-sort],[data-wave-room],[data-sliding]):has(.w-drag-run[data-reorder] .w-magnify) {
+    will-change: scroll-position;
+    & > .w-row { will-change: transform; }
+  }
+}
 /* In an overflowing lane the transformed ends must not change the scroll
    range. Clip only along the run, leaving the wave free to rise. */
 .w-chrome-body .w-scroll:not([data-wave-room],[data-sliding]):has(.w-magnify) > :first-child {
