@@ -2,6 +2,7 @@
 """The CI builder's candidate policy: its recipe, the canaries that run inside each candidate
 (tools/ci/publish/ci-builder-canary.sh)."""
 
+from fnmatch import fnmatchcase
 import os
 from pathlib import Path
 import re
@@ -182,13 +183,20 @@ class BuilderCandidates(unittest.TestCase):
         for name in ('sign-ci-builder', 'sign-dev-ci-builder', 'publish-ci-builder'):
             self.assertIn(smoke_check, checks[name]['needs'], name)
         self.assertIn(tests_check, checks['sign-ci-builder']['needs'])
-        # The release key's token is issued to release tags alone, so the release
-        # signature applies there; a dispatch of main publishes the development one.
-        self.assertEqual(checks['sign-ci-builder']['on'], ['tag:v*'])
         for name in ('sign-dev-ci-builder', 'publish-ci-builder'):
             self.assertIn(tests_check, checks[name]['optional_needs'], name)
             self.assertNotIn(tests_check, checks[name]['needs'], name)
         self.assertIn('dispatch', checks['publish-ci-builder']['on'])
+
+    def test_only_version_tags_sign_the_release_builder(self):
+        checks = tomllib.loads((ROOT / 't.toml').read_text())['check']
+        triggers = next(c['on'] for c in checks if c['name'] == 'sign-ci-builder')
+        for pattern in triggers:
+            self.assertTrue(pattern.startswith('tag:v'), pattern)
+        for tag in ('v1.2.3', 'v1.2.3-rc.1'):
+            self.assertTrue(any(fnmatchcase(f'tag:{tag}', p) for p in triggers), tag)
+        for tag in ('vos-runtime-2026.12.21', 'vhosted-guest-2026.11.09', 'imager-v1.2.3'):
+            self.assertFalse(any(fnmatchcase(f'tag:{tag}', p) for p in triggers), tag)
 
     def test_windows_recipe_preserves_tooling_without_the_crypto_cli(self):
         builder = (ROOT / 'os/Containerfile.builder').read_text()
