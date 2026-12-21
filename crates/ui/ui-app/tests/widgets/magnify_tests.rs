@@ -1367,7 +1367,22 @@ fn a_dock_label_survives_crossing_the_gap_but_not_parking_in_it() {
                 assert!(driver.next_frame().is_none());
             });
         } else {
-            with_monotonic_time(at(40), || driver.hover_at(right.center().x, 4.0));
+            // Moving off the strip starts the exit immediately. The driver
+            // reports what was painted, including the departing caption.
+            with_monotonic_time(at(40), || {
+                driver.hover_at(right.center().x, 4.0);
+                assert_eq!(label(&driver).as_deref(), Some("Tile 3"));
+                assert!(driver.next_frame().is_some());
+            });
+            with_monotonic_time(at(60), || {
+                driver.poll_frame().expect("the caption animates out");
+                assert_eq!(label(&driver).as_deref(), Some("Tile 3"));
+            });
+            with_monotonic_time(at(260), || {
+                driver.poll_frame().expect("finish the exit");
+                assert!(driver.drawn_tooltip().is_none());
+            });
+            assert!(settle(&mut driver, &mut Vec::new()));
             assert!(driver.drawn_tooltip().is_none());
         }
     }
