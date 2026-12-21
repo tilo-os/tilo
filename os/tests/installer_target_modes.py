@@ -32,6 +32,9 @@ class InstallerTargetModeTests(unittest.TestCase):
                 uki.write_bytes(b'live installer')
                 old = uki.with_name('bootc_composefs-' + 'b' * 128 + '.efi')
                 old.write_bytes(b'old installed generation')
+                generation = root / 'image/usr/lib/tilo/generation'
+                generation.parent.mkdir(parents=True)
+                generation.write_text('42')
                 bundle = root / 'image/boot/tilo-target'
                 (bundle / 'predictions').mkdir(parents=True)
                 (bundle / 'tilo-target.efi').write_bytes(b'signed target bytes')
@@ -46,7 +49,8 @@ OFFLINE_TARGET=1
 OFFLINE_DEV_KEY=0
 die() { echo "$*" >&2; exit 1; }
 phase() { :; }
-fixture_preflight() { return 0; }
+development_vm_install() { return 1; }
+fixture_preflight() { [[ "$*" == "--skip-platform --generation 42" ]]; }
 fixture_cmdline() {
   case "$1" in
     show) printf 'root=tilo-auto rd.luks.options=tpm2-device=auto,fido2-device=auto tilo.mode=normal systemd.mount-extra=LABEL=TILO_BOOT:/boot:ext4:ro,nosuid,nodev,noexec composefs=%s\\n' "$FIXTURE_DIGEST" ;;
@@ -57,6 +61,7 @@ fixture_cmdline() {
 # The installed image's root, as the target's composefs repository mounts it.
 mount_installed_image() { INSTALLED_IMAGE_ROOT="$FIXTURE_IMAGE"; }
 unmount_installed_image() { INSTALLED_IMAGE_ROOT=""; }
+''' + SOURCE[SOURCE.index('check_target_cmdline() {'):SOURCE.index('\nselect_install_source\n')] + '''
 promote_target_uki() {\n''' + body + '\n}\npromote_target_uki "$FIXTURE_ESP"\n'
                 env = dict(os.environ, FIXTURE_IMAGE=str(root / 'image'), FIXTURE_ESP=str(esp), FIXTURE_DIGEST='a' * 128)
                 result = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True)

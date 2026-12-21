@@ -11,24 +11,13 @@ INSTALL = (Path(__file__).resolve().parents[1] / "usr/libexec/tilo-install").rea
 
 
 class InstallSourceTest(unittest.TestCase):
-    def test_the_source_follows_the_reviewed_preparation(self):
-        preflight = INSTALL.index("validate_disk_identity\n\nif [ \"$GUIDED_ALONGSIDE\"", INSTALL.index("if [ \"$PREFLIGHT_ALONGSIDE\""))
-        guided = INSTALL.index('GUIDED_RESULT="$("$GUIDED_PARTITION"')
-        prepare = INSTALL.index('PREP="$("$DISK_ENCRYPT" prepare-partition')
-        source = INSTALL.index('  select_install_source\n', prepare)
-        install = INSTALL.index('  bootc_install_to \\\n', source)
-        self.assertLess(preflight, guided)
-        self.assertLess(guided, prepare)
-        self.assertLess(prepare, source)
-        self.assertLess(source, install)
-        selection = INSTALL.split('select_install_source() {', 1)[1].split('\n}', 1)[0]
-        self.assertIn('validate_disk_identity', selection)
-
     def test_untrusted_media_stop_before_the_first_disk_change(self):
         # Run the backend through its first disk boundary in an isolated tree.
         start = INSTALL.index("OFFLINE_TARGET=0")
         stop = INSTALL.index('GUIDED_RESULT="$(')
-        before = INSTALL[start:stop].split("validate_disk_identity\n", 1)[0]
+        before, boundary, _ = INSTALL[start:stop].partition("validate_disk_identity\n")
+        self.assertTrue(boundary)
+        self.assertLess(stop, INSTALL.index('PREP="$("$DISK_ENCRYPT" prepare-partition'))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             marker = root / "unverified-vm-install"
@@ -41,17 +30,36 @@ class InstallSourceTest(unittest.TestCase):
             source = source.replace("/usr/libexec/tilo-installer-offline-target", "offline_target")
             script = """set -eu
 phase() { :; }
+step() { :; }
 die() { echo "$*" >&2; exit 1; }
-offline_target() { return 1; }
+offline_target() {
+  case "$1" in
+    verify) test -n "$cmdline" ;;
+    receipt) echo UPDATE_ORIGIN=fixture ;;
+    import) printf "%064d" 1 ;;
+  esac
+}
+podman() { echo "$cmdline"; }
+cmdline=$1
 """ + source + "echo disk-boundary"
-            def check():
-                return subprocess.run(["bash", "-c", script], text=True, capture_output=True)
+            def check(cmdline=""):
+                return subprocess.run(["bash", "-c", script, "preflight", cmdline], text=True, capture_output=True)
 
             self.assertEqual(check().stdout.strip(), "disk-boundary")
             pin.touch()
             missing = check()
             self.assertIn("failed verification", missing.stderr)
             self.assertNotIn("disk-boundary", missing.stdout)
+            base = "root=tilo-auto composefs=" + "a" * 128
+            mount = "systemd.mount-extra=LABEL=TILO_BOOT:/boot:ext4:ro,nosuid,nodev,noexec"
+            valid = f"{base} {mount}"
+            for invalid in (base, f"{valid} {mount}", f"{valid} tilo.install", f"{valid} root=other"):
+                refused = check(invalid)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertNotIn("disk-boundary", refused.stdout)
+            accepted = check(valid)
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
+            self.assertEqual(accepted.stdout.strip(), "disk-boundary")
             pin.unlink()
             marker.touch()
             refused = check()
@@ -69,7 +77,7 @@ offline_target() { return 1; }
         selection = INSTALL.split('select_install_source() {', 1)[1].split('\n}', 1)[0]
         self.assertIn('BOOTC_SOURCE_ARGS=(--source-booted)', selection)
         self.assertNotIn('copy-to-storage', INSTALL)
-        self.assertNotIn('podman run', INSTALL)
+        self.assertNotIn('podman run', selection)
         runner = INSTALL.split('bootc_install_to() {', 1)[1].split('\n}', 1)[0]
         self.assertIn('unshare --mount --propagation slave', runner)
         self.assertIn('"${BOOTC[@]}" install to-filesystem "${BOOTC_SOURCE_ARGS[@]}"', runner)

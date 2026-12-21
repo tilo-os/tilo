@@ -395,6 +395,13 @@ The checks run `tools/ci/publish/os-release.sh` in stages:
   nested virtualization out of the image import and disk installation.
   Signing requires both steps. Hardware-specific kernels need their own
   device trees and cannot be booted on the generic virtual machine.
+- For encrypted installs, `prepare-install` keeps the ordinary boot entry
+  intact and prepares a second UKI under `/boot/tilo-target`. Both identify
+  the same composefs tree. The second also mounts the partition labelled
+  `TILO_BOOT` at `/boot`. Its command line is part of the PCR 11 measurement.
+  The installer checks the signed target before changing partitions, then
+  verifies the copy on the EFI system partition against the installed
+  generation. The live medium and the installed OS can be different generations.
 - `sign-boot` signs every UKI with the EFI key and the target's PCR 11
   prediction for its generation with the PCR authority, both in KMS
   (tools/signing/boot-signer.sh), over what the seal left: no code of the image runs while

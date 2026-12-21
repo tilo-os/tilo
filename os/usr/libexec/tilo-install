@@ -1175,6 +1175,56 @@ if [ "$OFFLINE_TARGET" -eq 0 ] && [ -f /usr/share/tilo/unverified-vm-install ] \
   die "This test image needs a Tilo installation test VM. Use a signed installer for this computer. No partitions were changed."
 fi
 
+# What bootc installs from. A preloaded offline target is authenticated and
+# imported into local container storage, which bootc reads it from. Otherwise
+# bootc copies the image this medium booted out of its own composefs repository
+# into the target's as it is stored (--source-booted): the image is written to
+# the target once, and the deployment records the booted image's own manifest.
+BOOTC_SOURCE_ARGS=()
+select_install_source() {
+  phase image-storage
+  if [ "$OFFLINE_TARGET" -ne 0 ]; then
+    step "Importing the selected offline Tilo target"
+    LOCAL_IMG="$(/usr/libexec/tilo-installer-offline-target import)" \
+      || die "offline target import or embedded update origin failed"
+    [[ "$LOCAL_IMG" =~ ^(sha256:)?[0-9a-f]{64}$ ]] \
+      || die "offline target did not resolve to an immutable image ID"
+    BOOTC_SOURCE_ARGS=(--source-imgref "containers-storage:$LOCAL_IMG")
+  else
+    BOOTC_SOURCE_ARGS=(--source-booted)
+  fi
+}
+
+# Check the same contract on the imported image before touching the disk
+# and on the actual ESP copy before promoting it.
+check_target_cmdline() {
+  local args
+  args=$(tr " " "\n" <<< "$1")
+  [[ $(grep -E '^root(=|$)' <<< "$args") == root=tilo-auto ]] \
+    || die "target UKI lacks Tilo root discovery"
+  [[ $(grep -E '^systemd[.]mount-extra=' <<< "$args") == 'systemd.mount-extra=LABEL=TILO_BOOT:/boot:ext4:ro,nosuid,nodev,noexec' ]] \
+    || die "target UKI lacks the signed TILO_BOOT mount contract"
+  if grep -Eq '^tilo[.]install(=|$)' <<< "$args"; then
+    die "target UKI still contains the live installer marker"
+  fi
+  TARGET_COMPOSEFS_DIGEST=$(sed -n 's/^composefs=//p' <<< "$args")
+  [[ "$TARGET_COMPOSEFS_DIGEST" =~ ^[0-9a-f]{128}$ ]] \
+    || die "signed target UKI must bind exactly one composefs digest"
+}
+
+select_install_source
+if [ "$OFFLINE_TARGET" -eq 1 ] && [ "$OFFLINE_DEV_KEY" -eq 0 ]; then
+  # The verified immutable image has its own generation and public key.
+  # No access to host devices, writable host paths or the network.
+  target_args=$(podman run --rm --pull=never --network=none --read-only --cap-drop=ALL \
+    --env TILO_PREFLIGHT_ROOT=/boot/tilo-target --env TILO_PREFLIGHT_CRYPTO=/usr/libexec/tilo/tilo-crypto \
+    --entrypoint /bin/bash "$LOCAL_IMG" -ec '
+      /usr/libexec/tilo-verified-boot-install-preflight --skip-platform
+      /usr/libexec/tilo-uki-cmdline show /boot/tilo-target/tilo-target.efi
+    ') || die "The installation image failed its boot checks. No partitions were changed."
+  check_target_cmdline "$target_args"
+fi
+
 # Bind the reviewed disk immediately before guided GPT mutation.
 validate_disk_identity
 
@@ -1297,8 +1347,14 @@ log "  update ref  : $TILO_TARGET_IMGREF"
 promote_target_uki() {
   local esp="$1" TARGET_UKI TARGET_VARIANT
   phase promote-uki
-  local -a target_digests installed_digests
+  local target_args
+  local -a installed_digests
   mount_installed_image
+  # The live installer may be newer than its signed offline target. Use
+  # the installed deployment for both the boot proof and TPM enrollment.
+  TARGET_GENERATION=$(cat "$INSTALLED_IMAGE_ROOT/usr/lib/tilo/generation") \
+    || die "cannot read the installed image generation"
+  [[ "$TARGET_GENERATION" =~ ^[0-9]+$ ]] || die "installed image has no valid generation"
   # CI development targets may use a board UKI or a generic split kernel.
   # Project the installed target UKI
   # only inside the already guarded development scenario, or for an image the
@@ -1339,28 +1395,18 @@ promote_target_uki() {
     log "development VM: unverified target boot bundle permitted for passphrase install"
   else
     TILO_PREFLIGHT_ROOT="$esp/tilo-target" \
-      /usr/libexec/tilo-verified-boot-install-preflight --skip-platform \
-      || die "target boot bundle failed authority/prediction verification"
+      /usr/libexec/tilo-verified-boot-install-preflight --skip-platform --generation "$TARGET_GENERATION" \
+      || die "target boot bundle failed authority/prediction verification for generation $TARGET_GENERATION"
   fi
-  mapfile -t target_digests < <(/usr/libexec/tilo-uki-cmdline show "$TARGET_VARIANT" |
-    tr ' ' '\n' | sed -n 's/^composefs=//p')
-  [ "${#target_digests[@]}" -eq 1 ] && [[ "${target_digests[0]}" =~ ^[0-9a-f]{128}$ ]] \
-    || die "signed target UKI must bind exactly one composefs digest"
-  TARGET_UKI="$esp/EFI/Linux/bootc/bootc_composefs-${target_digests[0]}.efi"
+  target_args=$(/usr/libexec/tilo-uki-cmdline show "$TARGET_VARIANT") || die "cannot read the installed target UKI"
+  check_target_cmdline "$target_args"
+  TARGET_UKI="$esp/EFI/Linux/bootc/bootc_composefs-${TARGET_COMPOSEFS_DIGEST}.efi"
   [ -f "$TARGET_UKI" ] && [ ! -L "$TARGET_UKI" ] \
     || die "installed target has no exact current bootc UKI on its ESP"
   mapfile -t installed_digests < <(/usr/libexec/tilo-uki-cmdline show "$TARGET_UKI" |
     tr ' ' '\n' | sed -n 's/^composefs=//p')
-  [ "${#installed_digests[@]}" -eq 1 ] && [ "${installed_digests[0]}" = "${target_digests[0]}" ] \
+  [ "${#installed_digests[@]}" -eq 1 ] && [ "${installed_digests[0]}" = "${TARGET_COMPOSEFS_DIGEST}" ] \
     || die "installed entry differs from signed target composefs identity"
-  TARGET_COMPOSEFS_DIGEST="${target_digests[0]}"
-  /usr/libexec/tilo-uki-cmdline show "$TARGET_VARIANT" | grep -qw root=tilo-auto \
-    || die "target UKI lacks Tilo root discovery"
-  /usr/libexec/tilo-uki-cmdline show "$TARGET_VARIANT" \
-    | grep -Fqw 'systemd.mount-extra=LABEL=TILO_BOOT:/boot:ext4:ro,nosuid,nodev,noexec' \
-    || die "target UKI lacks the signed TILO_BOOT mount contract"
-  ! /usr/libexec/tilo-uki-cmdline show "$TARGET_VARIANT" | grep -qw tilo.install \
-    || die "target UKI still contains the live installer marker"
   # bootc stores SHA256(.linux + .initrd) in deployment origin metadata.
   # A command-line-only target variant preserves it; fail before replacing the
   # ESP entry if finalization accidentally rebuilt either payload differently.
@@ -1380,27 +1426,6 @@ promote_target_uki() {
   find "$esp/tilo-target/predictions" -maxdepth 1 -type f \
     \( -name '*.json' -o -name '*.json.uki.sig' \) \
     -exec install -m 0644 {} "$esp/EFI/tilo/pcr-predictions/" \;
-}
-
-# What bootc installs from. A preloaded offline target is authenticated and
-# imported into local container storage, which bootc reads it from. Otherwise
-# bootc copies the image this medium booted out of its own composefs repository
-# into the target's as it is stored (--source-booted): the image is written to
-# the target once, and the deployment records the booted image's own manifest.
-BOOTC_SOURCE_ARGS=()
-select_install_source() {
-  phase image-storage
-  if [ "$OFFLINE_TARGET" -ne 0 ]; then
-    step "Importing the selected offline Tilo target"
-    LOCAL_IMG="$(/usr/libexec/tilo-installer-offline-target import)" \
-      || die "offline target import or embedded update origin failed"
-    [[ "$LOCAL_IMG" =~ ^(sha256:)?[0-9a-f]{64}$ ]] \
-      || die "offline target did not resolve to an immutable image ID"
-    BOOTC_SOURCE_ARGS=(--source-imgref "containers-storage:$LOCAL_IMG")
-  else
-    BOOTC_SOURCE_ARGS=(--source-booted)
-  fi
-  validate_disk_identity
 }
 
 # bootc runs on the host, in a mount namespace of its own as it would in a
@@ -1542,7 +1567,7 @@ if [ "$ENCRYPT" -eq 1 ]; then
   expected_boot_uuid="$(blkid -s UUID -o value "$ENC_BOOT_PART" 2>/dev/null || true)"
   [ -n "$expected_boot_uuid" ] && [ "$ENC_BOOT_MOUNT_SPEC" = "UUID=${expected_boot_uuid,,}" ] \
     || die "encryption: prepared /boot UUID does not match the validated TILO_BOOT partition"
-  select_install_source
+  validate_disk_identity
   [ -n "$ENC_MNT" ] && mountpoint -q "$ENC_MNT" \
     || die "prepared encrypted root is no longer mounted"
   prepared_root_source="$(findmnt -nro SOURCE --mountpoint "$ENC_MNT")"
@@ -1620,11 +1645,9 @@ if [ "$ENCRYPT" -eq 1 ]; then
        && [ "$PIN" = "$PASSWORD" ]; then
       ENROL_ARGS+=(--pin-is-account-password)
     fi
-    TILO_GENERATION="$(cat /usr/lib/tilo/generation 2>/dev/null || true)"
-    case "$TILO_GENERATION" in ''|*[!0-9]*) die "installed image has no valid generation" ;; esac
     if [ "$FORCE_PASSPHRASE" -eq 0 ]; then
       ENROL_ARGS+=(--predictions "$ENC_MNT/boot/efi/tilo-target/predictions")
-      ENROL_ARGS+=(--generation "$TILO_GENERATION")
+      ENROL_ARGS+=(--generation "$TARGET_GENERATION")
       ENROL_ARGS+=(--rollback-state "$ENC_MNT/var/lib/tilo/rollback/state.json")
       [ "${REQUIRE_TPM_PREDICTION:-0}" -eq 0 ] || ENROL_ARGS+=(--require-tpm-prediction)
     fi
