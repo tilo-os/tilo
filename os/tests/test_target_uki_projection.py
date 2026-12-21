@@ -12,7 +12,7 @@ class ProjectionTests(unittest.TestCase):
         with self.subTest(phase="embedded_image_export_is_one_complete_shell_program"):
             script = SCRIPT.read_text()
             start = "podman run --rm -v \"$work:/out:Z\" --entrypoint /bin/bash \"$image\" -ceu '\n"
-            end = "\n'\n  generation=\"$(tr -d '[:space:]' < \"$work/generation\")\""
+            end = "\n' export-uki "
             self.assertEqual(script.count(start), 1)
             payload = script.split(start, 1)[1].split(end, 1)[0]
             self.assertNotIn("'", payload, 'single quote terminates the outer shell argument')

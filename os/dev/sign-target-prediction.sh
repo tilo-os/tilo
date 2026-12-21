@@ -7,6 +7,8 @@
 #   sign-target-prediction.sh prepare IMAGE REQUEST  what is to be signed, into REQUEST: every
 #                                                    live UKI, the target and the PCR 11 policy
 #                                                    message of its generation; no signer
+#   sign-target-prediction.sh prepare-install IMAGE REQUEST
+#                                                    as above, for an encrypted install with /boot
 #   sign-target-prediction.sh sign REQUEST SIGNER    the signer's half: it reads and writes
 #                                                    REQUEST only, runs nothing of the image
 #   sign-target-prediction.sh apply IMAGE REQUEST    every signature verified with the image's
@@ -149,8 +151,23 @@ prepare() {
   fi
   [ -n "$source" ]
   install -m 0644 "$source" /out/target.efi
+  if [[ $1 == prepare-install ]]; then
+    # Only the encrypted installation has a separate /boot. Keep the ordinary
+    # EFI entry intact and measure the edited copy before requesting signatures.
+    editor=/usr/libexec/tilo-uki-cmdline
+    mount_arg=systemd.mount-extra=LABEL=TILO_BOOT:/boot:ext4:ro,nosuid,nodev,noexec
+    if [[ $(cat /out/target-source) != separate ]]; then
+      "$editor" append "$mount_arg" /out/target.efi
+      echo separate > /out/target-source
+    fi
+    args=$("$editor" show /out/target.efi | tr " " "\n")
+    [[ $(grep -E "^systemd[.]mount-extra=" <<< "$args") == "$mount_arg" &&
+       $(grep -E "^root(=|$)" <<< "$args") == root=tilo-auto ]] &&
+       ! grep -Eq "^tilo[.]install(=|$)" <<< "$args" ||
+      { echo "invalid encrypted installation UKI command line" >&2; exit 1; }
+  fi
   cat /usr/lib/tilo/generation > /out/generation
-'
+' export-uki "${1:-prepare}"
   generation="$(tr -d '[:space:]' < "$work/generation")"
   case "$generation" in ''|*[!0-9]*) die "image has no valid Tilo generation" ;; esac
   while IFS=$'\t' read -r destination _; do
@@ -285,14 +302,14 @@ need_image() {
 }
 
 case "${1:-}" in
-  prepare)
-    [ "$#" -eq 3 ] || die "usage: $0 prepare IMAGE REQUEST"
+  prepare|prepare-install)
+    [ "$#" -eq 3 ] || die "usage: $0 $1 IMAGE REQUEST"
     image="$2" work="$3"
     need_image
     rm -rf "$work"
     install -d -m 0700 "$work"
     work="$(cd "$work" && pwd)"
-    prepare ;;
+    prepare "$1" ;;
   sign)
     [ "$#" -eq 3 ] || die "usage: $0 sign REQUEST SIGNER"
     work="$(cd "$2" && pwd)" signer="$3"
