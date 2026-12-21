@@ -2845,6 +2845,12 @@ fn folder_place(place: Text) -> Bool {
     place != "trash" and place != "recent" and place != "applications" and place != "shared"
 }
 
+/// Recent, Applications and Shared open rows directly. Only folders and Trash
+/// support switching layouts and selecting entries for inspection.
+fn has_entry_list(place: Text) -> Bool {
+    folder_place(place) or place == "trash"
+}
+
 /// Whether `place` names a folder of the workspace's tree: a path in it, from the workspace's own
 /// folder (`""`) down. A folder on this device is named by its path from `/`, or by what the
 /// person picked, which is `/run/tilo/chosen/…`; those are read where the device keeps them.
@@ -3458,7 +3464,7 @@ view files(f: Files) {
         let wide = space.width_class == .wide
         ui.NavShell(
             content_key: s.here,
-            content_kind: if s.grid { .grid } else { .list },
+            content_kind: if s.grid and has_entry_list(s.here) { .grid } else { .list },
             sidebar_collapse: .drawer,
             title: name_of(s.here),
             sidebar_title: "Locations",
@@ -3548,7 +3554,18 @@ view files(f: Files) {
                         }
                     }
                 }
-                view_options(f, s, naming, name)
+                if has_entry_list(s.here) {
+                    view_options(f, s, naming, name)
+                } else {
+                    if can_undo(s) {
+                        ui.Button("Undo", icon: .undo_2, icon_only: true, role: .plain) {
+                            on press: undo_last(f)
+                        }
+                    }
+                    ui.Button("Keyboard shortcuts", icon: .command, icon_only: true, role: .plain) {
+                        on press: keyboard_shortcuts(f)
+                    }
+                }
             }
             content: {
                 stack(fill, gap: .tight) {
@@ -3746,9 +3763,11 @@ view files(f: Files) {
                 }
             }
             inspector: {
-                ui.Scroll(fill_height: true) {
-                    stack(padding: .group) {
-                        inspected(f, s, picked, chosen, visible.len(), wide)
+                if has_entry_list(s.here) and (s.here != "trash" or not visible.is_empty()) {
+                    ui.Scroll(fill_height: true) {
+                        stack(padding: .group) {
+                            inspected(f, s, picked, chosen, visible.len(), wide)
+                        }
                     }
                 }
             }
@@ -4083,7 +4102,8 @@ view path_bar(f: Files, s: Session, typing: State<Bool>, typed: State<Text>) {
             ui.Button("Edit path", icon: .pencil, icon_only: true, role: .plain, key: "Ctrl+L") {
                 on press: set(typed, s.here).then(set(typing, true))
             }
-            if space.width_class == .expanded or space.width_class == .wide {
+            if has_entry_list(s.here)
+                and (space.width_class == .expanded or space.width_class == .wide) {
                 ui.ToggleGroup(
                     selected: if s.columns { 2 } else if s.grid { 1 } else { 0 },
                     label: "How the folder shows",
@@ -5027,11 +5047,7 @@ view applications(f: Files) {
 /// The files opened recently, each opening again.
 view recent_files(f: Files, s: Session) {
     if f.recent.is_empty() {
-        ui.EmptyState(
-            "No recent files shown",
-            icon: .clock,
-            message: "Files you open stand here, one press away.",
-        )
+        ui.EmptyState("No recent files", icon: .clock, message: "Files you open will appear here.")
     } else {
         ui.VirtualList(name: "Recent files", in_column: true) {
             for r in f.recent.sort_by(x -> x.opened, desc) {

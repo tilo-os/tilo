@@ -584,8 +584,8 @@ d-z6cheebf = Orte
     .w-nearby = In der Nähe
 
 d-wsk8uwkt = Zuletzt geöffnete Dateien
-    .w-no-recent-files-shown = Keine zuletzt geöffneten Dateien angezeigt
-    .w-files-you-open-stand-here-one = Dateien, die du öffnest, stehen hier, einen Druck entfernt.
+    .w-no-recent-files = Keine zuletzt geöffneten Dateien
+    .w-files-you-open-will-appear-here = Dateien, die du öffnest, erscheinen hier.
     .w-recent-files = Zuletzt geöffnete Dateien
     .w-gone-it-was-moved-renamed-or = Verschwunden: Sie wurde verschoben, umbenannt oder gelöscht, seit du sie geöffnet hast.
     .w-containing-folder = Enthaltender Ordner
