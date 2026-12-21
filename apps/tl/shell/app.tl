@@ -774,19 +774,13 @@ view strip_part(wide: Bool) {
                         on choose: session.show_strip(workspace: workspace, strip: r.key)
                     }
                 }
+                ui.MenuSeparator()
                 ui.MenuItem("New strip", icon: .plus) {
                     on choose: session.new_strip()
                 }
                 if let cur = current {
                     ui.MenuItem("Rename {cur.name}", icon: .pencil) {
                         on choose: set(renaming, cur.key).then(set(renamed, ""))
-                    }
-                    if strips.len() > 1 {
-                        // Its windows are carried into the strip after it, so deleting it takes
-                        // nothing from the person.
-                        ui.MenuItem("Delete {cur.name}", icon: .trash, destructive: true) {
-                            on choose: session.delete_strip(strip: cur.key)
-                        }
                     }
                     if let before = strips.previous(cur) {
                         ui.MenuItem("Move {cur.name} left", icon: .arrow_left) {
@@ -800,6 +794,14 @@ view strip_part(wide: Bool) {
                                     session.move_strip(strip: cur.key, before: after.key)
                                 } else { session.move_strip(strip: cur.key) }
                             }
+                        }
+                    }
+                    if strips.len() > 1 {
+                        ui.MenuSeparator()
+                        // Its windows are carried into the strip after it, so deleting it takes
+                        // nothing from the person.
+                        ui.MenuItem("Delete {cur.name}", icon: .trash, destructive: true) {
+                            on choose: session.delete_strip(strip: cur.key)
                         }
                     }
                 }
