@@ -4392,8 +4392,17 @@ test('board cards keep long titles, dates and priority clear of the touch grip',
   assert.equal(await tab.evaluate(`(()=>{
     document.querySelector('.w-row-check').click();
     const title=document.querySelector('.w-row-title'), style=getComputedStyle(title);
-    return style.textDecorationLine==='line-through' && style.textDecorationColor===style.color &&
-      title.getAnimations().length===0;
+    const marked = () => style.textDecorationLine==='line-through' &&
+      style.textDecorationColor===style.color && title.getAnimations().length===0;
+    if (!marked()) return false;
+    // The project preview presents the same resource directly, outside a card.
+    const row = title.closest('.w-list-row'), check = row.querySelector('input');
+    row.dataset.resource = 'work';
+    check.dataset.ev = 'check';
+    document.body.replaceChildren(row);
+    if (!marked()) return false;
+    check.click();
+    return style.textDecorationLine === 'none';
   })()`),true);
 });
 

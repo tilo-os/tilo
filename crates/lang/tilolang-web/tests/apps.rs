@@ -4917,6 +4917,56 @@ fn compact_tasks_names_each_board_entry() {
 }
 
 #[test]
+fn tasks_project_preview_checks_work_against_the_whole_project() {
+    // The surrounding sidebar has its own list of the project's tasks.
+    fn main_view(response: &Json) -> &str {
+        response["body"]
+            .as_str()
+            .unwrap()
+            .rsplit_once("<main ")
+            .expect("active view")
+            .1
+    }
+    let first = open(
+        &files_json(&app_files()),
+        "apps/tl/tasks",
+        r#"{"scenario":"a project board","width":390,"height":844}"#,
+    );
+    let h = handle(&first);
+    let project = main_view(&first);
+    let page = fire(h, button_with_label(project, ">Page<"));
+    let body = main_view(&page);
+    assert!(body.contains("1/8"));
+    assert!(!body.contains("Book the van"));
+    let check = body
+        .split("<input ")
+        .filter_map(|node| node.split_once('>'))
+        .map(|(tag, _)| tag)
+        .find(|tag| tag.contains(r#"aria-label="Measure the new bedroom""#))
+        .expect("first task checkbox");
+    let checked = fire(h, check);
+    let preview = main_view(&checked);
+    assert!(preview.contains("2/8"));
+    assert!(preview.contains(r#"aria-valuenow="25""#));
+    assert!(preview.find("Measure the new bedroom").unwrap() < preview.find("Ask Mia").unwrap());
+    let list = fire(h, button_with_label(preview, "Show more tasks"));
+    let all = main_view(&list);
+    assert!(all.contains("Book the van"));
+    assert!(all.contains("Give notice to the electricity company"));
+    let folded = fire(h, button_with_label(all, "Show fewer tasks"));
+    let short = main_view(&folded);
+    assert!(!short.contains("Book the van"));
+    assert!(short.contains("2/8"));
+    let row = short
+        .split('<')
+        .find(|tag| tag.contains(r#"data-title="Measure the new bedroom""#))
+        .expect("open checked task");
+    let detail = fire(h, row);
+    assert!(main_view(&detail).contains("Add notes"));
+    assert!(tilolang_web::web_close_app(h));
+}
+
+#[test]
 fn tasks_checks_a_subtask_in_place_and_updates_progress() {
     let files = files_json(&app_files());
     let first = open(

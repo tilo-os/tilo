@@ -3733,6 +3733,20 @@ button.w-change-mark {
   .w-drag-source[role="button"]:hover > .w-list-row { background: var(--tilo-hover); }
 }
 .w-drag-source[role="button"]:active > .w-list-row { background: var(--tilo-selected); }
+/* A checked resource keeps its completion mark when shown outside
+   a list or board. Selection controls and field switches stay plain. */
+:is(.w-board-card > .w-list-row, .w-list-row[data-resource]:has(> .w-row-check-target > [data-ev="check"])) {
+  & > .w-row-main .w-row-title {
+    text-decoration-color: transparent;
+    @media (prefers-reduced-motion: no-preference) {
+      transition: color var(--tilo-fade, 120ms) ease, text-decoration-color var(--tilo-fade, 120ms) ease;
+    }
+  }
+  &:has(> .w-row-check-target > :checked) > .w-row-main .w-row-title {
+    color: var(--tilo-text-dim);
+    text-decoration: line-through currentColor;
+  }
+}
 /* Touching the gutter beside a check should toggle it. Borrow from
    the row padding and gap without covering the neighboring title. */
 .w-row-check-target {
@@ -5393,15 +5407,6 @@ button.w-stat-tile:active { background: var(--tilo-press); }
     & .w-row-title {
       display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
       white-space: normal; overflow-wrap: anywhere; font-size: 14px; line-height: 20px;
-      text-decoration-color: transparent;
-    }
-    &:has(> .w-row-check-target > :checked) .w-row-title {
-      color: var(--tilo-text-dim); text-decoration: line-through currentColor;
-    }
-    @media (prefers-reduced-motion: no-preference) {
-      & .w-row-title {
-        transition: color var(--tilo-fade, 120ms) ease, text-decoration-color var(--tilo-fade, 120ms) ease;
-      }
     }
     & > .w-row-main + :is(.w-row-icon,.w-row-meta,.w-row-facts) { margin-inline-start: var(--check-inset); }
     & > .w-row-meta { white-space: normal; min-width: 0; overflow-wrap: anywhere; }

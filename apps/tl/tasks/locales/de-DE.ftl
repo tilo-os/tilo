@@ -1521,7 +1521,9 @@ d-fxb6wc2q = Projektseite
     .w-enter-role = Rolle eingeben
     .w-add = Hinzufügen
     .w-tasks = Aufgaben
-    .w-nothing-works-towards-this-yet = Noch nichts arbeitet darauf hin.
+    .w-nothing-works-towards-this-yet = Noch keine Aufgaben.
+    .w-show-more-tasks = Weitere Aufgaben anzeigen
+    .w-show-fewer-tasks = Weniger Aufgaben anzeigen
     .w-documents = Dokumente
     .w-no-documents-yet = Noch keine Dokumente.
 

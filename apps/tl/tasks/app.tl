@@ -3290,7 +3290,7 @@ view project_list(p: Project) {
     state opened: Option<Task> = .none
     // The window shows the task beside its list: its row stands chosen and its page opens.
     on show(x: Task): set(opened, x).then(open(x, view: task_page))
-    let listed = tasks.items.filter(t -> t.project == p)
+    let listed = project_items(tasks, p)
     ui.NavShell(content_kind: .list, title: p.name) {
         content: {
             ui.Docked {
@@ -3465,6 +3465,24 @@ view task_outline_row(t: Task, project: Option<Project>, under: Option<Task>) {
         secondary: if t.project != project { t.project?.name },
         trailing: own_due(t, under),
     )
+}
+
+/// Show progress against the whole group, even when only a few rows are visible.
+template view task_progress(title: Text, items: List<Task>) {
+    row(gap: .tight, align: .center) {
+        ui.Text(title, role: .heading, fill)
+        if let total = items.counted() {
+            if total > 0 {
+                let completed = items.count(x -> closed(x.status))
+                ui.ProgressRing(
+                    completed.to_float() / total.to_float(),
+                    size: .small,
+                    caption: title,
+                )
+                text("{completed}/{total}", role: .caption, secondary: true)
+            }
+        }
+    }
 }
 
 /// A task as a page of its own, outside the list it stands in.
@@ -3674,18 +3692,7 @@ template view task_body(t: Task) {
                 let direct = tasks.items.filter(x -> x.parent == t)
                 if not direct.is_empty() {
                     let kids = tasks.items.descendants(t, .parent)
-                    row(gap: .tight, align: .center) {
-                        ui.Text("Subtasks", role: .heading, fill)
-                        if let total = direct.counted() {
-                            let completed = direct.count(x -> closed(x.status))
-                            ui.ProgressRing(
-                                completed.to_float() / total.to_float(),
-                                size: .small,
-                                caption: "Subtasks",
-                            )
-                            text("{completed}/{total}", role: .caption, secondary: true)
-                        }
-                    }
+                    task_progress("Subtasks", direct)
                     std.outline(
                         "Subtasks",
                         kids,
@@ -3719,6 +3726,7 @@ template view task_body(t: Task) {
 view project_page(p: Project) {
     state whom: Text
     state doing: Text
+    state limit: Int = 5
     let working = project_items(tasks, p)
     std.page(p) {
         content: {
@@ -3735,6 +3743,41 @@ view project_page(p: Project) {
                     secondary: true,
                 )
                 ui.BlockEditor(bind: p.notes, placeholder: "Add description")
+            }
+            // Keep the preview stable while a checkbox changes. The full project
+            // list owns the tree and navigation through longer projects.
+            stack(gap: .related) {
+                task_progress("Tasks", working)
+                if working.is_empty() {
+                    ui.Text("Nothing works towards this yet.", secondary: true)
+                } else {
+                    stack(gap: .tight) {
+                        for x in working.sort_by(.number).take(limit) {
+                            ui.ListRow(
+                                x.title,
+                                item: x,
+                                wrap_title: true,
+                                bind: x.done,
+                                secondary: x.status.label(),
+                                meta: if let date = x.due { "{date}" },
+                                value: "#{x.number}",
+                                motion: .brisk,
+                            ) {
+                                on check: check(x)
+                                on activate: open(x, view: task_page)
+                            }
+                        }
+                        if working.count() > limit {
+                            ui.Button("Show more tasks", icon: .chevron_down, role: .plain) {
+                                on press: set(limit, limit + 10)
+                            }
+                        } else if limit > 5 {
+                            ui.Button("Show fewer tasks", icon: .chevron_up, role: .plain) {
+                                on press: set(limit, 5)
+                            }
+                        }
+                    }
+                }
             }
             section("People") {
                 for person in p.people {
@@ -3766,22 +3809,6 @@ view project_page(p: Project) {
                             on press: involve(p, whom, doing)
                                 .then(set(whom, ""))
                                 .then(set(doing, ""))
-                        }
-                    }
-                }
-            }
-            section("Tasks") {
-                if working.is_empty() {
-                    ui.Text("Nothing works towards this yet.", secondary: true)
-                } else {
-                    stack(gap: .tight) {
-                        for x in working {
-                            ui.ListRow(
-                                x.title,
-                                item: x,
-                                secondary: x.status.label(),
-                                value: "#{x.number}",
-                            )
                         }
                     }
                 }
