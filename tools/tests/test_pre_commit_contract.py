@@ -265,6 +265,27 @@ chmod +x "$dir/tilolang"
         self.assertFalse((self.root / "fetched").exists())
         self.assertFalse(self.marked.exists())
 
+    def test_no_kept_compiler_builds_with_t_only_for_matching_inputs(self):
+        self.offer_kept_compiler("Linux", "x86_64")
+        self.script(self.root / "dist/dev/kept-builds.sh", "exit 1\n")
+        self.script(self.cargo.parent / "t", r"""set -eu
+test "$1 $2 $3" = "outputs app-surfaces-tool-x86_64 --to"
+dir="$4/target/app-surfaces-tool/x86_64"
+mkdir -p "$dir"
+printf '#!/bin/sh\ntouch "%s/used-current"\n' "$PWD" > "$dir/tilolang"
+chmod +x "$dir/tilolang"
+""")
+        self.cargo_saying("exit 1\n")
+        self.stage_package()
+        original = self.window.read_bytes()
+        result = self.commit_staged()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        (self.root / "used-current").unlink()
+        self.assertEqual(original, self.window.read_bytes())
+        (self.root / "Cargo.lock").write_text("unstaged change\n")
+        self.assertNotEqual(0, self.commit_staged().returncode)
+        self.assertFalse((self.root / "used-current").exists())
+
     def test_native_checks_leave_the_window_compiler_alone(self):
         self.stage_package()
         original = self.window.read_bytes()
