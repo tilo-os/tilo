@@ -459,8 +459,19 @@ the selected folders and choose any Thunderbird accounts, address books
 or calendars separately. **Bring in** starts the import.
 
 If you unplug the drive, reconnect it before resuming. Use **Choose another
-profile** to start a separate review. Verify the files in the destination
-workspace before erasing the old drive.
+profile** to start a separate review.
+
+When you import into a workspace folder mounted on this computer, Tilo
+compares the contents of files that share a path. Identical files count as
+already here. If the contents differ, Tilo leaves both originals alone and
+reports the conflict. To keep both versions, rename the workspace copy in
+**Files**, then choose **Try again** in **Migrations**. For example, rename
+`Notes.txt` to `Notes from Tilo.txt` so the drive's copy can arrive as
+`Notes.txt`.
+
+Undo keeps files you edited after import. It also keeps files from older
+imports that recorded only file sizes. Check the imported files and any
+items left out before erasing the old drive.
 
 ### Bring over browser data
 

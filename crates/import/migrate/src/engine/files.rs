@@ -14,10 +14,11 @@
 //!   together, and the tree takes them in a few `files#open` steps of the migration, which
 //!   History undoes.
 //!
-//! A file the workspace has at its place with the same size is already there: starting again copies
-//! only what is new or changed, and a stopped migration resumes.
+//! Resuming compares contents. A different file at the same name stays in place and the
+//! migration reports the conflict so the person can resolve it before retrying.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -28,6 +29,7 @@ use serde_json::{Value, json};
 
 use super::Lander;
 use super::state::{Item, Place, Problem, Review};
+use crate::pinned::PinnedDirectory;
 
 pub const HOME: &str = "home";
 
@@ -55,11 +57,11 @@ pub trait Tree: Sync {
     /// The item could not be read at all.
     fn files(&self, key: &str) -> Result<(Vec<Entry>, Vec<Problem>)>;
 
-    /// Write `entry`'s bytes into `to`, a new file here.
+    /// Stream `entry` into the caller's writer.
     ///
     /// # Errors
     /// Its bytes could not be read or written.
-    fn copy_to(&self, entry: &Entry, to: &Path) -> Result<()>;
+    fn write_to(&self, entry: &Entry, to: &mut dyn Write) -> Result<()>;
 
     /// The file here `entry` is, when it is one (a folder on this computer), so an upload reads
     /// it in place rather than from a copy.
@@ -99,9 +101,12 @@ impl Tree for Local {
         Ok((found, unread))
     }
 
-    fn copy_to(&self, entry: &Entry, to: &Path) -> Result<()> {
-        std::fs::copy(&entry.id, to)
-            .with_context(|| format!("copying {} to {}", entry.id, to.display()))?;
+    fn write_to(&self, entry: &Entry, to: &mut dyn Write) -> Result<()> {
+        let mut file = open_regular(Path::new(&entry.id))?;
+        let copied = io::copy(&mut file, to).with_context(|| format!("copying {}", entry.id))?;
+        if copied != entry.size {
+            bail!("{} changed size during import", entry.path);
+        }
         Ok(())
     }
 
@@ -145,17 +150,45 @@ fn walk_local(
                 continue;
             }
         };
-        for entry in entries.filter_map(std::result::Result::ok) {
-            let Ok(kind) = entry.file_type() else {
+        for result in entries {
+            let entry = match result {
+                Ok(entry) => entry,
+                Err(error) => {
+                    unread.push(Problem {
+                        key: dir.display().to_string(),
+                        name: named.clone(),
+                        why: error.to_string(),
+                    });
+                    continue;
+                }
+            };
+            // A lossy conversion could address another file whose name literally contains U+FFFD.
+            let Ok(name) = entry.file_name().into_string() else {
+                unread.push(Problem {
+                    key: dir.display().to_string(),
+                    name: format!(
+                        "{named}/{}",
+                        entry.file_name().as_encoded_bytes().escape_ascii()
+                    ),
+                    why: "The file name isn't valid UTF-8. Rename it before importing.".into(),
+                });
                 continue;
             };
-            let name = entry.file_name().to_string_lossy().into_owned();
             let path = format!("{named}/{name}");
-            if kind.is_dir() {
+            let meta = match entry.metadata() {
+                Ok(meta) => meta,
+                Err(error) => {
+                    unread.push(Problem {
+                        key: entry.path().display().to_string(),
+                        name: path,
+                        why: error.to_string(),
+                    });
+                    continue;
+                }
+            };
+            if meta.is_dir() {
                 walking.push((entry.path(), path));
-            } else if kind.is_file()
-                && let Ok(meta) = entry.metadata()
-            {
+            } else if meta.is_file() {
                 found.push(Entry {
                     path,
                     size: meta.len(),
@@ -508,12 +541,19 @@ pub fn land(
     Ok(())
 }
 
-/// What an invocation wrote into a mounted folder, so `undo` removes it: the folder, and each
-/// file with the size it wrote.
+/// Older journals recorded only the size. They still protect a later migration's ownership,
+/// but cannot prove that a file has not been edited.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum Proof {
+    Digest(String),
+    SizeOnly(u64),
+}
+
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Written {
     root: PathBuf,
-    files: Vec<(u64, PathBuf)>,
+    files: Vec<(Proof, PathBuf)>,
 }
 
 /// The field an invocation notes what it wrote in.
@@ -621,8 +661,37 @@ fn copy_into(
     Ok(counts)
 }
 
-/// Copy `entry` under `root`, unless a file of its size is there already, and note in `written`
-/// what it wrote so `undo` removes it.
+fn open_regular(path: &Path) -> Result<std::fs::File> {
+    let parent = path.parent().context("missing parent folder")?;
+    let name = path.file_name().context("missing file name")?;
+    let dir = PinnedDirectory::open_absolute(parent)?;
+    Ok(dir.open_regular(name, false, false)?)
+}
+
+fn fingerprint(file: &std::fs::File) -> Result<blake3::Hash> {
+    let mut hash = blake3::Hasher::new();
+    hash.update_reader(file)?;
+    Ok(hash.finalize())
+}
+
+/// Hash only the bytes the file accepted. Reading it back would race a workspace edit.
+struct HashingWriter<'a> {
+    file: &'a mut std::fs::File,
+    hash: &'a mut blake3::Hasher,
+}
+
+impl Write for HashingWriter<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.file.write_all(bytes)?;
+        self.hash.update(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
 fn copy_one(
     tree: &dyn Tree,
     entry: &Entry,
@@ -630,34 +699,105 @@ fn copy_one(
     counts: &Counts,
     written: &Mutex<Written>,
 ) {
-    let to = root.join(&entry.path);
-    if std::fs::metadata(&to).is_ok_and(|meta| meta.len() == entry.size) {
-        counts.already.fetch_add(1, Ordering::Relaxed);
-        return;
+    match copy_new(tree, entry, root) {
+        Ok(Some((path, hash, bytes))) => {
+            written
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .files
+                .push((Proof::Digest(hash.to_string()), path));
+            counts.copied.fetch_add(1, Ordering::Relaxed);
+            counts.bytes.fetch_add(bytes, Ordering::Relaxed);
+        }
+        Ok(None) => {
+            counts.already.fetch_add(1, Ordering::Relaxed);
+        }
+        Err(error) => counts.fail(entry, &error),
     }
-    let copied = to
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .map_err(anyhow::Error::from)
-        .and_then(|()| tree.copy_to(entry, &to));
-    match copied {
-        Ok(()) => {
-            if let Some(modified) = entry.modified
-                && let Ok(file) = std::fs::File::options().write(true).open(&to)
-            {
+}
+
+/// Create only missing components, starting from a directory opened without following links.
+/// A sibling being copied in parallel can win the race to create each directory.
+fn destination_parent(path: &Path) -> Result<std::sync::Arc<PinnedDirectory>> {
+    let mut missing = Vec::new();
+    let mut here = path;
+    let mut dir = loop {
+        match PinnedDirectory::open_absolute(here) {
+            Ok(dir) => break dir,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                missing.push(here.file_name().context("missing folder name")?);
+                here = here.parent().context("missing parent")?;
+            }
+            Err(e) => return Err(e.into()),
+        }
+    };
+    for name in missing.into_iter().rev() {
+        let child = Path::new(name);
+        if let Err(e) =
+            cap_primitives::fs::create_dir(&dir.file, child, &cap_primitives::fs::DirOptions::new())
+            && e.kind() != io::ErrorKind::AlreadyExists
+        {
+            return Err(e.into());
+        }
+        let meta = crate::pinned::nofollow::metadata_nofollow(&dir.file, child)?;
+        dir = dir.open_child(name, &meta)?;
+    }
+    Ok(dir)
+}
+
+/// Publish a whole file once. A name taken during the copy gets the same content check as
+/// one present from the start, without reading the source a second time.
+fn copy_new(
+    tree: &dyn Tree,
+    entry: &Entry,
+    root: &Path,
+) -> Result<Option<(PathBuf, blake3::Hash, u64)>> {
+    let relative = Path::new(&entry.path);
+    if !relative
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        bail!("invalid destination path");
+    }
+    let to = root.join(relative);
+    let parent = to.parent().context("missing destination folder")?;
+    let dir = destination_parent(parent)?;
+    let name = to.file_name().context("missing file name")?;
+    let existing =
+        || -> Result<blake3::Hash> { fingerprint(&dir.open_regular(name, false, false)?) };
+    let mut hash = blake3::Hasher::new();
+    if to.try_exists()? {
+        let existing = existing()?;
+        tree.write_to(entry, &mut hash)?;
+        if hash.finalize() == existing {
+            return Ok(None);
+        }
+    } else {
+        let result = tilo_files::native::atomic::create_private_streaming(&to, |file| {
+            tree.write_to(
+                entry,
+                &mut HashingWriter {
+                    file,
+                    hash: &mut hash,
+                },
+            )
+            .map_err(io::Error::other)?;
+            if let Some(modified) = entry.modified {
                 let _ = file.set_modified(modified);
             }
-            if let Ok(mut written) = written.lock() {
-                written.files.push((entry.size, to));
+            dir.validate()
+        });
+        match result {
+            Ok(()) => return Ok(Some((to, hash.finalize(), hash.count()))),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                if existing()? == hash.finalize() {
+                    return Ok(None);
+                }
             }
-            counts.copied.fetch_add(1, Ordering::Relaxed);
-            counts.bytes.fetch_add(entry.size, Ordering::Relaxed);
-        }
-        Err(error) => {
-            let _ = std::fs::remove_file(&to);
-            counts.fail(entry, &error);
+            Err(e) => return Err(e.into()),
         }
     }
+    bail!("A different file already exists here. Rename one of the files and try again.")
 }
 
 /// Upload `entries` into the workspace's tree under `under`: bytes first, then the tree takes
@@ -671,7 +811,8 @@ fn upload(
     let counts = Counts::default();
     // A file that is not on this computer is fetched into a staging folder first, which goes
     // once the workspace took its files.
-    let staging = lander.scratch().join(lander.source()).join("staging");
+    let mut staging = Vec::new();
+    let scratch = lander.scratch().join(lander.source());
     let mut files = Vec::with_capacity(entries.len());
     for entry in entries {
         if lander.stopping() {
@@ -680,16 +821,17 @@ fn upload(
         let path = if let Some(path) = tree.local(entry) {
             path
         } else {
-            let to = staging.join(&entry.path);
-            if !std::fs::metadata(&to).is_ok_and(|meta| meta.len() == entry.size) {
-                if let Some(dir) = to.parent() {
-                    std::fs::create_dir_all(dir)?;
-                }
-                if let Err(error) = tree.copy_to(entry, &to) {
-                    counts.fail(entry, &error);
-                    continue;
-                }
+            if staging.is_empty() {
+                std::fs::create_dir_all(&scratch)?;
             }
+            let mut temp = tempfile::NamedTempFile::new_in(&scratch)?;
+            if let Err(error) = tree.write_to(entry, temp.as_file_mut()) {
+                counts.fail(entry, &error);
+                continue;
+            }
+            let path = temp.into_temp_path();
+            let to = path.to_path_buf();
+            staging.push(path);
             to
         };
         files.push((path, entry.path.clone()));
@@ -730,12 +872,29 @@ fn upload(
         counts.bytes.fetch_add(bytes, Ordering::Relaxed);
         lander.count("files", put, 0)?;
     }
-    let _ = std::fs::remove_dir_all(&staging);
     Ok(counts)
 }
 
+/// Only remove the same regular file that was inspected, through its held directory.
+fn remove_unchanged(path: &Path, digest: &str) -> Result<bool> {
+    let dir = PinnedDirectory::open_absolute(path.parent().context("missing parent")?)?;
+    let name = path.file_name().context("missing file name")?;
+    let file = dir.open_regular(name, false, false)?;
+    let before = cap_primitives::fs::Metadata::from_file(&file)?;
+    if fingerprint(&file)?.to_hex().as_str() != digest {
+        return Ok(false);
+    }
+    dir.validate()?;
+    let now = crate::pinned::nofollow::metadata_nofollow(&dir.file, Path::new(name))?;
+    if !crate::pinned::same_snapshot(&before, &now) {
+        return Ok(false);
+    }
+    cap_primitives::fs::remove_file(&dir.file, Path::new(name))?;
+    Ok(true)
+}
+
 /// Take back what `invocation` wrote into a mounted folder: each file it wrote that still has
-/// the size it wrote, then the folders that left empty. How many files went, or `None` when it
+/// the contents it wrote, then the folders that left empty. How many files went, or `None` when it
 /// wrote into no folder here.
 ///
 /// # Errors
@@ -749,13 +908,15 @@ pub fn undo_written(place: &Place, source: &str, invocation: &str) -> Result<Opt
     let root = written.root;
     let mut removed = 0_usize;
     let mut folders = BTreeSet::new();
-    for (size, path) in written.files {
+    for (proof, path) in written.files {
+        let Proof::Digest(digest) = proof else {
+            continue;
+        };
         // A later migration wrote it again: it is that one's now.
         if others.contains(&path) {
             continue;
         }
-        let unchanged = std::fs::metadata(&path).is_ok_and(|meta| meta.len() == size);
-        if unchanged && std::fs::remove_file(&path).is_ok() {
+        if path.starts_with(&root) && remove_unchanged(&path, &digest).unwrap_or(false) {
             removed = removed.saturating_add(1);
             let mut dir = path.parent().map(Path::to_path_buf);
             while let Some(at) = dir {

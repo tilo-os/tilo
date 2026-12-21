@@ -696,7 +696,7 @@ impl Tree for Drive {
         Ok((found, unread))
     }
 
-    fn copy_to(&self, entry: &Entry, to: &Path) -> Result<()> {
+    fn write_to(&self, entry: &Entry, to: &mut dyn std::io::Write) -> Result<()> {
         let id = ItemId::new(entry.id.clone());
         let export = self
             .exports
@@ -704,15 +704,16 @@ impl Tree for Drive {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&entry.id)
             .cloned();
-        let download = match export {
+        let mut download = match export {
             Some(format) => self.source.export(&id, &format),
             None => self.source.read(&id, None, None),
         }
         .map_err(|error| said(self.named, &error))?;
-        let mut body = download.body;
-        let mut file =
-            std::fs::File::create(to).with_context(|| format!("writing {}", to.display()))?;
-        std::io::copy(&mut body, &mut file).with_context(|| format!("fetching {}", entry.path))?;
+        let bytes = std::io::copy(&mut download.body, to)
+            .with_context(|| format!("fetching {}", entry.path))?;
+        if download.total.is_some_and(|total| total != bytes) {
+            bail!("{}: incomplete download", entry.path);
+        }
         Ok(())
     }
 }

@@ -156,7 +156,8 @@ fn a_chosen_folder_is_copied_once_resumes_and_its_undo_takes_back_only_what_it_w
 
     // Undo of the first: what it wrote goes, a file the person changed since stays, and what
     // the second brought stays.
-    std::fs::write(folder.join("Documents/0/0/note-0.txt"), "changed since").unwrap();
+    // The edit has exactly the original byte count.
+    std::fs::write(folder.join("Documents/0/0/note-0.txt"), "edited\n").unwrap();
     std::fs::write(folder.join("mine.txt"), "the person's own").unwrap();
     let removed = files::undo_written(&place, "home", "first").unwrap();
     assert_eq!(removed, Some(499));
@@ -174,6 +175,129 @@ fn a_chosen_folder_is_copied_once_resumes_and_its_undo_takes_back_only_what_it_w
         "a folder the undo emptied goes"
     );
     assert_eq!(files::undo_written(&place, "home", "first").unwrap(), None);
+}
+
+fn import_documents(
+    place: &Place,
+    local: &files::Local,
+    review: &Review,
+    folder: &Path,
+    id: &str,
+) -> Result<Journal> {
+    let sink = Sink::Folder(folder.to_owned());
+    land_as(
+        place,
+        "home",
+        &Invocation {
+            id: id.into(),
+            title: "Import".into(),
+        },
+        &mut Recorded::default(),
+        &mut Told::default(),
+        |lander| files::land(local, review, &sink, place, lander),
+    )
+}
+
+#[test]
+fn a_conflict_preserves_both_versions_and_a_retry_brings_only_the_missing_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = home_with(dir.path(), 3);
+    let local = files::Local { home: home.clone() };
+    let place = Place::at(&dir.path().join("state"));
+    let folder = dir.path().join("workspace");
+    let review = chosen("home", &["Documents"], 3);
+    let run = |id: &str| import_documents(&place, &local, &review, &folder, id);
+    let conflicts = [
+        ("Documents/0/0/note-0.txt", "mine 0\n"),
+        ("Documents/1/1/note-1.txt", "longer text"),
+    ];
+    for (name, text) in conflicts {
+        let path = folder.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    assert!(run("first").is_err());
+    let journal = place.journal("home").unwrap();
+    assert_eq!(journal.failed.len(), 2);
+    assert_eq!(journal.already_there, 0);
+    assert_eq!(journal.brought.get("files"), Some(&1));
+    for (name, text) in conflicts {
+        let path = folder.join(name);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        std::fs::rename(&path, path.with_extension("mine")).unwrap();
+    }
+    let retry = run("retry").unwrap();
+    assert_eq!(retry.already_there, 1);
+    assert_eq!(retry.brought.get("files"), Some(&2));
+    for (name, _) in conflicts {
+        assert_eq!(
+            std::fs::read(folder.join(name)).unwrap(),
+            std::fs::read(home.join(name)).unwrap()
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_link_cannot_redirect_copy_or_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    let local = files::Local {
+        home: home_with(dir.path(), 1),
+    };
+    let place = Place::at(&dir.path().join("state"));
+    let folder = dir.path().join("workspace");
+    let review = chosen("home", &["Documents"], 1);
+    let run = |id: &str| import_documents(&place, &local, &review, &folder, id);
+    run("first").unwrap();
+    let elsewhere = dir.path().join("elsewhere");
+    let docs = folder.join("Documents");
+    std::fs::rename(&docs, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &docs).unwrap();
+    assert_eq!(
+        files::undo_written(&place, "home", "first").unwrap(),
+        Some(0)
+    );
+    assert_eq!(files_under(&elsewhere), ["0/0/note-0.txt"]);
+    std::fs::create_dir_all(local.home.join("Documents/new")).unwrap();
+    std::fs::write(local.home.join("Documents/new/file"), "new").unwrap();
+    assert!(run("second").is_err());
+    assert!(!elsewhere.join("new").exists());
+}
+
+#[test]
+fn a_size_only_undo_record_keeps_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let place = Place::at(&dir.path().join("state"));
+    let path = dir.path().join("notes");
+    std::fs::write(&path, "mine").unwrap();
+    place
+        .keep_field(
+            "home",
+            "written-old",
+            &serde_json::json!({
+                "root": dir.path(), "files": [[4, path]]
+            }),
+        )
+        .unwrap();
+    assert_eq!(files::undo_written(&place, "home", "old").unwrap(), Some(0));
+    assert_eq!(std::fs::read(path).unwrap(), b"mine");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unrepresentable_name_cannot_be_mistaken_for_its_lossy_spelling() {
+    use files::Tree as _;
+    use std::os::unix::ffi::OsStrExt;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().to_path_buf();
+    let docs = home.join("Documents");
+    std::fs::create_dir(&docs).unwrap();
+    std::fs::write(docs.join(std::ffi::OsStr::from_bytes(b"a\xff")), "one").unwrap();
+    std::fs::write(docs.join("a�"), "two").unwrap();
+    let (found, unread) = files::Local { home }.files("Documents").unwrap();
+    assert_eq!(unread.len(), 1);
+    assert_eq!(found.len(), 1);
+    assert_eq!(std::fs::read(&found[0].id).unwrap(), b"two");
 }
 
 #[test]
@@ -393,6 +517,13 @@ fn a_google_doc_comes_over_as_the_office_file_drive_exports() {
         std::fs::read(folder.join("budget.csv")).unwrap(),
         b"a,b\n1,2\n"
     );
+    // A native document's listing has no Office export size. Undo recognises the
+    // bytes actually written, even though that size was unknown at review time.
+    assert_eq!(
+        files::undo_written(&place, "gdrive", "first").unwrap(),
+        Some(2)
+    );
+    assert!(files_under(&folder).is_empty());
 }
 
 /// The key of the item named `name` at the top of `source`.
