@@ -10904,7 +10904,10 @@ setup = { run = "dnf install -y --setopt=install_weak_deps=False python3-httpx p
 # own time limit.
 env = { TILO_SERVER_BIN = "/target/publish/lounge-check/binaries/tilo-runtime", TILO_FONTS_DIR = "/target/publish/lounge/fonts", TILO_CRYPTO_BIN = "/target/publish/lounge/check-tools/tilo-crypto", TILO_CLI_BIN = "/target/publish/lounge-check/cli/tilo", TILO_SH_CLI_DIR = "/target/publish/lounge-check/release", TILO_SH_PROGRAMS = "/target/publish/tilo-sh/bin", TILO_SH_LOUNGE = "/target/publish/tilo-sh/lounge", TILO_SH_SITE = "/target/publish/web-entry-dev/context", TILO_SH_CADDY = "/target/publish/tilo-sh-caddy/caddy", TILO_SH_FRESH = "1", TILO_SH_VM_HOST = "0", TILO_OWNED_BROWSER_MAX_CONCURRENT = "0", TILO_OWNED_BROWSER_MAX_LIFETIME_SECS = "0" }
 requires = ["arch=x86_64"]
-isolation = "nested"
+# The stack installs the signed system store, whose publisher list and
+# runtime ancestors must be root-owned. A user namespace cannot supply
+# those owners and still let the launcher create each app's sandbox.
+isolation = "vm"
 # The flow owns its report. Only open-entry flows start the shared stack.
 outputs = ["/target/e2e/*.log", "/target/e2e/{flow}/**"]
 evidence = ["/target/e2e/*.log", "/target/e2e/state/logs/**", "/target/e2e/{flow}/**"]

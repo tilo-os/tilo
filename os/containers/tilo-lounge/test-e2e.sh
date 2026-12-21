@@ -230,13 +230,14 @@ if $shared; then
   TILO_INSTALL=$device/bin/app TILO_RUNTIME_BUNDLE_DIR=$lounge/runtimes \
     sh "$lounge_dir/install-apps.sh" "$lounge/packages" "$device/apps" \
     || { echo "FAIL: could not install the apps a flow's device runs" >&2; exit 1; }
-  ln -sfn "$lounge/runtimes" "$device/data/tilo-runtime"
+  # The CLI uses TILO_APPS_DATA_DIR below. Bundles live in the store it names.
+  ln -sfn "$lounge/runtimes" "$device/apps/runtimes"
   # A daemon names its data directory itself, from its runtime profile
   # (`crates/core/tilo-runtime/src/profile.rs`): this account's daemon keeps its profile
-  # under its home, and looks for a bundle in <profile>/data beside it.
+  # under its home and reads the device store under that profile.
   daemon_profile=$HOME/.local/state/tilo/runtime
-  mkdir -p "$daemon_profile/data"
-  ln -sfn "$lounge/runtimes" "$daemon_profile/data/tilo-runtime"
+  mkdir -p -m 0700 "$daemon_profile/data" "$daemon_profile/data/tilo-apps"
+  ln -sfn "$lounge/runtimes" "$daemon_profile/data/tilo-apps/runtimes"
 
   # The host's own listener, which a page dials over WebTransport and pins by its
   # certificate (tools/web/chrome.mjs): the browsers the flows open are pinned to the

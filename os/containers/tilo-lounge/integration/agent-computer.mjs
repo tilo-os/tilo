@@ -35,7 +35,6 @@ export function agentComputer({home, tiloBin, log = join(home, 'daemon.log'), va
     // computer's home, identity and writable runtime profile separate.
     TILO_APPS_DATA_DIR: process.env.TILO_APPS_DATA_DIR,
     TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE: process.env.TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE,
-    TILO_RUNTIME_BUNDLE_DIR: process.env.XDG_DATA_HOME && join(process.env.XDG_DATA_HOME, 'tilo-runtime'),
     HOME: home,
     XDG_STATE_HOME: join(home, 'state'),
     XDG_CONFIG_HOME: join(home, 'config'),
