@@ -130,6 +130,12 @@ pub trait OwnRecords: Send + Sync {
 /// member they are when their presence names one, and what they are doing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Present {
+    /// The publisher distinguishes simultaneous sessions with the same display name.
+    pub publisher: String,
+    /// The availability the device announced.
+    pub availability: String,
+    /// Whether software supplied the status instead of the member writing it.
+    pub automatic: bool,
     pub label: String,
     /// The member this is, as its presence names one: the agent every surface names it by.
     pub member: Option<String>,
@@ -299,6 +305,8 @@ fn open_view(
     }
     let mut wells = (app_id == tilo_app_host::shell::SHELL_APP).then(|| {
         Box::new(DesktopWells {
+            presence: pages.0.presence.get().cloned(),
+            viewer: hex::encode(certificate.user_public_key),
             workspace_id,
             dispatch: dispatch.clone(),
             caller: caller.clone(),
@@ -1140,6 +1148,8 @@ impl Inner {
 /// the person's own session could do. Read again before each answer, so a window someone else
 /// opened anywhere shows here too.
 struct DesktopWells {
+    presence: Option<Arc<dyn PagePresence>>,
+    viewer: String,
     workspace_id: WorkspaceId,
     dispatch: SessionHost,
     caller: Caller,
@@ -1250,7 +1260,7 @@ impl DesktopWells {
         ),
         PageRefusal,
     > {
-        let read = match self.layout_call("read", InvokeArgument::None)? {
+        let mut read = match self.layout_call("read", InvokeArgument::None)? {
             ReceiptStatus::Completed { output } => output.value.unwrap_or_default(),
             ReceiptStatus::Rejected { error } => return Err(unavailable(error)),
             ReceiptStatus::Failed { error } => return Err(unavailable(error.message)),
@@ -1258,6 +1268,46 @@ impl DesktopWells {
                 return Err(unavailable("the layout was not read"));
             }
         };
+        // Presence is a live reading, never a change to the shared layout.
+        // The viewer may also be running an agent under their own identity.
+        if let Some(board) = &self.presence {
+            use crate::people::{People, Person};
+
+            let rows = board
+                .present(&self.workspace_id.to_string())
+                .into_iter()
+                .filter(|p| p.agent || p.user.as_deref() != Some(self.viewer.as_str()))
+                .map(|p| Person {
+                    key: p.publisher,
+                    name: p.label,
+                    agent: p.agent,
+                    doing: p.activity.unwrap_or_default(),
+                    automatic: p.automatic,
+                    availability: p.availability,
+                    ..Person::default()
+                })
+                .collect();
+            let me = Person {
+                key: "self".into(),
+                me: true,
+                name: read
+                    .pointer("/layout/person")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                ..Person::default()
+            };
+            read.as_object_mut()
+                .ok_or_else(|| unavailable("the layout was not read"))?
+                .insert(
+                    "people".into(),
+                    serde_json::json!(People {
+                        rows,
+                        me,
+                        ..People::default()
+                    }),
+                );
+        }
         let listed: Vec<String> = openable(&self.dispatch, &self.caller)?
             .into_iter()
             .map(|(app_id, _)| app_id)

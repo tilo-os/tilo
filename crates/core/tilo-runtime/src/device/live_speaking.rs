@@ -221,6 +221,9 @@ impl Speaking {
             .present()
             .into_iter()
             .map(|present| crate::key_sessions::Present {
+                publisher: hex::encode(present.publisher),
+                availability: present.availability.id().to_owned(),
+                automatic: present.activity().is_some_and(|(_, automatic)| automatic),
                 label: present.label().to_owned(),
                 member: present.member.clone(),
                 user: present.user.clone(),

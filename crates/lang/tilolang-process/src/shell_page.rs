@@ -75,6 +75,7 @@ const DEVICE_APP: &str = tilolang_tilo::platform::DEVICE_APP;
 
 /// The surface over the windows, as the session publishes it.
 const OVERLAYS: &str = "desktop:overlays";
+const PEOPLE: &str = "session:people";
 
 /// The surface a carried page shows while its person's own devices do not answer; showing it
 /// again asks them once more.
@@ -584,6 +585,12 @@ impl ShellPage {
             return;
         };
         self.seeded = true;
+        // A page has no local session to publish the device's screen, pads or
+        // local settings. Waiting on them would cover the desktop with a skeleton.
+        // The live readings this page supplies in tell() still take precedence.
+        host.runtime().set_app_absent(DEVICE_APP);
+        host.runtime()
+            .set_app_absent(tilolang_tilo::platform::SECTIONS_APP);
         let app = instance.app().to_owned();
         match tilolang_tilo::shell::make_roots(&app, &host) {
             Ok(made) => {
@@ -643,6 +650,12 @@ impl ShellPage {
                     && !carried.line.closed()
                 {
                     carried.reach = None;
+                    self.untold = true;
+                }
+            }
+            Some(Taken::ClosePeople) => {
+                if self.here == "people" {
+                    self.here.clear();
                     self.untold = true;
                 }
             }
@@ -708,6 +721,9 @@ impl ShellPage {
                 "about_sheet": Value::Null,
             }),
         )?;
+        if let Some(people) = self.layout.as_ref().and_then(|layout| layout.get("people")) {
+            fill(instance, PEOPLE, people)?;
+        }
         fill(instance, "session:apps", &apps_reading(apps))?;
         if let Some(styles) = &self.styles {
             let mut styles = styles.clone();
@@ -1041,6 +1057,8 @@ enum Taken {
     Open(String),
     /// Show this surface over the windows, or put it away when it shows.
     Surface(String),
+    /// Dismissing the roster cannot reopen it or close an unrelated panel.
+    ClosePeople,
     /// Stand the window with this key at this canvas point.
     Position(String, i64, i64),
     /// Give the window with this key this canvas size.
@@ -1126,6 +1144,17 @@ fn taken(invocation: &Invocation) -> Option<Taken> {
             "open-app" => return text("app").map(Taken::Open),
             _ => {}
         }
+    }
+    if app.as_str() == DEVICE_APP
+        && target
+            .as_ref()
+            .is_some_and(|target| target.id_string() == PEOPLE)
+    {
+        return match name.as_str() {
+            "show" => Some(Taken::Surface("people".to_owned())),
+            "close" => Some(Taken::ClosePeople),
+            _ => None,
+        };
     }
     if app.as_str() == DEVICE_APP
         && name == "show-surface"

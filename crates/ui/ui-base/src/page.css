@@ -89,6 +89,10 @@ html,body{margin:0;height:100%;background:var(--tilo-ground);}
 .tilo-view button[data-role=primary]:hover:not([aria-disabled=true]){background:var(--tilo-accent-hover);}
 .tilo-view button[data-role=primary]:active:not([aria-disabled=true]){background:var(--tilo-accent-pressed);}
 .tilo-view button:is([data-role=plain],[data-role=bar]):where(:not(:has(>.tilo-paint),.tilo-over,[role=tab],[role^=menuitem],[role=option],[aria-pressed=true],[aria-selected=true])){background:transparent;box-shadow:none;color:var(--tilo-text-dim);}
+/* An empty stack of overlays and its layout slot have no hit target.
+   As soon as a panel appears it handles input normally. */
+.tilo-view [data-w="Layers"]:empty,
+.tilo-view [data-w="Layers"]>[data-w=""]:has(>[data-w="Layers"]:only-child:empty){pointer-events:none;}
 .tilo-view [data-w="ControlHints"],.tilo-view [data-w="Layers"]>*:has(>[data-w="ControlHints"]){pointer-events:none;}
 .tilo-view button[data-role=plain]:hover:not([aria-disabled=true]),.tilo-view button[data-role=bar]:hover:not([aria-disabled=true]){background:var(--tilo-hover);color:var(--tilo-text);}
 .tilo-view button[data-role=plain]:active:not([aria-disabled=true]),.tilo-view button[data-role=bar]:active:not([aria-disabled=true]){background:var(--tilo-press);color:var(--tilo-text);}

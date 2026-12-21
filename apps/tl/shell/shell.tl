@@ -604,7 +604,7 @@ view bar_on_edge(s: Shell, traditional: Bool, shared: Option<LayoutStrip>) {
     // share of its height, so the shell's windows get the room the bar leaves.
     stack {
         if s.bar_fit == .full and on_top {
-            row(at: .top, fill, align: .center) {
+            row(at: .top, align: .center) {
                 ui.Chrome(
                     name: "Top bar",
                     selected: s.editing == "bar",
@@ -617,7 +617,7 @@ view bar_on_edge(s: Shell, traditional: Bool, shared: Option<LayoutStrip>) {
                 }
             }
         } else if s.bar_fit == .full {
-            row(at: .bottom, fill, align: .center) {
+            row(at: .bottom, align: .center) {
                 ui.Chrome(
                     name: "Top bar",
                     selected: s.editing == "bar",

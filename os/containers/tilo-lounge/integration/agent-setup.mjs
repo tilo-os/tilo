@@ -243,17 +243,27 @@ const visit = async name => {
 // so the page copies inside a user gesture, as it must. The button must be
 // what is on top there the moment it shows: a layer over it (one still fading
 // out, say) would take a person's click, and fails the run by its name.
-const click = async (tab, id) => {
+const click = async (tab, id, selector = `#${id}`) => {
   const box = JSON.parse(await until(tab, `(() => {
-    const element = document.getElementById(${JSON.stringify(id)});
+    const element = document.querySelector(${JSON.stringify(selector)});
     if (!element || element.disabled) return '';
     const rect = element.getBoundingClientRect();
     if (!rect.width || !rect.height) return '';
     const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
     const top = document.elementFromPoint(x, y);
     const name = node => node ? node.tagName.toLowerCase() + (node.id ? '#' + node.id : '') + [...node.classList].map(c => '.' + c).join('') : 'nothing';
-    return JSON.stringify({x, y, covered: top && element.contains(top) ? null : name(top)});
+    if (top && element.contains(top)) return JSON.stringify({x, y});
+    const ancestry = node => {
+      const path = [];
+      for (; node; node = node.parentElement) {
+        const {x, y, width, height} = node.getBoundingClientRect();
+        path.push([name(node), node.dataset.w, [x, y, width, height].map(Math.round)]);
+      }
+      return path;
+    };
+    return JSON.stringify({x, y, covered: name(top), hit: ancestry(top), target: ancestry(element)});
   })()`, `the button #${id}`));
+  if (box.covered) report.obstruction = box;
   if (box.covered) await fail(`#${id} is covered by ${box.covered}: a person's click would land there`);
   for (const type of ['mousePressed', 'mouseReleased']) {
     await tab.send('Input.dispatchMouseEvent', {type, x: box.x, y: box.y, button: 'left', clickCount: 1});
@@ -320,13 +330,10 @@ const followSteps = async (tab, done) => {
 /** The lines the tab's steps list showed (`followSteps`), read in whichever document it is in now. */
 const stepsShown = tab => tab.evaluate(`JSON.parse(sessionStorage.getItem('check-steps') ?? '[]')`).catch(() => []);
 // The person the page is, by their root, and the workspace in front.
-/** Everyone the page shows as being here, read where the page shows them: a
- * desktop's mount, or the people view the server renders, which lists each
- * person with what they are doing. */
-const peopleOf = `[...document.querySelectorAll('#tilo-page .tilo-person')].map(row => ({
-  label: row.querySelector('.tilo-person-name')?.textContent ?? '',
-  doing: row.querySelector('.tilo-person-what')?.textContent ?? null,
-  here: row.hasAttribute('data-present'),
+// Read the name and activity from the same visible row of the shell's roster.
+const peopleOf = `[...document.querySelectorAll('#tilo-page [data-w="ListRow"]')].filter(row => row.getClientRects().length).map(row => ({
+  label: row.querySelector('.tilo-title')?.textContent ?? '',
+  doing: row.querySelector('.tilo-detail')?.textContent ?? null,
 }))`;
 
 // The person is who the page keeps its memberships as, at the host it visits: the site's own
@@ -496,7 +503,8 @@ async function connectAgent(name, {decline = false} = {}) {
 
 await connectAgent('declined', {decline: true});
 const mcp = await connectAgent('check');
-const beside = `(() => { const row = (${peopleOf}).find(person => person.label?.includes(${JSON.stringify(agentName)})); return !!row && JSON.stringify(row).includes(${JSON.stringify(doing)}); })()`;
+await click(first, 'People', '#tilo-page button[aria-label="People"]');
+const beside = `(${peopleOf}).some(row => row.label === ${JSON.stringify(agentName)} && row.doing?.includes(${JSON.stringify(doing)}))`;
 // Observe even a short-lived activity while the call is in flight.
 const appeared = first.waitFor(beside, {timeout: stepLimit(3)}).catch(() => false);
 await mcp.call('tilo_ls');
@@ -504,6 +512,7 @@ if (!await appeared) await fail(`${agentName} never appeared with "${doing}" bes
 const signedUp = await person(first);
 mark('the agent is present beside its name');
 report.person = signedUp;
+await click(first, 'Close', '#tilo-page button[aria-label="Close"]');
 
 // A second agent on the same computer (another window of the same agent, say) starts
 // its own `tilo mcp` while the first stays connected: both are the one device
