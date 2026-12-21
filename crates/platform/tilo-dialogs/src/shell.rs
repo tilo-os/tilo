@@ -1151,29 +1151,21 @@ fn commit(link: &ShellLink, reference: &Path) {
     }
 }
 
-/// Write `bytes` through `file` and commit the save: what a Save's bytes go through, never the
-/// file the person sees until they are all there.
-/// Write `bytes` over `file` and make them durable, answering why not.
+/// Write and sync the descriptor the chooser opened with `O_TRUNC`. Reopening
+/// for another save also truncates it. The sandbox needs no separate permission
+/// to change the length of a workspace file.
 fn write_bytes(mut file: File, bytes: &[u8]) -> Result<(), String> {
-    file.set_len(0)
-        .and_then(|()| std::io::Write::write_all(&mut file, bytes))
-        .and_then(|()| file.sync_all())
+    std::io::Write::write_all(&mut file, bytes)
+        .inspect_err(|error| tracing::warn!(%error, "cannot write the chosen file"))
+        .map_err(|error| error.to_string())?;
+    file.sync_all()
+        .inspect_err(|error| tracing::warn!(%error, "cannot sync the chosen file"))
         .map_err(|error| error.to_string())
 }
 
-fn write_and_commit(
-    link: &ShellLink,
-    mut file: File,
-    reference: &Path,
-    bytes: &[u8],
-) -> SaveOutcome {
-    let written = file
-        .set_len(0)
-        .and_then(|()| std::io::Write::write_all(&mut file, bytes))
-        .and_then(|()| file.sync_all());
-    drop(file);
-    if let Err(error) = written {
-        return SaveOutcome::Failed(error.to_string());
+fn write_and_commit(link: &ShellLink, file: File, reference: &Path, bytes: &[u8]) -> SaveOutcome {
+    if let Err(reason) = write_bytes(file, bytes) {
+        return SaveOutcome::Failed(reason);
     }
     let (tx, rx) = std::sync::mpsc::channel();
     link.saved(reference, move |outcome| {
