@@ -3349,6 +3349,9 @@ d-p5kvyqun = Dock bearbeiten
     .w-add-shortcut = Verknüpfung hinzufügen
 
 d-puodzwmd = Kompakte Schreibtischmenüs
+    .w-edit = Bearbeiten
+    .w-new-window = Neues Fenster
+    .w-search-this-window = Dieses Fenster durchsuchen
     .w-window = Fenster
     .w-undo = Rückgängig
     .w-redo = Wiederholen

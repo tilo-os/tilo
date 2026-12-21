@@ -352,7 +352,7 @@ view frame_buttons(a: Layout, p: LayoutPlace, lists: Bool, floating: Bool) {
                 target: menu_resource(p, lists),
             ) {
                 if front_place(a) == p.key and not lists {
-                    edit_commands(p)
+                    edit_commands(p, .none)
                 }
                 ui.MenuItem("Minimize", icon: .minus) {
                     on choose: minimize_window(shell, p.key)
@@ -531,24 +531,26 @@ view window_commands(a: Layout, p: LayoutPlace) {
     }
 }
 
-template view edit_commands(p: LayoutPlace) {
-    ui.MenuItem("Undo", icon: .undo_2) {
+template view edit_commands(p: LayoutPlace, section: Option<Text>) {
+    ui.MenuItem("Undo", icon: .undo_2, group: section) {
         on choose: session.edit_selection(tab: p.key, command: "undo")
     }
-    ui.MenuItem("Redo", icon: .redo_2) {
+    ui.MenuItem("Redo", icon: .redo_2, group: section) {
         on choose: session.edit_selection(tab: p.key, command: "redo")
     }
-    ui.MenuSeparator()
-    ui.MenuItem("Cut", icon: .scissors) {
+    if section == .none {
+        ui.MenuSeparator()
+    }
+    ui.MenuItem("Cut", icon: .scissors, group: section) {
         on choose: session.edit_selection(tab: p.key, command: "cut")
     }
-    ui.MenuItem("Copy", icon: .copy) {
+    ui.MenuItem("Copy", icon: .copy, group: section) {
         on choose: session.edit_selection(tab: p.key, command: "copy")
     }
-    ui.MenuItem("Paste", icon: .clipboard) {
+    ui.MenuItem("Paste", icon: .clipboard, group: section) {
         on choose: session.edit_selection(tab: p.key, command: "paste")
     }
-    ui.MenuItem("Select all") {
+    ui.MenuItem("Select all", group: section) {
         on choose: session.edit_selection(tab: p.key, command: "select-all")
     }
     ui.MenuSeparator()
@@ -618,34 +620,97 @@ template view window_view_commands(window: Option<device.Window>) {
     }
 }
 
+template view app_leading(window: Option<device.Window>) {
+    if let w = window, bar = w.bar {
+        for a in bar.leading {
+            bar_item(w, a)
+        }
+    }
+}
+
+template view app_edits(window: Option<device.Window>) {
+    if let w = window, bar = w.bar {
+        for a in bar.actions.filter(a -> a.items.is_empty()) {
+            bar_item(w, a)
+        }
+        if bar.actions.any(a -> a.items.is_empty()) {
+            ui.MenuSeparator()
+        }
+    }
+}
+
+template view app_action_groups(w: device.Window) {
+    if let bar = w.bar {
+        for group in bar.actions.filter(g -> not g.items.is_empty()) {
+            for command in group.items {
+                ui.MenuItem(
+                    command.name,
+                    icon: command.icon,
+                    checked: command.on,
+                    disabled: not command.enabled,
+                    group: group.name,
+                ) {
+                    on choose: session.bar_action(tab: w.key, id: command.id)
+                }
+            }
+        }
+    }
+}
+
 /// A resource target supplies a whole menu. Keep the shell commands
 /// in a separate button so they also work on a foreign surface.
 view compact_desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace) {
+    let window = shown_window(p)
+    let size = shell.bar_size
     if let r = placed_resource(p.resource) {
-        ui.MenuButton(
-            place_title(p),
-            icon: .file_text,
-            icon_only: true,
-            role: .bar,
-            size: if shell.bar_size == .small {
-                .small
-            } else if shell.bar_size == .large { .large } else { .regular },
-            target: r,
-        )
+        if let w = window {
+            ui.MenuButton(
+                place_title(p),
+                icon: w.icon,
+                icon_only: true,
+                role: .bar,
+                size: if size == .small {
+                    .small
+                } else if size == .large { .large } else { .regular },
+                target: r,
+            )
+        } else {
+            ui.MenuButton(
+                place_title(p),
+                icon: .file_text,
+                icon_only: true,
+                role: .bar,
+                size: if size == .small {
+                    .small
+                } else if size == .large { .large } else { .regular },
+                target: r,
+            )
+        }
     }
     ui.MenuButton(
         "Window",
         icon: .menu,
         icon_only: true,
         role: .bar,
-        size: if shell.bar_size == .small {
-            .small
-        } else if shell.bar_size == .large { .large } else { .regular },
+        size: if size == .small { .small } else if size == .large { .large } else { .regular },
     ) {
-        edit_commands(p)
+        ui.MenuItem("New window", icon: .plus) {
+            on choose: session.open_app(app: p.shows)
+        }
+        if let w = window {
+            ui.MenuItem("Search this window", icon: .search) {
+                on choose: find_in_window(w)
+            }
+        }
+        app_leading(window)
+        edit_commands(p, .some("Edit"))
+        app_edits(window)
+        if let w = window {
+            app_action_groups(w)
+        }
         window_menu_items(a, s, p)
         ui.MenuSeparator()
-        window_view_commands(shown_window_of(.some(p)))
+        window_view_commands(window)
         ui.MenuItem("Close window", icon: .x) {
             on choose: session.close(place: the_place(p.key))
         }
@@ -673,11 +738,7 @@ view desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace) {
         ui.MenuItem("New window", icon: .plus) {
             on choose: session.open_app(app: p.shows)
         }
-        if let w = window, bar = w.bar {
-            for a in bar.leading {
-                bar_item(w, a)
-            }
-        }
+        app_leading(window)
         ui.MenuItem("Close window", icon: .x) {
             on choose: session.close(place: the_place(p.key))
         }
@@ -699,15 +760,8 @@ view desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace) {
             .small
         } else if shell.bar_size == .large { .large } else { .regular },
     ) {
-        edit_commands(p)
-        if let w = window, bar = w.bar {
-            for a in bar.actions.filter(a -> a.items.is_empty()) {
-                bar_item(w, a)
-            }
-            if bar.actions.any(a -> a.items.is_empty()) {
-                ui.MenuSeparator()
-            }
-        }
+        edit_commands(p, .none)
+        app_edits(window)
         ui.MenuItem("Undo layout change", icon: .undo_2) {
             on choose: session.undo()
         }
@@ -738,19 +792,7 @@ view desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace) {
     if let w = window, bar = w.bar {
         if bar.actions.any(a -> not a.items.is_empty()) {
             ui.MenuButton("Actions", role: .bar, size: .small) {
-                for group in bar.actions.filter(g -> not g.items.is_empty()) {
-                    for command in group.items {
-                        ui.MenuItem(
-                            command.name,
-                            icon: command.icon,
-                            checked: command.on,
-                            disabled: not command.enabled,
-                            group: group.name,
-                        ) {
-                            on choose: session.bar_action(tab: w.key, id: command.id)
-                        }
-                    }
-                }
+                app_action_groups(w)
             }
         }
     }
