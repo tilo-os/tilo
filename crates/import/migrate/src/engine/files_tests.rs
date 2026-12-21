@@ -199,6 +199,71 @@ fn import_documents(
 }
 
 #[test]
+fn stopping_during_the_last_file_leaves_a_clean_retry() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct Interrupted {
+        local: files::Local,
+        stop: Arc<AtomicBool>,
+    }
+
+    impl files::Tree for Interrupted {
+        fn files(&self, key: &str) -> Result<(Vec<files::Entry>, Vec<super::state::Problem>)> {
+            self.local.files(key)
+        }
+
+        fn write_to(&self, _: &files::Entry, to: &mut dyn std::io::Write) -> Result<()> {
+            to.write_all(b"note")?;
+            self.stop.store(true, Ordering::Relaxed);
+            let error = tilo_test_env::wait_for("the copy to stop accepting bytes", || {
+                to.write_all(b".").err()
+            });
+            Err(error.into())
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let place = Place::at(&dir.path().join("state"));
+    let folder = dir.path().join("Acme");
+    let review = chosen("home", &["Documents"], 1);
+    let mut told = Told::default();
+    let tree = Interrupted {
+        local: files::Local {
+            home: home_with(dir.path(), 1),
+        },
+        stop: told.stop.clone(),
+    };
+    let stopped = land_as(
+        &place,
+        "home",
+        &Invocation {
+            id: "first".into(),
+            title: "Import".into(),
+        },
+        &mut Recorded::default(),
+        &mut told,
+        |lander| {
+            files::land(
+                &tree,
+                &review,
+                &Sink::Folder(folder.clone()),
+                &place,
+                lander,
+            )
+        },
+    );
+    assert!(stopped.unwrap_err().is::<super::Stopped>());
+    assert!(files_under(&folder).is_empty());
+    let retry = import_documents(&place, &tree.local, &review, &folder, "first").unwrap();
+    assert_eq!(retry.brought.get("files"), Some(&1));
+    assert_eq!(retry.already_there, 0);
+    assert_eq!(
+        std::fs::read(folder.join("Documents/0/0/note-0.txt")).unwrap(),
+        b"note 0\n"
+    );
+}
+
+#[test]
 fn a_conflict_preserves_both_versions_and_a_retry_brings_only_the_missing_files() {
     let dir = tempfile::tempdir().unwrap();
     let home = home_with(dir.path(), 3);

@@ -405,10 +405,10 @@ fn a_stopped_run_resumes_where_it_stopped() {
 
     // Asked to stop before it starts: nothing lands.
     let mut workspace = Recorded::default();
-    let mut stopped = Told {
-        stop: true,
-        ..Told::default()
-    };
+    let mut stopped = Told::default();
+    stopped
+        .stop
+        .store(true, std::sync::atomic::Ordering::Relaxed);
     let error = migrate_saying(&home, &place, &mut workspace, true, &mut stopped).unwrap_err();
     assert!(error.is::<Stopped>(), "{error:#}");
     assert!(workspace.actions.is_empty(), "{:?}", workspace.actions);

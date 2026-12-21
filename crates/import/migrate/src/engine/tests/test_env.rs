@@ -17,8 +17,8 @@ pub struct Told {
     pub lines: Vec<String>,
     pub asked: Vec<String>,
     pub yes: bool,
-    /// Whether the run is asked to stop from its first item.
-    pub stop: bool,
+    /// Can be requested before the run or while a source is streaming.
+    pub stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// How the person answers a mail account's asked record: yes, no, or nobody there to answer.
@@ -183,8 +183,7 @@ pub fn land_as(
     let lines = std::cell::RefCell::new(Vec::new());
     let asked = std::cell::RefCell::new(Vec::new());
     let mut progress = |line: &str| lines.borrow_mut().push(line.to_owned());
-    let stop = told.stop;
-    let stopping = || stop;
+    let stopping = || told.stop.load(std::sync::atomic::Ordering::Relaxed);
     let scratch = tempfile::tempdir()?;
     let mut confirm = |question: &str| {
         asked.borrow_mut().push(question.to_owned());

@@ -612,51 +612,54 @@ fn copy_into(
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
     let mut reported = (0_usize, 0_usize);
-    std::thread::scope(|scope| -> Result<()> {
-        for _ in 0..COPIES_AT_ONCE.min(entries.len().max(1)) {
-            scope.spawn(|| {
+    let mut report = |lander: &mut Lander<'_>| -> Result<()> {
+        let now = (
+            counts.copied.load(Ordering::Relaxed),
+            counts.already.load(Ordering::Relaxed),
+        );
+        if now != reported {
+            lander.count(
+                "files",
+                now.0.saturating_sub(reported.0),
+                now.1.saturating_sub(reported.1),
+            )?;
+            reported = now;
+        }
+        Ok(())
+    };
+    let progress = std::thread::scope(|scope| -> Result<()> {
+        // The last worker closes the channel. Claiming the last entry says
+        // nothing about how long its contents will still take to arrive.
+        let (running, finished) = std::sync::mpsc::channel::<()>();
+        let (stop, next, counts, written) = (&stop, &next, &counts, &written);
+        for _ in 0..COPIES_AT_ONCE.min(entries.len()) {
+            let worker = running.clone();
+            scope.spawn(move || {
                 while !stop.load(Ordering::Relaxed) {
                     let at = next.fetch_add(1, Ordering::Relaxed);
                     let Some(entry) = entries.get(at) else { break };
-                    copy_one(tree, entry, root, &counts, &written);
+                    copy_one(tree, entry, root, counts, written, stop);
                 }
+                drop(worker);
             });
         }
-        // This thread tells how far the copy is and hears a stop.
-        loop {
-            let done = next.load(Ordering::Relaxed) >= entries.len();
-            let now = (
-                counts.copied.load(Ordering::Relaxed),
-                counts.already.load(Ordering::Relaxed),
-            );
-            if now != reported {
-                lander.count(
-                    "files",
-                    now.0.saturating_sub(reported.0),
-                    now.1.saturating_sub(reported.1),
-                )?;
-                reported = now;
-            }
-            if done {
-                break;
-            }
+        drop(running);
+        while finished.recv_timeout(Duration::from_millis(100))
+            == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        {
             if lander.stopping() {
                 stop.store(true, Ordering::Relaxed);
                 break;
             }
-            std::thread::sleep(Duration::from_millis(500));
+            if let Err(error) = report(lander) {
+                stop.store(true, Ordering::Relaxed);
+                return Err(error);
+            }
         }
         Ok(())
-    })?;
-    let now = (
-        counts.copied.load(Ordering::Relaxed),
-        counts.already.load(Ordering::Relaxed),
-    );
-    lander.count(
-        "files",
-        now.0.saturating_sub(reported.0),
-        now.1.saturating_sub(reported.1),
-    )?;
+    });
+    // Always keep the undo record for files already published, even when
+    // reporting progress failed while the workers were finishing.
     place.keep_field(
         &source,
         &field,
@@ -664,6 +667,8 @@ fn copy_into(
             .into_inner()
             .unwrap_or_else(std::sync::PoisonError::into_inner),
     )?;
+    progress?;
+    report(lander)?;
     if stop.load(Ordering::Relaxed) {
         return Err(super::Stopped.into());
     }
@@ -683,22 +688,35 @@ fn fingerprint(file: &std::fs::File) -> Result<blake3::Hash> {
     Ok(hash.finalize())
 }
 
-/// Hash only the bytes the file accepted. Reading it back would race a workspace edit.
+/// Hash each chunk as it is compared or copied. When writing a new file,
+/// hash only the bytes it accepted. Reading it back would race a workspace edit.
 struct HashingWriter<'a> {
-    file: &'a mut std::fs::File,
+    file: Option<&'a mut std::fs::File>,
+    stop: &'a AtomicBool,
     hash: &'a mut blake3::Hasher,
 }
 
 impl Write for HashingWriter<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.file.write_all(bytes)?;
+        check_stop(self.stop)?;
+        if let Some(file) = &mut self.file {
+            file.write_all(bytes)?;
+        }
         self.hash.update(bytes);
         Ok(bytes.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.file.flush()
+        self.file.as_mut().map_or(Ok(()), Write::flush)
     }
+}
+
+fn check_stop(stop: &AtomicBool) -> io::Result<()> {
+    // Interrupted would make io::copy retry the same write.
+    if stop.load(Ordering::Relaxed) {
+        return Err(io::Error::other(super::Stopped));
+    }
+    Ok(())
 }
 
 fn copy_one(
@@ -707,8 +725,9 @@ fn copy_one(
     root: &Path,
     counts: &Counts,
     written: &Mutex<Written>,
+    stop: &AtomicBool,
 ) {
-    match copy_new(tree, entry, root) {
+    match copy_new(tree, entry, root, stop) {
         Ok(Some((path, hash, bytes))) => {
             written
                 .lock()
@@ -760,6 +779,7 @@ fn copy_new(
     tree: &dyn Tree,
     entry: &Entry,
     root: &Path,
+    stop: &AtomicBool,
 ) -> Result<Option<(PathBuf, blake3::Hash, u64)>> {
     let relative = Path::new(&entry.path);
     if !relative
@@ -772,12 +792,30 @@ fn copy_new(
     let parent = to.parent().context("missing destination folder")?;
     let dir = destination_parent(parent)?;
     let name = to.file_name().context("missing file name")?;
-    let existing =
-        || -> Result<blake3::Hash> { fingerprint(&dir.open_regular(name, false, false)?) };
+    let existing = || -> Result<blake3::Hash> {
+        let mut file = dir.open_regular(name, false, false)?;
+        let mut hash = blake3::Hasher::new();
+        io::copy(
+            &mut file,
+            &mut HashingWriter {
+                file: None,
+                stop,
+                hash: &mut hash,
+            },
+        )?;
+        Ok(hash.finalize())
+    };
     let mut hash = blake3::Hasher::new();
     if to.try_exists()? {
         let existing = existing()?;
-        tree.write_to(entry, &mut hash)?;
+        tree.write_to(
+            entry,
+            &mut HashingWriter {
+                file: None,
+                stop,
+                hash: &mut hash,
+            },
+        )?;
         if hash.finalize() == existing {
             return Ok(None);
         }
@@ -786,11 +824,13 @@ fn copy_new(
             tree.write_to(
                 entry,
                 &mut HashingWriter {
-                    file,
+                    file: Some(file),
+                    stop,
                     hash: &mut hash,
                 },
             )
             .map_err(io::Error::other)?;
+            check_stop(stop)?;
             if let Some(modified) = entry.modified {
                 let _ = file.set_modified(modified);
             }
