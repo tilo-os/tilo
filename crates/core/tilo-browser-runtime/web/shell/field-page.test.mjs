@@ -10766,7 +10766,22 @@ test('reply tables keep short row labels while scrolling, then release a wide fi
     await tab.waitFor("getComputedStyle(wrap().querySelector('td')).position === 'sticky'", {timeout:3000});
     const [heading, label, value] = await tab.evaluate('panAnswer()');
     assert.ok(heading < 1 && label < 1 && value > 40, JSON.stringify({dir,heading,label,value}));
-    await tab.waitFor(`parseFloat(getComputedStyle(document.querySelector('pre')).getPropertyValue('--strip-start-fade')) > 0`, {timeout:3000});
+    // A scroll timeline advances at paint without a DOM mutation to wake
+    // waitFor. Read both edges after the browser has presented each pan.
+    const fades = await tab.evaluate(`(async () => {
+      const code = document.querySelector('pre');
+      const read = async () => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const style = getComputedStyle(code);
+        return ['start','end'].map(edge => parseFloat(style.getPropertyValue('--strip-' + edge + '-fade')));
+      };
+      const end = await read();
+      code.scrollLeft = 0;
+      return [end, await read()];
+    })()`);
+    // Chromium can stop one CSS pixel short of the RTL scroll range.
+    const [[start, end], [backStart, backEnd]] = fades;
+    assert.ok(start > 1 && end <= 1 && backStart <= 1 && backEnd > 1, JSON.stringify({dir,fades}));
     await tab.evaluate(`answer('build'.repeat(30),'${dir}'); true`);
     await tab.waitFor("getComputedStyle(wrap().querySelector('td')).position !== 'sticky'", {timeout:3000});
     assert.ok((await tab.evaluate('panAnswer()')).every(shift => shift > 100));
