@@ -11,6 +11,7 @@ tree, as a device gets it:
   libraries   every ELF under the system paths resolves each library it links (native loader)
   scripts     every script's interpreter exists
   rpm         installed dependencies match the runtime package policy
+  store       shared environment files still match their original payloads
   units       every enabled unit exists and `systemd-analyze verify` accepts it
   gstreamer   no plugin fails to load, the elements Tilo builds pipelines from exist, and
               Miracast's media path runs: AAC (and H.264 where an encoder is installed) muxed
@@ -23,6 +24,7 @@ Exit 0 when all pass, 1 when any fails; each failure names what and why.
 from __future__ import annotations
 
 import concurrent.futures
+import hashlib
 import os
 import re
 import shutil
@@ -138,6 +140,28 @@ def missing_libraries(path: str) -> list[str]:
     if result.returncode:
         raise RuntimeError(f"cannot trace {path}: {result.stderr.strip()}")
     return sorted({line.split()[0] for line in result.stdout.splitlines() if "=> not found" in line})
+
+
+def check_host_sources() -> None:
+    """Catch changes after seed-env-runtime.py, including in later image layers."""
+    changed = []
+    checked = 0
+    for listing in Path("/usr/share/tilo-apps/pkgs").glob("*.pkg/host-sources"):
+        for line in listing.read_text(encoding="utf-8").splitlines():
+            relative, source, expected = line.split("\t")
+            path = Path(source)
+            mode = path.lstat().st_mode
+            if not stat.S_ISREG(mode) or not mode & stat.S_IROTH:
+                changed.append(f"{relative}: {source} must be a readable regular file")
+                continue
+            with path.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+                    changed.append(f"{relative}: {source} changed after the environment was seeded")
+            checked += 1
+    if changed:
+        bad("preinstalled environment files differ from their host sources", changed)
+    else:
+        ok(f"{checked} shared environment files match their original payloads")
 
 
 def check_libraries() -> None:
@@ -451,7 +475,10 @@ def check_programs() -> None:
 
 
 def main() -> int:
-    for check in (check_libraries, check_interpreters, check_rpm_dependencies, check_units, check_gstreamer, check_programs):
+    for check in (
+        check_libraries, check_interpreters, check_rpm_dependencies, check_host_sources,
+        check_units, check_gstreamer, check_programs,
+    ):
         try:
             check()
         except Exception as error:  # a check that can't run is a failure, never a pass

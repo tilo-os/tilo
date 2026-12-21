@@ -3433,11 +3433,6 @@ RUN --mount=type=bind,source=os/scripts/clean-bootc-transient-state.py,target=/u
     && { [ ! -d /etc/udev/hwdb.d ] || [ -z "$(ls -A /etc/udev/hwdb.d)" ]; } \
     && /usr/lib/systemd/systemd-update-done --root=/ \
     && test -s /etc/.updated \
-    # The store's env-runtime takes some of its files from the host
-    # (app-store): each must still be what it stood in for now that nothing
-    # changes /usr any more; one that is not ships in the store again.
-    && python3 /usr/local/libexec/tilo-seed-env-runtime.py heal \
-         /usr/share/tilo-apps /usr/local/libexec/tilo-apps-built / \
     && python3 /usr/local/libexec/tilo-clean-bootc-transient-state.py \
     && bash /usr/local/libexec/tilo-verify-boot-ordering.sh \
     # The system is Tilo: its name in the boot menu and on the console, and the
@@ -3450,6 +3445,11 @@ RUN --mount=type=bind,source=os/scripts/clean-bootc-transient-state.py,target=/u
     && grep -qx 'DEFAULT_HOSTNAME="tilo"' /usr/lib/os-release \
     && grep -qx 'ID=fedora' /usr/lib/os-release \
     && test "$(readlink -f /etc/os-release)" = /usr/lib/os-release \
+    # The store's env-runtime takes some of its files from the host
+    # (app-store): each must still be what it stood in for now that nothing
+    # changes /usr any more; one that is not ships in the store again.
+    && python3 /usr/local/libexec/tilo-seed-env-runtime.py heal \
+         /usr/share/tilo-apps /usr/local/libexec/tilo-apps-built / \
     && test "$(bootc --version)" = "bootc $(rpm -q --qf '%{VERSION}' bootc)"
 
 # COPY is a separate build operation, with no DNS mount in /run. Copy the
