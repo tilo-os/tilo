@@ -77,6 +77,21 @@ impl Appearing {
             source,
             crate::motion::frame_now(),
         );
+        self.request_frames();
+    }
+
+    /// Dismiss a hover surface from its last painted progress. A late frame
+    /// must never advance the entrance after the pointer has already left.
+    #[track_caller]
+    pub fn hide_hover(&mut self, painted: f64, motion: EffectiveMotion) {
+        self.motion = motion;
+        self.presence
+            .hide_hover(painted, Appear::SPEC, motion, crate::motion::frame_now());
+        self.request_frames();
+    }
+
+    #[track_caller]
+    fn request_frames(&self) {
         if let Some(until) = self.presence.settles_at() {
             super::clock::want_frames_until(until);
         }

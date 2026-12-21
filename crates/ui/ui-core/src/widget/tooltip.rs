@@ -802,8 +802,9 @@ pub struct TooltipHost {
     dwell: Duration,
     target: Option<HoverTarget>,
     visible: bool,
-    /// The chip's arrival from its control (`motion::Appear`). It goes at
-    /// once: it hides because the pointer moved on or the person acted.
+    /// Only dock captions can finish painting after losing their target.
+    departing: Option<HoverTarget>,
+    painted_progress: f64,
     appear: tilo_ui_base::motion::Appearing,
     /// The control the person acted on while pointing at it. Its tooltip
     /// stays away until the pointer leaves it: a press that opened a panel
@@ -836,6 +837,8 @@ impl TooltipHost {
     pub fn new() -> Self {
         Self {
             dwell: HOVER_DWELL,
+            departing: None,
+            painted_progress: 0.,
             target: None,
             visible: false,
             appear: tilo_ui_base::motion::Appearing::closed(),
@@ -882,12 +885,16 @@ impl TooltipHost {
             self.recompute_visible(now);
             return self.visible;
         }
-        self.on_pointer(Some((anchor, label)), now)
+        self.update_pointer(Some((anchor, label)), now, true)
     }
 
     /// Preserve the dwell as a control grows. After the first reveal a
     /// neighbouring hint can take its place without another half-second wait.
     pub fn on_pointer(&mut self, target: Option<(Rect, String)>, now: Instant) -> bool {
+        self.update_pointer(target, now, false)
+    }
+
+    fn update_pointer(&mut self, target: Option<(Rect, String)>, now: Instant, dock: bool) -> bool {
         if let (Some(acted), Some((anchor, _))) = (self.acted_on, &target)
             && same_control(acted, *anchor)
         {
@@ -899,6 +906,11 @@ impl TooltipHost {
             if let Some(previous) = self.target.take() {
                 if self.visible {
                     self.crossing = Some((previous.anchor, now));
+                    if self.painted_dock.is_some() && self.painted_progress > 0. {
+                        self.visible = false;
+                        self.departing = Some(previous);
+                        return true;
+                    }
                 }
                 self.hide();
                 return true;
@@ -928,7 +940,9 @@ impl TooltipHost {
             anchor,
             since: now,
         });
-        if !adjacent {
+        if dock && crossed {
+            self.departing = None;
+        } else if !adjacent {
             self.hide();
         }
         self.visible = adjacent || crossed;
@@ -957,7 +971,7 @@ impl TooltipHost {
 
     pub fn dismiss(&mut self) -> bool {
         self.crossing = None;
-        let had = self.target.is_some() || self.visible;
+        let had = self.target.is_some() || self.departing.is_some();
         if let Some(target) = self.target.take() {
             self.acted_on = Some(target.anchor);
         }
@@ -965,9 +979,10 @@ impl TooltipHost {
         had
     }
 
-    /// Hidden at once: a tooltip leaves because the pointer moved on or the
-    /// person acted, and a fading chip would only be in the way.
+    /// Actions and ordinary tooltips clear the chip immediately.
     fn hide(&mut self) {
+        self.departing = None;
+        self.painted_progress = 0.;
         self.painted_dock = None;
         self.caption_offset.snap(Vec2::ZERO);
         self.visible = false;
@@ -1017,6 +1032,26 @@ impl TooltipHost {
         chip: Rect,
         motion: tilo_ui_base::tokens::EffectiveMotion,
     ) -> tilo_ui_base::motion::Pose {
+        if let Some((anchor, _)) = self.painted_dock {
+            if motion.reduced() {
+                self.appear.snap(self.visible);
+            } else if self.departing.is_some() {
+                self.appear.hide_hover(self.painted_progress, motion);
+            } else {
+                self.appear
+                    .follow_from(true, motion, tilo_ui_base::tokens::MotionSource::Pointer);
+            }
+            // Retrace the arrival geometry and opacity even at exit speed.
+            // Switching curves part-way through would jump on reversal.
+            self.painted_progress = self.appear.progress();
+            return tilo_ui_base::motion::Appear::pose(
+                self.painted_progress,
+                tilo_ui_base::motion::Direction::Enter,
+                chip,
+                anchor.center(),
+                motion,
+            );
+        }
         self.appear.follow_from(
             self.visible,
             motion,
@@ -1062,11 +1097,20 @@ impl TooltipHost {
                 self.refresh(current.map(|(rect, label, _)| (rect, label)));
             }
         }
-        let (label, anchor) = self.visible()?;
+        let (label, anchor) = if let Some(previous) = &self.departing {
+            side = self.painted_dock?.1;
+            (previous.label.as_str(), previous.anchor)
+        } else {
+            self.visible()?
+        };
         let text = tilo_ui_base::i18n::I18nManager::lookup(label, None);
         let chip = hover_chip_rect_on(text_renderer, theme, (anchor, side), &text, viewport);
         let dock = self.dock_caption(anchor, side, theme);
         let pose = self.pose(chip, theme.motion());
+        if self.departing.is_some() && !pose.is_visible() {
+            self.hide();
+            return None;
+        }
         let mut bounds = chip_paint_bounds(chip, theme);
         if side.is_dock() {
             let reach = f64::from(theme.tokens.spacing.s2);
@@ -1203,6 +1247,52 @@ mod host_tests {
             assert_eq!(hover(&mut host, mail, "Mail", &theme), Vec2::ZERO);
         }
 
+        phase leaving_the_dock_and_returning_retraces_the_painted_chip;
+        {
+            let mut text = TextRenderer::new();
+            let viewport = Rect::new(0., 0., 600., 400.);
+            let anchor = Rect::new(120., 320., 180., 380.);
+            let now = tilo_process_services::time::now();
+            for mut theme in [Theme::light(), Theme::dark()] {
+                let mut host = TooltipHost::new().with_dwell(Duration::ZERO);
+                let mut paint = |host: &mut TooltipHost, theme: &Theme, over: bool, ms: u64| {
+                    let _frame = tilo_ui_base::motion::pin_frame_at(now + Duration::from_millis(ms));
+                    let current = if over {
+                        host.on_dock_pointer(anchor, "Notes".into(), frame_now());
+                        Some((anchor, "Notes".into(), TooltipSide::DockAbove))
+                    } else {
+                        host.on_pointer(None, frame_now());
+                        None
+                    };
+                    let (_, chip, _, _) = host.paint_shown(
+                        current, &mut text, theme, &mut Scene::new(), Affine::IDENTITY, viewport,
+                    )?;
+                    Some(host.pose(chip, theme.motion()))
+                };
+                paint(&mut host, &theme, true, 0);
+                assert!(paint(&mut host, &theme, false, 200).is_none(), "no late flash");
+                paint(&mut host, &theme, true, 300);
+                let partial = paint(&mut host, &theme, true, 330).unwrap();
+                assert!(partial.opacity > 0. && partial.opacity < 1.);
+                assert_eq!(paint(&mut host, &theme, false, 550), Some(partial));
+                assert!(host.visible().is_none() && host.reveal_at().is_none());
+                let leaving = paint(&mut host, &theme, false, 570).unwrap();
+                assert!(leaving.opacity > 0. && leaving.opacity < partial.opacity);
+                assert_eq!(paint(&mut host, &theme, true, 570), Some(leaving));
+                assert_eq!(paint(&mut host, &theme, true, 1100).unwrap().opacity, 1.);
+                assert!(paint(&mut host, &theme, false, 1110).is_some());
+                assert!(paint(&mut host, &theme, false, 1700).is_none());
+                assert!(!host.is_moving());
+                paint(&mut host, &theme, true, 1800);
+                paint(&mut host, &theme, true, 2300);
+                paint(&mut host, &theme, false, 2310);
+                assert!(host.dismiss());
+                assert!(paint(&mut host, &theme, false, 2310).is_none());
+                theme.reduce_motion = true;
+                assert_eq!(paint(&mut host, &theme, true, 2400).unwrap().opacity, 1.);
+                assert!(paint(&mut host, &theme, false, 2410).is_none());
+            }
+        }
         phase a_shown_tooltip_reads_its_region_again;
         {
             let _settled = tilo_ui_base::motion::testing::settled();
