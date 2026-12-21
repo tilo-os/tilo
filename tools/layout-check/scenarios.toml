@@ -747,6 +747,12 @@ file = "apps/tl/notes/0008-an-empty-notebook.scenario.tl"
 title = "an empty notebook"
 
 [[scenario]]
+name = "notes/a-checklist"
+app = "notes"
+file = "apps/tl/notes/0009-a-checklist.scenario.tl"
+title = "a checklist"
+
+[[scenario]]
 name = "onboarding/the-setup-card-at-its-first-step"
 app = "onboarding"
 file = ""

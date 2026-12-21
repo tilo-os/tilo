@@ -103,7 +103,8 @@ mod cases {
                 "0005-a-note-with-an-embed.scenario.tl",
                 "0006-a-note-with-headings.scenario.tl",
                 "0007-the-notebook-and-a-note-s-outline.scenario.tl",
-                "0008-an-empty-notebook.scenario.tl"
+                "0008-an-empty-notebook.scenario.tl",
+                "0009-a-checklist.scenario.tl"
             ),
             &[&discussion],
         );

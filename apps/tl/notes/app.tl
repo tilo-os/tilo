@@ -2024,35 +2024,35 @@ view note_details(n: Note) {
     let made = created(n)?.at
     let edited = updated(n)?.at
     let count = n.body.text.words()
-    let md_lines = n.body.markdown(links: Map<Text>(), from: "").split("\n")
-    let tasks_done = md_lines
-        .filter(l -> l.trim().starts_with("- [x] ") or l.trim().starts_with("- [X] "))
-        .len()
-    let tasks_open = md_lines.filter(l -> l.trim().starts_with("- [ ] ")).len()
-    let tasks_total = tasks_done + tasks_open
+    let boxes = n.body.checkboxes
+    let tasks_done = boxes.count(done -> done)
+    let tasks_total = boxes.len()
     // Written since it was made: a note written once says nothing of when.
     let shows_edited = edited != .none and edited != made
     // A page another service held before this notebook arrived here when it was imported: its
     // arrival is a move, which the line says rather than naming it a day it was written.
     let made_said = if n.service == "" { "Created" } else { "Moved here" }
-    row(gap: .related, align: .center, wrap: true) {
-        if n.pinned {
-            ui.Icon(.pin, size: .small, secondary: true)
+    // Give the original author and service a line of their own so the
+    // arrival date and the notebook controls stay together on phones.
+    if n.service != "" {
+        if n.by == "" {
+            text("From {n.service}", role: .caption, secondary: true)
+        } else {
+            text("From {n.service} by {n.by}", role: .caption, secondary: true)
         }
-        // A page brought over from another service says where it came from and whose words
-        // it is, once, before the facts of this notebook: it was not made here.
-        if n.service != "" {
-            if n.by == "" {
-                text("From {n.service}", role: .caption, secondary: true)
-            } else {
-                text("From {n.service} by {n.by}", role: .caption, secondary: true)
-            }
+    }
+    row(gap: .sibling, align: .center, wrap: true) {
+        if n.pinned and made == .none {
+            ui.Icon(.pin, size: .small, secondary: true)
         }
         // When it was made — and, for a page brought here from another service, when it
         // arrived — then when it was written since; who made it is the window's History's
         // to say.
         if let at = made {
-            row(gap: .tight) {
+            row(gap: .tight, align: .center) {
+                if n.pinned {
+                    ui.Icon(.pin, size: .small, secondary: true)
+                }
                 text(made_said, role: .caption, secondary: true)
                 ui.Time(at, role: .caption, secondary: true)
             }
@@ -2065,6 +2065,12 @@ view note_details(n: Note) {
                 }
             }
         }
+        if tasks_total > 0 {
+            row(gap: .tight, align: .center) {
+                ui.ProgressRing(tasks_done.to_float() / tasks_total.to_float(), size: .small)
+                text("{tasks_done}/{tasks_total} done", role: .caption, secondary: true)
+            }
+        }
         // A note nobody has written yet holds no words to count.
         if count > 0 {
             let mins = (count + 199) / 200
@@ -2073,14 +2079,11 @@ view note_details(n: Note) {
             } else {
                 text("{count} words", role: .caption, secondary: true)
                 if count >= 200 {
-                    text("{mins} min read", role: .caption, secondary: true)
+                    row(gap: .tight, align: .center) {
+                        ui.Icon(.clock, size: .small, secondary: true)
+                        text("{mins} min read", role: .caption, secondary: true)
+                    }
                 }
-            }
-        }
-        if tasks_total > 0 {
-            row(gap: .tight, align: .center) {
-                ui.ProgressRing(tasks_done.to_float() / tasks_total.to_float(), size: .small)
-                text("{tasks_done}/{tasks_total} done", role: .caption, secondary: true)
             }
         }
         // Keep the tags and their controls together when the facts leave

@@ -3165,6 +3165,29 @@ mod ported {
             );
         }
 
+        phase the_note_counts_real_checkboxes_as_the_body_changes;
+        {
+            let n = Notes::new();
+            let plan = n.titled("Field trip");
+            let mut view = n.window();
+            let tree = the_tree(&view).key.clone();
+            view.fire_with(&tree, "select", Some(&Value::resource(&plan))).unwrap();
+            view.poll_patches().unwrap();
+            let edit = |view: &mut ViewInstance, rich| {
+                let body = of_kind(view.tree(), "ui.BlockEditor")[0].key.clone();
+                view.edit(&body, &Value::Rich(rich)).unwrap();
+                view.poll_patches().unwrap();
+            };
+            edit(&mut view, RichValue::from_markdown(
+                "- [ ] Pack recorder\n  - [x] Charge batteries\n  - [ ] Test microphone\n- Camera\n\n```\n- [x] Example\n```"
+            ).unwrap());
+            assert!(line_says(&view, "1/3 done"), "{:?}", said(&view));
+            edit(&mut view, RichValue::from_markdown("- [x] Pack recorder").unwrap());
+            assert!(line_says(&view, "1/1 done"), "{:?}", said(&view));
+            edit(&mut view, RichValue::from_text("- [ ] Type this literally"));
+            assert!(of_kind(view.tree(), "ui.ProgressRing").is_empty());
+        }
+
         phase a_page_from_another_service_says_it_moved_here;
         // A page another service held arrives here when it is imported: its line says it was moved
         // here rather than written here, which is the day its history names.
