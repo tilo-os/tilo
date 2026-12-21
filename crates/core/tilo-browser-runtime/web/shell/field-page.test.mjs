@@ -11146,6 +11146,11 @@ test('Assistant uses the full draft width and keeps Send beside the tools throug
       const field = app.surface.querySelector('textarea');
       field.focus({preventScroll:true});
       finish();
+      const overflow = () => {
+        const intro = app.surface.querySelector('.w-docked-content');
+        return intro.scrollHeight - intro.clientHeight;
+      };
+      const restingOverflow = overflow();
       const initial = buttons().map(rect);
       if (rect(field).width < width*.78 || rect(field).bottom > initial[0].top ||
           Math.abs(initial[0].bottom-initial[1].bottom)>1) throw Error('Lost writing space at '+width);
@@ -11183,6 +11188,25 @@ test('Assistant uses the full draft width and keeps Send beside the tools throug
         }
         if (document.activeElement!==field) throw Error('Lost draft focus');
       }
+      const before = rect(buttons()[0]).bottom;
+      show(width,height,false);
+      const foot = field.closest('.w-docked-foot');
+      const back = foot.getAnimations().find(a=>a.id==='draft-travel');
+      if (back) {
+        back.pause();
+        back.currentTime = 0;
+        if (overflow() > restingOverflow + 1) throw Error('New chat flashed a scrollbar at '+width);
+        if (Math.abs(rect(buttons()[0]).bottom-before)>1) throw Error('Return jumped at '+width);
+        back.currentTime = 80;
+        const send = buttons()[0], r = rect(send);
+        if (!send.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))) {
+          throw Error('Send lost its hit target on return at '+width);
+        }
+      }
+      finish();
+      if (Math.abs(rect(buttons()[0]).bottom-initial[0].bottom)>1 || document.activeElement!==field) {
+        throw Error('New chat missed its starting position or focus at '+width);
+      }
     }
     app.dispose();
   })()`);
@@ -11214,8 +11238,9 @@ test('Assistant keeps the first draft focused as it settles below the reply', as
         '<textarea rows="1" class="w-input w-rich-input" data-submit data-k="draft">Draft</textarea>' +
         '<button class="w-btn icon-only">Send</button></div><div class="w-row">Attach</div></div></div></div></div></div></div>');
       try {
-        show('<div class="w-col"><div class="w-col"><div class="w-empty inline introduction">Welcome</div>' +
-          '<div class="w-col"><button class="w-btn" data-fill>Catch up</button></div></div></div>');
+        const greeting = '<div class="w-col"><div class="w-col"><div class="w-empty inline introduction">Welcome</div>' +
+          '<div class="w-col"><button class="w-btn" data-fill>Catch up</button></div></div></div>';
+        show(greeting);
         const field = app.surface.querySelector('textarea');
         const foot = field.closest('.w-docked-foot');
         foot.getAnimations().forEach(a => a.finish());
@@ -11223,6 +11248,7 @@ test('Assistant keeps the first draft focused as it settles below the reply', as
         field.setSelectionRange(1, 3);
         const y = node => node.getBoundingClientRect().top;
         const grid = app.surface.querySelector('button[data-fill]').parentElement;
+        const centeredField = y(field);
         const draft = field.closest('.w-col').getBoundingClientRect();
         const bounds = grid.getBoundingClientRect();
         const inset = parseFloat(getComputedStyle(grid).paddingInlineStart);
@@ -11296,8 +11322,36 @@ test('Assistant keeps the first draft focused as it settles below the reply', as
         move?.finish();
         reveal?.finish();
         shrink?.finish();
+        const pinned = y(foot) > y(foot.parentElement) + 500;
+        const send = panel.querySelector('button');
+        const from = y(send);
+        show(greeting);
+        const back = foot.getAnimations().find(a => a.id === 'draft-travel');
+        if (${reduced}) {
+          if (back || Math.abs(y(field) - centeredField) > 1) throw Error('New chat ignored reduced motion');
+        } else {
+          if (!back) throw Error('New chat snapped to the centre');
+          back.pause();
+          back.currentTime = 0;
+          if (Math.abs(y(send) - from) > 1) throw Error('Send jumped on the return to New chat');
+          const starters = app.surface.querySelector('button[data-fill]').parentElement;
+          const enter = starters.getAnimations().find(a=>a.id==='draft-travel');
+          if (!enter) throw Error('Suggestions appeared behind the moving draft');
+          enter.pause();
+          for (const time of [0, 32, 64]) {
+            back.currentTime = enter.currentTime = time;
+            if (y(starters) < panel.getBoundingClientRect().bottom) throw Error('Suggestions crossed the draft');
+          }
+          const midway = y(field);
+          if (y(send) >= from || midway <= origin[0]) throw Error('New chat did not move towards the greeting');
+          show(transcript);
+          const again = foot.getAnimations().find(a => a.id === 'draft-travel');
+          again.pause();
+          again.currentTime = 0;
+          if (back.playState !== 'idle' || Math.abs(y(field) - midway) > 1) throw Error('A quick reply restarted the move');
+        }
         return {centered, besideRail, once, focused:document.activeElement === field && field.selectionStart === 1 &&
-          field.selectionEnd === 3, pinned:y(foot) > y(foot.parentElement) + 500};
+          field.selectionEnd === 3, pinned};
       } finally {
         app.dispose();
         style.remove();

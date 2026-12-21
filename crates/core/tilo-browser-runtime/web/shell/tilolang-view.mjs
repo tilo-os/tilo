@@ -1355,7 +1355,7 @@ function appendedReply(list, previous, last) {
   return list.children[i] === previous;
 }
 
-// Read both poses only on the very first reply. In landscape the
+// Read both poses only when crossing between a greeting and a transcript. In landscape the
 // transcript takes a line back by placing the pickers beside Send.
 function draftPose(foot) {
   const panel = foot.querySelector('.w-col:has(> .w-row > textarea.w-rich-input):has(> .w-row + .w-row)') ?? foot;
@@ -1369,6 +1369,44 @@ function draftPose(foot) {
   };
 }
 
+// Measure before cancelling so a quick New chat or Send reverses from the
+// visible position. Never cancel a menu, focus ring or attachment animation.
+function departingDraft(foot) {
+  const pose = draftPose(foot);
+  pose.pane = foot.closest('.w-nav-main');
+  for (const motion of foot.getAnimations({subtree:true})) {
+    if (motion.id === 'draft-travel') motion.cancel();
+  }
+  return pose;
+}
+
+const draftTravel = {id:'draft-travel', duration:240, easing:'cubic-bezier(.2,.8,.2,1)'};
+
+// New chat keeps the bottom corner under Send as the tool row travels.
+// The empty field opens above it, so the much taller greeting and an old
+// multiline draft never need to be measured again during the animation.
+function welcomeDraft(foot, start) {
+  // Switching to another thread can replace the old keyed footer.
+  if (!foot.isConnected) foot = start.pane?.querySelector('.w-docked[data-centre] > .w-docked-foot:has(textarea.w-rich-input)');
+  const dock = foot?.parentElement;
+  if (!dock?.matches('.w-docked[data-centre]')) return;
+  const greeting = dock.querySelector(':scope > .w-docked-content .w-empty.inline');
+  if (!greeting) return;
+  const end = draftPose(foot);
+  if (!end.button || !start.send || !end.bounds.width) return;
+  const scale = end.bounds.width / end.panel.offsetWidth || 1;
+  const dy = (start.send.bottom - end.send.bottom) / scale;
+  if (Math.abs(dy) <= 1) return;
+  foot.animate([{translate:'0 ' + dy + 'px'}, {translate:'0 0'}], draftTravel);
+  greeting.animate([{opacity:0, scale:.98}, {opacity:1, scale:1}], draftTravel);
+  // In tall panes the suggestions follow the field in visual order.
+  // Keep them below its moving edge, including for pointer hit testing.
+  const prompts = greeting.parentElement.querySelector(':scope > .w-empty.inline + .w-col');
+  if (prompts?.childElementCount && prompts.getBoundingClientRect().top >= end.bounds.bottom) {
+    prompts.animate([{opacity:0, translate:'0 ' + dy + 'px'}, {opacity:1, translate:'0 0'}], draftTravel);
+  }
+}
+
 function settleDraft(foot, start) {
   const transcript = foot.parentElement?.querySelector(':scope > :is(.w-conversation, .w-docked-content):has([data-follow-end])');
   if (!transcript) return;
@@ -1378,7 +1416,7 @@ function settleDraft(foot, start) {
   const scale = end.bounds.width / panel.offsetWidth || 1;
   const dy = (start.bounds.top - end.bounds.top) / scale;
   if (Math.abs(dy) <= 1) return;
-  const timing = {duration:240, easing:'cubic-bezier(.2,.8,.2,1)'};
+  const timing = draftTravel;
   foot.animate([{translate:'0 ' + dy + 'px'}, {translate:'0 0'}], timing);
   // The first prompt has a taller field. Let the tools follow its bottom
   // edge without stretching the text or resizing the scrollport each frame.
@@ -6751,7 +6789,7 @@ export function settingSwitches(surface, current, notify) {
 // response. A full scan per absent widget is costly for large collections.
 // These are hints only. The adapters still check the actual controls.
 const pageMarkers = new RegExp([
-  'data-panel-dismiss', 'data-positioned', 'data-inspector-requested', 'data-dialogue', 'data-reorder', 'data-follow-end', 'w-modal-backdrop', 'data-flight-to', 'data-landing',
+  'data-panel-dismiss', 'data-positioned', 'data-inspector-requested', 'data-dialogue', 'data-reorder', 'data-centre', 'data-follow-end', 'w-modal-backdrop', 'data-flight-to', 'data-landing',
   'w-path-lines', 'w-magnify', 'w-block-editor', 'w-nav-head', 'w-view-tabs', 'w-toolbar-spacer', 'w-toolbar',
   'w-window-frame', 'w-tab-strip', 'w-seg-group', 'data-opens-item', 'w-history-jump', 'w-timeline-month', 'w-autocomplete',
   'data-tree-toggle', 'w-tree-node', 'aria-checked="mixed"', 'w-board', 'w-map canvas',
@@ -9917,13 +9955,16 @@ export function mountTilolangApp({
     if (features.has('w-toolbar-spacer')) features.add('w-toolbar');
     const reorder = features.has('data-reorder');
     const wasEmpty = surface.childNodes.length === 0;
-    // Only measure on the transition from suggestions to a transcript.
-    // Streaming updates and typing keep their usual layout-free path.
-    const firstDraft = features.has('data-follow-end') && !lastRenderedHtml.includes('data-follow-end')
-      && lastRenderedHtml.includes('w-empty inline')
-      && surface.querySelector('.w-docked-content:has(.w-empty.inline) + .w-docked-foot');
-    const start = firstDraft && doc.defaultView.matchMedia('(prefers-reduced-motion: no-preference)').matches
-      ? draftPose(firstDraft) : null;
+    // A streaming update or a keystroke stays on the layout-free path.
+    const opening = features.has('data-centre') && !features.has('data-follow-end') &&
+      lastRenderedHtml.includes('data-follow-end');
+    const sending = features.has('data-follow-end') && !lastRenderedHtml.includes('data-follow-end') &&
+      lastRenderedHtml.includes('w-empty inline');
+    const movingDraft = (opening || sending) && doc.defaultView.matchMedia('(prefers-reduced-motion: no-preference)').matches &&
+      surface.querySelector(opening
+        ? ':is(.w-conversation, .w-docked-content):has([data-follow-end]) + .w-docked-foot:has(textarea.w-rich-input)'
+        : '.w-docked-content:has(.w-empty.inline) + .w-docked-foot');
+    const start = movingDraft ? departingDraft(movingDraft) : null;
     lastRenderedHtml = html;
     const active = doc.activeElement;
     const finishTree = drawer && gesture && beforeTreeChoice(gesture);
@@ -10144,7 +10185,10 @@ export function mountTilolangApp({
     }
     syncInspectors(features.has('data-inspector-requested'));
     followReplies();
-    if (start !== null && firstDraft.isConnected) settleDraft(firstDraft, start);
+    if (start) {
+      if (opening) welcomeDraft(movingDraft, start);
+      else if (movingDraft.isConnected) settleDraft(movingDraft, start);
+    }
     if (pendingSection && resolvedAppId === 'so.tilo.settings') {
       selectSectionNow(pendingSection);
     }
