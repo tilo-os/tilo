@@ -3298,6 +3298,9 @@ d-pwwi4esx = Leiste bearbeiten
     .w-bar-material = Leistenmaterial
     .w-bar-size = Größe der Leiste
 
+d-5pfbudvb = Vergrößerungsvorschau
+    .w-magnification = Vergrößerung
+
 d-b6r7cfr6 = Weitere Optionen
     .w-size = Größe
     .w-icon-size = Symbolgröße

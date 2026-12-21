@@ -80,6 +80,7 @@ pub struct IconWidget {
     /// The ink its props resolve to; a cache of them, set where the glyph or tint changes.
     tint: Tint,
     stroke_px: f64,
+    visual_scale: f32,
     rect: Rect,
     dirty: bool,
     layout_dirty: bool,
@@ -96,6 +97,7 @@ impl IconWidget {
             },
             tint: Tint::Primary,
             stroke_px: LUCIDE_DEFAULT_STROKE_PX,
+            visual_scale: 1.0,
             rect: Rect::ZERO,
             dirty: true,
             layout_dirty: true,
@@ -193,13 +195,28 @@ impl IconWidget {
 impl Widget for IconWidget {
     tilo_ui_base::described!();
 
+    // Magnify can carry a decorative icon as well as a target. Measure
+    // the scaled vector directly so the artwork and its bounds agree.
+    fn set_visual_scale(&mut self, scale: f64) {
+        let scale = if scale.is_finite() && scale > 0.0 {
+            tilo_ui_base::num::f32_of_f64(scale)
+        } else {
+            1.0
+        };
+        if (self.visual_scale - scale).abs() > f32::EPSILON {
+            self.visual_scale = scale;
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+    }
+
     fn build_layout(
         &mut self,
         taffy: &mut TaffyTree<()>,
         theme: &Theme,
         node_map: &mut HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
-        let edge = self.props.size.unwrap_or_default().px(theme);
+        let edge = self.props.size.unwrap_or_default().px(theme) * self.visual_scale;
         let style = Style {
             size: Size::from_lengths(edge, edge),
             flex_shrink: 0.0,
@@ -301,6 +318,7 @@ impl Widget for IconWidget {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use taffy::prelude::TaffyMaxContent;
     use tilo_ui_base::presence::PresenceCtx;
     use tilo_ui_base::text_render::TextRenderer;
     use vello::Scene;
@@ -377,6 +395,23 @@ mod tests {
                 );
             }
 
+            fn magnification_resets_when_the_pointer_leaves() {
+                let mut icon = IconWidget::new(Icon::Star);
+                let mut measure = |scale| {
+                    icon.set_visual_scale(scale);
+                    let mut tree = TaffyTree::new();
+                    let node = icon.build_layout(&mut tree, &Theme::dark(), &mut HashMap::new());
+                    tree.compute_layout(node, Size::MAX_CONTENT).unwrap();
+                    tree.layout(node).unwrap().size
+                };
+                let rest = measure(1.0);
+                let peak = measure(2.5);
+                assert!(peak.width > rest.width * 2.0);
+                assert_eq!(peak.width, peak.height);
+                assert_eq!(measure(1.0), rest);
+            }
+
+            magnification_resets_when_the_pointer_leaves();
             icon_widget_paints_glyph();
             icon_widget_sizes_follow_the_theme();
             icon_widget_zero_rect_is_noop();

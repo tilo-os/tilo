@@ -519,7 +519,31 @@ view shortcut_picker(s: Shell, extra: Option<ExtraDock>, columns: Int, query: Te
     }
 }
 
-view extra_options(s: Shell, d: ExtraDock, page: Int) {
+/// Compare the resting artwork to the peak while the pointer is on
+/// the slider. A fixed slot keeps the controls still through the full
+/// range and shows the same comparison on a touch-only display.
+view magnification_sample(s: Shell, extra: Option<ExtraDock>, width: Float) {
+    let items = saved_shortcuts(s, extra)
+        .filter(i -> (extra != .none or i.pinned or s.dock_running) and i.icon != "")
+    let item = items.at(1) ?? items.first()
+    let look = extra?.look ?? s.dock_look
+    let zoom = extra?.zoom ?? if s.dock_zoom { s.dock_zoom_amount } else { 0.0 }
+    let sample = if let shortcut = item { [shortcut] } else { [] }
+    row(align: .center, gap: .tight) {
+        ui.Text("Magnification", role: .label, fill)
+        if width >= 32.0 + 14.0 * space.rem {
+            sample_icons(sample, look)
+            ui.Icon(.arrow_right, secondary: true, size: .small)
+            row(min: 4.5rem, max: 4.5rem, height: 4.5rem, align: .center, distribute: .center) {
+                ui.Magnify(scale: 1.0 + zoom, zoom: 0.0) {
+                    sample_icons(sample, look)
+                }
+            }
+        }
+    }
+}
+
+view extra_options(s: Shell, d: ExtraDock, page: Int, width: Float) {
     if page == 1 {
         dock_size_options(s, .some(d))
         ui.Text("Icon size", role: .label)
@@ -532,7 +556,7 @@ view extra_options(s: Shell, d: ExtraDock, page: Int) {
             percentage: true,
             shows_value: true,
         )
-        ui.Text("Magnification", role: .label)
+        magnification_sample(s, .some(d), width)
         ui.Slider(
             bind: d.zoom,
             min: 0.0,
@@ -775,7 +799,7 @@ view shortcut_tools(
     }
 }
 
-view edit_dock(s: Shell, page: Int) {
+view edit_dock(s: Shell, page: Int, width: Float) {
     if page == 0 {
         ui.Toggle(shown: s.dock_shown, label: "Show the dock") {
             on check(on): show_dock(s, on)
@@ -810,7 +834,7 @@ view edit_dock(s: Shell, page: Int) {
             percentage: true,
             shows_value: true,
         )
-        dock_behavior(s)
+        dock_behavior(s, width)
     } else {
         ui.Button("Add shortcut", icon: .plus) {
             on press: choose_shortcuts(s, "dock")
@@ -1008,7 +1032,7 @@ view edit_panel(
         room.min((height + badge) * (space.rem / 14.0).max(1.0))
     } else if let d = selected {
         let row = if compact { 72.0 } else { 58.0 }
-        let tools = if compact { 288.0 } else { 268.0 }
+        let tools = if compact { 332.0 } else { 312.0 }
         let items = row * (2.0 + saved_shortcuts(s, .some(d)).len().to_float())
         room.min(tools.max(items) * (space.rem / 14.0).max(1.0))
     } else { room }
@@ -1276,9 +1300,9 @@ view edit_panel(
                                                 dock_styles(s, selected, width, page_height)
                                             }
                                             if let d = selected {
-                                                extra_options(s, d, dock_page)
+                                                extra_options(s, d, dock_page, width)
                                             } else {
-                                                edit_dock(s, dock_page)
+                                                edit_dock(s, dock_page, width)
                                             }
                                         }
                                     }

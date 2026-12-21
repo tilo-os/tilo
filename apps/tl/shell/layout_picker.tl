@@ -562,33 +562,37 @@ view part_row(s: Shell, part: BarPart) {
 /// The dock's settings and pinned items (drag-reorderable, unpinnable).
 view dock_settings(s: Shell) {
     stack(gap: .section) {
-        dock_behavior(s)
+        form {
+            dock_behavior(s, 0.0)
+        }
         dock_contents(s)
     }
 }
 
-view dock_behavior(s: Shell) {
-    form {
-        if s.dock_fit == .floating {
-            ui.Toggle(shown: s.dock_auto_fit, label: "Fit icons to the screen") {
-                on check(on): fit_dock_icons(s, on)
-            }
+view dock_behavior(s: Shell, width: Float) {
+    if s.dock_fit == .floating {
+        ui.Toggle(shown: s.dock_auto_fit, label: "Fit icons to the screen") {
+            on check(on): fit_dock_icons(s, on)
         }
-        ui.Toggle(shown: s.dock_zoom, label: "Magnify the item under the pointer") {
-            on check(on): set_dock_zoom(s, on)
-        }
-        if s.dock_zoom {
+    }
+    ui.Toggle(shown: s.dock_zoom, label: "Magnify the item under the pointer") {
+        on check(on): set_dock_zoom(s, on)
+    }
+    if s.dock_zoom {
+        if width > 0.0 {
+            magnification_sample(s, .none, width)
+        } else {
             ui.Text("Magnification", role: .label)
-            ui.Slider(
-                bind: s.dock_zoom_amount,
-                label: "Magnification",
-                min: 0.1,
-                max: 1.5,
-                step: 0.05,
-                percentage: true,
-                shows_value: true,
-            )
         }
+        ui.Slider(
+            bind: s.dock_zoom_amount,
+            label: "Magnification",
+            min: 0.1,
+            max: 1.5,
+            step: 0.05,
+            percentage: true,
+            shows_value: true,
+        )
     }
 }
 
