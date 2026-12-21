@@ -322,7 +322,10 @@ impl InstallerPreview {
                     let allocation = if impact.is_some() {
                         t_args(
                             "installer-review-allocation",
-                            &[("size", self.storage.selected().into())],
+                            &[(
+                                "size",
+                                Formats::current().count(self.storage.selected()).into(),
+                            )],
                         )
                     } else {
                         t("installer-review-storage-pending")

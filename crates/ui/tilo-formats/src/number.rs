@@ -37,13 +37,14 @@ pub fn decimal(value: f64, digits: usize, formats: RegionFormats, language: &str
 }
 
 /// The units a byte count is read in: the SI decimal units sizes are sold in, the IEC binary
-/// units memory is kept in, or mebibytes, not rescaled upward, where a limit is set. The import
+/// units memory is kept in, or units capped at MiB or GiB to match an editable limit. The import
 /// carries the choice as a number; [`Units::from_code`] reads it, so one formatter serves all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Units {
     Decimal,
     Binary,
     Mebibytes,
+    Gibibytes,
 }
 
 impl Units {
@@ -148,6 +149,7 @@ fn sized_rounded(
     match units {
         Units::Decimal => scaled(bytes, 1000.0, &DECIMAL, formats, language, rounding),
         Units::Binary => scaled(bytes, 1024.0, &BINARY, formats, language, rounding),
+        Units::Gibibytes => scaled(bytes, 1024.0, &BINARY[..4], formats, language, rounding),
         Units::Mebibytes => mebibytes_rounded(bytes, formats, language, rounding),
     }
 }
@@ -268,7 +270,7 @@ fn settled(
 fn scaled(
     n: u64,
     base: f64,
-    units: &[&str; 7],
+    units: &[&str],
     formats: RegionFormats,
     language: &str,
     rounding: Rounding,
@@ -327,6 +329,7 @@ pub fn rate(bytes_per_sec: f64, units: Units, formats: RegionFormats, language: 
         Units::Decimal => (1000.0, &DECIMAL),
         Units::Binary => (1024.0, &BINARY),
         Units::Mebibytes => (1024.0, &MEBIBYTES),
+        Units::Gibibytes => (1024.0, &BINARY[..4]),
     };
     let at = tier(bounded, base, names.len());
     let (value, unit) = settled(at.0, at.1, base, names.len(), None, Rounding::Nearest);
@@ -680,6 +683,19 @@ mod tests {
         assert_eq!(
             sized(26_843_545_600, Units::Binary, english(), "de-DE"),
             "25 GiB"
+        );
+    }
+
+    #[test]
+    fn disk_limits_keep_gib_steps_and_round_in_the_safe_direction() {
+        let bytes = (1025_u64 << 30) + (1 << 20);
+        assert_eq!(
+            sized(bytes, Units::Gibibytes, english(), "en-US"),
+            "1,025 GiB"
+        );
+        assert_eq!(
+            sized_up(bytes, Units::Gibibytes, english(), "de-DE"),
+            "1.025,1 GiB"
         );
     }
 

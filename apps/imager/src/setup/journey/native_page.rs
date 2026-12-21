@@ -361,7 +361,8 @@ impl NativeSetup {
     fn internal_plan_card(&self) -> Section {
         let install = &self.internal_install;
         let host = install_flow::host_arg(install.host());
-        let bytes_text = |bytes: u64| ArgValue::from(sized(bytes, Units::Binary));
+        let bytes_text = |bytes: u64| ArgValue::from(sized(bytes, Units::Gibibytes));
+        let required_space = |bytes| tilo_ui_base::format::sized_up(bytes, Units::Gibibytes);
         let pending_plan = install.pending().map(|record| &record.plan);
         let plan = pending_plan
             .map(Ok)
@@ -379,7 +380,10 @@ impl NativeSetup {
                                 ("host", host.into()),
                                 (
                                     "shrink",
-                                    bytes_text(shrink.from_bytes.saturating_sub(shrink.to_bytes)),
+                                    required_space(
+                                        shrink.from_bytes.saturating_sub(shrink.to_bytes),
+                                    )
+                                    .into(),
                                 ),
                                 ("from", bytes_text(shrink.from_bytes)),
                                 ("to", bytes_text(shrink.to_bytes)),
@@ -393,12 +397,15 @@ impl NativeSetup {
                         "imager-setup-internal-plan-target",
                         &[(
                             "target",
-                            bytes_text(install_flow::target_extent_bytes(plan)),
+                            required_space(install_flow::target_extent_bytes(plan)).into(),
                         )],
                     ),
                     t_args(
                         "imager-setup-internal-plan-staging",
-                        &[("staging", bytes_text(install_flow::staging_bytes(plan)))],
+                        &[(
+                            "staging",
+                            required_space(install_flow::staging_bytes(plan)).into(),
+                        )],
                     ),
                 ]
                 .join("\n")

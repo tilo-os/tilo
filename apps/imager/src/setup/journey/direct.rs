@@ -1,7 +1,7 @@
 //! The direct route: Full Tilo installed beside the system the person is using.
 use super::native::NativeSetup;
 use super::{Destination, InstallerPreview, Page};
-use tilo_ui_base::format::{Formats, Units, sized, sized_of};
+use tilo_ui_base::format::{Formats, Units, sized, sized_of, sized_up};
 
 /// The size picker and final review describe the same planned disk change.
 pub(super) fn partition_effect(plan: &crate::backend::plan::Plan) -> String {
@@ -18,8 +18,8 @@ pub(super) fn partition_effect(plan: &crate::backend::plan::Plan) -> String {
             "installer-review-resize",
             &[
                 ("partition", partition.number.to_string().into()),
-                ("before", sized(shrink.from_bytes, Units::Binary).into()),
-                ("after", sized(shrink.to_bytes, Units::Binary).into()),
+                ("before", sized(shrink.from_bytes, Units::Gibibytes).into()),
+                ("after", sized(shrink.to_bytes, Units::Gibibytes).into()),
             ],
         )
     } else {
@@ -30,10 +30,13 @@ pub(super) fn partition_effect(plan: &crate::backend::plan::Plan) -> String {
 /// The verified download may need less staging space. The review sets the
 /// upper bound on what the installer can take from the disk.
 fn allocation(plan: &crate::backend::plan::Plan) -> (String, String) {
-    let sector = plan.basis.disk.sector_bytes;
-    let temporary = (plan.staging_esp.extent().lbas() + plan.staging_root.extent().lbas()) * sector;
-    let total = plan.target_extent.lbas() * sector + temporary;
-    (sized(total, Units::Binary), sized(temporary, Units::Binary))
+    use crate::setup::internal_install_flow::{staging_bytes, target_extent_bytes};
+    let temporary = staging_bytes(plan);
+    let total = target_extent_bytes(plan).saturating_add(temporary);
+    (
+        sized_up(total, Units::Gibibytes),
+        sized_up(temporary, Units::Gibibytes),
+    )
 }
 
 pub(super) fn space_needed(plan: &crate::backend::plan::Plan) -> String {
@@ -233,8 +236,12 @@ mod tests {
                 Some(t("installer-review-storage-pending"))
             );
             assert!(preview.review_storage_summary().is_none());
-            preview.storage.stage();
-            for size in [80, 120] {
+            preview.storage.accept(crate::setup::staging::probe::HostFacts {
+                basis: Some(crate::backend::plan::tests::windows_basis(2048, 500, 100, false)),
+                bitlocker_protected: false,
+                blockers: Vec::new(),
+            });
+            for size in [80, 120, 1024, 1025] {
                 preview.storage.set_size(size).unwrap();
                 let body = preview.body(&Theme::default());
                 let row =
@@ -242,9 +249,9 @@ mod tests {
                 let node = row.accessibility().unwrap();
                 let impact = super::super::harness::control(&body, "installer.review.impact").unwrap();
                 let summary = impact.accessibility().unwrap().name.unwrap();
-                assert!(summary.contains(&sized((size + 42) << 30, Units::Binary)));
+                assert!(summary.contains(&sized((size + 42) << 30, Units::Gibibytes)));
                 assert!(summary.contains(&t("installer-review-unallocated")));
-                assert!(format!("{node:?}").contains(&size.to_string()));
+                assert!(format!("{node:?}").contains(&Formats::current().count(size)));
             }
             let basis = crate::backend::plan::tests::windows_basis(512, 500, 100, false);
             preview.storage.accept(crate::setup::staging::probe::HostFacts {
@@ -267,8 +274,8 @@ mod tests {
                 "installer-review-resize",
                 &[
                     ("partition", "3".into()),
-                    ("before", sized(shrink.from_bytes, Units::Binary).into()),
-                    ("after", sized(shrink.to_bytes, Units::Binary).into()),
+                    ("before", sized(shrink.from_bytes, Units::Gibibytes).into()),
+                    ("after", sized(shrink.to_bytes, Units::Gibibytes).into()),
                 ]
             );
             assert!(preview.review_storage_summary().unwrap().contains(&resize));

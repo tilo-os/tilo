@@ -514,7 +514,7 @@ impl InstallerPreview {
                 let mut picker = layout::related().push(Box::new(size));
                 if min < max {
                     let endpoint = |gib: u64| {
-                        Text::new(&sized(gib << 30, Units::Binary)).with_role(TextRole::Caption)
+                        Text::new(&sized(gib << 30, Units::Gibibytes)).with_role(TextRole::Caption)
                     };
                     picker = picker
                         .push(Box::new(
@@ -523,7 +523,7 @@ impl InstallerPreview {
                                 .with_resolved_accessible_name(label)
                                 .range(min as f64, max as f64)
                                 .step(1.0)
-                                .value_text(|gib| sized((gib as u64) << 30, Units::Binary))
+                                .value_text(|gib| sized((gib as u64) << 30, Units::Gibibytes))
                                 .reads_out_while_held()
                                 .commits_on_release(),
                         ))
@@ -577,8 +577,8 @@ impl InstallerPreview {
                         Text::new(&t_args(
                             "installer-storage-btrfs-resize",
                             &[
-                                ("before", sized(shrink.from_bytes, Units::Binary).into()),
-                                ("after", sized(shrink.to_bytes, Units::Binary).into()),
+                                ("before", sized(shrink.from_bytes, Units::Gibibytes).into()),
+                                ("after", sized(shrink.to_bytes, Units::Gibibytes).into()),
                                 ("reserve", sized(volume.reserve_bytes, Units::Binary).into()),
                             ],
                         ))
