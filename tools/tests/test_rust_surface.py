@@ -131,6 +131,38 @@ class Reaches(unittest.TestCase):
                                      "{ Ok(()) }\n}\n\nimpl Thing {"))
         self.assertTrue(self.reaches("pub enum Kind {", "#[non_exhaustive]\npub enum Kind {"))
 
+    def test_private_helper_can_be_added_and_removed_without_rebuilding_dependants(self):
+        helper = """
+struct Pending {
+    size: u32,
+}
+
+impl Pending {
+    fn size(&self) -> u32 {
+        let _label = r#"}"#;
+        self.size
+    }
+}
+"""
+        path = "lib/src/lib.rs"
+        self.write(path, BASE + helper)
+        head = self.commit()
+        for before, after in [(self.base, head), (head, self.base)]:
+            self.assertFalse(rust_surface.change_reaches(self.root, before, after, "lib", [path]))
+
+    def test_trait_public_and_generated_methods_still_reach_dependants(self):
+        for body in [
+            "impl Shape for Pending {\n    fn area(&self) -> u32 { 1 }\n}",
+            "impl Pending {\n    pub fn new() -> Self { Self {} }\n}",
+            "impl Pending {\n    methods!();\n}",
+            "impl Pending {\n    #[make_public]\n    fn size(&self) -> u32 { 1 }\n}",
+        ]:
+            with self.subTest(body=body):
+                self.assertTrue(self.reaches(BASE, BASE + "\nstruct Pending {}\n" + body + "\n"))
+
+    def test_moving_unchanged_public_methods_to_a_private_type_reaches_dependants(self):
+        self.assertTrue(self.reaches("impl Thing {", "struct Pending {}\nimpl Pending {"))
+
     def test_the_build_script_and_the_manifest_reach_dependants(self):
         self.assertTrue(self.reaches("", "fn main() { println!(); }\n", "lib/build.rs"))
         self.assertTrue(self.reaches("", "[package]\nname = \"lib\"\n", "lib/Cargo.toml"))

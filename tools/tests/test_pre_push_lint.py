@@ -777,7 +777,19 @@ class PrePushLintTests(unittest.TestCase):
         # item or a test leaves them as they were, so no dependant's compile can break on it.
         self.with_t()
         self.add_dependent("user", "pub fn uses() -> u32 { fixture_native::answer() }\n")
-        self.write("native/src/lib.rs", LIB.format(answer=63) + "fn private() {}\n")
+        self.write("native/src/lib.rs", LIB.format(answer=63) + """
+fn private() {}
+
+struct Pending {
+    count: u32,
+}
+
+impl Pending {
+    fn count(&self) -> u32 {
+        self.count
+    }
+}
+""")
         self.commit("feat: answer 63")
         result = self.push()
         self.assertEqual(result.returncode, 0, result.stderr)

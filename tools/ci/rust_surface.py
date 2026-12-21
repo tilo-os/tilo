@@ -9,11 +9,11 @@ dependants only when its change can reach them; t's clippy and check families co
 package on main either way, so what this misses is named on the commit that broke it.
 
 The reading is of lines, not a parse, and errs towards "it can": a changed line that declares
-something public, an attribute, an impl or a macro, a line inside a public struct, enum, union or
-trait, and a line in a public function's signature all count. What it cannot see is a change whose
-reach shows only after type checking - a private field that takes a public type's `Send` away, a
-public generic function whose body stops compiling for a dependant's type - and those are rare
-enough to leave to main's families.
+something public, an attribute, a potentially visible impl or a macro, a line inside a public
+struct, enum, union or trait, and a line in a public function's signature all count. What it
+cannot see is a change whose reach shows only after type checking - a private field that takes
+a public type's `Send` away, a public generic function whose body stops compiling for a
+dependant's type - and those are rare enough to leave to main's families.
 """
 from __future__ import annotations
 
@@ -22,6 +22,8 @@ import re
 import subprocess
 import tomllib
 
+from policy import rust_source
+
 # A line that declares an item another crate can name, or changes how one is built: `pub` that is
 # not `pub(crate)`, `pub(super)`, `pub(self)` or `pub(in …)`, an attribute other than a test one,
 # an impl block, a macro definition or an exported symbol.
@@ -29,6 +31,7 @@ PUBLIC = re.compile(r"\bpub\b(?!\s*\(\s*(?:crate|super|self|in\b))")
 ATTRIBUTE = re.compile(r"^#!?\[")
 TEST_ATTRIBUTE = re.compile(r"^#\[(?:cfg\(test\)|test|tokio::test\b|.*::test\b)")
 DOC_ATTRIBUTE = re.compile(r"^#!?\[(?:doc\b|allow\(|expect\(|must_use\b|inline\b)")
+INHERENT = re.compile(r"impl[ \t]+(\w+)[ \t]*\{[ \t]*")
 SURFACE_LINE = re.compile(r"^(?:(?:unsafe\s+)?impl\b|macro_rules!|extern\b)")
 # The item headers Git's own Rust diff driver uses for a hunk's context: the nearest one before a
 # changed line is the item it is in.
@@ -103,6 +106,40 @@ def line_reaches(lines: list[str], index: int) -> bool:
     return bool(PUBLIC_FN.match(item)) and _in_signature(lines, header, index)
 
 
+def _private_helper(lines: list[str], index: int, changed: range) -> bool:
+    """A private type and its whole inherent impl added or removed together.
+
+    A receiver change alone can move unchanged public methods. Leave it, trait
+    impls, generated items and any uncertain boundary to the dependant build.
+    """
+    header = INHERENT.fullmatch(lines[index])
+    if not header:
+        return False
+    # Lex before matching braces: a comment or literal can contain a whole item.
+    code = rust_source.code_only("\n".join(lines) + "\n")
+    start = sum(len(line) + 1 for line in lines[:changed.start])
+    at = start + sum(len(line) + 1 for line in lines[changed.start:index])
+    end = at + sum(len(line) + 1 for line in lines[index:changed.stop])
+    name = re.escape(header[1])
+    declaration = re.compile(rf"^(?:struct|enum)\s+{name}\s*\{{", re.MULTILINE).search(code, start, at)
+    if not declaration or not code.startswith("impl", at):
+        return False
+    before = code[:declaration.start()].rstrip()
+    if before and not before.endswith((";", "}")):
+        return False
+    if any(before.count(left) != before.count(right) for left, right in rust_source.CLOSERS.items()):
+        return False
+    after_type = rust_source.matching(code, declaration.end() - 1)
+    if after_type > at or code[after_type:at].strip():
+        return False
+    close = rust_source.matching(code, at + header[0].index("{"))
+    # Git can align a previous item's closing brace with this one. No
+    # unchanged method or other item may fall outside the changed lines.
+    if close >= end and code[end:close] != "}":
+        return False
+    return not re.search(r"\bpub\b|#|\w\s*!", code[at:close])
+
+
 def source_reaches(root: Path, base: str, head: str, path: str) -> bool:
     """Whether a Rust source's change from `base` to `head` can reach a dependant's compile."""
     diff = subprocess.run(["git", "diff", "--unified=0", "--no-renames", "--no-color",
@@ -118,8 +155,11 @@ def source_reaches(root: Path, base: str, head: str, path: str) -> bool:
         old_start, old_count = int(found.group(1)), int(found.group(2) or 1)
         new_start, new_count = int(found.group(3)), int(found.group(4) or 1)
         for side, start, count in ((old, old_start, old_count), (new, new_start, new_count)):
-            for index in range(start - 1, start - 1 + count):
-                if index >= len(side) or line_reaches(side, index):
+            changed = range(start - 1, start - 1 + count)
+            for index in changed:
+                if index >= len(side):
+                    return True
+                if line_reaches(side, index) and not _private_helper(side, index, changed):
                     return True
     return False
 
