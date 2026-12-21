@@ -873,6 +873,48 @@ fn minimize_and_restore(name: &str, mut theme: tilo_ui_base::Theme) {
 }
 
 #[test]
+fn compact_dock_keeps_pins_beside_previews_without_duplicate_running_apps() {
+    let mut shell =
+        StagedWindow::staged("the macos preset", (390, 844), tilo_ui_base::Theme::light());
+    shell
+        .harness
+        .set_interaction_environment(tilo_ui_base::interaction::InteractionEnvironment::TOUCH);
+    shell.harness.relayout();
+    settle(&mut shell);
+    let on_dock = |shell: &StagedWindow, name: &str| {
+        shell.accessible().into_iter().any(|node| {
+            node.name.as_deref() == Some(name)
+                && node
+                    .bounds
+                    .is_some_and(|r| r.y0 > 740. && r.x0 >= 0. && r.x1 <= 390.)
+        })
+    };
+    assert!(on_dock(&shell, "Tasks"));
+    for _ in 0..2 {
+        shell.tap("Minimize");
+        settle(&mut shell);
+    }
+    for name in ["Restore Tasks", "Launcher", "Notes", "Files"] {
+        assert!(
+            on_dock(&shell, name),
+            "{name} is fully visible: {:?}",
+            shell
+                .accessible()
+                .into_iter()
+                .filter_map(|node| Some((node.name?, node.bounds?)))
+                .collect::<Vec<_>>()
+        );
+    }
+    assert!(!shell.accessible().into_iter().any(|node| {
+        node.name.as_deref() == Some("Tasks") && node.bounds.is_some_and(|r| r.y0 > 740.)
+    }));
+    shell.tap("Restore Tasks");
+    settle(&mut shell);
+    assert!(on_dock(&shell, "Tasks"));
+    assert!(!on_dock(&shell, "Restore Tasks"));
+}
+
+#[test]
 fn a_compact_desktop_can_minimize_its_last_window_and_restore_either_place() {
     let mut shell = StagedWindow::staged(
         "the windows preset",

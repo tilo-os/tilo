@@ -281,9 +281,9 @@ template view dock_groups(edge: Edge, single: Bool, tight: Bool, tiles: Bool, co
         row(
             fill: 0,
             gap: if single or tight { .none } else if tiles { .tight } else { .sibling },
-            align: if single or edge == .top { .start } else { .end },
+            align: if single or tight or edge == .top { .start } else { .end },
         ) {
-            // A single scrolling run needs the scrollbar gutter below it.
+            // A single run or a tight phone shelf needs the scrollbar gutter below it.
             // With multiple groups, keep their outer edges together as tiles grow.
             content
         }
@@ -339,11 +339,16 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
     let access = s.dock_edge == .left or s.dock_edge == .right
     let across = s.dock_fit == .full
     let front = dock_focus(s)
-    let running = if s.dock_running { unfiled_running(s) } else { [] }
     // On compact screens the trailing end can be outside the scroll viewport.
     // Put restore targets within reach even when every window is minimized.
     let held = if s.editing == "" and shown_style() == "so.tilo.shell:desktop" {
         minimized_here(layout)
+    } else { [] }
+    // On a phone a second target for the same window can push a shortcut
+    // off screen. Keep pins fixed and count only windows without a preview
+    // when building the extra app group. Wide docks keep the app menu.
+    let running = if s.dock_running {
+        running_beside(s, if compact_width > 0.0 { held } else { [] })
     } else { [] }
     // An app selected from the desktop can be beyond the visible pins.
     // On a phone, keep the restore group reachable while windows are down.
@@ -597,10 +602,14 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
 /// of the person's devices is not a window of this shell's dock, and an app the document already
 /// holds (pinned, or pinned and running) stands in the run, once.
 fn unfiled_running(s: Shell) -> List<DockItem> {
+    running_beside(s, [])
+}
+
+fn running_beside(s: Shell, previews: List<LayoutPlace>) -> List<DockItem> {
     // Sort stably by app so its most recent window leads its run.
     // Compare neighbours once instead of searching from the start for every tab.
     let by_app = device.windows.all
-        .filter(w -> not w.elsewhere)
+        .filter(w -> not w.elsewhere and not previews.any(p -> p.key == w.key))
         .sort_by(w -> w.recency)
         .sort_by(w -> w.app_key)
     by_app.flat_map(
