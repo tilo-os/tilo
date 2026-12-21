@@ -7237,8 +7237,14 @@ dialog.w-emoji-pane {
     --space: var(--compact-space);
     --tile-inset: var(--compact-inset);
     @media (any-pointer: coarse) {
-      & > .w-btn.tile.large { width: 44px; height: 44px; }
-      &::before { margin: 1px; }
+      /* Leave air between the faces while keeping the whole button
+         tappable. Keep the counter clear of its neighbour and the rim. */
+      &::before { margin: 3px; }
+      & > .w-btn.tile.large {
+        width: 44px; height: 44px;
+        & > .tile-mark { width: 66%; height: 66%; }
+        & > :is(.w-badge, .w-dot) { inset-block-start: 0; inset-inline-end: 0; }
+      }
     }
   }
 }
@@ -7592,6 +7598,10 @@ dialog.w-emoji-pane {
 }
 .w-chrome-body .w-scroll:has(.w-magnify) .w-drag-run { flex: none; width: max-content; height: max-content; }
 .w-chrome-body .w-scroll:has(.w-magnify) > .w-row { width: max-content; }
+/* A filling row declares width:100% inline. Give it the full resting
+   run as a minimum so clipping lift at its edges never hides shortcuts
+   from the scroll range. */
+.w-chrome-body .w-scroll.across:has(.w-magnify) > .w-row { min-width: max-content; }
 /* In an overflowing lane the transformed ends must not change the scroll
    range. Clip only along the run, leaving the wave free to rise. */
 .w-chrome-body .w-scroll:not([data-wave-room],[data-sliding]):has(.w-magnify) > :first-child {

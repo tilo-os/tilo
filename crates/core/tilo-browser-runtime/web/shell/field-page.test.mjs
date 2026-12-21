@@ -5176,7 +5176,7 @@ async function floatingDock(t, count, scales) {
   // The editor leaves handles beside the strip even when the run overflows.
   const body = editing => scales.map(scale => '<div class="w-chrome-body rounded" data-edge="bottom" style="margin:10px;max-width:calc(100% - 20px)">' +
     '<div class="w-row" style="gap:0">' + (editing ? grip : '') +
-    '<div class="w-scroll strip across"><div class="w-row" style="gap:0">' + (editing ? '' : grip) +
+    '<div class="w-scroll strip across"><div class="w-row" style="gap:0;flex:1 1 0%;width:100%">' + (editing ? '' : grip) +
     '<div class="w-drag-run" data-reorder>' +
     Array.from({length:count}, (_,i) => '<div class="w-part" data-run-item><div class="w-layer">' +
       '<div class="w-magnify tiled" data-fixed style="zoom:' + scale + ';--grow:0">' +
@@ -5250,6 +5250,38 @@ test('a busy floating dock fits the last app and recovers its preferred size on 
   })`));
   await resize(1800);
   await tab.waitFor('face() > 37 && lane.scrollWidth <= lane.clientWidth');
+});
+
+test('a full shelf scrolls past a filling row to the last shortcut by wheel, key and touch', async t => {
+  const {tab, resize} = await floatingDock(t, 31, [1]);
+  await resize(390);
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:'reduce'}]});
+  assert.equal(await tab.evaluate(`(() => {
+    window.first = lane.querySelector('button');
+    window.last = [...lane.querySelectorAll('button')].at(-1);
+    first.focus();
+    first.dispatchEvent(new WheelEvent('wheel', {bubbles:true,cancelable:true,deltaY:80}));
+    return lane.scrollLeft;
+  })()`), 80);
+  const key = (key, code) => tab.send('Input.dispatchKeyEvent', {type:'keyDown', key, code:key, windowsVirtualKeyCode:code});
+  await key('End', 35);
+  assert.equal(await tab.evaluate(`(() => {
+    const r = last.getBoundingClientRect();
+    return document.activeElement === last && last.contains(document.elementFromPoint(r.right - 4, r.y + r.height / 2));
+  })()`), true);
+  await key('Home', 36);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  const point = await tab.evaluate(`(() => {
+    lane.scrollLeft = 0;
+    const r = lane.querySelectorAll('button')[4].getBoundingClientRect();
+    return {x:r.x+r.width/2,y:r.y+r.height/2};
+  })()`);
+  const touch = (type, dx) => tab.send('Input.dispatchTouchEvent',
+    {type,touchPoints:dx == null ? [] : [{x:point.x-dx,y:point.y}]});
+  await touch('touchStart', 0);
+  for (const dx of [30,70,110,150]) await touch('touchMove', dx);
+  await touch('touchEnd');
+  assert.ok(await tab.evaluate('lane.scrollLeft > 40 && !lane.hasAttribute("data-touch-sort")'));
 });
 
 test('the glass side dock stays within its band under a menu bar', async t => {
