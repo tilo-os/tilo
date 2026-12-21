@@ -382,6 +382,11 @@ tools/ci/publish/os-release.sh at a time:
   (tools/signing/boot-signer.sh), over what the seal left: no code of the image runs while
   it holds the keys. `apply` verifies those signatures against the pinned
   keys, adds them under `/boot` and installs the image again to prove the seal holds.
+  For generic images, `os-release-boot-{arch}` boots this second disk in a
+  private KVM overlay while inventory runs. Both architectures must reach
+  an interactive greeter without failed units before the index is built.
+  The rehearsals exercise the same boot path with disposable signatures.
+  These boots do not prove that a physical machine trusts the signing key.
 - `inventory` checks the resulting archive digest, scans it with Syft and
   writes the SPDX SBOM and SLSA provenance. It runs outside the installer
   VM so a scan can use more memory or retry from the same signed image.

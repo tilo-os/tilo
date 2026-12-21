@@ -191,6 +191,7 @@ that failed. Each stage can reuse its predecessors on unchanged inputs.
 | `os-preview-install-aarch64` | The image passes its smoke checks and installs to a disk in a private VM. |
 | `os-preview-seal-aarch64` | Native KVM boots a disposable overlay of that disk. The greeter accepts input and no system unit fails. |
 | `os-preview-rehearsal-apply-aarch64` | The image installs again with test boot signatures and the sealed filesystem digest still matches. |
+| `os-preview-rehearsal-boot-aarch64` | KVM boots the second disk with the test signatures and checks the greeter and system units again. |
 | `os-preview-rehearsal-aarch64` | The saved archive matches its digest. Syft inventories it outside the VM, then the rehearsal signs and publishes locally. |
 
 For a Snapdragon laptop, use its exact profile, for example
@@ -205,6 +206,13 @@ It resolves the runtime for this checkout, verifies the Cosign signature on
 the index and checks for both Linux architectures. Both release payloads
 consume the resulting digest. A working tree can check a published runtime
 without signing or publishing anything.
+
+Once the runtime is available, run
+`t test os-release-rehearsal-aarch64 os-release-rehearsal-x86_64` on the
+candidate checkout. These checks use the release payloads and disposable
+boot keys. If only the second boot fails, compare the serial logs from
+`os-release-seal-{arch}` and `os-release-rehearsal-boot-{arch}` before
+changing the base image.
 
 ### Publish just the offline runtime
 

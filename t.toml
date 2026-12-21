@@ -8164,6 +8164,24 @@ default = false
 [check.matrix]
 arch = ["x86_64", "aarch64"]
 
+# Boot the second install, after applying the UKI and PCR signatures.
+# KVM runs without signing credentials. Board images need physical boots.
+[[check]]
+name = "{build}-boot-{arch}"
+run = "bash tools/ci/publish/os-boot-proof.sh /target/os-applied/{build}-{arch}/disk.qcow2 /target/os-boot/{build}-{arch}"
+needs = ["{build}-apply-{arch}", "tilo-vm-tool-{arch}"]
+image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
+env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
+requires = ["arch={arch}", "/dev/kvm"]
+isolation = "nested"
+outputs = ["/target/os-boot/{build}-{arch}/serial.log"]
+evidence = ["/target/os-boot/{build}-{arch}/serial.log"]
+timeout_secs = 900
+default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+build = ["os-release", "os-release-rehearsal", "os-preview-rehearsal"]
+
 [[check]]
 name = "os-release-{arch}"
 run = "bash tools/ci/publish/os-release.sh inventory {arch} /target/os-applied/os-release-{arch} /target/publish/os-release/{arch}"
@@ -8233,7 +8251,7 @@ arch = ["x86_64", "aarch64"]
 [[check]]
 name = "os-release-rehearsal-{arch}"
 run = "bash tools/ci/publish/os-release.sh rehearse {arch} /target/os-applied/os-release-rehearsal-{arch} /target/publish/os-release/{arch}/rehearsal"
-needs = ["os-release-rehearsal-apply-{arch}", "rpm-snapshot-{arch}", "os-assets", "signing-tools"]
+needs = ["os-release-rehearsal-apply-{arch}", "os-release-rehearsal-boot-{arch}", "rpm-snapshot-{arch}", "os-assets", "signing-tools"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 requires = ["arch={arch}", "disk-100g"]
 outputs = ["/target/publish/os-release/{arch}/rehearsal/release/receipt.json"]
@@ -8247,7 +8265,7 @@ arch = ["x86_64", "aarch64"]
 name = "os-release"
 # Join the two native archives and their provenance offline.
 run = "bash tools/ci/publish/os-release.sh index /target/publish/os-release"
-needs = ["os-release-x86_64", "os-release-aarch64"]
+needs = ["os-release-x86_64", "os-release-aarch64", "os-release-boot-x86_64", "os-release-boot-aarch64"]
 image = { check = "os-assembler-x86_64", path = "/target/os/x86_64/assembler/oci" }
 requires = ["arch=x86_64"]
 isolation = "vm"
@@ -9402,7 +9420,7 @@ arch = ["x86_64", "aarch64"]
 [[check]]
 name = "os-preview-rehearsal-{arch}"
 run = "bash tools/ci/publish/os-release.sh rehearse {arch} /target/os-applied/os-preview-rehearsal-{arch} /target/os/{arch}/preview-rehearsal"
-needs = ["os-preview-rehearsal-apply-{arch}", "rpm-snapshot-{arch}", "os-assets", "signing-tools"]
+needs = ["os-preview-rehearsal-apply-{arch}", "os-preview-rehearsal-boot-{arch}", "rpm-snapshot-{arch}", "os-assets", "signing-tools"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 requires = ["arch={arch}", "disk-100g"]
 outputs = ["/target/os/{arch}/preview-rehearsal/release/receipt.json"]

@@ -95,6 +95,16 @@ guest_tools() {
   use_cosign
 }
 
+# Keep the actual installed disk for the separate, unprivileged boot test.
+# A board's kernel needs the device tree of the physical machine.
+install_for_boot() {
+  local out=$1
+  install_disk localhost/tilo:release 2>&1 | tee "$out/install.log"
+  if [[ -z $board ]]; then
+    mv "$scratch/boot-output/qcow2/disk.qcow2" "$out/disk.qcow2"
+  fi
+}
+
 cmd_seal() {
   local image=$1 out=$2
   [[ -f $image/oci/index.json ]] || die "$image holds no OS image layout (oci/)"
@@ -116,11 +126,8 @@ cmd_seal() {
     python3 -I -B /run/image-smoke.py 2>&1 | tee "$out/image-smoke.log"
 
   if [[ -n $board ]]; then check_board "$out"; fi
-  install_disk localhost/tilo:release 2>&1 | tee "$out/install.log"
+  install_for_boot "$out"
   echo 'ok    the image installs onto a disk, which sealed its UKI'
-  if [[ -z $board ]]; then
-    mv "$scratch/boot-output/qcow2/disk.qcow2" "$out/disk.qcow2"
-  fi
   save_archive localhost/tilo:release "$out"
   bash os/dev/sign-target-prediction.sh prepare localhost/tilo:release "$out/boot"
 }
@@ -190,7 +197,7 @@ cmd_apply() {
     TILO_EFI_SIGNING_CERT_SHA256=$(publication TILO_EFI_SIGNING_CERT_SHA256) \
     bash os/dev/sign-target-prediction.sh apply localhost/tilo:release "$scratch/boot"
   id=$(podman image inspect --format '{{.Id}}' localhost/tilo:release)
-  install_disk localhost/tilo:release 2>&1 | tee "$out/install.log"
+  install_for_boot "$out"
   [[ $(podman image inspect --format '{{.Id}}' localhost/tilo:release) == "$id" ]] \
     || die 'adding the signed /boot sidecars moved the composefs digest the UKI seals'
   save_archive localhost/tilo:release "$out"
