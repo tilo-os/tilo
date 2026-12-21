@@ -4072,6 +4072,31 @@ class AssistantProviderForm(unittest.TestCase):
     def advance(self, delay):
         self.now += delay
 
+    def test_waits_only_for_the_first_client_listing(self):
+        self.session.targets.return_value = [self.button]
+        missing = walk.Refused("list_targets", {"code": "client_not_visible"})
+
+        def listing(req):
+            if self.now < 0.2:
+                raise missing
+            return client_control(self.session, req)
+
+        self.session.control.side_effect = listing
+        self.driver.op(self.save)
+        self.session.guarded.assert_called_once_with(245, 196, "left")
+
+    def test_losing_the_listing_after_finding_the_button_cancels_the_press(self):
+        self.session.targets.return_value = [self.button]
+        def listing(req):
+            if self.session.control.call_count == 2:
+                raise walk.Refused("list_targets", {"code": "client_not_visible"})
+            return client_control(self.session, req)
+
+        self.session.control.side_effect = listing
+        with self.assertRaises(walk.Refused):
+            self.driver.op(self.save)
+        self.session.guarded.assert_not_called()
+
     def test_waits_for_the_edit_and_presses_once_at_the_new_bounds(self):
         disabled = dict(self.button, pressable=False, actions=[], rect=[200, 90, 90, 32], shown=[200, 90, 90, 32])
         def targets(**kwargs):

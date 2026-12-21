@@ -3934,7 +3934,14 @@ class Walk:
 
             def lookup():
                 nonlocal found
-                current = self.window_button(selector)
+                try:
+                    current = self.window_button(selector)
+                except Refused as error:
+                    # A newly mapped window can precede its first client listing.
+                    # Once bound, losing that listing must cancel the press.
+                    if found is None and error.code == "client_not_visible":
+                        return None
+                    raise
                 if current:
                     if found and (current.get("identity") != found.get("identity")
                                   or current["guard"]["client"] != found["guard"]["client"]):
