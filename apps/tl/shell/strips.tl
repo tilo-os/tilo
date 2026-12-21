@@ -403,10 +403,12 @@ view start_cards(short: Bool) {
                 ui.Card(accessible_name: name) {
                     on activate: session.launchpad(card: if notes { "notes" } else { "tasks" })
                     body: {
-                        row(gap: .related, align: .center) {
+                        row(gap: if narrow { .tight } else { .related }, align: .center) {
                             ui.Icon(
                                 if notes { .notebook } else { .list_checks },
-                                size: if short and not roomy { .large } else { .preview },
+                                size: if narrow {
+                                    .regular
+                                } else if short and not roomy { .large } else { .preview },
                                 tile: true,
                             )
                             stack(gap: .tight, fill) {
