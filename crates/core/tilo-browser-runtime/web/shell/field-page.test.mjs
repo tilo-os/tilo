@@ -4061,8 +4061,12 @@ test('window controls share a reveal within one window and remain legible on tou
       ['close','minimize','zoom'].map(name => '<button class="w-btn plain icon-only window-light ' + name +
         '" aria-label="' + name + '"><svg class="tilo-glyph"></svg></button>').join('') +
       '<button>Menu</button></div></header>';
-    document.body.innerHTML = bar + bar;
+    document.body.style.cssText = '--tilo-ground:white;--tilo-text-dim:#666;' +
+      '--tilo-window-close:red;--tilo-window-minimize:orange;--tilo-window-zoom:green;';
+    const frame = state => '<div class="w-window-frame controls-leading ' + state + '">' + bar + '</div>';
+    document.body.innerHTML = frame('') + frame('focused');
     window.lights = [...document.querySelectorAll('.window-light')];
+    window.colors = () => lights.map(b => getComputedStyle(b.firstChild).backgroundColor);
     window.visible = () => lights.map(b => getComputedStyle(b.firstChild).color !== 'rgba(0, 0, 0, 0)');
     window.roundFaces = () => lights.every(b => {
       const r = b.firstChild.getBoundingClientRect();
@@ -4071,12 +4075,17 @@ test('window controls share a reveal within one window and remain legible on tou
   })()`);
   const group = [true, true, true, false, false, false];
   assert.deepEqual(await tab.evaluate('visible()'), group.map(() => false));
+  const resting = await tab.evaluate('colors()');
+  assert.equal(new Set(resting.slice(0, 3)).size, 1);
+  assert.equal(new Set(resting.slice(3)).size, 3);
+  const revealed = [...resting.slice(3), ...resting.slice(3)];
   const point = await tab.evaluate(`(() => {
     const r = lights[1].getBoundingClientRect();
     return {x: r.left + 1, y: r.top + r.height / 2};
   })()`);
   await tab.send('Input.dispatchMouseEvent', {type: 'mouseMoved', ...point});
   assert.deepEqual(await tab.evaluate('visible()'), group);
+  assert.deepEqual(await tab.evaluate('colors()'), revealed);
   assert.ok(await tab.evaluate('roundFaces() && lights[0].getBoundingClientRect().right === lights[1].getBoundingClientRect().left'));
   assert.equal(await tab.evaluate('getComputedStyle(lights[1].firstChild).scale'), 'none');
   await tab.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 1, y: 1});
@@ -4084,6 +4093,8 @@ test('window controls share a reveal within one window and remain legible on tou
   assert.deepEqual(await tab.evaluate('visible()'), group);
   await tab.send('Emulation.setTouchEmulationEnabled', {enabled: true});
   await tab.waitFor('matchMedia("(pointer: coarse)").matches');
+  await tab.evaluate('document.activeElement.blur()');
+  assert.deepEqual(await tab.evaluate('colors()'), revealed);
   assert.ok(await tab.evaluate(`roundFaces() && visible().every(Boolean) && lights.every(b => {
     const r = b.getBoundingClientRect();
     return r.width >= 44 && r.height >= 44;

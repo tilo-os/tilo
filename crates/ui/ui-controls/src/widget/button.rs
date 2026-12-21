@@ -64,7 +64,7 @@ pub struct Button {
     menu_only: bool,
     menu_group: Option<String>,
     rect: Rect,
-    light_reveal: Option<f32>,
+    light_reveal: Option<(f32, f32)>,
     pointer: crate::widget::activation::Targets,
     is_focused: bool,
     /// Focus came from pressing the button: the pointer already shows where
@@ -827,8 +827,14 @@ impl Button {
 
     /// Follow the frame's shared fade while keeping press feedback local.
     pub fn set_light_reveal(&mut self, opacity: f32) {
-        if self.role == ButtonRole::WindowLight && self.light_reveal != Some(opacity) {
-            self.light_reveal = Some(opacity);
+        self.set_window_light(opacity, 1.0);
+    }
+
+    /// The symbols follow the group hover. The discs also follow window activation.
+    pub fn set_window_light(&mut self, opacity: f32, color: f32) {
+        let light = Some((opacity, color));
+        if self.role == ButtonRole::WindowLight && self.light_reveal != light {
+            self.light_reveal = light;
             self.dirty = true;
         }
     }
@@ -1886,7 +1892,7 @@ fn shortcut_text(shortcut: &tilo_ui_base::platform::Shortcut) -> String {
 /// the immediate-mode [`Button::paint`], so the two are pixel-identical.
 struct FacePaint<'a> {
     supports_hover: bool,
-    light_reveal: Option<f32>,
+    light_reveal: Option<(f32, f32)>,
     rect: Rect,
     role: ButtonRole,
     /// A field that opens a list, edged as a dropdown is.
@@ -2005,6 +2011,19 @@ impl FacePaint<'_> {
             Icon::Maximize2 | Icon::Minimize2 => colors.window_lights[2],
             _ => return false,
         };
+        let tone = if self.supports_hover
+            && let Some((_, color)) = self.light_reveal
+            && color < 1.0
+        {
+            use tilo_ui_base::tokens::colors::mix8;
+            mix8(
+                mix8(colors.surfaces.base, colors.text_dim, 0.44),
+                tone,
+                color,
+            )
+        } else {
+            tone
+        };
         let active = |state: States| {
             if state.contains(States::PRESSED) {
                 0.88
@@ -2052,7 +2071,7 @@ impl FacePaint<'_> {
         let start = reveal(self.moment.state.was);
         let opacity = start + (reveal(self.moment.state.now) - start) * self.moment.progress;
         let opacity = if self.supports_hover {
-            self.light_reveal.unwrap_or(opacity)
+            self.light_reveal.map_or(opacity, |(symbols, _)| symbols)
         } else {
             1.0
         };

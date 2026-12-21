@@ -5639,6 +5639,13 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   opacity: 0;
 }
 .w-window-frame:is(.focused, :focus-within)::after { opacity: 1; }
+/* The colored controls and lift share the focus cue on this frame. */
+@media (forced-colors: none) and (prefers-contrast: no-preference) {
+  .w-window-frame.controls-leading::after {
+    box-shadow: inset 0 0 0 1px var(--tilo-window-focus, var(--tilo-accent));
+  }
+  .w-window-frame.controls-leading:is(.focused, :focus-within)::after { opacity: .52; }
+}
 @media (prefers-reduced-motion: no-preference) {
   .w-window-frame::after { transition: opacity var(--tilo-fade, 120ms) ease; }
 }
@@ -6914,12 +6921,18 @@ dialog.w-emoji-pane {
   .w-btn.window-light.icon-only:enabled > .tilo-glyph {
     width: 16px; height: 16px; padding: 2px;
   }
+  .w-window-frame.controls-leading:not(.focused, :focus-within) > .w-window-bar >
+    .w-row:not(:has(> .window-light:is(:hover,:active))) > .w-btn.window-light.icon-only:enabled > .tilo-glyph {
+    background-color: color-mix(in srgb, var(--tilo-text-dim) 44%, var(--tilo-ground));
+  }
   .w-row:not(:has(> .window-light:is(:hover,:active,:focus-visible))) > .w-btn.window-light.icon-only:enabled > .tilo-glyph {
     color: transparent;
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .w-btn.window-light > .tilo-glyph { transition: scale var(--tilo-fade) ease-out, color var(--tilo-fade) ease-out; }
+  .w-btn.window-light > .tilo-glyph {
+    transition: scale var(--tilo-fade) ease-out, color var(--tilo-fade) ease-out, background-color var(--tilo-fade) ease-out;
+  }
   @media (hover: hover) {
     .w-btn.window-light:hover:enabled > .tilo-glyph { scale: 1.1; }
   }

@@ -427,15 +427,15 @@ fn lights_active(widget: &dyn Widget) -> bool {
     active
 }
 
-fn reveal_lights(widget: &mut dyn Widget, opacity: f32) {
+fn reveal_lights(widget: &mut dyn Widget, opacity: f32, color: f32) {
     if let Some(button) = widget
         .as_any_mut()
         .and_then(|item| item.downcast_mut::<tilo_ui_controls::widget::Button>())
     {
-        button.set_light_reveal(opacity);
+        button.set_window_light(opacity, color);
     } else if !widget.is_focusable() {
         for child in widget.children_mut() {
-            reveal_lights(child, opacity);
+            reveal_lights(child, opacity, color);
         }
     }
 }
@@ -1553,6 +1553,7 @@ impl Decorator for WindowFrame {
         let start = regions.len();
         self.layers.collect_damage(regions);
         if self.lights_changing()
+            || (self.controls_leading && self.depth_changing())
             || regions[start..]
                 .iter()
                 .any(|r| r.intersect(self.pill).area() > 0.0)
@@ -1635,32 +1636,14 @@ impl Decorator for WindowFrame {
             theme.motion(),
             tilo_ui_base::motion::input_source(),
         );
-        let active = self
-            .controls_row()
-            .and_then(|row| row.child_mut(ACTIONS))
-            .is_some_and(|actions| lights_active(actions.as_ref()));
-        self.lights.set(
-            f32::from(active),
-            CROSS_FADE.timing(
-                if active {
-                    Direction::Enter
-                } else {
-                    Direction::Exit
-                },
-                theme.motion(),
-                tilo_ui_base::motion::input_source(),
-            ),
-            now,
-        );
-        let opacity = self.lights.get(now).clamp(0.0, 1.0);
-        if self.painted_lights != Some(opacity) {
-            if let Some(actions) = self.controls_row().and_then(|row| row.child_mut(ACTIONS)) {
-                reveal_lights(actions.as_mut(), opacity);
-            }
-            self.painted_lights = Some(opacity);
-        }
+        let previous = self.painted_elevation;
         self.elevation.set(target, timing, now);
         self.painted_elevation = self.elevation.get(now).clamp(0.0, 1.0);
+        self.update_lights(
+            theme,
+            now,
+            self.controls_leading && (previous - self.painted_elevation).abs() > f32::EPSILON,
+        );
         // Pose applies its own transform to the opacity clip. Include the
         // whole shadow in local coordinates, then transform once for damage.
         self.shadow_reach = window_reach(theme);
@@ -1831,6 +1814,43 @@ pub fn window_reach(theme: &Theme) -> vello::kurbo::Insets {
 }
 
 impl WindowFrame {
+    fn update_lights(
+        &mut self,
+        theme: &Theme,
+        now: tilo_process_services::time::Instant,
+        depth_changed: bool,
+    ) {
+        let active = self
+            .controls_row()
+            .and_then(|row| row.child_mut(ACTIONS))
+            .is_some_and(|actions| lights_active(actions.as_ref()));
+        self.lights.set(
+            f32::from(active),
+            CROSS_FADE.timing(
+                if active {
+                    Direction::Enter
+                } else {
+                    Direction::Exit
+                },
+                theme.motion(),
+                tilo_ui_base::motion::input_source(),
+            ),
+            now,
+        );
+        let opacity = self.lights.get(now).clamp(0.0, 1.0);
+        if self.painted_lights != Some(opacity) || depth_changed {
+            let color = if self.controls_leading {
+                self.painted_elevation.max(opacity)
+            } else {
+                1.0
+            };
+            if let Some(actions) = self.controls_row().and_then(|row| row.child_mut(ACTIONS)) {
+                reveal_lights(actions.as_mut(), opacity, color);
+            }
+            self.painted_lights = Some(opacity);
+        }
+    }
+
     fn lights_changing(&self) -> bool {
         !self.departure_sent
             && self.painted_lights.is_some_and(|painted| {
@@ -1890,11 +1910,23 @@ impl WindowFrame {
         scene.pop_layer();
         // The window in front wears the focused edge whatever the finish is: a shell tells the
         // person which window the keyboard is in, and a quiet border would say nothing.
-        if self.focused {
-            let edge = theme.window_focus_on_content();
+        // With traffic lights, the discs and lift already distinguish the
+        // active window. Fade a fine accent edge with that same motion.
+        let fine = self.controls_leading
+            && !theme.colors_are_forced()
+            && !theme.tokens.colors.palette.high_contrast;
+        let opacity = if fine {
+            0.52 * self.painted_elevation
+        } else {
+            f32::from(self.focused)
+        };
+        if opacity > 0.0 {
+            let edge = theme.window_focus_on_content().multiply_alpha(opacity);
             // The work area clips at the dock and at neighbouring tiles.
             // Keep the entire focus stroke inside the window on every edge.
-            let inset = 0.75_f64.min(rect.width() / 2.0).min(rect.height() / 2.0);
+            let inset = (if fine { 0.5_f64 } else { 0.75 })
+                .min(rect.width() / 2.0)
+                .min(rect.height() / 2.0);
             scene.stroke(
                 &vello::kurbo::Stroke::new(inset * 2.0),
                 transform,
@@ -2065,6 +2097,10 @@ mod tests {
             },
         );
         frame.rect = rect;
+        draw_window(theme, &mut frame)
+    }
+
+    fn draw_window(theme: &Theme, frame: &mut WindowFrame) -> Vec<u8> {
         let mut scene = Scene::new();
         scene.fill(
             Fill::NonZero,
@@ -2075,7 +2111,7 @@ mod tests {
         );
         let mut text = tilo_ui_base::font_catalog::fixture_renderer();
         Widget::draw(
-            &mut frame,
+            frame,
             &mut tilo_ui_base::draw::DrawCtx::new(
                 &mut scene,
                 Affine::IDENTITY,
@@ -2086,6 +2122,36 @@ mod tests {
         );
         tilo_ui_base::offscreen::OffscreenRenderer::new(240, 240)
             .render(&scene, vello::peniko::Color::BLACK)
+    }
+
+    #[test]
+    fn an_inactive_window_quiets_its_lights_only_on_pointer_displays() {
+        use tilo_ui_controls::widget::{Button, ButtonRole};
+        let theme = Theme::dark();
+        let close_visible = |focused: bool, input| {
+            let close = Button::icon_only("close", Icon::X, "Close").role(ButtonRole::WindowLight);
+            let mut frame = WindowFrame::from_props(
+                "w",
+                WindowFrameProps {
+                    controls_leading: true,
+                    focused,
+                    controls: Some(Box::new(Stack::row().push(Box::new(close)))),
+                    body: Some(Box::new(Spacer::new())),
+                    ..WindowFrameProps::default()
+                },
+            );
+            Widget::set_interaction_environment(&mut frame, input);
+            laid_out(&mut frame, Rect::new(8.0, 8.0, 232.0, 220.0));
+            let pixels = draw_window(&theme, &mut frame);
+            pixels
+                .chunks_exact(4)
+                .filter(|p| p[0].saturating_sub(p[1]) > 70)
+                .count()
+                > 32
+        };
+        assert!(close_visible(true, InteractionEnvironment::POINTER));
+        assert!(!close_visible(false, InteractionEnvironment::POINTER));
+        assert!(close_visible(false, InteractionEnvironment::TOUCH));
     }
 
     /// How far the pixel at (`x`, `y`) stands from the ground, in relative luminance.
