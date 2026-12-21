@@ -9375,11 +9375,25 @@ outputs = ["/target/os/release-runtime/runtime-ref"]
 cache = false
 default = false
 
+# Stage the independent build just like os-compiled-apps-release. Discovering
+# translation catalogues walks the checkout. Only the resulting files should
+# invalidate the expensive pair of signed payloads.
+[[check]]
+name = "os-recompiled-apps-{arch}"
+run = "bash os/image/compile.sh --apps /target/os/{arch}/recompiled-release /target/os/{arch}/recompiled-apps"
+needs = ["os-release-recompile-{arch}"]
+requires = ["arch={arch}"]
+outputs = ["/target/os/{arch}/recompiled-apps/**"]
+cache = false
+default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
 [[check]]
 name = "os-payload-release-{arch}"
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/build-layer.sh release-payload {arch}"
-needs = ["os-fonts", "os-release-runtime", "os-release-recompile-{arch}", "os-base-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-builder-{arch}", "os-compiled-apps-release-{arch}", "os-chromium-{arch}", "runtime-package-bun-{arch}", "os-assets-runtime-bun-{arch}"]
+needs = ["os-fonts", "os-release-runtime", "os-release-recompile-{arch}", "os-recompiled-apps-{arch}", "os-base-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-builder-{arch}", "os-compiled-apps-release-{arch}", "os-chromium-{arch}", "runtime-package-bun-{arch}", "os-assets-runtime-bun-{arch}"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 env = { TILO_OS_FLAVOUR = "release" }
 requires = ["arch={arch}", "disk-100g"]

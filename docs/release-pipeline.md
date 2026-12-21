@@ -414,6 +414,10 @@ The checks run `tools/ci/publish/os-release.sh` in stages:
   The initramfs greeter builds in parallel with the desktop. Its own cold
   build joins the independent image at assembly, so app packaging can start
   as soon as both desktop builds finish.
+  Each build stages its own app binaries, manifests and language packs.
+  Catalogue discovery walks the source tree in those short staging jobs.
+  Packaging depends on the files they produce, so an unrelated guide edit
+  can reuse the packaged output.
   One isolated VM packages the two builds separately with layer reuse disabled.
   It generates a temporary key for each publisher (apps, native runtime and
   browser) and uses the same keys for both passes so signatures can match.
