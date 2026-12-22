@@ -5523,19 +5523,39 @@ test('taskbar selection grows behind the artwork and stays distinct from focus i
     window.idle = hit();
   })()`);
   const motion = await tab.evaluate(`(() => {
-    faces[0].dataset.active = '';
-    const animations = faces[0].getAnimations({subtree:true});
-    for (const animation of animations) {
-      animation.pause();
-      animation.currentTime = animation.effect.getTiming().duration / 2;
+    const rest = Number(plate().scale);
+    function switchTo(index) {
+      faces.forEach((face,i) => face.toggleAttribute('data-active',i === index));
+      const motions = faces.flatMap(face => face.getAnimations({subtree:true}));
+      for (const motion of motions) {
+        motion.pause();
+        motion.currentTime = 40;
+      }
+      return motions;
     }
-    const mid = Number(plate().scale);
-    const visible = Number(plate().opacity);
-    for (const animation of animations) animation.finish();
-    return mid > 0 && mid < 1 && visible > 0 && visible < 1 &&
-      Number(plate().scale) === 1 && JSON.stringify(hit()) === JSON.stringify(idle);
+    const sample = () => faces.map(face => {
+      const style = getComputedStyle(face,'::after');
+      return {growth:(Number(style.scale)-rest)/(1-rest), opacity:Number(style.opacity)};
+    });
+    const first = switchTo(0);
+    for (const motion of first) motion.finish();
+    const initial = sample();
+    switchTo(1);
+    const away = sample();
+    const returning = switchTo(0);
+    const back = sample();
+    for (const motion of returning) motion.finish();
+    return {initial, away, back, settled: sample(), stable: JSON.stringify(hit()) === JSON.stringify(idle)};
   })()`);
-  assert.equal(motion, true);
+  for (const pair of [motion.away, motion.back]) {
+    for (const {growth,opacity} of pair) {
+      assert.ok(opacity > 0 && opacity < 1 && Math.abs(growth-opacity) < .001, JSON.stringify(pair));
+    }
+  }
+  assert.ok(motion.back[0].opacity > motion.away[0].opacity);
+  assert.deepEqual(motion.settled.map(s => s.opacity), [1,0]);
+  assert.deepEqual(motion.settled, motion.initial);
+  assert.ok(motion.stable);
   await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
   assert.equal(await tab.evaluate(`(() => {
     delete faces[0].dataset.active;

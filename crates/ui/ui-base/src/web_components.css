@@ -8151,8 +8151,11 @@ dialog.w-emoji-pane {
     opacity: 0;
     scale: .82;
     @media (prefers-reduced-motion: no-preference) {
-      transition: scale var(--tilo-move, 160ms) var(--tilo-settle, ease-out),
-        opacity var(--tilo-fade, 120ms) ease;
+      /* Like the native plate, grow and reveal as one. A quick switch
+         back then reverses both properties from the same progress. */
+      transition-property: scale, opacity;
+      transition-duration: var(--tilo-move, 160ms);
+      transition-timing-function: var(--tilo-settle, ease-out);
     }
   }
   .w-magnify.tiled[data-active]:not([data-landing])::after { opacity: 1; scale: 1; }
