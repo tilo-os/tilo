@@ -306,9 +306,14 @@ fn hand_off_opens_store() {
 }
 
 #[test]
-fn hand_off_opens_account_settings_by_pointer() {
+fn tour_opens_account_settings_by_pointer() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut fixture = at_the_hand_off("settings");
+    press(&mut fixture.session, "Take a tour");
+    for _ in 0..3 {
+        press(&mut fixture.session, "Continue");
+    }
+    shows(&mut fixture.session, "Your first five minutes");
     crate::common::press_control(&mut fixture.session, ACCOUNTS);
     opens_from_setup(&mut fixture.session, ACCOUNTS, "settings");
 }
@@ -519,8 +524,7 @@ fn escape_goes_back_only_where_setup_can_go_back() {
     );
 }
 
-/// Every page of the tour offers Skip tour, and Escape on any of them skips it and gives the
-/// desktop back.
+/// Escape gives the desktop back from every page, including the final Enter Tilo action.
 #[test]
 fn escape_skips_the_tour() {
     let _settled = tilo_ui_base::motion::testing::settled();
@@ -534,10 +538,12 @@ fn escape_skips_the_tour() {
             );
             press(&mut session, "Continue");
         }
-        assert!(
-            offers(&session, "Skip tour"),
-            "every tour page offers Skip tour"
-        );
+        let exit = if pages_on == 3 {
+            "Enter Tilo"
+        } else {
+            "Skip tour"
+        };
+        assert!(offers(&session, exit));
         key(&mut session, KEY_ESCAPE);
         until(
             &mut session,
@@ -680,6 +686,7 @@ fn every_way_on_stays_on_a_small_display_with_large_text() {
     on_small_display(&mut session, LATER);
     press(&mut session, LATER);
     on_small_display(&mut session, FINISH);
+    assert!(offers(&session, "Take a tour"));
     drop(session);
 
     let mut tour = Session::headless(
@@ -697,6 +704,6 @@ fn every_way_on_stays_on_a_small_display_with_large_text() {
         on_small_display(&mut tour, "Skip tour");
         press(&mut tour, "Continue");
     }
-    on_small_display(&mut tour, "Skip tour");
+    on_small_display(&mut tour, "Back");
     on_small_display(&mut tour, "Enter Tilo");
 }

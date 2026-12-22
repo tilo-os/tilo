@@ -177,7 +177,8 @@ impl Ceremony {
                 // The hand-off's ways to make Tilo the person's: each leaves setup, as entering
                 // the desktop does, and opens where it leads once setup is down.
                 OnboardingEffect::Choose { option }
-                    if step == Step::Ready && then_opens(&option).is_some() =>
+                    if matches!(step, Step::Ready | Step::Tour(super::TourPage::Start))
+                        && then_opens(&option).is_some() =>
                 {
                     self.then_open = then_opens(&option);
                     self.pressed.press(super::KEY_FINISH);

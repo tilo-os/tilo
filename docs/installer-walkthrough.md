@@ -464,10 +464,13 @@ On **Make Tilo yours**, choose what you want to do first.
   through the workspace. You can skip any account.
 - **Get help from Assistant** lets you choose a model or ask for a setup
   checklist. Try asking how to add another computer.
+- **Choose apps in the Store** opens the catalogue.
 
-You can also choose **Continue to desktop** and return to these tasks later.
-The optional desktop tour shows how to find apps, arrange windows and share
-a workspace.
+Choose **Continue to desktop** to start on your own, or **Take a tour** to
+learn how to find apps, arrange windows and share a workspace. On small
+screens, scroll past the Store to find the tour. Its last page offers the
+same four choices. Choosing one opens the app so you can review what happens
+next. You can reopen the tour by searching for **Desktop tour**.
 
 ### Copy from an old drive
 
