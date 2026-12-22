@@ -695,6 +695,16 @@ impl Apps {
         self.state.borrow_mut().refusals = Some(refusals);
     }
 
+    /// Ask the workspace to open a package as the person. A workspace joined
+    /// during setup may need to install it first, which the dispatch decides.
+    pub(crate) fn open_package(&self, workspace: &str, app: &str) -> Result<(), ApiError> {
+        self.deliver(
+            application_open_target(workspace, app),
+            serde_json::Map::new(),
+            workspace,
+        )
+    }
+
     /// Hand the app action `target` to the app that publishes it, as the person at this device: the
     /// device's dispatch starts the app when it is closed, waits for it to publish the action and
     /// delivers the call.
