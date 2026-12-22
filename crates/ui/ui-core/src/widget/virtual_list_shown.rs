@@ -25,6 +25,7 @@ pub(super) struct ListShown {
     pub(super) in_motion: bool,
     pub(super) first_shown: Option<(usize, u64, f64)>,
     pub(super) overlay: Option<Rect>,
+    pub(super) edges: Option<[Rect; 2]>,
     /// The rows near the box, in order: each one's key hash, its top in the
     /// list and its height. A row that took or gave up a heading's band, or
     /// moved because one above it did, stands elsewhere against the others:
@@ -83,5 +84,8 @@ impl tilo_ui_base::scroll_copy::Shown for ListShown {
 
     fn overlays(&self, out: &mut Vec<Rect>) {
         out.extend(self.overlay);
+        if let Some(edges) = self.edges {
+            out.extend(edges);
+        }
     }
 }

@@ -251,6 +251,51 @@ fn scroll(theme: &Theme, scale: f64, runs: &[(f64, usize)]) -> Vec<Run> {
 }
 
 #[test]
+fn only_a_continuing_edge_softens_the_rows_ink() {
+    // Half a row is visible at one end. The same selection fills all
+    // rows, so the outside ground should show through only at that end.
+    for theme in [
+        Theme::light(),
+        Theme::dark(),
+        Theme::light().with_reduce_transparency(true),
+        Theme::high_contrast(),
+    ] {
+        let soften = !theme.reduce_transparency && !theme.colors_are_forced();
+        let model = VecListModel::new((0..12_u32).collect(), |key| *key).unwrap();
+        let list = VirtualList::new(model, ROW, |_, _, _| {
+            Box::new(Message {
+                label: "Row 0".into(),
+                rect: Rect::ZERO,
+                drawn: false,
+            })
+        })
+        .with_viewport_height(162.0);
+        let mut window = Driver::for_root(tilo_ui_app::State::new(), list, (240, 162), theme);
+        let sample = |window: &Driver| {
+            let pixels = window.render_rgba_transparent();
+            let alpha = |y: usize| pixels[(y * 240 + 120) * 4 + 3];
+            [alpha(5), alpha(80), alpha(156)]
+        };
+        let [top, middle, bottom] = sample(&window);
+        assert!(middle > 0);
+        assert_eq!(top, middle);
+        assert_eq!(bottom < middle, soften);
+        let list = window
+            .root_widget_mut()
+            .as_any_mut()
+            .unwrap()
+            .downcast_mut::<VirtualList<VecListModel<u32, u32>>>()
+            .unwrap();
+        let end = list.max_scroll_offset();
+        list.set_scroll_offset(end);
+        window.relayout();
+        let [top, middle, bottom] = sample(&window);
+        assert_eq!(bottom, middle);
+        assert_eq!(top < middle, soften);
+    }
+}
+
+#[test]
 fn scrolling_a_virtual_list_copies_the_rows_and_matches_a_full_render() {
     for (name, theme, scale) in [("dark", Theme::dark(), 1.0), ("light", Theme::light(), 2.0)] {
         let runs = scroll(&theme, scale, &[(40.0, 16), (-24.0, 8)]);

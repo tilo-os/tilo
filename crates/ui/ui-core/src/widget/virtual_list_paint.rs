@@ -40,7 +40,28 @@ impl VirtualRows {
         let opacity = self.scroll.to.opacity(tilo_ui_base::motion::frame_now());
         let moved = self.moved_since_presented();
         let presented = self.shown.presented().map(|shown| shown.position);
+        let mut clip = self.drawn();
+        clip.y1 = self.rows_rect().y1;
+        // A short edge softens cut lines without obscuring a full row.
+        // Keep both bands out of scroll copies even at the ends, where
+        // an old fade would otherwise move back into the reading area.
+        let reach = (clip.height() / 8.0).min(12.0);
+        let edges = (reach > 0.0
+            && self.viewport.max_offset() > 0.0
+            && !theme.reduce_transparency
+            && !theme.colors_are_forced()
+            && !theme.tokens.colors.palette.high_contrast
+            && !tilo_ui_base::focus_visible::navigating()
+            && !self.reorder.is_active()
+            && self.rename.is_none())
+        .then(|| {
+            [
+                Rect::new(clip.x0, clip.y0, clip.x1, clip.y0 + reach),
+                Rect::new(clip.x0, clip.y1 - reach, clip.x1, clip.y1),
+            ]
+        });
         self.shown.note(ListShown {
+            edges,
             offset: self.viewport.offset(),
             give: self.give(),
             position: presented
@@ -57,8 +78,6 @@ impl VirtualRows {
             places: self.places_near(),
             headings: self.headings_drawn(),
         });
-        let mut clip = self.drawn();
-        clip.y1 = self.rows_rect().y1;
         scene.push_layer(
             vello::peniko::Fill::NonZero,
             vello::peniko::BlendMode::default(),
@@ -325,6 +344,33 @@ impl VirtualRows {
                 scene.pop_layer();
             }
             tilo_ui_base::scene_parts::end_widget(scene, row_key);
+        }
+        // Use viewport coordinates even during overscroll. Sticky group
+        // headings, edit fields, drop targets and scrollbars paint above.
+        if let Some([mut top, mut bottom]) = edges {
+            use tilo_ui_base::surface::ContentEdge;
+            let before = self.viewport.offset();
+            let after = self.viewport.max_offset() - before;
+            if before > 0.0 {
+                top.y1 = top.y0 + reach.min(before);
+                super::super::scrollable::mask_edge(
+                    scene,
+                    frame_transform,
+                    top,
+                    ContentEdge::Top,
+                    theme,
+                );
+            }
+            if after > 0.0 {
+                bottom.y0 = bottom.y1 - reach.min(after);
+                super::super::scrollable::mask_edge(
+                    scene,
+                    frame_transform,
+                    bottom,
+                    ContentEdge::Bottom,
+                    theme,
+                );
+            }
         }
         self.draw_bands(scene, transform, text_renderer, theme);
         self.place_rename();

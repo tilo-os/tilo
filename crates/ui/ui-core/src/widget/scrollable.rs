@@ -22,6 +22,33 @@ mod input;
 #[path = "scrollable_snap.rs"]
 mod snap;
 
+/// Remove only the scroller's ink at an overflowing edge. The caller
+/// keeps the rows in a layer so glass and tinted grounds remain intact.
+pub(super) fn mask_edge(
+    scene: &mut Scene,
+    transform: Affine,
+    band: Rect,
+    edge: tilo_ui_base::surface::ContentEdge,
+    theme: &Theme,
+) {
+    use vello::peniko::{Compose, Fill, Mix};
+    scene.push_layer(
+        Fill::NonZero,
+        BlendMode::new(Mix::Normal, Compose::DestOut),
+        1.0,
+        transform,
+        &band,
+    );
+    tilo_ui_base::surface::paint_content_edge_fade(
+        scene,
+        transform,
+        band,
+        edge,
+        theme.tokens.colors.surfaces.content,
+    );
+    scene.pop_layer();
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CursorMoveOutcome {
     /// The child still needs this move to update its hover state.

@@ -300,20 +300,11 @@ impl Scrollable {
         for edge in edges {
             let band = self.fade_band(area, edge);
             if self.strip {
-                // Erase only the overflowing strip's ink. A dock can stand
-                // on glass, over wallpaper or on a contrasting taskbar.
-                use vello::peniko::{BlendMode, Compose, Fill, Mix};
-                scene.push_layer(
-                    Fill::NonZero,
-                    BlendMode::new(Mix::Normal, Compose::DestOut),
-                    1.0,
-                    transform,
-                    &band,
+                super::mask_edge(scene, transform, band, edge, theme);
+            } else {
+                tilo_ui_base::surface::paint_content_edge_fade(
+                    scene, transform, band, edge, ground,
                 );
-            }
-            tilo_ui_base::surface::paint_content_edge_fade(scene, transform, band, edge, ground);
-            if self.strip {
-                scene.pop_layer();
             }
         }
     }
