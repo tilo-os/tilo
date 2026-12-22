@@ -656,6 +656,10 @@ fn unfiled_running(s: Shell) -> List<DockItem> {
 }
 
 fn running_beside(s: Shell, previews: List<LayoutPlace>) -> List<DockItem> {
+    // Moving a shortcut moves its running indicator too. Only synthesize
+    // a tile for an app without a shortcut on any dock.
+    let pinned = s.dock_items.map(item -> item.key)
+        + s.docks.flat_map(d -> d.items.map(item -> item.key))
     // Sort stably by app so its most recent window leads its run.
     // Compare neighbours once instead of searching from the start for every tab.
     let by_app = device.windows.all
@@ -664,7 +668,7 @@ fn running_beside(s: Shell, previews: List<LayoutPlace>) -> List<DockItem> {
         .sort_by(w -> w.app_key)
     by_app.flat_map(
         (w, i) -> if (i == 0 or by_app.at(i - 1)?.app_key != .some(w.app_key))
-            and not s.dock_items.any(item -> item.key == w.app_key) {
+            and not pinned.contains(w.app_key) {
             [running_item(w)]
         } else { [] },
     )

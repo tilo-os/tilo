@@ -3680,9 +3680,16 @@ fn desktop_editor_moves_the_selected_shortcut_and_badge_between_docks() {
         r#"{"scenario":"editing a dock shortcut","width":1280,"height":800}"#,
     );
     let shell = handle(&page);
+    let mail_tiles = |body: &str| {
+        body.split('<')
+            .filter(|tag| tag.starts_with("button ") && tag.contains(r#"data-icon="mail""#))
+            .count()
+    };
     let body = page["body"].as_str().unwrap();
+    assert_eq!(mail_tiles(body), 1);
     let moved = fire(shell, button_with_label(body, ">To bottom dock</span>"));
     let body = moved["body"].as_str().unwrap();
+    assert_eq!(mail_tiles(body), 1);
     let (left, bottom) = body.split_once(r#"data-title="Dock""#).unwrap();
     assert!(!left.contains(r#"data-title="Mail""#));
     assert!(
@@ -3697,6 +3704,7 @@ fn desktop_editor_moves_the_selected_shortcut_and_badge_between_docks() {
     );
     let back = fire(shell, button_with_label(body, ">To left dock</span>"));
     let body = back["body"].as_str().unwrap();
+    assert_eq!(mail_tiles(body), 1);
     let (left, bottom) = body.split_once(r#"data-title="Dock""#).unwrap();
     assert!(
         left.split_once(r#"data-title="Mail""#)
@@ -3707,6 +3715,13 @@ fn desktop_editor_moves_the_selected_shortcut_and_badge_between_docks() {
             .unwrap()
             .contains(">12</span>")
     );
+    assert!(!bottom.contains(r#"data-title="Mail""#));
+    // Removing the last shortcut returns the still-open app to the running group.
+    let removed = fire(shell, button_with_label(body, "Remove shortcut"));
+    let body = removed["body"].as_str().unwrap();
+    let (left, bottom) = body.split_once(r#"data-title="Dock""#).unwrap();
+    assert_eq!(mail_tiles(left), 0);
+    assert_eq!(mail_tiles(bottom), 1);
     assert!(!bottom.contains(r#"data-title="Mail""#));
     assert!(tilolang_web::app_close(shell));
 }
