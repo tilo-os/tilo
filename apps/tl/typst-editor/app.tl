@@ -1,5 +1,5 @@
 app so.tilo.typst-editor "Typst" (
-    icon: .code,
+    icon: .text_cursor,
     category: .office,
     tagline: "Typesets Typst documents, the page beside the source",
     keywords: ["typst", "typesetting", "typeset", "document", "paper", "pdf", "editor", "markup", "satz", "dokument", "schreiben", "typst-editor", "latex", "tex", "thesis", "academic", "report", "textsatz", "setzen", "abschlussarbeit", "wissenschaftlich", "latex-alternative", "dokument setzen", "seminararbeit"],

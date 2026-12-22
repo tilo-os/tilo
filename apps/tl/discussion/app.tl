@@ -1,4 +1,4 @@
-app so.tilo.lang.discussion "Discussion" (icon: .message_square, category: .office)
+app so.tilo.lang.discussion "Discussion" (icon: .messages_square, category: .office)
 
 use tilo.workspace as workspace
 

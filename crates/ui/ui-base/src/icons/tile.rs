@@ -13,12 +13,13 @@ use crate::ColorCompat;
 fn tile_hue(identity: &str) -> crate::tokens::colors::PresenceHue {
     use crate::tokens::colors::PresenceHue;
     match identity {
-        "box" | "columns-2" | "zap" | "eye" | "layout-grid" | "bookmark" | "book-open" | "film"
-        | "play" | "user-plus" | "command" | "keyboard" | "scan-line" | "list-video"
-        | "sparkles" => PresenceHue::Violet,
+        "messages-square" | "layout-dashboard" | "box" | "columns-2" | "zap" | "eye"
+        | "layout-grid" | "bookmark" | "book-open" | "film" | "play" | "user-plus" | "command"
+        | "keyboard" | "scan-line" | "list-video" | "sparkles" => PresenceHue::Violet,
         "user" | "folder" | "folder-open" | "cloud-sun" | "cloud" | "globe" | "printer"
         | "send" => PresenceHue::Sky,
-        "git-branch"
+        "list-ordered"
+        | "git-branch"
         | "shield"
         | "users"
         | "monitor"
@@ -26,15 +27,14 @@ fn tile_hue(identity: &str) -> crate::tokens::colors::PresenceHue {
         | "rss"
         | "pen-tool"
         | "archive" => PresenceHue::Orange,
-        "activity" | "shield-check" | "cpu" | "map-pin" | "bot" | "fingerprint" | "lock"
-        | "screen-share" | "chart-pie" | "list" | "square-pen" => PresenceHue::Teal,
+        "text-cursor" | "activity" | "shield-check" | "cpu" | "map-pin" | "bot" | "fingerprint"
+        | "lock" | "screen-share" | "chart-pie" | "list" | "square-pen" => PresenceHue::Teal,
         "notebook" | "sticky-note" => PresenceHue::Amber,
-        "app-window" | "truck" | "monitor-smartphone" | "database" | "upload" | "key" | "sun"
-        | "message-circle" | "file-search" | "file-text" | "mail" | "inbox" | "file-code"
-        | "code" | "store" | "shopping-bag" | "history" | "hard-drive" | "gauge" | "timer" => {
-            PresenceHue::Blue
-        }
-        "trophy" | "layers" | "message-square" | "messages-square" | "table" => PresenceHue::Green,
+        "kanban" | "app-window" | "truck" | "monitor-smartphone" | "database" | "upload"
+        | "key" | "sun" | "message-circle" | "file-search" | "file-text" | "mail" | "inbox"
+        | "file-code" | "code" | "store" | "shopping-bag" | "history" | "hard-drive" | "gauge"
+        | "timer" => PresenceHue::Blue,
+        "trophy" | "layers" | "message-square" | "table" => PresenceHue::Green,
         _ => PresenceHue::of_identity(identity),
     }
 }
@@ -873,7 +873,12 @@ fn layers(icon: &str) -> &'static [Layer] {
         "notebook" => NOTES,
         "file-text" => WRITER,
         "mail" => MAIL,
-        "message-square" | "messages-square" => CHAT,
+        "message-square" => CHAT,
+        "messages-square" => apps::DISCUSSION,
+        "kanban" => apps::BOARD,
+        "list-ordered" => apps::COUNTER,
+        "layout-dashboard" => apps::GALLERY,
+        "text-cursor" => apps::TYPESET,
         "folder" | "folder-open" => FOLDER,
         _ => &[],
     }
@@ -954,6 +959,15 @@ mod tests {
         let mut scene = Scene::new();
         let mut marks = std::collections::HashMap::new();
         for package in [
+            "lang.board",
+            "lang.counter",
+            "lang.gallery",
+            "lang.discussion",
+            "calculator",
+            "console",
+            "typst-editor",
+            "osk",
+            "lock",
             "migrate",
             "onboarding",
             "poker",

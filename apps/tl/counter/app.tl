@@ -1,4 +1,4 @@
-app so.tilo.lang.counter "Counter" (icon: .hash, category: .utility)
+app so.tilo.lang.counter "Counter" (icon: .list_ordered, category: .utility)
 
 /// A counter that several people can bump at once.
 type Counter {

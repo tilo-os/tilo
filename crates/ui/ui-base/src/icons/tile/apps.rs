@@ -214,3 +214,73 @@ pub(super) const DEVICES: &[Layer] = &[
     (MINT, "M15 10H21V19H15Z"),
     (PAPER, "M17 20H19V21H17Z"),
 ];
+
+pub(super) const BOARD: &[Layer] = &[
+    (SHADE, "M1 5H7V19H1ZM9 5H15V13H9ZM17 5H23V22H17Z"),
+    (PAPER, "M1 5Q1 3 3 3H5Q7 3 7 5V16Q7 18 5 18H3Q1 18 1 16Z"),
+    (
+        GOLD,
+        "M9 5Q9 3 11 3H13Q15 3 15 5V10Q15 12 13 12H11Q9 12 9 10Z",
+    ),
+    (
+        FOLD,
+        "M17 5Q17 3 19 3H21Q23 3 23 5V19Q23 21 21 21H19Q17 21 17 19Z",
+    ),
+    (SKY, "M2.5 6H5.5V8H2.5Z"),
+    (CORAL, "M18.5 6H21.5V8H18.5Z"),
+];
+
+pub(super) const GALLERY: &[Layer] = &[
+    (
+        PAPER,
+        "M1 5Q1 2 4 2H8Q11 2 11 5V12H1ZM13 12H23V19Q23 22 20 22H16Q13 22 13 19Z",
+    ),
+    (GOLD, "M13 6A4 4 0 1 0 21 6A4 4 0 1 0 13 6Z"),
+    (
+        MINT,
+        "M1 18Q1 14 5 14H7Q11 14 11 18Q11 22 7 22H5Q1 22 1 18Z",
+    ),
+    (PAPER, "M4 18A2 2 0 1 0 8 18A2 2 0 1 0 4 18Z"),
+    (SKY, "M3 10L6 5L9 10Z"),
+    (NAVY, "M15 15H21V17H15ZM15 18H19V19H15Z"),
+];
+
+pub(super) const COUNTER: &[Layer] = &[
+    (
+        NAVY,
+        "M0 7Q0 4 3 4H21Q24 4 24 7V17Q24 20 21 20H3Q0 20 0 17Z",
+    ),
+    (PAPER, "M3 10L6 7H8V15H10V17H4V15H6V10L4 12Z"),
+    (GOLD, "M13 10H16V7H18V10H21V13H18V16H16V13H13V10Z"),
+    (FOLD, "M11 4H12V20H11Z"),
+];
+
+pub(super) const DISCUSSION: &[Layer] = &[
+    (SHADE, "M3 4H18V16H9L3 21Z"),
+    (
+        PAPER,
+        "M1 6Q1 2 5 2H14Q18 2 18 6V10Q18 14 14 14H8L3 18V13Q1 12 1 10Z",
+    ),
+    (INK, "M4 5H14V7H4ZM4 9H9V11H4Z"),
+    (
+        NAVY,
+        "M9 14Q9 10 13 10H20Q24 10 24 14V16Q24 19 21 20V23L16 20H13Q9 20 9 16Z",
+    ),
+    (
+        GOLD,
+        "M12 14H14V16H12ZM15.5 14H17.5V16H15.5ZM19 14H21V16H19Z",
+    ),
+];
+
+pub(super) const TYPESET: &[Layer] = &[
+    (SHADE, "M3 4H21V23H3Z"),
+    (
+        PAPER,
+        "M3 4Q3 1 6 1H18Q21 1 21 4V19Q21 22 18 22H6Q3 22 3 19Z",
+    ),
+    (
+        NAVY,
+        "M6 4H18V9H17Q16.5 6 14 6H13.5V14Q13.5 15 16 15V16H8V15Q10.5 15 10.5 14V6H10Q7.5 6 7 9H6Z",
+    ),
+    (CORAL, "M6 18H18V19.5H6Z"),
+];

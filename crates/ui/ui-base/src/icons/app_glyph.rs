@@ -23,6 +23,14 @@ pub fn app_glyph(package_id: &str, category: Option<&str>) -> Icon {
 
 fn named(name: &str) -> Option<Icon> {
     Some(match name {
+        "calculator" => Icon::Hash,
+        "console" => Icon::Bot,
+        "discord" => Icon::Discord,
+        "lock" => Icon::Lock,
+        "osk" => Icon::Keyboard,
+        "lang.board" => Icon::Kanban,
+        "lang.gallery" => Icon::LayoutDashboard,
+        "lang.counter" => Icon::ListOrdered,
         "activity" => Icon::History,
         "assistant" => Icon::Sparkles,
         "connected-accounts" => Icon::Plug,
@@ -30,7 +38,7 @@ fn named(name: &str) -> Option<Icon> {
         "device" => Icon::Laptop,
         "devices" => Icon::MonitorSmartphone,
         "identity" => Icon::Fingerprint,
-        "discussion" => Icon::MessagesSquare,
+        "discussion" | "lang.discussion" => Icon::MessagesSquare,
         "models" => Icon::Bot,
         "browser" => Icon::Globe,
         "file-explorer" => Icon::Folder,
@@ -53,7 +61,7 @@ fn named(name: &str) -> Option<Icon> {
         "canvas" => Icon::PenTool,
         "pdf-viewer" => Icon::FilePdf,
         "publisher" => Icon::Upload,
-        "typst-editor" => Icon::Code,
+        "typst-editor" => Icon::TextCursor,
         "code-editor" => Icon::FileCode,
         "snippets" => Icon::SquarePen,
         "music" => Icon::Music,

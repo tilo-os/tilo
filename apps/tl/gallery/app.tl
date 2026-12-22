@@ -1,4 +1,4 @@
-app so.tilo.lang.gallery "Gallery" (icon: .layout_grid, category: .system)
+app so.tilo.lang.gallery "Gallery" (icon: .layout_dashboard, category: .system)
 
 /// The toolkit's components as an app written in tilolang places them: each component of the
 /// toolkit, in the groups people meet them in, with the values an app would give it. One window

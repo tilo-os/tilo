@@ -337,6 +337,9 @@ d-gqoxv77q = Notizbuchsymbol für Notizen
 d-qrbvbd5n = Eindeutige Symbole im Dock
     .doc = Ersetzt in allen Docks einmalig alte Standardsymbole. Eigene Symbole und die Reihenfolge der Verknüpfungen bleiben erhalten.
 
+d-53r77oht = Angeheftete Apps unterscheiden
+    .doc = Ersetzt in allen Docks bisher identische Standardsymbole angehefteter Apps.
+
 d-eanbdi6l = Dieses Layout verwenden
     .doc = Verwendet die Vorgabe `layout`: jede Einstellung, die sie nennt, auf einmal.
 

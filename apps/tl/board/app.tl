@@ -1,4 +1,4 @@
-app so.tilo.lang.board "Board" (icon: .layout_grid, category: .office)
+app so.tilo.lang.board "Board" (icon: .kanban, category: .office)
 
 /// A card: one thing to get done, with notes, in one column of the board.
 type Card {

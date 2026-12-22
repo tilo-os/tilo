@@ -398,6 +398,27 @@ migration action distinct_dock_icons(s: Shell) {
     }
 }
 
+/// Replace shared default icons on pinned apps in every dock. Keep custom artwork and order.
+migration action distinguish_pinned_apps(s: Shell) {
+    for item in saved_shortcuts(s, .none) + s.docks.flat_map(d -> saved_shortcuts(s, .some(d))) {
+        if item.key == "so.tilo.lang.board" and item.icon == "layout-grid" {
+            item.icon = "kanban"
+        }
+        if item.key == "so.tilo.lang.gallery" and item.icon == "layout-grid" {
+            item.icon = "layout-dashboard"
+        }
+        if item.key == "so.tilo.lang.discussion" and item.icon == "message-square" {
+            item.icon = "messages-square"
+        }
+        if item.key == "so.tilo.lang.counter" and item.icon == "hash" {
+            item.icon = "list-ordered"
+        }
+        if item.key == "so.tilo.typst-editor" and item.icon == "code" {
+            item.icon = "text-cursor"
+        }
+    }
+}
+
 /// Uses the preset `layout`: every setting it names at once. The result is exactly that preset,
 /// so the picker shows it chosen and "custom" is off.
 action apply(s: Shell, layout: ChromePreset) (icon: .layout_grid, label: "Use this layout") {
