@@ -14717,11 +14717,13 @@ test('long drafts and picker popovers fit a short Assistant split pane', async t
     pane.lastElementChild.prepend(queue);
     const remove = [...queue.querySelectorAll('.w-chip-rm')];
     const fitsQueue = queue.scrollWidth > queue.clientWidth && pane.scrollWidth === pane.clientWidth &&
-      remove.every(button => bounds(button).top === bounds(remove[0]).top && bounds(button).width >= 44);
+      remove.every(button => bounds(button).top === bounds(remove[0]).top &&
+        bounds(button).width >= 44 && bounds(button).height >= 44);
     remove.at(-1).focus();
     const last = bounds(remove.at(-1));
     const reachable = queue.scrollLeft > 0 && last.right <= bounds(queue).right &&
-      document.elementFromPoint(last.x + last.width/2, last.y + last.height/2) === remove.at(-1);
+      [last.top + 3, last.bottom - 3].every(y =>
+        document.elementFromPoint(last.x + last.width/2, y) === remove.at(-1));
     field.focus();
     const readable = bounds(pane.firstElementChild).height >= 100 && field.scrollHeight > field.clientHeight;
     const touch = tools.every(tool => bounds(tool).height >= 44 && bounds(tool).top === bounds(toolbar).top);

@@ -2703,8 +2703,21 @@ button:is(.w-chip, .w-chip-body, .w-chip-rm) {
   }
 }
 @media (any-pointer: coarse) {
-  button.w-chip, .w-chip:has(> .w-chip-rm) { min-height: 46px; }
-  .w-chip-rm { width: 44px; height: 44px; }
+  button.w-chip { min-height: 46px; }
+  /* Reserve a full touch row, but keep the visible tag close to the
+     neighbouring text. Both actions reach into the reserved space. */
+  .w-chip:has(> .w-chip-rm) {
+    height: 32px;
+    margin-block: 7px;
+    & > button {
+      box-sizing: border-box;
+      align-self: center;
+      height: 44px;
+      border-block: 7px solid transparent;
+      background-clip: padding-box;
+    }
+    & > .w-chip-rm { width: 44px; border-inline: 7px solid transparent; }
+  }
   .w-chip-rm .tilo-glyph { width: 14px; height: 14px; flex-basis: 14px; }
 }
 
