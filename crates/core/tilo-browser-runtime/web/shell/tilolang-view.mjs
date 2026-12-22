@@ -1823,7 +1823,6 @@ function composeOverview(root) {
             // This collection has no adjacent detail bound to its open state.
             // Activate the resource through the list to push its page.
             rows.dataset.opensItem = 'activate';
-            composeListRows(rows);
           }
           // On phones the renderer puts view choices in More. Keep the
           // collection's own switcher in the space the overview released.
@@ -1868,6 +1867,11 @@ function composeOverview(root) {
       if (title && title === field?.value) back.classList.add('named');
     }
     composeListRows(list);
+  }
+  // A collection in a page (for example the agenda below a month) has
+  // no overview pane. Its own activate handler opens the row resource.
+  for (const list of root.querySelectorAll('.w-nav-main .w-vlist[data-opens-item="activate"]')) {
+    if (list.closest('.w-nav-main, .w-nav-overview').matches('.w-nav-main')) composeListRows(list);
   }
 }
 

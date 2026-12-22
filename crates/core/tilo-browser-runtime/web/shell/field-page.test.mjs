@@ -13133,6 +13133,40 @@ test('a mini month keeps keyboard focus in its own week and fits the sidebar', a
   assert.deepEqual(result,{path:[15,14,20,19],fits:true,stops:['19']});
 });
 
+test('a page agenda opens the addressed occurrence from its time or keyboard title', async t => {
+  const day = key => `<h3 class="w-list-group-head">${key}</h3>
+    <div class="w-list-item" data-resource="standup" data-k="${key}">
+      <div class="w-list-row"><div class="w-row-main"><div class="w-row-title-line">
+        <span class="w-row-title">Standup</span></div></div>
+        <span class="w-row-meta">9:00 AM</span><button>Options</button>
+      </div>
+    </div>`;
+  const body = `<div class="w-nav-shell"><div class="w-nav-columns"><main class="w-nav-main">
+    <div class="w-nav-content"><div class="w-vlist" data-k="agenda" data-opens-item="activate">
+      ${day('Monday')}${day('Tuesday')}
+    </div></div></main></div></div>`;
+  const tab = await fixture(t, `
+    export default function init(){}
+    window.actions=[];
+    export function web_open_app(){return JSON.stringify({ok:true,handle:1,body:${JSON.stringify(body)}})}
+    export function web_act(h,cmd){window.actions.push(JSON.parse(cmd));return '{"ok":true}'}
+    export function web_close_app(){}
+  `);
+  await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady=>window.pane=mountTilolangApp({container:document.body,appDir:'apps/tl/calendar',
+      appId:'so.tilo.calendar',client:{onChanges(){return ()=>{};}},onReady}));
+    document.querySelector('.w-row-meta').click();
+    document.querySelector('.w-row-meta + button').click();
+    document.querySelector('[data-k="Tuesday"] .w-open-item').focus();
+  })()`);
+  await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'});
+  await tab.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+  assert.deepEqual(await tab.evaluate('actions'), ['Monday','Tuesday'].map(row =>
+    ({kind:'fire',key:'agenda',event:'activate',row})));
+  await tab.evaluate('pane.dispose()');
+});
+
 test('Calendar keeps busy weeks level and lets the keyboard explore dates before opening a day', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   const result = await tab.evaluate(`(async()=>{
