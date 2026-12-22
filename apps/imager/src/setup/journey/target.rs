@@ -146,6 +146,22 @@ fn needs_snapdragon_image(architecture: &str, vendor: &str, model: &str) -> bool
         Some((prefix, name)) if prefix.eq_ignore_ascii_case(brand) => name.trim_start(),
         _ => model,
     };
+    // Windows may append an edition, screen size or panel to the family
+    // name. On ARM64 the family alone rules out generic boot files, but
+    // never selects a panel. Intel versions share these names.
+    if architecture == "aarch64" {
+        let product = product.to_ascii_lowercase();
+        let mut words = product
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|word| !word.is_empty());
+        if matches!(
+            (brand, words.next(), words.next()),
+            ("microsoft", Some("surface"), Some("laptop" | "pro"))
+                | ("lenovo", Some("thinkpad"), Some("t14s"))
+        ) {
+            return true;
+        }
+    }
     let names: &[&str] = match brand {
         "dell" => &["XPS 13 9345", "Latitude 7455", "Inspiron 14 Plus 7441"],
         "hp" => &[
@@ -158,17 +174,6 @@ fn needs_snapdragon_image(architecture: &str, vendor: &str, model: &str) -> bool
         "samsung" => &["Galaxy Book4 Edge", "Galaxy Book 4 Edge"],
         "acer" if architecture == "aarch64" => &["Swift 14 AI"],
         "lenovo" => &["21N1", "83ED", "Yoga Slim 7x"],
-        // Intel models share these Surface names. Board and processor
-        // identifiers are checked separately, even on an x86 writer.
-        "microsoft" if architecture == "aarch64" => &[
-            "Surface Laptop 7",
-            "Surface Laptop, 7th Edition",
-            "Surface Laptop 7 13.8-inch",
-            "Surface Laptop 7 15-inch",
-            "Surface Pro 11",
-            "Surface Pro, 11th Edition",
-            "Surface Pro 11 OLED",
-        ],
         _ => &[],
     };
     // Some SMBIOS products append a configuration code to the machine type.
