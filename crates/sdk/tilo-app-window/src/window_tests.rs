@@ -3316,6 +3316,60 @@ fn chooser_page(content: Vec<UiNode>) -> Vec<ToUi> {
 }
 
 #[test]
+fn clicking_the_reused_title_during_new_keeps_one_word_on_one_page() {
+    let mut input = UiNode::empty("ui.TextInput", "title");
+    input.binding = Some(crate::Binding {
+        field: Some(("a/notes:a".to_owned(), "title".to_owned())),
+        kind: Some("notes.Note".to_owned()),
+        name: "Title".to_owned(),
+    });
+    let title = |text: &str| ToUi::Bound {
+        level: Level::Root,
+        key: "title".to_owned(),
+        value: Value::text(text),
+        acked: 0,
+    };
+    let mut page = chooser_page(vec![input]);
+    page.push(title(""));
+    page.push(ToUi::Front {
+        front: wire::Front::Action,
+        shows: Some((0, note("a"))),
+    });
+    let (mut app, mut harness) = drawn(&page);
+    drawn_window(&mut harness).act(UiEvent::Press("shell#new".to_owned()));
+    drawn_window(&mut harness).flush();
+    harness.click_named("title").expect("the reused title");
+    harness.type_text("Trip to Lisb");
+    drawn_window(&mut harness).flush();
+    assert!(typed_words(&sent(&mut app)).is_empty());
+    send(
+        &mut app,
+        &[
+            ToUi::Front {
+                front: wire::Front::Input,
+                shows: Some((1, note("b"))),
+            },
+            title(""),
+        ],
+    );
+    answer_presses(&mut app, &mut harness);
+    harness.type_text("on");
+    for _ in 0..4 {
+        let _ = harness.poll_frame();
+    }
+    drawn_window(&mut harness).flush();
+    let messages = sent(&mut app);
+    let mut title = String::new();
+    for message in &messages {
+        if let ToApp::Splice { target, insert, .. } = message {
+            assert_eq!(*target, note("b"));
+            title.push_str(insert);
+        }
+    }
+    assert_eq!(title, "Trip to Lisbon", "{messages:?}");
+}
+
+#[test]
 fn an_agent_opening_another_page_before_the_receipt_keeps_the_typed_title_on_its_note() {
     let (mut app, mut window) = window();
     let mut input = UiNode::empty("ui.TextInput", "title");

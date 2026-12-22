@@ -3419,8 +3419,8 @@ impl AppWindow {
     /// field takes it, for the field the answer opens. A field that has asked for the keyboard and
     /// does not have it yet holds every key and composed text until the frame that places it. A
     /// letter the window can place (in the field the keyboard is on its way to, or the one it is
-    /// in) does not wait, and nothing does in a field the person put the keyboard in themselves
-    /// since the press.
+    /// in) does not wait. A click in a reusable page field selects the control, but its
+    /// resource is not settled until the preceding press answers.
     fn keeps_for_answer(
         &self,
         event: &ui::winit::event::WindowEvent,
@@ -3450,7 +3450,13 @@ impl AppWindow {
         let focus_waits = requested
             || asked
             || (self.form.is_none() && tilo_ui_base::widget::waits_for_focus(self.body.as_ref()));
-        if focus_waits {
+        // A notebook can reuse the same title input across a New press. A click
+        // there before the reply must not split one word across the two notes.
+        let page_waits = self.answer_awaited()
+            && self
+                .focused_field()
+                .is_some_and(|field| self.pointed_into(&field) && self.page_field(&field));
+        if focus_waits || page_waits {
             match event {
                 WindowEvent::KeyboardInput { event: key, .. } => {
                     return key.state == ElementState::Pressed;
