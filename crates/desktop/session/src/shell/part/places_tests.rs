@@ -164,10 +164,13 @@ fn showing(service: &ResourceService, note: &str) -> (ShellPart, Rc<SessionLink>
 /// notes app's package, which the places show, and the readings of the records they name.
 /// Whether a reading changed.
 fn follow(link: &SessionLink, layout: &LayoutReading, service: &ResourceService) -> bool {
-    link.publish_packages(BTreeMap::from([(
+    let packages = BTreeMap::from([(
         NOTES_APP.to_owned(),
         service.module(NOTES_APP).expect("the notes app's module"),
-    )]));
+    )]);
+    link.publish_packages(super::readings::with_uses(packages, |app| {
+        service.module(app)
+    }));
     link.follow_places(layout, &service.resources(), |id| service.read(id))
 }
 
@@ -364,7 +367,8 @@ fn a_placed_note_is_laid_out_on_the_framed_canvas_as_its_editor() {
     // The bar's preset menu says the shell shows the strips; its items show the framed canvas,
     // where the place is drawn through the note's own editor.
     click(&mut part, "Showing Strips");
-    click(&mut part, "Frames");
+    click(&mut part, "Canvas");
+    super::tests_support::publish_styles_choosing(&link, "so.tilo.shell:frames");
     for _ in 0..8 {
         part.prepare_frame();
     }

@@ -230,6 +230,7 @@ fn the_centre_draws_nothing_at_rest_and_a_press_in_it_hands_the_session_its_noti
     // The idle frames ran and drew nothing, so the centre the presses land on is the one that
     // settled. Each press is answered, as the session's turn answers it, before the next.
     let mut served = Vec::new();
+    click(&mut part, "Actions for Backup finished");
     for name in ["Dismiss", "Clear all"] {
         click(&mut part, name);
         link.serve(|ask| {
@@ -675,7 +676,7 @@ fn a_field_put_in_focus_takes_the_keys_and_a_press_elsewhere_hands_them_back() {
         !ShellSurface::wants_keyboard(&part),
         "a part nobody typed in leaves the keys to the window in front"
     );
-    choose_style(&mut part, &link, "Frames", "so.tilo.shell:frames");
+    choose_style(&mut part, &link, CANVAS, "so.tilo.shell:frames");
     click(&mut part, CANVAS);
     assert!(
         ShellSurface::text_input(&part).is_some(),
@@ -1078,7 +1079,7 @@ fn the_screen_shows_the_layout_and_a_canvas_pan_carries_each_windows_well() {
     // the same layout are its items, offered when the person opens it.
     click(&mut part, "Showing Strips");
     let labels = tilo_session_core::surfaces::Published::accessible_labels(&mut part);
-    for name in ["Frames", "Spaces"] {
+    for name in [CANVAS, "Spaces"] {
         assert!(
             labels.iter().any(|label| label == name),
             "the preset menu offers {name}: {labels:?}"
@@ -1102,7 +1103,7 @@ fn the_screen_shows_the_layout_and_a_canvas_pan_carries_each_windows_well() {
         part.control_bounds_all("Terminal")
     );
     // The preset switch shows the same place on the framed canvas, its well there.
-    click(&mut part, "Frames");
+    click(&mut part, CANVAS);
     super::tests_support::publish_styles_choosing(&link, "so.tilo.shell:frames");
     for _ in 0..6 {
         part.prepare_frame();
@@ -1167,7 +1168,7 @@ fn overview_with(strips: &[&str]) -> super::tests_support::Staged {
         .collect();
     shell.strips = (0..strips.len())
         .map(|at| LayoutStripReading {
-            key: at.to_string(),
+            key: format!("g{at}"),
             workspace: "1".to_owned(),
             row: format!("r{at}"),
             placed: true,
@@ -1190,7 +1191,8 @@ fn overview_with(strips: &[&str]) -> super::tests_support::Staged {
                     "app_key": "so.tilo.notes",
                     "icon": "app_window",
                     "strip": strip,
-                    "strip_key": at.to_string(),
+                    "strip_key": format!("r{at}"),
+                    "share": 1.0,
                     "workspace": "Home",
                     "workspace_key": "1",
                     "recency": at,
@@ -1721,7 +1723,7 @@ fn a_wide_bar_shows_the_strip_and_the_person_with_nothing_touched() {
 }
 
 /// The person's own face is pressed where it is drawn on every width of bar: it stands inside the
-/// display, and a pointer's press on it opens their own card.
+/// display, and opens their card directly or through the compact bar's menu.
 #[test]
 fn the_persons_face_is_pressed_by_the_pointer_on_a_narrow_bar() {
     let _settled = tilo_ui_base::motion::testing::settled();
@@ -1735,20 +1737,28 @@ fn the_persons_face_is_pressed_by_the_pointer_on_a_narrow_bar() {
             part.prepare_frame();
             part.draw();
         }
-        let (x, y, w, h) = part
-            .control_bounds("Pat: open your card")
-            .unwrap_or_else(|| {
-                panic!(
-                    "a {width} wide bar shows the face: {:?}",
-                    part.accessible_labels()
-                )
-            });
+        let menu = "Pat: style and workspaces";
+        let face = if part.control_bounds(menu).is_some() {
+            menu
+        } else {
+            "Pat: open your card"
+        };
+        let (x, y, w, h) = part.control_bounds(face).unwrap_or_else(|| {
+            panic!(
+                "a {width} wide bar shows the face: {:?}",
+                part.accessible_labels()
+            )
+        });
         assert!(
             x >= 0.0 && y >= 0.0 && x + w <= f64::from(width) && y + h <= 800.0,
             "a {width} wide bar draws the face on the display: {:?}",
             (x, y, w, h)
         );
-        click(&mut part, "Pat: open your card");
+        click(&mut part, face);
+        if face == menu {
+            click(&mut part, "People");
+            click(&mut part, "Your card");
+        }
         let asked = link.asked.borrow().front().map(|(ask, _)| ask.clone());
         assert!(
             asked.as_ref().is_some_and(|ask| ask.action == "show-person"
@@ -2392,7 +2402,7 @@ fn the_canvas_pans_to_a_window_arriving_past_its_edge_carrying_every_well() {
     let wells = ui::widget::Wells::new();
     let (mut part, link) = super::tests_support::part_as(reading(), Some(wells.clone()));
     link.publish_layout(one_window_layout());
-    choose_style(&mut part, &link, "Frames", "so.tilo.shell:frames");
+    choose_style(&mut part, &link, CANVAS, "so.tilo.shell:frames");
     for _ in 0..30 {
         part.prepare_frame();
     }
@@ -2746,27 +2756,31 @@ fn the_bar_and_dock_follow_the_sizes_the_settings_choose() {
     );
 }
 
-/// A session in a window of another desktop says where it is hosted, quietly beside the
-/// workspace's name, and a device that owns its machine says nothing of the kind.
+/// A session in a window of another desktop says where it is hosted, in the
+/// workspace menu, and a device that owns its machine says nothing of the kind.
 #[test]
 fn the_bar_says_where_a_session_in_another_desktop_runs() {
+    let _settled = tilo_ui_base::motion::testing::settled();
     let (mut part, link) = super::tests_support::part_as(reading(), None);
     link.publish_layout(one_window_layout());
     for _ in 0..6 {
         part.prepare_frame();
     }
+    click(&mut part, "Home");
     let labels = tilo_session_core::surfaces::Published::accessible_labels(&mut part);
     assert!(
         !labels.iter().any(|label| label.starts_with("Hosted at")),
         "a device of its own names no host: {labels:?}"
     );
 
+    click(&mut part, "Home");
     let mut hosted = one_window_layout();
     "the studio computer".clone_into(&mut hosted.hosted_at);
     link.publish_layout(hosted);
     for _ in 0..6 {
         part.prepare_frame();
     }
+    click(&mut part, "Home");
     let labels = tilo_session_core::surfaces::Published::accessible_labels(&mut part);
     assert!(
         labels
