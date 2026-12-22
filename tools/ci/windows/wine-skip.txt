@@ -19,7 +19,6 @@ setup::import_view::tests::retry_and_restart_resume_the_journaled_worker_honestl
 setup::import_view::tests::review_action_fails_or_cancels_with_its_picker_and_index	Wine cannot protect a directory ACL
 setup::import_view::tests::slow_start_checkpoint_keeps_stop_responsive_and_ownership_until_worker_exit	Wine cannot protect a directory ACL
 setup::import_view::tests::slow_terminal_checkpoint_never_reports_premature_completion	Wine cannot protect a directory ACL
-setup::internal_bundle::tests::windows_unicode_ancestors_are_exact_bounded_and_lossless	Wine does not resolve these Unicode ancestor paths
 setup::internal_cache::windows::tests::native::windows_cache_acls_are_protected_and_never_repaired	Wine does not keep NTFS ACL inheritance
 setup::internal_cache::windows::tests::native::windows_cancellation_collisions_and_reopen_keep_residue_honest	the internal cache refuses Wine's volumes as nonlocal
 setup::internal_cache::windows::tests::native::windows_locks_handles_and_ancestry_refuse_substitution	the internal cache refuses Wine's volumes as nonlocal
