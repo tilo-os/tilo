@@ -552,11 +552,9 @@ view workspace_view(
         .filter(t -> t.assignee == .some(who) and not tasks.closed(t.status))
         .count()
     let direct = conversation_with(invoker.principal(), who)
-    // The main conversation can span topics. Keep private message text out
-    // of navigation and reserve the invitation for the empty conversation.
-    let main_title = if let d = direct {
-        if d.messages.is_empty() { std.say("Ask a question") } else { std.say("Main chat") }
-    } else { std.say("Ask a question") }
+    // Keep the same destination before and after the first message.
+    // Conversation text stays out of navigation.
+    let main_title = std.say("Main chat")
     let all_threads: List<chat.Thread> = if let d = direct { d.threads } else { [] }
     let threads: List<chat.Thread> = all_threads
         .filter(t -> not t.archived)
@@ -2294,7 +2292,7 @@ view conversation(
                         held,
                         thread,
                         typed,
-                        "Ask your assistant",
+                        "Message {ag.name}",
                         stop,
                         said,
                         place,
@@ -3566,7 +3564,7 @@ view model_controls(ag: workspace.Agent, place: State<Text>) {
             let effort_name = effort_label(.some(effective_effort))
             ui.PopoverButton(
                 std.say("Effort: {effort_name}"),
-                icon_only: space.width < 23.0,
+                icon_only: effective_effort == "" or space.width < 23.0,
                 icon: .sliders_horizontal,
                 role: .bar,
                 side: .above,

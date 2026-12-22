@@ -621,7 +621,7 @@ fn assignments_are_independent_tasks_and_follow_changes_outside_assistant() {
     // Tasks keeps the checked row in place until the person leaves, so they can undo it.
     assert_shows(&mut open, "Done");
     assert_shows(&mut open, "Check the invoice");
-    select(&mut open, "Ask a question");
+    select(&mut open, "Main chat");
     assert_shows(&mut open, "What can I do for you?");
     select(&mut open, "Assigned work");
     assert!(
@@ -647,7 +647,7 @@ fn an_inline_answer_and_its_saved_view_follow_the_same_task() {
         .unwrap();
     open.poll_patches().unwrap();
     assert_shows(&mut open, "Read the proposal");
-    select(&mut open, "Ask a question");
+    select(&mut open, "Main chat");
     ada.call(
         ASSISTANT_APP,
         "ask",
@@ -961,7 +961,7 @@ fn the_assistant_asks_for_a_model_makes_itself_and_shows_what_its_answer_did() {
     agents(&ada, true);
     open.poll_patches()
         .expect("the assistant reaches the window");
-    select(&mut open, "Ask a question");
+    select(&mut open, "Main chat");
     assert_shows(&mut open, "What can I do for you?");
     let input = key_of(&open, "ui.RichInput");
     open.edit(&input, &Value::Rich(RichValue::from_text("Plan my week")))
@@ -1088,7 +1088,7 @@ fn ready_workspace_shows_sidebar_places_and_validates_actions() {
     // Manage: Models & keys, Skills, Supervision — without a top-level "Start a sub-agent" item).
     agents(&ada, true);
     let mut open = window(&ada);
-    assert_shows(&mut open, "Ask a question");
+    assert_shows(&mut open, "Main chat");
     assert_shows(&mut open, "Assigned work");
     assert_shows(&mut open, "Models & keys");
     assert_shows(&mut open, "Skills");
@@ -1348,7 +1348,7 @@ fn a_live_reply_stays_with_its_prompt_only_in_the_window_that_showed_it() {
         models(&ada, true);
         agents(&ada, true);
         let mut open = window(&ada);
-        select(&mut open, "Ask a question");
+        select(&mut open, "Main chat");
         send(&mut open, "When does the meeting start?");
         ada.commit();
         let direct = conversation(&ada);
@@ -1434,7 +1434,7 @@ fn drafting_during_a_stream_keeps_one_stop_and_the_next_message() {
     models(&ada, true);
     agents(&ada, true);
     let mut open = window(&ada);
-    select(&mut open, "Ask a question");
+    select(&mut open, "Main chat");
     let input = key_of(&open, "ui.RichInput");
     open.edit(&input, &Value::Rich(RichValue::from_text("Plan tomorrow")))
         .unwrap();
@@ -1496,7 +1496,7 @@ fn rich_turn_trace_shows_plan_progress_action_details_output_and_undo() {
     models(&ada, true);
     agents(&ada, true);
     let mut open = window(&ada);
-    select(&mut open, "Ask a question");
+    select(&mut open, "Main chat");
 
     let input = key_of(&open, "ui.RichInput");
     open.edit(
@@ -2021,7 +2021,7 @@ fn generated_view_is_saved_reopened_rewritten_and_undone() {
     open.poll_patches().unwrap();
     assert_shows(&mut open, "Draft launch checklist");
 
-    select(&mut open, "Ask a question");
+    select(&mut open, "Main chat");
     ada.call(
         ASSISTANT_APP,
         "ask",
@@ -2263,7 +2263,7 @@ fn waiting_step_approval_derives_decisions_from_host_offers_and_never_offers_bli
     models(&ada, true);
     agents(&ada, true);
     let mut open = window(&ada);
-    select(&mut open, "Ask a question");
+    select(&mut open, "Main chat");
 
     let input = key_of(&open, "ui.RichInput");
     open.edit(
@@ -2534,7 +2534,7 @@ fn the_assistant_offers_only_the_hosts_enabled_keyless_local_models() {
     offered["models"] = models;
     publish(&offered);
     open.poll_patches().unwrap();
-    select(&mut open, "Ask a question");
+    select(&mut open, "Main chat");
     assert_shows(&mut open, "Small");
     assert_shows(&mut open, "Large");
 }
@@ -2587,7 +2587,7 @@ fn model_picker_effort_picker_model_switches_live_reasoning_and_no_plain_reply_s
     );
     agents(&ada, true);
     let mut open = window(&ada);
-    select(&mut open, "Ask a question");
+    select(&mut open, "Main chat");
 
     // 1. Model picker and reasoning effort picker are directly available in the main composer.
     assert_shows(&mut open, "GPT-5");
@@ -3072,7 +3072,7 @@ fn large_conversation_renders_visible_window_in_constant_items_and_searches() {
     models(&ada, true);
     agents(&ada, true);
     let mut open = window(&ada);
-    select(&mut open, "Ask a question");
+    select(&mut open, "Main chat");
 
     // Start the conversation with one message so the Direct record exists.
     ada.call(
@@ -3404,7 +3404,7 @@ fn assistant_qol_threads_hover_actions_attachments_and_skills() {
     open.poll_patches().expect("reply banner appears");
     assert_shows(&mut open, "Plan Q4 launch roadmap");
 
-    select(&mut open, "Ask a question");
+    select(&mut open, "Main chat");
     assert_shows(&mut open, "What can I do for you?");
     assert!(
         open.tree()
@@ -3419,7 +3419,7 @@ fn assistant_qol_threads_hover_actions_attachments_and_skills() {
 }
 
 /// Multi-level sub-agents render as a real hierarchical tree in the sidebar under their parent
-/// (`Ask a question` -> depth-1 sub-agent -> depth-2 nested sub-agent) with `parent:` links.
+/// (`Main chat` -> depth-1 sub-agent -> depth-2 nested sub-agent) with `parent:` links.
 #[test]
 fn sub_agents_render_as_hierarchical_tree_under_parent() {
     let ada = workspace(Arc::new(AtomicBool::new(false)));
