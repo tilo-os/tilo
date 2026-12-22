@@ -456,8 +456,14 @@ impl WebRender for ListRow {
         // A standalone choice that leads to the next step is a button.
         // Keep list semantics for resource rows and rows with their own
         // controls, whose children must stay in the accessibility tree.
+        let launch = props.tile
+            && props.icon.is_some()
+            && !props.file_icon
+            && props.choice.is_none()
+            && !props.mixed
+            && !ctx.has_part("leading");
         let role = if interactive
-            && props.disclosure
+            && (props.disclosure || launch)
             && props.item.is_none()
             && props.checkbox.is_none()
             && !ctx.has_part("below")
@@ -468,6 +474,12 @@ impl WebRender for ListRow {
             "listitem"
         };
         let _ = write!(out, "<div class=\"{cls}\" role=\"{role}\"");
+        if launch && role == "button" && !props.title.is_empty() {
+            let _ = write!(out, r#" aria-label="{}""#, escape(&props.title));
+            if let Some(status) = props.secondary.as_deref().filter(|s| !s.is_empty()) {
+                let _ = write!(out, r#" aria-description="{}""#, escape(status));
+            }
+        }
         ctx.write_key_attr(out);
         let drag_res = props
             .item

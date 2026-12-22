@@ -574,8 +574,11 @@ mod tests {
         let mut extent = |row: &ListRow| {
             row.with_face(|face| face.leading_extent(&face.metrics(&theme), &mut text, &theme))
         };
-        let mut row =
-            ListRow::from_props("notes", app(true, Some("Installing")).reusable().unwrap());
+        let row = ListRow::from_props("notes", app(true, Some("Installing")).reusable().unwrap());
+        use tilo_ui_base::{a11y::Role, widget::Widget};
+        assert_eq!(row.accessibility().unwrap().role, Role::Group);
+        let mut row = row.on_activate(|| {});
+        assert_eq!(row.accessibility().unwrap().role, Role::Button);
         let artwork = extent(&row);
         assert!(row.set_props(app(true, None).reusable().unwrap()));
         assert_eq!(extent(&row), artwork);

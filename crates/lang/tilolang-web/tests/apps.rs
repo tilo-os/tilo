@@ -2970,13 +2970,19 @@ fn launch_cards_adapt_to_the_pane_and_files_keep_their_phone_grid() {
             "{app}: {attributes}"
         );
         if app == "apps/tl/shell" {
+            // The shortcuts lead the page. Recent items and setup actions
+            // below the grid are rows too, without app artwork.
             let mut buttons = cards
-                .split(r#"<section class="w-card interactive""#)
-                .skip(1);
+                .split(r#"<div class="w-list-row "#)
+                .skip(1)
+                .filter(|row| {
+                    row.split_once("w-row-main")
+                        .is_some_and(|(leading, _)| leading.contains("app-tile"))
+                });
             for (name, destination) in [("Notes", "notes"), ("Tasks", "tasks")] {
                 let (tag, body) = buttons
                     .next()
-                    .expect("launch card")
+                    .expect("app shortcut")
                     .split_once('>')
                     .unwrap();
                 assert!(tag.contains(&format!(r#"aria-label="{name}""#)), "{tag}");
@@ -2988,8 +2994,7 @@ fn launch_cards_adapt_to_the_pane_and_files_keep_their_phone_grid() {
                         && tag.contains(r#"data-ev="activate""#),
                     "{tag}"
                 );
-                let card = body.split_once("</section>").unwrap().0;
-                assert!(card.contains(&format!(">{name}</span>")), "{name}");
+                assert!(body.contains(&format!(">{name}</span>")), "{name}");
                 let reply = fire(handle(&page), tag);
                 let calls = reply["pressed"].as_array().expect("launch action");
                 assert_eq!(calls.len(), 1, "{name} {calls:?}");

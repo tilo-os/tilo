@@ -3855,6 +3855,16 @@ impl Widget for ListRow {
             node.action = None;
             node.state.focusable = false;
             node.state.focused = false;
+        } else if self.tile
+            && self.checked.is_none()
+            && self.item.is_none()
+            && matches!(self.leading, Some(Leading::Icon(_)))
+            && self.trailing.is_none()
+            && self.below.is_none()
+            && self.actions.is_empty()
+        {
+            // A standalone app shortcut is a command, including in a grid.
+            node.role = Role::Button;
         }
         if let Some(tooltip) = &self.leading_tooltip {
             node.description = Some(tooltip.clone());
