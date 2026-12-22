@@ -65,7 +65,8 @@ tilo_test_env::scenario! {
         assert!(!app.storage_preflight_passed);
         assert!(app.storage_preflight_request.is_none());
         let summary = app.alongside_allocation_summary(&plan);
-        assert!(summary.contains("remains unused"), "{summary}");
+        let unused = full.free_size_bytes - plan.free_size_bytes;
+        assert!(summary.contains(&sized(unused, Units::Binary)), "{summary}");
         let opts = app.install_options();
         let command =
             crate::backend::destination::install::install_command("/dev/sda", "person", &opts);

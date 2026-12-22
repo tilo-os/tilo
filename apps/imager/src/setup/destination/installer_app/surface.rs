@@ -10,11 +10,10 @@ use ui::tilo_actions::{ActionOutput, ResourcePresentation};
 use zeroize::Zeroizing;
 
 use super::{
-    ALONGSIDE_BOOT_GUIDANCE, ALONGSIDE_FILES_GUIDANCE, FILESYSTEMS, InstallMethod, InstallState,
-    InstallerApp, STEP_KEYS, Step, VerifiedBootState, alongside_install_impact,
-    clear_secret_buffer, prev_step, secret_copy, step_index, valid_full_name, valid_hostname,
-    valid_locale, valid_timezone_name, valid_username, validate_passwords,
-    validate_startup_secret_for,
+    ALONGSIDE_FILES_GUIDANCE, FILESYSTEMS, InstallMethod, InstallState, InstallerApp, STEP_KEYS,
+    Step, VerifiedBootState, alongside_install_impact, clear_secret_buffer, prev_step, secret_copy,
+    step_index, valid_full_name, valid_hostname, valid_locale, valid_timezone_name, valid_username,
+    validate_passwords, validate_startup_secret_for,
 };
 use crate::backend::destination::install::PowerAction;
 use crate::setup::destination::disk_row::capacity;
@@ -696,7 +695,7 @@ impl InstallerApp {
                 .as_ref()
                 .map(|plan| self.alongside_allocation_summary(plan))
                 .unwrap_or_default(),
-            crate::setup::strings::t(ALONGSIDE_BOOT_GUIDANCE),
+            self.alongside_boot_guidance(),
             crate::setup::strings::t(ALONGSIDE_FILES_GUIDANCE)
         )
     }
@@ -719,7 +718,7 @@ impl InstallerApp {
                             device,
                         )),
                     ),
-                    ("boot", ArgValue::Text(t(ALONGSIDE_BOOT_GUIDANCE))),
+                    ("boot", ArgValue::Text(self.alongside_boot_guidance())),
                     ("files", ArgValue::Text(t(ALONGSIDE_FILES_GUIDANCE))),
                 ],
             ),
