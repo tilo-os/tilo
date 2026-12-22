@@ -45,15 +45,15 @@ def check_tree(tree: Path, board: str, soc: str) -> None:
 
     # An enabled PHY on a different port cannot bring up the boot drive.
     # Apple DWC3 uses one argument per PHY handle (USB2 or USB3).
-    m3 = soc == "t8122" or soc.startswith("t603")
-    phy = "apple,t8122-atcphy" if m3 else "apple,t8103-atcphy"
+    uses_t8122_phy = soc in {"t8122", "t8132", "t6030", "t6031", "t6034"}
+    phy = "apple,t8122-atcphy" if uses_t8122_phy else "apple,t8103-atcphy"
     for bus in children("/"):
         if bus.split("@")[0] != "soc" or properties(f"/{bus}")[1] != "okay":
             continue
         enabled = set()
         connected = set()
         nodes = children(f"/{bus}")
-        powered = set(power_endpoints(bus, nodes)) if m3 else set()
+        powered = set(power_endpoints(bus, nodes)) if uses_t8122_phy else set()
         for node in nodes:
             if node.split("@")[0] not in ("usb", "phy"):
                 continue
@@ -64,8 +64,8 @@ def check_tree(tree: Path, board: str, soc: str) -> None:
             if phy in compatible.split():
                 enabled.update(cells(path, "phandle"))
             elif "apple,t8103-dwc3" in compatible.split():
-                # The high-speed endpoint links each M3 port to its own PD controller.
-                if m3 and not powered.intersection(cells(f"{path}/ports/port@0/endpoint", "remote-endpoint")):
+                # The high-speed endpoint links each port to its own PD controller.
+                if uses_t8122_phy and not powered.intersection(cells(f"{path}/ports/port@0/endpoint", "remote-endpoint")):
                     continue
                 connected.update(cells(path, "phys")[::2])
         if enabled & connected:

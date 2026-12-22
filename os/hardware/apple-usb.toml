@@ -35,4 +35,10 @@ apple_usb_models = [
   { name = "j516c" },
   { name = "j514m" },
   { name = "j516m" },
+  { name = "j604" },
+  { name = "j623" },
+  { name = "j624" },
+  { name = "j713" },
+  { name = "j715" },
+  { name = "j773g" },
 ]

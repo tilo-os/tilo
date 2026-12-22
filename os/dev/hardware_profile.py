@@ -582,6 +582,7 @@ APPLE_USB_MODELS = {
     "t6031": ("j514c", "j516c"),
     "t6034": ("j514m", "j516m"),
     "t8122": ("j433", "j434", "j504", "j613", "j615"),
+    "t8132": ("j604", "j623", "j624", "j713", "j715", "j773g"),
 }
 
 APPLE_USB_SOC = {f"apple-{board}": soc for soc, boards in APPLE_USB_MODELS.items() for board in boards}
@@ -613,11 +614,12 @@ def load_definition(name, directory=PROFILES_DIR):
         elif m3_spmi_laptop or name in {
             "apple-j413", "apple-j415", "apple-j493", "apple-j414s", "apple-j414c",
             "apple-j416s", "apple-j416c", "apple-j504",
+            "apple-j604", "apple-j713", "apple-j715",
         }:
             definition["boot_modules"].extend(["apple-dockchannel", "apple-rtkit-helper",
                                                "dockchannel-hid", "hid-magicmouse"])
         # The boot drive needs the power controller for this particular Mac.
-        if m3_spmi_laptop:
+        if m3_spmi_laptop or soc == "t8132":
             definition["boot_modules"].remove("tps6598x")
             definition["boot_modules"].extend(["spmi-apple-controller", "sn201202x"])
         # These Macs share a kernel and the firmware supplies the tree. Seal

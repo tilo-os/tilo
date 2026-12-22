@@ -119,9 +119,25 @@ boot or recovery.
 
 The two M3 Max variants of each size require different disks. Check the
 [exact Model Identifier](https://asahilinux.org/docs/hw/devices/device-list/).
-The pinned M3 Ultra tree lacks USB power delivery and the M4 trees lack
-the required USB port definitions.
+The pinned M3 Ultra tree lacks USB power delivery.
+
+### Base M4 development profiles
+
+These six profiles use the [Asahi 7.3.10-1 reference trees](https://github.com/AsahiLinux/linux/tree/bd1986180244329d2041ba4b4c46e7bed4fe2c06/arch/arm64/boot/dts/apple)
+to check the connections between the USB controller, PHY and SPMI power
+controller. The paired bootloader still needs to provide those connections
+on the actual Mac. The VM cannot test them or prove the internal keyboard,
+display or recovery works. There is no profile for M4 Pro or M4 Max.
 Do not substitute a profile for another Mac.
+
+| Mac | Model Identifier | SoC | Board |
+| --- | --- | --- | --- |
+| MacBook Pro 14″ | Mac16,1 | t8132 | j604 |
+| iMac 24″, two ports | Mac16,2 | t8132 | j623 |
+| iMac 24″, four ports | Mac16,3 | t8132 | j624 |
+| Mac mini | Mac16,10 | t8132 | j773g |
+| MacBook Air 13″ | Mac16,12 | t8132 | j713 |
+| MacBook Air 15″ | Mac16,13 | t8132 | j715 |
 
 The output
 `target/kernel-apple-16k/image.oci.tar` contains an RPM repository.
