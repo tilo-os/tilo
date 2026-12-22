@@ -5749,3 +5749,59 @@ fn desktop_editor_filters_by_app_key_and_keeps_the_pinned_tile_when_cleared() {
     assert!(body.contains(r#"data-title="Writer""#));
     assert!(tilolang_web::app_close(shell));
 }
+
+#[test]
+fn assistant_picker_binds_the_recipient_and_consumes_each_choice_once() {
+    let app = open(
+        &files_json(&app_files()),
+        "apps/tl/assistant",
+        r#"{"scenario":"a connected assistant","viewerId":"ada","viewerName":"Ada","width":390,"height":844}"#,
+    );
+    let h = handle(&app);
+    let button = button_with_label(app["body"].as_str().unwrap(), "Attach files");
+    let key = button
+        .split_once("data-k=\"")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    let choose = || {
+        let cmd = serde_json::json!({"kind":"fire","event":"press","key":key});
+        let response: Json =
+            serde_json::from_str(&tilolang_web::web_gesture(h, &cmd.to_string())).unwrap();
+        assert_eq!(response["picker"]["multiple"], true);
+        assert!(response["pressed"].is_null());
+        response["picker"]["id"].clone()
+    };
+    let answer = |id: &Json, files: Json| {
+        let cmd = serde_json::json!({"kind":"chosen-files","id":id, "files":files});
+        serde_json::from_str::<Json>(&tilolang_web::web_act(h, &cmd.to_string())).unwrap()
+    };
+    let cancelled = choose();
+    assert_eq!(
+        answer(&cancelled, serde_json::json!([]))["pressed"],
+        serde_json::json!([])
+    );
+    let id = choose();
+    let files = serde_json::json!([{"name":"Report.txt","media":"","size":32,"hash":"a".repeat(64),"path":"/private"}]);
+    assert_eq!(answer(&cancelled, files.clone())["ok"], false);
+    let reply = answer(&id, files.clone());
+    let calls = reply["pressed"].as_array().unwrap();
+    assert_eq!(calls.len(), 1);
+    let call = &calls[0];
+    assert!(
+        call["resource"]
+            .as_str()
+            .unwrap()
+            .starts_with("tl:so.tilo.chat:")
+    );
+    assert_eq!(call["action"], "attach_to_person");
+    assert_eq!(call["argument"]["who"]["agent"]["person"], "ada");
+    let file = &call["argument"]["files"][0]["file"];
+    assert_eq!(file["media"], "text/plain");
+    assert_eq!(file["hash"], files[0]["hash"]);
+    assert_eq!(file["path"], "");
+    assert_eq!(answer(&id, files)["ok"], false);
+    assert!(tilolang_web::web_close_app(h));
+}

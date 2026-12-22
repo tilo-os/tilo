@@ -571,23 +571,25 @@ export function createWorkspaceClient(peer, {route = null, entry = null} = {}) {
   }
 
   /** Upload a browser File/Blob into the workspace content store. */
-  async function uploadFile(file) {
+  async function uploadFile(file, {current = () => true, progress} = {}) {
     const api = actions();
     if (!api?.put) throw new Error('File upload is not available');
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const {upload} = await api.put.begin(bytes.byteLength);
+    const {upload} = await api.put.begin(file.size);
     if (upload == null) throw new Error('Upload could not start');
     const CHUNK = 64 * 1024;
     const SUB = 8 * 1024;
     try {
-      for (let offset = 0; offset < bytes.byteLength; offset += CHUNK) {
-        const slice = bytes.subarray(offset, Math.min(offset + CHUNK, bytes.byteLength));
+      for (let offset = 0; offset < file.size; offset += CHUNK) {
+        const slice = new Uint8Array(await file.slice(offset, offset + CHUNK).arrayBuffer());
+        if (!current()) throw new Error('Workspace changed');
         const parts = [];
         for (let i = 0; i < slice.length; i += SUB) {
           parts.push(String.fromCharCode.apply(null, slice.subarray(i, Math.min(i + SUB, slice.length))));
         }
         await api.put.append(upload, offset, btoa(parts.join('')));
+        progress?.(offset + slice.byteLength);
       }
+      if (!current()) throw new Error('Workspace changed');
       const {content} = await api.put.finish(upload);
       return content;
     } catch (err) {

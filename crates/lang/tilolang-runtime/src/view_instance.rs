@@ -242,6 +242,37 @@ pub(crate) fn default_window(target: &ViewTarget, args: &[Value]) -> String {
         .unwrap_or_else(|| target.export.clone())
 }
 
+/// A direct file picker press whose host answers asynchronously. Only the
+/// mounted view supplies the callback and the arguments bound at the press.
+pub struct FileChoice {
+    request: crate::blob::FileRequest,
+    next: ActionRef,
+}
+
+impl FileChoice {
+    /// What the picker should offer.
+    #[must_use]
+    pub fn request(&self) -> &crate::blob::FileRequest {
+        &self.request
+    }
+
+    /// Fill the same typed argument as the synchronous platform picker.
+    ///
+    /// # Errors
+    /// A file has the wrong type or too many files were selected.
+    pub fn answer(
+        mut self,
+        files: Vec<crate::blob::FileValue>,
+    ) -> Result<Option<ActionRef>, RuntimeError> {
+        let Some(value) = chosen_files_value(files, self.request.multiple, &self.request.accept)?
+        else {
+            return Ok(None);
+        };
+        self.next.args.push(value);
+        Ok(Some(self.next))
+    }
+}
+
 /// What the parameter the action leaves out takes.
 enum Filled {
     /// The one file the person chose.
@@ -1905,6 +1936,30 @@ impl ViewInstance {
                 .applies_reading(&next.action, target, &self.live.viewer),
             Ok((Some(_), _))
         )
+    }
+
+    /// A picker that can be completed as a single workspace press. Keep
+    /// chained actions, folder access and cancellation handlers on the host.
+    #[must_use]
+    pub fn file_choice(&self, key: &str) -> Option<FileChoice> {
+        let action = self.event_action_now(key, "press")?;
+        if action.action != CHOOSE_ACTION {
+            return None;
+        }
+        let ([Value::Action(next), Value::List(accept)]
+        | [Value::Action(next), Value::List(accept), Value::Opt(None)]) = action.args.as_slice()
+        else {
+            return None;
+        };
+        let accept = accept
+            .iter()
+            .map(|v| v.as_text().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()?;
+        let (_, request) = self.chooser_asked(Some(next), false, false, &accept).ok()?;
+        Some(FileChoice {
+            request,
+            next: next.clone(),
+        })
     }
 
     /// `file.choose(a, accept)`: ask the person for files and run `a` with what they chose, as

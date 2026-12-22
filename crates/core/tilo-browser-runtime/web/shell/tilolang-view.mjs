@@ -858,6 +858,15 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   const corner = priorCount && !next.dataset.unread && existing.closest('.w-magnify') &&
     existing.querySelector(':scope > .w-badge, :scope > .w-dot');
   const previousFormat = existing.dataset?.richFormat;
+  // A keystroke or incoming reply redraws the toolbar. Carry the live
+  // upload indicator only across patches of the very same control.
+  if (existing.dataset.uploading && existing.dataset.k === next.dataset.k &&
+      existing.dataset.record === next.dataset.record && existing.dataset.icon === next.dataset.icon) {
+    for (const attr of ['data-uploading','aria-busy','aria-label','title']) {
+      next.setAttribute(attr, existing.getAttribute(attr));
+    }
+    next.style.setProperty('--uploaded', existing.style.getPropertyValue('--uploaded'));
+  }
   const nextNames = new Set(next.getAttributeNames());
   // The reader owns a native disclosure across streaming patches. When
   // the app supplies or releases control, apply its new state instead.
@@ -7615,7 +7624,94 @@ export function mountTilolangApp({
   // Check the conversation's offer before Chat makes an optimistic message
   // and consumes the private draft. Typing never sends a draft to the host.
   const checkingSend = new WeakSet();
+  let picking = null;
+  async function chooseFiles(request, control) {
+    const caller = handle;
+    const owner = client?.peer && editorOwner();
+    const pending = {control, cancelled:false};
+    const current = () => !pending.cancelled && !disposed && caller === handle &&
+      owner && currentOwner(owner) && sameSession(owner);
+    const answer = files => JSON.parse(engine.mod.web_act(caller, JSON.stringify({
+      kind:'chosen-files', id:request.id, files,
+    })));
+    const input = doc.createElement('input');
+    input.type = 'file';
+    input.multiple = request.multiple;
+    input.accept = request.accept.join(',');
+    let answered = false;
+    const label = control.getAttribute('aria-label');
+    const title = control.getAttribute('title');
+    picking = pending;
+    try {
+      if (!current() || !client.uploadFile) throw Error('Connect to your workspace to attach files.');
+      const selected = new Promise(resolve => {
+        input.oncancel = () => resolve([]);
+        input.onchange = () => resolve([...input.files]);
+      });
+      input.click();
+      const files = await selected;
+      if (!files.length || !current()) return;
+      control.dataset.uploading = 'moving';
+      control.setAttribute('aria-busy', 'true');
+      const uploaded = [];
+      const total = files.reduce((sum, file) => sum + file.size, 0);
+      let sent = 0;
+      let percent = -1;
+      const progress = bytes => {
+        if (!current() || !control.dataset.uploading) return;
+        const value = Math.floor(100 * (sent + bytes) / Math.max(1, total));
+        if (percent === value) return;
+        percent = value;
+        control.title = `Cancel upload (${value}%)`;
+        control.setAttribute('aria-label', control.title);
+        control.style.setProperty('--uploaded', value + '%');
+      };
+      progress(0);
+      for (const file of files) {
+        const hash = await client.uploadFile(file, {current, progress});
+        if (!current()) return;
+        sent += file.size;
+        uploaded.push({name:file.name, media:file.type, size:file.size, hash});
+      }
+      pending.committing = true;
+      if (control.dataset.uploading) {
+        control.dataset.uploading = 'saving';
+        control.style.removeProperty('--uploaded');
+        control.title = 'Attaching files…';
+        control.setAttribute('aria-label', control.title);
+      }
+      const result = answer(uploaded);
+      answered = true;
+      if (!result.ok) throw Error(result.message);
+      for (const press of result.pressed) press._uploadOwner = owner;
+      await forwardPressed(result.pressed);
+    } catch (error) {
+      if (!pending.cancelled && !disposed && caller === handle && (!owner || currentOwner(owner))) {
+        onToast(error.message || 'Could not attach files.');
+      }
+    } finally {
+      picking = null;
+      if (control.hasAttribute('data-uploading')) {
+        delete control.dataset.uploading;
+        control.style.removeProperty('--uploaded');
+        if (title == null) control.removeAttribute('title'); else control.title = title;
+        if (label == null) control.removeAttribute('aria-label'); else control.setAttribute('aria-label', label);
+        control.removeAttribute('aria-busy');
+      }
+      if (!answered && !disposed && caller === handle) answer([]);
+    }
+  }
+
   async function activate(control, cmd, {submitted = null} = {}) {
+    if (picking?.control === control && control.dataset.uploading) {
+      if (!picking.committing) picking.cancelled = true;
+      return;
+    }
+    if (picking?.control.dataset.uploading && picking.control.closest('.w-docked-foot')?.contains(control) &&
+        (cmd.event === 'submit' || control.matches('[data-icon="send"]'))) {
+      onToast('Wait for the upload to finish before sending.');
+      return;
+    }
     if (startingAssistant && firstComposer()?.field === control) return;
     // Enter submits the paired draft. A hidden, stale or ambiguous target
     // must not turn its primary into an empty creation.
@@ -8294,6 +8390,7 @@ export function mountTilolangApp({
         await library.get(p)?.();
         continue;
       }
+      if (p._uploadOwner && (disposed || !currentOwner(p._uploadOwner))) continue;
       if (p._creator && !currentOwner(p._creator)) continue;
       const edit = editOf(p);
       const setting = switches.write(p);
@@ -10657,6 +10754,14 @@ export function mountTilolangApp({
       const res = JSON.parse(active && engine.mod.web_gesture
         ? engine.mod.web_gesture(handle, JSON.stringify(cmd))
         : engine.mod.web_act(handle, JSON.stringify(cmd)));
+      if (active && res.ok && res.pickerBusy) {
+        onToast('Finish the current upload first.');
+        return res;
+      }
+      if (active && res.ok && res.picker) {
+        void chooseFiles(res.picker, gesture);
+        return res;
+      }
       if (active && res.ok && typeof res.copy === 'string') {
         void copyText(res.copy).then(result => {
           if (!disposed) onToast(result.ok ? 'Copied to clipboard' : result.error);

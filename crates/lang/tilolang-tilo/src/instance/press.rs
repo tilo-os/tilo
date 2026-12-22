@@ -253,6 +253,31 @@ pub(crate) fn call(host: &Host, aref: &ActionRef) -> Option<PressArguments> {
 }
 
 impl super::Instance {
+    /// Publish a picker callback with its bound receiver and chosen files.
+    ///
+    /// # Errors
+    /// The picker returned incompatible files or the action is unavailable.
+    pub fn chosen_files(
+        &self,
+        choice: crate::runtime::view_instance::FileChoice,
+        files: Vec<crate::runtime::FileValue>,
+    ) -> Result<Option<(ActionAddress, serde_json::Value)>, String> {
+        let Some(action) = choice.answer(files).map_err(|error| error.to_string())? else {
+            return Ok(None);
+        };
+        let press = self
+            .host()
+            .and_then(|host| call(&host, &action))
+            .ok_or("This file action is unavailable.")?;
+        let InvokeArgument::Json(args) = press
+            .fill(&std::collections::BTreeMap::new())
+            .map_err(|error| error.to_string())?
+        else {
+            return Err("This action cannot receive files.".into());
+        };
+        Ok(Some((press.address, serde_json::Value::Object(args))))
+    }
+
     /// A resource composer's published call, for a window whose workspace
     /// runs it. Only the signed press arguments supply the source.
     #[must_use]

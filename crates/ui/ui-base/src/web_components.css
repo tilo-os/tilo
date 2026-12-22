@@ -930,7 +930,8 @@ html, body {
 }
 /* Give slow workspace sends a visible acknowledgement without moving the
    draft, hiding Stop or flashing a spinner for a local round trip. */
-.w-docked-foot textarea.w-rich-input[aria-busy="true"] ~ .w-btn.icon-only[data-icon="send"] {
+.w-btn.icon-only[data-uploading],
+:where(.w-docked-foot textarea.w-rich-input[aria-busy="true"]) ~ .w-btn.icon-only[data-icon="send"] {
   cursor: progress;
   position: relative;
   & > .tilo-glyph { visibility: hidden; animation: send-glyph 140ms; }
@@ -948,6 +949,26 @@ html, body {
     @media (prefers-reduced-motion: no-preference) {
       animation: send-wait 140ms, w-spin .8s linear infinite;
     }
+  }
+}
+/* While bytes are moving, the ring measures the entire selection and
+   the same target stops the transfer. Keep a spinner for confirmation. */
+.w-btn.icon-only[data-uploading="moving"][aria-busy="true"] {
+  cursor: pointer;
+  &::before {
+    content: "";
+    position: absolute; inset: 0; margin: auto;
+    width: 6px; height: 6px;
+    border-radius: 1px;
+    background: currentColor;
+    animation: send-wait 140ms;
+  }
+  &::after {
+    border: none;
+    width: 20px; height: 20px;
+    background: conic-gradient(currentColor var(--uploaded), color-mix(in srgb, currentColor 20%, transparent) 0);
+    mask-image: radial-gradient(circle closest-side, transparent 76%, black 82%);
+    animation: send-wait 140ms;
   }
 }
 @keyframes send-glyph { from, to { visibility: visible; } }

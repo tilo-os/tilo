@@ -20168,3 +20168,77 @@ test('Library boundary drops dependent switches on catalogue expiry and allows a
   assert.deepEqual(await tab.evaluate('sent'), ['bookmarks','history']);
   await tab.evaluate('pane.dispose(); client.dispose()');
 });
+
+test('Assistant file picker keeps a batch together and discards cancelled, failed and stale uploads', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() { return JSON.stringify({ok:true,handle:1,body:
+      '<button class="w-btn icon-only" data-a="fire" data-k="attach" data-ev="press">Attach</button>'}); }
+    export function web_gesture() { return JSON.stringify({ok:true,picker:{id:'pick',multiple:true,accept:['text/plain']}}); }
+    export function web_act(_, raw) {
+      const cmd = JSON.parse(raw);
+      if (cmd.kind !== 'chosen-files') return '{"ok":true}';
+      answers.push(cmd);
+      return JSON.stringify({ok:true,pressed:cmd.files.length ?
+        [{resource:'tl:so.tilo.chat:root',action:'attach_to',argument:{files:cmd.files}}] : []});
+    }
+    export function web_close_app() {}
+  `);
+  const point = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    window.answers = []; window.calls = []; window.messages = [];
+    HTMLInputElement.prototype.click = function() { window.picker = this; };
+    window.client = {
+      peer:{userPublicKey:'ada', workspace:'one'}, workspace:'one',
+      onChanges(){return ()=>{};},
+      uploadFile:async file => {
+        if (file.name === 'broken.txt') throw Error('Upload interrupted');
+        if (file.name === 'slow.txt') await new Promise(resolve => window.finish = resolve);
+        return file.name + '-hash';
+      },
+      async invoke(...args) { calls.push(args); return {}; },
+    };
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/assistant', appId:'so.tilo.assistant', client, onToast:m=>messages.push(m), onReady}));
+    window.pick = (...names) => {
+      const dt = new DataTransfer();
+      for (const name of names) dt.items.add(new File(['abc'],name,{type:'text/plain'}));
+      picker.files = dt.files;
+      picker.dispatchEvent(new Event(names.length ? 'change' : 'cancel'));
+    };
+    window.attach = pane.surface.querySelector('[data-k="attach"]');
+    const box = attach.getBoundingClientRect();
+    return {x:box.x+box.width/2, y:box.y+box.height/2};
+  })()`);
+  const choose = async args => {
+    await tab.send('Input.dispatchMouseEvent',{type:'mousePressed', ...point, button:'left', buttons:1, clickCount:1});
+    await tab.send('Input.dispatchMouseEvent',{type:'mouseReleased', ...point, button:'left', buttons:0, clickCount:1});
+    assert.deepEqual(await tab.evaluate('[picker.type,picker.multiple,picker.accept]'), ['file',true,'text/plain']);
+    await tab.evaluate('pick(...' + JSON.stringify(args) + ')');
+  };
+  await choose([]);
+  await choose(['first.txt','broken.txt']);
+  assert.deepEqual(await tab.evaluate('[calls.length,messages,answers.map(a=>a.files.length)]'),[0,['Upload interrupted'],[0,0]]);
+  await choose(['one.txt','two.txt']);
+  await tab.waitFor('calls.length === 1 && !attach.hasAttribute("aria-busy")');
+  assert.deepEqual(await tab.evaluate('calls[0].slice(0,2)'), ['so.tilo.chat','attach_to']);
+  assert.deepEqual(await tab.evaluate('calls[0][2].files.map(f=>f.hash)'), ['one.txt-hash','two.txt-hash']);
+  await choose(['slow.txt']);
+  assert.equal(await tab.evaluate('attach.ariaBusy'), 'true');
+  const status = await tab.evaluate(`(async () => {
+    const {morphChildren} = await import('/shell/tilolang-view.mjs');
+    const updated = attach.parentElement.cloneNode(true);
+    updated.querySelector('[data-k="attach"]').outerHTML =
+      '<button class="w-btn icon-only" data-a="fire" data-k="attach" data-ev="press" title="Attach">Attach</button>';
+    morphChildren(attach.parentElement, updated, null, false);
+    return [attach.isConnected, attach.title, attach.style.getPropertyValue('--uploaded'), attach.ariaBusy];
+  })()`);
+  assert.deepEqual(status,[true,'Cancel upload (0%)','0%','true']);
+  await tab.evaluate('attach.click(); finish()');
+  await tab.waitFor('!attach.hasAttribute("aria-busy")');
+  assert.deepEqual(await tab.evaluate('[calls.length,answers.at(-1).files,attach.title]'), [1,[],'']);
+  await choose(['slow.txt']);
+  await tab.evaluate('client.workspace = client.peer.workspace = "two"; finish()');
+  await tab.waitFor('!attach.hasAttribute("aria-busy")');
+  assert.deepEqual(await tab.evaluate('[calls.length,answers.at(-1).files]'), [1,[]]);
+});

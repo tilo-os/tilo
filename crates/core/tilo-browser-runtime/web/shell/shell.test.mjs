@@ -324,7 +324,7 @@ test('createWorkspaceClient uploadFile aborts partial upload when append fails',
     },
   };
   const client = createWorkspaceClient(peer);
-  const fakeFile = {async arrayBuffer() { return new Uint8Array([1, 2, 3, 4]).buffer; }};
+  const fakeFile = new Blob([new Uint8Array([1, 2, 3, 4])]);
   await assert.rejects(() => client.uploadFile(fakeFile), /network lost/);
   assert.equal(aborted, 'up-7');
   client.dispose();
@@ -2044,4 +2044,29 @@ test('a quick entry survives its suggestion row but never follows another target
   }
   paint();
   assert.equal(children.length, 0);
+});
+
+test('uploadFile reports acknowledged bytes and aborts a cancelled file between chunks', async () => {
+  const file = new Blob([new Uint8Array(150000)]);
+  let appended = 0, aborted = false;
+  const client = createWorkspaceClient({actions:{put:{
+    async begin(size) { assert.equal(size,file.size); return {upload:1}; },
+    async append(id, offset, data) {
+      assert.equal(offset,appended);
+      appended += atob(data).length;
+    },
+    async abort() { aborted = true; },
+    async finish() { throw Error('Unexpected completion'); },
+  }}});
+  try {
+    let seen = 0;
+    await assert.rejects(client.uploadFile(file, {
+      current:() => !seen,
+      progress:bytes => { seen = bytes; },
+    }));
+    assert.ok(aborted && seen > 0 && seen < file.size);
+    assert.equal(seen,appended);
+  } finally {
+    client.dispose();
+  }
 });

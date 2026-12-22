@@ -836,13 +836,22 @@ fn dispatch(handle: u32, cmd_json: &str, gesture: bool) -> String {
         None
     };
     with_web_page(handle, |page| {
-        if cmd.get("kind").and_then(Json::as_str) == Some("edit") && cmd.get("note").is_some() {
+        let kind = cmd.get("kind").and_then(Json::as_str);
+        if kind == Some("edit") && cmd.get("note").is_some() {
             let pressed = page.edit_note(&cmd, None)?;
             return Ok(json!({ "body": page.render(), "pressed": pressed }));
         }
+        if kind == Some("chosen-files") {
+            return page.answer_picker(&cmd);
+        }
+        if gesture
+            && kind == Some("fire")
+            && let Some(answer) = page.open_picker(&cmd)
+        {
+            return Ok(answer);
+        }
         let paragraph = cmd.get("paragraph").filter(|_| {
-            cmd.get("kind").and_then(Json::as_str) == Some("fire")
-                && cmd.get("event").and_then(Json::as_str) == Some("choose")
+            kind == Some("fire") && cmd.get("event").and_then(Json::as_str) == Some("choose")
         });
         let previous = paragraph.and_then(|origin| page.note_format(origin));
         let (body, copy) = if gesture && cmd.get("kind").and_then(Json::as_str) == Some("fire") {

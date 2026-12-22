@@ -282,6 +282,7 @@ impl tilolang_runtime::clipboard::ClipboardHost for GestureClipboard {
 
 /// One open tilolang app rendered through the unified `crates/ui/*` [`WebWindow`].
 pub struct WebUiPage {
+    picker: Option<(String, tilolang_runtime::view_instance::FileChoice)>,
     /// Only a signed workspace page forwards a resource composer's submission.
     workspace_calls: Option<Rc<Cell<u64>>>,
     pub(crate) media: BTreeMap<String, Vec<u8>>,
@@ -583,6 +584,7 @@ impl WebUiPage {
         let mut window = WebWindow::new(staging.viewport, theme);
         window.set_viewer_id(staging.viewer_id);
         let mut page = Self {
+            picker: None,
             workspace_calls: staging
                 .viewer_id
                 .filter(|id| !id.is_empty())
@@ -1184,6 +1186,69 @@ impl WebUiPage {
             }
             _ => None,
         }
+    }
+
+    pub(crate) fn open_picker(&mut self, cmd: &Json) -> Option<Json> {
+        if cmd.get("event")?.as_str()? != "press" {
+            return None;
+        }
+        let next = self.workspace_calls.as_ref()?;
+        let key = cmd.get("key")?.as_str()?;
+        let (level, _) = self.window.find_node(key)?;
+        let choice = self
+            .protocol
+            .instance
+            .view(level)?
+            .borrow()
+            .file_choice(key)?;
+        if self.picker.is_some() {
+            return Some(serde_json::json!({"pickerBusy":true}));
+        }
+        let request = choice.request();
+        let id = alloc_call_id(next);
+        let picker =
+            serde_json::json!({"id":id,"multiple":request.multiple,"accept":request.accept});
+        self.picker = Some((id, choice));
+        Some(serde_json::json!({"picker":picker}))
+    }
+
+    pub(crate) fn answer_picker(&mut self, cmd: &Json) -> Result<Json, String> {
+        let id = cmd["id"].as_str().ok_or("Missing picker.")?;
+        let (_, choice) = self
+            .picker
+            .take_if(|(pending, _)| pending == id)
+            .ok_or("This file selection has ended.")?;
+        let files = cmd["files"]
+            .as_array()
+            .ok_or("Missing files.")?
+            .iter()
+            .map(|f| {
+                let name = f["name"].as_str().ok_or("Missing filename.")?;
+                let media = f["media"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map_or_else(|| tilolang_runtime::blob::media_of(name), str::to_owned);
+                let size = f["size"]
+                    .as_i64()
+                    .filter(|n| *n >= 0)
+                    .ok_or("Invalid file size.")?;
+                let hash = f["hash"]
+                    .as_str()
+                    .filter(|h| !h.is_empty())
+                    .ok_or("Upload did not finish.")?;
+                Ok::<_, String>(tilolang_runtime::FileValue::new(name, media, size, hash))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let call = self.protocol.instance.chosen_files(choice, files)?;
+        let pressed = call
+            .map(|(address, argument)| {
+                serde_json::json!({
+                    "resource":address.resource, "action":address.action, "argument":argument,
+                })
+            })
+            .into_iter()
+            .collect::<Vec<_>>();
+        Ok(serde_json::json!({"pressed":pressed}))
     }
 
     pub(crate) fn act_with_clipboard(
