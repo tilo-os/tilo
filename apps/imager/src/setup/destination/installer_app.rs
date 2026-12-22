@@ -513,6 +513,7 @@ pub struct InstallerApp {
     timezone: tilo_ui_base::LocalState<String>,
     keymap: tilo_ui_base::LocalState<String>,
     review_details: DisclosureState,
+    hardware_details: DisclosureState,
     erase_confirmation: tilo_ui_base::LocalState<String>,
     erase_confirmation_seen: String,
     timezones: Vec<String>,
@@ -684,6 +685,7 @@ impl InstallerApp {
             device_label: String::new(),
             keymap: tilo_ui_base::LocalState::new(DEFAULT_KEYMAP_NAME.to_string()),
             review_details: DisclosureState::new(),
+            hardware_details: DisclosureState::new(),
             erase_confirmation: tilo_ui_base::LocalState::new(String::new()),
             erase_confirmation_seen: String::new(),
             timezones: crate::timezones::offered().to_vec(),
@@ -2873,9 +2875,9 @@ impl InstallerApp {
 
     fn compose_hardware_report(&self, children: &mut Vec<Box<dyn Widget>>) {
         match &self.hardware {
-            Some(report) => children.extend(crate::setup::support_report_view::sections(
+            Some(report) => children.extend(crate::setup::support_report_view::review_sections(
                 report,
-                crate::setup::support_report_view::Placement::LiveMedium,
+                &self.hardware_details,
             )),
             None => children.push(crate::setup::support_report_view::unavailable()),
         }
