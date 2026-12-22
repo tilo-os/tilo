@@ -4316,6 +4316,14 @@ fn files_grid_selects_without_opening_and_keeps_the_other_files_selected() {
         .next()
         .unwrap();
     assert!(budget.contains("w-path-lines") && budget.contains("<span>.csv</span>"));
+    let directions = grid
+        .split_once(r#"aria-label="WorkshopDirections2026.txt""#)
+        .expect("exported filename")
+        .1
+        .split("</section>")
+        .next()
+        .unwrap();
+    assert!(directions.contains("w-path-lines") && directions.contains("<span>.txt</span>"));
     let one = select(&initial, "Select Draft.pdf");
     let two = select(&one, "Select Originals");
     let body = two["body"].as_str().unwrap();

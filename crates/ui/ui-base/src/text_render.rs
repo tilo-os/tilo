@@ -2616,36 +2616,42 @@ impl TextRenderer {
         if max_lines == 1 && (path || !text.contains(['\n', '\r'])) {
             return vec![self.elide_styled(text, max_width, style, path)];
         }
-        // Only paths need the end of the hidden text (the leaf or extension).
-        let wrapped = self.wrap_visible(
-            text,
-            style,
-            max_width,
-            if path { usize::MAX } else { max_lines },
-        );
-        if wrapped.len() <= max_lines {
-            return wrapped
-                .into_iter()
-                .map(|line| self.elide_styled(&line, max_width, style, path))
-                .collect();
-        }
-        // Keep the first `max_lines - 1` whole lines, then merge the rest onto the final
-        // line and elide it as the truncation marker.
-        let (head, tail) = wrapped
-            .split_at_checked(max_lines.saturating_sub(1))
-            .unwrap_or((&wrapped, &[]));
-        let mut kept: Vec<String> = head
-            .iter()
-            .map(|line| self.elide_styled(line, max_width, style, path))
+        self.wrap_visible(text, style, max_width, max_lines, path)
+            .into_iter()
+            .map(|line| self.elide_styled(&line, max_width, style, path))
+            .collect()
+    }
+
+    /// A filename can have no word breaks at all. Use the available line
+    /// before eliding, preferring a field boundary near the end of the line.
+    fn path_prefix(&mut self, word: &str, width: f32, style: &TextStyle) -> usize {
+        let cuts: Vec<_> = crate::text_break::grapheme_indices(word)
+            .map(|(start, cluster)| start + cluster.len())
             .collect();
-        let remainder: String = tail.join(" ");
-        kept.push(self.elide_styled(&remainder, max_width, style, path));
-        kept
+        let count = cuts.partition_point(|&end| {
+            self.measure_style_cold(word.get(..end).unwrap_or_default(), None, style)
+                .0
+                <= width
+        });
+        // Even a slot narrower than one cluster must make progress.
+        let Some(&end) = cuts.get(count.saturating_sub(1)) else {
+            return word.len();
+        };
+        cuts.iter()
+            .take(count)
+            .skip(count / 3)
+            .copied()
+            .rfind(|&at| crate::text_break::filename_boundary(word, at))
+            .filter(|&at| {
+                let tail = word.get(at..).unwrap_or_default();
+                self.measure_style_cold(tail, None, style).0 <= width
+            })
+            .unwrap_or(end)
     }
 
     /// Greedy UAX #14 wrap of `text` at `max_width`.
     pub fn wrap_lines(&mut self, text: &str, style: &TextStyle, max_width: f32) -> Vec<String> {
-        self.wrap_visible(text, style, max_width, usize::MAX)
+        self.wrap_visible(text, style, max_width, usize::MAX, false)
     }
 
     fn wrap_visible(
@@ -2654,6 +2660,7 @@ impl TextRenderer {
         style: &TextStyle,
         max_width: f32,
         limit: usize,
+        path: bool,
     ) -> Vec<String> {
         let mut opportunities = line_break_opportunities(text).peekable();
         let mut lines = Vec::new();
@@ -2667,6 +2674,15 @@ impl TextRenderer {
                 break;
             }
             start = text.len().saturating_sub(rest.len());
+            // Keep the literal suffix for middle elision. Joining wrapped
+            // fragments would insert spaces after slashes and hyphens.
+            if path && lines.len().saturating_add(1) == limit {
+                lines.push(
+                    rest.trim_end_matches([' ', '\t', '\n', '\r'])
+                        .replace(['\n', '\r'], " "),
+                );
+                break;
+            }
             // Keep the first opportunity beyond the line for the next row.
             // A mandatory break can occupy a line of its own (a paragraph gap).
             let mut end = start;
@@ -2679,7 +2695,11 @@ impl TextRenderer {
                     .get(start..next)
                     .unwrap_or_default()
                     .trim_end_matches([' ', '\t', '\n', '\r']);
-                if end > start && self.measure_style(candidate, None, style).0 > max_width {
+                if (end > start || path) && self.measure_style(candidate, None, style).0 > max_width
+                {
+                    if end == start {
+                        end = start + self.path_prefix(candidate, max_width, style);
+                    }
                     break;
                 }
                 opportunities.next();
@@ -4931,6 +4951,24 @@ mod tests {
             assert_eq!(std::path::Path::new(&lines[1]).extension(), extension);
             assert_eq!(tr.elide_path("a.txt", width, &style), "a.txt");
             assert!(tr.elide_path(name, 0.0, &style).is_empty());
+
+            let file = "Workshop_directions_2026.txt";
+            let width = tr.measure_style("Workshop_directions_", None, &style).0 + 1.0;
+            let lines = tr.clamp_path(file, width, 2, &style);
+            assert_eq!(lines, ["Workshop_directions_", "2026.txt"]);
+            let name = "👩🏽‍💻é".repeat(8);
+            let width = tr.measure_style(&name, None, &style).0 * 0.6;
+            let lines = tr.clamp_path(&name, width, 2, &style);
+            assert_eq!(lines.concat(), name);
+            assert!(crate::text_break::grapheme_indices(&name)
+                .any(|(offset, _)| offset == lines[0].len()));
+            let path = "work/files/day-one/notes/long-session-recording.wav";
+            let width = tr.measure_style("work/files/day-one/", None, &style).0;
+            let lines = tr.clamp_path(path, width, 2, &style);
+            assert_eq!(lines.len(), 2);
+            assert_eq!(std::path::Path::new(&lines[1]).extension(), std::path::Path::new(path).extension());
+            assert!(!lines[1].contains(' '), "{lines:?}");
+            assert!(lines.iter().all(|line| tr.measure_style(line, None, &style).0 <= width));
 
             let name = "éé👩🏽‍💻👩🏽‍💻ééééééé👩🏽‍💻.jpg";
             let boundaries: Vec<_> = crate::text_break::grapheme_indices(name)

@@ -548,13 +548,7 @@ impl ListRowFace<'_> {
         let style = self.title_style(m);
         let line = RowMetrics::line(text, &style);
         let spare = self.title_width(geo, text, theme, m);
-        let title = self.shown_title();
-        let limit = usize::from(self.title_lines);
-        let lines = if self.file_name {
-            text.clamp_path(&title, spare, limit, &style)
-        } else {
-            text.clamp_to_lines(&title, &style, spare, limit)
-        };
+        let lines = self.wrap_label(text, &style, spare, usize::from(self.title_lines));
         let drawn = lines.len().clamp(1, usize::from(self.title_lines));
         let unused = usize::from(self.title_lines).saturating_sub(drawn);
         let block = self.text_block(text, m) - line * tilo_ui_base::num::f64_of_usize(unused);

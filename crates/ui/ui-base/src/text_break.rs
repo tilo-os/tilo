@@ -346,6 +346,16 @@ impl OffsetMap {
     }
 }
 
+/// A useful break inside an otherwise unbroken filename, such as
+/// `WorkshopDirections` or `Workshop_directions`. Call only at cluster edges.
+pub(crate) fn filename_boundary(name: &str, at: usize) -> bool {
+    let Some((left, right)) = name.split_at_checked(at) else {
+        return false;
+    };
+    left.ends_with('_')
+        || (left.ends_with(char::is_lowercase) && right.starts_with(char::is_uppercase))
+}
+
 /// Extended grapheme clusters (UAX #29) paired with their starting byte offset, so
 /// combining marks, emoji modifiers, flags and ZWJ sequences stay whole.
 pub fn grapheme_indices(text: &str) -> impl Iterator<Item = (usize, &str)> {

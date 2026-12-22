@@ -8121,6 +8121,19 @@ test('two-line filenames keep the first line whole and the suffix visible throug
   })()`);
   await tab.waitFor('fitsName(list.firstElementChild)', {timeout:4000});
   assert.equal(await tab.evaluate('list.lastElementChild.firstElementChild.textContent'), prefix);
+  // The extension can be wider than the remaining stem. Give both
+  // pieces the space left by the prefix before truncating either.
+  assert.equal(await tab.evaluate(`(() => {
+    const short = list.firstElementChild.cloneNode(true);
+    short.firstElementChild.textContent = 'Draf';
+    short.lastElementChild.firstElementChild.textContent = 't';
+    short.lastElementChild.lastElementChild.textContent = '.pdf';
+    list.prepend(short);
+    const ext = short.lastElementChild.lastElementChild;
+    const fits = short.offsetHeight === 20 && ext.scrollWidth <= ext.clientWidth;
+    short.remove();
+    return fits;
+  })()`), true);
   await tab.evaluate('list.scrollTop = list.scrollHeight');
   await tab.waitFor('fitsName(list.lastElementChild)', {timeout:4000});
   await tab.evaluate('list.style.width = "620px"');

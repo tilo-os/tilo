@@ -174,6 +174,18 @@ fn file_label(text: &str, wrap: bool) -> String {
             // The suffix has its own reserved space. Keep the first half
             // short enough to avoid cutting both lines on a narrow card.
             .min_by_key(|offset| offset.abs_diff(stem.len() / 2))
+            .or_else(|| {
+                // A camera or export name can be one long word. Keep
+                // the split near the middle even for an unbroken stem.
+                crate::text_break::grapheme_indices(stem)
+                    .filter(|(offset, _)| *offset > 0)
+                    .min_by_key(|(offset, _)| {
+                        let distance = offset.abs_diff(text.len() / 2);
+                        let field = crate::text_break::filename_boundary(stem, *offset);
+                        distance + if field { 0 } else { text.len() / 6 }
+                    })
+                    .map(|(offset, _)| offset)
+            })
             .and_then(|offset| stem.split_at_checked(offset))
             .unwrap_or(("", stem))
     } else {

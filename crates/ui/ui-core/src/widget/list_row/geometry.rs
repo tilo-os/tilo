@@ -278,6 +278,22 @@ impl ListRowFace<'_> {
             .map_or(start, |hit| start.max(hit.x1))
     }
 
+    /// Measure and paint the same lines, including the extension of a file.
+    pub(super) fn wrap_label(
+        &self,
+        text: &mut TextRenderer,
+        style: &TextStyle,
+        width: f32,
+        limit: usize,
+    ) -> Vec<String> {
+        let title = self.shown_title();
+        if self.file_name {
+            text.clamp_path(&title, width, limit, style)
+        } else {
+            text.clamp_to_lines(&title, style, width, limit)
+        }
+    }
+
     /// How many lines the title wraps to in a card `width` wide, up to [`CARD_TITLE_LINES`]:
     /// a card is as tall as its title needs, and never cuts a title that fits.
     pub(super) fn card_title_lines(
@@ -295,8 +311,8 @@ impl ListRowFace<'_> {
             &m,
         );
         let spare = (width - m.bleed - text_x).max(0.0);
-        let lines = text.clamp_to_lines(
-            self.title,
+        let lines = self.wrap_label(
+            text,
             &self.title_style(&m),
             tilo_ui_base::num::f32_of_f64(spare),
             usize::from(super::CARD_TITLE_LINES),
@@ -623,9 +639,8 @@ impl ListRowFace<'_> {
         let secondary_line = RowMetrics::line(text, &m.secondary);
         let reserved = usize::from(self.title_lines);
         let spare = self.title_width(geo, text, theme, m);
-        let shown = self.shown_title();
-        let drawn = text
-            .clamp_to_lines(&shown, &title_style, spare, reserved)
+        let drawn = self
+            .wrap_label(text, &title_style, spare, reserved)
             .len()
             .clamp(1, reserved);
         let unused = reserved - drawn;

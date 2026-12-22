@@ -2128,6 +2128,7 @@ html, body {
 .w-text.secondary { color: var(--tilo-text-dim); }
 .w-text.numeric { font-variant-numeric: tabular-nums; }
 .w-path-lines {
+  & > .w-path { flex-grow: 1; }
   display: flex;
   flex-wrap: wrap;
   & > span { flex: none; max-width: 100%; }

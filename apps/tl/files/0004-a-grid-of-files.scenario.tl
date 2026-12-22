@@ -9,7 +9,7 @@ scenario "a grid of files" {
     for name in [
         "Draft.pdf",
         "Budget for the November field workshop.csv",
-        "Directions.txt",
+        "WorkshopDirections2026.txt",
         "Recording.wav",
         "Trail map.jpg",
         "Interview.mp4",
