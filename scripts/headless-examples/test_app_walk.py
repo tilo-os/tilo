@@ -4057,6 +4057,43 @@ class PressingTheControlASelectorNames(unittest.TestCase):
         self.assertEqual(session.pressed, [("doing", "row-7f3a\x1fopen")])
 
 
+class LaunchPress(unittest.TestCase):
+    def test_new_note_uses_the_first_mapped_frame_and_never_retries_dispatch(self):
+        from unittest.mock import Mock
+
+        _, spec = walk.load_walk("notes")
+        window = wire_window(spec["tl"]["id"], title="Notes")
+        session = Mock(spec=walk.Session)
+        session.windows.return_value = [window]
+        session.state_dump.return_value = wire_state(window)
+        session.targets.return_value = [{
+            "name": "New note", "identity": "tl:so.tilo.notes:book\x1fnew_note",
+            "role": "button", "actions": ["activate"], "pressable": True,
+            "rect": [735, 447, 90, 32], "shown": [735, 447, 90, 32],
+        }]
+        driver = walk.Walk(spec, "tl", HERE, HERE, session=session)
+        driver.asking = Mock()
+        session.guarded = Mock(return_value={"ok": {}})
+        step = {"control": "New note", "close": False, "deadline": 1}
+        for code in ("client_not_visible", "client_not_at_origin"):
+            session.control.reset_mock()
+
+            def answer(req):
+                if session.control.call_count == 1:
+                    raise walk.Refused("list_targets", {"code": code})
+                return client_control(session, req)
+
+            session.control.side_effect = answer
+            driver.op_early_press(step)
+            session.guarded.assert_called_once_with(780, 463, "left")
+            session.guarded.reset_mock()
+        session.guarded.side_effect = walk.Refused("click_window_at", {"code": "client_changed"})
+        with self.assertRaisesRegex(walk.Failed, "client_changed"):
+            driver.op_early_press(step)
+        session.guarded.assert_called_once()
+        session.click_at.assert_not_called()
+
+
 class AssistantProviderForm(unittest.TestCase):
     """Run just the operations after the edit, against published controls only."""
 

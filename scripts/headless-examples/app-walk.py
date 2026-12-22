@@ -3896,10 +3896,18 @@ class Walk:
                 or surface.get("mapped") is not True or not intersection(surface.get("geometry"))
                 or surface.get("clip") is not None or surface.get("covered_by")):
             raise Failed("the edited window changed or is no longer visible")
+        return self.client_button(window, area, [name])
+
+    def client_button(self, window, area, selectors):
+        """Bind a visible button and its click point to the same client listing."""
         workspace = window_workspace(self.session, window)
         offered, guard = client_targets(self.session, dict(window, workspace_id=workspace))
-        buttons = [t for t in self.targets_inside(area, offered) if t.get("name") == name]
-        if not buttons:
+        inside = self.targets_inside(area, offered)
+        for name in selectors:
+            buttons = [t for t in inside if matches(t, name)]
+            if buttons:
+                break
+        else:
             return None
         if len(buttons) != 1:
             raise Failed(f"ambiguous button {name!r} in the edited window")
@@ -3970,19 +3978,26 @@ class Walk:
         self.session.open(self.v["id"])
 
         def shown():
-            if self.window_of() is None:
+            # The initial client can publish controls at its provisional size
+            # before the compositor maps the buffer at the desktop size.
+            window = self.window_of()
+            surface = (window or {}).get("surface") or {}
+            if not (window and window.get("active") and window.get("tab")
+                    and surface.get("mapped") and intersection(surface.get("geometry"))):
                 return None
-            listed = targets_of(self.session, offered)
-            for selector in offered:
-                found = named_in(listed, selector)
-                if found is not None:
-                    return found
-            return None
+            try:
+                button = self.client_button(window, window_area(window), offered)
+            except Refused as error:
+                if error.code in ("client_not_visible", "client_not_at_origin"):
+                    return None
+                raise
+            return button if button and button["pressable"] else None
 
         target = until_value(f"a control of {self.v['id']} on screen", shown,
                              float(value.get("deadline", 120)), 0.02)
-        x, y, w, h = target["rect"]
-        self.session.click_at(x + w / 2, y + h / 2)
+        x, y, w, h = target["shown"]
+        if click_client(self.session, target["guard"], (x + w / 2, y + h / 2)) != {"ok": {}}:
+            raise Failed("the launch press was not acknowledged")
         pressed = round((time.monotonic() - began) * 1000)
         until_value(f"the window of {self.v['id']}", self.window_of, 120)
         try:

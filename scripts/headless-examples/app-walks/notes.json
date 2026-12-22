@@ -46,6 +46,11 @@
         },
         {
           "wait_for": "actions"
+        },
+        {
+          "wait_for": {
+            "title": "Untitled"
+          }
         }
       ]
     },
@@ -100,6 +105,14 @@
           },
           {
             "type": "adapters"
+          },
+          {
+            "wait_for": {
+              "title": "Trip to Lisbon"
+            }
+          },
+          {
+            "wait_for": "Packing"
           }
         ]
       }
@@ -112,14 +125,6 @@
       ],
       "ops": {
         "tl": [
-          {
-            "wait_for": {
-              "title": "Trip to Lisbon"
-            }
-          },
-          {
-            "wait_for": "Packing"
-          },
           {
             "use": {
               "app": "so.tilo.notes",
