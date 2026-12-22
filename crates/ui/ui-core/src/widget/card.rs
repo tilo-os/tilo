@@ -584,6 +584,7 @@ pub struct Card {
     accessible_name: Option<String>,
     selected: bool,
     compact: bool,
+    preview: bool,
 }
 
 impl Card {
@@ -608,6 +609,7 @@ impl Card {
             accessible_name: None,
             selected: false,
             compact: false,
+            preview: false,
         }
     }
 
@@ -984,7 +986,7 @@ impl Widget for Card {
             theme.motion(),
         );
         env.preview_lift = 0.0;
-        if self.has_tools
+        if (self.has_tools || self.preview)
             && self.activation.is_bound()
             && !theme.colors_are_forced()
             && !theme.tokens.colors.palette.high_contrast
@@ -1000,9 +1002,9 @@ impl Widget for Card {
             state,
             fill,
             self.selected,
-            // A tile with its own corner controls frames content like a
-            // document thumbnail. Keep its full lift and focus ring.
-            self.activation.is_bound() && !self.has_tools,
+            // An illustrated choice or a document with corner controls frames
+            // the object itself. Keep the selection edge and focus ring.
+            self.activation.is_bound() && !self.has_tools && !self.preview,
         );
         let inner = theme.on_ground(fill);
         self.parts.draw(&mut tilo_ui_base::draw::DrawCtx::new(

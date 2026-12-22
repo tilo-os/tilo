@@ -217,7 +217,7 @@ view workspace_choice(v: Viewing, key: Text, panel_width: Float) {
     } else if key == "macos" {
         "App menus above and a magnifying dock below."
     } else { "Switch windows from the taskbar." }
-    ui.Card(accessible_name: name, selected: chosen) {
+    ui.Card(accessible_name: name, selected: chosen, preview: true) {
         on activate: use_workspace_view(v, key)
         body: {
             if panel_width > 0.0 {
@@ -295,7 +295,7 @@ fn preset_title(preset: ChromePreset) -> Text {
 /// from the preset's own settings rather than pictured.
 view layout_card(s: Shell, preset: ChromePreset, items: List<DockItem>, add_launcher: Bool) {
     let chosen = s.preset == preset and not s.tuned
-    ui.Card(accessible_name: preset_title(preset), selected: chosen) {
+    ui.Card(accessible_name: preset_title(preset), selected: chosen, preview: true) {
         body: {
             row(align: .center, gap: .tight) {
                 ui.Text(preset_title(preset), role: .label, fill)
@@ -669,16 +669,19 @@ view dock_contents(s: Shell) {
 /// Compare the same controls in Settings and in the live inspector.
 /// These marks are inert. Pressing anywhere on a card chooses its style.
 view window_button_picker(s: Shell) {
-    let compact = space.compact and s.editing == "windows"
+    let compact = s.editing == "windows"
     stack(gap: .tight) {
         ui.Text("Window buttons", role: .subheading)
-        grid(min: if compact { 7rem } else { 8rem }, gap: .sibling) {
+        // Four choices fit as two pairs in the inspector. A third column
+        // would leave Frameless by itself on the last line.
+        grid(min: 8rem, gap: .sibling) {
             for style in cases(WindowButtons) {
                 let chosen = s.window_buttons == style
                 ui.Card(
                     accessible_name: "Window buttons: {style.label()}",
                     selected: chosen,
                     compact: compact,
+                    preview: true,
                 ) {
                     on activate: set_window_buttons(s, style)
                     body: {

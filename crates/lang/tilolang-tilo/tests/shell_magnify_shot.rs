@@ -1646,6 +1646,70 @@ fn a_dock_sweep_keeps_targets_apart_and_repaints_locally() {
 }
 
 #[test]
+fn desktop_style_previews_lift_only_the_artwork_and_respect_reduced_motion() {
+    for reduced in [false, true] {
+        let mut shell = StagedWindow::staged(
+            "choosing a desktop style",
+            (1280, 800),
+            tilo_ui_base::Theme::light().with_reduce_motion(reduced),
+        );
+        let choice = |shell: &StagedWindow, name: &str| {
+            shell
+                .accessible()
+                .into_iter()
+                .find_map(|node| {
+                    (node.name.as_deref() == Some(name) && node.state.focusable)
+                        .then_some(node.bounds?.to_rect())
+                })
+                .unwrap_or_else(|| panic!("Missing {name}"))
+        };
+        shell.harness.hover_at(4., 4.);
+        settle(&mut shell);
+        let windows = choice(&shell, "Windows");
+        let buttons = ["Tilo", "macOS", "Windows", "Frameless"]
+            .map(|name| choice(&shell, &format!("Window buttons: {name}")));
+        assert!((buttons[0].y0 - buttons[1].y0).abs() < 0.5);
+        assert!((buttons[2].y0 - buttons[3].y0).abs() < 0.5);
+        assert!(buttons[2].y0 > buttons[0].y0);
+        // Track the blue title in the miniature window. The background
+        // changes on hover even with reduced motion.
+        let title = |shell: &StagedWindow| {
+            shell
+                .harness
+                .render_rgba()
+                .chunks_exact(1280 * 4)
+                .enumerate()
+                .take(usize_of_f64(windows.center().y))
+                .skip(usize_of_f64(windows.y0 + 4.))
+                .find_map(|(y, scan)| {
+                    let pixels = &scan.as_chunks::<4>().0
+                        [usize_of_f64(windows.x0 + 4.)..usize_of_f64(windows.x1 - 4.)];
+                    (pixels
+                        .iter()
+                        .filter(|[r, _, b, _]| b.saturating_sub(*r) > 80)
+                        .count()
+                        >= 6)
+                        .then_some(y)
+                })
+                .expect("blue title in the Windows sample")
+        };
+        let rest = title(&shell);
+        let at = windows.center();
+        shell.harness.hover_at(at.x, at.y);
+        settle(&mut shell);
+        assert_eq!(choice(&shell, "Windows"), windows);
+        if reduced {
+            assert_eq!(title(&shell), rest);
+        } else {
+            assert!(title(&shell) < rest);
+        }
+        shell.harness.hover_at(4., 4.);
+        settle(&mut shell);
+        assert_eq!(title(&shell), rest);
+    }
+}
+
+#[test]
 fn compact_dock_samples_restyle_only_the_selected_shelf() {
     for (size, theme) in [
         ((320, 568), tilo_ui_base::Theme::light()),

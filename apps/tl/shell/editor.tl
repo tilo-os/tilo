@@ -240,6 +240,7 @@ view dock_styles(s: Shell, extra: Option<ExtraDock>, width: Float, height: Float
                     ui.Card(
                         accessible_name: look.label(),
                         selected: current == look,
+                        preview: true,
                         compact: narrow,
                     ) {
                         on activate: dock_look(s, s.editing, look)
@@ -400,7 +401,12 @@ view edit_windows(s: Shell, width: Float) {
                     } else if preset == .windows { "windows" } else { "tilo" }
                     let chosen = s.preset == preset
                     let name = editor_preset_name(preset)
-                    ui.Card(accessible_name: name, selected: chosen, compact: narrow) {
+                    ui.Card(
+                        accessible_name: name,
+                        selected: chosen,
+                        compact: narrow,
+                        preview: true,
+                    ) {
                         on activate: apply(s, preset)
                         body: {
                             stack(gap: .related, align: .center) {

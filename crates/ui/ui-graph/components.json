@@ -436,6 +436,11 @@
           "name": "compact",
           "doc": "Use smaller insets for short choices in a grid. Corner tools keep their clearance.",
           "type": "bool"
+        },
+        {
+          "name": "preview",
+          "doc": "An illustrated choice. Frame the sample as an object and lift its decorative artwork on hover while the label and selection mark stay fixed.",
+          "type": "bool"
         }
       ],
       "parts": [

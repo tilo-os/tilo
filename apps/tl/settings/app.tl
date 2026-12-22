@@ -646,7 +646,7 @@ fn shown_wallpaper(wallpaper: device.Wallpaper) -> Text {
 template view theme_preview(a: settings.Appearance, caption: Text, index: Int) {
     let automatic = index == 0
     let chosen = mode_index(a.mode) == index
-    ui.Card(accessible_name: caption, selected: chosen, compact: true) {
+    ui.Card(accessible_name: caption, selected: chosen, compact: true, preview: true) {
         on activate: settings.set_mode(
             a,
             if automatic { "automatic" } else if index == 1 { "light" } else { "dark" },
@@ -702,10 +702,38 @@ fn theme_preview_shapes(side: Int, chosen: Bool) -> List<ui.Shape> {
     let y = if chosen { 0.1 } else { 0.15 }
     let left = side == 0
     let x = if left { 0.14 } else { 0.0 }
+    // Round only the outside of each half. Complete the inside corners
+    // in the same ink so Automatic is a single window across two themes.
+    let seam = if left { 0.8 } else { 0.0 }
     let base = [
-        ui.Shape.rect(x: 0.0, y: 0.0, w: 1.0, h: 1.0, fill: .some(.base)),
+        ui.Shape.rect(x: 0.0, y: 0.0, w: 1.0, h: 1.0, round: 0.16, fill: .some(.base)),
+        ui.Shape.rect(x: seam, y: 0.0, w: 0.2, h: 1.0, fill: .some(.base)),
         ui.Shape.rect(x: x, y: y, w: 0.86, h: 0.7, round: 0.1, fill: .some(.surface)),
-        ui.Shape.rect(x: 0.32, y: 0.88, w: 0.36, h: 0.04, round: 0.5, fill: .some(.track)),
+        ui.Shape.rect(x: seam, y: y, w: 0.2, h: 0.7, fill: .some(.surface)),
+        ui.Shape.rect(
+            x: if left { 0.65 } else { 0.0 },
+            y: 0.87,
+            w: 0.35,
+            h: 0.1,
+            round: 0.3,
+            fill: .some(.surface),
+        ),
+        ui.Shape.rect(
+            x: if left { 0.72 } else { 0.04 },
+            y: 0.89,
+            w: 0.072,
+            h: 0.06,
+            round: 0.25,
+            fill: .some(.accent),
+        ),
+        ui.Shape.rect(
+            x: if left { 0.88 } else { 0.2 },
+            y: 0.89,
+            w: 0.072,
+            h: 0.06,
+            round: 0.25,
+            fill: .some(.muted),
+        ),
     ]
     if left {
         return base

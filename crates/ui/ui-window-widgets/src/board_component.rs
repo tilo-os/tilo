@@ -235,6 +235,7 @@ fn card_body(
         key,
         CardProps {
             compact: false,
+            preview: false,
             title: None,
             accessible_name: None,
             count: None,

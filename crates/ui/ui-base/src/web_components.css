@@ -2822,12 +2822,21 @@ button.w-change-mark {
   }
 }
 .w-grid > .w-card.interactive { scroll-margin: 4px; }
+@media (forced-colors: none) and (prefers-contrast: no-preference) {
+  .w-card[data-preview]:not(.selected) { border-color: var(--tilo-border); }
+  @media (prefers-reduced-motion: no-preference) and (hover: hover) {
+    .w-card.interactive[data-preview] {
+      & .w-drawing[aria-hidden="true"] { transition: translate var(--tilo-move) var(--tilo-settle); }
+      &:hover:not(:active) .w-drawing[aria-hidden="true"] { translate: 0 -3px; }
+    }
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
   .w-card.interactive {
     transition: background-color var(--tilo-fade) ease, border-color var(--tilo-fade) ease,
       box-shadow var(--tilo-fade) ease, scale var(--tilo-move) var(--tilo-settle);
   }
-  .w-grid > .w-card.interactive:active:not(:has(:is(button, a, input):active)) {
+  .w-grid > .w-card.interactive:active:not([data-preview], :has(:is(button, a, input):active)) {
     scale: .985;
     transition-duration: 0s, 0s, 0s, 70ms;
   }

@@ -32,6 +32,9 @@ pub struct CardProps {
     pub selected: bool,
     /// Use smaller insets for short choices in a grid. Corner tools keep their clearance.
     pub compact: bool,
+    /// An illustrated choice. Frame the sample as an object and lift its decorative
+    /// artwork on hover while the label and selection mark stay fixed.
+    pub preview: bool,
     /// What the card shows, in order.
     #[component(part(default))]
     pub body: Vec<Element>,
@@ -98,6 +101,7 @@ impl Described for Card {
             item: _,
             selected,
             compact,
+            preview,
             body,
             tools,
             activate,
@@ -123,6 +127,7 @@ impl Described for Card {
         let mut card = Self::new(body).selected(selected);
         card.has_tools = has_tools;
         card.compact = compact;
+        card.preview = preview;
         if let Some(name) = accessible_name.filter(|name| !name.is_empty()) {
             card = card.with_accessible_name(name);
         }
@@ -156,6 +161,7 @@ impl Described for Card {
             item: _,
             selected,
             compact,
+            preview,
             body: _,
             tools: _,
             activate,
@@ -166,7 +172,8 @@ impl Described for Card {
         self.hover = hover;
         self.middle = middle;
         self.set_selected(selected);
-        if self.compact != compact {
+        if self.compact != compact || self.preview != preview {
+            self.preview = preview;
             self.compact = compact;
             self.dirty = true;
         }

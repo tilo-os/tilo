@@ -1343,6 +1343,13 @@ impl Widget for Drawing {
         let (scene, transform, text_renderer, running, mut env) = ctx.parts();
         let now = tilo_ui_base::motion::frame_now();
         let theme = self.theme.as_ref().unwrap_or(running);
+        // Move the miniature as a whole, including its clip. Input geometry and
+        // the rest of the card stay put, even when the sample has its own theme.
+        let transform = if env.preview_lift > 0.0 && self.meaning == Meaning::Decoration {
+            transform.pre_translate((0.0, -env.preview_lift).into())
+        } else {
+            transform
+        };
         let motion = theme.motion();
         if motion.reduced() {
             self.moving.clear();
