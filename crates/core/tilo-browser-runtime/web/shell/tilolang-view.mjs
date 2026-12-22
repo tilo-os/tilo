@@ -5559,6 +5559,14 @@ function dockMotion(surface, followDock) {
     const focus = event.type === 'focusin';
     if (event.pointerType === 'touch' || event.buttons) return hideHint();
     if (!button || (focus && !button.matches(':focus-visible'))) return;
+    // A packed shelf can end exactly between tiles. Reveal its extent
+    // once on entry, without flashing the thumb on every crossing.
+    if (event.type === 'pointerover' || event.type === 'focusin') {
+      const lane = button.closest('.w-scroll.strip');
+      if (lane && !lane.contains(event.relatedTarget) && !lane.hasAttribute('data-wave-room')) {
+        showPosition(lane, 900);
+      }
+    }
     const returning = hint.hasAttribute('data-gap');
     if (returning) hint.removeAttribute('data-gap');
     if (hint.hasAttribute('data-leaving')) {
@@ -5648,19 +5656,19 @@ function dockMotion(surface, followDock) {
   surface.addEventListener('pointerover', event => {
     if (active?.pressed == null && !(keyboard && target) && !active?.pointer?.layer) offerHint(event);
   });
-  function focusShortcut(button) {
+  function focusShortcut(button, relatedTarget) {
     const tile = button.parentElement;
     const slot = tile.closest('.w-layer');
     if (slot) {
       const grow = reduced.matches || tile.hasAttribute('data-fixed') ? 0 : Number(tile.style.getPropertyValue('--grow'));
       revealDockTile(slot, reduced.matches, null, grow);
     }
-    const focus = {type:'focusin', target:button};
+    const focus = {type:'focusin', target:button, relatedTarget};
     move(focus);
     offerHint(focus);
   }
   surface.addEventListener('focusin', event => {
-    if (event.target.matches?.(shortcut) && event.target.matches(':focus-visible')) focusShortcut(event.target);
+    if (event.target.matches?.(shortcut) && event.target.matches(':focus-visible')) focusShortcut(event.target, event.relatedTarget);
   });
   surface.addEventListener('focusout', event => {
     exitHint(event);
@@ -5726,7 +5734,7 @@ function dockMotion(surface, followDock) {
   // Measure the visible fraction once per gesture. The browser moves the
   // thumb with the actual scroll offset, including during touch inertia.
   const indicators = new Map();
-  function showPosition(lane) {
+  function showPosition(lane, duration = 420) {
     const timer = indicators.get(lane);
     if (timer) win.clearTimeout(timer);
     // A live shell patch can replace the strip's attributes mid-fling.
@@ -5742,7 +5750,7 @@ function dockMotion(surface, followDock) {
     indicators.set(lane, win.setTimeout(() => {
       lane.removeAttribute('data-scrolling');
       indicators.delete(lane);
-    }, 420));
+    }, duration));
   }
   // Scrolling a document (including follow-end during a streamed reply)
   // doesn't move the dock. Keep its label and cached anchors intact.
@@ -5764,7 +5772,7 @@ function dockMotion(surface, followDock) {
     if (!lane) return;
     const next = navigateStrip(event, lane, shortcut, event.target.parentElement.classList.contains('vertical'));
     // Home at the first icon after a wheel scroll won't fire focusin.
-    if (next === event.target) focusShortcut(next);
+    if (next === event.target) focusShortcut(next, next);
   });
   win.addEventListener('blur', hideHint);
   // A split or a viewport resize can move a focused shortcut without

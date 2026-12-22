@@ -6120,6 +6120,10 @@ test('a full shelf scrolls past a filling row to the last shortcut by wheel, key
     window.first = lane.querySelector('button');
     window.last = [...lane.querySelectorAll('button')].at(-1);
     first.focus();
+    const thumb = getComputedStyle(lane, '::after');
+    return lane.scrollLeft === 0 && thumb.display !== 'none' && Number(thumb.opacity) > 0;
+  })()`), true);
+  assert.equal(await tab.evaluate(`(() => {
     first.dispatchEvent(new WheelEvent('wheel', {bubbles:true,cancelable:true,deltaY:80}));
     return lane.scrollLeft;
   })()`), 80);

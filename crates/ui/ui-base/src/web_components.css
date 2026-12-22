@@ -7643,11 +7643,13 @@ dialog.w-emoji-pane {
   touch-action: none;
   user-select: none;
 }
+/* Match native Ink::Track on translucent and tinted surfaces. A solid
+   border colour can disappear when the background is the same shade. */
+.w-drawing { --tilo-track: color-mix(in srgb, var(--tilo-text) 12%, transparent); }
 .w-drawing[data-theme="light"] {
   --tilo-bg: #f6f7f9;
   --tilo-surface: #ffffff;
   --tilo-sidebar: #eef0f4;
-  --tilo-track: #dfe3eb;
   --tilo-border: rgba(15, 23, 42, 0.12);
   --tilo-text: #111827;
   --tilo-text-dim: #6b7280;
@@ -7661,7 +7663,6 @@ dialog.w-emoji-pane {
   --tilo-bg: #11141b;
   --tilo-surface: #181c26;
   --tilo-sidebar: #141720;
-  --tilo-track: #262c3a;
   --tilo-border: rgba(255, 255, 255, 0.12);
   --tilo-text: #f3f4f6;
   --tilo-text-dim: #9ca3af;

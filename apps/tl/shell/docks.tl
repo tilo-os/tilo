@@ -159,12 +159,14 @@ view dock_grip(
         resize_chevron(side, 0.5 - tip, 0.5 - base, ink)
             + resize_chevron(side, 0.5 + tip, 0.5 + base, ink)
     } else {
-        let thickness = if active { 2.0 } else if aimed { 1.5 } else if cap { 2.5 } else { 1.0 }
+        // Join the two rails into a single hairline at rest. Each owns
+        // half the width so the mark opens without a double-painted seam.
+        let thickness = if active { 2.0 } else if aimed { 1.5 } else if cap { 1.0 } else { 0.5 }
         let stroke = thickness / breadth
-        let length = if active { 0.8 } else if aimed { 0.54 } else if cap { 0.3 } else { 0.62 }
+        let length = if active { 0.8 } else if aimed { 0.6 } else if cap { 0.26 } else { 0.68 }
         let split = if solo {
             if active { 0.28 } else if aimed { 0.22 } else { 0.0 }
-        } else if active { 0.17 } else if aimed { 0.12 } else { 0.0 }
+        } else if active { 0.17 } else if aimed { 0.12 } else { stroke / 2.0 }
         [-1.0, 1.0]
             .map(
                 i -> ui.Shape.rect(
@@ -172,12 +174,8 @@ view dock_grip(
                     y: if side { 0.5 + i * split - stroke / 2.0 } else { (1.0 - length) / 2.0 },
                     w: if side { length } else { stroke },
                     h: if side { stroke } else { length },
-                    round: 0.5,
-                    fill: if solo and not aimed and not active {
-                        .none
-                    } else {
-                        .some(if active { .accent } else if aimed { .muted } else { .track })
-                    },
+                    round: if active or aimed { 0.5 } else { 0.0 },
+                    fill: if solo and not aimed and not active { .none } else { .some(ink) },
                 ),
             )
     }
