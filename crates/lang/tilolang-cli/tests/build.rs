@@ -741,11 +741,9 @@ fn a_valid_tilolang_package_has_verified_exact_archive_bytes() {
     copy_package(&packages().join("counter"), &bad_source);
     let app_tl = bad_source.join("app.tl");
     let text = std::fs::read_to_string(&app_tl).unwrap();
-    std::fs::write(
-        &app_tl,
-        text.replace("icon: .hash", "icon: .not_a_real_platform_icon"),
-    )
-    .unwrap();
+    let invalid = text.replacen("icon: .", "icon: .not_a_real_platform_icon_", 1);
+    assert_ne!(invalid, text, "expected an icon in the counter declaration");
+    std::fs::write(&app_tl, invalid).unwrap();
     let bad_out = scratch.path().join("bad-out");
     std::fs::create_dir(&bad_out).unwrap();
     let bad_options = BuildOptions {
