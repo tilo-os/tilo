@@ -1809,7 +1809,13 @@ fn a_minimized_window_highlights_its_frame_even_without_magnification() {
 }
 
 fn check_stationary_hover(destination: Option<&str>) {
-    for reduced in [false, true] {
+    for theme in [
+        Theme::dark(),
+        Theme::dark().with_reduce_motion(true),
+        Theme::high_contrast().with_reduce_motion(true),
+        Theme::light().with_high_contrast().with_reduce_motion(true),
+    ] {
+        let reduced = theme.motion().reduced();
         let icon = Button::from_props(
             "tile",
             ButtonProps {
@@ -1832,7 +1838,7 @@ fn check_stationary_hover(destination: Option<&str>) {
             tilo_ui_app::State::new(),
             Row::new().push(Box::new(item)),
             (240, 120),
-            Theme::dark().with_reduce_motion(reduced),
+            theme,
         );
         driver.hover_at(210., 90.);
         assert!(settle(&mut driver, &mut Vec::new()));

@@ -8419,6 +8419,12 @@ dialog.w-emoji-pane {
   .w-icon.app-tile, .w-magnify.tiled::before { background: Canvas; border: 1px solid ButtonText; }
   /* Keep the focus outline outside, even on the current app. */
   .w-magnify.tiled[data-active]:not([data-landing])::before { border-width: 3px; }
+  @media (hover: hover) {
+    .w-magnify.tiled:not([data-landing]):hover:not(:has(:focus-visible))::before {
+      outline: 2px solid ButtonText;
+      outline-offset: 2px;
+    }
+  }
 }
 
 .w-layer { position: relative; flex: 1; min-height: 0; height: 100%; display: flex; flex-direction: column; overflow: hidden; }

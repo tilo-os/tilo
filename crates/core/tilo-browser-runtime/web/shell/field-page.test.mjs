@@ -5395,7 +5395,9 @@ test('crossing the gap above the shelf keeps the next raised app reachable', asy
 });
 
 test('taskbar selection grows behind the artwork and stays distinct from focus in contrast mode', async t => {
-  const tab = await dockFixture(t);
+  const tab = await dockFixture(t, undefined, {
+    args: ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'],
+  });
   await tab.evaluate(`(() => {
     // A fixed taskbar has no magnifying neighbours. Otherwise keyboard
     // focus can move both measured buttons while the media query changes.
@@ -5445,6 +5447,18 @@ test('taskbar selection grows behind the artwork and stays distinct from focus i
       return rim(faces[0]) > rim(faces[1]) && getComputedStyle(other).outlineStyle !== 'none' &&
         JSON.stringify(hit()) === JSON.stringify(idle);
     })()`), true, name);
+  }
+  await tab.evaluate('document.activeElement.blur()');
+  for (const contrast of [{name:'prefers-contrast',value:'more'}, {name:'forced-colors',value:'active'}]) {
+    await tab.send('Emulation.setEmulatedMedia', {features:[contrast,{name:'prefers-reduced-motion',value:'reduce'}]});
+    for (const index of [0,1]) {
+      const {x,y,width,height} = await tab.evaluate('idle['+index+']');
+      await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved',x:x+width/2,y:y+height/2});
+      const rims = await tab.evaluate(`faces.map(face=>getComputedStyle(face,'::before').outlineStyle)`);
+      assert.equal(rims[index], 'solid');
+      assert.equal(rims[1-index], 'none');
+      assert.deepEqual(await tab.evaluate('hit()'), await tab.evaluate('idle'));
+    }
   }
   assert.equal(await tab.evaluate(`faces.every(face => {
     const button = face.querySelector('button');

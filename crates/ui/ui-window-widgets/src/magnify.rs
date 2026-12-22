@@ -1230,22 +1230,35 @@ impl Widget for Magnify {
                 depth,
                 self.light_at,
             );
-            if self.active
-                && (theme.colors_are_forced() || theme.tokens.colors.palette.high_contrast)
-            {
-                // Inside the face, clear of the keyboard focus ring and
-                // the indicator on the shelf. The glyph paints on top.
+            if theme.colors_are_forced() || theme.tokens.colors.palette.high_contrast {
                 let face = tilo_ui_base::icons::tile::surface(self.rect);
-                scene.stroke(
-                    &vello::kurbo::Stroke::new(2.5),
-                    ink,
-                    theme.tokens.colors.text_primary,
-                    None,
-                    &face
-                        .rect()
-                        .inset(-1.25)
-                        .to_rounded_rect(face.radii().top_left - 1.25),
-                );
+                // With motion and translucency disabled there is no other
+                // hover cue. Keep the outer rim clear of the running mark
+                // and leave the inner stroke to the active app.
+                if self.lift.target() > 0.0 && !tilo_ui_base::focus_visible::navigating() {
+                    scene.stroke(
+                        &vello::kurbo::Stroke::new(1.5),
+                        ink,
+                        theme.tokens.colors.text_primary,
+                        None,
+                        &face
+                            .rect()
+                            .inset(2.25)
+                            .to_rounded_rect(face.radii().top_left + 2.25),
+                    );
+                }
+                if self.active {
+                    scene.stroke(
+                        &vello::kurbo::Stroke::new(2.5),
+                        ink,
+                        theme.tokens.colors.text_primary,
+                        None,
+                        &face
+                            .rect()
+                            .inset(-1.25)
+                            .to_rounded_rect(face.radii().top_left - 1.25),
+                    );
+                }
             }
         }
         self.child.draw_child(scene, ink, text, theme, &env);
