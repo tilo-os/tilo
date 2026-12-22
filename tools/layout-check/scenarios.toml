@@ -1803,6 +1803,12 @@ file = "apps/tl/shell/0152-apps-on-the-phone.scenario.tl"
 title = "apps on the phone"
 
 [[scenario]]
+name = "shell/facing-side-docks"
+app = "shell"
+file = "apps/tl/shell/0153-facing-side-docks.scenario.tl"
+title = "facing side docks"
+
+[[scenario]]
 name = "shortcuts/a-shortcut-being-written"
 app = "shortcuts"
 file = "apps/tl/shortcuts/0001-a-shortcut-being-written.scenario.tl"

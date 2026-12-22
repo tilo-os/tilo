@@ -419,6 +419,15 @@ migration action distinguish_pinned_apps(s: Shell) {
     }
 }
 
+/// Update Shell shortcuts that still use the monitor shared with Slides. Keep custom icons.
+migration action shell_dock_icon(s: Shell) {
+    for item in saved_shortcuts(s, .none) + s.docks.flat_map(d -> saved_shortcuts(s, .some(d))) {
+        if item.key == "so.tilo.shell" and item.icon == "monitor" {
+            item.icon = "panel-top"
+        }
+    }
+}
+
 fn preset_dock_scale(layout: ChromePreset) -> Float {
     if layout == .macos {
         1.45

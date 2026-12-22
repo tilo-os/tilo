@@ -827,6 +827,7 @@ view dock_tile(
     front: Text,
     preview: Float,
     extra: Option<ExtraDock> = .none,
+    folded: Bool = false,
 ) {
     let title = dock_item_name(item)
     let windows = dock_windows(item.key)
@@ -847,7 +848,7 @@ view dock_tile(
     } else if unread {
         "{title}, new activity"
     } else if count == 0 { title } else { "{title}, {item.badge} new" }
-    let edge = extra?.edge ?? s.dock_edge
+    let edge = if folded { Edge.bottom } else { extra?.edge ?? s.dock_edge }
     let access = edge == .left or edge == .right
     let look = extra?.look ?? s.dock_look
     let size = dock_button_size(s, extra)
@@ -998,11 +999,11 @@ view dock_tile(
     }
 }
 
-view extra_run(s: Shell, d: ExtraDock, compact_width: Float) {
+view extra_run(s: Shell, d: ExtraDock, compact_width: Float, folded: Bool) {
     let saved = saved_shortcuts(s, .some(d))
     let compact = compact_width > 0.0
     state preview: Float = 0.0
-    let side = d.edge == .left or d.edge == .right
+    let side = not folded and (d.edge == .left or d.edge == .right)
     let shown = if not compact {
         preview
     } else if side {
@@ -1043,7 +1044,7 @@ view extra_run(s: Shell, d: ExtraDock, compact_width: Float) {
                         } else if item.key == "launcher" {
                             device.show_surface(device.overlays, surface: "launcher")
                         } else { open_item(s, item.key) }
-                        dock_tile(s, item, front, shown, extra: d)
+                        dock_tile(s, item, front, shown, extra: d, folded: folded)
                     }
                 }
             }
@@ -1054,8 +1055,8 @@ view extra_run(s: Shell, d: ExtraDock, compact_width: Float) {
     }
 }
 
-view extra_dock(s: Shell, d: ExtraDock, compact_width: Float) {
-    if d.edge == .left or d.edge == .right {
+view extra_dock(s: Shell, d: ExtraDock, compact_width: Float, folded: Bool) {
+    if not folded and (d.edge == .left or d.edge == .right) {
         row(fill: 0, align: .center, padding: if compact_width > 0.0 { .tight } else { .related }) {
             ui.Chrome(
                 name: "Dock",
@@ -1066,12 +1067,12 @@ view extra_dock(s: Shell, d: ExtraDock, compact_width: Float) {
                 reserve: true,
             ) {
                 stack(align: if d.edge == .left { .start } else { .end }) {
-                    extra_run(s, d, compact_width)
+                    extra_run(s, d, compact_width, folded)
                 }
             }
         }
     } else {
-        row(distribute: .center, align: .center, padding: .related) {
+        row(distribute: .center, align: .center, padding: if folded { .tight } else { .related }) {
             ui.Chrome(
                 name: "Dock",
                 selected: s.editing == d.id(),
@@ -1081,7 +1082,7 @@ view extra_dock(s: Shell, d: ExtraDock, compact_width: Float) {
                 reserve: true,
             ) {
                 row(align: if d.edge == .top { .start } else { .end }) {
-                    extra_run(s, d, compact_width)
+                    extra_run(s, d, compact_width, folded)
                 }
             }
         }

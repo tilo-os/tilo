@@ -48,6 +48,15 @@ template view shell_around(
     let reserves = front != .none and dock_reserves_space(s, space.compact)
     let dock_takes_room = reserves and (s.dock_edge == .bottom or s.dock_edge == .top)
     let side_takes_room = reserves and (s.dock_edge == .left or s.dock_edge == .right)
+    // Both side shelves take at least 76 points each, including their
+    // touch targets and insets. Below a 288-point document, lay the
+    // additional shelves out together below it, keeping the main dock fixed.
+    let sides = s.docks.filter(d -> d.edge == .left or d.edge == .right)
+    let fold_sides = space.compact
+        and dock_width < 440.0
+        and side_reserved(s, .left, true)
+        and side_reserved(s, .right, true)
+    let beside: List<ExtraDock> = if fold_sides { [] } else { sides }
     // Share the floating dock's ground when both groups fit. Keep
     // navigation outside its scroll lane so it never scrolls offscreen.
     let beside_dock = strip_footer
@@ -98,23 +107,23 @@ template view shell_around(
                     }
                 }
                 if let d = s.docks.find(d -> d.edge == .top) {
-                    extra_dock(s, d, dock_width)
+                    extra_dock(s, d, dock_width, false)
                 }
-                if side_takes_room or s.docks.any(d -> d.edge == .left or d.edge == .right) {
+                if side_takes_room or not beside.is_empty() {
                     // The dock takes its own column beside the band, so nothing of the page
                     // stands under it. Its body keeps the band it rests in, so an item that
                     // magnifies grows over the page without moving it.
                     row(fill, gap: if space.compact { .tight } else { .sibling }) {
-                        if let d = s.docks.find(d -> d.edge == .left) {
-                            extra_dock(s, d, dock_width)
+                        if let d = beside.find(d -> d.edge == .left) {
+                            extra_dock(s, d, dock_width, false)
                         } else if side_takes_room and s.dock_edge == .left {
                             side_dock(s, .left, dock_width, dock_span)
                         }
                         band {
                             content
                         }
-                        if let d = s.docks.find(d -> d.edge == .right) {
-                            extra_dock(s, d, dock_width)
+                        if let d = beside.find(d -> d.edge == .right) {
+                            extra_dock(s, d, dock_width, false)
                         } else if side_takes_room and s.dock_edge == .right {
                             side_dock(s, .right, dock_width, dock_span)
                         }
@@ -128,13 +137,25 @@ template view shell_around(
                     bar_on_edge(s, traditional, shared)
                 }
             }
+            if fold_sides {
+                let lane = dock_width / sides.len().max(1).to_float()
+                row(gap: .none, align: .center) {
+                    for edge in [Edge.left, Edge.right] {
+                        if let d = sides.find(d -> d.edge == edge) {
+                            stack(min: lane * 1dp, max: lane * 1dp, gap: .none) {
+                                extra_dock(s, d, lane, true)
+                            }
+                        }
+                    }
+                }
+            }
             if strip_footer and not beside_dock {
                 if let a = front {
                     strip_count(a, bar_shows(s), false)
                 }
             }
             if let d = s.docks.find(d -> d.edge == .bottom) {
-                extra_dock(s, d, dock_width)
+                extra_dock(s, d, dock_width, false)
             }
             if dock_takes_room and s.dock_edge == .bottom {
                 // The dock's own height, under the band: `fill` here would share the shell's
