@@ -1051,7 +1051,7 @@ impl Widget for Magnify {
                 && self.tile.is_some()
                 && well.area() > 0.0
                 && self.clip.is_none_or(|clip| clip.intersect(well) == well);
-            picture.place(visible.then_some(well));
+            self.dirty |= picture.place(visible.then_some(well));
         }
         let movement = shift + (scroll - self.scroll);
         if !self.rest.is_zero_area() {
@@ -1137,7 +1137,11 @@ impl Widget for Magnify {
         {
             let mini = Miniature::new(self.rect);
             let hover = tilo_ui_base::motion::unit_opacity(self.painted_lift);
-            mini.paint(scene, transform, theme, identity, hover);
+            let registered = self
+                .preview
+                .as_ref()
+                .is_some_and(|picture| picture.registered());
+            mini.paint(scene, transform, theme, identity, hover, registered);
             // The full button still handles input. Only its badge compresses,
             // leaving the compositor picture registered to the window frame.
             // Scale the painted square, whose optical inset stops growing
@@ -1393,6 +1397,7 @@ impl Miniature {
         theme: &Theme,
         identity: &str,
         hover: f32,
+        registered: bool,
     ) {
         use vello::kurbo::{Circle, RoundedRect, Stroke};
         use vello::peniko::Fill;
@@ -1455,6 +1460,11 @@ impl Miniature {
                 None,
                 &Circle::new((x, self.well.y0 - 6. * unit), unit * 2.),
             );
+        }
+        // The compositor centres the picture at its original aspect ratio.
+        // Keep the margins and transparent parts free of placeholder text.
+        if registered {
+            return;
         }
         // Quiet fallback when the window has no shareable picture.
         for (index, length) in (0..3).zip([0.61, 0.82, 0.43]) {

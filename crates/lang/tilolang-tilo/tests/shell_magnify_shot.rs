@@ -819,9 +819,59 @@ fn check_restore_grips(shell: &mut StagedWindow) {
     }
 }
 
+// A portrait window and a transparent one both expose the shell behind
+// the live picture. No part of the fallback lines should show through.
+fn check_preview_backing(
+    shell: &mut StagedWindow,
+    well: Rect,
+    previews: &tilo_ui_window_widgets::Previews,
+    host: tilo_ui_window_widgets::window_preview::Installed,
+    name: &str,
+) -> tilo_ui_window_widgets::window_preview::Installed {
+    use tilo_ui_window_widgets::{Previews, window_preview::install};
+    let has_artwork = |shell: &StagedWindow| {
+        let pixels = shell.harness.render_rgba();
+        let inside = well.inset(-3.);
+        let rows = usize_of_f64(inside.y0.ceil())..usize_of_f64(inside.y1);
+        let columns = usize_of_f64(inside.x0.ceil())..usize_of_f64(inside.x1);
+        let mut samples = pixels
+            .chunks_exact(1280 * 4)
+            .enumerate()
+            .filter(|(y, _)| rows.contains(y))
+            .flat_map(|(_, row)| &row.as_chunks::<4>().0[columns.clone()]);
+        let first = samples.next().expect("inside the magnified well");
+        samples.any(|pixel| pixel.iter().zip(first).any(|(a, b)| a.abs_diff(*b) > 12))
+    };
+    assert!(!has_artwork(shell), "placeholder under the live window");
+    drop(host);
+    let other = Previews::new();
+    let temporary = install(other.clone());
+    shell.harness.relayout();
+    assert_eq!(other.picture("p-0"), Some(well));
+    assert!(
+        previews.picture("p-0").is_none(),
+        "stale picture on the first host"
+    );
+    drop(temporary);
+    shell.harness.relayout();
+    assert!(other.picture("p-0").is_none());
+    assert!(
+        has_artwork(shell),
+        "no fallback after the host disconnected"
+    );
+    shell
+        .harness
+        .render_png(&captures().join(format!("dock-fallback-{name}.png")));
+    let host = install(previews.clone());
+    shell.harness.relayout();
+    assert_eq!(previews.picture("p-0"), Some(well));
+    assert!(!has_artwork(shell), "fallback remained after reconnection");
+    host
+}
+
 fn minimize_and_restore(name: &str, mut theme: tilo_ui_base::Theme) {
     let previews = tilo_ui_window_widgets::Previews::new();
-    let _preview_host = tilo_ui_window_widgets::window_preview::install(previews.clone());
+    let preview_host = tilo_ui_window_widgets::window_preview::install(previews.clone());
     theme.reduce_motion = false;
     let mut shell = StagedWindow::staged("the macos preset", (1280, 800), theme);
     settle(&mut shell);
@@ -882,6 +932,7 @@ fn minimize_and_restore(name: &str, mut theme: tilo_ui_base::Theme) {
     shell
         .harness
         .render_png(&out.join(format!("dock-minimized-hover-{name}.png")));
+    let _host = check_preview_backing(&mut shell, grown, &previews, preview_host, name);
     // The switcher's larger preview can temporarily take over this
     // same window without losing the current position of the dock.
     let switcher = Rect::new(250., 300., 570., 500.);

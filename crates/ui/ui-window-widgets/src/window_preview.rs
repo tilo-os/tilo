@@ -179,19 +179,29 @@ impl DockPicture {
         &self.key
     }
 
-    pub(super) fn place(&mut self, rect: Option<Rect>) {
-        let Some(rect) = rect else {
-            self.hide();
-            return;
-        };
+    pub(super) fn registered(&self) -> bool {
+        self.reported.is_some()
+    }
+
+    /// Returns whether the tile needs to swap between artwork and a live well.
+    pub(super) fn place(&mut self, rect: Option<Rect>) -> bool {
+        let was_registered = self.registered();
         CURRENT.with_borrow(|current| {
-            if let Some(previews) = current {
-                previews.dock.place(&self.key, rect);
-                self.reported = Some(previews.dock.clone());
-            } else {
+            let (Some(previews), Some(rect)) = (current, rect) else {
                 self.hide();
+                return;
+            };
+            if !self
+                .reported
+                .as_ref()
+                .is_some_and(|host| host.is(&previews.dock))
+            {
+                self.hide();
+                self.reported = Some(previews.dock.clone());
             }
+            previews.dock.place(&self.key, rect);
         });
+        self.registered() != was_registered
     }
 
     fn hide(&mut self) {
