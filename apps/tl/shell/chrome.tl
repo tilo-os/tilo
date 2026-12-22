@@ -419,6 +419,21 @@ migration action distinguish_pinned_apps(s: Shell) {
     }
 }
 
+fn preset_dock_scale(layout: ChromePreset) -> Float {
+    if layout == .macos {
+        1.45
+    } else if layout == .windows {
+        1.15
+    } else if layout == .tilo or layout == .windows_desktop { 1.25 } else { 1.0 }
+}
+
+// The smaller desktop keeps the person's last magnification setting.
+fn preset_dock_zoom(s: Shell, layout: ChromePreset) -> Float {
+    if layout == .macos {
+        0.65
+    } else if layout == .windows_desktop { s.dock_zoom_amount } else { 0.0 }
+}
+
 /// Uses the preset `layout`: every setting it names at once. The result is exactly that preset,
 /// so the picker shows it chosen and "custom" is off.
 action apply(s: Shell, layout: ChromePreset) (icon: .layout_grid, label: "Use this layout") {
@@ -450,11 +465,7 @@ action apply(s: Shell, layout: ChromePreset) (icon: .layout_grid, label: "Use th
     s.tuned = false
     s.dock_auto_fit = true
     s.dock_status = true
-    s.dock_scale = if layout == .macos {
-        1.45
-    } else if layout == .windows {
-        1.15
-    } else if layout == .tilo or layout == .windows_desktop { 1.25 } else { 1.0 }
+    s.dock_scale = preset_dock_scale(layout)
     s.dock_look = .tiles
     if layout != .macos and layout != .windows_desktop {
         s.bar_parts.remove_where(p -> p.kind == BarPartKind.app_menu)
@@ -492,7 +503,7 @@ action apply(s: Shell, layout: ChromePreset) (icon: .layout_grid, label: "Use th
         s.dock_running = true
         s.dock_launcher = true
         s.dock_zoom = true
-        s.dock_zoom_amount = 0.65
+        s.dock_zoom_amount = preset_dock_zoom(s, layout)
         s.window_buttons = .macos
     } else if layout == .windows {
         s.bar_shown = false

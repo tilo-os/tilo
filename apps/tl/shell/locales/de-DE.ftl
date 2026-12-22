@@ -802,6 +802,8 @@ d-mwph24zz = Vorschau
     .w-top-edge = Oberer Rand
     .w-bottom-edge = Unterer Rand
 
+d-hkwcnslw = Vorschauuhr
+
 d-cpowx55e = Vorschauleiste
     .w-file = Datei
     .w-edit = Bearbeiten

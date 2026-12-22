@@ -20,9 +20,14 @@ view layouts(s: Shell) {
                     button(reset(s))
                 }
             }
+            // Applying a preset inserts a missing launcher first. Keep a moved
+            // launcher in place and show the same shortcuts across all cards.
+            let saved = saved_shortcuts(s, .none)
+            let add_launcher = not saved.any(i -> i.key == "launcher")
+            let items = saved.take(if add_launcher { 4 } else { 5 })
             grid(min: 15rem, gap: .section) {
                 for preset in cases(ChromePreset) {
-                    layout_card(s, preset)
+                    layout_card(s, preset, items, add_launcher)
                 }
             }
         }
@@ -96,6 +101,30 @@ fn preview_sheet(x: Float, y: Float, w: Float, h: Float, front: Bool) -> List<ui
         miniature(x + w * 0.11, y + h * 0.63, w * 0.63, h * 0.06, .track),
         miniature(x + w * 0.11, y + h * 0.78, w * 0.71, h * 0.06, .track),
     ]
+}
+
+// The focused shortcut grows most, with a smaller lift on either side.
+fn preview_rise(slot: Int, centre: Int, zoom: Float) -> Float {
+    if slot == centre {
+        zoom
+    } else if slot == centre - 1 or slot == centre + 1 { zoom * 0.5 } else { 0.0 }
+}
+
+fn miniature_shortcut(slot: Int, mac: Bool, floating: Bool, chosen: Bool) -> ui.Shape {
+    let zoom = if mac and chosen { preset_dock_zoom(shell, .macos) } else { 0.0 }
+    let rise = preview_rise(slot, 2, zoom)
+    let x = 0.5 + (slot - 2).to_float() * if mac { 0.081 } else { 0.075 }
+    let w = 0.05 * (1.0 + rise)
+    let h = 0.09 * (1.0 + rise)
+    miniature(
+        x - w * 0.5,
+        if floating { 0.94 } else { 0.955 } - h,
+        w,
+        h,
+        if slot == 0 {
+            .accent
+        } else if slot == 1 { .warning } else if slot == 3 { .success } else { .info },
+    )
 }
 
 fn workspace_scene(key: Text, chosen: Bool) -> List<ui.Shape> {
@@ -175,18 +204,7 @@ fn workspace_scene(key: Text, chosen: Bool) -> List<ui.Shape> {
     base
         + windows
         + controls
-        + [0.0, 1.0, 2.0, 3.0, 4.0]
-            .map(
-                i -> miniature(
-                    0.325 + i * 0.075,
-                    if mac or tilo { 0.85 } else { 0.865 },
-                    0.05,
-                    0.09,
-                    if i == 0.0 {
-                        .accent
-                    } else if i == 1.0 { .warning } else if i == 3.0 { .success } else { .info },
-                ),
-            )
+        + [0, 1, 2, 3, 4].map(i -> miniature_shortcut(i, mac, mac or tilo, chosen))
 }
 
 view workspace_choice(v: Viewing, key: Text, panel_width: Float) {
@@ -275,7 +293,7 @@ fn preset_title(preset: ChromePreset) -> Text {
 
 /// One preset's card: its name, what it is, and a miniature of the shell it makes, drawn
 /// from the preset's own settings rather than pictured.
-view layout_card(s: Shell, preset: ChromePreset) {
+view layout_card(s: Shell, preset: ChromePreset, items: List<DockItem>, add_launcher: Bool) {
     let chosen = s.preset == preset and not s.tuned
     ui.Card(accessible_name: preset_title(preset), selected: chosen) {
         body: {
@@ -285,7 +303,7 @@ view layout_card(s: Shell, preset: ChromePreset) {
                     ui.Icon(.circle_check, accent: true, size: .small)
                 }
             }
-            preview(preset, chosen)
+            preview(preset, chosen, items, add_launcher, preset_dock_zoom(s, preset))
             ui.Text(describe(preset), role: .caption, secondary: true)
         }
         on activate: apply(s, preset)
@@ -309,7 +327,13 @@ fn describe(preset: ChromePreset) -> Text {
 
 /// A preset's shell in miniature: where its bar and dock stand, how they sit, and what they hold,
 /// drawn with the same views and materials the shell itself uses at the size a card gives them.
-view preview(preset: ChromePreset, chosen: Bool) {
+view preview(
+    preset: ChromePreset,
+    chosen: Bool,
+    items: List<DockItem>,
+    add_launcher: Bool,
+    zoom: Float,
+) {
     let has_bar = preset == .tilo
         or preset == .macos
         or preset == .gnome
@@ -359,11 +383,15 @@ view preview(preset: ChromePreset, chosen: Bool) {
                     fill: if preset == .windows { 1 } else { 0 },
                     material: if preset == .windows { .calm } else { .glass },
                 ) {
-                    preview_dock(preset)
+                    preview_dock(preset, items, add_launcher, zoom)
                 }
             }
         }
     }
+}
+
+view preview_clock() {
+    ui.Text(device.time.clock, role: .caption, numeric: true, lines: 1, truncate)
 }
 
 /// The miniature bar: its parts, left to right, in the fit the preset gives it.
@@ -378,7 +406,7 @@ view preview_bar(preset: ChromePreset) {
             }
         }
         spacer
-        ui.Text("4:28", role: .caption, numeric: true)
+        preview_clock()
         if preset != .macos and preset != .windows_desktop {
             spacer
         }
@@ -387,32 +415,42 @@ view preview_bar(preset: ChromePreset) {
 }
 
 /// The same app marks as the dock, without live buttons inside a selectable card.
-view preview_dock(preset: ChromePreset) {
+view preview_dock(preset: ChromePreset, items: List<DockItem>, add_launcher: Bool, zoom: Float) {
+    let scale = preset_dock_scale(preset) / preset_dock_scale(.tilo)
+    let count = items.len() + if add_launcher { 1 } else { 0 }
+    let centre = if count >= 4 { 2 } else if count > 1 { 1 } else { 0 }
     row(
         gap: .tight,
-        align: if preset == .macos { .end } else { .center },
+        align: if zoom > 0.0 { .end } else { .center },
         distribute: .center,
         fill: if preset == .windows { 1 } else { 0 },
     ) {
-        // Show the wave at its peak without putting a second set of
-        // interactive shortcuts inside the card.
         if preset == .windows {
             spacer
         }
-        ui.Icon(.layout_grid, size: .regular, tile: true)
-        ui.Icon(.notebook, size: if preset == .macos { .large } else { .regular }, tile: true)
-        ui.Icon(
-            .mail,
-            size: if preset == .macos {
-                .preview
-            } else if preset == .windows_desktop { .large } else { .regular },
-            tile: true,
-        )
-        ui.Icon(.message_square, size: if preset == .macos { .large } else { .regular }, tile: true)
-        ui.Icon(.folder, size: .regular, tile: true)
+        // Freeze the wave over the middle shortcut. Magnify sizes the artwork
+        // without putting extra buttons or pointer targets inside the card.
+        for slot in [0, 1, 2, 3, 4] {
+            if slot < count {
+                let rise = preview_rise(slot, centre, zoom)
+                ui.Magnify(scale: scale * (1.0 + rise), zoom: 0.0) {
+                    if add_launcher and slot == 0 {
+                        ui.Icon(.layout_grid, size: .regular, tile: true)
+                    } else if let item = items.at(if add_launcher { slot - 1 } else { slot }) {
+                        ui.Icon(
+                            if item.icon == "" { .app_window } else { item.icon },
+                            size: .regular,
+                            tile: true,
+                        )
+                    }
+                }
+            }
+        }
         if preset == .windows {
-            spacer
-            ui.Text("4:28", role: .caption, numeric: true)
+            // Balance the leading spacer so the clock cannot push the run to the left.
+            row(fill, distribute: .end, gap: .none) {
+                preview_clock()
+            }
         }
     }
 }
