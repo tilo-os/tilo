@@ -12661,6 +12661,42 @@ test('selecting part of a live answer holds the shell transcript while the same 
   assert.deepEqual(result, ['North inlet',true,true]);
 });
 
+test('closing the keyboard releases the unread shortcut when the divider fits', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  const result = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady => {
+      app = mountTilolangApp({container:document.body, appDir:'apps/tl/assistant',
+        appId:'so.tilo.assistant', client:{onChanges(){return () => {}; }}, onReady});
+    });
+    try {
+      app.setReading('thread', '<div class="w-docked" style="width:390px;flex:none">' +
+        '<div class="w-docked-content"><div class="w-vlist" data-page-column data-follow-end="true">' +
+        '<div class="w-msg" style="min-height:320px">Question</div><div data-unread>New messages</div>' +
+        '<div class="w-msg" data-agent="1" style="min-height:280px">Answer</div></div>' +
+        '<div class="w-history-jump"><button data-jump="unread" class="w-btn">Unread</button>' +
+        '<button data-jump="latest" class="w-btn">Latest</button></div></div></div>');
+      const pane = app.surface.querySelector('.w-docked-content');
+      const marker = pane.querySelector('[data-unread]');
+      const resize = async height => {
+        pane.closest('.w-docked').style.height = height + 'px';
+        for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
+        return [marker.getBoundingClientRect().top >= pane.getBoundingClientRect().top,
+          app.surface.querySelector('[data-jump="unread"]').offsetHeight > 0,
+          pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 1];
+      };
+      await resize(500);
+      const fit = 500 + 16 + Math.round(pane.getBoundingClientRect().top - marker.getBoundingClientRect().top);
+      return [await resize(fit), await resize(225), await resize(fit)];
+    } finally { app.dispose(); }
+  })()`);
+  assert.deepEqual(result, [[true,false,true], [false,true,true], [true,false,true]]);
+});
+
 test('streamed Assistant lines settle together and yield to the reader', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
@@ -15166,7 +15202,7 @@ test('short earlier answers share their byline with actions without narrowing th
   const {css, tab} = await assistantReadingFixture(t, {
     args: ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'],
   });
-  const result = await tab.evaluate(`(async()=>{
+  const measure = () => tab.evaluate(`(async()=>{
     const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
     let app;
@@ -15193,6 +15229,9 @@ test('short earlier answers share their byline with actions without narrowing th
     const list = document.querySelector('.w-vlist');
     list.style.width = '580px';
     const wide = boxes();
+    list.style.width = "390px";
+    list.style.paddingInline = "20px";
+    const phone = boxes();
     list.dir = 'rtl';
     const rtl = boxes();
     list.style.width = '320px';
@@ -15201,10 +15240,13 @@ test('short earlier answers share their byline with actions without narrowing th
     document.querySelector('.w-vlist').style.width = '580px';
     const long = boxes();
     app.dispose();
-    return {wide, rtl, narrow, long};
+    return {wide, phone, rtl, narrow, long};
   })()`);
   const wide = ['beside','below','below'], narrow = ['below','below','below'];
-  assert.deepEqual(result, {wide, rtl:wide, narrow, long:narrow});
+  const expected = {wide, phone:wide, rtl:wide, narrow, long:narrow};
+  assert.deepEqual(await measure(), expected);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  assert.deepEqual(await measure(), expected);
 });
 
 test('earlier Assistant actions appear in place on hover and keyboard focus', async t => {

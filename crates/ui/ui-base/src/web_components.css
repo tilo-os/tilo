@@ -4667,22 +4667,25 @@ button.w-change-mark {
     }
     /* Keep actions under the live answer. Earlier short replies can
        use the spare end of the byline without a blank row between turns. */
-    @media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) and (forced-colors: none) {
-      & > .w-msg[data-agent]:not(:nth-last-child(1 of .w-msg[data-agent])) {
-        @container conversation (width >= 420px) {
-          &:has(> .w-row[data-brief]) {
-            display: grid;
-            grid-template-columns: minmax(0, 1fr) auto;
-            gap: 3px 12px;
-            & > .w-msg-head { min-width: 0; }
-            & > .w-reading, & > .w-row:not([data-brief]) { grid-column: 1 / -1; }
-            & > .w-row[data-brief] {
-              grid-area: 1 / 2;
-              align-self: center;
-              margin-inline: 0 -7px;
-            }
+    & > .w-msg[data-agent]:not(:nth-last-child(1 of .w-msg[data-agent])) {
+      @container conversation (width >= 340px) {
+        &:has(> .w-row[data-brief]) {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) auto;
+          gap: 3px 12px;
+          & > .w-msg-head { min-width: 0; }
+          & > .w-reading, & > .w-row:not([data-brief]) { grid-column: 1 / -1; }
+          & > .w-row[data-brief] {
+            grid-area: 1 / 2;
+            align-self: center;
+            margin-inline: 0 -7px;
+            @media (any-pointer: coarse) { margin-inline-end: -10px; }
           }
         }
+      }
+    }
+    @media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) and (forced-colors: none) {
+      & > .w-msg[data-agent]:not(:nth-last-child(1 of .w-msg[data-agent])) {
         & > .w-row:has(> .w-btn[data-icon="copy"] + .w-btn[data-icon="reply"]):not(
           :has(> :is(.w-menu-wrap.open, .toggled, [data-copied], [aria-pressed="true"], [aria-expanded="true"]))
         ),

@@ -9797,8 +9797,19 @@ export function mountTilolangApp({
           if (jump) {
             // Keep the jump available until the entire divider can be read.
             // A partially clipped label can disappear inside the top fade.
-            const above = state.marker && pane.scrollTop > 0 &&
-              state.marker.getBoundingClientRect().top < pane.getBoundingClientRect().top;
+            // At the end, measure without the shortcut's own row. Otherwise
+            // closing the keyboard can leave the divider hidden solely by
+            // its shortcut. Keep the row while scrolling or following a
+            // growing reply until the bottom really fits without it.
+            let above = false;
+            if (state.marker && pane.scrollTop > 0) {
+              const clipped = pane.getBoundingClientRect().top - state.marker.getBoundingClientRect().top;
+              above = clipped > 0;
+              if (above && state.pinned && jump.dataset.show && jump.parentElement === pane.parentElement) {
+                const remaining = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+                above = clipped + remaining > jump.offsetHeight;
+              }
+            }
             const beforePage = !state.marker && state.earlier && !state.later && list.hasAttribute('data-has-unread');
             // A reader can have unread messages above and new work below.
             // Offer both directions in the reserved row above the composer.
