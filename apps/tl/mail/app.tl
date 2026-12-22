@@ -2812,6 +2812,20 @@ view thread_list(shown: List<Thread>, end: Action, nothing: Text) {
     }
 }
 
+/// A file preview belongs to the row. Opening or saving the file is
+/// available on the expanded message.
+template view attachment_preview(names: List<Text>) {
+    if let name = names.last() {
+        row(gap: .tight, align: .center) {
+            ui.Icon(.file, file_name: name, size: .regular, description: "Has attachments")
+            ui.Text(name, path: true, lines: 1, role: .caption, truncate)
+            if names.len() > 1 {
+                ui.Text("+{names.len() - 1}", role: .caption, numeric: true, secondary: true)
+            }
+        }
+    }
+}
+
 /// One conversation in a list: who wrote, the subject, the start of the newest message and
 /// when it came; flagged, unread, or carrying files.
 view thread_row(t: Thread) {
@@ -2843,15 +2857,7 @@ view thread_row(t: Thread) {
             ui.Avatar(name: sender)
         }
         below: {
-            if let name = files.last() {
-                row(gap: .tight, align: .center) {
-                    ui.Icon(.paperclip, size: .small, secondary: true)
-                    ui.Text(name, role: .caption, truncate)
-                    if files.len() > 1 {
-                        ui.Text("+{files.len() - 1}", role: .caption, secondary: true)
-                    }
-                }
-            }
+            attachment_preview(files)
         }
     }
 }
@@ -3317,9 +3323,7 @@ view foldable_message(m: Message, is_open: Bool, toggle: Action) {
                     secondary: true,
                     truncate,
                 )
-            }
-            if not m.attachments.is_empty() {
-                ui.Icon(.paperclip, size: .small, secondary: true)
+                attachment_preview(attachment_names(m))
             }
             ui.Button("Expand message", icon: .chevron_down, icon_only: true, role: .plain) {
                 on press: toggle

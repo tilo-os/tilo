@@ -743,6 +743,7 @@ d-zp2cy2sc = Posteingang
 d-jgdzx3la = Unterhaltungsliste
 
 d-u43u7z6w = Unterhaltungszeile
+    .w-has-attachments = Mit Anhängen
     .w-unread-flagged = Ungelesen, markiert
     .w-flagged = Markiert
     .w-unread = Ungelesen
@@ -1117,6 +1118,7 @@ d-genqxxmf-name = Name
 d-ddkoe3c5 = Neues Label~present
 
 d-tucm6dnb = Einklappbare Nachricht
+    .w-has-attachments = Mit Anhängen
     .w-expand-message = Nachricht aufklappen
 
 d-4uut333x = Mail einrichten

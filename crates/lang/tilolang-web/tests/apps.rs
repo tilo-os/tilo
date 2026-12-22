@@ -4011,19 +4011,38 @@ fn mail_activates_only_a_thread_in_the_live_inbox() {
             .expect("updated thread")
             .to_owned()
     };
+    // A folded message still identifies its file. Only an open one
+    // offers to open or save it.
+    let attachment = |html: &str, expanded: bool| {
+        let can_open = html.split("<button ").any(|part| {
+            part.split_once("</button>").is_some_and(|(button, _)| {
+                button.contains("Measurements.txt") && button.contains(r#"data-ev="press""#)
+            })
+        });
+        assert_eq!(can_open, expanded, "open attachment");
+        assert_eq!(
+            html.contains(r#"aria-label="Save""#),
+            expanded,
+            "save attachment"
+        );
+    };
     let thread = activate(row("Updated floor plans"));
-    assert!(thread.contains("Measurements.txt"));
+    attachment(&thread, true);
     assert!(!thread.contains("another arrangement"));
     let older = press(&thread, "Expand message");
     assert!(older.contains("another arrangement"));
     let both = press(&older, "Expand all");
-    assert!(both.contains("another arrangement") && both.contains("Measurements.txt"));
+    assert!(both.contains("another arrangement"));
+    attachment(&both, true);
     let newest = press(&both, "Collapse older");
-    assert!(!newest.contains("another arrangement") && newest.contains("Measurements.txt"));
+    assert!(!newest.contains("another arrangement"));
+    attachment(&newest, true);
     let closed = press(&newest, "Collapse message");
-    assert!(!closed.contains("Measurements.txt"));
+    attachment(&closed, false);
+    assert!(closed.contains(">Measurements</span><span>.txt</span>"));
     let again = press(&closed, "Expand all");
-    assert!(again.contains("another arrangement") && again.contains("Measurements.txt"));
+    assert!(again.contains("another arrangement"));
+    attachment(&again, true);
     assert!(tilolang_web::app_close(h));
 }
 
@@ -4040,7 +4059,11 @@ fn mail_opens_a_single_inbox_and_switches_to_the_accounts_archive() {
     assert!(body.contains("aria-label=\"Mill Lane Lettings\">ML</span>"));
     assert!(body.contains("w-list-row emphasized"));
     assert!(body.contains(r#"aria-label="Unread, flagged""#));
-    assert!(body.contains(r#"aria-label="Has attachments""#));
+    assert_eq!(body.matches(r#"aria-label="Has attachments""#).count(), 2);
+    assert!(
+        body.contains(">Mill Lane lease agreement for the coming year</span><span>.txt</span>")
+    );
+    assert!(body.contains(">+1</span>"));
     assert!(body.contains("w-row-sub multiline"));
     assert!(body.contains("Mia Chen") && body.contains("Bo Rivera"));
     assert!(!body.contains("North Studio"));
