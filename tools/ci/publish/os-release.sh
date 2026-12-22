@@ -210,6 +210,10 @@ cmd_inventory() {
   epoch=$(cat "$applied/epoch")
   [[ $epoch =~ ^[0-9]+$ && $digest =~ ^sha256:[0-9a-f]{64}$ ]] || die "invalid applied image metadata"
   [[ $(archive_digest "$applied/image.oci.tar") == "$digest" ]] || die "applied image digest changed"
+  # The scanner reads the archive without executing its programs. The
+  # installed image, not the scanner host, determines the platform.
+  [[ $(python3 -I tools/ci/publish/oci-index.py --platform "$applied/image.oci.tar") == "linux/$(oci_arch "$arch")" ]] \
+    || die "applied image does not target $arch"
   mkdir -p "$out"
   cp "$applied"/{generation,digest,install.log} "$out/"
   if [[ -n ${TILO_PUBLISH_DRY_RUN:-} ]]; then
@@ -406,7 +410,9 @@ case $command in
   seal | apply | inventory | preview-apply | reproduce | rehearse)
     target "${2:?usage: os-release.sh $command TARGET ...}"
     oci_arch "$arch" >/dev/null
-    [[ $(uname -m) == "$arch" ]] || die "the $arch release is built natively, not on $(uname -m)"
+    if [[ $command != inventory && $command != rehearse ]]; then
+      [[ $(uname -m) == "$arch" ]] || die "the $arch release is built natively, not on $(uname -m)"
+    fi
     shift 2 ;;
   sign-board | publish-board)
     target "${2:?usage: os-release.sh $command BOARD DIR}"
