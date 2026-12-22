@@ -5060,9 +5060,16 @@ test('dock lift and return ease into motion equally at 60 and 120 Hz', async t =
     window.requestAnimationFrame = fn => { frames.set(++id,fn); return id; };
     window.cancelAnimationFrame = key => frames.delete(key);
     performance.now = () => now;
-    const sample = (type, hz) => {
+    const sample = (type, hz, late) => {
       button.dispatchEvent(new PointerEvent(type,point));
       const widths = [sizes(false)[2]];
+      // The first callback can carry a frame timestamp from before
+      // the input arrived, especially while the page is loading.
+      if (late) {
+        const pending = [...frames.values()];
+        frames.clear();
+        for (const frame of pending) frame(now - 240);
+      }
       for (let i = 1; i <= hz/4; i++) {
         now += 1000/hz;
         const batch = [...frames.values()];
@@ -5073,7 +5080,8 @@ test('dock lift and return ease into motion equally at 60 and 120 Hz', async t =
       return widths;
     };
     try {
-      return [60,120].map(hz=>[sample('pointerover',hz),sample('pointerout',hz)]);
+      return [60,120].map(hz => [false,true].flatMap(late =>
+        [sample('pointerover',hz,late), sample('pointerout',hz,late)]));
     } finally {
       delete performance.now;
       window.requestAnimationFrame = request;
@@ -5083,7 +5091,7 @@ test('dock lift and return ease into motion equally at 60 and 120 Hz', async t =
   })()`);
   for (const [index, widths] of samples[0].entries()) {
     const travel = widths.at(-1) - widths[0];
-    assert.ok(index ? travel < -1 : travel > 1);
+    assert.ok(index % 2 ? travel < -1 : travel > 1);
     const progress = widths.map(w => (w - widths[0]) / travel);
     assert.ok(progress[1] > .1 && progress[1] < .35, 'no initial snap');
     assert.ok(progress[3] > .7 && progress[8] > .98, 'settles promptly');

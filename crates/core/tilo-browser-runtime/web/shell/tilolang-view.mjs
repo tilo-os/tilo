@@ -6154,9 +6154,10 @@ function dockMotion(surface, followDock) {
       const {vertical, items, start, end, stretch, slack, size, duration} = geometry;
       // One time-based response for the shelf, grip, running marks and icons.
       // Tracking is faster than the initial lift. Reverse in place on re-entry.
-      // Input can arrive after the timestamp of the upcoming frame.
+      // Input can arrive after the frame timestamp. Never wind the clock
+      // back and charge the next frame for time before that input.
       const dt = Math.max(1, now - lastTime);
-      lastTime = now;
+      lastTime = Math.max(lastTime, now);
       const goal = leaving ? 0 : 1;
       // Resolve focus against the resting layer on every layout change. Browser
       // focus scrolling and live dock edits can both move it under the wave.
