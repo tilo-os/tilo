@@ -1320,6 +1320,22 @@ fn a_shorter_strip_reveals_the_selected_shortcut_then_allows_manual_scrolling() 
     }
     let mut strip = Scrollable::new_horizontal().with_child(Box::new(row));
     strip.strip = true;
+    let marker = |strip: &Scrollable| {
+        let mut scene = vello::Scene::new();
+        strip.draw_bar_overlay(
+            &mut scene,
+            Affine::IDENTITY,
+            &Theme::dark().with_reduce_motion(false),
+        );
+        !scene.encoding().draw_tags.is_empty()
+    };
+    host_solve(&mut strip, 1800.0, 120.0);
+    assert!(!marker(&strip), "a shelf that fits has no marker");
+    host_solve(&mut strip, 400.0, 120.0);
+    assert!(
+        marker(&strip),
+        "more shortcuts are discoverable before input"
+    );
     strip.keep_in_view("writer");
     host_solve(&mut strip, 400.0, 120.0);
     let wide = strip.offset_x();
@@ -1330,6 +1346,13 @@ fn a_shorter_strip_reveals_the_selected_shortcut_then_allows_manual_scrolling() 
     let chosen = strip.offset_x();
     host_solve(&mut strip, 280.0, 120.0);
     assert!((strip.offset_x() - chosen).abs() < 0.5);
+    let later = tilo_process_services::time::now() + Duration::from_secs(5);
+    tilo_process_services::time::testing::with_monotonic_time(later, || {
+        assert!(marker(&strip));
+        strip.mark_drawn();
+        assert!(!strip.needs_terminal_fade_frame());
+        assert!(!strip.needs_animation_frame());
+    });
 }
 
 /// A section of a page is named, and the page's scroll asked for it shows it: a place of the

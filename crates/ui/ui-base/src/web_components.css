@@ -8715,10 +8715,17 @@ dialog.w-emoji-pane {
         transition: opacity var(--tilo-fade, 130ms), display var(--tilo-fade, 130ms) allow-discrete;
       }
     }
-    &[data-scrolling]::after {
+    /* A still shelf can end exactly between icons. Keep a quiet position
+       cue there and brighten the same thumb during navigation. */
+    &[data-dock-overflow]:not([data-wave-room],[data-sliding])::after {
       display: block;
-      opacity: .42;
+      opacity: .28;
       @starting-style { opacity: 0; }
+      @media (prefers-contrast: more) { opacity: 1; }
+    }
+    &[data-dock-overflow][data-scrolling]::after {
+      opacity: .56;
+      @media (prefers-contrast: more) { opacity: 1; }
     }
     &.across::after {
       inset: 3px 0 auto;

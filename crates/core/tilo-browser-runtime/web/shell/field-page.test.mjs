@@ -6076,6 +6076,26 @@ async function floatingDock(t, count, scales) {
   return {tab, resize};
 }
 
+test('a crowded floating dock keeps its position at rest and removes the marker when it fits', async t => {
+  const {tab, resize} = await floatingDock(t, 10, [1]);
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:'reduce'}]});
+  await tab.evaluate(`(() => {
+    window.marker = () => getComputedStyle(lane, '::after');
+    window.opacity = () => marker().display === 'none' ? 0 : Number(marker().opacity);
+  })()`);
+  await tab.waitFor('lane.clientWidth === lane.scrollWidth && opacity() === 0');
+  await resize(390);
+  await tab.waitFor('lane.scrollWidth > lane.clientWidth && opacity() > 0', {timeout:3000});
+  const [rest, start] = await tab.evaluate('[opacity(), marker().backgroundPositionX]');
+  await tab.evaluate('lane.scrollLeft = lane.scrollWidth');
+  await tab.waitFor('opacity() > ' + rest, {timeout:3000});
+  await tab.waitFor('opacity() === ' + rest, {timeout:3000});
+  assert.notEqual(await tab.evaluate('marker().backgroundPositionX'), start);
+  await resize(1280);
+  await tab.waitFor('lane.clientWidth === lane.scrollWidth && opacity() === 0', {timeout:3000});
+  await tab.evaluate('app.dispose()');
+});
+
 test('resizing the floating dock grows the artwork and keeps unread counts clear of the next app', async t => {
   const {tab} = await floatingDock(t, 6, [1, 1.15, 1.25, 1.45, 1.75]);
   const sizes = await tab.evaluate(`Array.from(document.querySelectorAll('.w-scroll'), shelf => {
@@ -7800,7 +7820,12 @@ test('crowded docks keep both ends reachable when magnified on every edge', asyn
       const offset = parseFloat(${side} ? cue.backgroundPositionY : cue.backgroundPositionX);
       return +cue.opacity > 0 && Math.abs(offset - 100 * at() / range()) < .5;
     })()`, {timeout:1500});
-    await tab.waitFor("getComputedStyle(strip, '::after').display === 'none'", {timeout:1500});
+    // After the fling, keep the position readable on all four edges.
+    const activeOpacity = await tab.evaluate("Number(getComputedStyle(strip, '::after').opacity)");
+    await tab.waitFor(`(() => {
+      const cue = getComputedStyle(strip, '::after');
+      return cue.display !== 'none' && +cue.opacity > 0 && +cue.opacity < ${activeOpacity};
+    })()`, {timeout:1500});
     await tab.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:start.x,y:start.y,deltaX:-1,deltaY:60});
     await tab.waitFor('at() === 360');
     await tab.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:start.x,y:start.y,deltaX:2,deltaY:-60});

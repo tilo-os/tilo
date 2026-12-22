@@ -5557,6 +5557,8 @@ function dockMotion(surface, followDock) {
     if (event.type === 'pointerover' || event.type === 'focusin') {
       const lane = button.closest('.w-scroll.strip');
       if (lane && !lane.contains(event.relatedTarget) && !lane.hasAttribute('data-wave-room')) {
+        // Keyboard focus can arrive before the first resize notification.
+        if (lane.matches(shelf)) measureLane(lane);
         showPosition(lane, 900);
       }
     }
@@ -5729,53 +5731,51 @@ function dockMotion(surface, followDock) {
   // updates the marker even when the taskbar itself hasn't resized.
   const touch = win.matchMedia('(any-pointer: coarse)');
   const taskbar = '.w-chrome-body[data-reserve]:not(.rounded) .w-scroll.strip.across:has(.w-magnify)';
+  const shelf = '.w-chrome-body.rounded .w-scroll.strip:has(.w-magnify)';
   const sizes = new win.ResizeObserver(entries => {
     const lanes = new Set(entries.map(({target}) => target.closest('.w-scroll')));
-    for (const lane of lanes) {
-      if (!lane) continue;
-      const vertical = lane.querySelector('.w-drag-run[data-vertical]');
-      const span = vertical ? lane.clientHeight : lane.clientWidth;
-      const total = vertical ? lane.scrollHeight : lane.scrollWidth;
-      lane.toggleAttribute('data-touch-sort', touch.matches && span >= total);
-      if (lane.matches(taskbar)) {
-        // A few pixels of tile padding can extend past the last face.
-        const overflow = span > 0 && total - span > 4;
-        lane.toggleAttribute('data-taskbar-overflow', overflow);
-        if (overflow) {
-          lane.style.setProperty('--taskbar-span', span + 'px');
-          lane.style.setProperty('--taskbar-visible', span / total);
-        } else {
-          lane.style.removeProperty('--taskbar-span');
-          lane.style.removeProperty('--taskbar-visible');
-        }
+    for (const lane of lanes) if (lane) measureLane(lane);
+  });
+  function measureLane(lane) {
+    const vertical = !lane.classList.contains('across');
+    const span = vertical ? lane.clientHeight : lane.clientWidth;
+    const total = vertical ? lane.scrollHeight : lane.scrollWidth;
+    lane.toggleAttribute('data-touch-sort', touch.matches && span >= total);
+    // A few pixels of tile padding can extend past the last face.
+    const overflow = span > 0 && total - span > 4;
+    if (lane.matches(shelf)) {
+      lane.toggleAttribute('data-dock-overflow', overflow);
+      if (overflow) lane.style.setProperty('--dock-visible', span / total);
+      else lane.style.removeProperty('--dock-visible');
+    } else if (lane.matches(taskbar)) {
+      lane.toggleAttribute('data-taskbar-overflow', overflow);
+      if (overflow) {
+        lane.style.setProperty('--taskbar-span', span + 'px');
+        lane.style.setProperty('--taskbar-visible', span / total);
+      } else {
+        lane.style.removeProperty('--taskbar-span');
+        lane.style.removeProperty('--taskbar-visible');
       }
     }
-  });
+  }
   function observeLanes() {
     sizes.disconnect();
-    const selector = touch.matches ? taskbar + ', .w-scroll:has(.w-drag-run[data-reorder] .w-magnify)' : taskbar;
+    const docks = taskbar + ', ' + shelf;
+    const selector = touch.matches ? docks + ', .w-scroll:has(.w-drag-run[data-reorder] .w-magnify)' : docks;
     for (const lane of surface.querySelectorAll(selector)) {
       sizes.observe(lane);
       if (lane.firstElementChild) sizes.observe(lane.firstElementChild);
     }
   }
   touch.addEventListener('change', observeLanes);
-  // Measure the visible fraction once per gesture. The browser moves the
-  // thumb with the actual scroll offset, including during touch inertia.
+  // The resize observer measures the strip. Brighten its marker without
+  // reading layout on scroll, even while a trackpad fling is coasting.
   const indicators = new Map();
   function showPosition(lane, duration = 420) {
+    if (!lane.hasAttribute?.('data-dock-overflow')) return;
     const timer = indicators.get(lane);
     if (timer) win.clearTimeout(timer);
-    // A live shell patch can replace the strip's attributes mid-fling.
-    if (!timer || !lane.hasAttribute('data-scrolling')) {
-      if (!lane.matches?.('.w-chrome-body.rounded .w-scroll.strip:has(.w-magnify)')) return;
-      const across = lane.classList.contains('across');
-      const span = across ? lane.clientWidth : lane.clientHeight;
-      const total = across ? lane.scrollWidth : lane.scrollHeight;
-      if (!span || span >= total) return;
-      lane.style.setProperty('--dock-visible', span / total);
-      lane.toggleAttribute('data-scrolling', true);
-    }
+    lane.toggleAttribute('data-scrolling', true);
     indicators.set(lane, win.setTimeout(() => {
       lane.removeAttribute('data-scrolling');
       indicators.delete(lane);

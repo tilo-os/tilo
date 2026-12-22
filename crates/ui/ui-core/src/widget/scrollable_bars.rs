@@ -310,11 +310,26 @@ impl Scrollable {
     }
 
     pub(super) fn draw_scrollbars(&self, scene: &mut Scene, transform: Affine, theme: &Theme) {
-        let opacity = self.bar_opacity(theme);
-        let visible = self.show_scrollbar && opacity > 0.003;
-        if self.bar_visible_last_draw.replace(visible) && !visible {
+        let fade = self.bar_opacity(theme);
+        // Only the transient part needs a final damage frame. Counting
+        // the resting marker here would keep waking the compositor.
+        let bright = self.show_scrollbar && fade > 0.003;
+        if self.bar_visible_last_draw.replace(bright) && !bright {
             self.terminal_bar_damage.set(true);
         }
+        // A strip can end exactly between controls. Retain a quiet thumb
+        // when it overflows at rest, never just because a face grew.
+        let span = if self.horizontal_strip() {
+            self.viewport_w
+        } else {
+            self.viewport_h
+        };
+        let opacity = if self.strip && self.strip_rest > span + FIT_EPS {
+            0.45 + 0.55 * fade
+        } else {
+            fade
+        };
+        let visible = self.show_scrollbar && opacity > 0.003;
         for (index, (track, thumb, active)) in [
             (
                 self.vertical_track(),

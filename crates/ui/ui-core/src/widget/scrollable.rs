@@ -238,10 +238,10 @@ pub struct Scrollable {
     /// Visual-only dirty flag (bar fade/hover): triggers a redraw but,
     /// unlike [`Self::scroll_dirty`], no `apply_layout`.
     bar_dirty: bool,
-    /// Whether the last submitted scene contained a visible overlay bar.
-    /// This keeps one terminal frame alive to erase a fully faded bar.
+    /// Whether the last scene painted the transient part of an overlay bar.
+    /// This keeps one terminal frame alive to return to the resting state.
     bar_visible_last_draw: Cell<bool>,
-    /// Set by the frame that first omits a previously visible bar, then
+    /// Set by the frame that finishes fading a bar, then
     /// consumed by `mark_drawn` after its track damage is submitted.
     terminal_bar_damage: Cell<bool>,
     /// Theme setting sampled by the latest draw. It prevents a reduced-motion
