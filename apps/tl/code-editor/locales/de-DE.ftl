@@ -850,6 +850,9 @@ d-hedpejsd = Die Datei prüfen
     .w-a-folder-holds-no-text = A folder holds no text
 
 d-hedpejsd-entry = Entry
+d-ue56bnot = Die Datei prüfen
+    .doc = Prüft die geöffnete Datei und speichert die Diagnose in dieser Datei.
+    .w-a-folder-holds-no-text = Ein Ordner enthält keinen Text
 
 d-6jlaqqyx = Open a project folder
     .doc = Opens the folder `folder` as the project: each file and folder it holds, read as entries, and each file's bytes as its text.
@@ -943,7 +946,7 @@ d-5axs3ogs = Stopp
     .doc = Stopps the command that runs in the project now.
     .w-nothing-runs-in-the-project-now = Nothing runs in the project now
 
-d-v6rwio5m = Ausführen again
+d-v6rwio5m = Erneut ausführen
     .doc = Ausführens a command of the project's terminal again, as a person does from its history.
 
 d-v6rwio5m-run = Ausführen
@@ -1143,6 +1146,8 @@ d-se2ooaqw = Ausrücken line~present
 
 d-lmrtkaxd = Check~present
 
+d-f4ik5nnt = Datei prüfen~present
+
 d-jxe2rmpm = Speichern~present
 
 d-33j2f7gw = Speichern into~present
@@ -1198,20 +1203,21 @@ d-744hb56m = Projekt
     .w-terminal = Terminal
     .w-search-results = Suchen results
     .w-write-the-file = Write the file
-    .w-run-a-command-in-the-project = Ausführen a command in the project
+    .w-run-a-command-in-the-project = Einen Befehl im Projekt ausführen
+    .w-this-device-did-not-allow-the = Dieses Gerät hat den Start des Befehls nicht zugelassen
+    .w-couldn-t-start-the-command = Der Befehl konnte nicht gestartet werden: { $command_error }
     .w-run = Ausführen
-    .w-stop = Stopp
-    .w-clear = Clear
-    .w-no-command-has-run-in-the = No command has run in the project
-    .w-run-again = Ausführen again
+    .w-stop = Stoppen
+    .w-clear = Leeren
+    .w-run-again = Erneut ausführen
     .w-open-a-terminal = Ein Terminal öffnen
     .w-line = Zeile
-    .w-unsaved-changes = Ungespeichert changes
-    .w-1-problem = 1 problem
-    .w-problems-2 = { $len } problems
+    .w-unsaved-changes = Ungespeicherte Änderungen
+    .w-1-problem = 1 Problem
+    .w-problems-2 = { $len } Probleme
     .w-try-again = Erneut versuchen
-    .w-ln-col = Ln { $value }, Col { $value2 }
-    .w-suggestions = Vorschlagenions
+    .w-ln-col = Zeile { $value }, Spalte { $value2 }
+    .w-suggestions = Vorschläge
     .w-definitions = Definitions
     .w-go-to-line = Zu Zeile springen
     .w-zoom-in = Vergrößern
@@ -1274,7 +1280,7 @@ d-744hb56m = Projekt
     .w-show-this-reference = Diese Übersicht anzeigen
 
 d-6jwzz6bh = Explorer footer
-    .w-a-project-in-the-workspace-alone = A project in the workspace alone
+    .w-stored-in-this-workspace = In diesem Arbeitsbereich gespeichert
     .w-outline = Gliederung ({ $len })
     .w-changed = { $len } geändert
     .w-refresh-git = Git aktualisieren
@@ -1287,7 +1293,7 @@ d-7yzd7qdh = Probleme panel
     .w-line-column = line { $value }, column { $value2 }
 
 d-2lxnmz5v = Suchen panel
-    .w-stop = Stopp
+    .w-stop = Stoppen
     .w-match-case = Groß-/Kleinschreibung
     .w-whole-word = Ganzes Wort
     .w-replace-across-project = Im gesamten Projekt ersetzen
@@ -1338,10 +1344,11 @@ d-bbheeez5 = Dateiansicht
     .w-zoom-out = Verkleinern
     .w-actual-size = Originalgröße
     .w-run-a-command-in-the-project = Einen Befehl im Projekt ausführen
+    .w-this-device-did-not-allow-the = Dieses Gerät hat den Start des Befehls nicht zugelassen
+    .w-couldn-t-start-the-command = Der Befehl konnte nicht gestartet werden: { $command_error }
     .w-run = Ausführen
     .w-stop = Anhalten
     .w-clear = Leeren
-    .w-no-command-has-run-in-the = Im Projekt wurde noch kein Befehl ausgeführt
     .w-run-again = Erneut ausführen
     .w-open-a-terminal = Terminal öffnen
     .w-unsaved-changes = Ungespeicherte Änderungen
@@ -1396,7 +1403,7 @@ d-seqze3hc = Dateis
     .w-no-files-yet = Noch keine Dateien
 
 d-erf5uzfi = Commands
-    .w-no-command-has-run-in-the = No command has run in the project
+    .w-no-command-has-run-in-the = In diesem Projekt wurde noch kein Befehl ausgeführt
 
 d-ynyb6yyr = Command view
     .w-ran-in = Ran in
@@ -1651,3 +1658,11 @@ d-6sjegenm = Git-Änderungen
     .w-line = Zeile { $value }: { $kind }
 
 d-hnh3db2v = Eintragsvorschau
+
+d-w2yvkadf = Ausführen
+    .doc = Führt den Befehl aus. Wenn er nicht starten kann, bleibt er im Eingabefeld.
+    .w-type-a-command-to-run = Einen Befehl eingeben
+
+d-w2yvkadf-command = Befehl
+
+d-dafjppos = Befehl ausführen~present

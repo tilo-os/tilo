@@ -1180,7 +1180,14 @@ fn count_of(line: Text, piece: Text) -> Int {
 /// the file, the editor's own otherwise.
 action check(p: Project, entry: Entry) (icon: .check, label: "Check the file") {
     require entry.kind == .file "A folder holds no text"
-    ensure_server(p, entry)
+    check_file(entry)
+}
+
+/// Check the open file and record diagnostics on that file.
+action check_file(entry: Entry) (icon: .check, label: "Check the file") {
+    require entry.kind == .file "A folder holds no text"
+    ensure_server(project, entry)
+    let p = project
     let digest = fingerprint(entry.text)
     entry.checked = digest
     if has_server(p, entry) {
@@ -1497,30 +1504,7 @@ action import_dropped(p: Project, files: List<File>) (icon: .file_plus, label: "
 action run(p: Project, command: Text, cwd: Text = "") uses time (icon: .play, label: "Run") {
     require command.trim() != "" "Type a command to run"
     let here = if cwd != "" { cwd } else if p.folder != "" { p.folder } else { "~" }
-    match engine.start(
-        "run",
-        json.encode(RunAsk(command: command, cwd: here)),
-        done: j -> ran(p, j),
-        progress: j -> ran(p, j),
-    ) {
-        .ok(job) => {
-            let made = p.commands.insert(
-                Command(
-                    command: command,
-                    cwd: here,
-                    started: now,
-                    output: "",
-                    job: job,
-                    state: "running",
-                ),
-            )
-            made
-            p.trouble = ""
-        }
-        .err(why) => {
-            p.trouble = "Couldn’t run the command: {why}"
-        }
-    }
+    run_(p, here, command)
 }
 
 /// Stops the command that runs in the project now.
@@ -1573,6 +1557,18 @@ action run_(p: Project, cwd: Text, command: Text) uses time {
         .err(why) => {
             p.trouble = why
         }
+    }
+}
+
+/// Submit the terminal field, keeping the command available to edit if it cannot start.
+action submit_command(p: Project, command: Text) uses time (icon: .play, label: "Run") {
+    require command.trim() != "" "Type a command to run"
+    run(p, command)
+    window_state("command_error", p.trouble)
+    if p.trouble == "" {
+        window_state("typed", "")
+    } else {
+        p.trouble = ""
     }
 }
 
@@ -2424,7 +2420,7 @@ view project(p: Project) {
     state opened: Option<Entry> = p.files.filter(e -> e.kind == .file).first()
     // What stands under the code: problems, git changes, terminal, or search results.
     state panel: Text = "problems"
-    // The line the page's go-to row holds, counted from 1 as the status line shows it.
+    // The line the page's go-to row holds, counted from 1 as the gutter shows it.
     state goto: Text = ""
     // Command palette and keyboard shortcuts reference dialogs.
     state palette: Bool = false
@@ -2435,6 +2431,7 @@ view project(p: Project) {
         p,
         p.files,
         opened: opened,
+        wide: true,
         parent: e -> e.parent,
         depth: e -> .some(depth_of(e)),
         branch: e -> e.kind == .folder,
@@ -2490,9 +2487,18 @@ view explorer_footer(p: Project, opened: Option<Entry>) {
     stack(gap: .related) {
         if let e = opened {
             let syms = symbols_in(e)
-            if not syms.is_empty() {
+            // Leave space for the files even with a long outline or large type.
+            if not syms.is_empty() and (space.height < 44.0 or syms.len() > 4) {
+                ui.MenuButton("Outline ({syms.len()})", icon: .code, role: .plain) {
+                    for sym in syms {
+                        ui.MenuItem(sym.words, icon: .code) {
+                            on choose: reveal_line(e, sym.line, 0)
+                        }
+                    }
+                }
+            } else if not syms.is_empty() {
                 ui.Section("Outline ({syms.len()})") {
-                    for sym in syms.take(40) {
+                    for sym in syms {
                         ui.ListRow(title: sym.words, meta: ":{sym.line + 1}", icon: .code) {
                             on activate: reveal_line(e, sym.line, 0)
                         }
@@ -2529,7 +2535,7 @@ view explorer_footer(p: Project, opened: Option<Entry>) {
             text(p.trouble, role: .caption, secondary: true)
         }
         text(
-            if p.folder != "" { p.folder } else { "A project in the workspace alone" },
+            if p.folder != "" { p.folder } else { "Stored in this workspace" },
             role: .caption,
             secondary: true,
         )
@@ -2558,7 +2564,7 @@ template view file_page(
         }
     } else {
         let segments = path_of(e).split("/").filter(s -> s != "")
-        stack(gap: .group) {
+        stack(gap: .section) {
             stack(gap: .tight) {
                 file_head(p, e, panel, goto, palette, help)
                 if segments.len() > 1 {
@@ -2629,7 +2635,7 @@ template view file_code(p: Project, e: Entry) {
         } else if e.language == "Dockerfile" {
             .dockerfile
         } else if e.language == "Git" { .git } else { .plain_text },
-        min_lines: 18,
+        min_lines: if space.height < 42.0 { 12 } else if space.height < 52.0 { 20 } else { 26 },
         placeholder: "Write the file",
     )
 }
@@ -2645,9 +2651,10 @@ template view file_head(
     help: State<Bool>,
 ) {
     state replace_with: Text = ""
+    state jumping: Bool = false
     let dirty = e.text != e.written
     let git_st = git_status_of(p, e)
-    row(gap: .related, align: .center, wrap: true) {
+    row(gap: if space.compact { .tight } else { .related }, align: .center, wrap: true) {
         ui.EditableLabel(bind: e.name, min: 4rem)
         if git_st != "" {
             ui.Badge("Git {git_st}", tone: if git_st == "?" { .info } else { .warning })
@@ -2694,7 +2701,7 @@ template view file_head(
                 on choose: toggle_comment(e, p.answer_line)
             }
             ui.MenuItem("Check the file", icon: .check) {
-                on choose: check(p, e)
+                on choose: check_file(e)
             }
             ui.MenuItem("Suggest", icon: .code, key: "Ctrl+Space") {
                 on choose: complete(p, e, p.answer_line, p.answer_column)
@@ -2705,14 +2712,17 @@ template view file_head(
             ui.MenuItem("Go to definition", icon: .locate_fixed, key: "F12") {
                 on choose: definition(p, e, p.answer_line, p.answer_column)
             }
+            if space.compact {
+                ui.MenuItem("Keyboard shortcuts", icon: .circle_help, key: "?") {
+                    on choose: set(help, true)
+                }
+            }
             for place in symbols_in(e) {
                 ui.MenuItem(place.words, icon: .code) {
                     on choose: reveal_line(e, place.line, 0)
                 }
             }
         }
-    }
-    row(gap: .related, align: .center, wrap: true) {
         // The window's search is the file's find: what it finds is replaced from here.
         if p.search_text != "" {
             ui.TextInput(bind: replace_with, placeholder: "Replace with", min: 10rem) {
@@ -2722,11 +2732,27 @@ template view file_head(
                 on press: replace_in_file(e, p.search_text, replace_with)
             }
         }
-        ui.TextInput(bind: goto, placeholder: "Line", min: 6rem, key: "Ctrl+G") {
-            on submit: reveal_line(e, (goto.to_int() ?? 1) - 1, 0)
-        }
-        ui.Button("Go to line", icon: .arrow_right) {
-            on press: reveal_line(e, (goto.to_int() ?? 1) - 1, 0)
+        spacer()
+        if jumping {
+            ui.TextInput(bind: goto, placeholder: "Line", min: 4rem, autofocus: true) {
+                on submit: reveal_line(e, (goto.to_int() ?? 1).max(1) - 1, 0)
+                    .then(set(jumping, false))
+                on cancel: set(jumping, false)
+            }
+            ui.Button("Go to line", icon: .arrow_right, icon_only: true, role: .plain) {
+                on press: reveal_line(e, (goto.to_int() ?? 1).max(1) - 1, 0)
+                    .then(set(jumping, false))
+            }
+        } else {
+            ui.Button(
+                "Go to line",
+                icon: .locate_fixed,
+                icon_only: true,
+                role: .plain,
+                key: "Ctrl+G",
+            ) {
+                on press: set(goto, "").then(set(jumping, true))
+            }
         }
         ui.MenuButton("Panel", icon: .panel_bottom, icon_only: true) {
             ui.MenuItem("Problems", icon: .triangle_alert, checked: panel == "problems") {
@@ -2751,20 +2777,22 @@ template view file_head(
         ui.Button("Commands", icon: .terminal, icon_only: true, role: .plain, key: "Ctrl+Shift+P") {
             on press: set(palette, true)
         }
-        ui.Button(
-            "",
-            icon: .circle_help,
-            icon_only: true,
-            role: .plain,
-            accessible_name: std.say("Keyboard shortcuts"),
-            keys: ["?"],
-        ) {
-            on press: set(help, true)
+        if not space.compact {
+            ui.Button(
+                "",
+                icon: .circle_help,
+                icon_only: true,
+                role: .plain,
+                accessible_name: std.say("Keyboard shortcuts"),
+                keys: ["?"],
+            ) {
+                on press: set(help, true)
+            }
         }
         ui.SearchButton()
         // The code's own text size, as the person chose it: the menu reads the setting and each
         // item is the action the same key runs.
-        ui.MenuButton(zoom_said(p), icon: .zoom_in, role: .plain) {
+        ui.MenuButton(zoom_said(p), icon: .zoom_in, icon_only: space.compact, role: .plain) {
             ui.MenuItem("Zoom in", icon: .zoom_in, key: "Ctrl+=") {
                 on choose: zoom_in(p)
             }
@@ -2848,13 +2876,18 @@ view git_diff_panel(p: Project, e: Entry) {
 view problems_panel(p: Project, e: Entry) {
     let problems = file_problems(p, e)
     if problems.is_empty() {
-        ui.EmptyState(
-            if e.checked == "" { "This file has not been checked yet" } else { problems_said(e) },
-            icon: .check,
-            action: "Check the file",
-            inline: true,
-        ) {
-            on act: check(p, e)
+        row(gap: .related, align: .center, wrap: true) {
+            text(
+                if e.checked == "" {
+                    "This file has not been checked yet"
+                } else { problems_said(e) },
+                role: .caption,
+                secondary: true,
+            )
+            spacer()
+            ui.Button("Check the file", icon: .check, role: .plain, size: .small) {
+                on press: check_file(e)
+            }
         }
     } else {
         text("{problems_said(e)}, by {e.source}", role: .caption, secondary: true)
@@ -2883,14 +2916,15 @@ view problems_panel(p: Project, e: Entry) {
 /// done with again. Escape leaves the command line and puts the keyboard back on the code.
 view terminal_panel(p: Project, panel: State<Text>) {
     state typed: Text = ""
+    state command_error: Text = ""
     stack(gap: .related) {
         row(gap: .related, align: .center) {
             ui.TextInput(bind: typed, placeholder: "Run a command in the project") {
-                on submit(cmd): run(p, cmd).then(set(typed, ""))
+                on submit(cmd): submit_command(p, cmd)
                 on cancel: set(panel, "")
             }
             ui.Button("Run", icon: .play) {
-                on press: run(p, typed).then(set(typed, ""))
+                on press: submit_command(p, typed)
             }
             ui.Button("Stop", icon: .square) {
                 on press: stop(p)
@@ -2902,9 +2936,17 @@ view terminal_panel(p: Project, panel: State<Text>) {
                 on press: open_terminal(p)
             }
         }
-        if p.commands.is_empty() {
-            ui.EmptyState("No command has run in the project", icon: .terminal, inline: true)
-        } else {
+        if command_error != "" {
+            text(
+                if command_error.contains("Permission denied") {
+                    "This device did not allow the command to start"
+                } else {
+                    "Couldn’t start the command: {command_error}"
+                },
+                role: .caption,
+            )
+        }
+        if not p.commands.is_empty() {
             for c in p.commands {
                 ui.DisclosureRow(title: "$ {c.command}", side: command_said(c)) {
                     ui.CodeEditor(
@@ -3036,12 +3078,15 @@ template view status_line(p: Project, e: Entry, panel: State<Text>) {
                 }
             }
         }
-        spacer()
-        text("Ln {p.answer_line + 1}, Col {p.answer_column + 1}", role: .caption, secondary: true)
     }
     let offered = suggestions(p)
     if not offered.is_empty() {
         ui.Section("Suggestions") {
+            text(
+                "Ln {p.answer_line + 1}, Col {p.answer_column + 1}",
+                role: .caption,
+                secondary: true,
+            )
             for item in offered.take(8) {
                 ui.ListRow(title: item.label, secondary: item.detail, icon: .code) {
                     on activate: accept_completion(p, e, item.label, item.insert)
@@ -3081,7 +3126,7 @@ view file_view(e: Entry) {
     ui.NavShell(content_kind: .page, title: e.name) {
         content: {
             ui.Scroll(fill_height: true) {
-                page {
+                page(full) {
                     file_page(p, e, panel, goto, palette, help)
                 }
             }
@@ -3137,7 +3182,7 @@ view command_palette_sheet(
                 }
                 if q == "" or "check".contains(q) or "lint".contains(q) {
                     ui.ListRow(title: "Check file", icon: .check) {
-                        on activate: check(p, e).then(set(open, false))
+                        on activate: check_file(e).then(set(open, false))
                     }
                 }
                 if q == "" or "comment".contains(q) {

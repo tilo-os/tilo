@@ -29,11 +29,22 @@
       ]
     },
     {
+      "id": "go-to-line",
+      "said": "Jump to the second line with the keyboard and return to the code",
+      "ops": [
+        { "chord": ["Control", "g"] },
+        { "wait_for": "Line" },
+        { "type": "2" },
+        { "key": "Enter" },
+        { "must_not": ["Line"] }
+      ]
+    },
+    {
       "id": "check",
       "said": "Check the file and read its problems",
       "ops": [
         { "press": { "tl": "Check the file" } },
-        { "wait_for": "Problems" }
+        { "wait_for": "No problems in this file" }
       ]
     },
     {
@@ -49,14 +60,17 @@
     },
     {
       "id": "run-a-command",
-      "said": "Run a command in the project and read what it answered",
+      "said": "A denied command stays editable with the reason beside it",
       "ops": [
         { "press": { "tl": "Panel" } },
         { "wait_for": "Terminal" },
         { "press": { "tl": "Terminal" } },
-        { "wait_for": "Run" },
-        { "press": { "tl": "Run" } },
-        { "wait_for": "Stop" }
+        { "wait_for": "Run a command in the project" },
+        { "click": "Run a command in the project" },
+        { "type": "echo ready" },
+        { "key": "Enter" },
+        { "wait_for": "This device did not allow the command to start" },
+        { "wait_for": "echo ready" }
       ]
     },
     {

@@ -624,6 +624,7 @@ template view tree<R, T>(
     path: (T) -> Text,
     tools: View,
     shows_collection: Bool = false,
+    wide: Bool = false,
     below: View,
     above: List<Filter<T>> = [],
     head: (Option<T>) -> View,
@@ -640,7 +641,7 @@ template view tree<R, T>(
     // A reading column: wide, the tree docks beside the page it opens; narrow, the tree is the
     // window's first screen and the page is pushed in front of it, with the way back to it.
     ui.NavShell(
-        content_kind: .reading,
+        content_kind: if wide { .page } else { .reading },
         sidebar_title: meta(of).title,
         title: if let x = opened { path(x) },
     ) {
@@ -724,8 +725,14 @@ template view tree<R, T>(
                     // The page is the view's: `doc` gives its blocks as one stack at the page's
                     // own rhythm, so a heading keeps its content a step under it and more room
                     // under the block over it.
-                    page {
-                        doc
+                    if wide {
+                        page(full) {
+                            doc
+                        }
+                    } else {
+                        page {
+                            doc
+                        }
                     }
                 }
             } else if shows_collection {

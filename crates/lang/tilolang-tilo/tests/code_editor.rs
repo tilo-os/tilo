@@ -401,14 +401,11 @@ mod cases {
                 crate::common::dump(window.tree())
             );
         }
-        // Go to line puts the keyboard in the line field.
         assert_eq!(
-            node_with(window.tree(), "ui.TextInput", "placeholder", "Line")
-                .and_then(|node| node.props.get("key"))
-                .and_then(Value::as_text),
-            Some("Ctrl+G"),
-            "the line field answers to Ctrl+G"
+            control_key(window.tree(), "ui.Button", "Go to line").as_deref(),
+            Some("Ctrl+G")
         );
+        assert!(node_with(window.tree(), "ui.TextInput", "placeholder", "Line").is_none());
     }
 
     /// The comment toggle and the line commands work on the line the caret is on.
@@ -461,7 +458,13 @@ mod cases {
         main: &ResourceRef,
         window: &mut tilolang_runtime::ViewInstance,
     ) {
-        // Go to line shows the line the field holds.
+        let open = node_with(window.tree(), "ui.Button", "label", "Go to line")
+            .expect("the page offers Go to line")
+            .key
+            .clone();
+        window.fire(&open, "press").expect("open the line field");
+        window.poll_patches().expect("draw the line field");
+        assert!(node_with(window.tree(), "ui.TextInput", "placeholder", "Line").is_some());
         let goto = editor
             .app
             .meta()
@@ -1461,8 +1464,8 @@ mod cases {
                 .map(|t| text_prop(t, "value"))
                 .collect::<Vec<_>>();
             assert!(
-                status.iter().any(|s| s.contains("Ln 1")),
-                "the status line says where the caret is: {status:?}"
+                status.iter().any(|s| s == "UTF-8"),
+                "the status line shows the file encoding: {status:?}"
             );
         }
 
