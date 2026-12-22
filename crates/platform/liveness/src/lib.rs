@@ -1414,18 +1414,8 @@ mod tests {
     fn capture_revisits_a_thread_left_alone_once_it_waits() {
         install_capture_handler();
         let _one = ONE_DUMP_AT_A_TIME.lock();
-        let (ready_tx, ready) = std::sync::mpsc::channel();
-        let (release_tx, release) = std::sync::mpsc::channel::<()>();
-        let worker = std::thread::spawn(move || {
-            ready_tx.send(gettid()).unwrap();
-            let _ = release.recv();
-        });
-        let tid = tilo_test_env::recv("the worker's thread id", &ready);
-        tilo_test_env::wait_until("the worker to wait in a system call", || {
-            why_not_interruptible(tid).is_none()
-                && std::fs::read_to_string(format!("/proc/self/task/{tid}/syscall"))
-                    .is_ok_and(|syscall| syscall.trim() != "running")
-        });
+        let (tids, releases, workers) = parked_threads("revisit", 1, || {});
+        let tid = *tids.first().expect("a parked thread");
         // Left alone at first, as one in a page fault is: revisited as the dump waits.
         let ask = capture::Ask::new(&[tid]);
         let mut left_alone = vec![(tid, "it was blocked outside a system call".into())];
@@ -1438,8 +1428,10 @@ mod tests {
             tilo_test_env::hang_deadline(),
         );
         let frames = ask.frames(tid);
-        drop(release_tx);
-        worker.join().unwrap();
+        drop(releases);
+        for worker in workers {
+            worker.join().unwrap();
+        }
         assert!(left_alone.is_empty(), "never revisited: {left_alone:?}");
         assert!(
             frames.is_some_and(|frames| frames.contains("recv")),
@@ -1525,9 +1517,11 @@ mod tests {
         let tids: Vec<i32> = (0..count)
             .map(|_| tilo_test_env::recv("a parked thread's id", &ready))
             .collect();
+        // A running sender is safe to interrupt too, even while it is still
+        // waking the reader of its tid. Wait for sleep before sampling recv.
         for &tid in &tids {
             tilo_test_env::wait_until("the thread to block in its recv", || {
-                why_not_interruptible(tid).is_none()
+                report(tid, String::new()).state == "S" && why_not_interruptible(tid).is_none()
             });
         }
         (tids, releases, workers)
@@ -1605,27 +1599,15 @@ mod tests {
     #[test]
     fn another_threads_stack_is_captured_through_the_signal() {
         install_capture_handler();
-        let (parked, release) = std::sync::mpsc::channel::<()>();
-        let (ready_tx, ready) = std::sync::mpsc::channel::<i32>();
-        let worker = std::thread::Builder::new()
-            .name("liveness-probe".into())
-            .spawn(move || {
-                ready_tx.send(gettid()).unwrap();
-                let _ = release.recv();
-            })
-            .unwrap();
-        let tid = ready.recv().unwrap();
-        // Only a thread blocked in a system call is interrupted: wait until
-        // the worker is asleep in its `recv`, not still on its way there.
-        tilo_test_env::wait_until("the worker to block in its recv", || {
-            why_not_interruptible(tid).is_none()
-        });
+        let (_, releases, workers) = parked_threads("liveness", 1, || {});
         let threads = dump_threads();
-        drop(parked);
-        worker.join().unwrap();
+        drop(releases);
+        for worker in workers {
+            worker.join().unwrap();
+        }
         let probe = threads
             .iter()
-            .find(|thread| thread.name == "liveness-probe")
+            .find(|thread| thread.name == "liveness-0")
             .expect("the parked thread is listed");
         assert!(
             probe.backtrace.contains("recv"),
