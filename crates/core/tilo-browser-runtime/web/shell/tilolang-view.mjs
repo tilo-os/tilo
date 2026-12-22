@@ -1578,12 +1578,26 @@ function distinguishPrompts(rail) {
   for (const button of rail.children) {
     const text = promptText.get(button);
     let title = promptLabel(text);
-    const start = text.lastIndexOf(' ', 16), end = shared.get(text);
-    if (start > 0 && end - start >= 12) {
-      const preview = promptLabel(text.slice(0, start) + ' … ' + text.slice(end + 1, end + 162));
-      if (text.length > 160) title = preview;
-      if (button.dataset.preview !== preview) button.dataset.preview = preview;
-    } else button.removeAttribute('data-preview');
+    const end = shared.get(text);
+    // Leave space for the distinguishing word. A short suffix such as
+    // a version number leaves more room for context, especially in the
+    // two-line picker. Avoid an ellipsis that saves only a few letters.
+    const preview = budget => {
+      const suffix = text.slice(end + 1, end + 162);
+      const start = text.lastIndexOf(' ', Math.max(16, budget - suffix.length - 3));
+      if (start <= 0 || end - start < 12) return;
+      return promptLabel(text.slice(0, start) + ' … ' + suffix);
+    };
+    const margin = end && preview(32);
+    if (margin) {
+      if (text.length > 160) title = margin;
+      if (button.dataset.preview !== margin) button.dataset.preview = margin;
+      const compact = preview(52) ?? title;
+      if (button.dataset.pickerPreview !== compact) button.dataset.pickerPreview = compact;
+    } else {
+      button.removeAttribute('data-preview');
+      button.removeAttribute('data-picker-preview');
+    }
     if (button.getAttribute('aria-label') !== title) button.setAttribute('aria-label', title);
   }
 }
@@ -9445,10 +9459,31 @@ export function mountTilolangApp({
           pane.scrollTo({top, behavior:smooth ? 'smooth' : 'instant'});
           return smooth;
         };
+        // Page through questions without moving the transcript. Compact
+        // rows can wrap, so measure only the neighbours on this page.
+        const pagePrompts = (lane, direction, from) => {
+          const room = lane.clientHeight;
+          const start = from.offsetTop;
+          let target = from;
+          for (;;) {
+            const next = lane.children[Number(target.dataset.prompt) + direction];
+            if (!next) break;
+            const span = direction > 0 ? next.offsetTop + next.offsetHeight - start :
+              start + from.offsetHeight - next.offsetTop;
+            if (target !== from && span > room) break;
+            target = next;
+          }
+          const top = target.offsetTop;
+          const bottom = top + target.offsetHeight;
+          const desired = lane.scrollTop + top - start;
+          lane.scrollTop = Math.min(top, Math.max(bottom - room, desired));
+          target.focus({preventScroll:true});
+          return true;
+        };
         const readPrompt = event => {
           if (event.target.parentElement !== rail) return;
           if (event.type === 'keydown') {
-            if (event.key !== 'Escape') return navigateStrip(event, rail, 'button', true);
+            if (event.key !== 'Escape') return navigateStrip(event, rail, 'button', true, false, pagePrompts);
             event.preventDefault();
           }
           if (rail.hasAttribute('data-open')) {

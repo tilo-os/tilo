@@ -3532,7 +3532,7 @@ button.w-change-mark {
         -webkit-box-orient: vertical;
         overflow: hidden;
       }
-      &[data-preview]::after { content: attr(data-preview); }
+      &[data-picker-preview]::after { content: attr(data-picker-preview); }
       &[aria-current] {
         color: var(--tilo-accent-ink);
         background: var(--tilo-selected);

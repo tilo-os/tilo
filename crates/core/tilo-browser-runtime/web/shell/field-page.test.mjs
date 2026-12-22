@@ -11322,7 +11322,8 @@ test('compact Assistant lets a reader revisit a question beside a document while
     window.show = (suffix='') => app.setReading('thread',
       '<main class="w-nav-main"><div class="w-docked" style="width:320px;height:500px;flex:none">' +
       '<div class="w-docked-content"><div class="w-vlist" data-questions="Fragen" data-follow-end="true">' +
-      Array.from({length:12},(_,i)=>'<div class="w-msg" data-mine="1"><article class="w-reading">Plan '+i+'</article></div>' +
+      Array.from({length:12},(_,i)=>'<div class="w-msg" data-mine="1"><article class="w-reading">' +
+        (i % 2 ? 'Draft a short release update for the team ' : 'Plan ')+i+'</article></div>' +
         '<div class="w-msg" data-agent="1" style="min-height:400px">Reply '+i+(i===11?suffix:'')+'</div>').join('') +
       '</div><div class="w-history-jump"><button class="w-btn" data-jump="latest">Zum Neuesten</button></div></div>' +
       '<div class="w-docked-foot"><textarea class="w-rich-input" data-k="draft">My draft</textarea></div></div></main>');
@@ -11356,6 +11357,19 @@ test('compact Assistant lets a reader revisit a question beside a document while
   assert.notEqual(opened[2], closed[2]);
   assert.deepEqual(await tab.evaluate(`[toggle.textContent, rail.ariaLabel, rail.scrollWidth <= rail.clientWidth,
     rail.getBoundingClientRect().bottom <= toggle.getBoundingClientRect().top]`), ['Fragen','Fragen',true,true]);
+  assert.ok(await tab.evaluate("getComputedStyle(rail.children[1],'::after').content.includes('update for the team 1')"));
+  const page = async key => {
+    await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key,code:key});
+    return tab.evaluate(`(()=>{
+      const box = rail.getBoundingClientRect(), focus = document.activeElement;
+      const row = focus.getBoundingClientRect();
+      return row.top >= box.top && row.bottom <= box.bottom ? [...rail.children].indexOf(focus) : -1;
+    })()`);
+  };
+  const next = await page('PageDown');
+  assert.ok(next > 1 && next < 11);
+  assert.equal(await page('PageUp'), 0);
+  assert.deepEqual(await transcript(), opened);
   await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
   assert.ok(await tab.evaluate("!rail.offsetWidth && document.activeElement === toggle"));
   assert.deepEqual(await transcript(), closed);
