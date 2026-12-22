@@ -29,7 +29,7 @@ def required_files(profile: str) -> tuple[str, ...]:
 
 
 def stage(profile: str, source: Path, root: Path) -> Path:
-    return select_files(profile, required_files(profile), source, root)
+    return select_files(profile, required_files(profile), [source], root)
 
 
 def linked(info: os.stat_result) -> bool:
@@ -39,20 +39,13 @@ def linked(info: os.stat_result) -> bool:
     )
 
 
-def select_files(profile: str, names: tuple[str, ...], source: Path, root: Path) -> Path:
-    destination = root / profile
-    if destination.exists() or destination.is_symlink():
-        raise ValueError(f"already staged at {destination}, move it aside before replacing it")
+def driver_files(source: Path, root: Path, wanted: dict[str, str]):
     if not source.is_dir() or linked(source.lstat()):
         raise ValueError(f"expected a driver directory at {source}")
 
     if root.resolve().is_relative_to(source.resolve()):
         raise ValueError("choose an output directory outside the driver directory")
 
-    # One Windows export can contain the same firmware in several driver
-    # packages. Compare their contents before accepting a shared filename.
-    wanted = {name.casefold(): name for name in names}
-    found = {}
     for directory, children, files in os.walk(source, onerror=raise_walk_error):
         for child in children:
             path = Path(directory) / child
@@ -66,23 +59,65 @@ def select_files(profile: str, names: tuple[str, ...], source: Path, root: Path)
             info = path.lstat()
             if not stat.S_ISREG(info.st_mode) or not info.st_size or linked(info):
                 raise ValueError(f"expected a nonempty regular file at {path}")
+            yield name, path
+
+
+def select_files(profile: str, names: tuple[str, ...], sources: list[Path], root: Path) -> Path:
+    destination = root / profile
+    if destination.exists() or destination.is_symlink():
+        raise ValueError(f"already staged at {destination}, move it aside before replacing it")
+    # One Windows export can contain the same firmware in several driver
+    # packages. Compare their contents before accepting a shared filename.
+    wanted = {name.casefold(): name for name in names}
+    found = {}
+    packages = []
+    for source in sources:
+        package = set()
+        for name, path in driver_files(source, root, wanted):
+            package.add(name)
             found.setdefault(name, []).append(path)
+        packages.append(package)
+
+    # Report all conflicting packages together. Never choose a version by
+    # filename order, modification time or the order of --source arguments.
+    problems = []
     missing = set(names) - found.keys()
     if missing:
-        raise ValueError("missing firmware: " + ", ".join(sorted(missing)))
+        problems.append("missing firmware: " + ", ".join(sorted(missing)))
+
+    # Don't accidentally assemble a DSP and its device tree from separate
+    # selections. The package release still needs to be checked on the laptop.
+    for dsp in ("adsp", "cdsp"):
+        image = f"qc{dsp}8380.mbn"
+        for tree in (f"{dsp}_dtbs.elf", f"{dsp}_dtb.mbn"):
+            pair = {image, tree}
+            if pair <= found.keys() and not any(pair <= package for package in packages):
+                problems.append(f"select one driver folder containing both {image} and {tree}")
 
     with tempfile.TemporaryDirectory(dir=root) as scratch:
         staged = Path(scratch) / profile
         staged.mkdir(mode=0o700)
         hashes = {}
-        for name in names:
-            first, *copies = found[name]
+        for name, paths in sorted(found.items()):
+            first, *copies = sorted(paths)
             data = first.read_bytes()
-            for other in copies:
-                if other.read_bytes() != data:
-                    raise ValueError(f"choose one driver revision for {name}: {first} and {other}")
+            if any(other.read_bytes() != data for other in copies):
+                problems.append(f"choose one driver revision for {name}")
+                continue
             (staged / name).write_bytes(data)
             hashes[name] = hashlib.sha256(data).hexdigest()
+        if problems:
+            folders = {}
+            for name, paths in found.items():
+                for path in paths:
+                    folders.setdefault(path.parent, set()).add(name)
+            if folders:
+                problems.append("Driver folders containing requested files:")
+                for folder, files in sorted(folders.items()):
+                    problems.append(f"  {folder}  ({', '.join(sorted(files))})")
+                problems.append("Run the collector with --source FOLDER for each driver package "
+                                "from the same release on this laptop.")
+            raise ValueError("\n".join(problems))
         manifest = {"schema_version": 1, "profile": profile, "files": hashes}
         (staged / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         staged.rename(destination)
@@ -92,15 +127,16 @@ def select_files(profile: str, names: tuple[str, ...], source: Path, root: Path)
 def collect(profile: str, names: tuple[str, ...]):
     """Entry point for the portable archive. No profile selection on the laptop."""
     parser = argparse.ArgumentParser(description=f"Collect local firmware for {profile}")
-    parser.add_argument("--source", type=Path, help="use a driver export instead of the Windows Driver Store")
+    parser.add_argument("--source", type=Path, action="append", metavar="FOLDER",
+                        help="use a driver export or repeat for selected driver folders from this laptop")
     args = parser.parse_args()
-    source = args.source
-    if source is None:
+    sources = args.source
+    if not sources:
         if os.name != "nt" or not os.environ.get("SystemRoot"):
             parser.error("run on the Windows laptop or select a driver export with --source")
-        source = Path(os.environ["SystemRoot"]) / "System32/DriverStore/FileRepository"
+        sources = [Path(os.environ["SystemRoot"]) / "System32/DriverStore/FileRepository"]
     try:
-        output = select_files(profile, names, source, Path(sys.argv[0]).resolve().parent)
+        output = select_files(profile, names, sources, Path(sys.argv[0]).resolve().parent)
     except (ValueError, OSError) as error:
         parser.exit(1, f"Cannot collect firmware for {profile}: {error}\n")
     print(f"Copy this folder to the private builder: {output}")

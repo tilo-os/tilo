@@ -587,9 +587,20 @@ if ($LASTEXITCODE -ne 0) { throw "Driver export failed. Stop here." }
 
 Return to the regular window in the collector folder. Run the same
 collector with `--source "$env:USERPROFILE\TiloDrivers"` added. Keep the
-full export on the laptop. If a filename has conflicting versions, select
-a single matching driver release in a separate folder and use that as
-`--source`. Keep each DSP with its device tree.
+full export on the laptop.
+
+If several versions conflict, the collector lists the affected files and
+their folders. Check the driver release on this laptop. Select the matching
+folders together by repeating `--source` once per folder. For example, replace
+the two paths below with the folders that cover all the requested files.
+
+```powershell
+py -3 -I .\collect-x1e80100-dell-latitude-7455.pyz --source "C:\path\to\audio" --source "C:\path\to\other"
+```
+
+Keep each DSP and its device tree in the same selection. The collector checks
+for conflicting copies but cannot tell which release is installed. If you're
+unsure which folders match, stop before building an image.
 
 If you already have a private export on the builder, skip the collector
 and run `python3 os/dev/stage_board_firmware.py "$TILO_HARDWARE_PROFILE" /path/to/export`.
