@@ -4112,6 +4112,37 @@ test('keyboard focus reveals only the active pane scrollbar without shifting its
   assert.ok(await tab.evaluate("panes.every(p => ink(p) === 'auto' && getComputedStyle(p).scrollbarWidth === 'auto')"));
 });
 
+test('a collection fits its picker beside commands in landscape and keeps translated tabs readable', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  const result = await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const tabs = ['List','Board','Page'].map(label =>
+      '<button class="w-seg"><span>'+label+'</span></button>').join('');
+    document.body.innerHTML = '<main class="w-nav-main"><header class="w-nav-head">' +
+      '<div class="w-nav-head-lead"><button class="w-btn icon-only">≡</button><h1 class="w-nav-title">Move flat</h1></div>' +
+      '<div class="w-nav-actions"><button class="w-btn primary">New task</button></div>' +
+      '<div class="w-seg-group w-view-tabs">'+tabs+'</div></header></main>';
+    const main = document.querySelector('main'), header = main.firstElementChild;
+    const [lead, actions, picker] = header.children;
+    const box = el => el.getBoundingClientRect();
+    main.style.width = '320px';
+    const stacked = box(picker).top >= box(actions).bottom;
+    main.style.width = '568px';
+    const alongside = box(picker).left >= box(lead).right && box(picker).right <= box(actions).left &&
+      box(picker).top < box(actions).bottom && picker.scrollWidth <= picker.clientWidth;
+    main.dir = 'rtl';
+    picker.children[1].firstElementChild.textContent = 'Projektübersicht und Aufgabenverteilung';
+    picker.lastElementChild.focus();
+    const visible = [...picker.children].every(tab =>
+      tab.scrollWidth <= tab.clientWidth + 1 && box(tab).height >= 44) &&
+      box(picker.lastElementChild).left >= box(picker).left && box(actions).right <= box(picker).left;
+    return [stacked, alongside, visible];
+  })()`);
+  assert.deepEqual(result, [true,true,true]);
+});
+
 test('switching resource views keeps the header, replaces the editor and restores each scroll position', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `
@@ -4498,6 +4529,22 @@ test('board cards keep long titles, dates and priority clear of the touch grip',
     })()`);
     assert.deepEqual(result,Array(9).fill(true));
   }
+  const compact = await tab.evaluate(`(() => {
+    const card = document.querySelector('.w-board-card');
+    card.querySelector('.w-row-meta').remove();
+    card.querySelector('.w-row-icon').remove();
+    const title = card.querySelector('.w-row-title'), ref = card.querySelector('.w-row-val');
+    title.textContent = 'Book the van';
+    ref.textContent = '#12';
+    const box = el => el.getBoundingClientRect();
+    const inline = box(title).right <= box(ref).left && box(ref).top < box(title).bottom;
+    card.dir = 'rtl';
+    card.style.width = '216px';
+    ref.textContent = '#123456 · 4 of 18';
+    return [inline, box(ref).right <= box(title).left &&
+      box(ref).left >= box(card.querySelector('.w-board-handle')).right && ref.scrollWidth <= ref.clientWidth + 1];
+  })()`);
+  assert.deepEqual(compact, [true,true]);
   await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
   assert.equal(await tab.evaluate(`(()=>{
     document.querySelector('.w-row-check').click();

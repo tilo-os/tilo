@@ -5690,8 +5690,15 @@ button.w-stat-tile:active { background: var(--tilo-press); }
       white-space: normal; overflow-wrap: anywhere; font-size: 14px; line-height: 20px;
     }
     & > .w-row-main + :is(.w-row-icon,.w-row-meta,.w-row-facts) { margin-inline-start: var(--check-inset); }
-    & > .w-row-meta { white-space: normal; min-width: 0; overflow-wrap: anywhere; }
+    & > .w-row-meta { white-space: normal; min-width: 0; overflow-wrap: anywhere; text-wrap: balance; }
     & > .w-row-val { margin-inline-start: auto; max-width: 100%; white-space: normal; }
+    /* A reference on its own fits beside the title. Give long titles
+       the remaining measure without shrinking the checkbox or grip. */
+    &:has(> .w-row-check-target + .w-row-main + .w-row-val:last-child) {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) fit-content(34%);
+      & > .w-row-val { min-width: 0; line-height: 20px; text-align: end; overflow-wrap: anywhere; }
+    }
     /* Let the date wrap under the title. Reserve space for priority
        and a reference without letting a long reference crowd it out. */
     &:has(> .w-row-check-target + .w-row-main + .w-row-meta):not(:has(> .w-badge, > .w-row-trail, > .w-row-chevron)) {
@@ -5715,6 +5722,7 @@ button.w-stat-tile:active { background: var(--tilo-press); }
     padding-inline-end: 36px;
     & > .w-list-row:has(> .w-row-check-target) {
       padding-block: 12px 10px;
+      padding-inline-end: 8px;
       & > .w-row-check-target { margin-block-start: -12px; }
       --check-inset: 38px;
     }
@@ -6495,6 +6503,24 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
     flex: 1 1 100%; min-width: 0; overflow-x: auto; scrollbar-width: thin;
     & > .w-seg { flex: 1; white-space: nowrap; padding-inline: 6px; }
     @media (any-pointer: coarse) { & > .w-seg { min-height: 44px; } }
+  }
+}
+/* A collection promotes its view picker from More. Once the pane
+   can hold the title and commands beside it, use the same single row
+   as a desktop collection. Long translations scroll within the picker. */
+.w-nav-main:has(> .w-nav-head:not(.shares-window) > .w-view-tabs:last-child) {
+  container: collection / inline-size;
+}
+@container collection (width >= 564px) {
+  .w-nav-head:not(.shares-window):has(> .w-nav-head-lead + .w-nav-actions + .w-view-tabs:last-child) {
+    display: grid;
+    grid-template-columns: minmax(182px, 1fr) minmax(0, max-content) minmax(max-content, 1fr);
+    padding-block: 4px; gap: 6px;
+    & > .w-nav-actions { grid-column: 3; justify-content: end; }
+    & > .w-view-tabs {
+      grid-area: 1 / 2;
+      & > .w-seg { flex: 1 0 auto; min-width: 44px; padding-inline: 5px; }
+    }
   }
 }
 .w-detail-back > span { display: none; }
