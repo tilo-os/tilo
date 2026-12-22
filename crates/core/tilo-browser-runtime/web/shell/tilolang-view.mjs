@@ -5735,16 +5735,23 @@ function dockMotion(surface, followDock) {
   const waves = new Map();
   let active = null;
   function createWave(run) {
-    const fixedFace = '.w-magnify.tiled[data-fixed]:not([data-landing])';
+    const appFace = '.w-magnify.tiled:not([data-landing])';
     let pointer, frame, pressed, fixedSlot, raised, fixed = false;
     // A stationary mouse can still match :hover after End or an arrow key.
     // Give the artwork to the same input as the wave, leaving focus intact.
     function raise(tile) {
       if (raised !== tile) {
         raised?.removeAttribute('data-raised');
+        raised?.style.removeProperty('--dock-cue');
         raised = tile;
       }
-      if (tile && !tile.hasAttribute('data-raised')) tile.setAttribute('data-raised', '');
+      if (!tile) return;
+      const stationary = tile.hasAttribute('data-fixed');
+      const cue = stationary || !geometry ? 0
+        : falloff(Number(tile.style.getPropertyValue('--grow')) * geometry.capacity / .15);
+      tile.toggleAttribute('data-raised', stationary || cue > 0);
+      if (cue) tile.style.setProperty('--dock-cue', cue.toFixed(4));
+      else tile.style.removeProperty('--dock-cue');
     }
     let geometry, lastTime, axis, strength = 0, velocity = 0, leaving = false;
     // The wave transforms the children. The resting layers never move with it.
@@ -5980,7 +5987,10 @@ function dockMotion(surface, followDock) {
       // Keep the painted clearance constant through a sweep. Slot padding
       // changes near the ends where one shoulder of the wave is missing.
       const density = stretch && slack ? Math.max(0, (Math.min(peakDemand, growth) - available) / slack) : 0;
-      return {vertical, items, sliding, grips, split, body, hasHandle, laneBox, reversed, available, growth, support, travel, peakDemand, density,
+      // Match native Magnify's hover plate. Fade it out according to the
+      // peak the lane can afford, never the first few frames of a lift.
+      const capacity = peakDemand ? Math.min(1, (local ? budget : growth) / peakDemand) : 1;
+      return {vertical, items, sliding, grips, split, body, hasHandle, laneBox, reversed, available, growth, support, travel, peakDemand, density, capacity,
         balance:geometry?.vertical === vertical ? geometry.balance : undefined,
         start, end,
         stretch, slack, local, budget, bleed, scale, size: body?.[span] * scale, duration};
@@ -6081,8 +6091,10 @@ function dockMotion(surface, followDock) {
       frame = null;
       if (!surface.contains(run) || reduced.matches) return stop();
       if (fixed) return lightFixed();
-      if (!geometry || geometry.stale) geometry = measure();
-      else if (geometry.scrolled) followStrip();
+      if (!geometry || geometry.stale) {
+        geometry = measure();
+        raise(raised);
+      } else if (geometry.scrolled) followStrip();
       if (!geometry) return stop();
       const {vertical, items, start, end, stretch, slack, size, duration} = geometry;
       // One time-based response for the shelf, grip, running marks and icons.
@@ -6282,7 +6294,7 @@ function dockMotion(surface, followDock) {
       if (nowFixed && leaving) return stop();
       if (nowFixed && !fixed) resetWave();
       fixed = nowFixed;
-      if (raised) raise(run.contains(raised) && raised.matches(fixedFace) ? raised : null);
+      if (raised) raise(run.contains(raised) && raised.matches(appFace) ? raised : null);
       observer.observe(run);
       observer.observe(surface);
       if (!fixed) {
@@ -6337,7 +6349,8 @@ function dockMotion(surface, followDock) {
       return Math.abs(step) < items[split].extent / 4;
     }
     function track(event, fresh) {
-      raise(event.target.closest?.(fixedFace));
+      const hit = event.target.closest?.(appFace);
+      if (raised !== hit) raise(hit);
       const grip = event.target.closest?.('.w-drawing[data-drag-start]');
       if (grip && !crossingDivider(event, grip)) {
         // Keep end handles and direct hits under the hand.

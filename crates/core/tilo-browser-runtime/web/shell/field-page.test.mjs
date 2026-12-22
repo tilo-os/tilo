@@ -5497,6 +5497,72 @@ test('fixed taskbar lights and lifts one face on focus and hover without moving 
   assert.deepEqual(await tab.evaluate('lift()'), [0,0,0]);
 });
 
+test('limited dock lift lights only the pointed face and yields to full magnification', async t => {
+  const tab = await dockFixture(t, undefined, {
+    args: ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'],
+  });
+  for (const vertical of [false, true]) {
+    const point = await tab.evaluate(`(() => {
+      const row = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      window.faces = [...row.querySelectorAll('.w-magnify')];
+      window.plates = async () => {
+        await Promise.all(faces.flatMap(tile => tile.getAnimations()).map(a => a.finished));
+        return faces.map(tile => getComputedStyle(tile).boxShadow);
+      };
+      row.style.setProperty('--tilo-text', 'black');
+      const r = faces[2].querySelector('button').getBoundingClientRect();
+      return {x:r.x+r.width/2, y:r.y+r.height/2};
+    })()`);
+    const rest = await tab.evaluate('plates()');
+    const base = await settledDock(tab, vertical);
+    const samples = [];
+    for (const amount of [.02, .09, .6]) {
+      await tab.evaluate(`faces.forEach(tile => tile.style.setProperty('--grow', ${amount}))`);
+      await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+      const sizes = await settledDock(tab, vertical);
+      assert.ok(sizes[2] > base[2]);
+      const lit = await tab.evaluate('plates()');
+      samples.push(lit[2]);
+      assert.deepEqual(lit.filter((_, i) => i !== 2), rest.filter((_, i) => i !== 2));
+      await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:1, y:1});
+      await settledDock(tab, vertical);
+      assert.deepEqual(await tab.evaluate('plates()'), rest);
+    }
+    assert.notEqual(samples[0], rest[2]);
+    assert.notEqual(samples[1], rest[2]);
+    assert.notEqual(samples[0], samples[1]);
+    assert.equal(samples[2], rest[2]);
+  }
+});
+
+test('a dock that runs out of room trades hover light for lift on resize under a still mouse', async t => {
+  const tab = await dockFixture(t, '', {
+    args: ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'],
+  });
+  const point = await tab.evaluate(`(() => {
+    const body = document.querySelector('.w-chrome-body');
+    body.style.marginInline = '0';
+    window.host = body.closest('.ts-tl-host');
+    host.style.flex = 'none';
+    body.style.setProperty('--tilo-text', 'black');
+    const tiles = body.querySelectorAll('.w-magnify');
+    for (const tile of tiles) tile.style.paddingInline = '1px';
+    host.style.width = body.offsetWidth + 'px';
+    window.centerTile = tiles[2];
+    const rect = centerTile.getBoundingClientRect();
+    window.restWidth = rect.width;
+    return {x:rect.x+rect.width/2, y:rect.y+rect.height/2};
+  })()`);
+  await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+  await settledDock(tab, false);
+  assert.ok(await tab.evaluate('centerTile.getBoundingClientRect().width <= restWidth + 1'));
+  await tab.waitFor("getComputedStyle(centerTile).boxShadow !== 'none'");
+  await tab.evaluate("host.style.width = '700px'");
+  await settledDock(tab, false);
+  assert.ok(await tab.evaluate('centerTile.getBoundingClientRect().width > restWidth * 1.3'));
+  await tab.waitFor("getComputedStyle(centerTile).boxShadow === 'none'");
+});
+
 test('fixed dock hands one lift between keyboard and mouse without moving focus', async t => {
   const tab = await dockFixture(t, undefined, {
     args: ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'],
