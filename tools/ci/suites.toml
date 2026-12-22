@@ -224,6 +224,7 @@ suites = [
   "os/tests/test_broker_signing_runner.py",
   "os/tests/test_cache_reconstruction_approval.py",
   "os/tests/test_complete_initramfs_rebind.py",
+  "os/tests/test_composefs_verity.py",
   "os/tests/test_copy_windows_direct_final_install.py",
   "os/tests/test_create_development_disk.py",
   "os/tests/test_cargo_freshness.py",
