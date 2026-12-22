@@ -869,12 +869,17 @@ check_hostname 20-reboot-login
 # entry and would still boot the normal deployment by default. Keep only
 # the check's verdict, never the authenticated console transcript.
 cycle_step recovery-entry
+# The greeter can be ready before the 30s boot-entry timer fires. Observe
+# the oneshot's RemainAfterExit state without starting or repairing it.
+wait_entries='unit=tilo-boot-entries.service; for i in $(seq 1 60); do systemctl is-active --quiet "$unit" && break; systemctl is-failed --quiet "$unit" && break; sleep 1; done'
+check_entries='systemctl is-active --quiet "$unit" || { echo "FAIL  entry maintenance incomplete"; exit 1; }; /usr/libexec/tilo-recovery-boot-check'
 queried_session=yes
 if ! printf '%s' "$TILO_PASS" | python3 "$dev_dir/serial-console.py" "$run/serial.sock" --log /dev/null \
   --login-stdin "$TILO_USER" --timeout 45 --deadline 90 --sudo \
-  --run /usr/libexec/tilo-recovery-boot-check 2>/dev/null \
+  --run "$wait_entries; $check_entries" 2>/dev/null \
   | awk '
       /^== Tilo recovery, boot-side ==$/ { print "recovery check started" }
+      /^FAIL  entry maintenance incomplete$/ { print "boot entry maintenance did not finish" }
       /^FAIL  bootc status / { print "bootc cannot read the installed deployments" }
       /^FAIL  no LoaderEntrySelected / { print "selected EFI entry unavailable" }
       /^FAIL  a tilo-repair[.]conf / { print "conflicting repair configuration" }
