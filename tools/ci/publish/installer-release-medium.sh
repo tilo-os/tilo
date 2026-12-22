@@ -46,14 +46,14 @@ in=${2:?}
 out=${3:?}
 case $arch in x86_64|aarch64) ;; *) die "unknown architecture: $arch" ;; esac
 [[ $(uname -m) == "$arch" ]] || die "the $arch medium builds natively, not on $(uname -m)"
-# A tag run builds the release it names; any other run builds a dry run whose payload names no
-# release that could be published, and which every producer and verifier still reads.
+# Candidate builds pass the reviewed release ID even before a tag exists.
+# Direct tag dispatches can supply it via T_REF. Development media use 0.0.0.
 case ${T_REF:-} in
-  tag:imager-v*) default_tag=${T_REF#tag:} default_version=${default_tag#imager-v} ;;
-  *) default_tag=imager-v0.0.0 default_version=0.0.0 ;;
+  tag:imager-v*) default_tag=${T_REF#tag:} ;;
+  *) default_tag=imager-v0.0.0 ;;
 esac
 release_tag=${TILO_INSTALLER_RELEASE_TAG:-$default_tag}
-version=${TILO_INSTALLER_VERSION:-$default_version}
+version=${TILO_INSTALLER_VERSION:-${release_tag#imager-v}}
 channel=${TILO_INSTALLER_CHANNEL:-stable}
 [[ $release_tag =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || die "release tag is not a release identity: $release_tag"
 

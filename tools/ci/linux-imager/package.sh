@@ -27,19 +27,18 @@ esac || { printf 'package.sh %s must run on a native %s machine, not %s\n' "$arc
 # the switch through to the sandboxed Flatpak or inherit it from a builder.
 unset TILO_IMAGER_INTERNAL_INSTALL
 guided=0
-case "${T_REF:-}" in
-  tag:imager-v*)
+case "${TILO_INSTALLER_RELEASE_TAG:-}" in
+  imager-v*)
     unset TILO_IMAGER_BINARY
     # The installer offers the media this tag built: release-catalog/imager's catalogue.
     export TILO_RELEASE_CATALOG=/target/imager-release/catalog/tilo-installer-catalog-v2.json
     [ -s "$TILO_RELEASE_CATALOG" ] \
       || { printf 'missing %s: a release tag builds the installer with its own media catalogue\n' "$TILO_RELEASE_CATALOG" >&2; exit 1; }
     if [[ $format == native ]]; then
-      python3 -I tools/ci/linux-imager/verify-rehearsal.py "$arch" "${T_REF#tag:}" \
+      python3 -I tools/ci/linux-imager/verify-rehearsal.py "$arch" "$TILO_INSTALLER_RELEASE_TAG" \
         "$TILO_RELEASE_CATALOG" "/target/internal-rehearsal/$arch/evidence"
       guided=1
     fi
-    export TILO_VERSION="${T_REF#tag:imager-v}"
     ;;
 esac
 
