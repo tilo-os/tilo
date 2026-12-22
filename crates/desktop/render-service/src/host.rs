@@ -12,15 +12,16 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::io;
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, AsRawFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::RENDER_NODE_ENV;
 use crate::broker::{FromService, MODE, ToService};
+use tilo_files::native::socket::SocketAcceptor;
 use tilo_lock::MutexRecover as _;
 use tilo_render_protocol::broker as wire;
 use tilo_render_protocol::channel::Channel;
@@ -109,8 +110,22 @@ struct Service {
     channel: Arc<Channel>,
     /// `Some(device)` once ready; `None` while it starts.
     ready: Readiness,
-    /// Reaped by the service's watcher.
-    _child: Arc<Mutex<std::process::Child>>,
+    child: std::process::Child,
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        // The watcher holds a second reference to the socket. Dropping our
+        // reference alone would leave both ends waiting for one another.
+        let _ = self.channel.shut_down();
+        let pid = self.child.id();
+        match bounded_command::wait_or_kill(&mut self.child, Duration::from_millis(250)) {
+            Ok(Some(status)) if status.success() => {}
+            Ok(Some(status)) => tracing::warn!(pid, %status, "render service exited"),
+            Ok(None) => tracing::warn!(pid, "stopped an unresponsive render service"),
+            Err(error) => tracing::warn!(pid, %error, "could not reap render service"),
+        }
+    }
 }
 
 /// Restart bookkeeping for one key.
@@ -134,6 +149,8 @@ struct Inner {
     node: Option<PathBuf>,
     /// The program a service runs as, in its own mode.
     exe: PathBuf,
+    stopped: AtomicBool,
+    clients: Mutex<HashMap<RawFd, Arc<UnixStream>>>,
     services: Mutex<HashMap<String, Service>>,
     crashes: Mutex<HashMap<String, Crashes>>,
     live: Mutex<HashMap<u64, Live>>,
@@ -142,7 +159,25 @@ struct Inner {
 
 /// The broker; serves until dropped.
 pub struct Broker {
+    _acceptor: SocketAcceptor,
     inner: Arc<Inner>,
+}
+
+impl Drop for Broker {
+    fn drop(&mut self) {
+        // Registration checks this flag under each map's lock, so neither a
+        // late connection nor the warm-up thread can restart a drained service.
+        self.inner.stopped.store(true, Ordering::Release);
+        for client in self.inner.clients.lock_recover().values() {
+            let _ = client.shutdown(std::net::Shutdown::Both);
+        }
+        let services = std::mem::take(&mut *self.inner.services.lock_recover());
+        // Let every workspace start exiting before we wait for any of them.
+        for service in services.values() {
+            let _ = service.channel.shut_down();
+        }
+        drop(services);
+    }
 }
 
 impl Broker {
@@ -180,29 +215,20 @@ impl Broker {
             private: Mutex::new(private),
             node,
             exe,
+            stopped: AtomicBool::new(false),
+            clients: Mutex::default(),
             services: Mutex::default(),
             crashes: Mutex::default(),
             live: Mutex::default(),
             next_connection: AtomicU64::new(1),
         });
-        // Warm before the first app asks: starting a service opens its device and builds every
-        // vello pipeline, which the first app's first frame would otherwise wait on. A machine
-        // that draws on the CPU builds them too, in its software adapter, and slower than a GPU
-        // does: a cold service there held the first app's window for over a second.
-        let warm = Arc::clone(&inner);
-        std::thread::Builder::new()
-            .name("tilo-render-warm".into())
-            .spawn(move || {
-                if let Err(error) = warm.service(PRIVATE) {
-                    tracing::warn!(%error, "the private workspaces' render service did not start");
-                }
-            })
-            .map_err(|error| format!("render broker: {error}"))?;
         let acceptor = Arc::clone(&inner);
-        std::thread::Builder::new()
-            .name("tilo-render-accept".into())
-            .spawn(move || {
+        let listener =
+            SocketAcceptor::spawn("tilo-render-accept", listener, move |listener, stopped| {
                 for stream in listener.incoming() {
+                    if stopped.load(Ordering::Acquire) {
+                        break;
+                    }
                     match stream {
                         Ok(stream) => {
                             let inner = Arc::clone(&acceptor);
@@ -222,8 +248,25 @@ impl Broker {
                 }
             })
             .map_err(|error| format!("render broker: {error}"))?;
+        let broker = Self {
+            _acceptor: listener,
+            inner,
+        };
+        // Warm before the first app asks: starting a service opens its device and builds every
+        // vello pipeline, which the first app's first frame would otherwise wait on. A machine
+        // that draws on the CPU builds them too, in its software adapter, and slower than a GPU
+        // does: a cold service there held the first app's window for over a second.
+        let warm = Arc::clone(&broker.inner);
+        std::thread::Builder::new()
+            .name("tilo-render-warm".into())
+            .spawn(move || {
+                if let Err(error) = warm.service(PRIVATE) {
+                    tracing::warn!(%error, "the private workspaces' render service did not start");
+                }
+            })
+            .map_err(|error| format!("render broker: {error}"))?;
         tracing::info!(path = %path.display(), "serving apps' render services");
-        Ok(Self { inner })
+        Ok(broker)
     }
 
     /// The workspaces nobody but the person may read are `private` now: move apps of a workspace
@@ -270,7 +313,21 @@ impl Inner {
     }
 
     /// Serve one app's broker connection: its handshake, then its requests.
-    fn serve_app(self: &Arc<Self>, mut stream: UnixStream) {
+    fn serve_app(self: &Arc<Self>, stream: UnixStream) {
+        let stream = Arc::new(stream);
+        let fd = stream.as_raw_fd();
+        {
+            let mut clients = self.clients.lock_recover();
+            if self.stopped.load(Ordering::Acquire) {
+                return;
+            }
+            clients.insert(fd, Arc::clone(&stream));
+        }
+        self.requests(&stream);
+        self.clients.lock_recover().remove(&fd);
+    }
+
+    fn requests(self: &Arc<Self>, mut stream: &UnixStream) {
         if let Err(error) = stream.set_read_timeout(Some(Duration::from_secs(5))) {
             tracing::warn!(%error, "render broker: the handshake read has no timeout");
         }
@@ -353,6 +410,9 @@ impl Inner {
     fn service(self: &Arc<Self>, key: &str) -> Result<Arc<Channel>, String> {
         let (channel, ready) = {
             let mut services = self.services.lock_recover();
+            if self.stopped.load(Ordering::Acquire) {
+                return Err("render broker stopped".into());
+            }
             if let Some(service) = services.get(key) {
                 (Arc::clone(&service.channel), Arc::clone(&service.ready))
             } else {
@@ -430,38 +490,36 @@ impl Inner {
         tracing::info!(%key, pid = child.id(), "render service started");
         let channel = Arc::new(ours);
         let ready = Arc::new((Mutex::new(None), Condvar::new()));
-        let child = Arc::new(Mutex::new(child));
         let watch = Watch {
             key: key.to_owned(),
             channel: Arc::clone(&channel),
             ready: Arc::clone(&ready),
-            child: Arc::clone(&child),
             started: Instant::now(),
             broker: Arc::downgrade(self),
+        };
+        let service = Service {
+            channel,
+            ready,
+            child,
         };
         std::thread::Builder::new()
             .name("tilo-render-watch".into())
             .spawn(move || watch.run())
             .map_err(|error| format!("watch the {key} render service: {error}"))?;
-        Ok(Service {
-            channel,
-            ready,
-            _child: child,
-        })
+        Ok(service)
     }
 
     /// The service for `key` ended: forget it (if it is still the one on the books), so the next
     /// request starts another, and count the death if it died young.
     fn ended(&self, key: &str, channel: &Arc<Channel>, lived: Duration) {
+        let mut services = self.services.lock_recover();
+        if !services
+            .get(key)
+            .is_some_and(|service| Arc::ptr_eq(&service.channel, channel))
         {
-            let mut services = self.services.lock_recover();
-            if services
-                .get(key)
-                .is_some_and(|service| Arc::ptr_eq(&service.channel, channel))
-            {
-                services.remove(key);
-            }
+            return;
         }
+        let ended = services.remove(key);
         let mut crashes = self.crashes.lock_recover();
         let record = crashes.entry(key.to_owned()).or_default();
         record.count = if lived < STABLE_AFTER {
@@ -471,6 +529,8 @@ impl Inner {
         };
         drop(crashes);
         self.live.lock_recover().retain(|_, live| live.key != key);
+        drop(services);
+        drop(ended);
     }
 }
 
@@ -479,7 +539,6 @@ struct Watch {
     key: String,
     channel: Arc<Channel>,
     ready: Readiness,
-    child: Arc<Mutex<std::process::Child>>,
     started: Instant,
     broker: std::sync::Weak<Inner>,
 }
@@ -496,8 +555,7 @@ impl Watch {
                     signal.notify_all();
                 }
                 Err(error) => {
-                    let status = self.child.lock_recover().wait();
-                    tracing::warn!(key = %self.key, %error, ?status, "render service ended");
+                    tracing::debug!(key = %self.key, %error, "render service channel closed");
                     let (state, signal) = &*self.ready;
                     {
                         let mut state = state.lock_recover();

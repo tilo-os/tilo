@@ -109,8 +109,56 @@ fn main() -> std::process::ExitCode {
     drop(broker);
     let status = child.wait().unwrap();
     assert!(status.success(), "it ends with its broker: {status}");
+    renderers_exit_with_the_session();
     println!("the render service starts on the socket it is handed: ok");
     std::process::ExitCode::SUCCESS
+}
+
+/// Keep both apps connected while the session ends. The next login must
+/// be able to serve the same socket without inheriting either renderer.
+#[cfg(target_os = "linux")]
+fn renderers_exit_with_the_session() {
+    use rustix::process::{WaitOptions, waitpid};
+    use std::os::fd::AsFd as _;
+    use tilo_render_protocol::broker as wire;
+    use tilo_render_service::host;
+
+    let mut home = tilo_test_env::TestHome::new().unwrap();
+    home.env()
+        .set(
+            tilo_render_service::FONT_ROOTS_ENV,
+            tilo_font_catalog::checkout_root(),
+        )
+        .set("WGPU_BACKEND", "metal");
+    let path = tilo_paths::xdg::service_socket(wire::SERVICE);
+    let broker = host::Broker::start(
+        std::collections::BTreeSet::new(),
+        None,
+        std::env::current_exe().unwrap(),
+    )
+    .unwrap();
+    let apps = [None, Some("shared")].map(|workspace| {
+        let mut stream = tilo_files::native::socket::connect(&path).unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(15)))
+            .unwrap();
+        wire::write_handshake(&mut stream, "so.tilo.notes", workspace).unwrap();
+        let channel = wire::request_channel(stream.as_fd()).unwrap();
+        (stream, channel)
+    });
+    drop(broker);
+    assert!(!host::served(), "the old listener is still accepting apps");
+    for (stream, _channel) in apps {
+        assert!(wire::request_channel(stream.as_fd()).is_err());
+    }
+    // This standalone test process has no children other than the renderers.
+    assert!(
+        matches!(
+            waitpid(None, WaitOptions::NOHANG),
+            Err(rustix::io::Errno::CHILD)
+        ),
+        "a renderer is still running or was never reaped"
+    );
 }
 
 #[cfg(not(target_os = "linux"))]

@@ -23,6 +23,10 @@ use std::io;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 
+#[cfg(target_os = "linux")]
+mod acceptor;
+#[cfg(target_os = "linux")]
+pub use acceptor::SocketAcceptor;
 pub use datagram::Datagram;
 pub use descriptor::Descriptor;
 

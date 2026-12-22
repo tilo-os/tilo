@@ -32,6 +32,7 @@ tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features 
 libloading = "0.8"
 rustix = { workspace = true, features = ["event", "fs", "mm", "net", "process", "std", "time"] }
 libc.workspace = true
+tilo-bounded-command = { path = "../../platform/bounded-command" }
 tilo-sandbox-core = { path = "../../platform/sandbox-core" }
 # The broker binds its socket where the launcher connects apps to it, private to the person.
 tilo-files = { path = "../../platform/tilo-files" }
