@@ -10210,7 +10210,7 @@ test('Tab visits each dialogue action row once and arrows move without activatin
   assert.equal(await tab.evaluate('window.clicks'), 0);
 });
 
-test('own prompts keep actions beside the text on touch and below it on desktop', async t => {
+test('own prompts fit desktop actions beside short questions and keep the touch menu in reach', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const more = '<button class="w-btn icon-only w-msg-more">More</button>';
   const time = '<time class="w-msg-time" title="Oct 29, 10:00 AM">10:00 AM</time>';
@@ -10239,10 +10239,22 @@ test('own prompts keep actions beside the text on touch and below it on desktop'
     const [first, next, other] = list.children;
     const rect = (row, sel) => row.querySelector(sel).getBoundingClientRect();
     list.style.cssText = 'width:640px;height:220px;overflow:auto';
-    const desktop = [first, next].every(row => {
-      row.querySelector('.w-hover-toolbar button').focus();
-      const text = rect(row,'.w-reading'), tools = rect(row,'.w-hover-toolbar'), time = rect(row,'time');
-      return tools.width > 0 && tools.top >= text.bottom && tools.right <= time.left && time.width > 1;
+    const desktop = ['ltr','rtl'].every(dir => {
+      list.dir = dir;
+      return [first, next].every(row => {
+        const before = rect(row,'.w-reading');
+        const action = row.querySelector('.w-hover-toolbar button');
+        action.focus({preventScroll:true});
+        const text = rect(row,'.w-reading'), tools = rect(row,'.w-hover-toolbar'), time = rect(row,'time');
+        const separate = (a,b) => a.right <= b.left || b.right <= a.left;
+        const beside = separate(tools,text) && separate(time,text) && tools.top < text.bottom;
+        const below = tools.top >= text.bottom && time.top >= text.bottom;
+        return before.left === text.left && before.height === text.height &&
+          tools.width > 0 && time.width > 1 && separate(tools,time) &&
+          time.top < tools.bottom && time.bottom > tools.top &&
+          getComputedStyle(row.querySelector('time')).opacity === '1' &&
+          (row === first ? below : beside) && list.scrollWidth <= list.clientWidth;
+      });
     });
     list.style.width = '310px';
     const narrow = ['ltr','rtl'].every(dir => {
