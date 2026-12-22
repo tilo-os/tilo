@@ -472,6 +472,16 @@ target_gib=$(( target_sectors * 512 >> 30 ))
 source "$dev_dir/../usr/share/tilo/install-sizes"
 root_gib=$(( (target_sectors * 512 - TILO_ESP_BYTES - TILO_BOOT_BYTES) >> 30 ))
 
+# Disk and Review must both show the staged extent and its encrypted capacity.
+# Their order and the surrounding copy can change independently.
+check_visible_allocation() {
+  local screen=$1 text=$2 gib
+  for gib in "$target_gib" "$root_gib"; do
+    grep -Eqi "(^|[^0-9.,])${gib}([.,]0+)?[[:space:]]*GiB" <<<"$text" \
+      || die "$screen did not show the expected ${gib} GiB allocation"
+  done
+}
+
 # --- 5. firmware BootNext -> staged live installer -------------------------------
 copy_serial fedora-staging
 phase=installer
@@ -489,11 +499,7 @@ jq -e --arg username "$TILO_USER" '.step == "disk" and .storage.method == "along
 # route and allocation, independent of how the installer phrases its heading.
 wait_screen 05-disk 'Return[[:space:]]+to[[:space:]]+Linux' 10 2 "" stop-at-view-error \
   || die "the staged installer did not show how to return to Linux"
-allocation="$(ocr_flat "$out/05-disk.txt")"
-for gib in "$target_gib" "$root_gib"; do
-  grep -Eqi "(^|[^0-9])${gib}([.,]0+)?[[:space:]]*GiB" <<<"$allocation" \
-    || die "the staged installer did not show the expected ${gib} GiB allocation"
-done
+check_visible_allocation Disk "$(ocr_flat "$out/05-disk.txt")"
 record_step 05-staged-installer ok 05-disk.txt
 ic invoke next@installer || die "installer rejected the staged disk"
 ic wait-step account --save "$evidence/06-account.json" || die "installer did not reach Account"
@@ -515,9 +521,9 @@ grep -Eqi 'Also[[:space:]]+holds[[:space:]]+the[[:space:]]+running[[:space:]]+in
   || die "Review does not state that the disk also holds the running installer"
 grep -Eqi 'Linux[[:space:]]+stays[[:space:]]+untouched' <<<"$review" \
   || die "Review does not state that the existing system stays untouched"
-grep -Eqi "(^|[^0-9])${root_gib}([.,]0+)?[[:space:]]*GiB of encrypted storage for Tilo, using ${target_gib}([.,]0+)?[[:space:]]*GiB" <<<"$review" \
-  || die "Review's partition plan is not the staged ${target_gib} GiB extent"
-grep -Eqi 'cycle.?tilo' <<<"$review" || die "Review did not show the handoff hostname"
+check_visible_allocation Review "$review"
+[ "$(field "$evidence/07-plan.json" /options/hostname)" = cycle-tilo ] \
+  || die "Review did not retain the handoff hostname"
 jq -n --argjson target_gib "$target_gib" --argjson root_gib "$root_gib" \
   '{review_running_installer_line:true,review_existing_system_untouched:true,plan_target_gib:$target_gib,plan_root_gib:$root_gib}' \
   > "$evidence/07-review.json"
@@ -593,7 +599,8 @@ fi
 record_step 11-reclaim pass evidence/11-reclaim.json
 copy_serial target
 cycle_step shutdown
-finish_installed 11-poweroff
+finish_installed 11-poweroff 'uname -n'
+grep -qx 'cycle-tilo' <<< "$console_result" || die "the installed system did not use the handoff hostname"
 
 # --- 7. cold boot without BootNext -> retained Fedora ---------------------------
 phase=retained-final
