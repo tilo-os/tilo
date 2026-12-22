@@ -710,6 +710,12 @@ html, body {
     @container draft-pane (height < 410px) { --submit-inset: 4px; }
     & > .w-row:has(> textarea) {
       padding-inline-end: 8px;
+      /* The stable track supplies this inset even on the first line. */
+      @media (forced-colors: none) and (prefers-contrast: no-preference) {
+        @supports (scrollbar-gutter: stable) and selector(::-webkit-scrollbar) {
+          padding-inline-end: 0;
+        }
+      }
       & > .w-btn.icon-only {
         position: absolute;
         inset-inline-end: var(--submit-inset);
@@ -792,6 +798,26 @@ html, body {
   resize: none;
   min-height: 36px;
   max-height: min(180px, 32dvh);
+  /* Keep earlier lines wrapped the same way as the draft starts to
+     scroll. A two-line field needs the full track for the thumb. */
+  scrollbar-gutter: stable;
+  @media (forced-colors: none) and (prefers-contrast: no-preference) {
+    @supports selector(::-webkit-scrollbar) {
+      scrollbar-width: auto;
+      scrollbar-color: auto;
+      &::-webkit-scrollbar { width: 8px; }
+      &::-webkit-scrollbar-thumb {
+        min-height: 18px;
+        border-inline: 2px solid transparent;
+        border-radius: 10px;
+        background: color-mix(in srgb, var(--tilo-text-dim) 42%, transparent) padding-box;
+      }
+      &::-webkit-scrollbar-thumb:hover {
+        border-inline-width: 1px;
+        background-color: color-mix(in srgb, var(--tilo-text-dim) 75%, transparent);
+      }
+    }
+  }
   field-sizing: content;
   min-width: 0;
   overflow-y: auto;

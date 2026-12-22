@@ -14351,11 +14351,13 @@ test('a landscape draft returns a line to the conversation without covering the 
       main.style.height = '260px';
       field.value = 'First line\\nSecond line';
       const second = field.clientHeight;
+      const lineWidth = field.clientWidth;
       const fitsTwo = field.scrollHeight === second;
       field.value += '\\nThird line';
       field.scrollTop = field.scrollHeight;
       const style = getComputedStyle(field);
       const textHeight = field.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+      if (field.clientWidth !== lineWidth) throw Error('Scrolling rewrapped the draft in ' + main.dir);
       const wholeLines = fitsTwo && field.scrollTop > 0 && field.clientHeight === second &&
         Math.abs(textHeight - 2 * parseFloat(style.lineHeight)) <= 1 && box(reply).height >= 170;
       main.style.height = '300px';
