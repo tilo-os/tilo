@@ -482,6 +482,50 @@ fn disabled_faces_are_neutral_and_reject_input() {
 }
 
 #[test]
+fn composer_send_has_a_rest_face_and_keeps_its_corner_target() {
+    use crate::testing::dispatch;
+    use tilo_ui_base::icons::Icon;
+    use tilo_ui_base::interaction::InteractionEnvironment;
+    use tilo_ui_base::synthetic_input::{cursor_moved, mouse_press, mouse_release};
+
+    let mut text = TextRenderer::new();
+    for theme in [Theme::light(), Theme::dark(), Theme::high_contrast()] {
+        let sent = std::rc::Rc::new(std::cell::Cell::new(0));
+        let clicks = sent.clone();
+        let mut send = Button::icon_only("send", Icon::Send, "Send")
+            .on_click(move || clicks.set(clicks.get() + 1));
+        send.set_interaction_environment(InteractionEnvironment::TOUCH);
+        let size = f64::from(InteractionEnvironment::TOUCH.minimum_target());
+        send.apply_layout_external(Rect::new(0., 0., size, size));
+        let mut paint = |button: &mut Button| {
+            button.draw(&mut tilo_ui_base::draw::DrawCtx::new(
+                &mut Scene::new(),
+                Affine::IDENTITY,
+                &mut text,
+                &theme,
+                tilo_ui_base::presence::PresenceCtx::empty().draw_env(),
+            ));
+            button.shown_fill
+        };
+        let toolbar = paint(&mut send);
+        send.set_composer_action();
+        let idle = paint(&mut send);
+        if theme.tokens.colors.palette.high_contrast {
+            assert_eq!(idle, toolbar);
+        } else {
+            assert_ne!(idle, toolbar);
+        }
+        send.set_role(ButtonRole::Primary);
+        assert_ne!(paint(&mut send), idle);
+        dispatch(&mut send, &cursor_moved(3., 3.));
+        dispatch(&mut send, &mouse_press());
+        paint(&mut send);
+        dispatch(&mut send, &mouse_release());
+        assert_eq!(sent.get(), 1);
+    }
+}
+
+#[test]
 fn a_pressed_key_keeps_its_edges_and_respects_reduced_motion() {
     let mut text = TextRenderer::new();
     let mut theme = Theme::light();

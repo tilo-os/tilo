@@ -287,6 +287,17 @@ impl StackStyle {
         height
     }
 
+    // A welcome above a composer can use the page's larger type. Use
+    // the same width decision during measurement, hit testing and paint.
+    fn introduce(&mut self, theme: &Theme, placement: Placement, width: f64) {
+        if placement == Placement::Introduction && width >= 440.0 {
+            self.title = theme
+                .text(TextRole::LargeTitle)
+                .with_wrap_mode(TextWrapMode::WordOrGlyph)
+                .with_align(ParagraphAlign::Center);
+        }
+    }
+
     fn resolved(theme: &Theme, inline: bool) -> Self {
         let layout = Self::layout(theme, inline);
         let centered = |style: TextStyle| style.with_align(ParagraphAlign::Center);
@@ -552,9 +563,10 @@ fn place(
     theme: &Theme,
     rect: Rect,
     content: &EmptyStateContent<'_>,
-    inline: bool,
+    placement: Placement,
 ) -> Placed {
-    let mut style = StackStyle::resolved(theme, inline);
+    let mut style = StackStyle::resolved(theme, placement == Placement::Inline);
+    style.introduce(theme, placement, rect.width());
     let mut metrics = style.measure_with(text, theme, rect.width(), content);
     let natural = Fit::choose(f64::INFINITY, content.parts(), metrics).total;
     let mut fit = Fit::choose(rect.height(), content.parts(), metrics);
@@ -745,13 +757,7 @@ fn paint_empty_state(
     };
     let theme = ctx.theme;
     let transform = ctx.transform;
-    let placed = place(
-        ctx.text,
-        theme,
-        rect,
-        content,
-        placement == Placement::Inline,
-    );
+    let placed = place(ctx.text, theme, rect, content, placement);
     let Placed {
         style,
         metrics,
@@ -1379,7 +1385,7 @@ impl EmptyState {
                     rect.x1,
                     (rect.y1 - details_h).max(rect.y0),
                 );
-                let placed = place(text, &theme, stack, &content, inline);
+                let placed = place(text, &theme, stack, &content, self.placement);
                 let disclosure = details.as_deref().map_or(Rect::ZERO, |_| {
                     details_toggle(text, &theme, rect, placed.bottom, inline, open)
                 });
@@ -1804,7 +1810,7 @@ impl EmptyState {
         rect: Rect,
         content: &EmptyStateContent<'_>,
     ) -> EmptyStateLayout {
-        let placed = place(text_renderer, theme, rect, content, false);
+        let placed = place(text_renderer, theme, rect, content, Placement::Page);
         EmptyStateLayout {
             natural_height: placed.natural,
             hero: placed.hero,
@@ -1841,7 +1847,7 @@ impl EmptyState {
         {
             return None;
         }
-        place(text, theme, rect, content, false).action
+        place(text, theme, rect, content, Placement::Page).action
     }
 
     /// Immediate-mode paint of an empty state centered inside `rect`, for the
@@ -2009,7 +2015,19 @@ impl Widget for EmptyState {
             taffy::AvailableSpace::MinContent | taffy::AvailableSpace::MaxContent => None,
         });
         let measured_width = width.unwrap_or(240.0).max(1.0);
-        let metrics = self.layout_style.measure(
+        let mut intro;
+        let style = if self.placement == Placement::Introduction {
+            intro = self.layout_style.clone();
+            intro.introduce(
+                &self.layout_theme,
+                self.placement,
+                f64::from(measured_width),
+            );
+            &intro
+        } else {
+            &self.layout_style
+        };
+        let metrics = style.measure(
             text_renderer,
             f64::from(measured_width),
             &self.content(),

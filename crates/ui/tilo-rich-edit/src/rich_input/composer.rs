@@ -113,6 +113,26 @@ impl ComposerRow {
         }
     }
 
+    // Conditional Send and Stop can be inside transparent fragments.
+    // Walk the row in order, leaving leading attachments unstyled.
+    fn group_draft(row: &mut Row, after_input: &mut bool) {
+        for index in 0..row.len() {
+            let Some(any) = row.child_mut(index).and_then(|child| child.as_any_mut()) else {
+                continue;
+            };
+            if let Some(input) = any.downcast_mut::<RichInput>() {
+                input.line.inner_mut().set_grouped_chrome(true);
+                *after_input = true;
+            } else if let Some(fragment) = any.downcast_mut::<Stack>() {
+                Self::group_draft(fragment, after_input);
+            } else if *after_input
+                && let Some(button) = any.downcast_mut::<tilo_ui_controls::widget::Button>()
+            {
+                button.set_composer_action();
+            }
+        }
+    }
+
     fn bounds(&self) -> Rect {
         let rect = self.row.get_rect();
         self.shadow
@@ -148,14 +168,7 @@ impl Decorator for ComposerRow {
         if self.chrome == Chrome::WithTools {
             return self.row.build_layout(taffy, theme, node_map);
         }
-        for child in self.row.children_mut() {
-            if let Some(input) = child
-                .as_any_mut()
-                .and_then(|any| any.downcast_mut::<RichInput>())
-            {
-                input.line.inner_mut().set_grouped_chrome(true);
-            }
-        }
+        Self::group_draft(&mut self.row, &mut false);
         self.row.build_layout(taffy, theme, node_map)
     }
 

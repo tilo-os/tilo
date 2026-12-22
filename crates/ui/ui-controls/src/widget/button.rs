@@ -39,6 +39,7 @@ pub struct Button {
     pub menu_open: bool,
     /// A current value with a menu, such as a date, person or status.
     shows_choice: bool,
+    composer_action: bool,
     /// Accessible name for an icon-only button (empty visible label);
     /// left unset when the label itself serves as the accessible name.
     accessible_name: Option<String>,
@@ -250,6 +251,7 @@ impl Button {
             opens_menu: false,
             menu_open: false,
             shows_choice: false,
+            composer_action: false,
             shortcut: None,
             header_action: false,
             measured_width: None,
@@ -470,6 +472,15 @@ impl Button {
         // The value and disclosure arrow identify an inline choice together.
         // Keep a whole row of facts quieter than the document's main action.
         self.control_size(ControlSize::Small)
+    }
+
+    /// The trailing action beside a submitting draft. The composer owns
+    /// this presentation so other uses of the same glyph keep their role.
+    pub fn set_composer_action(&mut self) {
+        if !self.composer_action {
+            self.composer_action = true;
+            self.dirty = true;
+        }
     }
 
     pub fn set_label(&mut self, label: impl Into<String>, placeholder: bool) {
@@ -1927,6 +1938,7 @@ struct FacePaint<'a> {
     role: ButtonRole,
     /// A field that opens a list, edged as a dropdown is.
     field: bool,
+    composer_action: bool,
     confirms: bool,
     on: bool,
     interact: Interaction,
@@ -1950,6 +1962,23 @@ impl FacePaint<'_> {
         self.palette.unwrap_or_else(|| {
             let (fill, edge, ink) =
                 state_face_colors(theme, self.role, self.confirms, self.on, self.interact).0;
+            if self.composer_action
+                && self.role == ButtonRole::Plain
+                && !self.interact.disabled
+                && !self.interact.pressed
+                && !self.interact.hovered
+                && !self.on
+                && !theme.colors_are_forced()
+                && !theme.tokens.colors.palette.high_contrast
+            {
+                let colors = &theme.tokens.colors;
+                let rest = colors.surfaces.raised;
+                return (
+                    rest,
+                    None,
+                    colors.ink_on_any(&[rest], colors.text_dim, ON_FILL_MIN_CONTRAST),
+                );
+            }
             if self.inline_choice(theme)
                 && !self.interact.hovered
                 && !self.interact.pressed
@@ -2120,13 +2149,39 @@ impl FacePaint<'_> {
     /// A key's legend follows the fill's release. Its face, hit area and
     /// focus outline keep their bounds, with no extra layout or clock.
     fn legend_transform(&self, theme: &Theme, transform: Affine) -> Affine {
-        if self.role != ButtonRole::Key
+        if (!self.composer_action && self.role != ButtonRole::Key)
             || self.interact.disabled
             || theme.motion().reduced()
             || theme.colors_are_forced()
             || theme.tokens.colors.palette.high_contrast
         {
             return transform;
+        }
+        if self.composer_action {
+            // The glyph follows the existing control clock, including the
+            // release from a press. Its face and focus ring stay still.
+            let pose = |state: States| {
+                let down = state.contains(States::PRESSED);
+                let send = self.content.icon == Some(tilo_ui_base::icons::Icon::Send);
+                let lift = if send
+                    && !down
+                    && self.role == ButtonRole::Primary
+                    && state.contains(States::HOVERED)
+                {
+                    1.0
+                } else {
+                    0.0
+                };
+                let scale = if send { 1.0 } else { 0.8 };
+                (lift, if down { scale * 0.82 } else { scale })
+            };
+            let (x, size) = pose(self.moment.state.was);
+            let (to, end) = pose(self.moment.state.now);
+            let t = f64::from(self.moment.progress.clamp(0.0, 1.0));
+            let shift = x + (to - x) * t;
+            return transform
+                * Affine::translate((shift, -shift))
+                * Affine::scale_about(size + (end - size) * t, self.rect.center());
         }
         let depth = if self.moment.state.now.contains(States::PRESSED) {
             1.0
@@ -2152,7 +2207,9 @@ impl FacePaint<'_> {
         // A date, person or status is an inline value. A touch target can be
         // much taller than its label. Keep that space available to the finger.
         let mut face_rect = self.face_rect();
-        let radius = if painted.is_none() && self.inline_choice(theme) {
+        let radius = if painted.is_none() && self.composer_action {
+            face_rect.height().min(face_rect.width()) * 0.5
+        } else if painted.is_none() && self.inline_choice(theme) {
             let line = f64::from(self.metrics.label_style.line_height_px_at(theme.text_scale));
             let content = line.max(self.metrics.avatar).max(self.metrics.icon);
             let height = content + 2.0 * f64::from(theme.tokens.spacing.s1);
@@ -2525,6 +2582,7 @@ impl<'a> ButtonFace<'a> {
             rect: self.rect,
             role: self.role,
             field: false,
+            composer_action: false,
             confirms: self.confirms,
             on: self.on,
             interact: self.interact,
@@ -2628,6 +2686,12 @@ impl Button {
         // The pointer alone names the answer a press gives. Keyboard focus wears the ring, not the
         // fill: a filled choice reads as the suggested one, and the keyboard has not suggested it.
         let engaged = interact.hovered && !interact.disabled;
+        let composer_action = self.composer_action
+            && label.is_empty()
+            && matches!(
+                self.icon,
+                Some(tilo_ui_base::icons::Icon::Send | tilo_ui_base::icons::Icon::Square)
+            );
         FacePaint {
             supports_hover: self.interaction.supports_hover(),
             light_reveal: self.light_reveal,
@@ -2639,6 +2703,7 @@ impl Button {
                 self.role
             },
             field: self.shows_choice,
+            composer_action,
             confirms: false,
             on,
             interact,
@@ -2658,6 +2723,7 @@ impl Button {
                 hint,
                 filled_icon: self.icon.is_some_and(|icon| {
                     icon.is_brand()
+                        || (composer_action && icon == tilo_ui_base::icons::Icon::Square)
                         || icon == tilo_ui_base::icons::Icon::HeartFilled
                         || (on && fills_when_on(icon))
                 }),

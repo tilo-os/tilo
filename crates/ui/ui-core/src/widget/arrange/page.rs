@@ -87,11 +87,25 @@ impl Layout for PageLayout {
         }
     }
 
-    fn part(&self, _index: usize, _part: &Part, resolved: &Resolved) -> Style {
+    fn part(&self, _index: usize, part: &Part, resolved: &Resolved) -> Style {
         let mut style = wrapper_style();
         style.size.width = taffy::style_helpers::percent(1.0_f32);
         if self.fill {
             style.size.height = taffy::style_helpers::percent(1.0_f32);
+        }
+        // A pinned navigation section supplies its own row insets, just
+        // like the scrolling section above it. Let its selection and
+        // keyboard focus extend across the full sidebar.
+        if matches!(self.row, Some(RowSpacing::Foot))
+            && part
+                .element
+                .as_any()
+                .is_some_and(|any| any.is::<crate::widget::NavList>())
+        {
+            style.size.width = taffy::Dimension::auto();
+            style.align_self = Some(taffy::AlignSelf::Stretch);
+            style.margin.left = length(-content_gutter(resolved));
+            style.margin.right = style.margin.left;
         }
         if let Some(measure) = self.measure {
             style.max_size.width = length(measure.resolve(resolved.rem));
