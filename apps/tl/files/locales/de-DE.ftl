@@ -797,6 +797,7 @@ d-2bx4kly2 = Dateisymbol
 d-456rxelx = Eintragskarte
 
 d-qs2kdhod = Eintragszeile
+    .w-preview = Vorschau
 
 d-spg47sjt = Übertragung
     .doc = Ein Kopieren oder Verschieben, das das Gerät als eigene Arbeit erledigt, damit ein großes sagt, wie weit es ist, und angehalten werden kann: was es tut, in den Worten der Person, und wie es steht.

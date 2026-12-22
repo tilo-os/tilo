@@ -2146,6 +2146,12 @@ fn canvas_preview_cycles_through_the_choice_without_changing_it() {
             .map(|row| row.props["title"].clone())
             .collect();
         assert_eq!(active, [Files::text(name)]);
+        assert!(
+            nodes_of(&mut list, "ui.VirtualList")
+                .iter()
+                .any(|node| node.props.get("reveal")
+                    == Some(&Files::text(&format!("~/Field/{name}"))))
+        );
     }
     let next = control(&mut canvas, "Next item");
     let held = canvas.event_action_now(&next, "press").unwrap();

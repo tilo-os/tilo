@@ -4588,6 +4588,7 @@ view entry_list(
     let chosen = if workspace_place(s.here) {
         selected_rows(s, entries).map(e -> e.path)
     } else { s.chosen }
+    // Follow the adjacent preview without moving focus or changing the selection.
     let preview = if canvas and chosen.len() > 1 { active_path(s, chosen) } else { "" }
     // A move can leave the list tracking a destination in another folder.
     // That path has no row here and never joins a drag or selection command.
@@ -4598,6 +4599,7 @@ view entry_list(
         name: "Files",
         multi_select: true,
         in_column: true,
+        reveal: if preview != "" { .some(preview) } else { .none },
         chosen_values: if tracked.is_empty() { .none } else { .some(tracked) },
     ) {
         on select_value(path: Text): touch_entry(f, path)
@@ -5054,10 +5056,13 @@ view entry_row(f: Files, s: Session, e: Entry, smaller: Bool, previewed: Bool) {
     ui.ListRow(
         title: e.name,
         emphasized: previewed,
+        mark: if previewed { .eye },
+        mark_label: if previewed { "Preview" },
+        tone: if previewed { .info } else { .neutral },
         icon: if e.folder { .folder },
         file_icon: not e.folder,
         picture: if smaller { "" } else { picture_url(s, e) },
-        meta: if not space.compact and not s.columns { e.modified },
+        meta: if not previewed and not space.compact and not s.columns { e.modified },
         value_digits: if not space.compact and not s.columns { 9 } else { 0 },
         wrap_title: space.compact or s.columns,
         value: if e.folder { "" } else { std.size(e.size, .si) },
