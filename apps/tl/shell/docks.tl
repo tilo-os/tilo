@@ -358,8 +358,16 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
     let loose = running.len() + held.len()
     let saved = saved_shortcuts(s, .none)
     let count = saved.filter(i -> i.pinned or s.dock_running).len() + loose
-    let quiet = loose > 0 or count == 1 and not across
-    let fitted = fitted_scale(s, span, count)
+    let pins_split = count > loose and loose > 0
+    let windows_split = not running.is_empty() and not held.is_empty()
+    let quiet = pins_split or windows_split or count == 1 and not across
+    // Each divider adds its own width and one gap. The floating shelf
+    // already reserves one in fitted_scale. Compact runs omit both.
+    let grip_span = if s.dock_look == .tiles { 20.0 } else { 28.0 }
+    let extra_grip = if pins_split and windows_split and compact_width == 0.0 {
+        grip_span
+    } else { 0.0 }
+    let fitted = fitted_scale(s, span - extra_grip, count)
     let preferred = if preview > 0.0 { preview } else { fitted }
     // The items keep the dock's floor as one grows: a magnified tile makes the run taller, and a
     // run centred in it would lift every other tile off the floor and push a badge past the
@@ -412,9 +420,10 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         // Count both halves of the tray for a centred run. Budget the
         // largest status group even when a device disconnects, so pins
         // stay still as readings arrive. Never remove a grip mid-drag.
-        let divider = not fitting and loose > 0 and tiles > loose
-        let lane = tiles.to_float() * (54.0 * s.dock_scale).max(52.0)
-            + if divider { 20.0 } else { 0.0 }
+        let divider = not fitting and pins_split
+        let restore_divider = not fitting and windows_split
+        let grips = if divider { grip_span } else { 0.0 } + if restore_divider { grip_span } else { 0.0 }
+        let lane = tiles.to_float() * (54.0 * s.dock_scale).max(52.0) + grips
         let spare = (span - lane) / if centered { 2.0 } else { 1.0 } - tray_room
         let readings = 144.0 + 3.0 * space.rem
         let expanded = spare >= readings
@@ -507,6 +516,9 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                     }
                     dock_running_tiles(s, running, front, preview: shown)
                     if compact_width == 0.0 and not held.is_empty() {
+                        if restore_divider {
+                            dock_grip(s, preview)
+                        }
                         minimized_windows(held, shown)
                     }
                 }
@@ -576,13 +588,16 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                             }
                         }
                     }
-                    if not fitting and s.editing == "" and loose > 0 {
+                    if not fitting and s.editing == "" and pins_split {
                         dock_grip(s, preview, fitted: fitted)
                     }
                     if not running.is_empty() {
                         dock_running_tiles(s, running, front, preview: shown)
                     }
                     if compact_width == 0.0 and not held.is_empty() {
+                        if not fitting and windows_split {
+                            dock_grip(s, preview, fitted: fitted)
+                        }
                         minimized_windows(held, shown)
                     }
                 }

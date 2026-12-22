@@ -787,6 +787,38 @@ fn a_minimized_window_returns_from_its_own_dock_item() {
     }
 }
 
+fn check_restore_grips(shell: &mut StagedWindow) {
+    let icons = dock(shell);
+    let pin_gap = icons[1].x0 - icons[0].x1;
+    let running_gap = icons[5].x0 - icons[4].x1;
+    let restore_gap = icons[6].x0 - icons[5].x1;
+    assert!(
+        running_gap >= pin_gap + 16. && (restore_gap - running_gap).abs() < 1.,
+        "{icons:?}"
+    );
+    for [left, right] in icons[4..7].array_windows() {
+        let x = f64::midpoint(left.x1, right.x0);
+        let y = left.center().y;
+        shell.harness.press_and_hold_at(x, y);
+        shell.exchange();
+        for delta in [4., 8., 12., 16.] {
+            shell.harness.hover_at(x, y - delta);
+            shell.exchange();
+        }
+        assert!(
+            dock(shell)[0].width() > icons[0].width() + 2.,
+            "divider at {x}"
+        );
+        shell.harness.key("Escape");
+        shell.exchange();
+        shell.harness.release_here();
+        shell.exchange();
+        shell.harness.hover_at(4., 4.);
+        settle(shell);
+        assert_eq!(dock(shell), icons);
+    }
+}
+
 fn minimize_and_restore(name: &str, mut theme: tilo_ui_base::Theme) {
     let previews = tilo_ui_window_widgets::Previews::new();
     let _preview_host = tilo_ui_window_widgets::window_preview::install(previews.clone());
@@ -858,6 +890,9 @@ fn minimize_and_restore(name: &str, mut theme: tilo_ui_base::Theme) {
     assert_eq!(previews.pictures()["p-0"], switcher);
     previews.remove("p-0");
     assert_eq!(previews.picture("p-0"), Some(grown));
+    shell.harness.hover_at(4., 4.);
+    settle(&mut shell);
+    check_restore_grips(&mut shell);
     shell.press(&item);
     assert!(
         previews.picture("p-0").is_none(),
