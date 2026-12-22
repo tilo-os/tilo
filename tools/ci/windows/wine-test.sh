@@ -35,6 +35,8 @@ prefix="$(mktemp -d "$root/prefix.XXXXXX")"
 trap 'wineserver -k >/dev/null 2>&1 || true; rm -rf -- "$prefix"' EXIT
 # winedbg off: a crashing program ends instead of waiting for a debugger.
 export WINEPREFIX="$prefix" WINEDEBUG="${WINEDEBUG:--all}" WINEDLLOVERRIDES="mscoree,mshtml=;winedbg.exe=d"
+# Wine maps Windows Unicode names through the locale of its Unix host.
+export LC_ALL=C.UTF-8
 bash "$here/wine-prefix.sh"
 
 case "$mode" in
