@@ -2243,7 +2243,6 @@ d-kvfaa7ju = Erlaubnishinweis
 
 d-47ahldi3 = Startkarten
     .w-start-something = Etwas anfangen
-    .w-open-an-app-or-invite-someone = Öffne eine App oder lade jemanden in diesen Arbeitsbereich ein.
     .w-notes = Notizen
     .w-write-ideas-down = Ideen aufschreiben
     .w-tasks = Aufgaben

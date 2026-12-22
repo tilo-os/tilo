@@ -104,6 +104,10 @@ impl ListRowFace<'_> {
             None if self.nested || self.leading_empty => (m.icon, m.icon),
             None if self.glyph_column => (m.icon, m.icon),
             None => (0.0, 0.0),
+            Some(RowLeading::Icon(_)) if self.tile => {
+                let side = RowMetrics::avatar(theme, true);
+                (side, side)
+            }
             Some(RowLeading::Icon(_) | RowLeading::Swatch(_) | RowLeading::Signal(_)) => {
                 (m.icon, m.icon)
             }
@@ -164,6 +168,7 @@ impl ListRowFace<'_> {
             _ => 0.0,
         };
         let big_leading = fact_avatar > 0.0
+            || (self.tile && matches!(self.leading, Some(RowLeading::Icon(_))))
             || matches!(
                 self.leading,
                 Some(

@@ -3923,7 +3923,7 @@ button.w-change-mark {
 .w-vlist > [data-list-value] .w-row-val { min-width: 6ch; text-align: end; }
 .w-list-row.selected { background: var(--tilo-selected); }
 /* Match native filled marks and preserve the text column beside line icons. */
-.w-list-row > .w-row-icon:has(> .tilo-glyph[fill="currentColor"]) {
+.w-list-row > .w-row-icon:not(.app-tile):has(> .tilo-glyph[fill="currentColor"]) {
   width: 16px;
   justify-content: center;
   &:not([class*="tone-"]) { color: var(--tilo-text); }
@@ -7949,6 +7949,7 @@ dialog.w-emoji-pane {
   display: inline-grid; place-items: center; width: var(--tile-size); height: var(--tile-size);
   flex: none; border-radius: 25%;
 }
+.w-row-icon.app-tile { --tile-size: var(--tilo-avatar-row, 40px); }
 .w-icon.app-tile > .tilo-glyph { width: 60%; height: 60%; }
 .w-magnify.tiled::before {
   content: ""; position: absolute; z-index: -1; inset: var(--tile-inset, 2px 4px 6px); border-radius: 25%;

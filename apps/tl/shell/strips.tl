@@ -379,13 +379,6 @@ view start_cards(short: Bool) {
             // Let the launcher wrap below the heading in that space.
             stack(gap: .tight, fill, min: if short { 8rem } else { 21rem }) {
                 ui.Text("Start something", role: if short { .title } else { .large_title })
-                if not short and recent.is_empty() {
-                    ui.Text(
-                        "Open an app or invite someone to this workspace.",
-                        role: .body,
-                        secondary: true,
-                    )
-                }
             }
             ui.Button(
                 "Open an app",
@@ -400,31 +393,16 @@ view start_cards(short: Bool) {
         grid(min: if short { 8rem } else { 13rem }, gap: .sibling) {
             for notes in [true, false] {
                 let name = if notes { "Notes" } else { "Tasks" }
-                ui.Card(accessible_name: name) {
+                ui.ListRow(
+                    name,
+                    icon: if notes { .notebook } else { .list_checks },
+                    tile: true,
+                    emphasized: true,
+                    secondary: if not short {
+                        if notes { "Write ideas down" } else { "Plan what to do next" }
+                    },
+                ) {
                     on activate: session.launchpad(card: if notes { "notes" } else { "tasks" })
-                    body: {
-                        row(gap: if narrow { .tight } else { .related }, align: .center) {
-                            ui.Icon(
-                                if notes { .notebook } else { .list_checks },
-                                size: if narrow {
-                                    .regular
-                                } else if short and not roomy { .large } else { .preview },
-                                tile: true,
-                            )
-                            stack(gap: .tight, fill) {
-                                ui.Text(name, role: .label)
-                                if not short {
-                                    ui.Text(
-                                        if notes {
-                                            "Write ideas down"
-                                        } else { "Plan what to do next" },
-                                        role: .caption,
-                                        secondary: true,
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }

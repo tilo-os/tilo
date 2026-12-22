@@ -880,6 +880,7 @@ scenario "an app asks for a file" = yj3cp64f
 scenario "an empty notification centre" = ogpg35dd
 scenario "an empty shell's start cards" = fdq5k24y
 scenario "an empty strip" = ktw7nvos
+scenario "apps on the phone" = csyic5ki
 scenario "choosing a desktop layout" = chegpoha
 scenario "choosing a desktop style" = 5zlmi5no
 scenario "choosing dock shortcuts" = 5aefndow

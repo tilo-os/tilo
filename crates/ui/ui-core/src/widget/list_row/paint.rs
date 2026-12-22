@@ -868,6 +868,21 @@ impl ListRowFace<'_> {
             return;
         };
         match leading {
+            RowLeading::Icon(icon)
+                if self.tile
+                    && !theme.colors_are_forced()
+                    && !theme.tokens.colors.palette.high_contrast =>
+            {
+                let side = slot.width().min(slot.height());
+                crate::widget::icon::paint_app_tile(
+                    ctx.scene,
+                    ctx.transform,
+                    Rect::from_center_size(slot.center(), (side, side)),
+                    theme,
+                    icon,
+                    theme.text_primary,
+                );
+            }
             RowLeading::Icon(icon) => {
                 let r = Rect::from_center_size(slot.center(), (m.icon, m.icon));
                 // Filled marks have small counters. Use the row's spare

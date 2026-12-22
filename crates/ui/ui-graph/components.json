@@ -2073,6 +2073,11 @@
           "type": "bool"
         },
         {
+          "name": "tile",
+          "doc": "Show the leading icon as app artwork, using the dock's tile and a full row avatar slot.",
+          "type": "bool"
+        },
+        {
           "name": "swatch",
           "doc": "A hex colour in the leading column, spoken by name. Takes the place of the icon when the colour is valid.",
           "type": {

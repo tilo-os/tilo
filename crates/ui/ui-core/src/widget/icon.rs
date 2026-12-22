@@ -15,6 +15,21 @@ use tilo_ui_base::{icons::Icon, icons::LUCIDE_DEFAULT_STROKE_PX};
 mod component;
 pub use component::IconProps;
 
+pub(crate) fn paint_app_tile(
+    scene: &mut vello::Scene,
+    transform: vello::kurbo::Affine,
+    rect: Rect,
+    theme: &Theme,
+    icon: Icon,
+    ink: Color,
+) {
+    use tilo_ui_base::icons::tile;
+    tile::background(scene, transform, rect, theme, icon.name(), 0.0);
+    if !tile::paint(scene, transform, rect, icon) {
+        icon.draw(scene, transform, rect.inset(-rect.width() * 0.24), ink);
+    }
+}
+
 /// Provider artwork stays the same from a choice row to its heading.
 pub(crate) fn mark_ink(icon: Icon, theme: &Theme) -> Color {
     if let Some([r, g, b]) = icon.provider_ink(theme) {
@@ -242,17 +257,7 @@ impl Widget for IconWidget {
             && !theme.colors_are_forced()
             && !theme.tokens.colors.palette.high_contrast
         {
-            use tilo_ui_base::icons::tile;
-            let icon = self.props.icon;
-            tile::background(scene, transform, self.rect, theme, icon.name(), 0.0);
-            if !tile::paint(scene, transform, self.rect, icon) {
-                icon.draw(
-                    scene,
-                    transform,
-                    self.rect.inset(-self.rect.width() * 0.24),
-                    color,
-                );
-            }
+            paint_app_tile(scene, transform, self.rect, theme, self.props.icon, color);
             return;
         }
         let preview = matches!(

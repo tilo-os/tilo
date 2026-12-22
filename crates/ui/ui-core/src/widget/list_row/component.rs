@@ -81,6 +81,8 @@ pub struct ListRowProps {
     pub icon: Option<Icon>,
     /// Use the file kind of the title when no explicit icon is given.
     pub file_icon: bool,
+    /// Show the leading icon as app artwork, using the dock's tile and a full row avatar slot.
+    pub tile: bool,
     /// A hex colour in the leading column, spoken by name. Takes the place of
     /// the icon when the colour is valid.
     #[component(data)]
@@ -189,6 +191,7 @@ impl ListRowProps {
             tone: self.tone,
             icon: self.icon,
             file_icon: self.file_icon,
+            tile: self.tile,
             swatch: self.swatch.clone(),
             picture: self.picture.clone(),
             aspect: self.aspect,
@@ -224,6 +227,7 @@ impl Described for ListRow {
     fn set_props(&mut self, props: ListRowProps) -> bool {
         if props.trailing.is_some()
             || self.trailing.is_some()
+            || self.tile != (props.tile && !props.file_icon)
             || props.below.is_some()
             || self.below.is_some()
             || leading_kind(self.leading.as_ref()) != props_kind(&props)
@@ -333,6 +337,7 @@ impl ListRow {
             tone,
             icon: _,
             file_icon,
+            tile,
             swatch,
             picture,
             aspect,
@@ -365,6 +370,7 @@ impl ListRow {
         self.edits = written.map(|at| at.action);
         self.wrap_title = wrap_title;
         self.file_name = file_icon;
+        self.tile = tile && !file_icon;
         self.emphasized = emphasized;
         self.count = usize::try_from(count).ok().filter(|n| *n > 0);
         self.prefix = shown(prefix);
@@ -551,6 +557,31 @@ impl SwipeActionProps {
 mod tests {
     use super::{ListRow, ListRowProps};
     use tilo_ui_base::component::Described;
+
+    #[test]
+    fn app_artwork_keeps_its_column_when_a_pending_install_finishes() {
+        use tilo_ui_base::{icons::Icon, theme::Theme};
+
+        let app = |tile, status: Option<&str>| ListRowProps {
+            title: "Notes".into(),
+            icon: Some(Icon::Notebook),
+            secondary: status.map(str::to_owned),
+            tile,
+            ..ListRowProps::default()
+        };
+        let theme = Theme::light();
+        let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+        let mut extent = |row: &ListRow| {
+            row.with_face(|face| face.leading_extent(&face.metrics(&theme), &mut text, &theme))
+        };
+        let mut row =
+            ListRow::from_props("notes", app(true, Some("Installing")).reusable().unwrap());
+        let artwork = extent(&row);
+        assert!(row.set_props(app(true, None).reusable().unwrap()));
+        assert_eq!(extent(&row), artwork);
+        let plain = ListRow::from_props("notes", app(false, None));
+        assert!(artwork.0 > extent(&plain).0);
+    }
 
     #[test]
     fn a_reused_contact_row_does_not_keep_the_previous_portrait() {

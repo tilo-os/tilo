@@ -231,6 +231,7 @@ pub struct ListRowFace<'a> {
     prefix: Option<&'a str>,
     title_lines: u8,
     file_name: bool,
+    tile: bool,
     title_family: Option<&'a FontChoice>,
     found: &'a [&'a str],
     subtitle: Option<&'a str>,
@@ -349,6 +350,7 @@ impl<'a> ListRowFace<'a> {
             prefix: None,
             title_lines: 1,
             file_name: false,
+            tile: false,
             title_family: None,
             found: &[],
             subtitle: None,
@@ -1213,6 +1215,7 @@ pub struct ListRow {
     two_line_title: bool,
     wrap_title: bool,
     file_name: bool,
+    tile: bool,
     title_family: Option<FontChoice>,
     subtitle: Option<String>,
     secondary: Option<String>,
@@ -1364,6 +1367,7 @@ impl ListRow {
             two_line_title: false,
             wrap_title: false,
             file_name: false,
+            tile: false,
             title_family: None,
             subtitle: None,
             secondary: None,
@@ -2461,6 +2465,7 @@ impl ListRow {
             .meta_spans(&spans)
             .interaction(interaction);
         face.file_name = self.file_name;
+        face.tile = self.tile;
         if self.answers_pointer() {
             face.min_target = f64::from(self.environment.minimum_collection_row());
         }
