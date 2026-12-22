@@ -24,4 +24,7 @@ apple_usb_models = [
   { name = "j475c" },
   { name = "j180d" },
   { name = "j475d" },
+  { name = "j433" },
+  { name = "j434" },
+  { name = "j504" },
 ]

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Extract only the keyboard and trackpad drivers from Asahi Linux 7.2.15-2,
+# Extract input and M3 USB support from Asahi Linux 7.2.15-2,
 # relative to the stable kernel it is based on. Keep the Tilo kernel, its
 # config and its other drivers. The network is outside the kernel build.
 set -euo pipefail
@@ -18,6 +18,16 @@ git -C "$work" diff --full-index --no-renames --no-color --diff-algorithm=myers 
     drivers/soc/apple/{rtkit-helper,dockchannel}.c include/linux/soc/apple/dockchannel.h \
     ':!drivers/hid/hid-core.c' > "$work/asahi.patch"
 printf '%s  %s\n' "$digest" "$work/asahi.patch" | sha256sum -c -
+# M3 needs its own Type-C PHY. The board trees also include sensor and
+# camera descriptions. Only the reference trees use these includes, as
+# paired Macs supply their own tree at boot.
+usb_digest=8409278b6948d9e39a8fc787a4d5fd76ce8b5f3ae4a64a034e0a26351658852d
+git -C "$work" diff --full-index --no-renames --no-color --diff-algorithm=myers \
+    "$base" "$asahi" -- 'arch/arm64/boot/dts/apple/t8122*' \
+    arch/arm64/boot/dts/apple/hwmon-{common,fan,fan-dual,laptop}.dtsi \
+    arch/arm64/boot/dts/apple/isp-{common,imx364,imx558-cfg0}.dtsi \
+    drivers/phy/apple/atc.c drivers/soc/apple/tunable.c > "$work/t8122.patch"
+printf '%s  %s\n' "$usb_digest" "$work/t8122.patch" | sha256sum -c -
 mkdir -p "$out"
-cp "$work/asahi.patch" "$out/"
+cp "$work/asahi.patch" "$work/t8122.patch" "$out/"
 cp "$(dirname "$0")/integration.patch" "$out/"

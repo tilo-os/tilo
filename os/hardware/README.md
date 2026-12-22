@@ -93,8 +93,24 @@ for the identifier and SoC mapping.
 | Mac Studio | M2 Ultra | Mac14,14 | t6022 | j475d |
 | Mac Pro | M2 Ultra | Mac14,8 | t6022 | j180d |
 
-The 7.2.10 Apple kernel package has no M4 board trees. Its M3 trees lack
-the USB controller and PHY used here. Do not substitute an M1 or M2 profile.
+### M3 development profiles
+
+These three models use I²C for USB power delivery. The development kernel
+adds the [Asahi M3 reference trees](https://github.com/AsahiLinux/linux/tree/6ba0637d1ed9a2e3639dd3fc9eca6cd0483a6434/arch/arm64/boot/dts/apple)
+and [Type-C PHY driver](https://github.com/AsahiLinux/linux/blob/6ba0637d1ed9a2e3639dd3fc9eca6cd0483a6434/drivers/phy/apple/atc.c)
+to the same 16 KiB build. The paired boot environment must supply a device
+tree with working USB ports. A profile alone does not establish physical
+boot or recovery.
+
+| Model | Chip | Model Identifier | SoC | Board ID |
+| --- | --- | --- | --- | --- |
+| iMac 24″, two ports | M3 | Mac15,4 | t8122 | j433 |
+| iMac 24″, four ports | M3 | Mac15,5 | t8122 | j434 |
+| MacBook Pro 14″ | M3 | Mac15,3 | t8122 | j504 |
+
+M3 MacBook Air models need the SPMI power controller driver. M3 Pro, Max
+and Ultra use different SoCs. The pinned kernel has no M4 board trees.
+Do not substitute a profile for another Mac.
 
 The output
 `target/kernel-apple-16k/image.oci.tar` contains an RPM repository.
@@ -145,7 +161,7 @@ small disk fixtures without compiling the OS.
 Bring a USB keyboard and mouse. The [Apple-only driver source](../kernel/apple-input/source.sh)
 uses the SPI and DockChannel input drivers from [Asahi Linux](https://github.com/AsahiLinux/linux/tree/6ba0637d1ed9a2e3639dd3fc9eca6cd0483a6434/drivers/hid).
 The M1 MacBook profiles request the SPI transport at early boot. The M2
-MacBooks request DockChannel and its RTKit helper. The installed bootloader
+MacBooks and the M3 MacBook Pro above request DockChannel and its RTKit helper. The installed bootloader
 must supply a device tree describing the input hardware. A trackpad may
 also need firmware from the paired installation.
 
