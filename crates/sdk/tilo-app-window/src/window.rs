@@ -4879,13 +4879,20 @@ impl AppWindow {
             typed.sent = self.bound.borrow().get(&key).cloned();
         }
         let (level, field) = level_of(&key);
-        // The resource the field belongs to, when it is the one the person typed into: the item the
-        // press before their typing showed, where the window draws the page itself.
-        let target = self.field_target_for(&key, Some(typed.after));
-        // A field of the page belongs to the item its press showed: it goes there even once the
-        // page shows another, and what it showed when the person typed is what they typed into.
+        // A notebook reuses one title field for every page. A search or
+        // agent can bring another page forward before the press receipt
+        // arrives. Only update the visible field if it still shows the
+        // page the press opened. Otherwise use the offscreen edit path.
         let page = self.page_field(&key);
-        let still_shown = typed.target.is_none() || typed.target == target || page;
+        let target = self.field_target(&key);
+        if page {
+            typed.target = self
+                .shows_by_press
+                .get(&typed.after)
+                .cloned()
+                .or_else(|| target.clone());
+        }
+        let still_shown = typed.target.is_none() || typed.target == target;
         // What the field shows now: what the app sent for it since, or what it showed when the
         // person began typing (the window showed their typing meanwhile, which is no part of what
         // it shows now).
@@ -4905,6 +4912,15 @@ impl AppWindow {
         let Some(target) = typed.target else {
             return;
         };
+        if page
+            && !self.awaiting_edits.contains(&key)
+            && !self
+                .typed
+                .iter()
+                .any(|later| later.key.as_ref() == Some(&key))
+        {
+            self.show_bound_again(&key);
+        }
         let message = self.typed_elsewhere(&key, level, field, target, &typed.held, &shown);
         if let ToApp::EditRich {
             level,

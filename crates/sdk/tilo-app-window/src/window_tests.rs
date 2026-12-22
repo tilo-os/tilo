@@ -3316,6 +3316,63 @@ fn chooser_page(content: Vec<UiNode>) -> Vec<ToUi> {
 }
 
 #[test]
+fn an_agent_opening_another_page_before_the_receipt_keeps_the_typed_title_on_its_note() {
+    let (mut app, mut window) = window();
+    let mut input = UiNode::empty("ui.TextInput", "title");
+    input.binding = Some(crate::Binding {
+        field: Some(("a/notes:a".to_owned(), "title".to_owned())),
+        kind: Some("notes.Note".to_owned()),
+        name: "Title".to_owned(),
+    });
+    let title = |text: &str| ToUi::Bound {
+        level: Level::Root,
+        key: "title".to_owned(),
+        value: Value::text(text),
+        acked: 0,
+    };
+    let mut page = chooser_page(vec![input]);
+    page.push(title(""));
+    send(&mut app, &page);
+    window.receive();
+    window.act(UiEvent::Press("shell#new".to_owned()));
+    window.act(UiEvent::Edit(
+        "title".to_owned(),
+        "Trip to Lisbon".to_owned(),
+    ));
+    window.flush();
+    assert!(
+        sent(&mut app)
+            .iter()
+            .all(|m| !matches!(m, ToApp::Splice { .. }))
+    );
+    send(
+        &mut app,
+        &[
+            ToUi::Front {
+                front: wire::Front::Input,
+                shows: Some((1, note("a"))),
+            },
+            title(""),
+            ToUi::Front {
+                front: wire::Front::Action,
+                shows: Some((0, note("b"))),
+            },
+            title("Groceries"),
+            ToUi::Took { fired: 1 },
+        ],
+    );
+    window.receive();
+    window.flush();
+    let sent = sent(&mut app);
+    assert!(
+        matches!(&sent[..], [ToApp::Splice { target, shown, insert, .. }]
+        if *target == note("a") && shown.is_empty() && insert == "Trip to Lisbon"),
+        "{sent:?}"
+    );
+    assert_eq!(window.bound_value("title"), Some(Value::text("Groceries")));
+}
+
+#[test]
 fn a_phone_tree_can_create_another_item_without_opening_one_first() {
     let (mut app, window_end) = tilo_render_protocol::patch::local::pair();
     let mut window = AppWindow::new(Box::new(window_end), Vec::new());
