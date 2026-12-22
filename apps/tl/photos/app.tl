@@ -2353,7 +2353,13 @@ view batch_details(
 ) {
     let chosen = selected(lib, selection)
     stack(padding: .group, gap: .related, max: 44rem) {
-        ui.Text("Details of {chosen.len()} photos", role: .title)
+        if chosen.len() == 1 {
+            if let photo = chosen.first() {
+                ui.Text(photo.name, role: .title)
+            }
+        } else {
+            ui.Text("Details of {chosen.len()} photos", role: .title)
+        }
         ui.Text(
             "Only the fields you fill in change; every photo keeps the rest. A field the photos differ in says Mixed.",
             role: .caption,
@@ -2814,6 +2820,9 @@ view viewer(
     crop_edges: State<List<Float>>,
     comparing: State<Bool>,
 ) {
+    // Leave the toolbar and caption visible when the shell offers a short window.
+    let width = (space.width - if space.compact { 2.5 } else { 4.0 }).clamp(10.0, 72.0)
+    let height = (space.height - 14.0).clamp(12.0, 48.0)
     stack(gap: .related, max: 72rem) {
         // Keep the picture in reach on a phone. Pairs fold together and
         // the same commands remain available from the toolbar's menu.
@@ -2947,7 +2956,7 @@ view viewer(
                 top: crop_edges.at(1) ?? 0.0,
                 right: crop_edges.at(2) ?? 1.0,
                 bottom: crop_edges.at(3) ?? 1.0,
-                aspect: if space.compact { 1.0 } else { 1.5 },
+                aspect: width / height,
             ) {
                 on change(edges: List<Float>): set(crop_edges, edges)
             }
@@ -2988,7 +2997,7 @@ view viewer(
             ui.ImageViewer(
                 if comparing and p.edited != "" { p.picture } else { shown_picture(p) },
                 alt: p.name,
-                aspect: if space.compact { 1.0 } else { 1.5 },
+                aspect: width / height,
                 zoom: zoom,
             )
         }

@@ -4153,6 +4153,18 @@ class Walk:
         self.session.click_at(x + w / 2, y + h / 2)
         return {"clicked": selector, "rect": target["rect"], **self.identity(target)}
 
+    def op_increase(self, value) -> dict:
+        """Press the plus at the right end of a named number input."""
+        selector = pick(value, self.variant)
+        target = until_shown(
+            f"the number input {selector!r}", lambda: self.window_control(selector))
+        target = into_view(self.session, selector, self.window_of(), target)
+        x, y, w, h = part_to_press(selector, target)
+        if w < 2 * h or h <= 0:
+            raise Failed(f"no room for steppers in {selector!r}")
+        self.session.click_at(x + w - h / 2, y + h / 2)
+        return {"increased": selector, "rect": target["rect"], **self.identity(target)}
+
     def op_click_any(self, value) -> dict:
         """Click the first of `selectors` the version offers, and say which: a
         field takes the keyboard from a click where its action does not. A

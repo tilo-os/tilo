@@ -294,8 +294,21 @@
         ],
         "tl": [
           {
-            "press_any": [
+            "press": {
+              "prefix": "sunset"
+            }
+          },
+          {
+            "must": [
               "Favorite"
+            ]
+          },
+          {
+            "press": "Favorite"
+          },
+          {
+            "must": [
+              "Remove from favorites"
             ]
           }
         ]
@@ -314,16 +327,14 @@
         ],
         "tl": [
           {
-            "press_any": [
-              "Share"
-            ]
+            "press": "Share"
           }
         ]
       }
     },
     {
       "id": "remove",
-      "said": "Take the picture out of the library at once, and bring it back with Undo",
+      "said": "Confirm removal of the picture from the library, then bring it back with Undo",
       "ops": {
         "rust": [
           {
@@ -339,21 +350,16 @@
         ],
         "tl": [
           {
-            "press_any": [
-              {
-                "prefix": "sunset"
-              }
-            ]
+            "press": "Remove"
           },
           {
-            "press_any": [
-              "Remove"
-            ]
+            "press": "Remove from library"
           },
           {
-            "press_any": [
-              "Remove from library"
-            ]
+            "answer": {
+              "action": "so.tilo.photos#remove",
+              "resolution": "approve"
+            }
           },
           {
             "read": {
@@ -414,6 +420,9 @@
             "rust": "dawn",
             "tl": "dawn"
           }
+        },
+        {
+          "key": "Escape"
         }
       ]
     },
@@ -459,9 +468,9 @@
       "said": "The People place offers on-device recognition",
       "ops": [
         {
-          "press_any": [
-            "People"
-          ]
+          "press": {
+            "menuitem": "People"
+          }
         },
         {
           "must": [
@@ -502,33 +511,6 @@
         {
           "must": [
             "Show more photos"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "places",
-      "said": "The Places place offers its map and its list",
-      "ops": [
-        {
-          "press_any": [
-            "Places"
-          ]
-        },
-        {
-          "must": [
-            "Map",
-            "List"
-          ]
-        },
-        {
-          "press_any": [
-            "List"
-          ]
-        },
-        {
-          "must": [
-            "Map"
           ]
         }
       ]
@@ -615,13 +597,58 @@
           ]
         },
         {
-          "press_any": [
-            "Cancel"
+          "press": "Give every photo the same place"
+        },
+        {
+          "increase": "Latitude"
+        }
+      ]
+    },
+    {
+      "id": "places",
+      "said": "The Places place offers its map and its list",
+      "ops": [
+        {
+          "click": "Save"
+        },
+        {
+          "must": [
+            "Select",
+            "crops.png"
           ]
         },
         {
           "press_any": [
-            "Done"
+            "Places"
+          ]
+        },
+        {
+          "must": [
+            "Map",
+            "List"
+          ]
+        },
+        {
+          "press_any": [
+            "List"
+          ]
+        },
+        {
+          "must": [
+            "Map"
+          ]
+        },
+        {
+          "must": [
+            "crops.png"
+          ]
+        },
+        {
+          "press": "Library"
+        },
+        {
+          "must": [
+            "crops.png"
           ]
         }
       ]
