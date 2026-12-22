@@ -39,6 +39,10 @@ disk_prompt() {
 # can use this path, never a failed monitor query or a second disk prompt.
 screen_matches() {
   case "$1" in
+    @terminal)
+      # The desktop strip names the app before it accepts input. Wait
+      # for the heading on its own row inside the Terminal view.
+      grep -Eqi '^[[:space:]]*Terminal([[:space:]]|$)' "$out/observe.txt" ;;
     @greeter|@signin)
       if [[ $2 == closed ]]; then
         [[ $1 == @signin && $3 == 0 ]] &&
