@@ -1581,6 +1581,17 @@ tilo_test_env::scenario! {
             app.erase_confirmation.set("/dev/sda".to_string());
             *app.password.lock().unwrap() = "correct horse battery staple".to_string();
             let _ = build(&mut app);
+            assert!(find_test_id(&app, "setup.hardware.summary").is_some());
+            assert!(find_test_id(&app, "setup.hardware.storage").is_some());
+            assert!(find_test_id(&app, "setup.hardware.model").is_none());
+            perform(
+                &mut app,
+                &mut AutoCommit::new(),
+                "installer.review.hardware",
+                &tilo_ui_base::a11y::Action::Expand,
+            );
+            let _ = build(&mut app);
+            assert!(find_test_id(&app, "setup.hardware.model").is_some());
             let begin_enabled = find_test_id(&app, "installer.next").map(Widget::is_focusable);
             assert_eq!(begin_enabled, Some(!blocked), "{state:?}");
             assert_eq!(
@@ -2039,13 +2050,19 @@ fn review_distinguishes_prepared_partitions_from_free_space() {
             ("dark", Theme::dark(), 1280),
             ("light", Theme::light(), 480),
         ] {
-            let mut app = InstallerApp::with_disks(Disk::samples());
+            let mut report = sample_support_report();
+            report
+                .components
+                .retain(|component| component.state == hardware_report::SupportState::Supported);
+            let mut app = InstallerApp::with_disks(Disk::samples()).with_hardware_for_test(report);
             app.shot_alongside_review();
             app.selected_disk = Some(disk);
             let mut host = TestHost::run(Store::in_memory(), Box::new(app), (width, 800));
             host.harness().set_theme(theme.with_reduce_motion(true));
             host.settle();
             host.with_widget::<InstallerApp, _>(|app| {
+                assert!(find_test_id(app, "installer.review.hardware").is_some());
+                assert!(find_test_id(app, "setup.hardware.kernel").is_none());
                 let disk = app.selected_disk_ref().unwrap();
                 if mode == "prepared" {
                     for part in [

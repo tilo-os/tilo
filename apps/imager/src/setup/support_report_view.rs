@@ -156,19 +156,51 @@ fn sorted<'a>(mut components: Vec<&'a ComponentSupport>) -> Vec<&'a ComponentSup
 
 pub(crate) fn sections(report: &HardwareReport, placement: Placement) -> Vec<Box<dyn Widget>> {
     let mut sections = vec![Box::new(identity_section(report, placement)) as Box<dyn Widget>];
+    sections.extend(findings(report, placement));
+    sections.extend(inventory(report));
+    sections
+}
+
+/// Keep every compatibility warning and remedy ahead of confirmation.
+/// Firmware, model details and the inventory are available on request.
+pub(crate) fn review_sections(
+    report: &HardwareReport,
+    state: &ui::widget::DisclosureState,
+) -> Vec<Box<dyn Widget>> {
+    let placement = Placement::LiveMedium;
+    let mut sections = findings(report, placement);
+    let mut details = layout::stack().push(Box::new(identity_section(report, placement)));
+    for section in inventory(report) {
+        details = details.push(section);
+    }
+    let mut row =
+        ui::widget::DisclosureRow::new(t("installer-hardware-this-computer"), Box::new(details))
+            .icon(Icon::Monitor)
+            .with_id("installer.review.hardware")
+            .with_state(state);
+    if let Some(model) = model_label(report) {
+        row = row.secondary(model);
+    }
+    sections.push(Box::new(row));
+    sections
+}
+
+fn findings(report: &HardwareReport, placement: Placement) -> Vec<Box<dyn Widget>> {
+    let mut sections: Vec<Box<dyn Widget>> = Vec::new();
     if !report.components.is_empty() || report.identity.source == ReportSource::DeclaredModel {
         sections.push(Box::new(summary_section(report, placement)));
     }
     if let Some(section) = attention_section(report) {
         sections.push(Box::new(section));
     }
-    if let Some(section) = working_section(report) {
-        sections.push(Box::new(section));
-    }
-    if let Some(section) = not_detected_section(report) {
-        sections.push(Box::new(section));
-    }
     sections
+}
+
+fn inventory(report: &HardwareReport) -> impl Iterator<Item = Box<dyn Widget>> {
+    [working_section(report), not_detected_section(report)]
+        .into_iter()
+        .flatten()
+        .map(|section| Box::new(section) as Box<dyn Widget>)
 }
 
 fn identity_section(report: &HardwareReport, placement: Placement) -> Section {
