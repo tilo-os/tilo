@@ -586,7 +586,9 @@ impl WebRender for ListRow {
             let _ = write!(out, "<div class=\"w-row-note\">{}</div>", escape(note));
         }
         if ctx.has_part("below") {
-            out.push_str("<div class=\"w-row-below\" data-stop-prop=\"true\">");
+            // The preview belongs to the row's hit area. Interactive children
+            // handle their own events, just as they do in the title line.
+            out.push_str("<div class=\"w-row-below\">");
             ctx.render_part("below", out);
             out.push_str("</div>");
         }

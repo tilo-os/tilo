@@ -745,8 +745,6 @@ d-jgdzx3la = Unterhaltungsliste
 d-u43u7z6w = Unterhaltungszeile
     .w-unread-flagged = Ungelesen, markiert
     .w-flagged = Markiert
-    .w-unread-has-attachments = Ungelesen, mit Anhängen
-    .w-has-attachments = Mit Anhängen
     .w-unread = Ungelesen
 
 d-77noqogh = Entwurfszeile

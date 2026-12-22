@@ -38,6 +38,10 @@ scenario "a mailbox on its own" -> Mailbox {
             message_id: "lease@lettings.example",
             unread: true,
             flagged: true,
+            attachments: [
+                File.of_text("Renewal.txt", "Terms"),
+                File.of_text("Mill Lane lease agreement for the coming year.txt", "Lease"),
+            ],
             mailbox: "inbox",
         ),
     )

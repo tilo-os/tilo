@@ -2815,7 +2815,7 @@ view thread_list(shown: List<Thread>, end: Action, nothing: Text) {
 /// One conversation in a list: who wrote, the subject, the start of the newest message and
 /// when it came; flagged, unread, or carrying files.
 view thread_row(t: Thread) {
-    let files = not t.flagged and t.messages.any(m -> not m.attachments.is_empty())
+    let files = t.messages.flat_map(m -> attachment_names(m))
     let last = t.messages.last()
     let sender = if let m = last {
         if m.from_name == "" { m.from } else { m.from_name }
@@ -2833,16 +2833,25 @@ view thread_row(t: Thread) {
         meta: if same_day { t.latest.clock() } else { "{day}" },
         meta_tone: if t.unread { .info } else { .neutral },
         count: if t.count > 1 { t.count } else { 0 },
-        mark: if t.flagged { .flag } else if files { .paperclip } else if t.unread { .mail },
+        mark: if t.flagged { .flag } else if t.unread { .mail },
         tone: if t.flagged { .warning } else if t.unread { .info } else { .neutral },
         mark_label: if t.flagged {
             if t.unread { "Unread, flagged" } else { "Flagged" }
-        } else if files {
-            if t.unread { "Unread, has attachments" } else { "Has attachments" }
         } else if t.unread { "Unread" },
     ) {
         leading: {
             ui.Avatar(name: sender)
+        }
+        below: {
+            if let name = files.last() {
+                row(gap: .tight, align: .center) {
+                    ui.Icon(.paperclip, size: .small, secondary: true)
+                    ui.Text(name, role: .caption, truncate)
+                    if files.len() > 1 {
+                        ui.Text("+{files.len() - 1}", role: .caption, secondary: true)
+                    }
+                }
+            }
         }
     }
 }
