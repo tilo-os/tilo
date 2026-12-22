@@ -1701,32 +1701,6 @@ fn plain_mail_keeps_the_counter_corner_and_exposes_the_icon_as_it_rises() {
 
 #[test]
 fn the_mail_counter_leaves_more_of_the_enlarged_icon_visible() {
-    let mail = <Button as Described>::from_props(
-        "mail",
-        ButtonProps {
-            role: Some(ButtonRole::Tile),
-            icon: Some(Icon::Mail),
-            count: Some(3),
-            ..tile_props(ControlSize::Large)
-        },
-    );
-    let item = Magnify::from_props(
-        "item",
-        MagnifyProps {
-            tile: Some("mail".into()),
-            scale: Some(1.45),
-            zoom: 0.65,
-            body: Some(Box::new(mail)),
-            ..Default::default()
-        },
-    );
-    let mut host = Driver::for_root(
-        tilo_ui_app::State::new(),
-        Row::new().push(Box::new(item)),
-        (400, 220),
-        Theme::light().with_reduce_motion(false),
-    );
-    host.relayout();
     fn sizes(widget: &dyn Widget) -> Option<(Rect, Rect)> {
         if let Some((_, count)) = widget
             .test_rects()
@@ -1737,18 +1711,57 @@ fn the_mail_counter_leaves_more_of_the_enlarged_icon_visible() {
         }
         widget.children().into_iter().find_map(sizes)
     }
-    let (rest, badge) = sizes(host.root_widget()).unwrap();
-    let at = rest.center();
-    host.hover_at(at.x, at.y);
-    assert!(settle(&mut host, &mut Vec::new()));
-    let (grown, counter) = sizes(host.root_widget()).unwrap();
-    assert!(grown.height() > rest.height());
-    assert!(counter.height() > badge.height());
-    assert!(counter.height() / grown.height() < badge.height() / rest.height());
-    assert_eq!(counter.intersect(grown), counter);
-    host.hover_at(395., 215.);
-    assert!(settle(&mut host, &mut Vec::new()));
-    assert_eq!(sizes(host.root_widget()), Some((rest, badge)));
+    // At the largest setting a long count and a dot both stay at their
+    // readable resting size while the shortcut grows underneath them.
+    for (scale, count, capped) in [
+        (1.45, Some(3), false),
+        (2.0, Some(150), true),
+        (2.0, None, true),
+    ] {
+        let mail = <Button as Described>::from_props(
+            "mail",
+            ButtonProps {
+                role: Some(ButtonRole::Tile),
+                icon: Some(Icon::Mail),
+                count,
+                dot: count.is_none(),
+                ..tile_props(ControlSize::Large)
+            },
+        );
+        let item = Magnify::from_props(
+            "item",
+            MagnifyProps {
+                tile: Some("mail".into()),
+                scale: Some(scale),
+                zoom: 0.65,
+                body: Some(Box::new(mail)),
+                ..Default::default()
+            },
+        );
+        let mut host = Driver::for_root(
+            tilo_ui_app::State::new(),
+            Row::new().push(Box::new(item)),
+            (400, 220),
+            Theme::light().with_reduce_motion(false),
+        );
+        host.relayout();
+        let (rest, badge) = sizes(host.root_widget()).unwrap();
+        let at = rest.center();
+        host.hover_at(at.x, at.y);
+        assert!(settle(&mut host, &mut Vec::new()));
+        let (grown, counter) = sizes(host.root_widget()).unwrap();
+        assert!(grown.height() > rest.height());
+        if capped {
+            assert_eq!(counter.size(), badge.size());
+        } else {
+            assert!(counter.height() > badge.height());
+        }
+        assert!(counter.height() / grown.height() < badge.height() / rest.height());
+        assert_eq!(counter.intersect(grown), counter);
+        host.hover_at(395., 215.);
+        assert!(settle(&mut host, &mut Vec::new()));
+        assert_eq!(sizes(host.root_widget()), Some((rest, badge)));
+    }
 }
 
 #[test]

@@ -595,14 +595,27 @@ impl Button {
         }
     }
 
-    fn tile_count_inset(side: f64) -> f64 {
-        (side * 0.05).min(3.0) + 2.0
+    fn tile_count_width(side: f64) -> f64 {
+        side - 2.0 * ((side * 0.05).min(3.0) + 2.0)
     }
 
     fn count_rect(&self) -> Option<Rect> {
         let badge = self.count.as_ref()?;
         if !self.label.is_empty() || self.icon.is_none() || self.count_size.width <= 0.0 {
             return None;
+        }
+        if self.role == ButtonRole::Tile {
+            // Anchor the round end just inside the tile's curved corner.
+            // Leave room for the separator when the tile is small.
+            let side = self.rect.width().min(self.rect.height());
+            let inset = (0.12 * side - self.count_size.height / 2.0).max(2.0);
+            return Some(Rect::from_origin_size(
+                (
+                    (self.rect.x1 - inset - self.count_size.width).max(self.rect.x0),
+                    self.rect.y0 + inset,
+                ),
+                self.count_size,
+            ));
         }
         let icon = self.metrics_now().icon.min(self.rect.height());
         // On enlarged controls use the room around the glyph. The badge
@@ -619,18 +632,6 @@ impl Button {
         {
             corner.x -= (self.count_size.width - self.count_size.height) / 2.0;
             corner.y = self.rect.center().y - (icon + self.count_size.height) / 2.0 - 1.0;
-        }
-        if self.role == ButtonRole::Tile {
-            // Leave room for the separator and for the artwork's optical
-            // shift toward the workspace, whichever edge the dock is on.
-            let inset = Self::tile_count_inset(self.rect.width().min(self.rect.height()));
-            return Some(Rect::from_origin_size(
-                (
-                    (self.rect.x1 - inset - self.count_size.width).max(self.rect.x0),
-                    self.rect.y0 + inset,
-                ),
-                self.count_size,
-            ));
         }
         let count = Rect::from_center_size(corner, self.count_size);
         // The face is what paints and presses the control, so the count stands on the icon's
@@ -2785,7 +2786,7 @@ impl Button {
         let width = ((tile || plain) && self.count.is_some()).then(|| {
             let side = self.face_height();
             if tile {
-                side - 2.0 * Self::tile_count_inset(side)
+                Self::tile_count_width(side)
             } else {
                 side
             }
@@ -2798,13 +2799,13 @@ impl Button {
         // Keep the same type size as 9 becomes 10. On a crowded shelf
         // stop shrinking the digits before the art reaches its minimum.
         let scale = if tile {
-            let scale = scale.min(1.5) + (scale - 1.5).max(0.0) * 0.45;
-            let scale = if matches!(count.content, crate::widget::BadgeContent::Count(_)) {
-                scale.max(1.0)
+            // Keep the caption at a readable size on small tiles and let
+            // the artwork grow past it as the pointer lifts a large tile.
+            if matches!(count.content, crate::widget::BadgeContent::Count(_)) {
+                scale.clamp(1.0, 1.5) + 0.25
             } else {
-                scale
-            };
-            scale * 1.25
+                (scale * 1.25).min(1.5)
+            }
         } else if plain {
             // At desktop sizes let the line icon rise around a readable
             // counter. A dot already has its full size at rest.
@@ -2817,7 +2818,7 @@ impl Button {
             scale
         };
         let metrics = self.count_base.clone().map(|badge| badge.scaled(scale));
-        if plain
+        if (plain || tile)
             && count.metrics.is_some()
             && count.metrics == metrics
             && width.is_some_and(|room| self.count_size.width <= room)
