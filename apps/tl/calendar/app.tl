@@ -793,6 +793,14 @@ action repeat_weekdays(e: Event, days: List<Text>) (
     repeat_rule(e, .weekdays, weekdays: days)
 }
 
+/// Without BYDAY a weekly event still repeats on the weekday it starts on.
+fn selected_weekdays(e: Event) -> List<Text> {
+    if e.repeat == .weekly and e.recurrence_weekdays.is_empty() {
+        let codes = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
+        [codes.at(weekday_of(e.day)) ?? "MO"]
+    } else { e.recurrence_weekdays }
+}
+
 /// Adds a weekday to a weekly repeat, or takes it off: the days chosen are the rule's days,
 /// and the repeat keeps the day it ends on, if it ends on one.
 action toggle_weekday(e: Event, day: Text) (
@@ -802,11 +810,18 @@ action toggle_weekday(e: Event, day: Text) (
 ) {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
-    require not e.recurrence_weekdays.contains(day) or e.recurrence_weekdays.len() > 1 "An event repeats on at least one day"
-    let kept = e.recurrence_weekdays.filter(d -> d != day)
-    let adding = kept.len() == e.recurrence_weekdays.len()
-    let days = if adding { kept + [day] } else { kept }
-    repeat_rule(e, .weekdays, weekdays: days, until: e.recurrence_until, count: e.recurrence_count)
+    require not selected_weekdays(e).contains(day) or selected_weekdays(e).len() > 1 "An event repeats on at least one day"
+    let selected = selected_weekdays(e)
+    let kept = selected.filter(d -> d != day)
+    let days = if kept.len() == selected.len() { kept + [day] } else { kept }
+    repeat_rule(
+        e,
+        .weekdays,
+        every: e.recurrence_every,
+        weekdays: days,
+        until: e.recurrence_until,
+        count: e.recurrence_count,
+    )
 }
 
 /// Stops an event repeating from the day it stands on.
@@ -2294,18 +2309,22 @@ fn priority_name(p: Priority) -> Text {
 }
 
 /// A day of the week a repeat names, in the person's words: `MO` is Monday.
-fn weekday_name(day: Text) -> Text {
+fn weekday_name(day: Text, short: Bool) -> Text {
     if day == "MO" {
-        std.say("Monday")
+        if short { std.say("Mon") } else { std.say("Monday") }
     } else if day == "TU" {
-        std.say("Tuesday")
+        if short { std.say("Tue") } else { std.say("Tuesday") }
     } else if day == "WE" {
-        std.say("Wednesday")
+        if short { std.say("Wed") } else { std.say("Wednesday") }
     } else if day == "TH" {
-        std.say("Thursday")
+        if short { std.say("Thu") } else { std.say("Thursday") }
     } else if day == "FR" {
-        std.say("Friday")
-    } else if day == "SA" { std.say("Saturday") } else { std.say("Sunday") }
+        if short { std.say("Fri") } else { std.say("Friday") }
+    } else if day == "SA" {
+        if short { std.say("Sat") } else { std.say("Saturday") }
+    } else {
+        if short { std.say("Sun") } else { std.say("Sunday") }
+    }
 }
 
 /// The events that repeat, in the calendar chosen when one is.
@@ -4029,7 +4048,6 @@ view event_page(e: Event) {
 template view event_body(e: Event) {
     state guest: Text = ""
     state every: Text = ""
-    state until: Option<Date> = .none
     state times: Text = ""
     state category: Text = ""
     state organiser: Text = ""
@@ -4136,7 +4154,9 @@ template view event_body(e: Event) {
                 }
                 row(gap: .related, align: .center, wrap: true) {
                     ui.MenuButton(
-                        if e.repeat == .daily {
+                        if e.recurrence_every > 1 {
+                            std.say("Repeat")
+                        } else if e.repeat == .daily {
                             std.say("Every day")
                         } else if e.repeat == .weekly {
                             std.say("Every week")
@@ -4247,49 +4267,101 @@ template view event_body(e: Event) {
                 }
             }
             if e.recurrence != "" {
-                section(std.say("Repeat")) {
-                    row(gap: .tight) {
-                        ui.Text(std.say("How often"), role: .caption, secondary: true)
-                        ui.TextInput(bind: every, placeholder: "{e.recurrence_every}", lines: 1) {
-                            on submit: repeat_every_text(e, every).then(set(every, ""))
-                        }
-                    }
-                    // A weekly repeat says which days of the week it comes on: every day of the
-                    // chosen ones, in the order a calendar writes them.
-                    if e.repeat == .weekly or e.repeat == .weekdays {
-                        row(gap: .tight, wrap: true) {
-                            for day in ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] {
-                                ui.Chip(
-                                    weekday_name(day),
-                                    selected: e.recurrence_weekdays.contains(day),
+                ui.Card {
+                    stack(gap: .related, align: .stretch) {
+                        row(gap: .related, align: .center, wrap: true) {
+                            ui.Text(
+                                if e.repeat == .daily {
+                                    std.say("Interval in days")
+                                } else if e.repeat == .monthly {
+                                    std.say("Interval in months")
+                                } else if e.repeat == .yearly {
+                                    std.say("Interval in years")
+                                } else { std.say("Interval in weeks") },
+                                role: .label,
+                            )
+                            spacer()
+                            stack(min: 7rem, max: 7rem) {
+                                ui.TextInput(
+                                    bind: every,
+                                    placeholder: "{e.recurrence_every}",
+                                    lines: 1,
                                 ) {
-                                    on press: toggle_weekday(e, day)
+                                    on submit: repeat_every_text(e, every).then(set(every, ""))
                                 }
                             }
                         }
-                    }
-                    row(gap: .tight) {
-                        ui.Text(std.say("Until"), role: .caption, secondary: true)
-                        ui.DateField(bind: until, label: std.say("Repeat until")) {
-                            on change(at): repeat_until_at(e, at)
+                        if e.repeat == .weekly or e.repeat == .weekdays {
+                            let selected = selected_weekdays(e)
+                            row(gap: .tight, wrap: true) {
+                                for day in ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] {
+                                    ui.Chip(
+                                        weekday_name(day, true),
+                                        description: weekday_name(day, false),
+                                        selected: selected.contains(day),
+                                    ) {
+                                        on press: toggle_weekday(e, day)
+                                    }
+                                }
+                            }
                         }
-                        ui.Button(
-                            std.say("Clear"),
-                            icon: .x,
-                            icon_only: true,
-                            accessible_name: std.say("No end"),
-                        ) {
-                            on press: repeat_until(e, .none)
+                        // Offer both ways to end an open series. Once set, clearing the
+                        // limit brings the other choice back. Keep both editable on import.
+                        if e.recurrence_count == .none or e.recurrence_until != .none {
+                            row(gap: .related, align: .center, wrap: true) {
+                                ui.Text(std.say("Until"), role: .label)
+                                spacer()
+                                row(gap: .tight, align: .center) {
+                                    ui.DateField(
+                                        bind: e.recurrence_until,
+                                        label: std.say("Repeat until"),
+                                    ) {
+                                        on change(at): repeat_until_at(e, at)
+                                    }
+                                    if e.recurrence_until != .none {
+                                        ui.Button(
+                                            std.say("Clear"),
+                                            icon: .x,
+                                            icon_only: true,
+                                            accessible_name: std.say("No end"),
+                                        ) {
+                                            on press: repeat_until(e, .none)
+                                        }
+                                    }
+                                }
+                            }
                         }
-                    }
-                    row(gap: .tight) {
-                        ui.Text(std.say("Times"), role: .caption, secondary: true)
-                        ui.TextInput(
-                            bind: times,
-                            placeholder: "{e.recurrence_count ?? 0}",
-                            lines: 1,
-                        ) {
-                            on submit: repeat_count_text(e, times).then(set(times, ""))
+                        if e.recurrence_until == .none or e.recurrence_count != .none {
+                            row(gap: .related, align: .center, wrap: true) {
+                                ui.Text(std.say("Times"), role: .label)
+                                spacer()
+                                row(gap: .tight, align: .center) {
+                                    stack(min: 7rem, max: 7rem) {
+                                        ui.TextInput(
+                                            bind: times,
+                                            placeholder: if let count = e.recurrence_count {
+                                                "{count}"
+                                            } else { std.say("No end") },
+                                            lines: 1,
+                                        ) {
+                                            on submit: repeat_count_text(e, times)
+                                                .then(
+                                                    set(times, ""),
+                                                )
+                                        }
+                                    }
+                                    if e.recurrence_count != .none {
+                                        ui.Button(
+                                            std.say("Clear"),
+                                            icon: .x,
+                                            icon_only: true,
+                                            accessible_name: std.say("Clear count"),
+                                        ) {
+                                            on press: repeat_count(e, .none).then(set(times, ""))
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

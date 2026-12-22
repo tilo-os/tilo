@@ -165,18 +165,18 @@ impl Ada {
             .clone()
     }
 
-    /// One case of the calendar's `Color`, as the value an action takes.
-    fn colour(&self, case: &str) -> Value {
+    /// One case of a Calendar enum, as the value an action takes.
+    fn enum_case(&self, name: &str, case: &str) -> Value {
         let package = self.replica.host.package(APP).expect("Calendar runs");
         let ids = tilolang::IdsLock::parse(&package.ids).expect("the ids lock reads");
         Value::Enum(tilolang_runtime::EnumValue {
             ty: ids
-                .get("Color")
-                .expect("the calendar declares Color")
+                .get(name)
+                .unwrap_or_else(|| panic!("Calendar has no {name}"))
                 .to_owned(),
             variant: ids
-                .get(&format!("Color.{case}"))
-                .unwrap_or_else(|| panic!("Color has no case {case}"))
+                .get(&format!("{name}.{case}"))
+                .unwrap_or_else(|| panic!("{name} has no case {case}"))
                 .to_owned(),
             fields: std::collections::BTreeMap::new(),
         })
@@ -415,6 +415,35 @@ fn linked(ada: &Ada, at: &ResourceRef, ty: &str, field: &str) -> Option<String> 
         },
         _ => None,
     }
+}
+
+#[test]
+fn editing_weekdays_keeps_the_start_day_interval_and_limit() {
+    let ada = Ada::new();
+    let event = ada.entry_from_her_server("standup@example.org", "Standup", "", &[]);
+    let change = |action, value| ada.call(&herself(), action, vec![Value::resource(&event), value]);
+    change("repeat", ada.enum_case("Repeat", "weekly")).expect("repeat on Fridays");
+    change("repeat_every", Value::Int(2)).expect("every other week");
+    change("repeat_count_text", Value::text("8")).expect("eight times");
+    change("toggle_weekday", Value::text("MO")).expect("add Monday");
+    assert_eq!(
+        ada.text(&event, "Event", "recurrence"),
+        "FREQ=WEEKLY;BYDAY=MO,FR"
+    );
+    change("toggle_weekday", Value::text("FR")).expect("drop Friday");
+    assert_eq!(
+        ada.text(&event, "Event", "recurrence"),
+        "FREQ=WEEKLY;BYDAY=MO"
+    );
+    let read = |field| {
+        ada.replica
+            .host
+            .runtime()
+            .read(&event, &ada.field("Event", field))
+            .unwrap()
+    };
+    assert_eq!(read("recurrence_every"), Value::Int(2));
+    assert_eq!(read("recurrence_count"), Value::some(Value::Int(8)));
 }
 
 #[test]
@@ -842,7 +871,7 @@ tilo_test_env::scenario! {
             vec![
                 Value::resource(&event),
                 Value::some(Value::resource(&personal)),
-                Value::some(ada.colour("emerald")),
+                Value::some(ada.enum_case("Color", "emerald")),
             ],
         );
         assert!(matches!(moved, Ok(InvokeOutcome::Done(_))), "{moved:?}");
@@ -856,7 +885,7 @@ tilo_test_env::scenario! {
         let painted = ada.allowed(
             &herself(),
             "set_calendar_color",
-            vec![Value::resource(&personal), ada.colour("violet")],
+            vec![Value::resource(&personal), ada.enum_case("Color", "violet")],
         );
         assert!(matches!(painted, Ok(InvokeOutcome::Done(_))), "{painted:?}");
         assert_eq!(ada.text(&personal, "Calendar", "color"), "violet");

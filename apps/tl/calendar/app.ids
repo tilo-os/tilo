@@ -189,7 +189,6 @@ event_body.guest = iar3req6
 event_body.organiser = ltpecl7s
 event_body.times = 3dgbbgru
 event_body.to_time = 3xe6rlpt
-event_body.until = lresz47f
 event_colour = msvqgtdx
 event_page = qy4w4m3w
 event_row = gtqqlwre
@@ -359,6 +358,7 @@ scenario "a task" = dksfmxhj
 scenario "a week of two accounts" = v32fm4wi
 scenario "a week of work" = 7hhbseo6
 scenario "an event" = z5guw4fn
+selected_weekdays = es5gkcio
 set_calendar_color@Calendar = 2vx7zp6l
 set_categories@Event = nlrpnve5
 set_categories@Event~present = iozwj4om
@@ -445,6 +445,7 @@ zone_of = pbd7qoaj
 
 # retired
 account_heading = 7cvpzfju
+event_body.until = lresz47f
 event_body.zone = p2tsl5xc
 quick_add_sheet = yv6ynvhp
 quick_said = rbpe5fsh

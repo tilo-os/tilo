@@ -806,7 +806,9 @@ template view document_page(content: View, wide: Bool = false) {
 template view document_blocks(content: View, lead: Int = 0) {
     stack(
         lead: lead,
-        gap: if space.height < 36.0 {
+        gap: if lead == 0 and space.height < 36.0 {
+            // An indented body groups facts and titled sections. Keep a larger
+            // gap above each heading than the row gap below it.
             .related
         } else if space.height < 42.0 { .section } else { .group },
     ) {
