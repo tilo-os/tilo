@@ -122,7 +122,11 @@ class InstallerRelease(unittest.TestCase):
             self.assertIn(disk, found[f"medium/imager-{arch}"]["needs"])
             self.assertIn(disk, found[package]["needs"])
             self.assertIn(package, found[f"sign/medium-{arch}"]["needs"])
-            self.assertIn(disk, found[cycle]["needs"])
+            for mode in ("erase", "prepared-alongside", "guided-alongside"):
+                guest = f"medium/cycle-{mode}-{arch}"
+                self.assertIn(guest, found[cycle]["needs"])
+                self.assertIn(disk, found[guest]["needs"])
+                self.assertNotIn(package, found[guest]["needs"])
             self.assertNotIn(package, found[cycle]["needs"])
             gates = found[f"publish-internal-bundle-{arch}"]["needs"]
             self.assertIn(package, gates)
