@@ -1106,8 +1106,9 @@ html, body {
   display: none;
 }
 .w-nav-sidebar {
-  flex: 0 0 260px;
-  width: 260px;
+  --sidebar-width: 260px;
+  flex: 0 0 var(--sidebar-width);
+  width: var(--sidebar-width);
   display: flex;
   flex-direction: column;
   background: var(--tilo-sidebar, var(--tilo-base));
@@ -1122,7 +1123,27 @@ html, body {
 .w-nav-sidebar .w-nav-pane-actions {
   gap: 2px;
 }
-.w-nav-shell[data-sidebar-collapsed="1"] > .w-nav-columns > .w-nav-sidebar { display: none; }
+/* Slide the pinned pane at its full measure. The title follows its edge
+   and centred reading columns and composers share the remaining space. */
+@container navigation (width > 768px) and ((width >= 1024px) or style(--nav-has-inspector: 0)) {
+  .w-nav-shell.has-sidebar:not([data-sidebar-collapsed="1"]) > .w-nav-columns > .w-nav-main
+    > .w-nav-head > .w-nav-actions > .w-sidebar-shortcut:not(:focus) { display: none; }
+  .w-nav-shell.has-sidebar[data-sidebar-collapsed="1"] > .w-nav-columns > .w-nav-sidebar {
+    margin-inline-start: calc(-1 * var(--sidebar-width));
+    visibility: hidden;
+    pointer-events: none;
+    interactivity: inert;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .w-nav-shell.has-sidebar > .w-nav-columns > .w-nav-sidebar {
+      transition: margin-inline-start var(--tilo-panel-time, 210ms) var(--tilo-panel-curve, ease-out),
+                  visibility 0s linear var(--tilo-panel-time, 210ms);
+    }
+    .w-nav-shell.has-sidebar:not([data-sidebar-collapsed="1"]) > .w-nav-columns > .w-nav-sidebar {
+      transition-delay: 0s;
+    }
+  }
+}
 .w-nav-overview {
   flex: 0 0 340px;
   width: 340px;

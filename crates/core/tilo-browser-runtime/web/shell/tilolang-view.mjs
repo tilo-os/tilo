@@ -2543,6 +2543,21 @@ function composePageHeaders(root) {
       seen.add(scope);
     }
     if (!header.matches('.has-sidebar > .w-nav-columns > .w-nav-main > .w-nav-head')) continue;
+    // A pinned list can already offer the leading toolbar command. Keep
+    // the original button for drawers, collapsed panes and compact menus.
+    const primary = toolbar?.querySelector(':scope > button.icon-only:first-child[data-record][data-ev="press"][aria-label]:enabled');
+    if (primary) {
+      const item = header.parentElement.parentElement.querySelector(
+        ':scope > .w-nav-sidebar > .w-nav-pane-body > .w-docked > .w-docked-content > .w-nav-list > button.w-nav-item:first-child:enabled,' +
+        ':scope > .w-nav-sidebar > .w-nav-pane-body > .w-nav-list > button.w-nav-item:first-child:enabled');
+      const icon = item?.querySelector(':scope > svg');
+      if (icon && item.parentElement.dataset.record === primary.dataset.record &&
+          item.querySelector(':scope > .w-nav-item-label')?.textContent === primary.getAttribute('aria-label') &&
+          icon.isEqualNode(primary.querySelector(':scope > svg'))) {
+        primary.classList.add('w-sidebar-shortcut');
+        if (primary.title && !item.title) item.title = primary.title;
+      }
+    }
     const inner = header.parentElement.querySelector(':scope > .w-nav-content > .w-nav-shell:not(.has-sidebar,.has-overview) > .w-nav-columns > .w-nav-main > .w-nav-head');
     const lead = inner?.querySelector(':scope > .w-nav-head-lead');
     const menu = inner?.querySelector(':scope > .w-nav-actions > .w-overflow-menu > .w-menu-popup');

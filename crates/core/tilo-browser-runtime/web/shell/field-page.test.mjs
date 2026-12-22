@@ -9445,6 +9445,54 @@ test('Assistant settings links open the localized model pane once per navigation
   assert.deepEqual(result,[1,[['node-1','select'],['node-1','select']]]);
 });
 
+test('pinned navigation hands its primary command to the toolbar as the reading column expands', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const body = `<div class="w-nav-shell has-sidebar" style="width:1200px;height:600px;--tilo-panel-time:240ms;--tilo-panel-curve:linear">
+    <div class="w-nav-columns"><aside class="w-nav-sidebar"><div class="w-nav-pane-body">
+      <nav class="w-nav-list" data-record="A"><button class="w-nav-item"><svg></svg><span class="w-nav-item-label">New chat</span></button></nav>
+    </div></aside><main class="w-nav-main"><header class="w-nav-head">
+      <button class="w-sidebar-toggle" data-a="toggle_sidebar">Sidebar</button>
+      <div class="w-nav-actions"><button class="w-btn icon-only" data-record="A" data-ev="press" aria-label="New chat" title="New chat (Ctrl+N)"><svg></svg></button></div>
+    </header><div class="w-nav-content"><textarea style="display:block;width:640px;margin:auto">Draft</textarea></div></main></div></div>`;
+  const tab = await fixture(t, `
+    export default function init(){}
+    export function web_open_app(){return JSON.stringify({ok:true,handle:1,css:${JSON.stringify(css)},body:${JSON.stringify(body)}})}
+    export function web_close_app(){}
+  `);
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:1280,height:800,deviceScaleFactor:1,mobile:false});
+  const positions = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady=>mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    window.shell=document.querySelector('.w-nav-shell');
+    window.toggle=shell.querySelector('.w-sidebar-toggle');
+    window.primary=shell.querySelector('.w-nav-actions button');
+    const item=shell.querySelector('.w-nav-item');
+    const draft=shell.querySelector('textarea');
+    const x=()=>draft.getBoundingClientRect().left;
+    const start=x();
+    if(primary.offsetWidth || item.title!==primary.title) throw Error('duplicate or missing shortcut');
+    toggle.focus();
+    toggle.click();
+    const motion=shell.querySelector('.w-nav-sidebar').getAnimations().find(a=>a.transitionProperty.startsWith('margin'));
+    motion.pause();
+    motion.currentTime=120;
+    const mid=x();
+    item.focus();
+    if(document.activeElement!==toggle) throw Error('closing pane took focus');
+    motion.finish();
+    return [start,mid,x(),primary.offsetWidth>0];
+  })()`);
+  assert.ok(positions[0]>positions[1] && positions[1]>positions[2] && positions[3], JSON.stringify(positions));
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  assert.deepEqual(await tab.evaluate(`(()=>{
+    toggle.click();
+    const restored=!primary.offsetWidth && shell.querySelector('textarea').getBoundingClientRect().left;
+    shell.style.width='720px';
+    return [restored,primary.offsetWidth>0];
+  })()`),[positions[0],true]);
+});
+
 test('compact toolbar opens chat actions in place and keeps the contextual New chat', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const body = `<div class="w-nav-head"><div class="w-nav-actions">
@@ -13221,7 +13269,10 @@ test('a mailbox opens the row resource with one detail header and keeps its side
     const split=find('section').offsetWidth>0 && document.querySelectorAll('header').length===1 &&
       !!find('.w-open-item[aria-current]') && !!find('section .w-sidebar-toggle');
     find('section .w-sidebar-toggle').click();
-    const collapsed=!find('aside').offsetWidth;
+    const sidebar=find('aside');
+    for (const slide of sidebar.getAnimations()) slide.finish();
+    const collapsed=!sidebar.checkVisibility({visibilityProperty:true}) &&
+      find('section').getBoundingClientRect().left===find('.w-nav-columns').getBoundingClientRect().left;
     document.body.style.width='390px';
     back.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
     const restored=document.activeElement===find('.w-open-item') && !find('main').offsetWidth;
