@@ -5096,13 +5096,20 @@ view applications(f: Files) {
             message: "An app this workspace installs stands here, one press from opening.",
         )
     } else {
+        let pending = apps.filter(a -> a.pending != .none)
+        let reason = pending.first()?.pending
+        let shared = pending.len() > 1 and pending.all(a -> a.pending == reason)
+        if shared {
+            ui.Banner("Pending — {reason ?? ""}", kind: .warning, icon: .cloud_off)
+        }
         ui.VirtualList(name: "Applications", in_column: true) {
             for a in apps.sort_by(x -> x.name.lower()) {
                 ui.ListItem(value: a.key) {
                     ui.ListRow(
                         title: a.name,
-                        secondary: a.pending ?? a.category,
-                        icon: .layout_dashboard,
+                        secondary: if shared { a.category } else { a.pending ?? a.category },
+                        meta: if shared and a.pending != .none { "Pending" },
+                        icon: a.icon,
                     ) {
                         on activate: open_app(f, a.key)
                     }
