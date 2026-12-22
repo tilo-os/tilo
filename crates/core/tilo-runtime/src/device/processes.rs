@@ -493,6 +493,9 @@ pub struct Processes {
     verifies: Box<Verifies>,
     /// Records each app started, through the device's package cache ([`super::packages::opened`]).
     opened: Box<Opened>,
+    /// The daemon ended this person's part. No delayed warm-up or outstanding
+    /// call may launch another process on their behalf.
+    stopped: AtomicBool,
     running: Mutex<HashMap<HostKey, Host>>,
     /// The runs that show nothing, by number, with their app and workspace: each start is told
     /// why once its run or its process ends. One that took a call by then was answered.
@@ -609,6 +612,7 @@ impl Processes {
             launcher,
             verifies,
             opened,
+            stopped: AtomicBool::new(false),
             running: Mutex::new(HashMap::new()),
             starts: Mutex::default(),
             held_lines: Mutex::default(),
@@ -1976,6 +1980,12 @@ impl Processes {
         page: Option<(Descriptor, Descriptor)>,
         sandbox: Option<&launcher::AppSandbox>,
     ) -> std::io::Result<Host> {
+        // The caller holds running until this host is on the books.
+        if self.stopped.load(Ordering::Acquire) {
+            return Err(std::io::Error::other(
+                "the device stopped serving this person",
+            ));
+        }
         // An app's process is the spare ready on its runtimes, when one is: the next start there
         // finds another, started off its path.
         #[cfg(target_os = "linux")]
@@ -2096,7 +2106,7 @@ impl Processes {
         runtimes: &(String, String),
         after: std::time::Duration,
     ) {
-        if !self.keeps_spares.load(Ordering::Relaxed) {
+        if self.stopped.load(Ordering::Acquire) || !self.keeps_spares.load(Ordering::Relaxed) {
             return;
         }
         if !settings_store::launch::SPARE_PROCESSES.get() {
@@ -2118,6 +2128,10 @@ impl Processes {
             .name("tilolang-spare".into())
             .spawn(move || {
                 std::thread::sleep(after);
+                if processes.stopped.load(Ordering::Acquire) {
+                    processes.spares.lock_recover().starting.remove(&starting);
+                    return;
+                }
                 let started = if settings_store::launch::SPARE_PROCESSES.get() {
                     processes.start_spare(&starting)
                 } else {
@@ -2126,6 +2140,10 @@ impl Processes {
                 let mut spares = processes.spares.lock_recover();
                 spares.starting.remove(&starting);
                 match started {
+                    Ok(spare) if processes.stopped.load(Ordering::Acquire) => {
+                        drop(spares);
+                        let_go(spare);
+                    }
                     Ok(spare) => {
                         if let Some(replaced) = spares.ready.insert(starting, spare) {
                             drop(spares);
@@ -2482,6 +2500,23 @@ impl Processes {
         for process in closed {
             // The process lets its link go and ends once it runs nothing.
             let _ = ToProcess::Finish.send(&process.socket);
+        }
+    }
+
+    /// End the process links when the daemon stops serving this person. The
+    /// threads following them hold this pool until the processes themselves
+    /// exit, so waiting for its last reference would leave both sides waiting.
+    pub(crate) fn stop(&self) {
+        self.stopped.store(true, Ordering::Release);
+        let running = std::mem::take(&mut *self.running());
+        for process in running.into_values() {
+            self.starts_end(&process, "the device stopped serving this person");
+            let _ = runtime_portal::process_link::close(&process.socket);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let ready = std::mem::take(&mut self.spares.lock_recover().ready);
+            ready.into_values().for_each(let_go);
         }
     }
 
@@ -4395,6 +4430,27 @@ mod tests {
                         "the next start on the same runtimes finds another ready"
                     );
                 }
+            }
+
+            phase ending_the_persons_part_releases_active_and_spare_processes;
+            {
+                let device = Device::new();
+                device.processes.keep_spares();
+                device.processes.keep_spare(&runtimes(), std::time::Duration::ZERO);
+                let active = ready_spare(&device);
+                open_notes(&device, false);
+                let ready = ready_spare(&device);
+                assert_ne!(active, ready);
+                device.processes.stop();
+                let until = Instant::now() + std::time::Duration::from_secs(10);
+                for pid in [active, ready] {
+                    while std::path::Path::new(&format!("/proc/{pid}")).exists() {
+                        assert!(Instant::now() < until, "process {pid} outlived its person");
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                }
+                let (instance, fds, _peers) = handed(NOTES, WORKSPACE);
+                assert!(device.shell().hand_over(instance, fds).is_err());
             }
 
             // The start hands the spare exactly the connections it carried, and no other.
