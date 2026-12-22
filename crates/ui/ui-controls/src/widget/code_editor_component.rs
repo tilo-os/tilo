@@ -53,7 +53,7 @@ impl Default for CodeEditorProps {
 impl Described for CodeEditor {
     type Props = CodeEditorProps;
 
-    fn from_props(_key: &str, props: CodeEditorProps) -> Self {
+    fn from_props(key: &str, props: CodeEditorProps) -> Self {
         let CodeEditorProps {
             value,
             placeholder,
@@ -66,6 +66,7 @@ impl Described for CodeEditor {
             zoom,
         } = props;
         let mut editor = Self::from_state(&value.state)
+            .with_id(key)
             .with_gutter(gutter)
             .with_placeholder(placeholder.as_deref().unwrap_or_default());
         if let Some(language) = language {

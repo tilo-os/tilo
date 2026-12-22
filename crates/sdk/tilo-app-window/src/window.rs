@@ -5527,7 +5527,9 @@ fn visible_editor(widget: &dyn Widget, key: &str, clip: ui::kurbo::Rect) -> bool
 fn first_bound_field(node: &UiNode) -> Option<&UiNode> {
     if node.binding.is_some()
         && (node.kind == crate::adapter::kind("TextInput")
-            || node.kind == crate::adapter::kind("RichInput"))
+            || node.kind == crate::adapter::kind("RichInput")
+            || (node.kind == crate::adapter::kind("CodeEditor")
+                && !matches!(node.props.get("read_only"), Some(Value::Bool(true)))))
     {
         return Some(node);
     }

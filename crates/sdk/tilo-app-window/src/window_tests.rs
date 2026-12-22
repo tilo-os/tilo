@@ -3316,6 +3316,62 @@ fn chooser_page(content: Vec<UiNode>) -> Vec<ToUi> {
 }
 
 #[test]
+fn new_file_puts_the_keyboard_in_code_past_the_name_and_read_only_preview() {
+    let (mut app, mut harness) = drawn(&chooser_page(vec![]));
+    drawn_window(&mut harness).act(UiEvent::Press("shell#new".to_owned()));
+    drawn_window(&mut harness).flush();
+    let _ = sent(&mut app);
+    let field = |kind, key: &str| {
+        let mut input = UiNode::empty(kind, key);
+        input.binding = Some(crate::Binding {
+            field: Some(("a/notes:a".to_owned(), key.to_owned())),
+            kind: Some("notes.Note".to_owned()),
+            name: key.to_owned(),
+        });
+        input
+    };
+    let mut preview = field("ui.CodeEditor", "preview");
+    preview
+        .props
+        .insert("read_only".to_owned(), Value::Bool(true));
+    let mut content = UiNode::empty("stack", "file");
+    content.children = vec![
+        field("ui.EditableLabel", "name"),
+        preview,
+        field("ui.CodeEditor", "source"),
+    ];
+    let mut page = chooser_page(vec![content]);
+    for key in ["name", "preview", "source"] {
+        page.push(ToUi::Bound {
+            level: Level::Root,
+            key: key.to_owned(),
+            value: Value::text(if key == "name" { "untitled" } else { "" }),
+            acked: 0,
+        });
+    }
+    page.push(ToUi::Front {
+        front: wire::Front::Input,
+        shows: Some((1, note("a"))),
+    });
+    send(&mut app, &page);
+    answer_presses(&mut app, &mut harness);
+    harness.relayout();
+    assert_eq!(
+        drawn_window(&mut harness).focused_field().as_deref(),
+        Some("source")
+    );
+    harness.type_text("fn");
+    drawn_window(&mut harness).flush();
+    let heard = sent(&mut app);
+    let mut code = String::new();
+    for (key, insert) in typed_words(&heard) {
+        assert_eq!(key, "source");
+        code.push_str(&insert);
+    }
+    assert_eq!(code, "fn", "{heard:?}");
+}
+
+#[test]
 fn clicking_the_reused_title_during_new_keeps_one_word_on_one_page() {
     let mut input = UiNode::empty("ui.TextInput", "title");
     input.binding = Some(crate::Binding {
