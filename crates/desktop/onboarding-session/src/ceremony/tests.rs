@@ -1857,6 +1857,15 @@ fn the_hand_off_opens_only_the_chosen_destination_once() {
         settled(&mut ceremony, OnboardingEffect::choose(option));
         assert!(ceremony.finished(), "{option} leaves setup");
         assert_eq!(ceremony.take_then_open(), Some(destination));
+        // First use can finish offline, before the Store has fetched a catalogue.
+        let app = match destination {
+            Destination::App(app) => app,
+            Destination::Accounts => "so.tilo.settings",
+        };
+        assert!(
+            fleet_catalogue::default_apps().contains(&app),
+            "{option} opens {app}, which a new workspace needs from the start"
+        );
         assert_eq!(ceremony.take_then_open(), None, "{option} opens once");
     }
 }
