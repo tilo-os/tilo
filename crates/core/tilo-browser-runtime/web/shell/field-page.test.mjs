@@ -11627,12 +11627,21 @@ test('a long reply keeps Copy with its sample and scrolls only genuinely wide ta
     const held = Math.abs(top(line)-y)<1 && code.scrollWidth === code.clientWidth;
     wrap.click();
     const back = Math.abs(top(line)-y)<1 && code.scrollLeft === 45;
+    // Read the far end of a long line. A second toggle starts on a
+    // continuation line, where a caret can sit above the first glyph.
+    code.firstChild.textContent = ('x'.repeat(180) + '\\n').repeat(50);
+    code.scrollLeft = code.scrollWidth;
+    const column = code.scrollLeft, row = pane.scrollTop;
+    wrap.click();
+    const continued = pane.scrollTop > row && code.scrollWidth === code.clientWidth;
+    wrap.click();
+    const returned = Math.abs(pane.scrollTop-row)<1 && code.scrollLeft === column;
     pane.scrollTop = pane.scrollHeight;
     return [small.scrollWidth<=small.clientWidth, large.scrollLeft>0, pane.scrollWidth<=pane.clientWidth,
-      getComputedStyle(small.querySelector('td:last-child')).textAlign, scrolled, pinned, held, back,
+      getComputedStyle(small.querySelector('td:last-child')).textAlign, scrolled, pinned, held, back, continued, returned,
       head.getBoundingClientRect().bottom<=top(pane)];
   })()`);
-  assert.deepEqual(result,[true,true,true,'right',true,true,true,true,true]);
+  assert.deepEqual(result,[true,true,true,'right',true,true,true,true,true,true,true]);
 });
 
 test('a streaming reply copies its visible code once and only confirms successful writes', async t => {

@@ -20,8 +20,15 @@ export function readingCopies(surface, onToast) {
       const point = doc.caretPositionFromPoint?.(edge.left + 16, edge.bottom + 10);
       if (point && body.contains(point.offsetNode)) {
         anchor = doc.createRange();
-        anchor.setStart(point.offsetNode, point.offset);
-        anchor.collapse(true);
+        const {offsetNode: node, offset} = point;
+        anchor.setStart(node, offset);
+        // A collapsed caret at a soft break can belong to the line above
+        // the visible character. Measure the character on the reading line.
+        if (node.nodeType === Node.TEXT_NODE && offset < node.length && node.data[offset] !== '\n') {
+          anchor.setEnd(node, offset + 1);
+        } else {
+          anchor.collapse(true);
+        }
         top = anchor.getBoundingClientRect().top;
         pane = head.parentElement;
         while (pane && !pane.scrollTop) pane = pane.parentElement;
