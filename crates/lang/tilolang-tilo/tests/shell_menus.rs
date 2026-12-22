@@ -95,3 +95,54 @@ fn the_workspace_in_front_is_marked_and_the_others_are_offered() {
         other.events
     );
 }
+
+#[test]
+fn a_narrow_desktop_keeps_document_and_layout_edits_reachable() {
+    for width in [390, 430, 520, 800, 1280] {
+        let mut shell = StagedWindow::staged(
+            "the macos preset",
+            (width, 640),
+            tilo_ui_base::Theme::light().with_reduce_motion(true),
+        );
+        let host = shell.instance.host().unwrap();
+        let at =
+            tilolang_runtime::ResourceRef::parse_id("session:windows", "so.tilo.device#Windows")
+                .unwrap();
+        let (mut windows, _) = host.runtime().reading(&at).unwrap();
+        windows["all"][0]["origin_app"] = serde_json::json!("Research Notebook");
+        crate::fixtures::set_reading(&host, "session:windows", &windows);
+        shell.exchange();
+
+        let tree = shell.instance.root_tree().unwrap();
+        let menus = tree.of_kind("ui.MenuButton");
+        // The breakpoint follows text size. Check both ends, and exercise
+        // the commands in whichever arrangement the intermediate sizes use.
+        let edit = menus.iter().find(|m| label_of(m) == Some("Edit"));
+        if width == 390 {
+            assert!(edit.is_none());
+        } else if width >= 520 {
+            assert!(
+                edit.is_some(),
+                "{width}: a wide desktop keeps Edit in the bar"
+            );
+        }
+        let menu = edit.unwrap_or_else(|| {
+            menus
+                .iter()
+                .find(|m| label_of(m) == Some("Window"))
+                .expect("grouped menu")
+        });
+        for command in [
+            "Undo",
+            "Redo",
+            "Copy",
+            "Undo layout change",
+            "Redo layout change",
+        ] {
+            assert!(
+                row(menu, command).events.contains_key("choose"),
+                "{width}: {command}"
+            );
+        }
+    }
+}

@@ -628,6 +628,15 @@ template view app_leading(window: Option<device.Window>) {
     }
 }
 
+template view layout_edits() {
+    ui.MenuItem("Undo layout change", icon: .undo_2) {
+        on choose: session.undo()
+    }
+    ui.MenuItem("Redo layout change", icon: .redo_2) {
+        on choose: session.redo()
+    }
+}
+
 template view app_edits(window: Option<device.Window>) {
     if let w = window, bar = w.bar {
         for a in bar.actions.filter(a -> a.items.is_empty()) {
@@ -705,6 +714,8 @@ view compact_desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace) {
         app_leading(window)
         edit_commands(p, .some("Edit"))
         app_edits(window)
+        layout_edits()
+        ui.MenuSeparator()
         if let w = window {
             app_action_groups(w)
         }
@@ -719,7 +730,7 @@ view compact_desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace) {
 
 /// The foreground app owns its resource commands. The shell owns navigation,
 /// layout and window management and resolves all of them from the same place.
-view desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace, part: BarPart) {
+view desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace, part: BarPart, bar_width: Float) {
     let window = shown_window_of(.some(p))
     let program = if let held = window {
         held.origin_app
@@ -728,24 +739,48 @@ view desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace, part: BarPart) {
             ?? p.name.split(" — ").last()
             ?? p.name
     }
-    if shell.editing != "" {
+    // Use the width of the entire bar. Measuring this menu after it
+    // collapses would keep it narrow even when the window grows.
+    // Use the app icon before grouping menus. A long name should never
+    // cost a person the direct File and Edit commands or truncate the time.
+    let actions = if let w = window, bar = w.bar {
+        bar.actions.any(a -> not a.items.is_empty())
+    } else { false }
+    let larger = if shell.bar_size == .large {
+        8.0
+    } else if shell.bar_size == .regular { 4.0 } else { 0.0 }
+    let needed = 30.0 + larger + if actions { 5.0 } else { 0.0 }
+    let glyph = bar_width < needed + (program.len() - 6).max(0).to_float() * 0.6
+    if bar_width < needed {
+        if shell.editing != "" {
+            bar_icon_target(part)
+        } else {
+            compact_desktop_menus(a, s, p)
+        }
+    } else if shell.editing != "" {
         // Select the whole group from any of its visible titles. Preview
         // restores the real menu targets, including this resource's File.
-        bar_menu_target(part, program)
+        if glyph {
+            bar_icon_target(part)
+        } else {
+            bar_menu_target(part, program)
+        }
         if placed_resource(p.resource) != .none {
             bar_menu_target(part, "File")
         }
         bar_menu_target(part, "Edit")
         bar_menu_target(part, "View")
-        if let w = window, bar = w.bar {
-            if bar.actions.any(a -> not a.items.is_empty()) {
-                bar_menu_target(part, "Actions", small: true)
-            }
+        if actions {
+            bar_menu_target(part, "Actions", small: true)
         }
         bar_menu_target(part, "Window")
     } else {
         ui.MenuButton(
             program,
+            icon: if glyph and (window?.icon ?? "") != "" {
+                window?.icon
+            } else if glyph { .app_window },
+            icon_only: glyph,
             role: .bar,
             size: if shell.bar_size == .small {
                 .small
@@ -778,12 +813,7 @@ view desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace, part: BarPart) {
         ) {
             edit_commands(p, .none)
             app_edits(window)
-            ui.MenuItem("Undo layout change", icon: .undo_2) {
-                on choose: session.undo()
-            }
-            ui.MenuItem("Redo layout change", icon: .redo_2) {
-                on choose: session.redo()
-            }
+            layout_edits()
             if let w = window {
                 ui.MenuSeparator()
                 ui.MenuItem("Search this window", icon: .search) {
@@ -805,8 +835,8 @@ view desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace, part: BarPart) {
                 on choose: edit_desktop(shell, "dock")
             }
         }
-        if let w = window, bar = w.bar {
-            if bar.actions.any(a -> not a.items.is_empty()) {
+        if actions {
+            if let w = window {
                 ui.MenuButton("Actions", role: .bar, size: .small) {
                     app_action_groups(w)
                 }
@@ -854,6 +884,7 @@ view bar_icon_target(part: BarPart) {
 
 view traditional_bar() {
     let a = layout
+    let span = space.width
     let room = if space.width_class == .wide {
         BarRoom.roomy
     } else if space.compact { BarRoom.one } else { BarRoom.menus }
@@ -862,12 +893,13 @@ view traditional_bar() {
     let recording = not device.sound.uses.is_empty()
     // At large text sizes share one tray menu, as on a narrow taskbar.
     // Never bring back a clock or status group the person turned off.
+    let snug = room == .menus and span < 35.0
     let tight_tray = space.compact
         and (space.width < 19.0 or sharing or recording)
         and s.bar_parts.any(part -> part.shown and part.kind == .clock)
         and s.bar_parts.any(part -> part.shown and part.kind == .status)
     row(
-        gap: if room == .roomy { .related } else if tight_tray { .none } else { .tight },
+        gap: if room == .roomy { .related } else if tight_tray or snug { .none } else { .tight },
         align: .center,
         fill,
     ) {
@@ -898,7 +930,7 @@ view traditional_bar() {
                         if room == .one {
                             compact_desktop_menus(a, held, p)
                         } else {
-                            desktop_menus(a, held, p, part)
+                            desktop_menus(a, held, p, part, span)
                         }
                     } else if s.editing != "" and not minimized_here(a).is_empty() {
                         bar_menu_target(part, "Window", small: true)
@@ -962,7 +994,12 @@ view traditional_bar() {
                     if s.editing != "" and device.time.clock != "" {
                         bar_menu_target(part, device.time.clock, small: space.compact)
                     } else {
-                        clock_or_news(space.compact, bar_is_narrow(space.width), false, false)
+                        clock_or_news(
+                            space.compact or snug,
+                            bar_is_narrow(space.width),
+                            false,
+                            false,
+                        )
                     }
                 } else if room == .roomy {
                     bar_part(part, false, false, true, false)

@@ -426,12 +426,7 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool, sharing: B
                 ui.MenuItem("Overview", icon: .layout_grid) {
                     on choose: session.overview()
                 }
-                ui.MenuItem("Undo layout change", icon: .undo_2) {
-                    on choose: session.undo()
-                }
-                ui.MenuItem("Redo layout change", icon: .redo_2) {
-                    on choose: session.redo()
-                }
+                layout_edits()
                 ui.MenuItem("Settings", icon: .settings) {
                     on choose: session.open_settings(link: "settings://system")
                 }
