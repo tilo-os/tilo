@@ -4014,14 +4014,15 @@ fn mail_activates_only_a_thread_in_the_live_inbox() {
     // A folded message still identifies its file. Only an open one
     // offers to open or save it.
     let attachment = |html: &str, expanded: bool| {
-        let can_open = html.split("<button ").any(|part| {
-            part.split_once("</button>").is_some_and(|(button, _)| {
-                button.contains("Measurements.txt") && button.contains(r#"data-ev="press""#)
+        let can_open = html.split(r#"class="w-list-row "#).skip(1).any(|row| {
+            row.split_once('>').is_some_and(|(tag, body)| {
+                tag.contains(r#"data-ev="activate""#)
+                    && body.contains(">Measurements</span><span>.txt</span>")
             })
         });
         assert_eq!(can_open, expanded, "open attachment");
         assert_eq!(
-            html.contains(r#"aria-label="Save""#),
+            html.contains(r#"aria-label="Save Measurements.txt""#),
             expanded,
             "save attachment"
         );
@@ -4043,6 +4044,39 @@ fn mail_activates_only_a_thread_in_the_live_inbox() {
     let again = press(&closed, "Expand all");
     assert!(again.contains("another arrangement"));
     attachment(&again, true);
+    assert!(tilolang_web::app_close(h));
+}
+
+#[test]
+fn mail_opens_each_file_by_name_and_keeps_save_separate() {
+    let page = open(
+        &files_json(&app_files()),
+        "apps/tl/mail",
+        r#"{"scenario":"a letter with its papers","width":320,"height":568}"#,
+    );
+    let h = handle(&page);
+    let body = page["body"].as_str().expect("letter");
+    for name in [
+        "Lease.md",
+        "Mill Lane lease agreement for the coming year.txt",
+    ] {
+        let label = format!(r#"aria-label="Save {name}""#);
+        let row = body
+            .split(r#"class="w-list-row "#)
+            .skip(1)
+            .find(|row| row.contains(&label))
+            .expect("file with its own Save button");
+        let (tag, contents) = row.split_once('>').expect("file row");
+        assert!(tag.contains(r#"tabindex="0""#));
+        let save = button_with_label(contents, &label);
+        assert!(save.contains(r#"data-ev="press""#));
+        assert!(contents.contains(r#"class="w-row-trail" data-stop-prop="true""#));
+        let opened = fire(h, tag);
+        let calls = opened["pressed"].as_array().expect("open attachment");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["action"], "open_attachment");
+        assert_eq!(calls[0]["argument"]["name"], name);
+    }
     assert!(tilolang_web::app_close(h));
 }
 

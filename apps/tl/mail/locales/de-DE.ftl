@@ -802,9 +802,9 @@ d-n2xgxnbw = Nachricht
     .w-links-in-this-message = { $len } Links dieser Nachricht
     .w-copy-link = Link kopieren
     .w-add-to-calendar = Zum Kalender hinzufügen
-d-llqqdcy5 = Anhang-Chip
-    .w-save = Speichern
-    .w-not-downloaded = { $name }, nicht heruntergeladen
+d-llqqdcy5 = Anhang
+    .w-save = { $name } speichern
+    .w-not-downloaded = Nicht heruntergeladen
 
 d-s3nkvp7c = Empfängerangabe
     .w-no-account-to-send-from = kein Konto zum Senden

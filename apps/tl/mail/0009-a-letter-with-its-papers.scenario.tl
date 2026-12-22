@@ -1,5 +1,5 @@
-/// A letter that came with a file: the conversation shows what it came with, each file a chip
-/// that saves it to Files.
+/// Open a file from a letter or save it separately. A long name wraps
+/// without displacing either download button on a phone.
 scenario "a letter with its papers" -> Thread {
     let m = root Mail
     let a = m.accounts.insert(
@@ -38,6 +38,7 @@ scenario "a letter with its papers" -> Thread {
                     "Lease.md",
                     "# Tenancy agreement\n\nThe rent is due on the first of every month, and the term runs for a year.",
                 ),
+                File.of_text("Mill Lane lease agreement for the coming year.txt", "Lease"),
             ],
         ),
     )

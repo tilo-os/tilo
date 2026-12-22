@@ -3478,11 +3478,9 @@ view message(m: Message, listed: Bool, collapse: Option<Action>) {
                 }
             }
             if not m.attachments.is_empty() {
-                row(gap: .related, wrap: true, align: .center) {
+                stack(gap: .tight) {
                     for f in m.attachments {
-                        row(gap: .tight, align: .center) {
-                            attachment_chip(m, f)
-                        }
+                        attachment_row(m, f)
                     }
                 }
             }
@@ -3501,19 +3499,25 @@ view message(m: Message, listed: Bool, collapse: Option<Action>) {
     }
 }
 
-/// A file a message came with: its name, which saves it to Files when pressed, or says it is not
-/// downloaded yet.
-view attachment_chip(m: Message, f: File) {
+/// The file opens in its own app. Save remains a separate action at the
+/// edge of the row, even when the name needs a second line.
+view attachment_row(m: Message, f: File) {
     if on_device(f) {
-        // Pressing the file opens it in the app that opens its kind; the press beside it saves it.
-        ui.Chip(f.name, icon: .paperclip) {
-            on press: open_attachment(m, f.name)
-        }
-        ui.Button("Save", icon: .download, icon_only: true) {
-            on press: file.save(attachment(m, f.name), name: f.name)
+        ui.ListRow(f.name, file_icon: true, wrap_title: true, secondary: std.size(f.size, .si)) {
+            on activate: open_attachment(m, f.name)
+            trailing: {
+                ui.Button(
+                    std.say("Save {f.name}"),
+                    icon: .download,
+                    icon_only: true,
+                    role: .plain,
+                ) {
+                    on press: file.save(attachment(m, f.name), name: f.name)
+                }
+            }
         }
     } else {
-        ui.Chip(std.say("{f.name}, not downloaded"), icon: .paperclip)
+        ui.ListRow(f.name, file_icon: true, wrap_title: true, secondary: "Not downloaded")
     }
 }
 
