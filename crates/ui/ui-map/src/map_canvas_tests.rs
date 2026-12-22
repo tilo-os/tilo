@@ -644,17 +644,22 @@ fn repeated_zoom_holds_the_centre_and_a_press_takes_over_mid_flight() {
 
 #[test]
 fn a_phone_can_visit_the_paired_preview_and_return_without_moving_the_cards() {
-    visit_preview_and_return(390., 340., 55.);
+    visit_preview_and_return(390., 780.);
 }
 
 #[test]
 fn a_partly_visible_preview_and_folder_remain_reachable_in_both_directions() {
     // Each card peeks in beside its neighbour. Press below the fully
     // visible one, not over the exposed part of the other card.
-    visit_preview_and_return(720., 490., 200.);
+    visit_preview_and_return(720., 780.);
 }
 
-fn visit_preview_and_return(width: f64, forward: f64, back: f64) {
+#[test]
+fn a_short_canvas_leaves_a_return_trip_clear_of_the_launcher() {
+    visit_preview_and_return(390., 360.);
+}
+
+fn visit_preview_and_return(width: f64, height: f64) {
     use tilo_ui_base::synthetic_input::{cursor_moved, mouse_press, mouse_release};
     use tilo_ui_controls::testing::Dispatch;
     let card = |key: &str, name: &str, x, width| MapPinProps {
@@ -683,7 +688,7 @@ fn visit_preview_and_return(width: f64, forward: f64, back: f64) {
     let mut layout = |map: &mut Map, width| {
         tilo_ui_base::widget::layout::lay_out_detached(
             map,
-            Rect::new(0., 0., width, 780.),
+            Rect::new(0., 0., width, height),
             &Theme::dark(),
             &mut text,
         )
@@ -692,16 +697,12 @@ fn visit_preview_and_return(width: f64, forward: f64, back: f64) {
     layout(&mut map, width);
     let original = map.camera;
     let mut input = Dispatch::new();
-    for (x, key) in [(forward, "detail"), (back, "files")] {
-        let y = map
-            .laid
-            .borrow()
-            .values()
-            .find(|rect| rect.x0 >= 0. && rect.x1 <= width)
-            .expect("visible card")
-            .y1
-            + 34.;
-        let point = Point::new(x, y);
+    for key in ["detail", "files"] {
+        let (_, button) = map.neighbours.as_ref().unwrap().shown().expect("jump");
+        assert!(button.y1 <= height && button.x0 >= 0. && button.x1 <= width);
+        assert!(button.y1 < height - 80. || button.x0 >= 80.);
+        let point = button.center();
+        let (x, y) = (point.x, point.y);
         assert!(map.over_pin(point));
         input.send(&mut map, &cursor_moved(x, y));
         input.send(&mut map, &mouse_press());

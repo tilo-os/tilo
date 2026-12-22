@@ -9285,6 +9285,19 @@ test('the canvas reveals a new preview, preserves manual zoom and follows keyboa
     jump().getBoundingClientRect().left >= room.querySelector('[data-item=preview]').getBoundingClientRect().left`));
   await tab.evaluate('jump().click()');
   assert.deepEqual(await tab.evaluate("bounds('folder')"), folder);
+  // A shallow pane must leave space below the card for both trips,
+  // including clearance for the launcher in the lower left.
+  await tab.evaluate(`document.body.style.width='390px';
+    room.style.height='320px';
+    room.dispatchEvent(new KeyboardEvent('keydown',{key:'Home'}))`);
+  for (const name of ['Preview','Field guide']) {
+    assert.deepEqual(await tab.evaluate(`[jump()?.textContent,
+      jump()?.getBoundingClientRect().bottom <= room.getBoundingClientRect().bottom,
+      jump()?.getBoundingClientRect().left >= room.getBoundingClientRect().left + 80]`),
+      [name,true,true]);
+    await tab.evaluate('jump().click()');
+  }
+  await tab.evaluate("room.style.height='600px'");
   await tab.evaluate(`document.body.style.width='768px';
     room.dispatchEvent(new KeyboardEvent('keydown',{key:'Home'}))`);
   assert.equal(await tab.evaluate("jump() === null"), true);

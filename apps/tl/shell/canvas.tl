@@ -129,7 +129,7 @@ view composer(
         row {
             ui.TextInput(
                 bind: typed,
-                placeholder: "Ask or find anything",
+                placeholder: if compact { "Ask or find" } else { "Ask or find anything" },
                 autofocus: true,
                 caret: true,
                 fill,

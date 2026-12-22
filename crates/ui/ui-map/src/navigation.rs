@@ -88,7 +88,7 @@ impl Map {
             };
             return Some(
                 OpeningCards::from_places(&self.pin_places.borrow())
-                    .and_then(|cards| cards.camera(size))
+                    .and_then(|cards| cards.camera(size, self.neighbours.is_some()))
                     .unwrap_or_default(),
             );
         }

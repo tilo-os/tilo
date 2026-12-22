@@ -642,6 +642,7 @@ d-gapwwnqc = Stil zeigen~present
 d-s7yqm7cb = Fläche
     .w-click-anywhere-and-say-what-you = Klicke irgendwo hin und sag, was du willst
     .w-caret = Schreibmarke
+    .w-ask-or-find = Frag oder such
     .w-ask-or-find-anything = Frag oder finde etwas
     .w-send = Senden
     .w-type-what-you-want-first = Schreib zuerst, was du willst

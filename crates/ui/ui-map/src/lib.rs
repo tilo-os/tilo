@@ -1727,7 +1727,7 @@ impl Map {
                     opening.set(None);
                 }
                 if let Some(cards) = opening.get()
-                    && let Some(camera) = cards.camera(available)
+                    && let Some(camera) = cards.camera(available, neighbours.is_some())
                     && !shown.get().same(camera)
                 {
                     shown.set(camera);
@@ -1961,12 +1961,18 @@ impl OpeningCards {
         Some(Self { first, pair })
     }
 
-    fn camera(self, available: Size<f32>) -> Option<MapCamera> {
+    fn camera(self, available: Size<f32>, jump: bool) -> Option<MapCamera> {
         self.pair
             .and_then(|(pair, minimum)| {
                 opening_camera(pair, available).filter(|camera| camera.zoom >= minimum)
             })
-            .or_else(|| opening_camera(self.first, available))
+            .or_else(|| {
+                if jump {
+                    neighbours::visit_camera(self.first, available)
+                } else {
+                    opening_camera(self.first, available)
+                }
+            })
     }
 }
 

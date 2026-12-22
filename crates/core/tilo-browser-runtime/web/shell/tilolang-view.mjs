@@ -4290,7 +4290,9 @@ function canvasMotion(surface, send) {
       const after = left(other) >= right(here);
       const bottom = y + (here.offsetTop + here.offsetHeight) * scale;
       const name = other.querySelector(':scope > .w-canvas-place')?.getAttribute('aria-label')?.trim();
-      if (!name || width < 160 || !fitsAcross(here) || fitsAcross(other) ||
+      // Leave the launcher corner free when the jump sits in the bottom row.
+      const start = bottom + 144 > height ? 88 : 12;
+      if (!name || width < Math.max(160, start + 100) || !fitsAcross(here) || fitsAcross(other) ||
           (!before && !after) || bottom < 44 || bottom + 68 > height) {
         hideJump();
         return;
@@ -4313,7 +4315,8 @@ function canvasMotion(surface, send) {
       neighbour = other;
       if (jump.firstChild.textContent !== name) jump.firstChild.textContent = name;
       jump.dataset.side = before ? 'left' : 'right';
-      jump.style.left = before ? Math.max(12, left(here)) + 'px' : '';
+      jump.style.maxWidth = 'min(72%, 22rem, ' + (width - start - 12) + 'px)';
+      jump.style.left = before ? Math.max(start, left(here)) + 'px' : '';
       jump.style.right = after ? Math.max(12, width - right(here)) + 'px' : '';
       jump.style.top = Math.round(bottom + 12) + 'px';
       if (!jump.isConnected) map.appendChild(jump);
@@ -4324,7 +4327,8 @@ function canvasMotion(surface, send) {
       if (!fits(first) || !map.clientWidth || !map.clientHeight) return [0,0,initialScale];
       const bounds = pin => [pin.offsetLeft, pin.offsetTop, pin.offsetWidth, pin.offsetHeight];
       let [left,top,width,height] = bounds(first);
-      const fit = (w,h) => Math.min(initialScale, (map.clientWidth-24)/w, (map.clientHeight-24)/h);
+      let room = map.clientHeight;
+      const fit = (w,h) => Math.min(initialScale, (map.clientWidth-24)/w, (room-24)/h);
       // Keep a pair such as a folder and its preview together while both
       // can still be read. A phone opens on one card at reading size.
       const pair = map.querySelectorAll(cards);
@@ -4340,6 +4344,9 @@ function canvasMotion(surface, send) {
           top = Math.min(top,b);
           width = span;
           height = depth;
+        } else if ((left+width <= a || a+w <= left) && room > 96 && map.querySelectorAll(pins).length === 2) {
+          // Match the native camera on the outward and return trips.
+          room -= 72;
         }
       }
       const scale = Math.max(.2, fit(width,height));
@@ -4349,7 +4356,7 @@ function canvasMotion(surface, send) {
       const above = win.matchMedia('(pointer: coarse)').matches ? band(first) * (readingScale-1) * scale : 0;
       const inset = (room, size, start, extra = 0) =>
         Math.max(12 + extra, Math.min(start * scale, room - 12 - size * scale)) - start * scale;
-      return [inset(map.clientWidth, width, left), inset(map.clientHeight, height, top, above), scale];
+      return [inset(map.clientWidth, width, left), inset(room, height, top, above), scale];
     }
     let [x,y,scale] = home();
     function leaveOpening() {
