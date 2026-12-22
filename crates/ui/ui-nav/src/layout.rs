@@ -339,11 +339,28 @@ impl Inputs {
     /// Keep the targets whole and let longer rows wrap as usual.
     pub(super) fn header_metrics(&self, width: f64) -> Metrics {
         let mut m = self.metrics;
-        let room = width - 6.0 * m.chip;
-        if self.window_controls.is_some() && room < 2.0 * m.inset + 5.0 * m.gap {
+        // A leading strip beside page actions needs two tools and its own
+        // overflow button in place of the short title. Apply the same budget
+        // to placement and measurement, including when Back appears.
+        let content = Column::Content.index();
+        let gaps = if self.leading.get(content) == Some(&true)
+            && self.actions.get(content).is_some_and(|count| *count > 0)
+        {
+            6.0
+        } else {
+            5.0
+        };
+        let room = width - (gaps + 1.0) * m.chip;
+        if self.window_controls.is_some() && room < 2.0 * m.inset + gaps * m.gap {
             let tight = ((m.header - m.chip) / 2.0).max(0.0);
-            m.inset = ((room - 5.0 * m.gap) / 2.0).floor().max(tight).min(m.inset);
-            m.gap = ((room - 2.0 * m.inset) / 5.0).floor().max(tight).min(m.gap);
+            m.inset = ((room - gaps * m.gap) / 2.0)
+                .floor()
+                .max(tight)
+                .min(m.inset);
+            m.gap = ((room - 2.0 * m.inset) / gaps)
+                .floor()
+                .max(tight)
+                .min(m.gap);
             m.row.inset = m.inset;
             m.row.gap = m.gap;
         }

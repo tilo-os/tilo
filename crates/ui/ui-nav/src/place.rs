@@ -449,20 +449,22 @@ fn place_header(
             given.primary_icon = widths.icon.is_some();
         }
     }
-    // Keep the most important editing command on the bar if the
-    // primary action can make room by dropping just its label.
+    // Trade the primary label for a second priority group if it fits.
+    // At smaller widths keep the first group by the same rule.
     if let Some(strip) = strip
         && !given.primary_line
         && !given.primary_icon
         && widths.icon.is_some()
         && tabs.is_none()
     {
-        let tools = strip.least_length().unwrap_or_else(|| strip.length());
-        if tools > m.chip
-            && give_way(&widths, (avail - tools - gap).max(0.0), line_avail).primary_icon
-        {
-            given.primary_icon = true;
-        }
+        let (one, two) = strip.command_lengths().unwrap_or_else(|| {
+            let full = strip.length();
+            (full, full)
+        });
+        given.primary_icon = [two, one].into_iter().any(|tools| {
+            tools > m.chip
+                && give_way(&widths, (avail - tools - gap).max(0.0), line_avail).primary_icon
+        });
     }
     let fold_for_toolbar = toolbar
         && given.primary_line

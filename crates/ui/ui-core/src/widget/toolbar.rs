@@ -851,6 +851,14 @@ impl Toolbar {
     /// command.
     #[must_use]
     pub fn least_length(&self) -> Option<f64> {
+        self.command_lengths().map(|(one, _)| one)
+    }
+
+    /// Widths for keeping one or two priority groups beside overflow. A
+    /// host can trade a label for a second tool only when it will fit.
+    #[must_use]
+    pub fn command_lengths(&self) -> Option<(f64, f64)> {
+        let mut previous = Vec::new();
         let mut hidden = vec![false; self.items.len()];
         let priority = |index: usize| self.command(index).map(|command| command.priority);
         while let Some(index) = super::overflow_button::next_to_give_way(&hidden, priority) {
@@ -863,18 +871,29 @@ impl Toolbar {
             if last {
                 break;
             }
-            for member in group {
+            previous = group;
+            for &member in &previous {
                 if let Some(slot) = hidden.get_mut(member) {
                     *slot = true;
                 }
             }
         }
-        if !hidden.contains(&true) {
+        if previous.is_empty() {
             return None;
         }
+        let full = self.used(&vec![false; self.items.len()]);
         let least = super::overflow_button::with_button(self.used(&hidden), self.chip_room());
-        (!super::overflow_button::fits_in(self.used(&vec![false; self.items.len()]), least))
-            .then_some(least)
+        if super::overflow_button::fits_in(full, least) {
+            return None;
+        }
+        // Undo the last fold, preserving joined buttons and separators.
+        for member in previous {
+            if let Some(slot) = hidden.get_mut(member) {
+                *slot = false;
+            }
+        }
+        let pair = super::overflow_button::with_button(self.used(&hidden), self.chip_room());
+        Some((least, pair.min(full)))
     }
 
     /// The length along its axis the strip measures, every item standing.
@@ -3434,6 +3453,33 @@ mod command_state_tests {
             None,
             "a strip whose one command stands has nothing to fold"
         );
+    }
+
+    #[test]
+    fn a_second_group_fits_whole_across_a_separator() {
+        let mut text = TextRenderer::new();
+        let theme = Theme::dark();
+        let mut toolbar = Toolbar::new(Orientation::Horizontal)
+            .push_icon(Icon::Type, "Style", || {})
+            .with_priority(3)
+            .push_separator()
+            .push_icon(Icon::Bold, "Bold", || {})
+            .with_priority(2)
+            .push_icon(Icon::Italic, "Italic", || {})
+            .with_priority(2)
+            .joined()
+            .push_icon(Icon::Eye, "Preview", || {})
+            .push_icon(Icon::Send, "Send", || {});
+        toolbar.lay_out_in(Rect::new(0.0, 0.0, 800.0, 48.0), &mut text, &theme);
+        let (one, two) = toolbar.command_lengths().expect("tools can fold");
+        for (room, pair) in [(one, false), (two, true), (two - 2.0, false)] {
+            toolbar.lay_out_in(Rect::new(0.0, 0.0, room, 48.0), &mut text, &theme);
+            assert!(toolbar.is_shown(0) && toolbar.has_overflow());
+            assert_eq!(toolbar.separator_shown(1), pair);
+            assert_eq!(toolbar.is_shown(2), pair);
+            assert_eq!(toolbar.is_shown(3), pair);
+            assert!(!toolbar.is_shown(4) && !toolbar.is_shown(5));
+        }
     }
 
     /// A strip given exactly its least length, carried back in the single precision a laid-out
