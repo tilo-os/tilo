@@ -945,6 +945,40 @@ tilo_test_env::scenario! {
         }
     }
 
+    phase a_small_disk_reports_the_same_minimum_at_check_and_size_selection;
+    {
+        use crate::backend::plan;
+        let mut fakes = install_flow::tests::Fakes::new(Vec::new());
+        fakes.facts.basis = Some(plan::tests::linux_basis(512, 60 << 30, Vec::new()));
+        let mut fixture = guarded(Handoff::Check, fakes, HostOs::Linux);
+        let mut runtime = fixture.fakes.runtime();
+        runtime.target_bounds = Arc::new(plan::target_bounds);
+        runtime.compute = Arc::new(plan::compute);
+        let setup = &mut fixture.setup;
+        setup.internal_install = InternalInstall::new(runtime, true, HostOs::Linux);
+        setup.start_host_probe();
+        wait_for(setup, "the small disk was checked", |setup| {
+            !setup.internal_install.is_probing()
+        });
+        assert!(setup.checked().is_err());
+        let mut storage = super::super::storage::Storage::default();
+        storage.stage();
+        storage.set_size(120).unwrap();
+        let previous = storage.facts.clone().unwrap();
+        storage.accept(fixture.fakes.facts.clone());
+        let (shortage, _) = storage.shortfall().unwrap();
+        assert_eq!(setup.internal_readiness_text(), install_flow::plan_error(shortage));
+        let plan::PlanError::InsufficientSpace { needed_bytes, .. } = shortage else {
+            panic!("expected a capacity shortfall");
+        };
+        assert_eq!(needed_bytes.div_ceil(1 << 30), 77, "35 GiB minimum plus setup");
+        assert!(storage.admit().is_err());
+        storage.accept(previous);
+        assert_eq!(storage.selected(), 120);
+        storage.admit().unwrap();
+        assert!(fixture.fakes.launches.lock().unwrap().is_empty());
+    }
+
     phase full_os_check_rechecks_fresh_facts_and_does_not_reuse_what_it_found;
     {
         let fakes = install_flow::tests::Fakes::new(Vec::new());

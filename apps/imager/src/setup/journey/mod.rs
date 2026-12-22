@@ -597,18 +597,10 @@ impl InstallerPreview {
                     ));
                 }
             }
-        } else if let Some(Err(crate::backend::plan::PlanError::InsufficientSpace {
-            needed_bytes,
-            available_bytes,
-        })) = &self.storage.plan
-        {
-            let format = Formats::current();
-            let needed = format.sized_up(*needed_bytes, Units::Binary);
-            let available = format.sized_down(*available_bytes, Units::Binary);
-            content = content.push(Box::new(Text::new(&t_args(
-                "installer-preview-storage-shortfall",
-                &[("needed", needed.into()), ("available", available.into())],
-            ))));
+        } else if let Some((_, guidance)) = self.storage.shortfall() {
+            content = content.push(Box::new(
+                Text::new(&t(guidance)).with_id("installer.storage.guidance"),
+            ));
         } else {
             content = content.push(Box::new(Text::new(&t(
                 "installer-preview-storage-unreadable",
@@ -616,6 +608,11 @@ impl InstallerPreview {
         }
         if let Some(facts) = &self.storage.facts {
             for blocker in &facts.blockers {
+                if *blocker == super::staging::probe::Blocker::InsufficientSpace
+                    && self.storage.shortfall().is_some()
+                {
+                    continue;
+                }
                 content = content.push(Box::new(Text::new(
                     &super::internal_install_flow::blocker_text(
                         *blocker,
@@ -628,25 +625,43 @@ impl InstallerPreview {
                 )));
             }
         }
-        if self.live {
-            if !matches!(self.storage.plan, Some(Ok(_)))
+        if self.live
+            && !self.needs_space_recheck()
+            && (!matches!(self.storage.plan, Some(Ok(_)))
                 || self
                     .storage
                     .facts
                     .as_ref()
-                    .is_none_or(|facts| !facts.blockers.is_empty())
-            {
-                content = content.push(Box::new(
-                    self.button(
-                        "installer.storage.recheck",
-                        "installer-storage-check-capacity",
-                        InstallerPreviewEffect::CheckStorage,
-                    )
-                    .role(ButtonRole::Plain),
-                ));
-            }
+                    .is_none_or(|facts| !facts.blockers.is_empty()))
+        {
+            content = content.push(Box::new(
+                self.space_recheck_button().role(ButtonRole::Plain),
+            ));
         }
         content
+    }
+
+    // USB preparation remains available from review when this host offers it.
+    fn needs_space_recheck(&self) -> bool {
+        self.live
+            && self.journey.page == Page::Storage
+            && self.journey.destination == Some(Destination::Computer)
+            && self.direct_route_enabled()
+            && !self.usb_backend_available()
+            && (self.storage.checking() || self.storage.shortfall().is_some())
+    }
+
+    fn space_recheck_button(&self) -> Button {
+        self.button(
+            "installer.storage.recheck",
+            if self.storage.shortfall().is_some() {
+                "imager-setup-internal-recheck"
+            } else {
+                "installer-storage-check-capacity"
+            },
+            InstallerPreviewEffect::CheckStorage,
+        )
+        .with_enabled(!self.busy() && !self.storage.checking())
     }
 
     fn effect_page_admitted(&self, id: &str) -> bool {
@@ -674,6 +689,9 @@ impl InstallerPreview {
                 | "recheck-target-hardware"
         ) {
             return page == Page::Target;
+        }
+        if id == "continue-preview" && self.needs_space_recheck() {
+            return false;
         }
         if self.windows_setup() {
             return match id {

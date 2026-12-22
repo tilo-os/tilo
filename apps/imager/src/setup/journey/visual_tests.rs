@@ -279,6 +279,64 @@ fn storage_at_compact_widths() {
     });
 }
 
+#[cfg(unix)]
+#[test]
+fn storage_at_compact_widths_when_the_minimum_does_not_fit() {
+    use super::super::internal_install_flow::RUNTIME_ALLOW_VAR;
+    use crate::setup::staging::probe::{Blocker, HostFacts};
+
+    let viewport = (320, 568);
+    let mut app = Walk::launched_with(&[(RUNTIME_ALLOW_VAR, "1")]);
+    app.harness().resize(viewport).unwrap();
+    use crate::backend::plan::tests::{C_GUID, linux_basis, part, windows_basis};
+    let fixed = part(1, C_GUID, 2048, (100_u64 << 30) / 512 - 1);
+    for (case, basis, guidance) in [
+        (
+            "small",
+            linux_basis(512, 60 << 30, vec![]),
+            "installer-storage-small-disk",
+        ),
+        (
+            "fixed",
+            linux_basis(512, 128 << 30, vec![fixed]),
+            "installer-storage-no-resize",
+        ),
+        (
+            "full",
+            windows_basis(128, 125, 100, false),
+            "installer-preview-storage-shortfall",
+        ),
+    ] {
+        app.edit(|preview| {
+            preview.journey.destination = Some(Destination::Computer);
+            preview.journey.page = Page::Storage;
+            preview.media = None;
+            preview.storage.accept(HostFacts {
+                basis: Some(basis),
+                bitlocker_protected: false,
+                blockers: vec![Blocker::InsufficientSpace],
+            });
+        });
+        for (tag, theme) in themes() {
+            app.harness().set_theme(theme.with_reduce_motion(true));
+            paint_app(
+                &mut app,
+                &format!("installer-storage-{case}"),
+                &["installer.storage.recheck", "installer.back"],
+                viewport,
+                tag,
+            );
+            app.view(|preview| {
+                let advice = control(preview, "installer.storage.guidance").unwrap();
+                assert_eq!(advice.accessibility().unwrap().name, Some(t(guidance)));
+                assert!(control(preview, "installer.storage.size").is_none());
+                assert!(control(preview, "installer.next").is_none());
+                assert!(!preview.effect_page_admitted("continue-preview"));
+            });
+        }
+    }
+}
+
 #[test]
 fn disk_details_at_compact_widths() {
     compact_storage_cases(|viewport, theme, _| {

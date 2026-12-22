@@ -26,7 +26,9 @@ impl InstallerPreview {
             TextRole::LargeTitle
         };
         let imported = j.page == Page::Target && self.target.report().is_some();
-        let heading = if imported {
+        let heading = if key == "storage" && self.storage.shortfall().is_some() {
+            t("installer-storage-shortfall-heading")
+        } else if imported {
             self.target.report_heading()
         } else if j.page == Page::Migrate && !self.sign_in.signed_in {
             t("installer-preview-identity-heading")
@@ -37,10 +39,14 @@ impl InstallerPreview {
         };
         let intro = if imported || (j.page == Page::Target && self.target.choosing()) {
             String::new()
-        } else if key == "storage"
-            && let Some(Ok(plan)) = &self.storage.plan
-        {
-            direct::partition_effect(plan)
+        } else if key == "storage" {
+            if let Some(Ok(plan)) = &self.storage.plan {
+                direct::partition_effect(plan)
+            } else if let Some((error, _)) = self.storage.shortfall() {
+                super::super::internal_install_flow::plan_error(error)
+            } else {
+                String::new()
+            }
         } else if j.page == Page::Destination
             && !self.guided_host_available()
             && !self.windows_setup()
@@ -647,7 +653,11 @@ impl InstallerPreview {
         };
         let chooses_path =
             self.journey.page == Page::Destination && !self.journey.editing_destination();
-        if !chooses_path
+        if self.needs_space_recheck() {
+            actions = actions.push(Box::new(
+                self.space_recheck_button().role(ButtonRole::Primary),
+            ));
+        } else if !chooses_path
             && !(self.journey.page == Page::Target
                 && (self.target.choosing() || self.target.blocking_reason().is_some()))
             && !(self.journey.page == Page::Ready
