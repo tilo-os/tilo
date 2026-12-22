@@ -8167,7 +8167,7 @@ dialog.w-emoji-pane {
   }
 }
 @media (hover: hover) and (prefers-reduced-motion: reduce) and (forced-colors: none) and (prefers-contrast: no-preference) {
-  .w-magnify.tiled:not([data-landing]):hover {
+  .w-magnify.tiled:not([data-landing], [data-dock-touch] *):hover {
     box-shadow: inset 0 0 0 100px color-mix(in srgb, var(--tilo-text) 7%, transparent);
   }
 }

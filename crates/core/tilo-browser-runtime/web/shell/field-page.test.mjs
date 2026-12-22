@@ -5712,6 +5712,46 @@ test('fixed dock hands one lift between keyboard and mouse without moving focus'
   assert.ok(await tab.evaluate('faces[4].contains(document.activeElement)'));
 });
 
+test('touch releases the fixed dock highlight and the same mouse target can show its name again', async t => {
+  const tab = await dockFixture(t, '', {
+    args:['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=6'],
+  });
+  const points = await tab.evaluate(`[...document.querySelectorAll('.w-drag-run')].map(run =>
+    [...run.querySelectorAll('.w-magnify')].map(tile => {
+      tile.dataset.fixed = '';
+      tile.style.setProperty('--tilo-text', 'black');
+      tile.style.setProperty('--grow', 0);
+      const box = tile.querySelector('button').getBoundingClientRect();
+      return {x:box.x+box.width/2, y:box.y+box.height/2};
+    }))`);
+  const mouse = point => tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+  const tinted = () => tab.evaluate(`[...document.querySelectorAll('.w-magnify')]
+    .filter(tile => getComputedStyle(tile).boxShadow !== 'none').map(tile => tile.querySelector('button').ariaLabel)`);
+  const caption = "document.querySelector('.w-dock-label')?.textContent === 'App 1'";
+  for (const [first, hover, , tap] of points) {
+    for (const reduced of [false, true]) {
+      await mouse(first);
+      await tab.send('Emulation.setEmulatedMedia', {features:[
+        {name:'prefers-reduced-motion', value:reduced ? 'reduce' : 'no-preference'},
+      ]});
+      await mouse(hover);
+      await tab.waitFor(caption, {timeout:3000});
+      for (const type of ['touchCancel', 'touchEnd']) {
+        assert.equal(await tab.evaluate("!!document.querySelector('.w-magnify[data-raised]')"), !reduced);
+        if (reduced) assert.deepEqual(await tinted(), ['App 1']);
+        await tab.send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[tap]});
+        await tab.send('Input.dispatchTouchEvent', {type, touchPoints:[]});
+        assert.deepEqual(await tab.evaluate('(window.dockClicks ?? []).splice(0)'), type === 'touchEnd' ? ['app3'] : []);
+        assert.equal(await tab.evaluate("document.querySelectorAll('.w-magnify[data-raised], .w-dock-label').length"), 0);
+        if (reduced) assert.deepEqual(await tinted(), []);
+        // The pointer never left App 1, so there may be no pointerover.
+        await mouse({...hover, x:hover.x + (type === 'touchEnd' ? 2 : 1)});
+        await tab.waitFor(caption, {timeout:3000});
+      }
+    }
+  }
+});
+
 test('fixed dock light follows a sweep without remeasuring the shortcut or moving its target', async t => {
   const tab = await dockFixture(t, undefined, {
     args: ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'],

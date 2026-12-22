@@ -6516,11 +6516,19 @@ function dockMotion(surface, followDock) {
     // Freeze even a returning shelf, then ease it home on release.
     if (event.pointerType === 'touch' && event.isPrimary && active?.pressed == null) {
       if (target) hideHint();
-      if (!waves.size) return;
+      // Hybrid browsers keep :hover after the finger leaves. Suppress
+      // the stationary plate until a pointing device actually moves.
+      surface.toggleAttribute('data-dock-touch', true);
+      // A mouse can resume on the same button without another pointerover,
+      // even with reduced motion where only the caption was visible.
       resumeHover = true;
+      if (!waves.size) return;
       const touched = event.target.closest?.('.w-magnify') ? waves.get(laneOf(event.target)) : null;
-      if (active !== touched) active?.leave();
-      active = touched ?? null;
+      // A fixed taskbar lifts only artwork. Its hit boxes stay put and
+      // there is no captured wave to release at the end of a tap.
+      const held = touched?.fixed ? null : touched ?? null;
+      if (active !== held) active?.leave();
+      active = held;
     }
     active?.hold(event);
   }
@@ -6599,6 +6607,7 @@ function dockMotion(surface, followDock) {
   }
   surface.addEventListener('pointermove', event => {
     if (event.pointerType === 'touch' || active?.pressed != null) return;
+    if (resumeHover) surface.removeAttribute('data-dock-touch');
     const resume = resumeHover && !active?.pointer;
     resumeHover = false;
     // Reduced motion has no wave to hold keyboard ownership. A scroll
@@ -6648,6 +6657,7 @@ function dockMotion(surface, followDock) {
       win.removeEventListener('resize', repositionHint);
       reduced.removeEventListener('change', suspend);
       bounds.disconnect();
+      surface.removeAttribute('data-dock-touch');
       reduced.removeEventListener('change', cancelLaunches);
       cancelLaunches();
       win.removeEventListener('blur', suspend);
