@@ -578,16 +578,21 @@ APPLE_USB_MODELS = {
     "t6020": ("j414s", "j416s", "j474s"),
     "t6021": ("j414c", "j416c", "j475c"),
     "t6022": ("j180d", "j475d"),
+    "t6030": ("j514s", "j516s"),
+    "t6031": ("j514c", "j516c"),
+    "t6034": ("j514m", "j516m"),
     "t8122": ("j433", "j434", "j504", "j613", "j615"),
 }
+
+APPLE_USB_SOC = {f"apple-{board}": soc for soc, boards in APPLE_USB_MODELS.items() for board in boards}
 
 
 def load_definition(name, directory=PROFILES_DIR):
     profile_id(name)
     # Materialize a full definition with the requested ID before it enters
     # the image. Neither the installed profile nor its updates use aliases.
-    shared = any(name == f"apple-{board}" for boards in APPLE_USB_MODELS.values() for board in boards)
-    source = "apple-j274" if shared else name
+    soc = APPLE_USB_SOC.get(name)
+    source = "apple-j274" if soc else name
     path = directory / f"{source}.json"
     if not path.exists():
         raise ValueError(f"unsupported hardware profile: {name}")
@@ -596,20 +601,23 @@ def load_definition(name, directory=PROFILES_DIR):
     definition = read_definition(path)
     if definition["id"] != source:
         raise ValueError("hardware definition id does not match its filename")
-    if shared:
+    if soc:
         if definition["devicetree"] is not None or definition.get("arm64_page_size_kib") != 16:
             raise ValueError("Apple USB boot needs a firmware device tree and a 16 KiB kernel")
         definition["id"] = name
+        m3_spmi_laptop = soc in {"t6030", "t6031", "t6034"} or name in {"apple-j613", "apple-j615"}
         # Internal input has to work before mounting the root filesystem.
         # The firmware tree selects the actual devices on these MacBooks.
         if name in {"apple-j293", "apple-j313", "apple-j314s", "apple-j314c", "apple-j316s", "apple-j316c"}:
             definition["boot_modules"].extend(["spi-apple", "spi-hid-apple-of", "hid-magicmouse"])
-        elif name in {"apple-j413", "apple-j415", "apple-j493", "apple-j414s", "apple-j414c",
-                      "apple-j416s", "apple-j416c", "apple-j504", "apple-j613", "apple-j615"}:
+        elif m3_spmi_laptop or name in {
+            "apple-j413", "apple-j415", "apple-j493", "apple-j414s", "apple-j414c",
+            "apple-j416s", "apple-j416c", "apple-j504",
+        }:
             definition["boot_modules"].extend(["apple-dockchannel", "apple-rtkit-helper",
                                                "dockchannel-hid", "hid-magicmouse"])
-        # On M3 Air the boot drive depends on USB power delivery over SPMI.
-        if name in {"apple-j613", "apple-j615"}:
+        # The boot drive needs the power controller for this particular Mac.
+        if m3_spmi_laptop:
             definition["boot_modules"].remove("tps6598x")
             definition["boot_modules"].extend(["spmi-apple-controller", "sn201202x"])
         # These Macs share a kernel and the firmware supplies the tree. Seal

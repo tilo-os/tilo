@@ -95,8 +95,8 @@ for the identifier and SoC mapping.
 
 ### M3 development profiles
 
-The iMac and MacBook Pro use I²C for USB power delivery. The MacBook Air
-uses SPMI and needs the SN201202x driver in early boot. The development kernel
+The iMac and base M3 MacBook Pro use I²C for USB power delivery. The other
+laptops use SPMI and need the SN201202x driver in early boot. The development kernel
 adds the [Asahi M3 reference trees](https://github.com/AsahiLinux/linux/tree/6ba0637d1ed9a2e3639dd3fc9eca6cd0483a6434/arch/arm64/boot/dts/apple)
 and [Type-C PHY driver](https://github.com/AsahiLinux/linux/blob/6ba0637d1ed9a2e3639dd3fc9eca6cd0483a6434/drivers/phy/apple/atc.c)
 to the same 16 KiB build. The paired boot environment must supply a device
@@ -110,9 +110,17 @@ boot or recovery.
 | MacBook Pro 14″ | M3 | Mac15,3 | t8122 | j504 |
 | MacBook Air 13″ | M3 | Mac15,12 | t8122 | j613 |
 | MacBook Air 15″ | M3 | Mac15,13 | t8122 | j615 |
+| MacBook Pro 14″ | M3 Pro | Mac15,6 | t6030 | j514s |
+| MacBook Pro 16″ | M3 Pro | Mac15,7 | t6030 | j516s |
+| MacBook Pro 14″ | M3 Max | Mac15,8 | t6031 | j514c |
+| MacBook Pro 16″ | M3 Max | Mac15,9 | t6031 | j516c |
+| MacBook Pro 14″ | M3 Max | Mac15,10 | t6034 | j514m |
+| MacBook Pro 16″ | M3 Max | Mac15,11 | t6034 | j516m |
 
-M3 Pro, Max
-and Ultra use different SoCs. The pinned kernel has no M4 board trees.
+The two M3 Max variants of each size require different disks. Check the
+[exact Model Identifier](https://asahilinux.org/docs/hw/devices/device-list/).
+The pinned M3 Ultra tree lacks USB power delivery and the M4 trees lack
+the required USB port definitions.
 Do not substitute a profile for another Mac.
 
 The output

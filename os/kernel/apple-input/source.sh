@@ -18,18 +18,18 @@ git -C "$work" diff --full-index --no-renames --no-color --diff-algorithm=myers 
     drivers/soc/apple/{rtkit-helper,dockchannel}.c include/linux/soc/apple/dockchannel.h \
     ':!drivers/hid/hid-core.c' > "$work/asahi.patch"
 printf '%s  %s\n' "$digest" "$work/asahi.patch" | sha256sum -c -
-# M3 needs its own Type-C PHY and the Air uses SPMI for power delivery.
-# The board trees also include sensor and
-# camera descriptions. Only the reference trees use these includes, as
-# paired Macs supply their own tree at boot.
-usb_digest=1dc04d7ec02192c9a55d1c2b62b566127ac97bb6d1d2bb250aaaea0fe87854ca
+# Take the Apple DT Makefile with the trees it adds, including models
+# without a disk profile. Paired Macs supply their own tree at boot.
+usb_digest=b437cc05e6f387fd6881875ada27c69cb006d0c2d8ec5053eb301e91b71347ff
 git -C "$work" diff --full-index --no-renames --no-color --diff-algorithm=myers \
     "$base" "$asahi" -- 'arch/arm64/boot/dts/apple/t8122*' \
+    'arch/arm64/boot/dts/apple/t603*' 'arch/arm64/boot/dts/apple/t8132*' \
+    arch/arm64/boot/dts/apple/Makefile \
     arch/arm64/boot/dts/apple/hwmon-{common,fan,fan-dual,laptop}.dtsi \
     arch/arm64/boot/dts/apple/isp-{common,imx364,imx558-cfg0}.dtsi \
     drivers/phy/apple/atc.c drivers/soc/apple/tunable.c \
-    drivers/spmi drivers/usb/typec/{mux.c,mux.h,tipd} include/linux/usb/typec_mux.h > "$work/t8122.patch"
-printf '%s  %s\n' "$usb_digest" "$work/t8122.patch" | sha256sum -c -
+    drivers/spmi drivers/usb/typec/{mux.c,mux.h,tipd} include/linux/usb/typec_mux.h > "$work/m3-usb.patch"
+printf '%s  %s\n' "$usb_digest" "$work/m3-usb.patch" | sha256sum -c -
 mkdir -p "$out"
-cp "$work/asahi.patch" "$work/t8122.patch" "$out/"
+cp "$work/asahi.patch" "$work/m3-usb.patch" "$out/"
 cp "$(dirname "$0")/integration.patch" "$out/"

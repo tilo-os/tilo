@@ -6,7 +6,7 @@ import sys
 import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "dev"))
-from hardware_profile import APPLE_USB_MODELS  # noqa: E402
+from hardware_profile import APPLE_USB_MODELS, load_definition  # noqa: E402
 
 
 def check_tree(tree: Path, board: str, soc: str) -> None:
@@ -28,15 +28,33 @@ def check_tree(tree: Path, board: str, soc: str) -> None:
             ["fdtget", "-t", "u", "-d", "", tree, path, key], text=True
         ).split()
 
+    def power_endpoints(bus, nodes):
+        drivers = load_definition(f"apple-{board}")["boot_modules"]
+        transport, binding = ("spmi", "apple,sn201202x") if "sn201202x" in drivers else ("i2c", "apple,cd321x")
+        for node in nodes:
+            controller = f"/{bus}/{node}"
+            if not node.startswith(transport + "@") or properties(controller)[1] != "okay":
+                continue
+            for child in children(controller):
+                if not child.startswith("usb-pd@"):
+                    continue
+                pd = f"{controller}/{child}"
+                compatible, status = properties(pd)
+                if status == "okay" and binding in compatible.split() and "connector" in children(pd):
+                    yield from cells(f"{pd}/connector/ports/port@0/endpoint", "phandle")
+
     # An enabled PHY on a different port cannot bring up the boot drive.
     # Apple DWC3 uses one argument per PHY handle (USB2 or USB3).
-    phy = "apple,t8122-atcphy" if soc == "t8122" else "apple,t8103-atcphy"
+    m3 = soc == "t8122" or soc.startswith("t603")
+    phy = "apple,t8122-atcphy" if m3 else "apple,t8103-atcphy"
     for bus in children("/"):
         if bus.split("@")[0] != "soc" or properties(f"/{bus}")[1] != "okay":
             continue
         enabled = set()
         connected = set()
-        for node in children(f"/{bus}"):
+        nodes = children(f"/{bus}")
+        powered = set(power_endpoints(bus, nodes)) if m3 else set()
+        for node in nodes:
             if node.split("@")[0] not in ("usb", "phy"):
                 continue
             path = f"/{bus}/{node}"
@@ -46,10 +64,13 @@ def check_tree(tree: Path, board: str, soc: str) -> None:
             if phy in compatible.split():
                 enabled.update(cells(path, "phandle"))
             elif "apple,t8103-dwc3" in compatible.split():
+                # The high-speed endpoint links each M3 port to its own PD controller.
+                if m3 and not powered.intersection(cells(f"{path}/ports/port@0/endpoint", "remote-endpoint")):
+                    continue
                 connected.update(cells(path, "phys")[::2])
         if enabled & connected:
             return
-    raise SystemExit(f"{tree}: no enabled Apple USB controller connected to an enabled PHY")
+    raise SystemExit(f"{tree}: no usable USB port with matching controller, PHY and power delivery")
 
 
 if __name__ == "__main__":
