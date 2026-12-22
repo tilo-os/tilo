@@ -227,6 +227,129 @@ fn shelf_driver(theme: Theme) -> Driver {
 }
 
 #[test]
+fn the_reserved_edge_lifts_names_and_opens_only_the_matching_shortcut() {
+    use tilo_ui_window_widgets::magnify::MagnifyAxis;
+    for edge in [
+        ChromeEdge::Bottom,
+        ChromeEdge::Top,
+        ChromeEdge::Leading,
+        ChromeEdge::Trailing,
+    ] {
+        let side = matches!(edge, ChromeEdge::Leading | ChromeEdge::Trailing);
+        let clicks = Rc::new(Cell::new(None));
+        let tile = |i| {
+            let clicked = clicks.clone();
+            let face = Button::icon_only(&format!("t{i}"), Icon::X, &format!("Tile {i}"))
+                .on_click(move || clicked.set(Some(i)));
+            Box::new(Magnify::from_props(
+                &format!("m{i}"),
+                MagnifyProps {
+                    axis: side.then_some(MagnifyAxis::Vertical),
+                    zoom: 0.55,
+                    tile: Some(format!("app-{i}")),
+                    body: Some(Box::new(face)),
+                    ..Default::default()
+                },
+            ))
+        };
+        let row: Element = if side {
+            Box::new(
+                Column::new()
+                    .with_no_padding()
+                    .push(tile(0))
+                    .push(tile(1))
+                    .push(tile(2)),
+            )
+        } else {
+            Box::new(
+                Row::new()
+                    .no_wrap()
+                    .push(tile(0))
+                    .push(tile(1))
+                    .push(tile(2)),
+            )
+        };
+        let lane = Scrollable::from_props(
+            "strip",
+            ScrollProps {
+                strip: true,
+                across: !side,
+                content: Some(row),
+                ..Default::default()
+            },
+        );
+        let chrome = ChromeBody::from_props(
+            "shelf",
+            ChromeProps {
+                edge: Some(edge),
+                shape: Some(ChromeShape::Rounded),
+                reserve: true,
+                body: Some(Box::new(lane)),
+                ..Default::default()
+            },
+        );
+        let mut driver = Driver::new_with_theme(
+            tilo_ui_app::State::new(),
+            Box::new(
+                Row::new()
+                    .with_padding(10., 10.)
+                    .with_align_items(taffy::AlignItems::Center)
+                    .push(Box::new(chrome)),
+            ),
+            (440, 440),
+            if side { Theme::light() } else { Theme::dark() }.with_reduce_motion(false),
+        );
+        driver.relayout();
+        let tiles = driver.targets();
+        let shelf = tiles["shelf"];
+        let rest = tiles["t1"];
+        let at = |outset| match edge {
+            ChromeEdge::Bottom => Point::new(rest.center().x, shelf.y1 + outset),
+            ChromeEdge::Top => Point::new(rest.center().x, shelf.y0 - outset),
+            ChromeEdge::Leading => Point::new(shelf.x0 - outset, rest.center().y),
+            ChromeEdge::Trailing => Point::new(shelf.x1 + outset, rest.center().y),
+        };
+        let point = at(9.);
+        driver.hover_at(point.x, point.y);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        assert!(
+            driver.targets()["t1"].width() > rest.width() + 1.,
+            "{edge:?} {shelf:?} {rest:?} {point:?} {:?}",
+            driver.targets()
+        );
+        assert_eq!(
+            driver.drawn_tooltip().map(|(name, _)| name),
+            Some("Tile 1"),
+            "{edge:?}"
+        );
+        let current = driver.targets()["t1"];
+        let next = driver.targets()["t2"];
+        let gap = if side {
+            Point::new(point.x, f64::midpoint(current.y1, next.y0))
+        } else {
+            Point::new(f64::midpoint(current.x1, next.x0), point.y)
+        };
+        driver.hover_at(gap.x, gap.y);
+        assert_eq!(
+            driver.drawn_tooltip().map(|(name, _)| name),
+            Some("Tile 1"),
+            "{edge:?} gap"
+        );
+        driver.hover_at(point.x, point.y);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        driver.press_and_hold_at(point.x, point.y);
+        driver.release_here();
+        assert_eq!(clicks.take(), Some(1), "{edge:?}");
+        let beyond = at(11.);
+        driver.press_and_hold_at(beyond.x, beyond.y);
+        driver.release_here();
+        assert_eq!(clicks.take(), None, "{edge:?}");
+        assert!(settle(&mut driver, &mut Vec::new()));
+        assert_eq!(driver.targets()["t1"], rest, "{edge:?}");
+    }
+}
+
+#[test]
 fn keyboard_focus_moves_the_wave_until_the_pointer_moves_again() {
     for reduced in [false, true] {
         let theme = if reduced {

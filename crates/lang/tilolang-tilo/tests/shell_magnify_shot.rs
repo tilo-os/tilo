@@ -241,6 +241,37 @@ fn mail_held(widget: &dyn tilo_ui_base::Widget, point: Point) -> bool {
     held
 }
 
+#[test]
+fn a_floating_dock_reaches_the_last_pixel_of_the_display() {
+    for (scenario, foot, theme) in [
+        ("the macos preset", true, tilo_ui_base::Theme::light()),
+        ("the dock on the left", false, tilo_ui_base::Theme::dark()),
+    ] {
+        let mut shell =
+            StagedWindow::staged(scenario, (1280, 800), theme.with_reduce_motion(false));
+        let (grown, centre) = magnify(&mut shell, foot);
+        let edge = if foot {
+            Point::new(centre.x, 799.)
+        } else {
+            Point::new(0., centre.y)
+        };
+        shell.harness.hover_at(edge.x, edge.y);
+        settle(&mut shell);
+        let on_edge = tiles(&shell.harness.targets(), foot);
+        assert!(
+            grew_in_place(&on_edge, centre),
+            "{scenario}: {grown:?} to {on_edge:?}"
+        );
+        let face = nearest(&on_edge, centre).unwrap();
+        shell.harness.press_and_hold_at(edge.x, edge.y);
+        assert!(
+            mail_held(shell.harness.root_widget(), face.center()),
+            "{scenario}: {face:?} at {edge:?}"
+        );
+        shell.harness.key("Escape");
+    }
+}
+
 /// A dock on the leading edge magnifies the same way, standing up the edge, in both themes.
 #[test]
 fn a_dock_on_the_leading_edge_magnifies_under_the_pointer() {

@@ -117,6 +117,7 @@ pub struct ChromeBody {
     /// The fixed point on the dock's outer edge, independent of tile growth.
     anchor: Option<Point>,
     pointer: crate::magnify::DockPointer,
+    margin: Rect,
     /// The style the container was built with, kept while the band is held so it comes back when
     /// the growth settles.
     resting_style: Option<taffy::Style>,
@@ -178,6 +179,7 @@ impl Described for ChromeBody {
             raised: false,
             anchor: None,
             pointer: crate::magnify::DockPointer::default(),
+            margin: Rect::ZERO,
             resting_style: None,
             container,
             painted_rect: Rect::ZERO,
@@ -315,6 +317,68 @@ impl ChromeBody {
             ChromeEdge::Top | ChromeEdge::Bottom => rect.height(),
             ChromeEdge::Leading | ChromeEdge::Trailing => rect.width(),
         }
+    }
+
+    /// Only the inset of the chrome and the surrounding row belongs to
+    /// this dock. An adjacent taskbar or a hidden dock keeps its own pixels.
+    fn edge_margin(&self, tree: &TaffyTree<()>, node: NodeId, rect: Rect) -> Rect {
+        if !self.reserve || !self.on_edge {
+            return Rect::ZERO;
+        }
+        let inset = |id| {
+            tree.layout(id).map_or(0.0, |layout| {
+                let p = layout.padding;
+                f64::from(match self.edge {
+                    ChromeEdge::Top => p.top,
+                    ChromeEdge::Bottom => p.bottom,
+                    ChromeEdge::Leading => p.left,
+                    ChromeEdge::Trailing => p.right,
+                })
+            })
+        };
+        let inner = inset(node);
+        // View calls and layers may stand between the chrome and the
+        // padded row. Walk only through wrappers flush with this edge.
+        let mut child = node;
+        let mut outer = 0.0;
+        while let Some(parent) = tree.parent(child) {
+            outer = inset(parent);
+            if outer > 0.0 {
+                break;
+            }
+            let (Ok(c), Ok(p)) = (tree.layout(child), tree.layout(parent)) else {
+                break;
+            };
+            let gap = match self.edge {
+                ChromeEdge::Top => c.location.y,
+                ChromeEdge::Bottom => p.size.height - c.size.height - c.location.y,
+                ChromeEdge::Leading => c.location.x,
+                ChromeEdge::Trailing => p.size.width - c.size.width - c.location.x,
+            };
+            if gap.abs() > 0.5 {
+                break;
+            }
+            child = parent;
+        }
+        let band = match self.edge {
+            ChromeEdge::Bottom => Rect::new(rect.x0, rect.y1 - inner, rect.x1, rect.y1 + outer),
+            ChromeEdge::Top => Rect::new(rect.x0, rect.y0 - outer, rect.x1, rect.y0 + inner),
+            ChromeEdge::Leading => Rect::new(rect.x0 - outer, rect.y0, rect.x0 + inner, rect.y1),
+            ChromeEdge::Trailing => Rect::new(rect.x1 - inner, rect.y0, rect.x1 + outer, rect.y1),
+        };
+        tilo_ui_base::widget::layout_clip().map_or(band, |clip| band.intersect(clip))
+    }
+
+    fn shortcut_at_edge<T>(
+        &self,
+        at: Point,
+        query: impl Fn(&dyn Widget, Point) -> Option<T>,
+    ) -> Option<T> {
+        if !self.margin.contains(at) {
+            return None;
+        }
+        let projected = crate::magnify::edge_point(self.edge, self.margin, at);
+        crate::magnify::at_shortcut(&self.container, projected, &query)
     }
 
     // Floating docks grow on both sides of their centre. A full taskbar
@@ -610,6 +674,47 @@ impl Decorator for ChromeBody {
         }
     }
 
+    fn handle_event(
+        &mut self,
+        event: &winit::event::WindowEvent,
+        ctx: &mut tilo_ui_base::widget::EventCtx<'_>,
+    ) {
+        if let winit::event::WindowEvent::CursorMoved { position, .. } = event {
+            let at = Point::new(position.x / ctx.scale_factor, position.y / ctx.scale_factor);
+            if let Some(point) = self.shortcut_at_edge(at, |_, point| Some(point))
+                && !self.container.wants_pointer_capture()
+            {
+                let mapped =
+                    tilo_ui_base::widget::event_offset(event, at - point, ctx.scale_factor);
+                self.container.handle_event(&mapped, ctx);
+                return;
+            }
+        }
+        self.container.handle_event(event, ctx);
+    }
+
+    fn tooltip_target_at(&self, at: Point) -> Option<(Rect, String)> {
+        fn tip(widget: &dyn Widget, at: Point) -> Option<(Rect, String)> {
+            let mut found = widget.tooltip_target_at(at);
+            widget.for_each_child(&mut |child| {
+                if found.is_none() {
+                    found = tip(child, at);
+                }
+            });
+            found
+        }
+        let (mut anchor, label) = self.shortcut_at_edge(at, tip)?;
+        // Keep the tooltip's brief gutter grace along the extended strip.
+        // Its inward edge, where the label sits, stays on the painted face.
+        match self.edge {
+            ChromeEdge::Bottom => anchor.y1 = self.margin.y1,
+            ChromeEdge::Top => anchor.y0 = self.margin.y0,
+            ChromeEdge::Leading => anchor.x0 = self.margin.x0,
+            ChromeEdge::Trailing => anchor.x1 = self.margin.x1,
+        }
+        Some((anchor, label))
+    }
+
     fn inner(&self) -> &Container {
         &self.container
     }
@@ -628,6 +733,7 @@ impl Decorator for ChromeBody {
                 &self.container,
                 self.reserve,
                 &mut self.pointer,
+                self.margin,
                 self.edge,
             ),
             || self.container.update(state, path),
@@ -645,6 +751,7 @@ impl Decorator for ChromeBody {
                 &self.container,
                 self.reserve,
                 &mut self.pointer,
+                self.margin,
                 self.edge,
             ),
             || self.container.build_layout(taffy, theme, node_map),
@@ -734,7 +841,9 @@ impl Decorator for ChromeBody {
                 spare = (f64::from(room) - rest - 2.0).max(0.0);
             }
         }
+        self.margin = self.edge_margin(taffy, node, rect);
         let run = crate::magnify::RunLayout {
+            margin: self.margin,
             growth,
             tiles: (self.reserve && self.shape == ChromeShape::Rounded && !growing).then_some(0),
             edge: self.edge,

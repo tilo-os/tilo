@@ -22,6 +22,7 @@ use tilo_ui_base::widget::{DrawChild, Element, Spacer, Widget};
 #[derive(Clone, Copy)]
 pub(crate) struct RunLayout {
     pub growth: f64,
+    pub margin: Rect,
     /// Count only while placing a resting floating dock.
     pub tiles: Option<usize>,
     pub edge: ChromeEdge,
@@ -39,6 +40,7 @@ thread_local! {
     // rested run gives us new pointer anchors for its children.
     static RUN: std::cell::Cell<RunLayout> = const { std::cell::Cell::new(RunLayout {
         growth: 0.0,
+        margin: Rect::ZERO,
         tiles: None,
         edge: ChromeEdge::Bottom,
         shift: Vec2::ZERO,
@@ -92,12 +94,50 @@ pub(crate) struct DockPointer {
     skew: f64,
 }
 
+/// A reserved dock owns the inset between the shortcut and its edge.
+/// Project only the short axis. The gap between apps carries the wave,
+/// but never turns into a button or a resize handle.
+pub(crate) fn edge_point(edge: ChromeEdge, margin: Rect, at: Point) -> Point {
+    if !margin.contains(at) {
+        return at;
+    }
+    match edge {
+        ChromeEdge::Bottom => Point::new(at.x, margin.y0 - 1.0),
+        ChromeEdge::Top => Point::new(at.x, margin.y1 + 1.0),
+        ChromeEdge::Leading => Point::new(margin.x1 + 1.0, at.y),
+        ChromeEdge::Trailing => Point::new(margin.x0 - 1.0, at.y),
+    }
+}
+
+/// Query only the visible shortcut on this part of the strip. A sibling
+/// such as the clock or a resize grip must not inherit the shortcut's reach.
+pub(crate) fn at_shortcut<T>(
+    widget: &dyn Widget,
+    point: Point,
+    query: &impl Fn(&dyn Widget, Point) -> Option<T>,
+) -> Option<T> {
+    if let Some(tile) = widget.as_any().and_then(|v| v.downcast_ref::<Magnify>()) {
+        if tile.rect.contains(point) && tile.clip.is_none_or(|clip| clip.contains(point)) {
+            return query(tile, point);
+        }
+        return None;
+    }
+    let mut hit = None;
+    widget.for_each_child(&mut |child| {
+        if hit.is_none() {
+            hit = at_shortcut(child, point, query);
+        }
+    });
+    hit
+}
+
 impl DockPointer {
-    fn aim(&mut self, dock: &dyn Widget, edge: ChromeEdge) -> Option<Point> {
+    fn aim(&mut self, dock: &dyn Widget, edge: ChromeEdge, margin: Rect) -> Option<Point> {
         let Some(at) = last_pointer() else {
             *self = Self::default();
             return None;
         };
+        let at = edge_point(edge, margin, at);
         let previous = self.last.replace(at)?;
         let bounds = dock.get_rect();
         if !bounds.contains(at) {
@@ -363,13 +403,14 @@ impl RunLayout {
         shelf: &dyn Widget,
         reserve: bool,
         pointer: &mut DockPointer,
+        margin: Rect,
         edge: ChromeEdge,
     ) -> Self {
         let focus = if reserve && tilo_ui_base::focus_visible::navigating() {
             *pointer = DockPointer::default();
             focused_anchor(shelf, None)
         } else if reserve {
-            pointer.aim(shelf, edge)
+            pointer.aim(shelf, edge, margin)
         } else {
             None
         };
@@ -455,6 +496,7 @@ pub struct Magnify {
     preview: Option<Box<DockPicture>>,
     axis: MagnifyAxis,
     edge: ChromeEdge,
+    margin: Rect,
     child: Element,
     node: Option<NodeId>,
     /// How much larger than its own size the item stands this frame, and the motion taking it
@@ -504,6 +546,7 @@ impl Magnify {
             zoom: zoom.clamp(0.0, 3.0),
             axis: MagnifyAxis::default(),
             edge: ChromeEdge::Bottom,
+            margin: Rect::ZERO,
             scale: 1.0,
             tile: None,
             keep: None,
@@ -551,7 +594,9 @@ impl Magnify {
             return None;
         }
         // Clipped tiles cannot react through an adjacent control.
-        last_pointer().filter(|p| self.clip.is_none_or(|clip| clip.contains(*p)))
+        last_pointer()
+            .map(|p| edge_point(self.edge, self.margin, p))
+            .filter(|p| self.clip.is_none_or(|clip| clip.contains(*p)))
     }
 
     fn lift_target(&self) -> f64 {
@@ -1080,6 +1125,7 @@ impl Widget for Magnify {
         let resized = (self.spare - spare).abs() > 1e-4;
         self.spare = spare;
         self.run_growth = growth;
+        self.margin = run.margin;
         let scroll = tilo_ui_base::widget::layout::scroll_translation();
         self.clip = tilo_ui_base::widget::layout_clip();
         // A taskbar can scroll the old selection entirely out of the
