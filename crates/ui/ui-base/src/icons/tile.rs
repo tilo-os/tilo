@@ -1,6 +1,7 @@
 //! Layered application marks on a dock tile. Shared by dock buttons and app previews.
 //! Native and web use the same paths. A regular toolbar keeps its line icons.
 mod apps;
+mod calendar;
 pub mod preview;
 
 use std::fmt::Write as _;
@@ -891,12 +892,41 @@ pub fn illustrated(name: &str) -> bool {
 
 /// Returns false for a glyph without an illustrated variant.
 pub fn paint(scene: &mut Scene, transform: Affine, rect: Rect, icon: Icon) -> bool {
+    paint_with_day(scene, transform, rect, icon, 0)
+}
+
+fn day_for(icon: Icon, day: i64) -> Option<u8> {
+    u8::try_from(day)
+        .ok()
+        .filter(|n| icon == Icon::Calendar && (1..=31).contains(n))
+}
+
+/// Draw the device day on a calendar leaf when the host supplies one.
+pub fn paint_with_day(
+    scene: &mut Scene,
+    transform: Affine,
+    rect: Rect,
+    icon: Icon,
+    day: i64,
+) -> bool {
     let mark = layers(icon.name());
     if mark.is_empty() {
         return false;
     }
-    paint_layers(scene, transform, rect, icon, mark.iter(), false);
+    paint_layers(
+        scene,
+        transform,
+        rect,
+        icon,
+        mark.iter(),
+        Artwork::Tile(day_for(icon, day)),
+    );
     true
+}
+
+enum Artwork {
+    Preview,
+    Tile(Option<u8>),
 }
 
 fn paint_layers(
@@ -905,8 +935,9 @@ fn paint_layers(
     rect: Rect,
     icon: Icon,
     mark: impl Iterator<Item = &'static Layer>,
-    preview: bool,
+    artwork: Artwork,
 ) {
+    let preview = matches!(artwork, Artwork::Preview);
     // Parse only the marks we paint, once. The same glyph can be a dock
     // shortcut and a thumbnail in a document at the same time.
     type Shapes = Vec<(Color, BezPath)>;
@@ -926,21 +957,39 @@ fn paint_layers(
         .pre_translate(center.to_vec2())
         .pre_scale(scale)
         .pre_translate((-12., -12.).into());
-    for (color, path) in paths {
+    let day = match artwork {
+        Artwork::Tile(day) => day,
+        Artwork::Preview => None,
+    };
+    for (color, path) in page(paths, day) {
         scene.fill(Fill::NonZero, local, *color, None, path);
     }
+    if let Some(day) = day {
+        calendar::paint(scene, local, day);
+    }
+}
+
+// Keep the paper, binding and header. The printed date replaces the grid.
+fn page<T>(layers: &[T], day: Option<u8>) -> &[T] {
+    if day.is_some() { &layers[..4] } else { layers }
 }
 
 /// The button still supplies its accessible name and its high-contrast glyph.
 pub fn write_svg(out: &mut String, icon: Icon) {
+    write_svg_with_day(out, icon, 0);
+}
+
+/// Write the same dated calendar leaf as the native tile.
+pub fn write_svg_with_day(out: &mut String, icon: Icon, day: i64) {
     let mark = layers(icon.name());
     if mark.is_empty() {
         return;
     }
-    write_layers(out, mark.iter());
+    let day = day_for(icon, day);
+    write_layers(out, page(mark, day).iter(), day);
 }
 
-fn write_layers(out: &mut String, mark: impl Iterator<Item = &'static Layer>) {
+fn write_layers(out: &mut String, mark: impl Iterator<Item = &'static Layer>, day: Option<u8>) {
     out.push_str(r#"<svg class="tile-mark" viewBox="0 0 24 24" aria-hidden="true">"#);
     for ([r, g, b, a], d) in mark {
         let _ = write!(
@@ -948,12 +997,41 @@ fn write_layers(out: &mut String, mark: impl Iterator<Item = &'static Layer>) {
             "<path fill=\"#{r:02x}{g:02x}{b:02x}{a:02x}\" d=\"{d}\"/>"
         );
     }
+    if let Some(day) = day {
+        calendar::write_svg(out, day);
+    }
     out.push_str("</svg>");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn calendar_days_share_the_tile_and_keep_invalid_dates_undated() {
+        let render = |icon, day| {
+            let mut svg = String::new();
+            write_svg_with_day(&mut svg, icon, day);
+            svg
+        };
+        let grid = render(Icon::Calendar, 0);
+        for day in [-1, 32, 257] {
+            assert_eq!(render(Icon::Calendar, day), grid);
+        }
+        assert_eq!(render(Icon::Mail, 24), render(Icon::Mail, 0));
+        let mut leaves = std::collections::HashSet::from([grid]);
+        let mut scene = Scene::new();
+        for day in 1..=31 {
+            assert!(leaves.insert(render(Icon::Calendar, day)));
+            assert!(paint_with_day(
+                &mut scene,
+                Affine::IDENTITY,
+                Rect::new(0., 0., 40., 40.),
+                Icon::Calendar,
+                day
+            ));
+        }
+    }
+
     #[test]
     fn native_and_web_have_the_same_marks_and_leave_other_apps_their_glyph() {
         let mut scene = Scene::new();

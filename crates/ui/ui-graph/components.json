@@ -5402,6 +5402,11 @@
           "type": "bool"
         },
         {
+          "name": "calendar_day",
+          "doc": "The local day of month printed on a Calendar tile. Zero keeps the undated grid.",
+          "type": "int"
+        },
+        {
           "name": "faces",
           "doc": "Who is here, as their faces: up to three faces, then a face counting the rest, and nothing else on the button at any width. Each is the member, so their face wears the picture they set.",
           "type": {

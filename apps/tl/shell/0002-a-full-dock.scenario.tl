@@ -4,7 +4,7 @@ scenario "a full dock" {
     let d = root Layout
     d.person = "Ada Lovelace"
     d.rows.insert(LayoutRow(key: "r-drafts", workspace: "studio", name: "Drafts", current: true))
-    stage(device.time, device.Time(clock: "4:28 PM"))
+    stage(device.time, device.Time(clock: "4:28 PM", year: 2026, month: 11, day: 24))
     stage(device.overlays, device.Overlays(here: "none"))
     d.workspaces.insert(LayoutWorkspace(key: "home", name: "Home"))
     d.workspaces.insert(LayoutWorkspace(key: "studio", name: "Studio", current: true))
@@ -15,7 +15,7 @@ scenario "a full dock" {
     s.dock_items.insert(
         DockItem(key: "a03", title: "Chat", icon: "message-square", running: true, attention: true),
     )
-    s.dock_items.insert(DockItem(key: "a04", title: "Calendar", icon: "calendar"))
+    s.dock_items.insert(DockItem(key: "so.tilo.calendar", title: "Calendar", icon: "calendar"))
     s.dock_items.insert(DockItem(key: "a05", title: "Tasks", icon: "list-checks", badge: 4))
     s.dock_items.insert(DockItem(key: "a06", title: "Files", icon: "folder"))
     s.dock_items.insert(DockItem(key: "a07", title: "Music", icon: "music"))

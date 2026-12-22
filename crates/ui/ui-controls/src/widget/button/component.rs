@@ -24,6 +24,8 @@ pub struct ButtonProps {
     pub icon: Option<Icon>,
     /// Show only the icon, the label naming the button to assistive technology.
     pub icon_only: bool,
+    /// The local day of month printed on a Calendar tile. Zero keeps the undated grid.
+    pub calendar_day: i64,
     /// Who is here, as their faces: up to three faces, then a face counting the rest, and nothing else on
     /// the button at any width. Each is the member, so their face wears the picture they set.
     pub faces: Vec<Person>,
@@ -90,6 +92,7 @@ impl Default for ButtonProps {
             accessible_name: None,
             icon: None,
             icon_only: false,
+            calendar_day: 0,
             faces: Vec::new(),
             follows_you: false,
             role: None,
@@ -121,6 +124,7 @@ impl Described for Button {
             accessible_name,
             icon,
             icon_only,
+            calendar_day,
             faces,
             follows_you,
             role,
@@ -189,6 +193,7 @@ impl Described for Button {
         if size != ControlSize::default() {
             button = button.control_size(size);
         }
+        button.calendar_day = calendar_day;
         if let Some(content) = count_content(count, dot) {
             button = button.with_count(content, count_style(alert));
         }
@@ -285,6 +290,10 @@ impl Described for Button {
             };
         if !same_face || matches!(props.press, Event::Action(_)) {
             return false;
+        }
+        if self.calendar_day != props.calendar_day {
+            self.calendar_day = props.calendar_day;
+            self.dirty = true;
         }
         if update_count {
             self.update_icon_count(&props, count);

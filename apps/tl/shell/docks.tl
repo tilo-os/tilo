@@ -870,6 +870,11 @@ view dock_tile(
                 name,
                 icon: item.icon,
                 icon_only: true,
+                calendar_day: if look == .tiles
+                    and item.key == "so.tilo.calendar"
+                    and item.icon == "calendar" {
+                    device.time.day
+                } else { 0 },
                 role: if look == .tiles { .tile } else { .plain },
                 toggled: focused and look != .tiles,
                 description: if s.editing == ""

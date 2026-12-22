@@ -72,6 +72,7 @@ pub struct Button {
     pressed_into_focus: bool,
     /// Drawn instead of (icon-only) or before (icon + label) the text.
     icon: Option<tilo_ui_base::icons::Icon>,
+    calendar_day: i64,
     /// A picture drawn in the icon's place (an icon-only button), with an optional badge pill: what
     /// an extension's toolbar action shows. The glyph in `icon` stays the fallback and the layout
     /// key.
@@ -228,6 +229,7 @@ impl Button {
             is_focused: false,
             pressed_into_focus: false,
             icon: None,
+            calendar_day: 0,
             image: None,
             faces: Vec::new(),
             face_follows_you: false,
@@ -1503,6 +1505,7 @@ impl FaceSizer {
         label: &str,
     ) -> f64 {
         FaceContent {
+            calendar_day: 0,
             icon,
             image: None,
             faces: &[],
@@ -1531,6 +1534,7 @@ fn paint_corner_badge(ctx: &mut PaintCtx<'_>, rect: Rect, label: &str) {
 }
 
 struct FaceContent<'a> {
+    calendar_day: i64,
     icon: Option<tilo_ui_base::icons::Icon>,
     /// Painted instead of `icon` on an icon-only face.
     image: Option<&'a vello::peniko::ImageData>,
@@ -1716,7 +1720,13 @@ impl FaceContent<'_> {
                 if role == ButtonRole::Tile
                     && !ctx.theme.colors_are_forced()
                     && !ctx.theme.tokens.colors.palette.high_contrast
-                    && tilo_ui_base::icons::tile::paint(ctx.scene, ctx.transform, rect, icon)
+                    && tilo_ui_base::icons::tile::paint_with_day(
+                        ctx.scene,
+                        ctx.transform,
+                        rect,
+                        icon,
+                        self.calendar_day,
+                    )
                 {
                     return;
                 }
@@ -2434,6 +2444,7 @@ impl<'a> ButtonFace<'a> {
         let label = localized_label(self.label);
         let metrics = FaceMetrics::of_role(self.control_size, self.role, theme);
         FaceContent {
+            calendar_day: 0,
             icon: self.icon,
             image: None,
             faces: &[],
@@ -2505,6 +2516,7 @@ impl<'a> ButtonFace<'a> {
             on: self.on,
             interact: self.interact,
             content: FaceContent {
+                calendar_day: 0,
                 icon: self.icon,
                 image: None,
                 faces: &[],
@@ -2618,6 +2630,7 @@ impl Button {
             on,
             interact,
             content: FaceContent {
+                calendar_day: self.calendar_day,
                 flush: self.flush_face(label),
                 icon: self.icon,
                 image: self.image.as_ref(),
@@ -2713,6 +2726,7 @@ impl Button {
         let metrics = self.metrics_now();
         f32_of_f64(
             FaceContent {
+                calendar_day: self.calendar_day,
                 flush: self.flush_face(&label),
                 icon: self.icon,
                 image: None,

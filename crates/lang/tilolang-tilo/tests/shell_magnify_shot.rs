@@ -477,6 +477,44 @@ fn check_grip_press(
 }
 
 #[test]
+fn the_calendar_turns_the_page_without_moving_its_dock_target() {
+    let mut shell = StagedWindow::staged("a full dock", (1280, 800), tilo_ui_base::Theme::light());
+    let host = shell.instance.host().expect("desktop");
+    let at =
+        tilolang_runtime::ResourceRef::parse_id("session:time", "so.tilo.device#Time").unwrap();
+    let (mut clock, _) = host.runtime().reading(&at).unwrap();
+    let mut capture = |month: i64, day: i64| {
+        clock["month"] = month.into();
+        clock["day"] = day.into();
+        crate::fixtures::set_reading(&host, "session:time", &clock);
+        shell.exchange();
+        settle(&mut shell);
+        let tile = shell
+            .accessible()
+            .into_iter()
+            .filter(|node| node.name.as_deref() == Some("Calendar"))
+            .filter_map(|node| node.bounds)
+            .find(|r| r.y0 > 700.)
+            .expect("Calendar on the shelf");
+        let x = usize_of_f64(tile.x0) * 4;
+        let pixels = shell
+            .harness
+            .render_rgba()
+            .chunks_exact(1280 * 4)
+            .skip(usize_of_f64(tile.y0))
+            .take(usize_of_f64(tile.y1 - tile.y0))
+            .flat_map(|row| row[x..usize_of_f64(tile.x1) * 4].iter().copied())
+            .collect::<Vec<_>>();
+        (tile, pixels)
+    };
+    let last = capture(1, 31);
+    let first = capture(2, 1);
+    assert_eq!(last.0, first.0);
+    assert_ne!(last.1, first.1);
+    assert_eq!(first, capture(3, 1));
+}
+
+#[test]
 fn a_scrolled_dock_keeps_both_resize_handles_reachable() {
     let mut shell = StagedWindow::staged(
         "a full dock",
