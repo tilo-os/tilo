@@ -558,3 +558,41 @@ fn the_macos_window_controls_leave_today_readable_beside_the_tasks_views() {
     assert!(width + 0.5 >= words, "Today needs {words}, got {width}");
     assert!(views > 0.0 && x + width <= left && y < top + row && y + height > top);
 }
+
+#[test]
+fn canvas_drop_moves_the_preview_to_the_nearest_dot_across_the_origin() {
+    use tilolang_runtime::{ResourceRef, Value, delegate::Invocation};
+
+    let (host, called) = staged("files and selection preview");
+    let package = host.package(SHELL).unwrap();
+    let drop = package
+        .meta
+        .actions
+        .iter()
+        .find(|action| action.name == "place_dropped")
+        .unwrap();
+    let preview = ResourceRef::root("shell:place:selection_preview", "host.Resource");
+    host.runtime()
+        .invoke_action(
+            &ada(),
+            (
+                drop.id.as_str(),
+                vec![
+                    Value::resource(&preview),
+                    Value::List(vec![Value::Int(-47), Value::Int(51)]),
+                ],
+            ),
+        )
+        .unwrap();
+    let sent = called.all();
+    let Some(Invocation::Action { name, args, .. }) = sent.last() else {
+        panic!("the drop should move the preview");
+    };
+    assert_eq!(name, "position");
+    let argument = |key| args.iter().find(|(k, _)| k == key).map(|(_, v)| v);
+    assert!(
+        matches!(argument("place"), Some(Value::Ref(place)) if place.target.doc == preview.doc)
+    );
+    assert_eq!(argument("x"), Some(&Value::some(Value::Int(-48))));
+    assert_eq!(argument("y"), Some(&Value::some(Value::Int(48))));
+}

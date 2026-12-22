@@ -327,7 +327,7 @@ action place_dropped(target: host.Resource, at: List<Int>) (label: "Move it here
 /// The style's own grid (`frames_snap`, `chrome.tl`): where a place let go at `at` lands on the
 /// canvas, so frames line up as a person places them. It is the style's setting, not the map's,
 /// so it is read here where the drop commits, and a person who turns it off gets the point they
-/// let go at exactly. `grid` is a frame's own pitch, so a grid cell is one frame and its gap.
+/// let go at exactly.
 fn snap_x(at: Int) -> Int {
     if frames_style() and shell.frames_snap { snap(at, canvas_grid()) } else { at }
 }
@@ -349,7 +349,10 @@ fn snap(at: Int, pitch: Int) -> Int {
     if pitch <= 0 {
         return at
     }
-    return (at + pitch / 2) / pitch * pitch
+    // Integer division rounds toward zero. Break ties away from the origin on both axes.
+    let half = pitch / 2
+    let biased = if at < 0 { at - half } else { at + half }
+    return biased / pitch * pitch
 }
 
 /// The place a drag names, if the layout holds one: what a drag that ended on the canvas moves
@@ -374,12 +377,10 @@ fn place_key_of(carried: Text) -> Option<Text> {
     } else { .none }
 }
 
-/// How far apart the canvas's grid lines stand, in canvas pixels: a frame's own width (720) and
-/// a tenth of it, so a place let go on the grid stands beside its neighbour rather than over it.
-/// The framed canvas's own setting (`frames_snap`, `chrome.tl`), so a person who wants their
-/// places exactly where they let go turns it off.
+/// The base dot pitch in canvas units (ui-map's GRAIN_PITCH). Zooming out hides
+/// intermediate dots but keeps the same placement precision.
 fn canvas_grid() -> Int {
-    792
+    24
 }
 
 /// How wide a strip's places stand on the canvas: the width the document keeps for it, so a window
