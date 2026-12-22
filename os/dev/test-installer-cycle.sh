@@ -480,10 +480,12 @@ if [ "$build_profile_encoder" -eq 0 ]; then
   [ "$(sha256sum "$encoder" | awk '{print $1}')" = "$encoder_sha" ] \
     || die "profile encoder changed after admission"
 fi
+profile_hostname=cycle-tilo
+profile_full_name='Cycle User'
 profile_args=(
-  --hostname cycle-tilo \
+  --hostname "$profile_hostname" \
   --username "$TILO_USER" \
-  --full-name 'Cycle User' \
+  --full-name "$profile_full_name" \
   --locale en_US.UTF-8 \
   --keyboard us \
   --timezone UTC \
@@ -550,8 +552,11 @@ if [ "$selinux_audit_ssh" -eq 1 ]; then
 fi
 [ "$(field "$out/01-disk.json" /step)" = disk ] \
   || die "profiled live installer did not start at Disk"
-field "$out/01-disk.json" /status | grep -Eqi 'setup choices are ready' \
-  || die "live installer did not acknowledge the embedded setup profile"
+# A complete profile opens Disk without a repair message.
+[ "$(field "$out/01-disk.json" /account/full_name)" = "$profile_full_name" ] \
+  || die "live installer did not load the full name from the setup profile"
+[ "$(field "$out/01-disk.json" /options/hostname)" = "$profile_hostname" ] \
+  || die "live installer did not load the hostname from the setup profile"
 # The installer publishes its state as soon as it holds it; the screen a
 # person sees is kept once it has drawn the step. A step still undrawn after
 # a minute is written down, with why its screen could not be read, and the
@@ -595,7 +600,7 @@ ic wait-step media --save "$out/03-media.json" \
 ic invoke next@installer || die "installer did not let the media codecs be skipped"
 ic wait-step review --save "$out/03-review.json" \
   || die "installer did not reach Review after the media step"
-field "$out/03-review.json" /options/hostname | grep -Eqi 'cycle.?tilo' \
+[ "$(field "$out/03-review.json" /options/hostname)" = "$profile_hostname" ] \
   || die "Review did not show the configured hostname"
 "$vm" shot 03-review >/dev/null && cp -f "$run/03-review.png" "$out/03-review.png" || true
 
