@@ -187,6 +187,10 @@ aarch64 = 1310720
 x86_64 = 1966080
 aarch64 = 1245184
 
+[apps."so.tilo.migrate"]
+x86_64 = 196608
+aarch64 = 196608
+
 [apps."so.tilo.monitor"]
 x86_64 = 1114112
 aarch64 = 1179648
