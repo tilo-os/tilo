@@ -1426,11 +1426,6 @@ view notebook(nb: Notebook) {
     // The note the window shows, kept by the window: the first note until a person chooses
     // another, and the one a link, a breadcrumb or a search shows.
     state open_note: Option<Note> = nb.notes.first()
-    // The tag the person chose in the tags beside the tree: the notes carrying it are shown
-    // until a note is chosen again.
-    // The tag the person chose beside the tree, kept by its name: the notes carrying it are
-    // shown while it is, and choosing a note shows that note again.
-    state shown_tag: Text = ""
     // The open note's headings, as its editor reports them, and the heading a person last chose
     // in the map of them: what the page shows of them without reading the whole note.
     state format_ask: Option<Text> = .none
@@ -1438,14 +1433,17 @@ view notebook(nb: Notebook) {
     state heading_lines: List<Text> = []
     state heading_levels: List<Int> = []
     state reveal: Option<Text> = .none
-    // Sidebar filter: `""` (normal), `pinned`, or `archived`.
-    state filter_mode: Text = ""
-    on show(x: Note): set(open_note, x).then(set(filter_mode, "")).then(set(shown_tag, ""))
+    // Collections share one selection. A tag stays selected across a rename.
+    state collection: Text = ""
+    let selected = if open_note == .none { collection } else { "" }
+    let by_tag = nb.tags.find(t -> "tag:{t.id()}" == selected)
+    let filtered = selected == "pinned" or selected == "archived"
+    on show(x: Note): set(open_note, x).then(set(collection, ""))
     std.tree(
         nb,
         nb.notes,
         opened: open_note,
-        shows_collection: filter_mode != "" or nb.tags.any(t -> t.name == shown_tag),
+        shows_collection: filtered or by_tag != .none,
         parent: n -> n.parent,
         depth: n -> .some(depth_of(n)),
         branch: n -> holds_any(nb, n),
@@ -1471,115 +1469,76 @@ view notebook(nb: Notebook) {
             let archived_count = nb.notes.filter(n -> n.archived).count()
             stack(gap: .related) {
                 ui.SectionDivider()
-                note_outline(heading_lines, heading_levels, reveal)
-                if pinned_count > 0 or archived_count > 0 or filter_mode != "" {
-                    stack(gap: .tight) {
-                        if pinned_count > 0 or filter_mode == "pinned" {
-                            ui.ListRow(
-                                title: "Pinned",
-                                meta: if pinned_count > 0 { "{pinned_count}" } else { "" },
+                if open_note != .none {
+                    note_outline(heading_lines, heading_levels, reveal)
+                }
+                if pinned_count > 0 or archived_count > 0 or filtered or not nb.tags.is_empty() {
+                    ui.NavList(selected: selected) {
+                        on select(key: Text): set(
+                                collection,
+                                if key == selected { "" } else { key },
+                            )
+                            .then(
+                                set(
+                                    open_note,
+                                    if key == selected {
+                                        nb.notes.filter(n -> not n.archived).first()
+                                    } else { .none },
+                                ),
+                            )
+                        if pinned_count > 0 or selected == "pinned" {
+                            ui.NavItem(
+                                "pinned",
+                                "Pinned",
                                 icon: .pin,
-                                dense: true,
-                                selected: filter_mode == "pinned",
-                            ) {
-                                on activate: set(
-                                        filter_mode,
-                                        if filter_mode == "pinned" { "" } else { "pinned" },
-                                    )
-                                    .then(set(shown_tag, ""))
-                                    .then(
-                                        set(
-                                            open_note,
-                                            if filter_mode == "pinned" {
-                                                nb.notes.filter(n -> not n.archived).first()
-                                            } else { .none },
-                                        ),
-                                    )
-                            }
+                                count: if pinned_count > 0 { pinned_count },
+                            )
                         }
-                        if archived_count > 0 or filter_mode == "archived" {
-                            ui.ListRow(
-                                title: "Archived",
-                                meta: if archived_count > 0 { "{archived_count}" } else { "" },
+                        if archived_count > 0 or selected == "archived" {
+                            ui.NavItem(
+                                "archived",
+                                "Archived",
                                 icon: .archive,
-                                dense: true,
-                                selected: filter_mode == "archived",
-                            ) {
-                                on activate: set(
-                                        filter_mode,
-                                        if filter_mode == "archived" { "" } else { "archived" },
-                                    )
-                                    .then(set(shown_tag, ""))
-                                    .then(
-                                        set(
-                                            open_note,
-                                            if filter_mode == "archived" {
-                                                nb.notes.filter(n -> not n.archived).first()
-                                            } else { .none },
-                                        ),
-                                    )
+                                count: if archived_count > 0 { archived_count },
+                            )
+                        }
+                        if not nb.tags.is_empty() {
+                            ui.NavSection("Tags") {
+                                for t in nb.tags {
+                                    let total = tagged_count(nb, t)
+                                    ui.NavItem(
+                                        "tag:{t.id()}",
+                                        t.name,
+                                        icon: .tag,
+                                        item: t,
+                                        count: if total > 0 { total },
+                                    ) {
+                                        menu: {
+                                            ui.MenuItem("Rename", icon: .pencil) {
+                                                on choose: rename_tag(nb, t)
+                                            }
+                                            ui.MenuItem("Delete", icon: .trash, destructive: true) {
+                                                on choose: delete_tag(nb, t)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
-                notebook_tags(nb, shown_tag, filter_mode, open_note)
+                std.add_entry("New tag", new_tag(nb))
             }
         }
         doc: {
             if let n = open_note {
                 note_page(n, heading_lines, heading_levels, reveal, format_ask, asked)
-            } else if filter_mode == "pinned" or filter_mode == "archived" {
-                filtered_notes(nb, filter_mode)
-            } else if let t = nb.tags.find(x -> x.name == shown_tag) {
+            } else if filtered {
+                filtered_notes(nb, selected)
+            } else if let t = by_tag {
                 notes_tagged(nb, t)
             }
         }
-    }
-}
-
-/// The notebook's tags as a section beside the tree, each with how many notes carry it:
-/// choosing one shows those notes, the menu beside the chosen tag renames or deletes it, and
-/// the entry at the foot makes a tag. Choosing a tag puts the open note away; choosing a note
-/// of the tree shows it again.
-view notebook_tags(
-    nb: Notebook,
-    chosen: State<Text>,
-    filter_mode: State<Text>,
-    open_note: State<Option<Note>>,
-) {
-    stack(gap: .tight) {
-        row(gap: .related, align: .center) {
-            text("Tags", role: .label)
-            if let picked = nb.tags.find(t -> t.name == chosen) {
-                ui.MenuButton(picked.name, icon: .ellipsis, icon_only: true, target: picked)
-            }
-        }
-        if not nb.tags.is_empty() {
-            stack(gap: .none) {
-                for tag in nb.tags {
-                    let n_tagged = tagged_count(nb, tag)
-                    ui.ListRow(
-                        title: tag.name,
-                        meta: if n_tagged > 0 { "{n_tagged}" } else { "" },
-                        icon: .tag,
-                        dense: true,
-                        selected: chosen == tag.name,
-                    ) {
-                        on activate: set(chosen, if chosen == tag.name { "" } else { tag.name })
-                            .then(set(filter_mode, ""))
-                            .then(
-                                set(
-                                    open_note,
-                                    if chosen == tag.name {
-                                        nb.notes.filter(n -> not n.archived).first()
-                                    } else { .none },
-                                ),
-                            )
-                    }
-                }
-            }
-        }
-        std.add_entry("New tag", new_tag(nb))
     }
 }
 
@@ -2038,8 +1997,11 @@ view note_details(n: Note) {
     let boxes = n.body.checkboxes
     let tasks_done = boxes.count(done -> done)
     let tasks_total = boxes.len()
-    // Written since it was made: a note written once says nothing of when.
-    let shows_edited = edited != .none and edited != made
+    // Typing a title and the first lines is part of creating the note.
+    // Avoid a second "just now" beside the creation time.
+    let shows_edited = if let start = made {
+        if let last = edited { (last - start).seconds() >= 45 } else { false }
+    } else { edited != .none }
     // A page another service held before this notebook arrived here when it was imported: its
     // arrival is a move, which the line says rather than naming it a day it was written.
     let made_said = if n.service == "" { "Created" } else { "Moved here" }

@@ -605,19 +605,11 @@ fn a_note_body_edit_says_what_changed_in_the_body() {
 fn shown_tags(ada: &Replica) -> Vec<(String, String)> {
     let mut view = ada.view(NOTES_APP);
     view.poll_patches().unwrap();
-    crate::fixtures::nodes(view.tree())
+    crate::fixtures::sections(view.tree())
         .into_iter()
-        .filter(|node| {
-            node.kind == "ui.ListRow" && node.props.get("icon") == Some(&Value::text("tag"))
-        })
-        .map(|node| {
-            let (Some(Value::Text(title)), Some(Value::Text(count))) =
-                (node.props.get("title"), node.props.get("meta"))
-            else {
-                panic!("a tag row needs a title and count")
-            };
-            (title.clone(), count.clone())
-        })
+        .filter(|(heading, _)| heading == "Tags")
+        .flat_map(|(_, places)| places)
+        .map(|(label, count)| (label, count.map(|n| n.to_string()).unwrap_or_default()))
         .collect()
 }
 
@@ -959,6 +951,27 @@ fn the_notebook_names_renames_and_deletes_the_tags_its_notes_carry() {
         "the sidebar lists it once, counting the two notes that carry it"
     );
 
+    // Keep the filtered page open while another action changes the tag.
+    let mut view = ada.view(NOTES_APP);
+    view.poll_patches().unwrap();
+    let list = view
+        .tree()
+        .of_kind("ui.NavList")
+        .into_iter()
+        .find(|list| !crate::fixtures::sections(list).is_empty())
+        .unwrap();
+    let key = list.of_kind("ui.NavItem")[0].props["key"].clone();
+    view.fire_with(&list.key.clone(), "select", Some(&key))
+        .unwrap();
+    view.poll_patches().unwrap();
+    let page_says = |view: &ViewInstance, name: &str| {
+        view.tree()
+            .of_kind("ui.Text")
+            .iter()
+            .any(|node| node.props.get("value") == Some(&Value::text(name)))
+    };
+    assert!(page_says(&view, "travel"));
+
     // Renaming the tag renames it on every note that carries it.
     call(
         &ada,
@@ -972,6 +985,8 @@ fn the_notebook_names_renames_and_deletes_the_tags_its_notes_carry() {
         ],
     );
     ada.commit();
+    view.poll_patches().unwrap();
+    assert!(page_says(&view, "journeys"));
     assert_eq!(tags_of(&ada, &trip), ["journeys"]);
     assert_eq!(tags_of(&ada, &groceries), ["journeys"]);
     assert_eq!(
@@ -3107,6 +3122,15 @@ mod ported {
             assert_eq!(moments(&view), ["2026-06-30T08:00:00Z"]);
             assert!(line_says(&view, "Created"), "{}", dump(view.tree()));
             assert!(!line_says(&view, "Edited"), "nothing wrote it since");
+
+            // The first lines share the creation time. A later revision
+            // still gets a distinct timestamp.
+            n.set_clock("2026-06-30T08:00:10Z");
+            let body = of_kind(view.tree(), "ui.BlockEditor")[0].key.clone();
+            view.edit(&body, &Value::Rich(RichValue::from_text("Ada"))).unwrap();
+            view.poll_patches().unwrap();
+            assert_eq!(moments(&view), ["2026-06-30T08:00:00Z"]);
+            assert!(!line_says(&view, "Edited"));
 
             // Written into: the note holds those words, and the moment it was written is its own.
             n.set_clock("2026-06-30T08:05:00Z");
