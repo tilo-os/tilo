@@ -24,9 +24,7 @@ pub fn app_glyph(package_id: &str, category: Option<&str>) -> Icon {
 fn named(name: &str) -> Option<Icon> {
     Some(match name {
         "calculator" => Icon::Hash,
-        "console" => Icon::Bot,
         "discord" => Icon::Discord,
-        "lock" => Icon::Lock,
         "osk" => Icon::Keyboard,
         "lang.board" => Icon::Kanban,
         "lang.gallery" => Icon::LayoutDashboard,
@@ -39,7 +37,7 @@ fn named(name: &str) -> Option<Icon> {
         "devices" => Icon::MonitorSmartphone,
         "identity" => Icon::Fingerprint,
         "discussion" | "lang.discussion" => Icon::MessagesSquare,
-        "models" => Icon::Bot,
+        "models" | "console" => Icon::Bot,
         "browser" => Icon::Globe,
         "file-explorer" => Icon::Folder,
         "notes" => Icon::Notebook,
@@ -84,7 +82,7 @@ fn named(name: &str) -> Option<Icon> {
         "disk-usage" => Icon::ChartPie,
         "logs" => Icon::List,
         "firewall" => Icon::Shield,
-        "vpn" => Icon::Lock,
+        "vpn" | "lock" => Icon::Lock,
         "remote" => Icon::ScreenShare,
         "backups" => Icon::Archive,
         "imager" => Icon::SdCard,
