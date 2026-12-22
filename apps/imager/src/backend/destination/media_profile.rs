@@ -64,7 +64,7 @@ impl MediaProfile {
             .map(|field| field.label())
             .collect::<Vec<_>>();
         match fields.as_slice() {
-            [] => "Your setup choices are ready. Choose where to install Tilo.".to_string(),
+            [] => String::new(),
             [only] => format!("Your other setup choices are ready. Please check the {only}."),
             _ => format!(
                 "Your other setup choices are ready. Please check: {}.",

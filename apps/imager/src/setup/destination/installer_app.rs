@@ -851,11 +851,7 @@ impl InstallerApp {
     ) {
         self.purpose.clone_from(&profile.purpose);
         self.device_label.clone_from(&profile.device_label);
-        let status = if self.internal_handoff.is_some() && profile.repairs.is_empty() {
-            String::new()
-        } else {
-            profile.repair_summary()
-        };
+        let status = profile.repair_summary();
         let keyboard_display = profile.keyboard_display_name().map(str::to_string);
         let completion = ProfileCompletion {
             hostname: profile.hostname.is_some().into(),
