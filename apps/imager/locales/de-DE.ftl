@@ -606,6 +606,9 @@ installer-preview-identity-busy = Warte, bis die Vorbereitung fertig ist.
 installer-preview-invalid-choice = Diese Auswahl ist auf dieser Seite nicht verfügbar.
 installer-preview-wrong-page = Diese Aktion ist auf der aktuellen Seite nicht verfügbar.
 installer-demo-unavailable = Diese Aktion ist in der Vorführung nicht verfügbar.
+installer-draft-save-failed = Deine Auswahl konnte nicht gespeichert werden. Lass dieses Fenster offen, um damit fortzufahren.
+installer-draft-clear-failed = Deine gespeicherte Auswahl konnte nicht gelöscht werden. Beim nächsten Start kann sie wieder erscheinen.
+
 installer-demo-notice-title = Nur Vorschau
 installer-demo-notice-body = Beispieldaten. Es wird nichts installiert oder verbunden.
 installer-preview-at-start = Du bist am Anfang der Einrichtung.

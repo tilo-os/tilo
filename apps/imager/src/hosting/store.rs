@@ -24,23 +24,28 @@ struct Kept {
 pub(crate) struct Store(Rc<RefCell<Kept>>);
 
 impl Store {
-    /// Whether this resource is kept on this computer at all: a live run keeps it in the
-    /// person's data directory, a shot's or a test's lasts only while the run does.
+    /// Keep setup choices beside this resource. A temporary window has neither file.
     #[cfg(feature = "installation")]
-    pub(crate) fn keeps(&self) -> bool {
-        self.0.borrow().file.is_some()
+    pub(crate) fn setup_choices_path(&self) -> Option<PathBuf> {
+        self.0
+            .borrow()
+            .file
+            .as_ref()
+            .map(|file| file.with_file_name("setup-choices.json"))
     }
 
     /// The resource as the person last left it on this computer.
-    ///
+    pub(crate) fn open() -> Self {
+        match tilo_paths::data_dir() {
+            Some(dir) => Self::open_in(dir.join(crate::resource::APP_ID)),
+            None => Self::in_memory(),
+        }
+    }
+
     /// A file that does not read as the resource is not trusted: the installer starts from an
     /// empty resource and says so on its error output.
-    pub(crate) fn open() -> Self {
-        let Some(file) = tilo_paths::data_dir()
-            .map(|dir| dir.join(crate::resource::APP_ID).join("imager.automerge"))
-        else {
-            return Self::in_memory();
-        };
+    pub(crate) fn open_in(directory: PathBuf) -> Self {
+        let file = directory.join("imager.automerge");
         let replica = match std::fs::read(&file) {
             Ok(bytes) => Replica::load(&bytes).unwrap_or_else(|error| {
                 eprintln!(

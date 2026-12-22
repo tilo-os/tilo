@@ -7,7 +7,8 @@
 use crate::backend::record::read_bounded;
 use hardware_report::SupportReport;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::io;
+use std::path::Path;
 
 use super::machine;
 use super::model::{Destination, Journey};
@@ -134,7 +135,7 @@ impl Choices {
     }
 
     /// Nothing here differs from what a first opening shows.
-    fn is_empty(&self) -> bool {
+    pub(super) fn is_empty(&self) -> bool {
         self.destination.is_none()
             && self.device_name.is_empty()
             && self.purpose.is_empty()
@@ -254,13 +255,9 @@ fn destination(key: &str) -> Option<Destination> {
     }
 }
 
-fn path() -> Option<PathBuf> {
-    tilo_paths::data_dir().map(|dir| dir.join(crate::resource::APP_ID).join("setup-choices.json"))
-}
-
 /// The choices an earlier opening left, if this computer holds readable ones.
-pub(super) fn load() -> Option<Choices> {
-    let file = std::fs::File::open(path()?).ok()?;
+pub(super) fn load(path: &Path) -> Option<Choices> {
+    let file = std::fs::File::open(path).ok()?;
     let bytes = read_bounded(file, MAX_BYTES as u64, || {
         std::io::Error::new(
             std::io::ErrorKind::InvalidData,
@@ -278,24 +275,15 @@ fn decode(bytes: &[u8]) -> Option<Choices> {
 }
 
 /// Keep `choices` for the next opening, or remove what an earlier one kept.
-pub(super) fn save(choices: &Choices) {
-    let Some(path) = path() else {
-        return;
-    };
+pub(super) fn save(path: &Path, choices: &Choices) -> io::Result<()> {
     if choices.is_empty() {
-        let _ = std::fs::remove_file(path);
-        return;
+        return match std::fs::remove_file(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        };
     }
-    let Ok(bytes) = serde_json::to_vec(choices) else {
-        return;
-    };
-    let written = path
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| tilo_files::native::atomic::write(&path, &bytes));
-    if let Err(error) = written {
-        eprintln!("imager: could not keep {}: {error}", path.display());
-    }
+    let bytes = serde_json::to_vec(choices)?;
+    tilo_files::native::atomic::write_private(path, &bytes)
 }
 
 #[cfg(test)]
@@ -343,8 +331,9 @@ mod tests {
         assert_eq!(choices.destination.as_deref(), Some("computer"));
     }
 
-    fn open_setup() -> InstallerPreview {
-        let store = crate::hosting::Store::open();
+    fn open_setup(home: &tilo_test_env::TestHome) -> InstallerPreview {
+        // Windows known folders are independent of HOME and the XDG variables.
+        let store = crate::hosting::Store::open_in(home.data().join(crate::resource::APP_ID));
         let mut preview = InstallerPreview {
             live: true,
             full_os_host: false,
@@ -359,7 +348,7 @@ mod tests {
     #[test]
     fn reopening_restores_a_size_only_after_reading_the_disk_again() {
         let home = tilo_test_env::TestHome::new().unwrap();
-        let mut preview = open_setup();
+        let mut preview = open_setup(&home);
         preview
             .apply(Effect::ChoosePreview {
                 choice: "computer".into(),
@@ -374,9 +363,22 @@ mod tests {
                 .apply(Effect::SetStorageSize { gib: u64::MAX })
                 .is_err()
         );
+        // Wine cannot supply local-volume evidence. Verify that refusal,
+        // then load a fixture to exercise the same fresh-disk checks there.
+        #[cfg(windows)]
+        if std::env::var_os("WINEPREFIX").is_some() {
+            assert_eq!(preview.draft_error, Some("installer-draft-save-failed"));
+            assert!(preview.remembered.is_none());
+            assert!(!draft_file(&home).exists());
+            std::fs::write(
+                draft_file(&home),
+                serde_json::to_vec(&preview.choices()).unwrap(),
+            )
+            .unwrap();
+        }
         drop(preview);
 
-        let mut reopened = open_setup();
+        let mut reopened = open_setup(&home);
         assert_eq!(reopened.journey.page, Page::Destination);
         assert!(reopened.storage.admit().is_err());
         reopened.storage.stage();
@@ -396,10 +398,34 @@ mod tests {
         assert!(!draft_file(&home).exists());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_save_is_visible_and_the_same_choices_can_be_retried() {
+        let home = tilo_test_env::TestHome::new().unwrap();
+        let mut preview = open_setup(&home);
+        let path = draft_file(&home);
+        std::fs::create_dir_all(&path).unwrap();
+        preview
+            .apply(Effect::ChoosePreview {
+                choice: "computer".into(),
+            })
+            .unwrap();
+        let root = preview.composition(&tilo_ui_base::theme::Theme::default());
+        assert!(super::super::harness::control(root.as_ref(), "installer.draft-error").is_some());
+        assert!(preview.remembered.is_none());
+        std::fs::remove_dir(&path).unwrap();
+        preview.persist_choices();
+        assert!(preview.draft_error.is_none());
+        assert_eq!(
+            open_setup(&home).journey.destination,
+            Some(Destination::Computer)
+        );
+    }
+
     #[test]
     fn closing_and_opening_the_setup_keeps_its_choices() {
         let home = tilo_test_env::TestHome::new().unwrap();
-        let mut preview = open_setup();
+        let mut preview = open_setup(&home);
         preview
             .apply(Effect::ChoosePreview {
                 choice: "another".into(),
@@ -422,7 +448,7 @@ mod tests {
         preview.persist_choices();
         assert!(draft_file(&home).is_file(), "the choices are kept");
 
-        let mut reopened = open_setup();
+        let mut reopened = open_setup(&home);
         assert_eq!(reopened.journey.destination, Some(Destination::Another));
         assert_eq!(reopened.journey.device_name, "cupboard");
         assert_eq!(reopened.target.model(), "Test Laptop");
@@ -439,12 +465,12 @@ mod tests {
 
         // Starting over forgets them.
         reopened.apply(Effect::RestartPreview).unwrap();
-        assert!(load().is_none(), "a new start keeps nothing");
+        assert!(!draft_file(&home).exists(), "a new start keeps nothing");
     }
 
     #[test]
     fn a_window_over_memory_keeps_nothing() {
-        let _home = tilo_test_env::TestHome::new().unwrap();
+        let home = tilo_test_env::TestHome::new().unwrap();
         let mut preview = InstallerPreview {
             live: true,
             full_os_host: false,
@@ -457,7 +483,7 @@ mod tests {
             })
             .unwrap();
         assert!(
-            load().is_none(),
+            !draft_file(&home).exists(),
             "a window whose resource is not kept writes no choices"
         );
     }

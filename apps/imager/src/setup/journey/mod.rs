@@ -403,6 +403,7 @@ pub struct InstallerPreview {
     sign_in: migrate::SignIn,
     /// The choices already kept on this computer, so an unchanged page writes nothing.
     remembered: Option<draft::Choices>,
+    draft_error: Option<&'static str>,
     live: bool,
     demo: bool,
     media: Option<tilo_ui_base::LocalState<Option<MediaDestination>>>,
@@ -430,6 +431,7 @@ impl Default for InstallerPreview {
             report_export: report_export::ReportExport::default(),
             sign_in: migrate::SignIn::default(),
             remembered: None,
+            draft_error: None,
             live: false,
             demo: false,
             media: None,
@@ -758,24 +760,47 @@ impl InstallerPreview {
     /// Keep this opening's choices for the next one. A page that changed nothing
     /// writes nothing.
     fn persist_choices(&mut self) {
-        if !self.live || !self.port.store().keeps() {
+        if !self.live {
             return;
         }
         let choices = self.choices();
         if self.remembered.as_ref() == Some(&choices) {
             return;
         }
-        draft::save(&choices);
-        self.remembered = Some(choices);
+        let Some(path) = self.port.store().setup_choices_path() else {
+            return;
+        };
+        let previous_error = self.draft_error;
+        match draft::save(&path, &choices) {
+            Ok(()) => {
+                self.remembered = Some(choices);
+                self.draft_error = None;
+            }
+            Err(error) => {
+                // A failed publication can leave the previous file in place.
+                // Retry even if the next edit restores the old choices.
+                self.remembered = None;
+                self.draft_error = Some(if choices.is_empty() {
+                    "installer-draft-clear-failed"
+                } else {
+                    "installer-draft-save-failed"
+                });
+                if previous_error != self.draft_error {
+                    eprintln!("imager: could not update setup choices: {error}");
+                }
+            }
+        }
+        self.dirty |= previous_error != self.draft_error;
     }
 
     /// The choices an earlier opening kept, where this host can carry them.
     fn restore_choices(&mut self) {
-        let choices = if self.port.store().keeps() {
-            draft::load()
-        } else {
-            None
-        };
+        let choices = self
+            .port
+            .store()
+            .setup_choices_path()
+            .as_deref()
+            .and_then(draft::load);
         let mut journey = Journey::new();
         journey.device_name = t("installer-preview-device-default");
         if let Some(choices) = &choices {
@@ -1694,6 +1719,7 @@ impl InstallerPreview {
         status["guided_capabilities"] = serde_json::json!({
             "prepared_installation": self.guided_host_available(),
         });
+        status["draft_error"] = serde_json::json!(self.draft_error.map(t));
         status["machine"] = self.machine_status();
         status["target"] = self.target.projection();
         status["migrate"] = self.sign_in.projection();
