@@ -555,19 +555,35 @@ impl Magnify {
     }
 
     fn lift_target(&self) -> f64 {
-        // A live window stays registered with the compositor. Highlight its
-        // frame only for a direct hover, even as neighbouring items grow.
-        if (self.destination.is_some()
-            || self.zoom == 0.0
-            || self.spare == 0.0
-            || self.motion.reduced())
-            && self.tile.is_some()
-            && self.anchor().is_some_and(|p| self.rect.contains(p))
-        {
-            1.0
-        } else {
-            0.0
+        if self.tile.is_none() || !self.anchor().is_some_and(|p| self.rect.contains(p)) {
+            return 0.0;
         }
+        // Live pictures stay registered to their wells. A direct hover
+        // always lights the bezel, even as neighbouring items grow.
+        if self.destination.is_some() || self.motion.reduced() || self.zoom == 0.0 {
+            return 1.0;
+        }
+        // A nearly full shelf may have only a pixel of travel. Fade the
+        // fixed taskbar cue out as the wave gains enough room to lift the
+        // artwork by its resting inset. Use peak growth, not the animated
+        // size, so the plate never flashes as a regular wave starts.
+        let extent = self.rest_extent();
+        if extent <= 0.0 {
+            return 0.0;
+        }
+        let peak = self.available_zoom(self.support(extent) * extent);
+        falloff(peak / 0.15)
+    }
+
+    fn rest_extent(&self) -> f64 {
+        match self.axis {
+            MagnifyAxis::Horizontal => self.rest.width(),
+            MagnifyAxis::Vertical => self.rest.height(),
+        }
+    }
+
+    fn available_zoom(&self, radius: f64) -> f64 {
+        self.zoom.min(self.spare / radius)
     }
 
     // Follow the light only while the tile is a target. During the return
@@ -650,15 +666,16 @@ impl Magnify {
         // centre has zero slope, and moving toward the enlarged icon's
         // top edge does not shrink it out from under the pointer.
         let pointer = self.focus.unwrap_or(pointer);
-        let (delta, extent) = match self.axis {
-            MagnifyAxis::Horizontal => (pointer.x - rest.center().x, rest.width()),
-            MagnifyAxis::Vertical => (pointer.y - rest.center().y, rest.height()),
+        let extent = self.rest_extent();
+        let delta = match self.axis {
+            MagnifyAxis::Horizontal => pointer.x - rest.center().x,
+            MagnifyAxis::Vertical => pointer.y - rest.center().y,
         };
         // The falloff spends roughly its support in tile widths across the peak
         // and both shoulders. Do not introduce scrolling just by hovering.
         let support = self.support(extent);
         let radius = support * extent;
-        let zoom = self.zoom.min(self.spare / radius);
+        let zoom = self.available_zoom(radius);
         // Apply the shift outside the centre, tapering continuously as
         // the hand moves again. The pointed tile still reaches full size.
         let delta = if self.skew == 0.0 {
@@ -756,10 +773,7 @@ impl Magnify {
     // On a packed shelf the buttons share boundaries. Snap the extra
     // length before layout so adjacent hit areas round to the same seam.
     fn child_scale(&self, extra: f64) -> f64 {
-        let extent = match self.axis {
-            MagnifyAxis::Horizontal => self.rest.width(),
-            MagnifyAxis::Vertical => self.rest.height(),
-        };
+        let extent = self.rest_extent();
         let extra = if extent > 0.0 && self.spare < self.support(extent) * extent * self.zoom {
             let pixels = extent * f64::from(self.device_scale);
             (extra * pixels).round() / pixels

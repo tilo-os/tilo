@@ -1798,6 +1798,56 @@ fn switching_active_tiles_changes_only_paint_and_settles() {
     }
 }
 
+/// The small end of the zoom slider and a crowded shelf both leave
+/// very little travel. Check the painted plate below the raised icon.
+#[test]
+fn small_magnification_keeps_a_hover_cue_until_the_artwork_can_rise() {
+    use tilo_ui_base::num::usize_of_f64;
+
+    for theme in [Theme::dark(), Theme::light()] {
+        let hover = |zoom| {
+            let item = Magnify::from_props(
+                "item",
+                MagnifyProps {
+                    tile: Some("mail".into()),
+                    zoom,
+                    body: Some(Box::new(
+                        Button::icon_only("mail", Icon::Mail, "Mail")
+                            .role(ButtonRole::Tile)
+                            .control_size(ControlSize::Large),
+                    )),
+                    ..Default::default()
+                },
+            );
+            let mut driver = Driver::for_root(
+                tilo_ui_app::State::new(),
+                Row::new().push(Box::new(item)),
+                (240, 140),
+                theme.clone(),
+            );
+            driver.hover_at(210., 110.);
+            assert!(settle(&mut driver, &mut Vec::new()));
+            let rest = driver.targets()["mail"];
+            let idle = driver.render_rgba_transparent();
+            let point = rest.center();
+            driver.hover_at(point.x, point.y);
+            assert!(settle(&mut driver, &mut Vec::new()));
+            let tile = driver.targets()["mail"];
+            let x = usize_of_f64(tile.center().x);
+            let y = usize_of_f64(tile.y1 - 1.);
+            let alpha = driver.render_rgba_transparent()[4 * (240 * y + x) + 3];
+            driver.hover_at(210., 110.);
+            assert!(settle(&mut driver, &mut Vec::new()));
+            assert!(driver.render_rgba_transparent() == idle);
+            alpha
+        };
+        let fixed = hover(0.0);
+        let small = hover(0.05);
+        let full = hover(0.65);
+        assert!(fixed > small && small > full, "{fixed} {small} {full}");
+    }
+}
+
 #[test]
 fn a_fixed_tile_tracks_light_without_moving_and_reduced_motion_keeps_a_stationary_cue() {
     check_stationary_hover(None);
