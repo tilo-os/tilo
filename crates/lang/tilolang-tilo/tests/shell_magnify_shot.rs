@@ -1881,38 +1881,53 @@ fn compact_desktop_edits_the_live_dock_and_keeps_its_edge_after_preview() {
     shell.harness.swipe_at((start.x, start.y), (388.0, 422.0));
     shell.exchange();
     settle(&mut shell);
-    // Moving the main dock opposite the second one must leave both
-    // launchers reachable around the inspector, including after a swap.
-    let check_sides = |shell: &StagedWindow| {
+    // Facing docks on a narrow phone keep the main shelf on its side
+    // and move the extra launcher to the foot, including during preview.
+    let check_shelves = |shell: &StagedWindow, left: bool| {
         let targets = shell.harness.targets();
         let panel = targets
             .iter()
             .find_map(|(path, rect)| path.ends_with("/FloatingPanel[0]").then_some(rect))
             .expect("desktop inspector");
-        let mut sides = [false; 2];
+        let mut side = false;
+        let mut foot = false;
         for (path, face) in &targets {
             if !path.contains("/Magnify[") || face.width() < 40.0 {
                 continue;
             }
             assert!(
-                face.x1 <= panel.x0 || face.x0 >= panel.x1,
+                panel.intersect(*face).area() <= 0.0,
                 "inspector {panel:?} covers {face:?}"
             );
-            sides[usize::from(face.x0 >= panel.x1)] = true;
+            if face.x0 < 195.0 && face.x1 > 195.0 {
+                assert!(face.y0 >= panel.y1 && face.y1 <= 844.0, "{face:?}");
+                foot = true;
+            } else {
+                assert!(
+                    if left {
+                        face.x1 <= panel.x0
+                    } else {
+                        face.x0 >= panel.x1
+                    },
+                    "{face:?}"
+                );
+                side = true;
+            }
         }
-        assert_eq!(sides, [true, true]);
+        assert!(side && foot, "both docks must remain visible");
     };
-    check_sides(&shell);
+    check_shelves(&shell, false);
     let right = button(&shell, "Files");
     assert!(right.x0 > 294.0 && right.x1 <= 390.0, "{right:?}");
     tap(&mut shell, "Left");
     shell.exchange();
     settle(&mut shell);
-    check_sides(&shell);
+    check_shelves(&shell, true);
     let left = button(&shell, "Files");
     assert!(left.x0 >= 0.0 && left.x1 < 94.0, "{left:?}");
     tap(&mut shell, "Preview");
     settle(&mut shell);
+    check_shelves(&shell, true);
     let preview = button(&shell, "Files");
     assert_eq!(preview, left);
     tap(&mut shell, "Edit desktop");

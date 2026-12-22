@@ -865,22 +865,44 @@ view desktop_editor(
     // A horizontal shelf can reach 96 points plus its rim and grip.
     // Reserve that height on both sides of the centred touch inspector,
     // even before resizing, so its slider stays under the finger.
-    let horizontal = s.dock_shown and (s.dock_edge == .bottom or s.dock_edge == .top)
+    let folded = compact and fold_side_docks(s, room)
+    let horizontal = folded
+        or s.dock_shown and (s.dock_edge == .bottom or s.dock_edge == .top)
         or s.docks.any(d -> d.edge == .bottom or d.edge == .top)
     let clearance_y = if not compact { 350.0 } else if horizontal { 384.0 } else { 304.0 }
     let viewport = (height_px - clearance_y).max(100.0).min(limit)
     let element = if s.editing != "" { s.editing } else { previewing }
     let selected = s.docks.find(d -> d.id() == element)
-    let current = if element == "bar" { s.bar_edge } else { selected?.edge ?? s.dock_edge }
+    // The main dock stays on its edge. The other side dock moves
+    // below the document on narrow phones, even while swapping edges.
+    let current = if element == "bar" {
+        s.bar_edge
+    } else if let d = selected {
+        if folded and (d.edge == .left or d.edge == .right) { Edge.bottom } else { d.edge }
+    } else { s.dock_edge }
     // At phone widths, favour a clear view of the selected edge. A
     // centred inspector can cover half of a side dock on these screens.
-    let has_left = side_reserved(s, .left, compact)
-    let has_right = side_reserved(s, .right, compact)
+    let has_left = if folded { s.dock_edge == .left } else { side_reserved(s, .left, compact) }
+    let has_right = if folded { s.dock_edge == .right } else { side_reserved(s, .right, compact) }
     let leading = current == .left or current != .right and has_left
     let trailing = current == .right or current != .left and has_right
     let width = if compact { 288.0 } else { 364.0 }
     // Keep the live workspace usable. Stay clear of a bottom bar or a short window.
     let low = s.editing == "" and height_px >= 440.0 and not (s.bar_shown and s.bar_edge == .bottom)
+    let preview_inset = if not low {
+        0.0
+    } else {
+        let bottom = s.docks.find(d -> d.edge == .bottom)
+        let scale = if s.dock_shown and s.dock_edge == .bottom {
+            s.dock_scale
+        } else { bottom?.scale ?? 0.0 }
+        let foot = if scale > 0.0 { 40.0 + 48.0 * scale } else { 16.0 }
+        if folded and not join_side_docks(s, room) {
+            let left = s.docks.find(d -> d.edge == .left)?.scale ?? 0.0
+            let right = s.docks.find(d -> d.edge == .right)?.scale ?? 0.0
+            foot + 40.0 + 48.0 * left.max(right)
+        } else { foot }
+    }
     let side = if compact { side_face(s, room) } else { 0.0 }
     // At large text sizes the grip and menu need the last four points
     // of clearance on each side to keep the full touch targets.
@@ -897,7 +919,7 @@ view desktop_editor(
                 preview_shortcut,
                 dock_page,
                 bar_page,
-                low,
+                preview_inset,
             )
         }
     } else if compact and (leading or trailing) {
@@ -916,7 +938,7 @@ view desktop_editor(
                 preview_shortcut,
                 dock_page,
                 bar_page,
-                low,
+                preview_inset,
             )
         }
     } else if not wide {
@@ -930,7 +952,7 @@ view desktop_editor(
                 preview_shortcut,
                 dock_page,
                 bar_page,
-                low,
+                preview_inset,
             )
         }
     } else {
@@ -957,7 +979,7 @@ view desktop_editor(
                     preview_shortcut,
                     dock_page,
                     bar_page,
-                    low,
+                    preview_inset,
                 )
                 if not left {
                     stack(min: edge_lane() * 1dp) {
@@ -1046,7 +1068,7 @@ view edit_panel(
     preview_shortcut: State<Text>,
     dock_page: State<Int>,
     bar_page: State<Int>,
-    low: Bool,
+    preview_inset: Float,
 ) {
     state preview_picker: Bool = false
     state app_filter: Text = ""
@@ -1160,14 +1182,8 @@ view edit_panel(
                     }
                 }
             }
-            if low {
-                let bottom = s.docks.find(d -> d.edge == .bottom)
-                let clearance = if s.dock_shown and s.dock_edge == .bottom {
-                    s.dock_scale
-                } else { bottom?.scale ?? 0.0 }
-                stack(
-                    height: if clearance > 0.0 { (40.0 + 48.0 * clearance) * 1dp } else { 16dp },
-                ) {
+            if preview_inset > 0.0 {
+                stack(height: preview_inset * 1dp) {
                 }
             }
         }
