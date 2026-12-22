@@ -728,6 +728,8 @@ d-su7ogm3c = Obere Leiste
 d-6a3axsap = Oberfläche
 
 d-ojscef66 = Dock
+
+d-fscgqvho = Dock verschieben
     .w-dock-2 = Dock
     .w-dock = dock
 

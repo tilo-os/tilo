@@ -16,15 +16,15 @@ view dock(s: Shell, compact_width: Float, span: Float) {
     if dock_shows(s) {
         if s.editing != "" and compact_width == 0.0 {
             if s.dock_edge == .left or s.dock_edge == .right {
-                stack(align: .center) {
-                    editor_handle(s, "dock", s.id(), "Dock")
+                // Keep the shortcuts on their outer edge while the editor
+                // handle stays at rest and the hovered tile grows inward.
+                stack(align: if s.dock_edge == .left { .start } else { .end }) {
                     dock_run(s, compact_width, span)
                 }
             } else if s.dock_fit == .full {
                 dock_run(s, compact_width, span)
             } else {
-                row(align: .center) {
-                    editor_handle(s, "dock", s.id(), "Dock")
+                row(align: if s.dock_edge == .top { .start } else { .end }) {
                     dock_run(s, compact_width, span)
                 }
             }
@@ -224,6 +224,25 @@ fn fitted_scale(s: Shell, room: Float, count: Int) -> Float {
         let free = room - 60.0 - gap * count.to_float()
         let fit = free / ((count.to_float() + wave) * face)
         s.dock_scale.min(fit.max(if large { 0.85 } else { 1.0 }))
+    }
+}
+
+/// Give the move handle the same resting centre as the resize handle.
+/// Both follow a size preview, while only the shortcuts rise on hover.
+view dock_move_handle(s: Shell, extra: Option<ExtraDock>, scale: Float) {
+    let edge = extra?.edge ?? s.dock_edge
+    let element = extra?.id() ?? "dock"
+    let address = extra?.id() ?? s.id()
+    let title = if extra != .none { edge.label() } else { std.say("Dock") }
+    let extent = (dock_face(dock_button_size(s, extra)) * scale).max(36.0) * 1dp
+    if edge == .left or edge == .right {
+        row(min: extent, distribute: .center, fill: 0) {
+            editor_handle(s, element, address, title)
+        }
+    } else {
+        row(height: extent, align: .center, fill: 0) {
+            editor_handle(s, element, address, title)
+        }
     }
 }
 
@@ -557,6 +576,9 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
             compact_shelf_scale(compact_width, count, s.dock_scale)
         } else { preferred }
         let tight = fitting and not access and compact_shelf_tight(compact_width, count, shown)
+        if s.editing != "" and not fitting {
+            dock_move_handle(s, .none, shown)
+        }
         dock_lane(s, preview, fitted, access, fitting, quiet) {
             ui.Scroll(strip: true, across: not access, keep: reveal) {
                 dock_groups(s.dock_edge, loose == 0, tight, s.dock_look == .tiles) {
@@ -994,7 +1016,7 @@ view extra_run(s: Shell, d: ExtraDock, compact_width: Float) {
     if caps {
         dock_grip(s, preview, d, cap: true, solo: solo)
     } else if s.editing != "" and not compact {
-        editor_handle(s, d.id(), d.id(), d.edge.label())
+        dock_move_handle(s, .some(d), if preview > 0.0 { preview } else { d.scale })
     }
     if saved.is_empty() {
         ui.Button("Add shortcut", icon: .plus, icon_only: true) {
@@ -1043,7 +1065,7 @@ view extra_dock(s: Shell, d: ExtraDock, compact_width: Float) {
                 material: if d.finish == .translucent { .glass } else { .calm },
                 reserve: true,
             ) {
-                stack(align: .center) {
+                stack(align: if d.edge == .left { .start } else { .end }) {
                     extra_run(s, d, compact_width)
                 }
             }
@@ -1058,7 +1080,7 @@ view extra_dock(s: Shell, d: ExtraDock, compact_width: Float) {
                 material: if d.finish == .translucent { .glass } else { .calm },
                 reserve: true,
             ) {
-                row(align: .center) {
+                row(align: if d.edge == .top { .start } else { .end }) {
                     extra_run(s, d, compact_width)
                 }
             }
