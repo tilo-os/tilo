@@ -2,6 +2,7 @@
 """Join single-image OCI archives into one archive holding a multi-platform image index.
 
 usage: oci-index.py OUT ARCHIVE...
+       oci-index.py --platform ARCHIVE
 
 Each ARCHIVE is what oci-build.sh writes (one image, built natively on its architecture). OUT
 gets image.oci.tar, whose index.json points at an image index listing every image with the
@@ -68,6 +69,13 @@ def copy_blob(tar: tarfile.TarFile, digest: str, archive: Path) -> None:
 def main() -> None:
     if len(sys.argv) < 3:
         raise SystemExit(__doc__)
+    if sys.argv[1] == "--platform":
+        if len(sys.argv) != 3:
+            raise SystemExit(__doc__)
+        child, _ = read_archive(Path(sys.argv[2]))
+        platform = child["platform"]
+        print(f"{platform['os']}/{platform['architecture']}")
+        return
     out = Path(sys.argv[1])
     children = []
     blobs: dict[str, Path] = {}

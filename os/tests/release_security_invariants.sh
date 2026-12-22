@@ -158,6 +158,14 @@ cp "$repo"/os/{base,kernel}-snapshot.env "$checkout/os/"
   grep -Fq 'applied image digest changed' "$tmp/error" || { cat "$tmp/error" >&2; exit 1; }
   ok 'inventory rejects a substituted archive before scanning it'
 
+  jq -r '.manifests[0].digest' "$tmp/aarch64/index.json" > "$tmp/applied/digest"
+  if bash "$join" inventory x86_64 "$tmp/applied" "$tmp/inventory" > "$tmp/error" 2>&1; then
+    echo 'inventory accepted an ARM image for an x86 release' >&2
+    exit 1
+  fi
+  grep -Fq 'applied image does not target x86_64' "$tmp/error" || { cat "$tmp/error" >&2; exit 1; }
+  ok 'inventory checks the installed platform even with a matching archive digest'
+
   cp "$tmp/aarch64/provenance.json" "$tmp/x86_64/provenance.json"
   if bash "$join" index "$tmp" >/dev/null 2>&1; then
     echo 'index accepted a substituted child predicate' >&2

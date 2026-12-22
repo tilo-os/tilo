@@ -8188,10 +8188,12 @@ build = ["os-release", "os-release-rehearsal", "os-preview-rehearsal"]
 
 [[check]]
 name = "os-release-{arch}"
+# Scans and publication rehearsals read the installed archive as data.
+# Keep their large Syft heaps off the ARM build and boot worker.
 run = "bash tools/ci/publish/os-release.sh inventory {arch} /target/os-applied/os-release-{arch} /target/publish/os-release/{arch}"
 needs = ["os-release-apply-{arch}", "rpm-snapshot-{arch}", "os-assets", "signing-tools"]
-image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
-requires = ["arch={arch}", "disk-100g"]
+image = { check = "os-assembler-x86_64", path = "/target/os/x86_64/assembler/oci" }
+requires = ["arch=x86_64", "disk-100g"]
 outputs = ["/target/publish/os-release/{arch}/image.oci.tar", "/target/publish/os-release/{arch}/digest", "/target/publish/os-release/{arch}/generation", "/target/publish/os-release/{arch}/sbom.spdx.json", "/target/publish/os-release/{arch}/provenance.json", "/target/publish/os-release/{arch}/install.log"]
 git = true
 timeout_secs = 5400
@@ -8282,8 +8284,8 @@ arch = ["x86_64", "aarch64"]
 name = "os-release-rehearsal-{arch}"
 run = "bash tools/ci/publish/os-release.sh rehearse {arch} /target/os-applied/os-release-rehearsal-{arch} /target/publish/os-release/{arch}/rehearsal"
 needs = ["os-release-rehearsal-apply-{arch}", "os-release-rehearsal-boot-{arch}", "rpm-snapshot-{arch}", "os-assets", "signing-tools"]
-image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
-requires = ["arch={arch}", "disk-100g"]
+image = { check = "os-assembler-x86_64", path = "/target/os/x86_64/assembler/oci" }
+requires = ["arch=x86_64", "disk-100g"]
 outputs = ["/target/publish/os-release/{arch}/rehearsal/release/receipt.json"]
 git = true
 timeout_secs = 5400
@@ -8395,8 +8397,8 @@ board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 name = "os-release-{board}"
 run = "bash tools/ci/publish/os-release.sh inventory {board} /target/os-applied/os-release-{board} /target/publish/os-release/{board}"
 needs = ["os-release-apply-{board}", "rpm-snapshot-aarch64", "os-assets", "signing-tools"]
-image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
-requires = ["arch=arm64", "disk-100g"]
+image = { check = "os-assembler-x86_64", path = "/target/os/x86_64/assembler/oci" }
+requires = ["arch=x86_64", "disk-100g"]
 outputs = ["/target/publish/os-release/{board}/image.oci.tar", "/target/publish/os-release/{board}/digest", "/target/publish/os-release/{board}/generation", "/target/publish/os-release/{board}/sbom.spdx.json", "/target/publish/os-release/{board}/provenance.json", "/target/publish/os-release/{board}/install.log"]
 git = true
 timeout_secs = 5400
@@ -8448,8 +8450,8 @@ name = "os-release-rehearsal-{board}"
 egress = { to = ["code.tilo.so:443", "tuf-repo-cdn.sigstore.dev:443", "rekor.sigstore.dev:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"] }
 run = "bash tools/ci/publish/os-release.sh rehearse {board} /target/os-applied/os-release-rehearsal-{board} /target/publish/os-release/{board}/rehearsal"
 needs = ["os-release-rehearsal-apply-{board}", "rpm-snapshot-aarch64", "os-assets", "signing-tools"]
-image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
-requires = ["arch=arm64", "disk-100g"]
+image = { check = "os-assembler-x86_64", path = "/target/os/x86_64/assembler/oci" }
+requires = ["arch=x86_64", "disk-100g"]
 outputs = ["/target/publish/os-release/{board}/rehearsal/release/receipt.json"]
 git = true
 timeout_secs = 5400
@@ -9493,8 +9495,8 @@ arch = ["x86_64", "aarch64"]
 name = "os-preview-rehearsal-{arch}"
 run = "bash tools/ci/publish/os-release.sh rehearse {arch} /target/os-applied/os-preview-rehearsal-{arch} /target/os/{arch}/preview-rehearsal"
 needs = ["os-preview-rehearsal-apply-{arch}", "os-preview-rehearsal-boot-{arch}", "rpm-snapshot-{arch}", "os-assets", "signing-tools"]
-image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
-requires = ["arch={arch}", "disk-100g"]
+image = { check = "os-assembler-x86_64", path = "/target/os/x86_64/assembler/oci" }
+requires = ["arch=x86_64", "disk-100g"]
 outputs = ["/target/os/{arch}/preview-rehearsal/release/receipt.json"]
 git = true
 timeout_secs = 5400
@@ -9549,8 +9551,8 @@ name = "os-preview-rehearsal-{board}"
 egress = { to = ["code.tilo.so:443", "tuf-repo-cdn.sigstore.dev:443", "rekor.sigstore.dev:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"] }
 run = "bash tools/ci/publish/os-release.sh rehearse {board} /target/os-applied/os-preview-rehearsal-{board} /target/os/aarch64/preview-rehearsal-{board}/rehearsal"
 needs = ["os-preview-rehearsal-apply-{board}", "rpm-snapshot-aarch64", "os-assets", "signing-tools"]
-image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
-requires = ["arch=arm64", "disk-100g"]
+image = { check = "os-assembler-x86_64", path = "/target/os/x86_64/assembler/oci" }
+requires = ["arch=x86_64", "disk-100g"]
 outputs = ["/target/os/aarch64/preview-rehearsal-{board}/rehearsal/release/receipt.json"]
 git = true
 timeout_secs = 5400
