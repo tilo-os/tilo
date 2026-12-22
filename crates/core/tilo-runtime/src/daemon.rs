@@ -1241,6 +1241,9 @@ fn serve_device(
         let closed = session.connections().end();
         tracing::info!(closed, "the person's part closed the connections it served");
         session.end_invocation_routes();
+        if let Ok(processes) = session.apps().processes() {
+            processes.stop();
+        }
         let left = Arc::downgrade(&session);
         // The holder normally closes the service on a stop. A login, an
         // interrupted handover or a failed holder can leave it to us.
