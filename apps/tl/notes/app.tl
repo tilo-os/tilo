@@ -1846,7 +1846,8 @@ template view note_page(
                 on act: archive(n, false)
             }
         }
-        stack(gap: .sibling) {
+        // The title field and editor both have their own vertical inset.
+        stack(gap: if space.height < 36.0 { .tight } else { .sibling }) {
             // Leave the full line to navigation on a narrow page.
             if let parent = n.parent {
                 let places = if space.compact { [parent] } else { above(n) }

@@ -801,10 +801,15 @@ template view document_page(content: View, wide: Bool = false) {
     }
 }
 
-/// A document keeps more space between sections than between rows. On short
-/// pages, save room between groups so wrapped controls keep their full size.
+/// Keep document sections apart on a tall page. When a dock or keyboard
+/// leaves little height, reclaim space between groups before shrinking controls.
 template view document_blocks(content: View, lead: Int = 0) {
-    stack(lead: lead, gap: if space.height < 42.0 { .section } else { .group }) {
+    stack(
+        lead: lead,
+        gap: if space.height < 36.0 {
+            .related
+        } else if space.height < 42.0 { .section } else { .group },
+    ) {
         content
     }
 }
@@ -824,8 +829,8 @@ template view body(content: View) {
 
 /// The page's own sections after the writing it holds: what links here, the discussion, the
 /// history. A rule says where a person's writing ends, so a heading the page goes by never reads
-/// as another line of what was written. On a short page use the section gutter around the
-/// rule and between sections. The rows and the comment field keep their full touch targets.
+/// as another line of what was written. On short pages the rule has a gutter on each side,
+/// so both can shrink while rows and the comment field keep their full touch targets.
 template view after_body(content: View) {
     std.document_blocks {
         divider()

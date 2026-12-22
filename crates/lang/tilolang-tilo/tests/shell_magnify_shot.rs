@@ -1520,6 +1520,23 @@ fn a_compact_taskbar_keeps_the_last_app_beside_the_clock_menu() {
         files.x1 - files.x0 >= 48.0 && files.x1 <= clock.x0 && clock.x1 <= 320.0,
         "{files:?} {clock:?}"
     );
+    // The open note has a wrapped body, a tag and two sub-notes. Its
+    // discussion must still have a full touch target above the taskbar.
+    let snapshot = shell.harness.inspection();
+    let send = snapshot
+        .root
+        .nodes()
+        .into_iter()
+        .find(|node| {
+            node.semantics.as_ref().and_then(|a| a.name.as_deref()) == Some("Send")
+                && node.rect[2] > 1.0
+        })
+        .unwrap_or_else(|| panic!("missing comment action: {:?}", shell.said()))
+        .rect;
+    assert!(
+        send[3] >= 44.0 && send[1] + send[3] <= clock.y0,
+        "{send:?} {clock:?}"
+    );
     shell.press("4:28 PM");
     assert!(shell.shows("Notifications"), "{:?}", shell.said());
 }
