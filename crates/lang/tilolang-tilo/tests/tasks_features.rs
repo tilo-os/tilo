@@ -1707,6 +1707,42 @@ fn a_scheduled_task_can_leave_a_project_without_moving_to_the_inbox() {
 }
 
 #[test]
+fn a_scheduled_task_keeps_one_time_and_shows_the_estimate_chosen_on_a_phone() {
+    let (ada, root) = workspace();
+    let one = task(&ada, &root, "Confirm the delivery");
+    call(
+        &ada,
+        "set_time",
+        vec![
+            one.clone(),
+            Value::some(Value::text("2026-11-18T17:15:00Z")),
+        ],
+    );
+    ada.commit();
+    let mut view = crate::tasks::task_page(&ada, &one);
+    for (index, width) in [20., 60., 22.].into_iter().enumerate() {
+        view.set_space("", tilolang_runtime::Space::from_rem(width, 40.));
+        view.poll_patches().unwrap();
+        let times = view.tree().of_kind("ui.Button").into_iter().filter(|button| {
+            matches!(button.props.get("label"), Some(Value::Text(text)) if text.contains(":15"))
+        }).count();
+        assert_eq!(times, 1, "scheduled time at {width} rem");
+        if index == 0 {
+            let choice = key_of(&view, "ui.MenuItem", &|item| {
+                item.props.get("label") == Some(&Value::text("3"))
+            });
+            view.fire_with(&choice, "choose", None).unwrap();
+            ada.commit();
+            view.poll_patches().unwrap();
+        }
+        assert!(view.tree().of_kind("ui.MenuButton").iter().any(|button| {
+            button.props.get("label") == Some(&Value::text("3 points"))
+                && button.props.get("icon_only") != Some(&Value::Bool(true))
+        }));
+    }
+}
+
+#[test]
 fn a_days_presets_and_a_reminder_move_with_the_task() {
     let (ada, root) = workspace();
     let one = task(&ada, &root, "Due soon");

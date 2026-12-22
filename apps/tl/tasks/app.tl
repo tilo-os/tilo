@@ -3557,6 +3557,14 @@ view task_page_beside(t: Task) {
     }
 }
 
+template view task_time(t: Task) {
+    if let clock = scheduled_clock(t) {
+        ui.Button(clock, icon: .clock, size: .small, role: .bar) {
+            on press: set_time(t)
+        }
+    }
+}
+
 /// A task where it stands: opened in the list it is an item of, or as a page of its own. Its
 /// number stands here, and a row beside the page leaves it out: one place says it, at every width.
 template view task_body(t: Task) {
@@ -3636,22 +3644,27 @@ template view task_body(t: Task) {
         }
         std.body() {
             std.suggestions(t)
-            // Keep the scheduled time with the editable facts. The task
-            // reference and project start the next row at every width.
+            // On a phone, keep the time beside the secondary controls
+            // instead of wrapping it onto a line of its own. Only empty
+            // controls can lose their text. Assigned values stay visible.
+            let narrow = space.width < 28.0
+            let time_below = space.width < 24.0 and scheduled_clock(t) != .none
             stack(gap: .tight) {
                 facts(t) {
-                    if let clock = scheduled_clock(t) {
-                        ui.Button(clock, icon: .clock, size: .small, role: .bar) {
-                            on press: set_time(t)
-                        }
+                    if not time_below {
+                        task_time(t)
                     }
                 }
                 row(gap: .tight, align: .center, wrap: true) {
                     row(gap: .tight, align: .center, wrap: true) {
                         ui.Text("#{t.number}", role: .caption, secondary: true)
+                        if time_below {
+                            task_time(t)
+                        }
                         ui.MenuButton(
                             t.project?.name ?? "Project",
                             icon: .folder,
+                            icon_only: time_below and t.project == .none,
                             size: .small,
                             role: .bar,
                         ) {
@@ -3673,6 +3686,7 @@ template view task_body(t: Task) {
                     ui.MenuButton(
                         if let e = t.estimate { "{e} points" } else { "Estimate" },
                         icon: .gauge,
+                        icon_only: narrow and t.estimate == .none,
                         size: .small,
                         role: .bar,
                     ) {
@@ -3688,6 +3702,7 @@ template view task_body(t: Task) {
                     ui.MenuButton(
                         if t.remind == .none { "Remind" } else { "Reminder set" },
                         icon: .bell,
+                        icon_only: narrow and t.remind == .none,
                         size: .small,
                         role: .bar,
                     ) {
