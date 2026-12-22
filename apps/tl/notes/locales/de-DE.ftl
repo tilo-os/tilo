@@ -216,6 +216,8 @@ d-akcqjax3 = Notizbuch
     .w-notes = Notizen
     .w-dismiss = Schließen
     .w-untitled = Ohne Titel
+    .w-from = Von { $service }
+    .w-from-by = Von { $service }, von { $by }
 
 d-aikvtwt5 = Notizen mit Schlagwort
     .w-nothing-carries-yet = Noch trägt nichts { $name }
@@ -267,14 +269,14 @@ d-6wqou47w = Notizeditor
     .w-notes = Notizen
     .w-dismiss = Schließen
     .w-untitled = Ohne Titel
+    .w-from = Von { $service }
+    .w-from-by = Von { $service }, von { $by }
 
 d-nki6assy = Notizangaben
     .w-reacted-in-the-native-notes = In der nativen Notizen-App reagiert: { $reacted }
     .w-tag = Schlagwort
     .w-created = Erstellt
     .w-moved-here = Hierher verschoben
-    .w-from = Von { $service }
-    .w-from-by = Von { $service }, von { $by }
     .w-edited = Bearbeitet
     .w-1-word = 1 Wort
     .w-words = { $count } Wörter

@@ -7090,6 +7090,13 @@
           }
         },
         {
+          "name": "min_lines",
+          "doc": "Lines of writing room to keep even when the document is short (up to 100). The editor grows with the text and never adds blank paragraphs.",
+          "type": {
+            "option": "int"
+          }
+        },
+        {
           "name": "colour",
           "doc": "The colour the words are painted in, `#rrggbb`: a text box on a deck's own ground keeps that ground's readable ink. The theme's text ink unless said.",
           "type": {

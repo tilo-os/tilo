@@ -1626,3 +1626,23 @@ fn a_short_read_only_paragraph_hugs_its_words_after_a_wide_layout() {
     );
     assert!(size.width > 60.0 && size.width < 200.0, "{size:?}");
 }
+
+#[test]
+fn writing_room_accepts_an_append_then_grows_with_the_text() {
+    for scale in [1.0, 2.0] {
+        let mut editor = BlockEditor::new().with_wrap_lines(true);
+        editor.set_min_lines(Some(5));
+        let mut fixture =
+            RetainedEditor::with_editor(editor, 200.0, scale, vec![Block::paragraph("Hello")]);
+        let area = fixture.editor.rect;
+        let line = fixture.editor.blocks[0].line.get_rect();
+        assert!(area.height() > 2.0 * line.height());
+        fixture.click(Point::new(area.center().x, area.y1 - 4.0));
+        fixture.type_text("!");
+        assert_eq!(fixture.editor.blocks[0].text(), "Hello!");
+        assert_eq!(fixture.editor.rect.height(), area.height());
+        fixture.type_text(&" several more words".repeat(12));
+        assert!(fixture.editor.rect.height() > area.height());
+        assert_eq!(fixture.editor.blocks.len(), 1);
+    }
+}

@@ -567,6 +567,7 @@ pub struct BlockEditor {
     /// inside its line rect, and so the editor's one content edge.
     text_pad: f64,
     content_sized: bool,
+    min_lines: u8,
     /// The view asked for the keyboard in this editor, and it has not taken it yet.
     focus_asked: bool,
     focus_prop: bool,
@@ -932,6 +933,7 @@ impl BlockEditor {
             handle: HandleMetrics::default(),
             text_pad: 0.0,
             content_sized: false,
+            min_lines: 0,
             focus_asked: false,
             focus_prop: false,
 
@@ -1924,6 +1926,19 @@ impl BlockEditor {
         };
         if self.font_scale.to_bits() != scale.to_bits() {
             self.font_scale = scale;
+            self.structure_dirty = true;
+            self.dirty = true;
+        }
+    }
+
+    pub(crate) fn writing_lines(lines: Option<i64>) -> u8 {
+        lines.unwrap_or_default().clamp(0, 100) as u8
+    }
+
+    fn set_min_lines(&mut self, lines: Option<i64>) {
+        let lines = Self::writing_lines(lines);
+        if self.min_lines != lines {
+            self.min_lines = lines;
             self.structure_dirty = true;
             self.dirty = true;
         }
@@ -12889,6 +12904,21 @@ impl BlockEditor {
             return true;
         }
         self.clear_cross_block_selection();
+        // A press in the writing room below the last paragraph appends to it,
+        // even when the caret was previously in the middle of that paragraph.
+        if self.min_lines > 0
+            && self.rect.contains(self.last_mouse_pos)
+            && let Some(last) = self.blocks.len().checked_sub(1)
+            && let Some(rect) = self.block_paint_rect(last)
+            && self.last_mouse_pos.y >= rect.y1
+            && self.blocks.last().is_some_and(|b| b.kind.is_editable())
+        {
+            self.focus_block(last, CursorPlacement::End);
+            self.cross_block_drag_start = self.blocks.last().map(|b| (last, b.text().len()));
+            *ctx.focus_target = Some(ctx.node_id);
+            *ctx.handled = true;
+            return true;
+        }
         if let Some(block_idx) = self.block_at_y(self.last_mouse_pos.y)
             && let Some(b) = self.blocks.get_mut(block_idx)
         {

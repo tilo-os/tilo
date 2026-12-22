@@ -143,6 +143,11 @@ impl BlockEditor {
             },
             ..Default::default()
         };
+        if self.min_lines > 0 {
+            let leading = theme.text(super::TextRole::Body).line_height;
+            let line = self.body_size() * self.zoom * theme.text_scale * leading;
+            style.min_size.height = length(line * f32::from(self.min_lines));
+        }
         if self.body.is_some() {
             style.inset.left = length(-self.text_inset(theme) as f32);
         }

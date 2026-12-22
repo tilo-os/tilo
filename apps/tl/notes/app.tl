@@ -1875,8 +1875,7 @@ template view note_page(
                 or n.title.trim() != ""
                     and other.body.text.lower().contains(n.title.trim().lower())),
     )
-    // Match the spacing below the writing when the page is short. Keep the
-    // title and its details closer together even when the tags wrap.
+    // Keep the title and body together even when the tags wrap.
     std.document_blocks {
         if nb.notice != "" {
             ui.Banner("Notes", message: nb.notice, kind: .info, action: "Dismiss") {
@@ -1888,9 +1887,8 @@ template view note_page(
                 on act: archive(n, false)
             }
         }
-        stack(gap: .tight) {
-            // Leave the full line to navigation. A short parent name must not
-            // disappear behind the word count on a narrow page.
+        stack(gap: .sibling) {
+            // Leave the full line to navigation on a narrow page.
             if let parent = n.parent {
                 let places = if space.compact { [parent] } else { above(n) }
                 ui.Breadcrumb(parents_only: true) {
@@ -1903,47 +1901,55 @@ template view note_page(
                 }
             }
             ui.TextInput(bind: n.title, title: true, placeholder: "Untitled")
-            note_details(n)
-        }
-        // What `[[` offers: the notebook's notes that hold what is typed in it, asked of the
-        // store as it is typed and handed a page at a time, and none at all while the picker is
-        // closed. Its `/` menu offers a picture and a page of this note's own, which only the
-        // app can give it: one asks the person for a file, the other makes a note. A picture is
-        // written where the person is writing; the words of the block a page was made from
-        // become the link to that page, which every reader opens.
-        ui.BlockEditor(
-            bind: n.body,
-            placeholder: "Write something",
-            size: 16.0,
-            links: if linking { nb.notes.matching(link_text).take(48) } else { [] },
-            reveal: reveal,
-            format: format_ask,
-            slash: ["image", "page"],
-            insert: if n.chosen == "" { .none } else { .some("{n.chosen}:{n.chosen_count}") },
-            link: if page_ask == 0 { .none } else { .some("{page_ask}") },
-            link_to: nb.notes.filter(x -> x.parent == n).at(page_place),
-        ) {
-            on links_open(open): set(linking, open)
-            on links_query(text): set(link_text, text)
-            // A picture pasted or dropped into the body is in it already, where the caret was:
-            // the note keeps its name beside the address its bytes were kept at.
-            on image(picture): keep_image(n, picture)
-            on slash_image: file.choose(
-                place_image(n),
-                accept: ["image/png", "image/jpeg", "image/webp"],
-            )
-            // A page made from a block is titled with its words, as the words stand: what a
-            // person wrote in the block names the page it became. The editor wrote down the
-            // block the words stood in, and the note the press made is the next one under this
-            // one; the ask makes that block the link to it.
-            on slash_page(words): set(page_place, nb.notes.count(x -> x.parent == n))
-                .then(set(page_ask, page_ask + 1))
-                .then(new_child(n, words))
-            on headings(words, levels): set(headings, words).then(set(heading_levels, levels))
+            if n.service != "" {
+                if n.by == "" {
+                    text("From {n.service}", role: .caption, secondary: true)
+                } else {
+                    text("From {n.service} by {n.by}", role: .caption, secondary: true)
+                }
+            }
+            // What `[[` offers: the notebook's notes that hold what is typed in it, asked of the
+            // store as it is typed and handed a page at a time, and none at all while the picker is
+            // closed. Its `/` menu offers a picture and a page of this note's own, which only the
+            // app can give it: one asks the person for a file, the other makes a note. A picture is
+            // written where the person is writing; the words of the block a page was made from
+            // become the link to that page, which every reader opens.
+            ui.BlockEditor(
+                bind: n.body,
+                placeholder: "Write something",
+                min_lines: if space.height < 36.0 { 3 } else { 5 },
+                size: 16.0,
+                links: if linking { nb.notes.matching(link_text).take(48) } else { [] },
+                reveal: reveal,
+                format: format_ask,
+                slash: ["image", "page"],
+                insert: if n.chosen == "" { .none } else { .some("{n.chosen}:{n.chosen_count}") },
+                link: if page_ask == 0 { .none } else { .some("{page_ask}") },
+                link_to: nb.notes.filter(x -> x.parent == n).at(page_place),
+            ) {
+                on links_open(open): set(linking, open)
+                on links_query(text): set(link_text, text)
+                // A picture pasted or dropped into the body is in it already, where the caret was:
+                // the note keeps its name beside the address its bytes were kept at.
+                on image(picture): keep_image(n, picture)
+                on slash_image: file.choose(
+                    place_image(n),
+                    accept: ["image/png", "image/jpeg", "image/webp"],
+                )
+                // A page made from a block is titled with its words, as the words stand: what a
+                // person wrote in the block names the page it became. The editor wrote down the
+                // block the words stood in, and the note the press made is the next one under this
+                // one; the ask makes that block the link to it.
+                on slash_page(words): set(page_place, nb.notes.count(x -> x.parent == n))
+                    .then(set(page_ask, page_ask + 1))
+                    .then(new_child(n, words))
+                on headings(words, levels): set(headings, words).then(set(heading_levels, levels))
+            }
         }
         for f in refused_pictures(n) {
             ui.StatusLine(f, status: .warning)
         }
+        note_details(n)
         std.after_body {
             if not sub_notes.is_empty() {
                 ui.DisclosureRow(
@@ -2031,15 +2037,6 @@ view note_details(n: Note) {
     // A page another service held before this notebook arrived here when it was imported: its
     // arrival is a move, which the line says rather than naming it a day it was written.
     let made_said = if n.service == "" { "Created" } else { "Moved here" }
-    // Give the original author and service a line of their own so the
-    // arrival date and the notebook controls stay together on phones.
-    if n.service != "" {
-        if n.by == "" {
-            text("From {n.service}", role: .caption, secondary: true)
-        } else {
-            text("From {n.service} by {n.by}", role: .caption, secondary: true)
-        }
-    }
     // A wrapped line of controls can sit close to the facts without
     // running the date and the word count together.
     row(gap: if space.compact { .tight } else { .sibling }, align: .center, wrap: true) {

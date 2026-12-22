@@ -22,17 +22,21 @@ fn rich_plain_text(doc: &tilo_ui_graph::rich::RichText) -> String {
 
 // Scale the text inside the available width. Both editing hosts use
 // the same zoom, including when a styled paragraph becomes plain text.
-fn write_editor_style(out: &mut String, zoom: Option<f64>, size: Option<f64>) {
+fn write_editor_style(out: &mut String, zoom: Option<f64>, size: Option<f64>, lines: Option<i64>) {
+    let lines = BlockEditor::writing_lines(lines);
     let zoom = zoom
         .filter(|value| value.is_finite())
         .map_or(1.0, tilo_ui_base::num::f32_of_f64);
     let zoom = zoom.clamp(ZOOM_MIN, ZOOM_MAX);
     let size = size.filter(|px| px.is_finite() && *px > 0.0);
     let zoomed = (zoom - 1.0).abs() > 1e-4;
-    if size.is_none() && !zoomed {
+    if size.is_none() && !zoomed && lines == 0 {
         return;
     }
     out.push_str(" style=\"");
+    if lines > 0 {
+        let _ = write!(out, "min-height:max(36px, {lines}lh);");
+    }
     if zoomed {
         let _ = write!(out, "--tilo-document-zoom:{zoom}");
     }
@@ -79,7 +83,7 @@ impl WebRender for BlockEditor {
             "<textarea class=\"w-block-editor\" rows=\"1\" data-autogrow=\"1\" data-a=\"edit\"",
         );
         ctx.write_key_attr(out);
-        write_editor_style(out, props.zoom, props.size);
+        write_editor_style(out, props.zoom, props.size, props.min_lines);
         if props.focus == Some(true) && !prose && props.read_only != Some(true) {
             out.push_str(" autofocus");
         }
@@ -97,7 +101,7 @@ impl WebRender for BlockEditor {
             out.push_str(
                 r#"<div class="w-block-prose" hidden role="textbox" aria-multiline="true""#,
             );
-            write_editor_style(out, props.zoom, props.size);
+            write_editor_style(out, props.zoom, props.size, props.min_lines);
             let _ = write!(out, r#" aria-label="{}">"#, escape(ph));
             for block in &rich.blocks {
                 if let Some(level) = heading_level(block) {
@@ -665,7 +669,7 @@ mod tests {
     fn editor_zoom_uses_native_limits_and_leaves_default_sizes_alone() {
         let style = |zoom| {
             let mut out = String::new();
-            super::write_editor_style(&mut out, zoom, None);
+            super::write_editor_style(&mut out, zoom, None, None);
             out
         };
         assert!(style(None).is_empty());

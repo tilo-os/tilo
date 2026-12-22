@@ -124,6 +124,9 @@ pub struct BlockEditorProps {
     /// The size the document's body text takes, in points: a slide's text box sets its own, so
     /// the words are as large on the slide as its author said. The theme's unless said.
     pub size: Option<f64>,
+    /// Lines of writing room to keep even when the document is short (up to 100).
+    /// The editor grows with the text and never adds blank paragraphs.
+    pub min_lines: Option<i64>,
     /// The colour the words are painted in, `#rrggbb`: a text box on a deck's own ground keeps
     /// that ground's readable ink. The theme's text ink unless said.
     pub colour: Option<String>,
@@ -626,6 +629,7 @@ impl Described for BlockEditor {
             record_changes,
             markup,
             size,
+            min_lines,
             align,
             colour,
             focus,
@@ -668,6 +672,7 @@ impl Described for BlockEditor {
         });
         editor.offer_slash(&slash, slash_image, slash_page);
         editor.set_image_store(Some(ui::pictures::Pictures::window().store().clone()));
+        editor.set_min_lines(min_lines);
         editor.set_look(size, align.as_deref());
         editor.set_ink(colour.as_deref().and_then(ui::color::parse_hex));
         editor.focus_prop = focus == Some(true);
@@ -752,6 +757,7 @@ impl Described for BlockEditor {
             record_changes,
             markup,
             size,
+            min_lines,
             align,
             colour,
             focus,
@@ -782,6 +788,7 @@ impl Described for BlockEditor {
             page_shown,
         });
         self.offer_slash(&slash, slash_image, slash_page);
+        self.set_min_lines(min_lines);
         self.set_look(size, align.as_deref());
         self.set_ink(colour.as_deref().and_then(ui::color::parse_hex));
         // A live patch must not take the keyboard back from another field.
