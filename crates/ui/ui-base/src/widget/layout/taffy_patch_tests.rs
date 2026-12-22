@@ -4,6 +4,7 @@
 
 use std::cell::Cell;
 
+use taffy::prelude::TaffyMaxContent;
 use taffy::style_helpers::{fr, length, minmax};
 use taffy::{AvailableSpace, Display, NodeId, Size, Style, TaffyTree};
 
@@ -145,6 +146,42 @@ fn a_pitched_columns_layered_row_is_as_tall_as_its_content() {
         (height - 30.0).abs() < 1e-4,
         "and ends where it does: {height}"
     );
+}
+
+/// A task outline keeps its column while a sibling opens alongside it.
+/// The flex row probes the outline at the whole width before shrinking it.
+#[test]
+fn a_wider_probe_does_not_replace_the_rows_of_a_cached_column() {
+    let (mut tree, list, rows) = column(true, 1., [0.; 3]);
+    let mut style = tree.style(list).unwrap().clone();
+    style.size.width = taffy::style_helpers::percent(1.0_f32);
+    style.min_size.width = length(0.0_f32);
+    tree.set_style(list, style).unwrap();
+    let panel = tree.new_leaf(Style::default()).unwrap();
+    let root = tree
+        .new_with_children(Style::default(), &[list, panel])
+        .unwrap();
+    for extra in [0.0_f32, 162.0, 80.0] {
+        let mut side = Style {
+            flex_shrink: 0.,
+            ..Style::default()
+        };
+        side.size.width = length(extra);
+        tree.set_style(panel, side).unwrap();
+        let mut window = Style::default();
+        window.size.width = length(342. + extra);
+        tree.set_style(root, window).unwrap();
+        tree.compute_layout(root, Size::MAX_CONTENT).unwrap();
+        let width = tree.layout(list).unwrap().size.width;
+        assert!((width - 342.).abs() < 1., "column at {extra}: {width}");
+        for row in &rows {
+            let actual = tree.layout(*row).unwrap().size.width;
+            assert!(
+                (actual - width).abs() < 1.,
+                "row at {extra}: {actual} in {width}"
+            );
+        }
+    }
 }
 
 #[test]

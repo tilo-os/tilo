@@ -455,6 +455,9 @@ fn compute_inner(
             direction,
             own_margins_collapse_with_children,
             pitch_scale,
+            // A list can be measured at another width after its final layout.
+            // The final layout cache still owns the rows and their descendants.
+            if pitch_scale.is_some() { run_mode } else { RunMode::PerformLayout },
             block_ctx,
         );
 
@@ -681,6 +684,7 @@ fn perform_final_layout_on_in_flow_children(
     direction: Direction,
     own_margins_collapse_with_children: Line<bool>,
     pitch_scale: Option<f32>,
+    row_mode: RunMode,
     block_ctx: &mut BlockContext<'_>,
 ) -> (Size<f32>, f32, CollapsibleMarginSet, CollapsibleMarginSet) {
     // Resolve container_inner_width for sizing child nodes using initial content_box_inset
@@ -855,7 +859,7 @@ fn perform_final_layout_on_in_flow_children(
             //
 
             let inputs = LayoutInput {
-                run_mode: RunMode::PerformLayout,
+                run_mode: row_mode,
                 sizing_mode: SizingMode::InherentSize,
                 axis: RequestedAxis::Both,
                 known_dimensions,
@@ -1015,20 +1019,22 @@ fn perform_final_layout_on_in_flow_children(
                 }
             }
 
-            tree.set_unrounded_layout(
-                item.node_id,
-                &Layout {
-                    order: item.order,
-                    size: item_layout.size,
-                    #[cfg(feature = "content_size")]
-                    content_size: item_layout.content_size,
-                    scrollbar_size,
-                    location,
-                    padding: item.padding,
-                    border: item.border,
-                    margin: resolved_margin,
-                },
-            );
+            if row_mode == RunMode::PerformLayout {
+                tree.set_unrounded_layout(
+                    item.node_id,
+                    &Layout {
+                        order: item.order,
+                        size: item_layout.size,
+                        #[cfg(feature = "content_size")]
+                        content_size: item_layout.content_size,
+                        scrollbar_size,
+                        location,
+                        padding: item.padding,
+                        border: item.border,
+                        margin: resolved_margin,
+                    },
+                );
+            }
 
             #[cfg(feature = "content_size")]
             {

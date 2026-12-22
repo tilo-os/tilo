@@ -173,6 +173,12 @@ margin is exactly the gap the list placed.
   flexible rows resolve to their minimum, so a row that layers its parts in one
   grid cell (`minmax(0, 1fr)`) came to no height at all.
 
+A pitched column can be measured at a different width after its rows have
+been placed. During a size probe, measure in-flow rows without writing their
+positions or laying out their descendants. Otherwise a cache hit at the
+original width restores the size of the column while leaving the rows at
+the probe width.
+
 Remove this part once upstream can lay out a column on the rounding grid.
 
 ## A node keeps the sizes of the last few widths it was solved at
