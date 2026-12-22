@@ -2268,6 +2268,12 @@ impl Widget for Scrollable {
         // At the end before this layout: a transcript that follows its end stays there.
         let at_end = self.follow_end && self.max_offset_y() - self.offset_y <= FIT_EPS;
         let previous_content = (self.content_w, self.content_h);
+        let previous_rest = self.strip_rest;
+        let narrower = if self.horizontal_strip() {
+            l.size.width + FIT_EPS < self.viewport_w
+        } else {
+            l.size.height + FIT_EPS < self.viewport_h
+        };
         self.viewport_w = l.size.width;
         self.viewport_h = l.size.height;
         // Measure the solved content, including descendant overflow, before
@@ -2281,6 +2287,12 @@ impl Widget for Scrollable {
         let previous_offset = (self.offset_x, self.offset_y);
         let placing_again = tilo_ui_base::widget::placing_again(taffy);
         self.balance_strip();
+        // A selected tile can move out of reach as the shelf narrows or
+        // its resting buttons grow (for example when switching to touch).
+        // Ignore hover magnification and leave manual scrolling alone.
+        if self.strip && (narrower || self.strip_rest > previous_rest + FIT_EPS) {
+            self.kept = None;
+        }
         self.strip_span = self.magnified_span(taffy);
         // Content placed below knows what this view shows of it
         // (`widget::layout_clip`), so a long collection lays out only that.

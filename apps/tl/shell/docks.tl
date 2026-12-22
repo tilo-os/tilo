@@ -240,7 +240,9 @@ view dock_move_handle(s: Shell, extra: Option<ExtraDock>, scale: Float) {
             editor_handle(s, element, address, title)
         }
     } else {
-        row(height: extent, align: .center, fill: 0) {
+        // A snug tablet shelf must give up scroll width before it
+        // squeezes the grip below a touch target.
+        row(min: 44dp, height: extent, align: .center, fill: 0) {
             editor_handle(s, element, address, title)
         }
     }
@@ -372,7 +374,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
     // An app selected from the desktop can be beyond the visible pins.
     // On a phone, keep the restore group reachable while windows are down.
     let reveal = if s.editing != "" {
-        ""
+        shortcut_reveal(s, .none)
     } else if compact_width > 0.0 and not held.is_empty() { "restore" } else { front }
     let loose = running.len() + held.len()
     let saved = saved_shortcuts(s, .none)
@@ -776,6 +778,18 @@ fn saved_shortcuts(s: Shell, extra: Option<ExtraDock>) -> List<DockItem> {
     }
 }
 
+/// A move in the inspector can put the same shortcut outside the strip.
+/// Include its position so only selection and position changes request
+/// another reveal. Scrolling by hand stays put between edits.
+fn shortcut_reveal(s: Shell, extra: Option<ExtraDock>) -> Text {
+    let key = s.editing_shortcut
+    if key == "" or s.editing != (extra?.id() ?? "dock") {
+        return ""
+    }
+    let at = saved_shortcuts(s, extra).map(i -> i.key).index_of(key) ?? -1
+    "{key}/{at}"
+}
+
 /// What the dock names an item: the app's or the resource's own name, and the launcher's this
 /// package's, in the person's language.
 fn dock_item_name(item: DockItem) -> Text {
@@ -914,7 +928,9 @@ view dock_tile(
         }
         ui.Magnify(
             active: focused and look == .tiles,
-            keep: if focused { front },
+            keep: if focused {
+                if s.editing == "" { front } else { shortcut_reveal(s, extra) }
+            },
             scale: scale,
             tile: if look == .tiles {
                 if item.icon == "" { item.key } else { item.icon }
@@ -1050,7 +1066,8 @@ view extra_run(s: Shell, d: ExtraDock, compact_width: Float, folded: Bool) {
             on press: choose_shortcuts(s, d.id())
         }
     } else {
-        shortcut_lane(joined, side, if s.editing == "" { front } else { "" }) {
+        let reveal = if s.editing == "" { front } else { shortcut_reveal(s, .some(d)) }
+        shortcut_lane(joined, side, reveal) {
             ui.DragRun(
                 fill: 0,
                 gap: if joined

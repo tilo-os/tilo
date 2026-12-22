@@ -1308,6 +1308,30 @@ fn a_scroll_keeps_the_named_descendant_in_view() {
     );
 }
 
+#[test]
+fn a_shorter_strip_reveals_the_selected_shortcut_then_allows_manual_scrolling() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut row = tilo_ui_controls::widget::Row::new().no_wrap();
+    for index in 0..8 {
+        row = row.push(Box::new(Kept {
+            rect: Rect::ZERO,
+            name: if index == 7 { "writer" } else { "" },
+        }));
+    }
+    let mut strip = Scrollable::new_horizontal().with_child(Box::new(row));
+    strip.strip = true;
+    strip.keep_in_view("writer");
+    host_solve(&mut strip, 400.0, 120.0);
+    let wide = strip.offset_x();
+    assert!(wide > 0.0);
+    host_solve(&mut strip, 280.0, 120.0);
+    assert!(strip.offset_x() >= wide + 119.0);
+    assert!(strip.pan(-180.0, 0.0));
+    let chosen = strip.offset_x();
+    host_solve(&mut strip, 280.0, 120.0);
+    assert!((strip.offset_x() - chosen).abs() < 0.5);
+}
+
 /// A section of a page is named, and the page's scroll asked for it shows it: a place of the
 /// window that is a section below the fold comes into view, and naming another section of the
 /// page moves to that one.

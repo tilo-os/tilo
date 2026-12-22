@@ -1809,6 +1809,12 @@ file = "apps/tl/shell/0153-facing-side-docks.scenario.tl"
 title = "facing side docks"
 
 [[scenario]]
+name = "shell/moving-a-shortcut-on-a-full-dock"
+app = "shell"
+file = "apps/tl/shell/0154-moving-a-shortcut-on-a-full-dock.scenario.tl"
+title = "moving a shortcut on a full dock"
+
+[[scenario]]
 name = "shortcuts/a-shortcut-being-written"
 app = "shortcuts"
 file = "apps/tl/shortcuts/0001-a-shortcut-being-written.scenario.tl"

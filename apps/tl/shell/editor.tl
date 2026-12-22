@@ -1116,7 +1116,10 @@ view edit_panel(
         let pitch = if compact { 56.0 } else { 40.0 }
         room.min(rows * pitch * (space.rem / 14.0).max(1.0))
     } else if picked != .none {
-        let height = if compact { 168.0 } else { 160.0 }
+        // A single dock has no transfer action below the badge choices.
+        let height = if compact {
+            if s.docks.is_empty() { 112.0 } else { 168.0 }
+        } else { 160.0 }
         let badge = if picked?.key != .some("launcher") { 72.0 } else { 0.0 }
         room.min((height + badge) * (space.rem / 14.0).max(1.0))
     } else if let d = selected {
