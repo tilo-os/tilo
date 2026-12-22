@@ -724,24 +724,26 @@ impl Magnify {
             now,
         );
         self.selection_pending = self.selection.is_moving(now);
-        let selected = unit_opacity(self.selection.get(now));
+        // As the face lifts clear, let the running mark carry selection.
+        // Read the painted size so a reversal or a held press stays in sync.
+        let visibility = (1.0 - 4.0 * self.applied).clamp(0.0, 1.0);
+        let selection = self.selection.get(now);
+        let selected = unit_opacity(selection * visibility);
         let hover = unit_opacity(self.painted_lift);
         if (selected == 0.0 && hover == 0.0) || self.tile.is_none() || self.destination.is_some() {
             return;
         }
-        // Follow the outer silhouette of the app tile. Keep the rim inside
-        // the hit box even when two adjacent items share a boundary.
-        let side = self.rect.width().min(self.rect.height());
+        // Keep the plate on the shelf. Follow the tile along the run,
+        // anchoring its resting size to the same edge as the running mark.
+        let rect = self.plate_rect();
+        let side = rect.width().min(rect.height());
         let radius = (side * 0.28).max(f64::from(theme.tokens.radii.control));
-        let plate = self.rect.to_rounded_rect(radius);
+        let plate = rect.to_rounded_rect(radius);
         if selected > 0.0 {
             // Unfold the selection from behind the icon. Only the plate
             // moves. The hover wash, running mark and target stay put.
             let transform = transform
-                * vello::kurbo::Affine::scale_about(
-                    0.82 + 0.18 * f64::from(selected),
-                    self.rect.center(),
-                );
+                * vello::kurbo::Affine::scale_about(0.82 + 0.18 * selection, rect.center());
             let accent = colors.intent.accent_ink;
             let strength = if colors.palette.dark { 0.20 } else { 0.105 };
             scene.fill(
@@ -756,7 +758,7 @@ impl Magnify {
                 transform,
                 accent.with_alpha(0.22 * selected),
                 None,
-                &self.rect.inset(-0.5).to_rounded_rect(radius - 0.5),
+                &rect.inset(-0.5).to_rounded_rect(radius - 0.5),
             );
         }
         if hover > 0.0 {
@@ -768,6 +770,26 @@ impl Magnify {
                 &plate,
             );
         }
+    }
+
+    fn plate_rect(&self) -> Rect {
+        if self.applied <= 0.0 || self.rest.is_zero_area() {
+            return self.rect;
+        }
+        let width = self.rest.width().min(self.rect.width());
+        let height = self.rest.height().min(self.rect.height());
+        let center = self.rect.center();
+        let x = match self.edge {
+            ChromeEdge::Leading => self.rect.x0,
+            ChromeEdge::Trailing => self.rect.x1 - width,
+            _ => center.x - width / 2.0,
+        };
+        let y = match self.edge {
+            ChromeEdge::Top => self.rect.y0,
+            ChromeEdge::Bottom => self.rect.y1 - height,
+            _ => center.y - height / 2.0,
+        };
+        Rect::new(x, y, x + width, y + height)
     }
 
     // On a packed shelf the buttons share boundaries. Snap the extra

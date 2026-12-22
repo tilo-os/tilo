@@ -8034,6 +8034,15 @@ dialog.w-emoji-pane {
     }
   }
   .w-magnify.tiled[data-active]:not([data-landing])::after { opacity: 1; scale: 1; }
+  /* Follow the slot sideways, but undo its magnification at the shelf
+     edge. Leave scale free for the independent selection transition. */
+  .ts-tl-host .w-layer > .w-magnify.tiled:not([data-fixed], [data-landing])::after {
+    transform-origin: var(--dock-origin, center bottom);
+    transform: scale(calc(1 / (1 + var(--dock-lift, 0))));
+    /* Once the face covers the slot, leave just the running mark. */
+    --plate-ink: color-mix(in srgb, var(--tilo-accent-ink, var(--tilo-accent))
+      clamp(0%, 100% - 400% * var(--dock-lift, 0), 100%), transparent);
+  }
 }
 @media (hover: hover) and (forced-colors: none) and (prefers-contrast: no-preference) {
   .w-magnify.tiled[data-raised] {

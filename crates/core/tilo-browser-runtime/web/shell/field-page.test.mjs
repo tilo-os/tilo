@@ -5443,6 +5443,55 @@ test('crossing the gap above the shelf keeps the next raised app reachable', asy
   await tab.evaluate('pane.dispose()');
 });
 
+test('the active dock background stays on the shelf and clears a lifted face on every edge', async t => {
+  const tab = await dockFixture(t);
+  await tab.evaluate(`(() => {
+    const ink = document.createElement('canvas').getContext('2d', {willReadFrequently:true});
+    window.selectTile = async (vertical, edge) => {
+      const dock = document.querySelectorAll('.w-chrome-body')[+vertical];
+      dock.dataset.edge = edge;
+      const face = dock.querySelectorAll('.w-magnify')[2];
+      face.style.setProperty('--tilo-accent', 'royalblue');
+      face.dataset.active = '';
+      const box = face.getBoundingClientRect();
+      await Promise.all(face.getAnimations({subtree:true}).map(a => a.finished));
+      window.samplePlate = () => {
+        const plate = getComputedStyle(face, '::after');
+        const raised = face.getBoundingClientRect();
+        ink.clearRect(0,0,1,1);
+        ink.fillStyle = plate.backgroundColor;
+        ink.fillRect(0,0,1,1);
+        const [x,y] = plate.transformOrigin.split(' ').map(parseFloat);
+        return {
+          anchor: vertical ? x / face.offsetWidth : y / face.offsetHeight,
+          alpha: ink.getImageData(0,0,1,1).data[3] * Number(plate.opacity),
+          width: raised.width * new DOMMatrix(plate.transform).a,
+          height: raised.height * new DOMMatrix(plate.transform).d,
+          face: raised.width,
+        };
+      };
+      return {x:box.left+box.width/2, y:box.top+box.height/2};
+    };
+  })()`);
+  for (const edge of ['bottom','top','leading','trailing']) {
+    const vertical = edge === 'leading' || edge === 'trailing';
+    const point = await tab.evaluate('selectTile('+vertical+',"'+edge+'")');
+
+    const rest = await tab.evaluate('samplePlate()');
+    assert.ok(rest.alpha > 0);
+    await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+    await settledDock(tab, vertical);
+    const up = await tab.evaluate('samplePlate()');
+    assert.ok(up.face > rest.face * 1.25 && up.alpha === 0, JSON.stringify({edge,rest,up}));
+    assert.equal(up.anchor, edge === 'bottom' || edge === 'trailing' ? 1 : 0);
+    assert.ok(Math.abs(up.width-rest.width) < .1 && Math.abs(up.height-rest.height) < .1);
+    await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:2, y:2});
+    await settledDock(tab, vertical);
+    const back = await tab.evaluate('samplePlate()');
+    assert.ok(back.alpha >= rest.alpha && Math.abs(back.face-rest.face) < .1);
+  }
+});
+
 test('taskbar selection grows behind the artwork and stays distinct from focus in contrast mode', async t => {
   const tab = await dockFixture(t, undefined, {
     args: ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'],
