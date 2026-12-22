@@ -336,6 +336,14 @@ VERIFY_NOISE = re.compile(
 def check_units() -> None:
     for scope in ("system", "user"):
         units, dangling = enabled_units(scope)
+        # USB-free installs deploy this image independently of the live medium.
+        if scope == "system":
+            if "tilo-staging-reclaim.timer" not in units:
+                bad("the installed OS cannot schedule reclaim of temporary installer space")
+            if not Path("/usr/lib/systemd/system/tilo-staging-reclaim.service").is_file() or not os.access(
+                "/usr/libexec/tilo-staging-reclaim", os.X_OK
+            ):
+                bad("the installed OS lacks the staging reclaim service or its executable")
         if dangling:
             bad(f"{len(dangling)} {scope} units are enabled but not installed", dangling)
         if not units:

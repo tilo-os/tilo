@@ -40,9 +40,6 @@ PLACED_ELSEWHERE = {
     "tilo-installer-setup.service": INSTALLER_MEDIUM,
     "tilo-live-recovery.service": INSTALLER_MEDIUM,
     "tilo-staging-handoff.service": INSTALLER_MEDIUM,
-    "tilo-staging-reclaim.service": INSTALLER_MEDIUM
-    + " (its timer starts it)",
-    "tilo-staging-reclaim.timer": INSTALLER_MEDIUM,
 }
 
 # Units that ask to be started at boot but reach their start without a wants
