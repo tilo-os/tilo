@@ -105,10 +105,15 @@ fn fire(handle: u32, tag: &str) -> Json {
             .to_owned()
     };
     let mut cmd = serde_json::json!({"kind":"fire","key":attr("data-k"),"event":attr("data-ev")});
-    if tag.contains("data-val=\"") {
+    // A NavList handles selection on behalf of its items. Each button supplies
+    // its own value to the shared handler, just as in tilolang-view.mjs.
+    if let Some(name) = ["data-ev-val", "data-val"]
+        .into_iter()
+        .find(|name| tag.contains(&format!("{name}=\"")))
+    {
         cmd.as_object_mut()
             .expect("fire command")
-            .insert("value".to_owned(), Json::String(attr("data-val")));
+            .insert("value".to_owned(), Json::String(attr(name)));
     }
     let res: Json = serde_json::from_str(&tilolang_web::web_act(handle, &cmd.to_string()))
         .expect("event response");
@@ -1145,15 +1150,9 @@ fn the_notebook_can_switch_from_a_document_to_its_pinned_collection() {
     let answer = open(&files, "apps/tl/notes", r#"{"scenario":"a week of notes"}"#);
     assert_eq!(answer["ok"], true, "{}", answer["message"]);
     let page = handle(&answer);
-    let body = answer["body"].as_str().expect("open notebook");
-    let pinned = body
-        .split_once(">Pinned<")
-        .expect("pinned shelf")
-        .0
-        .rsplit('<')
-        .find(|tag| tag.contains("data-ev="))
-        .expect("selectable shelf");
-    let updated = fire(page, pinned);
+    let updated = fire(page, nav_item(&answer, "Pinned"));
+    let pinned = nav_item(&updated, "Pinned");
+    assert!(pinned.contains("aria-current=\"page\""));
     let shown = updated["body"].as_str().expect("collection");
     let list = shown
         .split_once("Pinned notes")
@@ -1161,6 +1160,11 @@ fn the_notebook_can_switch_from_a_document_to_its_pinned_collection() {
         .1;
     assert!(list.contains("Q3 plan") && list.contains("Lentil soup"));
     assert!(!list.contains("Groceries"));
+    let document = fire(page, pinned);
+    assert!(!nav_item(&document, "Pinned").contains("aria-current"));
+    let body = document["body"].as_str().expect("document");
+    assert!(!body.contains("Pinned notes"));
+    assert!(body.contains("Ship the offline editor"));
     tilolang_web::app_close(page);
 }
 
