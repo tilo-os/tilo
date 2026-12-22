@@ -2368,12 +2368,20 @@ textarea.w-input.title[data-single-line] {
    The groups around a section rule already supply its minimum gutters. */
 @container document-page (height > 0px) {
   .w-nav-content[data-kind="document"] > .w-scroll.fill > .w-page[data-layout-page]:only-child {
+    /* The document may have been composed for a larger workspace. Cap
+       its major gaps against the actual pane, including during resize. */
+    --block-gap-limit: clamp(8px, 4cqb - 7px, 18px);
     --section-space: clamp(0px, 5cqb - 20px, 8px);
     padding-block: clamp(10px, 10cqb - 30px, 24px) clamp(10px, 20cqb - 70px, 40px);
     @media (max-width: 768px) {
       padding-block: clamp(10px, 10cqb - 30px, 16px) clamp(10px, 20cqb - 70px, 28px);
     }
-    & .w-col > .w-rule:first-child { margin-block: var(--section-space); }
+    & .w-col > .w-rule:first-child { margin-block: 0; }
+    & .w-disclosure.dense > .w-disclosure-header:has(> .w-disclosure-trail) {
+      padding-block: 0;
+      min-height: 36px;
+    }
+    & .w-disclosure.dense .w-disclosure-title { font-weight: 600; color: var(--tilo-text); }
     & .w-disclosure.dense > .w-disclosure-body:has(> .w-list-row):not(:has(> :not(.w-list-row))) {
       padding-block: min(4px, 2px + var(--section-space)) min(6px, 2px + var(--section-space));
       gap: min(8px, 2px + var(--section-space));
@@ -2433,8 +2441,23 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   & > [aria-level="2"] { font-size: 1.2em; }
   & > div + [role="heading"] { margin-block-start: 1.15em; }
 }
-.w-page[data-layout-page]:has(.w-block-editor) .w-input.title {
-  font-size: clamp(21px, 4.6cqi, 27px); line-height: 1.22;
+.w-page[data-layout-page]:has(.w-block-editor) {
+  --title-size: clamp(21px, 4.6cqi, 27px);
+  & .w-row:has(> textarea.w-input.title) + .w-prose-field > :is(.w-block-editor, .w-block-prose) {
+    padding-block-start: 0;
+  }
+  & .w-input.title { font-size: var(--title-size); line-height: 1.22; }
+  /* Centre the menu on the first line even when the title wraps. */
+  & .w-row:has(> textarea.w-input.title) > .w-menu-wrap > .w-btn.icon-only {
+    height: calc(1.22 * var(--title-size) + 10px);
+    @media (pointer: coarse) {
+      min-height: 44px; width: 44px;
+      margin-block: min(0px, (1.22 * var(--title-size) - 34px) / 2);
+    }
+  }
+  @media (pointer: coarse) {
+    & .w-row:has(> .w-reactions) > .w-menu-wrap > .w-btn { min-height: 44px; }
+  }
 }
 .w-block-editor::placeholder {
   color: var(--tilo-text-tertiary, var(--tilo-text-dim));
@@ -6078,7 +6101,15 @@ button.w-link {
   }
 }
 
-.w-reactions { display: flex; align-items: center; gap: 2px 5px; flex-wrap: wrap; }
+.w-reactions {
+  display: flex; align-items: center; gap: 2px 5px; flex-wrap: wrap; min-width: 0;
+  &:empty { display: none; }
+  & > [data-emoji-picker] {
+    border-radius: 50%; color: var(--tilo-text-dim);
+    &:is(:hover, :focus-visible) { color: var(--tilo-text); }
+    @media (pointer: coarse) { width: 44px; height: 44px; }
+  }
+}
 .w-reaction {
   appearance: none; border: 0; background: transparent; position: relative; isolation: isolate;
   color: var(--tilo-text); border-radius: 999px; padding: 0 10px; min-height: 30px;

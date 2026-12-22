@@ -10390,6 +10390,15 @@ test('the emoji picker targets one live message and never fires on dismissal', a
   assert.deepEqual(await tab.evaluate('picks'), [{kind:'fire',level:'root',event:'pick',key:'react',value:'👍🏾'}]);
   await tab.evaluate(`openPicker();app.setReading('chat',${JSON.stringify(body.replace('data-row="note"', 'data-row="other"'))})`);
   assert.deepEqual(await tab.evaluate('[!!document.querySelector("dialog[open]"),picks.length]'),[false,1]);
+  // A document can reuse the same control and event key across records.
+  const note = id => '<div class="w-reactions"><button data-k="react" data-record="' + id +
+    '" data-ev="toggle" data-emoji-picker>Add reaction</button></div>';
+  await tab.evaluate(`app.setReading('chat',${JSON.stringify(note('draft'))})`);
+  await tab.evaluate(`openPicker();app.setReading('chat',${JSON.stringify(note('published'))})`);
+  assert.deepEqual(await tab.evaluate('[!!document.querySelector("dialog[open]"),picks.length]'),[false,1]);
+  await tab.evaluate(`openPicker();document.querySelector('dialog[open] .w-emoji-btn').click()`);
+  await tab.waitFor('picks.length === 2',{timeout:2000});
+  assert.deepEqual(await tab.evaluate('picks[1]'), {kind:'fire',level:'root',event:'toggle',key:'react',value:'👍'});
   await tab.evaluate('app.dispose()');
 });
 

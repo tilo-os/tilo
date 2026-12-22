@@ -22,6 +22,7 @@ use tilo_ui_base::component::{
 };
 use tilo_ui_base::page_css::{WEB_COMPONENTS_CSS, escape, theme_css};
 use tilo_ui_base::theme::Theme;
+use tilo_ui_base::tokens::Rhythm;
 
 use crate::adapter::{catalogue, component_name, components};
 
@@ -1013,7 +1014,7 @@ impl WebWindow {
                 if let Some(at) = node.props.get("at").and_then(wire_text) {
                     let _ = write!(out, " data-at=\"{}\"", escape(at));
                 }
-                write_layout_style(node, true, out);
+                write_layout_style(node, true, &self.theme, out);
                 out.push('>');
                 for child in &node.children {
                     self.render_node(level, child, out);
@@ -1026,7 +1027,7 @@ impl WebWindow {
                 if let Some(at) = node.props.get("at").and_then(wire_text) {
                     let _ = write!(out, " data-at=\"{}\"", escape(at));
                 }
-                write_layout_style(node, false, out);
+                write_layout_style(node, false, &self.theme, out);
                 out.push('>');
                 for child in &node.children {
                     self.render_row_item(level, child, out);
@@ -1056,7 +1057,7 @@ impl WebWindow {
                     } else if let Some(min) = layout_length(node, "min") {
                         let _ = write!(style, "--grid-min:{min};");
                     }
-                    write_gap(node, &mut style);
+                    write_spacing(node, "gap", &self.theme, &mut style);
                     if !style.is_empty() {
                         let _ = write!(out, " style=\"{style}\"");
                     }
@@ -3327,18 +3328,20 @@ fn layout_length(node: &Node, name: &str) -> Option<String> {
     None
 }
 
-fn write_gap(node: &Node, css: &mut String) {
-    if let Some(gap) = node.props.get("gap").and_then(wire_text) {
-        let px = match gap {
-            "none" => "0",
-            "tight" => "6px",
-            "related" => "10px",
-            "group" => "14px",
-            "section" => "22px",
-            _ => "",
-        };
-        if !px.is_empty() {
-            let _ = write!(css, "gap:{px};");
+// Keep explicit gaps and insets on the native scale. Short documents
+// switch from group to section spacing to leave room for wrapped controls.
+fn write_spacing(node: &Node, name: &str, theme: &Theme, css: &mut String) {
+    if let Some(step) = node
+        .props
+        .get(name)
+        .and_then(wire_text)
+        .and_then(crate::reconcile::named_rhythm)
+    {
+        let px = theme.tokens.spacing.rhythm.get(step);
+        if name == "gap" && matches!(step, Rhythm::Section | Rhythm::Group) {
+            let _ = write!(css, "gap:min({px}px,var(--block-gap-limit,{px}px));");
+        } else {
+            let _ = write!(css, "{name}:{px}px;");
         }
     }
 }
@@ -3354,7 +3357,7 @@ fn fill_weight(node: &Node) -> Option<f64> {
     wire_float(fill).filter(|weight| weight.is_finite() && *weight > 0.0)
 }
 
-fn write_layout_style(node: &Node, is_col: bool, out: &mut String) {
+fn write_layout_style(node: &Node, is_col: bool, theme: &Theme, out: &mut String) {
     let mut css = String::new();
     if let Some(height) = layout_length(node, "height") {
         let _ = write!(css, "height:{height};flex-shrink:0;");
@@ -3396,19 +3399,8 @@ fn write_layout_style(node: &Node, is_col: bool, out: &mut String) {
             let _ = write!(css, "justify-content:{v};");
         }
     }
-    if let Some(pad) = node.props.get("padding").and_then(wire_text) {
-        let px = match pad {
-            "tight" => "6px",
-            "related" => "10px",
-            "group" => "16px",
-            "section" => "24px",
-            _ => "",
-        };
-        if !px.is_empty() {
-            let _ = write!(css, "padding:{px};");
-        }
-    }
-    write_gap(node, &mut css);
+    write_spacing(node, "padding", theme, &mut css);
+    write_spacing(node, "gap", theme, &mut css);
     if !is_col && node.props.get("wrap").and_then(wire_bool) == Some(true) {
         css.push_str("flex-wrap:wrap;");
     }
@@ -3832,6 +3824,31 @@ fn render_ask_overlay(ask: &Ask, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_document_sections_save_space_at_each_ui_scale() {
+        crate::i18n::ensure();
+        let mut window = WebWindow::new((320, 568), Theme::dark());
+        for scale in [1.0, 1.5] {
+            let theme = Theme::dark().with_ui_scale(scale);
+            let spacing = theme.tokens.spacing.rhythm;
+            window.set_theme(theme);
+            let mut blocks = Node::empty("stack", "document");
+            blocks
+                .props
+                .insert("padding".into(), WireVal::text("sibling"));
+            for (name, expected) in [("section", spacing.section), ("group", spacing.group)] {
+                blocks.props.insert("gap".into(), WireVal::text(name));
+                let mut html = String::new();
+                window.render_node(Level::Root, &blocks, &mut html);
+                assert!(html.contains(&format!("gap:min({expected}px,")), "{html}");
+                assert!(
+                    html.contains(&format!("padding:{}px;", spacing.sibling)),
+                    "{html}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn rows_and_columns_share_space_only_when_given_positive_weight() {

@@ -333,15 +333,19 @@ fn length(node: &UiNode, name: &str) -> Option<Length> {
 }
 
 fn rhythm(node: &UiNode, name: &str, default: Rhythm) -> Rhythm {
-    match token(node, name) {
-        Some("none") => Rhythm::None,
-        Some("tight") => Rhythm::Tight,
-        Some("related") => Rhythm::Related,
-        Some("sibling") => Rhythm::Sibling,
-        Some("section") => Rhythm::Section,
-        Some("group") => Rhythm::Group,
-        _ => default,
-    }
+    token(node, name).and_then(named_rhythm).unwrap_or(default)
+}
+
+pub(crate) fn named_rhythm(name: &str) -> Option<Rhythm> {
+    Some(match name {
+        "none" => Rhythm::None,
+        "tight" => Rhythm::Tight,
+        "related" => Rhythm::Related,
+        "sibling" => Rhythm::Sibling,
+        "section" => Rhythm::Section,
+        "group" => Rhythm::Group,
+        _ => return None,
+    })
 }
 
 fn align(node: &UiNode, default: Align) -> Align {

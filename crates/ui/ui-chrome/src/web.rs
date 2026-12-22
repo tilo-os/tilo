@@ -106,29 +106,37 @@ impl WebRender for ReactionStripWidget {
                 names.len()
             );
         }
+        if enabled {
+            emoji_button(None, "toggle", ctx, out);
+        }
         out.push_str("</div>");
     }
 }
 
 impl WebRender for EmojiPickerButton {
     fn render_web(props: EmojiPickerProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
-        let label = props
-            .label
-            .unwrap_or_else(|| tilo_ui_base::i18n::widget_text("emoji-picker-add-reaction"));
-        let _ = write!(
-            out,
-            "<button type=\"button\" class=\"w-btn plain icon-only\" data-emoji-picker aria-haspopup=\"dialog\" aria-label=\"{}\" title=\"{}\"",
-            escape(&label),
-            escape(&label)
-        );
-        ctx.write_key_attr(out);
-        ctx.write_event_attrs("pick", out);
-        let _ = write!(
-            out,
-            ">{}</button>",
-            ctx.icon_svg(tilo_ui_base::icons::Icon::SmilePlus)
-        );
+        emoji_button(props.label, "pick", ctx, out);
     }
+}
+
+fn emoji_button(label: Option<String>, event: &str, ctx: &WebRenderCtx<'_>, out: &mut String) {
+    let label =
+        label.unwrap_or_else(|| tilo_ui_base::i18n::widget_text("emoji-picker-add-reaction"));
+    let _ = write!(
+        out,
+        r#"<button type="button" class="w-btn plain icon-only" data-emoji-picker aria-haspopup="dialog" aria-label="{}" title="{}""#,
+        escape(&label),
+        escape(&label)
+    );
+    ctx.write_key_attr(out);
+    if ctx.has_event(event) {
+        let _ = write!(out, r#" data-a="fire" data-ev="{event}""#);
+    }
+    let _ = write!(
+        out,
+        ">{}</button>",
+        ctx.icon_svg(tilo_ui_base::icons::Icon::SmilePlus)
+    );
 }
 
 impl WebRender for Quote {

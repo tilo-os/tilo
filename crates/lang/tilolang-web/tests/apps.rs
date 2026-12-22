@@ -4519,6 +4519,25 @@ fn chat_message_actions_keep_their_names_and_use_the_shared_icon_face() {
 }
 
 #[test]
+fn a_note_accepts_its_first_reaction_and_can_return_to_none() {
+    let initial = open(
+        &files_json(&app_files()),
+        "apps/tl/notes",
+        r#"{"scenario":"a nested note","width":390,"height":844,"viewerId":"robin","viewerName":"Leo"}"#,
+    );
+    let h = handle(&initial);
+    let picker = button_with_label(initial["body"].as_str().unwrap(), "data-emoji-picker");
+    let added = fire(h, &format!(r#"{picker} data-val="👍🏽""#));
+    let reaction = button_with_label(added["body"].as_str().unwrap(), r#"data-val="👍🏽""#);
+    assert!(reaction.contains(r#"aria-pressed="true""#), "{reaction}");
+    let removed = fire(h, reaction);
+    let body = removed["body"].as_str().unwrap();
+    assert!(!body.contains(r#"data-val="👍🏽""#));
+    assert!(body.contains("data-emoji-picker"));
+    assert!(tilolang_web::app_close(h));
+}
+
+#[test]
 fn chat_reactions_toggle_on_the_message_and_keep_the_other_people() {
     fn party(page: &Json) -> &str {
         page["body"]
