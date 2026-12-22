@@ -56,7 +56,7 @@
         {"do": ["tilo.models", "models", "set-default", {"provider": {"served": "provider.id"}, "model": "fake-model"}]},
         {"must": {"see": ["Ask anything", "Start chat"], "within": 20}},
         {"click_any": [{"prefix": "Start chat"}]},
-        {"must": {"see": ["What can I do for you?", "Assigned work", "Ask your assistant"], "within": 40}},
+        {"must": {"see": ["What can I do for you?", "Assigned work", "Message Assistant"], "within": 40}},
         {"click_any": [{"prefix": "Models & keys"}]},
         {"click_any": [{"prefix": "Manage Fake"}]},
         {"click_any": [{"prefix": "Set API key"}]},
@@ -65,10 +65,10 @@
         {"type": "sk-fake-api-walk"},
         {"press": {"in_window": "Save key"}},
         {"must_not": {"see": [{"prefix": "Save key"}]}},
-        {"click_any": [{"prefix": "Ask a question"}]},
+        {"click_any": [{"prefix": "Main chat"}]},
         {
           "must": {
-            "see": ["What can I do for you?", "Ask your assistant", "fake-model", "Effort: Default"],
+            "see": ["What can I do for you?", "Message Assistant", "fake-model", "Effort: Default"],
             "within": 40
           }
         }
@@ -80,7 +80,7 @@
       "id": "ask",
       "said": "Ask a question: the answer comes from the model",
       "ops": [
-        {"click_any": [{"prefix": "Ask your assistant"}]},
+        {"click_any": [{"prefix": "Message Assistant"}]},
         {"type": "What can you do?"},
         {"key": "Enter"},
         {"must": {"see": ["What can you do?"], "within": 20}},
@@ -92,7 +92,7 @@
       "id": "act",
       "said": "Ask for a task: the assistant makes it in Tasks and answers that it is done",
       "ops": [
-        {"click_any": [{"prefix": "Ask your assistant"}]},
+        {"click_any": [{"prefix": "Message Assistant"}]},
         {"type": "do tilo_do {\"path\": \"so.tilo.tasks#new_task\", \"args\": {\"title\": \"Buy milk\"}}"},
         {"key": "Enter"},
         {"must": {"see": ["[OpenAI fake-model] Done: ok", "Assistant changed Buy milk"], "within": 90}}
@@ -104,7 +104,7 @@
       "id": "custom_view",
       "said": "Ask for a custom live view: the assistant writes a live tilolang view over Tasks and it renders inline",
       "ops": [
-        {"click_any": [{"prefix": "Ask your assistant"}]},
+        {"click_any": [{"prefix": "Message Assistant"}]},
         {"type": "do answer_with_view {\"title\":\"Live Tasks\","},
         {"must": {"see": ["fake-model"], "within": 5}},
         {"type": "\"source\":\"view v(){\\nstack{\\n"},
@@ -125,7 +125,7 @@
       "ops": [
         {"do": ["tilo.models", "models", "set-default", {"provider": {"served": "provider.id"}, "model": "fake-model-pro"}]},
         {"must": {"see": ["fake-model-pro"], "within": 20}},
-        {"click_any": [{"prefix": "Ask your assistant"}]},
+        {"click_any": [{"prefix": "Message Assistant"}]},
         {"type": "do tilo_do {\"path\": \"so.tilo.tasks#new_task\", "},
         {"must": {"see": ["fake-model-pro"], "within": 5}},
         {"type": "\"args\": {\"title\": \"Review Q4\"}}"},
