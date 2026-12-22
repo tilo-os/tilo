@@ -43,8 +43,8 @@ pub struct Builder {
     services: Vec<Box<dyn tilo_service::Service>>,
     /// What stands in front of the shell before the person used it, as a first use does.
     setup: Option<BeforeShell>,
-    /// The tree's apps to install beside the fixture's, by directory under `apps/tl`.
-    extra: Vec<String>,
+    /// Install just the shell and the named app instead of the development collection.
+    only_this_app: bool,
 }
 
 impl Builder {
@@ -57,7 +57,7 @@ impl Builder {
             person: "Ada".to_owned(),
             services: Vec::new(),
             setup: None,
-            extra: Vec::new(),
+            only_this_app: false,
         }
     }
 
@@ -71,7 +71,7 @@ impl Builder {
             person: "Ada".to_owned(),
             services: Vec::new(),
             setup: None,
-            extra: Vec::new(),
+            only_this_app: false,
         }
     }
 
@@ -84,7 +84,7 @@ impl Builder {
             person: "Ada".to_owned(),
             services: Vec::new(),
             setup: None,
-            extra: Vec::new(),
+            only_this_app: false,
         }
     }
 
@@ -103,10 +103,10 @@ impl Builder {
         self
     }
 
-    /// Install the tree's apps `apps` beside the fixture's.
+    /// For a flow that opens one app, build only that app and the shell.
     #[must_use]
-    pub fn installing_beside(mut self, apps: &[&str]) -> Self {
-        self.extra = apps.iter().map(|app| (*app).to_owned()).collect();
+    pub fn only_this_app(mut self) -> Self {
+        self.only_this_app = true;
         self
     }
 
@@ -133,7 +133,7 @@ impl Builder {
         // a link it closes and a call it refuses are explained there.
         crate::common::people::install_log();
         let within = tilo_test_env::hang_bound();
-        let (home, launcher) = home_with_apps(self.app.is_some(), &self.extra);
+        let (home, launcher) = home_with_apps(self.app.as_deref(), self.only_this_app);
         // The store the fixture's apps are installed in: a test that installs a package of its own
         // (a theme's bundle) reads the same store the launcher runs its apps from.
         let store = home.data().join("tilo-apps");
@@ -233,15 +233,15 @@ impl Builder {
 
 /// This computer's home, as a device that installed this tree's apps holds it: the identity its
 /// daemon keeps for the person and certifies this device with, the run's launcher its daemon
-/// starts apps with, and, when `installs`, the store of apps and the runtimes their windows run on,
+/// starts apps with, and, when `app` is named, the store of apps and the runtimes their windows run on,
 /// with the publisher its launcher trusts to run them and its system store lists as its own.
 /// Answers the launcher.
 ///
 /// # Panics
 /// The home cannot be made, a package cannot be installed, or no run built the launcher.
 fn home_with_apps(
-    installs: bool,
-    extra: &[String],
+    app: Option<&str>,
+    only_this_app: bool,
 ) -> (tilo_test_env::TestHome, std::path::PathBuf) {
     let mut home = tilo_test_env::TestHome::new().expect("a home for this computer");
     let identity = home.root().join("identity");
@@ -250,12 +250,13 @@ fn home_with_apps(
         .set(tilo_identity::provisioning::FILE_SECRETS_ENV, "1");
     let launcher = crate::common::launcher_for(&mut home);
     let store = home.data().join("tilo-apps");
-    if !installs {
+    let Some(app) = app else {
         return (home, launcher);
-    }
-    crate::common::dev_apps::install(&store, &home.state().join("tilolang"));
-    for app in extra {
-        crate::common::dev_apps::install_tree_app(app, &store);
+    };
+    if only_this_app {
+        crate::common::dev_apps::install_named(&store, &[super::SHELL, app]);
+    } else {
+        crate::common::dev_apps::install(&store, &home.state().join("tilolang"));
     }
     crate::common::dev_apps::install_runtimes(&home.data().join("tilo-apps/runtimes"));
     home.env().set(

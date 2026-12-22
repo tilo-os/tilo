@@ -238,11 +238,10 @@ const ACCOUNTS: &str = "Connect your accounts";
 
 /// Start with the real launcher and the destination app beside the desktop.
 fn at_the_hand_off(app: &str) -> crate::common::linked::Fixture {
-    let mut fixture =
-        crate::common::linked::Builder::installing(crate::common::linked::DEFAULT_APP)
-            .setup(BeforeShell::Ceremony(Box::new(hand_off())))
-            .installing_beside(&[app])
-            .start();
+    let mut fixture = crate::common::linked::Builder::installing(format!("so.tilo.{app}"))
+        .setup(BeforeShell::Ceremony(Box::new(hand_off())))
+        .only_this_app()
+        .start();
     let session = &mut fixture.session;
     until(session, "the shell's record kept", |session| {
         session.shell_record_kept()

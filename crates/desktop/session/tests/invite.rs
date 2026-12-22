@@ -521,7 +521,7 @@ fn adding_a_device_delivers_the_approved_code_to_settings() {
     use tilo_app_id::apps::SETTINGS;
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut fixture = crate::common::linked::Builder::of(SETTINGS)
-        .installing_beside(&["settings"])
+        .only_this_app()
         .start();
     let session = &mut fixture.session;
     let offers = |session: &Session, name: &str| {
