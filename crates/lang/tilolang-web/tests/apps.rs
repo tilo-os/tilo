@@ -4058,7 +4058,7 @@ fn mail_activates_only_a_thread_in_the_live_inbox() {
         let can_open = html.split(r#"class="w-list-row "#).skip(1).any(|row| {
             row.split_once('>').is_some_and(|(tag, body)| {
                 tag.contains(r#"data-ev="activate""#)
-                    && body.contains(">Measurements</span><span>.txt</span>")
+                    && page_text(body).contains("Measurements.txt")
             })
         });
         assert_eq!(can_open, expanded, "open attachment");
@@ -4081,7 +4081,7 @@ fn mail_activates_only_a_thread_in_the_live_inbox() {
     attachment(&newest, true);
     let closed = press(&newest, "Collapse message");
     attachment(&closed, false);
-    assert!(closed.contains(">Measurements</span><span>.txt</span>"));
+    assert!(page_text(&closed).contains("Measurements.txt"));
     let again = press(&closed, "Expand all");
     assert!(again.contains("another arrangement"));
     attachment(&again, true);
