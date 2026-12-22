@@ -4099,6 +4099,26 @@ class Walk:
             "sidebar_controls": sidebar,
         }
 
+    def op_press_for_new_field(self, value) -> dict:
+        """Wait for the editor to switch resources even when both fields look identical."""
+        field = value["field"]
+
+        def visible_id():
+            target = named_in(targets_of(self.session, [field]), field)
+            if target and drawn(target):
+                return target.get("identity")
+
+        previous = visible_id()
+        self.press_control(value["control"])
+
+        def changed():
+            current = visible_id()
+            return current and current != previous
+
+        until_shown(f"a new {field} after pressing {value['control']}", changed,
+                    self.CLICK_ANY_WITHIN, 0.05)
+        return {"pressed": value["control"], "field": field}
+
     def op_press_any(self, value) -> dict:
         """Press the first of `selectors` the version offers, and say which: a
         step whose control one version draws and the other does not. A control

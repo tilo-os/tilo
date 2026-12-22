@@ -4058,6 +4058,20 @@ class PressingTheControlASelectorNames(unittest.TestCase):
 
 
 class LaunchPress(unittest.TestCase):
+    def test_second_note_waits_for_its_own_title_before_typing(self):
+        from unittest.mock import Mock
+
+        _, spec = walk.load_walk("notes")
+        session = Mock(spec=walk.Session)
+        driver = walk.Walk(spec, "tl", HERE, HERE, session=session)
+        driver.press_control = Mock()
+        old = {"name": "Title", "identity": "a\x1ftitle", "rect": [20, 20, 100, 36]}
+        new = dict(old, identity="b\x1ftitle")
+        session.targets.side_effect = [[old], [old], [], [new]]
+        driver.op_press_for_new_field({"control": "New note", "field": {"doing": "title"}})
+        driver.press_control.assert_called_once_with("New note")
+        self.assertEqual(session.targets.call_count, 4)
+
     def test_new_note_uses_the_first_mapped_frame_and_never_retries_dispatch(self):
         from unittest.mock import Mock
 

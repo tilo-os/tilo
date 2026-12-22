@@ -63,11 +63,10 @@
       "ops": {
         "tl": [
           {
-            "press_any": [
-              {
-                "doing": "new_note"
-              }
-            ]
+            "press_for_new_field": {
+              "control": {"doing": "new_note"},
+              "field": {"doing": "dpj7scfe"}
+            }
           },
           {
             "click_any": [
