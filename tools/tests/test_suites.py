@@ -224,6 +224,19 @@ check = "flows/four-devices"
             self.assertTrue(any("is not a check t.toml runs for a change" in problem
                                 for problem in problems), problems)
 
+    def test_matrix_rows_keep_their_fields_together(self):
+        check = {
+            "name": "{kind}/{job}-{arch}",
+            "matrix": {
+                "arch": ["aarch64", "x86_64"],
+                "kind": [{"kind": "medium", "job": "cycle"}, {"kind": "release", "job": "sign"}],
+            },
+        }
+        self.assertEqual(suites.instances(ROOT, check), {
+            check["name"], "medium/cycle-aarch64", "medium/cycle-x86_64",
+            "release/sign-aarch64", "release/sign-x86_64",
+        })
+
     def test_an_unrequired_suite_names_the_t_check_that_executes_it(self):
         manifest = MANIFEST.replace('reason = "boots a VM"',
                                     'reason = "boots a VM"\ncheck = "vm"')

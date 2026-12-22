@@ -423,20 +423,23 @@ def instances(root: Path, check: dict) -> set[str]:
     matrix = check.get("matrix")
     if not isinstance(matrix, dict):
         return names
-    values: dict[str, tuple[str, ...]] = {}
+    axes: list[list[dict[str, str]]] = []
     for key, value in matrix.items():
         if key == "set":
             continue
-        if isinstance(value, list) and value and all(isinstance(item, str) for item in value):
-            values[key] = tuple(value)
-        elif isinstance(value, dict) and {"from_toml", "key"} <= set(value):
+        if isinstance(value, dict) and {"from_toml", "key"} <= set(value):
             source = tomllib.loads((root / value["from_toml"]).read_text(encoding="utf-8"))
-            values[key] = tuple(
-                entry[value["key"]] for entry in source.get(value["key"], [])
-                if isinstance(entry, dict) and isinstance(entry.get(value["key"]), str))
-    for combination in itertools.product(*values.values()):
+            value = [entry[value["key"]] for entry in source.get(value["key"], [])
+                     if isinstance(entry, dict) and isinstance(entry.get(value["key"]), str)]
+        if isinstance(value, list) and value:
+            # A table is one choice. Its fields travel together across the
+            # product with other axes (e.g. a job and its matching bundle).
+            axes.append([{key: item} if isinstance(item, str) else item
+                         for item in value if isinstance(item, (str, dict))])
+    for combination in itertools.product(*axes):
+        fields = {key: value for row in combination for key, value in row.items()}
         try:
-            names.add(name.format(**dict(zip(values, combination))))
+            names.add(name.format(**fields))
         except (KeyError, IndexError):
             continue
     return names
