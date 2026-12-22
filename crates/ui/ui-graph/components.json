@@ -11691,7 +11691,7 @@
         },
         {
           "name": "edge",
-          "doc": "The screen edge the body stands on.",
+          "doc": "The screen edge this body occupies. Omit for an inline panel or a preview that takes no desktop space.",
           "type": {
             "option": {
               "choice": {

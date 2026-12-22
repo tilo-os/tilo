@@ -1673,15 +1673,18 @@ fn the_room_a_widget_rests_in_is_what_the_bar_and_dock_left() {
         (room.width - 1280.0).abs() < 0.5,
         "nothing narrows the room across the display: {room:?}"
     );
-    // Every node the bar names — its body and the run it holds — stands above the room.
-    let bar = part.control_bounds_all("Top bar");
-    assert!(!bar.is_empty(), "the bar stands across the top");
-    for (_, y, _, height) in bar {
-        assert!(
-            room.y + 0.5 >= y + height,
-            "the bar's band comes off the top: {room:?}, with the bar at {y}+{height}"
-        );
-    }
+    // The start card uses a chrome body too, but it lives inside the
+    // workspace. The room must begin exactly where the actual bar ends.
+    let bottom = part
+        .control_bounds_all("Top bar")
+        .into_iter()
+        .map(|(_, y, _, height)| y + height)
+        .reduce(f64::max)
+        .expect("the bar stands across the top");
+    assert!(
+        (room.y - bottom).abs() < 0.5,
+        "empty workspace: {room:?}, bar ends at {bottom}"
+    );
     // The dock's body takes the display's foot: the room ends at its top edge.
     let dock = part.control_bounds_all("Dock");
     let docks_top = dock
@@ -2654,6 +2657,7 @@ fn a_float_covers_the_windows_under_it_once_its_window_fills_it() {
 /// are checked against their own setting, so one choice never moves the other.
 #[test]
 fn the_bar_and_dock_follow_the_sizes_the_settings_choose() {
+    let _settled = tilo_ui_base::motion::testing::settled();
     let (mut part, _link) = part();
     // The tallest node the body names is the body: the chrome's own ground, not the run it holds.
     let height = |part: &mut ShellPart, name: &str| {
@@ -2679,6 +2683,20 @@ fn the_bar_and_dock_follow_the_sizes_the_settings_choose() {
         let below = f64::from(display_height) - (y + height);
         height + above.min(below).max(0.0)
     };
+    let choose = |part: &mut ShellPart, bar: &str, dock: &str| {
+        part.run_action("set_bar_size", vec![serde_json::json!(bar)])
+            .unwrap_or_else(|why| panic!("set the bar size: {why}"));
+        part.run_action("set_dock_size", vec![serde_json::json!(dock)])
+            .unwrap_or_else(|why| panic!("set the dock size: {why}"));
+        for _ in 0..4 {
+            part.prepare_frame();
+            part.draw();
+        }
+    };
+
+    // The default dock is already large. Measure both directions from
+    // regular, after the controls have finished their size transitions.
+    choose(&mut part, "regular", "regular");
     let bar = height(&mut part, "Top bar");
     let dock = height(&mut part, "Dock");
     let (bar_band, dock_band) = part.bands().expect("the part measured its chrome");
@@ -2692,16 +2710,6 @@ fn the_bar_and_dock_follow_the_sizes_the_settings_choose() {
         "the band the session measures is the dock's room, its inset included: {dock_band} against {}",
         room(&mut part, "Dock")
     );
-
-    let choose = |part: &mut ShellPart, bar: &str, dock: &str| {
-        part.run_action("set_bar_size", vec![serde_json::json!(bar)])
-            .unwrap_or_else(|why| panic!("set the bar size: {why}"));
-        part.run_action("set_dock_size", vec![serde_json::json!(dock)])
-            .unwrap_or_else(|why| panic!("set the dock size: {why}"));
-        for _ in 0..4 {
-            part.prepare_frame();
-        }
-    };
 
     choose(&mut part, "large", "small");
     let large_bar = height(&mut part, "Top bar");

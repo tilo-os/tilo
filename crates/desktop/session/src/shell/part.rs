@@ -2183,7 +2183,13 @@ fn collect_chrome(
     widget: &dyn tilo_ui_base::widget::Widget,
     out: &mut Vec<tilo_device_surfaces::room::Chrome>,
 ) {
-    if widget.name() == "Chrome" {
+    // Inline start cards and editor samples use the same material as the
+    // bars. Only bodies placed on a screen edge take space from the desktop.
+    if let Some(body) = widget
+        .as_any()
+        .and_then(|value| value.downcast_ref::<tilo_ui_window_widgets::ChromeBody>())
+        && body.occupies_edge()
+    {
         let rect = widget.get_rect();
         if rect.width() > 0.0 && rect.height() > 0.0 {
             out.push(tilo_device_surfaces::room::Chrome {

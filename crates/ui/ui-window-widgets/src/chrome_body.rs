@@ -66,7 +66,7 @@ pub struct ChromeProps {
     pub name: Option<String>,
     /// How the body sits in its edge: edge to edge and square (the default), or an inset, rounded body.
     pub shape: Option<ChromeShape>,
-    /// The screen edge the body stands on.
+    /// The screen edge this body occupies. Omit for an inline panel or a preview that takes no desktop space.
     pub edge: Option<ChromeEdge>,
     /// What the body is made of: the theme's bar body (the default), the theme's glass, or that glass made
     /// calm.
@@ -92,6 +92,7 @@ pub struct ChromeBody {
     name: Option<String>,
     shape: ChromeShape,
     edge: ChromeEdge,
+    on_edge: bool,
     material: ChromeMaterial,
     /// The ground a floating body covers.
     over: ChromeGround,
@@ -160,6 +161,7 @@ impl Described for ChromeBody {
             name,
             shape,
             edge: edge.unwrap_or_default(),
+            on_edge: edge.is_some(),
             material: material.unwrap_or_default(),
             over: over.unwrap_or_default(),
             reserve,
@@ -202,6 +204,10 @@ impl Described for ChromeBody {
         // body again around what it holds when the shape changes.
         if shape != self.shape {
             return false;
+        }
+        if self.on_edge != props.edge.is_some() {
+            self.on_edge = props.edge.is_some();
+            tilo_ui_base::widget::note_layout_moved();
         }
         let edge = props.edge.unwrap_or_default();
         let material = props.material.unwrap_or_default();
@@ -286,6 +292,13 @@ fn overflows(tree: &TaffyTree<()>, node: NodeId, edge: ChromeEdge, room: f32) ->
 }
 
 impl ChromeBody {
+    /// Whether this body occupies a screen edge. Inline panels share the
+    /// same materials and default paint direction without reserving space.
+    #[must_use]
+    pub fn occupies_edge(&self) -> bool {
+        self.on_edge
+    }
+
     fn draw_controls(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
         let (scene, transform, text, theme, env) = ctx.parts();
         // What the body holds stands on the body's own ground: a control's hover plate and its
