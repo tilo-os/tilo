@@ -13,6 +13,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -89,6 +90,22 @@ class HardwareProfileTest(unittest.TestCase):
                 changed = subprocess.run(command, text=True, capture_output=True)
                 self.assertNotEqual(changed.returncode, 0)
                 self.assertIn("SHA-256", changed.stderr)
+
+    def test_collector_is_reproducible_outside_the_build_checkout(self):
+        profile = "x1e80100-dell-latitude-7455"
+        first = stage_board_firmware.make_collector(profile, self.work)
+        copy = self.work / "second checkout"
+        copy.mkdir()
+        script = copy / "stage_board_firmware.py"
+        source = Path(stage_board_firmware.__file__).read_text(encoding="utf-8")
+        script.write_text(source, encoding="utf-8", newline="\r\n")
+        os.utime(script, (946684800, 946684800))
+        with patch.object(stage_board_firmware, "__file__", str(script)):
+            second = stage_board_firmware.make_collector(profile, copy)
+        self.assertEqual(first.read_bytes(), second.read_bytes())
+        with zipfile.ZipFile(first) as archive:
+            self.assertCountEqual(archive.namelist(), ["__main__.py", "stage_board_firmware.py"])
+            self.assertEqual(archive.read("stage_board_firmware.py"), source.encode("utf-8"))
 
     def test_transfer_from_driver_export_only_includes_the_selected_profile(self):
         profile = "x1e80100-dell-latitude-7455"

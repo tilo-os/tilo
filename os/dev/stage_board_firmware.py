@@ -145,11 +145,16 @@ def collect(profile: str, names: tuple[str, ...]):
 def make_collector(profile: str, root: Path) -> Path:
     names = required_files(profile)
     path = root / f"collect-{profile}.pyz"
-    # Include only the selector and the validated basenames, never an export.
+    # A local build must match the published collector byte for byte, even
+    # after checkout on a different OS. Never pack the checkout or an export.
+    selector = Path(__file__).read_text(encoding="utf-8")
+    entry = f"from stage_board_firmware import collect\ncollect({profile!r}, {names!r})\n"
     with zipfile.ZipFile(path, "x") as archive:
-        archive.write(__file__, "stage_board_firmware.py")
-        archive.writestr("__main__.py", "from stage_board_firmware import collect\n"
-                                        f"collect({profile!r}, {names!r})\n")
+        for name, source in (("stage_board_firmware.py", selector), ("__main__.py", entry)):
+            member = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            member.create_system = 3  # Unix, including on a Windows builder.
+            member.external_attr = (stat.S_IFREG | 0o644) << 16
+            archive.writestr(member, source.encode("utf-8"))
     return path
 
 

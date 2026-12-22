@@ -595,18 +595,32 @@ Choose the exact model in the table, including screen size and panel.
 The collector uses this choice. It cannot identify a laptop by its driver
 filenames. Keep the files and the resulting image private.
 
-On the private ARM64 builder, set the profile once in the Tilo checkout.
+On the laptop, open the [model picker](https://tilo.so/docs/install/), choose
+your laptop and expand **Building a test image?** Download the collector into
+an empty private folder outside any cloud sync service. It contains Python
+source code and a list of filenames, with no firmware.
+
+You can also build the same collector from the linked Tilo revision on your
+private ARM64 builder. Set the profile there for the build steps below.
 For example, for a Latitude 7455, run
 
 ```sh
 export TILO_HARDWARE_PROFILE=x1e80100-dell-latitude-7455
 python3 os/dev/stage_board_firmware.py "$TILO_HARDWARE_PROFILE" --collector --output-dir ..
+sha256sum "../collect-$TILO_HARDWARE_PROFILE.pyz"
 ```
 
-Copy the resulting `collect-x1e80100-dell-latitude-7455.pyz` into an empty
-private folder on that laptop. Use only a collector from your own builder.
-With Python 3.11 or later installed, open a regular PowerShell window in
-that folder and run
+If you built your own collector, copy the resulting archive to the laptop.
+The commands below use the Latitude example. Substitute your exact filename.
+
+With Python 3.11 or later installed, open a regular PowerShell window in that
+folder. Compare the hash with your own build or the one shown for your model.
+
+```powershell
+Get-FileHash .\collect-x1e80100-dell-latitude-7455.pyz -Algorithm SHA256
+```
+
+If the hashes differ, stop. Otherwise run
 
 ```powershell
 py -3 -I .\collect-x1e80100-dell-latitude-7455.pyz
