@@ -875,7 +875,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
         existing.dataset.record === next.dataset.record && existing.dataset.k === next.dataset.k) continue;
     // The dialogue pass below updates this after patching the prose. Avoid
     // invalidating every short byline twice as the latest answer streams.
-    if (attr === 'data-brief' && next.matches('.w-row:has(> button[data-icon="reply"])')) continue;
+    if (attr === 'data-brief' && next.matches('.w-hover-toolbar, .w-row:has(> button[data-icon="reply"])')) continue;
     if (attr === 'data-copied' && next.dataset.icon === 'copy' && existing.dataset.k === next.dataset.k) continue;
     if (attr === 'disabled' && existing.classList.contains('w-tool-page')) continue;
     if (attr === 'data-pin-first' && next.classList.contains('w-table-wrap')) continue;
@@ -10452,6 +10452,13 @@ export function mountTilolangApp({
           row.toggleAttribute('data-brief', plain && head.matches('.w-msg-head') && body.matches('.w-reading') &&
             body.childElementCount <= 3 && !body.querySelector('pre, table, img, li, br') &&
             body.textContent.length <= 240);
+        } else if (row.matches('.w-hover-toolbar')) {
+          // Leave long prompts and rich content the full reading width.
+          const body = row.parentElement.querySelector(':scope > .w-reading');
+          row.toggleAttribute('data-brief', row.parentElement.matches('[data-mine="1"]:not([data-agent])') &&
+            body?.childElementCount === 1 &&
+            body.firstElementChild.matches('p') && !body.querySelector('br, img, code') &&
+            body.textContent.length <= 160);
         }
         messageStop(row);
       }

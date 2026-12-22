@@ -4834,6 +4834,7 @@ button.w-change-mark {
       & > .w-reading {
         align-self: auto; min-width: 0; max-width: min(100% - 46px, 36rem);
       }
+      &:has(> .w-hover-toolbar[data-brief]) > .w-reading > p { text-wrap: balance; }
       & > .w-hover-toolbar:not([popover]) { display: none; }
       /* Keep a short question and its actions on one line. Give long
          questions their full measure before wrapping the tools below. */
@@ -4867,6 +4868,40 @@ button.w-change-mark {
             margin-inline: calc(var(--stamp-room) + 10px) 12px;
             max-width: calc(100% - var(--stamp-room) - 22px);
             border: 0; box-shadow: none; padding: 0; background: transparent;
+          }
+          /* Six actions and the clock can cost a whole empty line under
+             a two-line prompt. Put the clock below the tools, keeping
+             both in place as hover and keyboard focus reveal them. */
+          @container conversation (width >= 540px) {
+            &:has(> .w-hover-toolbar[data-brief]:not([popover]) > :nth-child(4)) {
+              display: grid;
+              grid-template-columns: fit-content(34%) minmax(0, max-content);
+              grid-template-rows: auto auto;
+              justify-content: end;
+              gap: 0 14px;
+              & > .w-reading {
+                grid-area: 1 / 2 / 3;
+                width: auto;
+                max-width: min(100%, 36rem);
+              }
+              & > .w-hover-toolbar:not([popover]) {
+                grid-area: 1 / 1;
+                place-self: end;
+                margin: 0;
+                max-width: 100%;
+              }
+              & .w-msg-time {
+                grid-area: 2 / 1;
+                place-self: start end;
+                margin: 0 6px;
+                @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+                  .w-msg:not(:focus-within) & {
+                    transition: opacity var(--tilo-fade, 110ms) ease, translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out);
+                  }
+                  .w-msg:not(:hover, :focus-within) & { translate: 0 3px; }
+                }
+              }
+            }
           }
         }
       }

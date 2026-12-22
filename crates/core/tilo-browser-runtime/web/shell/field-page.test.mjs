@@ -10318,13 +10318,15 @@ test('own prompts fit desktop actions beside short questions and keep the touch 
   const more = '<button class="w-btn icon-only w-msg-more">More</button>';
   const time = '<time class="w-msg-time" title="Oct 29, 10:00 AM">10:00 AM</time>';
   const body = '<div class="w-vlist" data-page-column data-dialogue="1">' +
-    ['first', 'next', 'other'].map(id => `<div class="w-list-item w-msg${id === 'next' ? ' grouped' : ''}"
+    ['first', 'next', 'other', 'question'].map(id => `<div class="w-list-item w-msg${id === 'next' ? ' grouped' : ''}"
       data-k="${id}" ${id === 'other' ? '' : 'data-mine="1"'}>
       ${id === 'next' ? time.replace('w-msg-time', 'w-msg-time grouped-time') + more :
         '<div class="w-msg-head"><span class="w-msg-author">Ada</span>' + time + more + '</div>'}
-      <article class="w-reading"><p>${id === 'first' ? 'Long prompt. '.repeat(60) : id}</p></article>
+      <article class="w-reading"><p>${id === 'first' ? 'Long prompt. '.repeat(60) :
+        id === 'question' ? 'Has the release plan changed since Monday? Please check the team chat too.' : id}</p></article>
       <div class="w-hover-toolbar"><button class="w-btn icon-only" data-k="reply-${id}"
-        data-ev="press" aria-label="Reply"></button></div><div class="w-part"></div></div>`).join('') + '</div>';
+        data-ev="press" aria-label="Reply"></button>${id === 'question' ? ['Copy','Fork','Edit','Pin','Delete'].map(label =>
+          `<button class="w-btn icon-only" aria-label="${label}"></button>`).join('') : ''}</div><div class="w-part"></div></div>`).join('') + '</div>';
   const tab = await fixture(t, `
     export default function init() {}
     export function web_open_app(){return JSON.stringify({ok:true,handle:1,body:${JSON.stringify(body)}})}
@@ -10339,11 +10341,21 @@ test('own prompts fit desktop actions beside short questions and keep the touch 
     await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
       appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
     const list = document.querySelector('.w-vlist');
-    const [first, next, other] = list.children;
+    const [first, next, other, question] = list.children;
     const rect = (row, sel) => row.querySelector(sel).getBoundingClientRect();
     list.style.cssText = 'width:640px;height:220px;overflow:auto';
     const desktop = ['ltr','rtl'].every(dir => {
       list.dir = dir;
+      const prompt = rect(question, 'article');
+      const height = question.offsetHeight;
+      const actions = question.querySelector('.w-hover-toolbar');
+      actions.lastElementChild.focus({preventScroll:true});
+      const tools = actions.getBoundingClientRect(), stamp = rect(question, 'time');
+      if (tools.bottom > stamp.top || stamp.bottom > prompt.bottom ||
+          tools.top < prompt.top || height !== question.offsetHeight ||
+          Math.abs(height - prompt.height) > 1 || prompt.left !== rect(question, 'article').left ||
+          ![tools, stamp].every(r => r.right <= prompt.left || r.left >= prompt.right) ||
+          actions.scrollWidth > actions.clientWidth) return false;
       return [first, next].every(row => {
         const before = rect(row,'.w-reading');
         const action = row.querySelector('.w-hover-toolbar button');
