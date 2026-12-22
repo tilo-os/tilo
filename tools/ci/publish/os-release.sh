@@ -223,7 +223,10 @@ cmd_inventory() {
   fi
   RUNNER_TEMP=$syft GITHUB_PATH=$syft/path TILO_ASSET_OFFLINE=1 bash os/dev/install-cached-syft.sh >/dev/null
   echo "Scanning the installed $arch image $digest for the SPDX inventory"
-  SYFT_CHECK_FOR_APP_UPDATE=false SYFT_PARALLELISM=2 "$syft/tilo-syft-tools/syft" -q \
+  # A full board scan can exceed 50 GiB and force a retry. Give Go a
+  # soft target for Syft alone, leaving room for the inventory graph.
+  GOMEMLIMIT=${GOMEMLIMIT:-36GiB} SYFT_CHECK_FOR_APP_UPDATE=false SYFT_PARALLELISM=2 \
+    "$syft/tilo-syft-tools/syft" -q \
     "oci-archive:$out/image.oci.tar" --output "spdx-json=$scratch/sbom.json"
   # Normalize Syft's per-run clock and namespace to the image.
   jq -e --arg digest "$digest" --arg created "$(date -u -d "@$epoch" +%Y-%m-%dT%H:%M:%SZ)" '
