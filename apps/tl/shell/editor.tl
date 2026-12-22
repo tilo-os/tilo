@@ -721,40 +721,13 @@ view shortcut_tools(
         }
     }
     if at >= 0 {
-        row(align: .center, gap: .related, wrap: true) {
-            if not narrow {
-                ui.Text("Position", role: .label)
-            }
-            spacer
-            row(align: .center, gap: .related, fill: 0) {
-                ui.Button(
-                    "Move earlier",
-                    icon: if side { .arrow_up } else { .arrow_left },
-                    icon_only: true,
-                    enabled: at > 0,
-                    description: if at == 0 { "Already first" } else { "Move earlier" },
-                ) {
-                    on press: if let d = extra {
-                        arrange_shortcut(d, item, at - 1)
-                    } else { place_item(s, item, at - 1) }
-                }
-                ui.Text("{at + 1} / {keys.len()}", role: .caption, numeric: true)
-                ui.Button(
-                    "Move later",
-                    icon: if side { .arrow_down } else { .arrow_right },
-                    icon_only: true,
-                    enabled: at + 1 < keys.len(),
-                    description: if at + 1 == keys.len() { "Already last" } else { "Move later" },
-                ) {
-                    on press: if let d = extra {
-                        arrange_shortcut(d, item, at + 1)
-                    } else { place_item(s, item, at + 1) }
-                }
-            }
-            if narrow {
-                spacer
-            }
-        }
+        let earlier = if let d = extra {
+            arrange_shortcut(d, item, at - 1)
+        } else { place_item(s, item, at - 1) }
+        let later = if let d = extra {
+            arrange_shortcut(d, item, at + 1)
+        } else { place_item(s, item, at + 1) }
+        item_position(at, keys.len(), side, narrow, earlier, later)
         if item.key != "launcher" {
             ui.ToggleGroup(caption: "Badge", fill: true) {
                 for style in cases(DockBadge) {
@@ -975,6 +948,65 @@ fn inspected_shortcut(s: Shell, extra: Option<ExtraDock>, key: Text) -> Option<D
     }
 }
 
+view item_position(at: Int, total: Int, side: Bool, narrow: Bool, earlier: Action, later: Action) {
+    row(align: .center, gap: .related, wrap: true) {
+        if not narrow {
+            ui.Text("Position", role: .label)
+        }
+        spacer
+        row(align: .center, gap: .related, fill: 0) {
+            ui.Button(
+                "Move earlier",
+                icon: if side { .arrow_up } else { .arrow_left },
+                icon_only: true,
+                enabled: at > 0,
+                description: if at == 0 { "Already first" } else { "Move earlier" },
+            ) {
+                on press: earlier
+            }
+            ui.Text("{at + 1} / {total}", role: .caption, numeric: true)
+            ui.Button(
+                "Move later",
+                icon: if side { .arrow_down } else { .arrow_right },
+                icon_only: true,
+                enabled: at + 1 < total,
+                description: if at + 1 == total { "Already last" } else { "Move later" },
+            ) {
+                on press: later
+            }
+        }
+        if narrow {
+            spacer
+        }
+    }
+}
+
+/// Resolve each neighbour in the visible order. Crossing a hidden item
+/// alone would leave the live bar still after a press.
+view bar_item_tools(s: Shell, part: BarPart, page: State<Int>) {
+    let keys = s.bar_parts.map(p -> p.id())
+    let visible = s.bar_parts.filter(p -> p.shown or p == part).map(p -> p.id())
+    let at = visible.index_of(part.id()) ?? 0
+    row(align: .center, gap: .related) {
+        ui.Button("Items", icon: .arrow_left, role: .plain) {
+            on press: edit_desktop(s, "bar").then(set(page, 1))
+        }
+    }
+    part_row(s, part)
+    if part.shown {
+        let previous = keys.index_of(visible.at(at - 1) ?? "") ?? 0
+        let next = keys.index_of(visible.at(at + 1) ?? "") ?? keys.len() - 1
+        item_position(
+            at,
+            visible.len(),
+            false,
+            space.compact,
+            place_part(s, part, previous),
+            place_part(s, part, next),
+        )
+    }
+}
+
 view edit_panel(
     s: Shell,
     compact: Bool,
@@ -1018,6 +1050,9 @@ view edit_panel(
     let picked = if dock_selected {
         inspected_shortcut(s, selected, s.editing_shortcut)
     } else { .none }
+    let bar_item = if s.editing == "bar" {
+        s.bar_parts.find(p -> p.id() == s.editing_shortcut)
+    } else { .none }
     let choosing = dock_selected and s.choosing_shortcuts
     let styling = dock_selected and not choosing and picked == .none and dock_page == 0
     let columns = if width >= 32.0 + 21.0 * space.rem {
@@ -1040,6 +1075,10 @@ view edit_panel(
         // Selecting a tile never changes the number of rows.
         let rows = ((device.apps.installed.len() + 1).to_float() / columns.to_float()).ceil()
         room.min(rows.to_float() * 8.0 * space.rem)
+    } else if let part = bar_item {
+        let rows = if part.shown { 3.0 } else { 2.0 }
+        let pitch = if compact { 56.0 } else { 40.0 }
+        room.min(rows * pitch * (space.rem / 14.0).max(1.0))
     } else if picked != .none {
         let height = if compact { 168.0 } else { 160.0 }
         let badge = if picked?.key != .some("launcher") { 72.0 } else { 0.0 }
@@ -1060,7 +1099,9 @@ view edit_panel(
             previewing
         } else { "dock" }
         // A removed dock must never select a same-named item on the primary dock.
-        let shortcut = if resume == previewing {
+        let shortcut = if resume == "bar" {
+            s.bar_parts.find(p -> p.id() == preview_shortcut)?.id() ?? ""
+        } else if resume == previewing {
             inspected_shortcut(s, s.docks.find(d -> d.id() == resume), preview_shortcut)?.key ?? ""
         } else { "" }
         stack(gap: .none) {
@@ -1120,7 +1161,7 @@ view edit_panel(
                             } else if let d = selected { d.id() } else { s.id() }
                             editor_handle(s, s.editing, address, active)
                         }
-                        let preview = set(preview_shortcut, picked?.key ?? "")
+                        let preview = set(preview_shortcut, bar_item?.id() ?? picked?.key ?? "")
                             .then(set(preview_picker, choosing))
                             .then(set(previewing, s.editing))
                             .then(finish_editing(s))
@@ -1249,7 +1290,7 @@ view edit_panel(
                                     )
                                 }
                             }
-                        } else if s.editing == "bar" {
+                        } else if s.editing == "bar" and bar_item == .none {
                             ui.ViewTabs(label: "Top bar", selected: bar_page) {
                                 ui.Segment("Style")
                                 ui.Segment("Items")
@@ -1272,7 +1313,7 @@ view edit_panel(
                                 } else if dock_selected {
                                     "{s.editing}/{dock_page}/{s.editing_shortcut}"
                                 } else if s.editing == "bar" {
-                                    "bar/{bar_page}"
+                                    "bar/{bar_page}/{s.editing_shortcut}"
                                 } else { s.editing },
                                 motion: .brisk,
                                 fill,
@@ -1290,6 +1331,8 @@ view edit_panel(
                                                 columns,
                                                 if filterable { app_filter } else { "" },
                                             )
+                                        } else if let part = bar_item {
+                                            bar_item_tools(s, part, bar_page)
                                         } else if let item = picked {
                                             let keys = saved_shortcuts(s, selected).map(i -> i.key)
                                             shortcut_tools(s, item, selected, keys, compact, width)

@@ -1422,7 +1422,7 @@ view clock_or_news(compact: Bool, narrow: Bool, notifications: Bool, tight_tray:
         and (device.notifications.quiet ?? "") == "" {
         person_menu(tray: true)
     } else if notifications {
-        bell(combined and not tight_tray)
+        bell(combined and not tight_tray, "")
         person_menu(false)
     }
 }

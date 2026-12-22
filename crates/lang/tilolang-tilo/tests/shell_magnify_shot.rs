@@ -1795,6 +1795,13 @@ fn editing_bar_items_keeps_the_dock_page_and_updates_the_live_menus() {
         shell
             .harness
             .render_png(&out.join(format!("editor-bar-style-{name}.png")));
+        move_live_app_menus(&mut shell, name);
+        shell.press("Preview");
+        settle(&mut shell);
+        assert!(menus(&shell) && !shell.shows("Move later"));
+        shell.press("Edit desktop");
+        settle(&mut shell);
+        assert!(shell.shows("App menus") && shell.shows("Move later"));
         shell.press("Items");
         settle(&mut shell);
         assert!(!shell.shows("Bar edge") && shell.shows("App menus"));
@@ -1830,6 +1837,39 @@ fn editing_bar_items_keeps_the_dock_page_and_updates_the_live_menus() {
         toggle(&mut shell, "App menus");
         assert!(menus(&shell));
     }
+}
+
+fn move_live_app_menus(shell: &mut StagedWindow, name: &str) {
+    // The live titles select their group without opening app commands.
+    // Move over the gap past hidden items, then restore the original order.
+    let file = |shell: &StagedWindow| {
+        shell
+            .accessible()
+            .iter()
+            .find_map(|node| {
+                node.bounds
+                    .filter(|b| node.name.as_deref() == Some("File") && b.y0 < 60.0)
+            })
+            .expect("live File menu")
+    };
+    let start = file(shell).to_rect();
+    shell.harness.click_at(start.center().x, start.center().y);
+    shell.exchange();
+    settle(shell);
+    assert!(
+        shell.shows("App menus") && shell.shows("Move later"),
+        "{:?}",
+        shell.said()
+    );
+    shell
+        .harness
+        .render_png(&captures().join(format!("editor-bar-selection-{name}.png")));
+    shell.press("Move later");
+    settle(shell);
+    assert!(file(shell).x0 > start.x0 + 100.0);
+    shell.press("Move earlier");
+    settle(shell);
+    assert!((file(shell).x0 - start.x0).abs() < 1.0);
 }
 
 /// The inspector leaves the right edge free for drop destinations.

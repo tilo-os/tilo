@@ -232,7 +232,7 @@ view bar(shared: Option<LayoutStrip>) {
                 network_status()
                 battery_status(true)
             }
-            bell(false)
+            bell(false, "")
             person_menu(false)
         }
     } else {
@@ -497,7 +497,7 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool, sharing: B
         // The canvas's bar: the notices and the person, whose menu holds the style and the
         // workspaces the canvas does not keep on its bar.
         row(gap: .related, align: .center) {
-            bell(false)
+            bell(false, "")
             person_menu(false)
         }
     } else if part.kind == .status {
@@ -582,7 +582,7 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool, sharing: B
             }
             network_status()
             battery_status(compact or crowded)
-            bell(false)
+            bell(false, "")
             // The person's own face opens their own card: their name, status and colour, their
             // devices, pairing a new one and Settings. A question put to them shows as its dot
             // here, and their card is where it is asked properly; a person the session has not
@@ -1194,7 +1194,7 @@ view battery_status(compact: Bool) {
 /// The count is the button's own (`count:`): it stands on the bell's top trailing corner and
 /// wholly inside the button's face, so the bar's own edge never cuts it and it covers neither
 /// the bell nor the control beside it.
-view bell(with_time: Bool) {
+view bell(with_time: Bool, editing: Text) {
     let quiet = (device.notifications.quiet ?? "") != ""
     let name = if quiet { "Notifications silenced" } else { "Notifications" }
     let waiting = unread()
@@ -1216,7 +1216,14 @@ view bell(with_time: Bool) {
             .small
         } else if shell.bar_size == .large { .large } else { .regular },
         count: waiting + asked,
+        toggled: if editing != "" {
+            shell.editing == "bar" and shell.editing_shortcut == editing
+        },
     ) {
-        on press: device.show_surface(device.overlays, surface: "centre")
+        on press: if editing != "" {
+            edit_desktop(shell, "bar", editing)
+        } else {
+            device.show_surface(device.overlays, surface: "centre")
+        }
     }
 }

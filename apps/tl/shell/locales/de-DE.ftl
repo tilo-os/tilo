@@ -1184,6 +1184,8 @@ d-u55srubm = Aktionsleiste
 d-cijhlzxf = Fensterbefehle
     .w-close = Schließen
 
+d-jigh3rgs = Symbol in der Leiste
+
 d-yx7doxgr = Traditionelle Leiste
     .w-window = Fenster
     .w-settings-for = Einstellungen für { $style_title }
@@ -3333,16 +3335,18 @@ d-zq6zjmwt = Abzeichen der Verknüpfung
 d-zq6zjmwt-style = Stil
 
 d-7l4yteqc = Verknüpfung bearbeiten
-    .w-position = Position
     .w-badge = Abzeichen
     .w-move-to-dock = Dock wechseln
     .w-back-to-dock = Zurück zum Dock
+    .w-remove-shortcut = Verknüpfung entfernen
+    .w-pin-to-the-dock = Im Dock behalten
+
+d-afviqqhh = Position des Eintrags
+    .w-position = Position
     .w-move-earlier = Nach vorne
     .w-already-first = Bereits an erster Stelle
     .w-move-later = Nach hinten
     .w-already-last = Bereits an letzter Stelle
-    .w-remove-shortcut = Verknüpfung entfernen
-    .w-pin-to-the-dock = Im Dock behalten
 
 d-p5kvyqun = Dock bearbeiten
     .w-size = Größe

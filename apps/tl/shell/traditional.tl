@@ -719,7 +719,7 @@ view compact_desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace) {
 
 /// The foreground app owns its resource commands. The shell owns navigation,
 /// layout and window management and resolves all of them from the same place.
-view desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace) {
+view desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace, part: BarPart) {
     let window = shown_window_of(.some(p))
     let program = if let held = window {
         held.origin_app
@@ -728,82 +728,127 @@ view desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace) {
             ?? p.name.split(" — ").last()
             ?? p.name
     }
-    ui.MenuButton(
-        program,
-        role: .bar,
-        size: if shell.bar_size == .small {
-            .small
-        } else if shell.bar_size == .large { .large } else { .regular },
-    ) {
-        ui.MenuItem("New window", icon: .plus) {
-            on choose: session.open_app(app: p.shows)
+    if shell.editing != "" {
+        // Select the whole group from any of its visible titles. Preview
+        // restores the real menu targets, including this resource's File.
+        bar_menu_target(part, program)
+        if placed_resource(p.resource) != .none {
+            bar_menu_target(part, "File")
         }
-        app_leading(window)
-        ui.MenuItem("Close window", icon: .x) {
-            on choose: session.close(place: the_place(p.key))
+        bar_menu_target(part, "Edit")
+        bar_menu_target(part, "View")
+        if let w = window, bar = w.bar {
+            if bar.actions.any(a -> not a.items.is_empty()) {
+                bar_menu_target(part, "Actions", small: true)
+            }
         }
-    }
-    if let r = placed_resource(p.resource) {
+        bar_menu_target(part, "Window")
+    } else {
         ui.MenuButton(
-            "File",
+            program,
             role: .bar,
             size: if shell.bar_size == .small {
                 .small
             } else if shell.bar_size == .large { .large } else { .regular },
-            target: r,
-        )
-    }
-    ui.MenuButton(
-        "Edit",
-        role: .bar,
-        size: if shell.bar_size == .small {
-            .small
-        } else if shell.bar_size == .large { .large } else { .regular },
-    ) {
-        edit_commands(p, .none)
-        app_edits(window)
-        ui.MenuItem("Undo layout change", icon: .undo_2) {
-            on choose: session.undo()
+        ) {
+            ui.MenuItem("New window", icon: .plus) {
+                on choose: session.open_app(app: p.shows)
+            }
+            app_leading(window)
+            ui.MenuItem("Close window", icon: .x) {
+                on choose: session.close(place: the_place(p.key))
+            }
         }
-        ui.MenuItem("Redo layout change", icon: .redo_2) {
-            on choose: session.redo()
+        if let r = placed_resource(p.resource) {
+            ui.MenuButton(
+                "File",
+                role: .bar,
+                size: if shell.bar_size == .small {
+                    .small
+                } else if shell.bar_size == .large { .large } else { .regular },
+                target: r,
+            )
         }
-        if let w = window {
+        ui.MenuButton(
+            "Edit",
+            role: .bar,
+            size: if shell.bar_size == .small {
+                .small
+            } else if shell.bar_size == .large { .large } else { .regular },
+        ) {
+            edit_commands(p, .none)
+            app_edits(window)
+            ui.MenuItem("Undo layout change", icon: .undo_2) {
+                on choose: session.undo()
+            }
+            ui.MenuItem("Redo layout change", icon: .redo_2) {
+                on choose: session.redo()
+            }
+            if let w = window {
+                ui.MenuSeparator()
+                ui.MenuItem("Search this window", icon: .search) {
+                    on choose: find_in_window(w)
+                }
+            }
+        }
+        ui.MenuButton(
+            "View",
+            role: .bar,
+            size: if shell.bar_size == .small {
+                .small
+            } else if shell.bar_size == .large { .large } else { .regular },
+        ) {
+            window_view_commands(window)
+            workspace_view_menu()
             ui.MenuSeparator()
-            ui.MenuItem("Search this window", icon: .search) {
-                on choose: find_in_window(w)
+            ui.MenuItem("Edit desktop", icon: .settings) {
+                on choose: edit_desktop(shell, "dock")
             }
         }
-    }
-    ui.MenuButton(
-        "View",
-        role: .bar,
-        size: if shell.bar_size == .small {
-            .small
-        } else if shell.bar_size == .large { .large } else { .regular },
-    ) {
-        window_view_commands(window)
-        workspace_view_menu()
-        ui.MenuSeparator()
-        ui.MenuItem("Edit desktop", icon: .settings) {
-            on choose: edit_desktop(shell, "dock")
-        }
-    }
-    if let w = window, bar = w.bar {
-        if bar.actions.any(a -> not a.items.is_empty()) {
-            ui.MenuButton("Actions", role: .bar, size: .small) {
-                app_action_groups(w)
+        if let w = window, bar = w.bar {
+            if bar.actions.any(a -> not a.items.is_empty()) {
+                ui.MenuButton("Actions", role: .bar, size: .small) {
+                    app_action_groups(w)
+                }
             }
         }
+        ui.MenuButton(
+            "Window",
+            role: .bar,
+            size: if shell.bar_size == .small {
+                .small
+            } else if shell.bar_size == .large { .large } else { .regular },
+        ) {
+            window_menu_items(a, s, p)
+        }
     }
-    ui.MenuButton(
-        "Window",
+}
+
+view bar_menu_target(part: BarPart, title: Text, small: Bool = false) {
+    ui.Button(
+        title,
         role: .bar,
-        size: if shell.bar_size == .small {
+        size: if small or shell.bar_size == .small {
             .small
         } else if shell.bar_size == .large { .large } else { .regular },
+        toggled: shell.editing == "bar" and shell.editing_shortcut == part.id(),
     ) {
-        window_menu_items(a, s, p)
+        on press: edit_desktop(shell, "bar", part.id())
+    }
+}
+
+view bar_icon_target(part: BarPart) {
+    ui.Button(
+        part_name(part.kind),
+        icon: part.kind.icon(),
+        icon_only: true,
+        role: .bar,
+        size: if part.kind == .menu or shell.bar_size == .small {
+            .small
+        } else if shell.bar_size == .large { .large } else { .regular },
+        toggled: shell.editing == "bar" and shell.editing_shortcut == part.id(),
+    ) {
+        on press: edit_desktop(shell, "bar", part.id())
     }
 }
 
@@ -828,7 +873,9 @@ view traditional_bar() {
     ) {
         for part in s.bar_parts {
             if part.shown {
-                if part.kind == .menu {
+                if s.editing != "" and part.kind == .menu {
+                    bar_icon_target(part)
+                } else if part.kind == .menu {
                     ui.MenuButton("Tilo", icon: .tilo, icon_only: true, role: .bar, size: .small) {
                         ui.MenuItem("Overview", icon: .layout_grid) {
                             on choose: session.overview()
@@ -843,12 +890,18 @@ view traditional_bar() {
                         workspace_view_menu()
                     }
                 } else if part.kind == .app_menu {
-                    if let held = focused_strip(a), p = active_place(a, held) {
+                    if s.editing != ""
+                        and room == .one
+                        and (focused_strip(a) != .none or not minimized_here(a).is_empty()) {
+                        bar_icon_target(part)
+                    } else if let held = focused_strip(a), p = active_place(a, held) {
                         if room == .one {
                             compact_desktop_menus(a, held, p)
                         } else {
-                            desktop_menus(a, held, p)
+                            desktop_menus(a, held, p, part)
                         }
+                    } else if s.editing != "" and not minimized_here(a).is_empty() {
+                        bar_menu_target(part, "Window", small: true)
                     } else if not minimized_here(a).is_empty() {
                         ui.MenuButton(
                             "Window",
@@ -867,7 +920,9 @@ view traditional_bar() {
                 } else if part.kind == .spacer {
                     spacer
                 } else if part.kind == .people {
-                    if room == .roomy {
+                    if room == .roomy and s.editing != "" and layout.people.is_empty() {
+                        bar_icon_target(part)
+                    } else if room == .roomy {
                         people_button(hide_faces: false)
                     }
                 } else if part.kind == .status {
@@ -886,12 +941,29 @@ view traditional_bar() {
                     }
                     if tight_tray {
                         clock_or_news(true, true, true, true)
+                    } else if s.editing != "" {
+                        bell(false, part.id())
+                        ui.Button(
+                            part_name(part.kind),
+                            faces: [invoker],
+                            role: .bar,
+                            size: if s.bar_size == .small {
+                                .small
+                            } else if s.bar_size == .large { .large } else { .regular },
+                            toggled: s.editing == "bar" and s.editing_shortcut == part.id(),
+                        ) {
+                            on press: edit_desktop(s, "bar", part.id())
+                        }
                     } else {
-                        bell(false)
+                        bell(false, "")
                         person_menu(false)
                     }
                 } else if part.kind == .clock and not tight_tray {
-                    clock_or_news(space.compact, bar_is_narrow(space.width), false, false)
+                    if s.editing != "" and device.time.clock != "" {
+                        bar_menu_target(part, device.time.clock, small: space.compact)
+                    } else {
+                        clock_or_news(space.compact, bar_is_narrow(space.width), false, false)
+                    }
                 } else if room == .roomy {
                     bar_part(part, false, false, true, false)
                 }
