@@ -3642,27 +3642,16 @@ template view task_body(t: Task) {
         }
         std.body() {
             std.suggestions(t)
-            // On a phone, keep the time beside the secondary controls
-            // instead of wrapping it onto a line of its own. Only empty
-            // controls can lose their text. Assigned values stay visible.
+            // Let the secondary actions share a line with the last fields.
+            // Keep assigned values visible even on a phone.
             let narrow = space.width < 28.0
-            let time_below = space.width < 24.0 and scheduled_clock(t) != .none
-            stack(gap: .tight) {
-                facts(t) {
-                    if not time_below {
-                        task_time(t)
-                    }
-                }
+            facts(t) {
+                task_time(t)
                 row(gap: .tight, align: .center, wrap: true) {
                     row(gap: .tight, align: .center, wrap: true) {
-                        ui.Text("#{t.number}", role: .caption, secondary: true)
-                        if time_below {
-                            task_time(t)
-                        }
                         ui.MenuButton(
                             t.project?.name ?? "Project",
                             icon: .folder,
-                            icon_only: time_below and t.project == .none,
                             size: .small,
                             role: .bar,
                         ) {
@@ -3680,6 +3669,7 @@ template view task_body(t: Task) {
                                 }
                             }
                         }
+                        ui.Text("#{t.number}", role: .caption, secondary: true)
                     }
                     ui.MenuButton(
                         if let e = t.estimate { "{e} points" } else { "Estimate" },

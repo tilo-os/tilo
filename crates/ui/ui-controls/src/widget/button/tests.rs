@@ -144,7 +144,12 @@ tilo_test_env::scenario! {
             let picked = std::rc::Rc::new(std::cell::Cell::new(false));
             let observed = picked.clone();
             let mut field = Button::new("status", "Today").showing_choice().on_click(move || observed.set(true));
-            field.apply_layout_external(Rect::new(0., 0., 100., 48.));
+            use tilo_ui_base::interaction::InteractionEnvironment;
+            field.set_interaction_environment(InteractionEnvironment::TOUCH);
+            let width = field.intrinsic_width(&mut text);
+            let target = InteractionEnvironment::TOUCH.minimum_target();
+            assert!(width >= target && width < 2.0 * target, "short choice measured {width}");
+            field.apply_layout_external(Rect::new(0., 0., f64::from(width), f64::from(target)));
             field.draw(&mut tilo_ui_base::draw::DrawCtx::new(
                 &mut Scene::new(),
                 Affine::IDENTITY,

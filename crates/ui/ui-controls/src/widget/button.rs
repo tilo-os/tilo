@@ -799,7 +799,13 @@ impl Button {
     }
 
     /// `metrics` under the scale this frame shows the face at.
-    fn scaled_metrics(&self, metrics: FaceMetrics) -> FaceMetrics {
+    fn scaled_metrics(&self, mut metrics: FaceMetrics) -> FaceMetrics {
+        if self.shows_choice {
+            // Keep the value close to its glyph and disclosure arrow.
+            metrics.icon_gap = metrics.icon_gap.min(metrics.pad_x / 2.0);
+            metrics.pad_x -= metrics.icon_gap / 2.0;
+            metrics.icon -= metrics.icon_gap / 2.0;
+        }
         metrics.scaled(self.current_scale())
     }
 
@@ -1521,7 +1527,7 @@ impl FaceSizer {
             filled_icon: false,
             menu: false,
         }
-        .intrinsic_width(&self.metrics, text, self.metrics.height)
+        .intrinsic_width(&self.metrics, text, self.metrics.height, false)
     }
 }
 
@@ -1557,8 +1563,15 @@ struct FaceContent<'a> {
 impl FaceContent<'_> {
     /// The narrowest face of `height` that shows everything without eliding:
     /// an icon-only face is a square, a group of faces is as wide as the faces it shows, and a
-    /// labelled one is at least twice its height, so a one-word label still reads as a button.
-    fn intrinsic_width(&self, metrics: &FaceMetrics, text: &mut TextRenderer, height: f64) -> f64 {
+    /// labelled action is at least twice its height. A choice already shows an arrow, so
+    /// reserve one full pointer target and let the value determine the rest.
+    fn intrinsic_width(
+        &self,
+        metrics: &FaceMetrics,
+        text: &mut TextRenderer,
+        height: f64,
+        choice: bool,
+    ) -> f64 {
         // A face with no label draws its icon alone (see `paint`): a shortcut hint or a detail
         // beside it is never painted, so it must not hold room the row could give a field.
         if self.label.is_empty() {
@@ -1599,7 +1612,7 @@ impl FaceContent<'_> {
         if self.flush {
             width.ceil()
         } else {
-            width.ceil().max(2.0 * height)
+            width.ceil().max(if choice { height } else { 2.0 * height })
         }
     }
 
@@ -2460,7 +2473,7 @@ impl<'a> ButtonFace<'a> {
             filled_icon: false,
             menu: false,
         }
-        .intrinsic_width(&metrics, text, metrics.height)
+        .intrinsic_width(&metrics, text, metrics.height, false)
     }
     /// Where this face draws its icon: on a labelled face it leads the
     /// label, the two centred together. A host that paints its own mark in
@@ -2742,7 +2755,7 @@ impl Button {
                 filled_icon: false,
                 menu: self.opens_menu && self.role != ButtonRole::Bar,
             }
-            .intrinsic_width(&metrics, text, self.face_height()),
+            .intrinsic_width(&metrics, text, self.face_height(), self.shows_choice),
         )
     }
 
