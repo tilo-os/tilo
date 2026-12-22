@@ -163,40 +163,36 @@ struct Site<'a> {
     keys: Vec<String>,
 }
 
-#[derive(Default)]
-struct Grid<'a> {
-    /// Every row of one box, by the path of the box it stands in.
-    boxes: BTreeMap<String, Vec<Site<'a>>>,
-}
-
-/// The rows of one box stand on one grid: their titles on one x for each depth, their content on
-/// one right edge, and every nesting step indenting by the same gutter.
+/// Check siblings together, retaining the path to each row for diagnostics.
 fn columns(root: &InspectionNode, out: &mut Vec<Problem>) {
-    let mut found = Grid::default();
-    collect_grid(root, &mut Vec::new(), &mut found);
-    for rows in found.boxes.values() {
-        check_box(rows, out);
-    }
+    check_columns(root, &mut Vec::new(), out);
 }
 
-fn collect_grid<'a>(node: &'a InspectionNode, keys: &mut Vec<String>, found: &mut Grid<'a>) {
-    let mut boxes: BTreeMap<String, Vec<Site<'a>>> = BTreeMap::new();
+fn check_columns(node: &InspectionNode, keys: &mut Vec<String>, out: &mut Vec<Problem>) {
+    let mut rows = Vec::new();
     for child in &node.children {
         let pushed = child.test_id.clone().map(|id| keys.push(id)).is_some();
         if let Some(grid) = grid(child) {
-            boxes.entry(node.path.clone()).or_default().push(Site {
+            rows.push(Site {
                 node: child,
                 grid,
                 keys: keys.clone(),
             });
         }
-        collect_grid(child, keys, found);
+        check_columns(child, keys, out);
         if pushed {
             keys.pop();
         }
     }
-    for (path, rows) in boxes {
-        found.boxes.entry(path).or_default().extend(rows);
+    if node.widget == "Grid" {
+        // A responsive grid can wrap the same children into one or many
+        // columns. Group by overlapping slots, independent of reading order.
+        rows.sort_by(|a, b| a.node.rect[0].total_cmp(&b.node.rect[0]));
+        for column in rows.chunk_by(|a, b| b.node.rect[0] < a.node.rect[0] + a.node.rect[2]) {
+            check_box(column, out);
+        }
+    } else {
+        check_box(&rows, out);
     }
 }
 
@@ -1330,6 +1326,30 @@ mod tests {
             let problems = found(Kind::RaggedColumns, &stepped, (1280, 800));
             assert_eq!(problems.len(), 1, "{problems:?}");
             assert!(problems[0].detail.contains("nesting steps"), "{problems:?}");
+        }
+
+        phase rows_align_within_each_responsive_grid_column;
+        {
+            let cell = |id, x: f64, y, inset| {
+                let mut cell = row(id, 0, x + inset, x + 190.0);
+                cell.rect = [x, y, 190.0, 36.0];
+                cell
+            };
+            let cards = |inset| holding(
+                "Grid",
+                "cards",
+                None,
+                vec![
+                    cell("a", 210.0, 0.0, 24.0),
+                    cell("b", 0.0, 0.0, 24.0),
+                    cell("c", 210.0, 48.0, inset),
+                    cell("d", 0.0, 48.0, 24.0),
+                ],
+            );
+            assert!(found(Kind::RaggedColumns, &cards(24.0), (400, 300)).is_empty());
+            let problems = found(Kind::RaggedColumns, &cards(40.0), (400, 300));
+            assert_eq!(problems.len(), 1, "{problems:?}");
+            assert!(problems[0].detail.contains("depth 0"), "{problems:?}");
         }
 
         phase a_first_level_stands_within_one_step_of_its_sections_title;
