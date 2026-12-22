@@ -51,6 +51,9 @@ pub(crate) struct Scope {
     pub types: HashMap<String, Ty>,
     /// What the keys of the nodes it makes start with, after the view's id.
     pub prefix: String,
+    /// A block belongs to the templates that supplied it. The template placing
+    /// the block may itself be used inside it without calling itself.
+    pub expanding: Vec<super::Expanding>,
     pub ui: UiPlace,
 }
 
@@ -126,6 +129,7 @@ pub(crate) struct Saved {
     ns: Option<String>,
     types: HashMap<String, Ty>,
     prefix: String,
+    expanding: Vec<super::Expanding>,
     ui: UiPlace,
 }
 
@@ -144,6 +148,7 @@ impl Checker<'_> {
             ns: self.st.ns.clone(),
             types: self.st.types.clone(),
             prefix: self.st.prefix.clone(),
+            expanding: self.st.expanding.clone(),
             ui: self.st.ui,
         }
     }
@@ -160,6 +165,7 @@ impl Checker<'_> {
             ns: std::mem::replace(&mut self.st.ns, scope.ns.clone()),
             types: std::mem::replace(&mut self.st.types, scope.types.clone()),
             prefix: std::mem::replace(&mut self.st.prefix, scope.prefix.clone()),
+            expanding: std::mem::replace(&mut self.st.expanding, scope.expanding.clone()),
             ui: std::mem::replace(&mut self.st.ui, scope.ui),
         }
     }
@@ -171,6 +177,7 @@ impl Checker<'_> {
         self.st.ns = saved.ns;
         self.st.types = saved.types;
         self.st.prefix = saved.prefix;
+        self.st.expanding = saved.expanding;
         self.st.ui = saved.ui;
     }
 
@@ -767,6 +774,7 @@ impl Checker<'_> {
             states,
             macros,
             ns: t.ns.clone(),
+            expanding: caller.expanding,
             types,
             prefix: format!("{}t{}.", self.st.prefix, c.node),
             ui: self.st.ui,
@@ -828,7 +836,6 @@ impl Checker<'_> {
                 .insert(p.name.name.clone(), Macro::State(state));
         }
         let node = self.template_body(&body, parent);
-        self.st.expanding.pop();
         self.leave(saved);
         node
     }

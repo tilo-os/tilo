@@ -89,3 +89,71 @@ tilo_test_env::scenario! {
         );
     }
 }
+
+#[test]
+fn a_template_can_frame_another_use_of_itself_in_the_callers_content() {
+    let src = r#"app so.tilo.nesting "Nesting"
+
+template view frame(content: View) {
+    stack {
+        content
+    }
+}
+
+template view detail_panel(content: View) {
+    frame {
+        ui.Text("Heading")
+        content
+    }
+}
+
+type Notes {
+    title: Text
+}
+
+view window(n: Notes) {
+    frame {
+        detail_panel {
+            frame {
+                ui.Text("Body")
+            }
+        }
+    }
+}
+"#;
+    let compiled = compile_with(src, &[]).unwrap_or_else(|d| panic!("{d:#?}"));
+    validate(&compiled.wasm);
+}
+
+#[test]
+fn passing_a_recursive_call_through_another_templates_content_is_still_an_error() {
+    let src = r#"app so.tilo.nesting "Nesting"
+
+template view frame(content: View) {
+    stack {
+        content
+    }
+}
+
+template view detail_panel() {
+    frame {
+        detail_panel()
+    }
+}
+
+type Notes {
+    title: Text
+}
+
+view window(n: Notes) {
+    detail_panel()
+}
+"#;
+    let errors = compile_with(src, &[]).expect_err("the detail_panel expands itself");
+    assert!(
+        errors
+            .iter()
+            .any(|d| d.code == "E061" && d.message.contains("detail_panel")),
+        "{errors:#?}"
+    );
+}

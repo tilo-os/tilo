@@ -711,6 +711,7 @@ fn remap_scope(scope: &Scope, map: &HashMap<LocalId, LocalId>) -> Scope {
         ns: scope.ns.clone(),
         types: scope.types.clone(),
         prefix: scope.prefix.clone(),
+        expanding: scope.expanding.clone(),
         ui: scope.ui,
     }
 }
