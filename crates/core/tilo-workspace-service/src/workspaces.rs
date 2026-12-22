@@ -426,6 +426,9 @@ pub struct HostedWorkspace {
     handed_by: Option<tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1>,
     /// For a member copy, the address of the device serving the workspace.
     member: Option<member::Member>,
+    /// Serializes an invitation with automatic entry on this copy. Neither
+    /// operation holds the workspace lock while waiting for the serving device.
+    joining: Arc<tokio::sync::Mutex<()>>,
     /// For a member copy, how far each line of the frames its store keeps was taken into its
     /// resources ([`Workspaces::recall_member_resources`]): a recall takes in only what was kept
     /// after. A line stops at a frame that waits for keys, so the recall after them takes it in.
@@ -800,6 +803,7 @@ impl HostedWorkspace {
             // Read before the path moves into the workspace.
             handed_by: holding::handed_by(&path),
             member: member::member_of(&path)?,
+            joining: Arc::default(),
             recalled: Vec::new(),
             replayed: Vec::new(),
             unopened: None,

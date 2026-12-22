@@ -1069,6 +1069,7 @@ impl Workspaces {
         address
             .validate_invitation(join.grant())
             .map_err(|error| JoinError::device(error.to_string()))?;
+        let _joining = self.copy_join_turn(workspace).await;
         let client = WorkspaceJoinClient::new(self.inner.host.endpoint.clone());
         let request_id: [u8; 32] = rand::random();
         let asked = client
@@ -1463,10 +1464,21 @@ impl Workspaces {
         self.prove_and_hold(workspace, hint).await
     }
 
+    // On a copied disk, automatic entry can start a live link while a join is
+    // signing on the same history. The link and the join would then both use
+    // the device's next sequence number. Keep the turn until the reply lands.
+    async fn copy_join_turn(
+        &self,
+        workspace: WorkspaceId,
+    ) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        let state = self.inner.workspaces.get(&workspace.to_string())?;
+        let joining = Arc::clone(&state.lock().await.joining);
+        Some(joining.lock_owned().await)
+    }
+
     /// [`Self::hold_as_member`], unless the workspace is held and synced here as this device
-    /// already: what the person's list or a copied machine asks of this device. A join on its
-    /// way is not waited for; this proves the membership itself, and a workspace a join lands
-    /// first is found held.
+    /// already: what the person's list or a copied machine asks of this device. Recheck
+    /// after an invitation for the same copy has landed.
     ///
     /// # Errors
     ///
@@ -1476,6 +1488,7 @@ impl Workspaces {
         workspace: WorkspaceId,
         hint: &TransportHint,
     ) -> Result<WorkspaceId, String> {
+        let _joining = self.copy_join_turn(workspace).await;
         {
             let _entering = self.inner.member.entering.lock().await;
             if self.member_link_up(workspace)
@@ -3667,7 +3680,7 @@ impl Workspaces {
             )
         });
         #[cfg(test)]
-        recalls::tried(workspace, frames.len());
+        let frame_count = frames.len();
         let mut took = false;
         let mut waiting: Option<collab_types::EncryptionMetadata> = None;
         for (author, message) in frames {
@@ -3724,6 +3737,10 @@ impl Workspaces {
             // is taken in, as reads do not wait for this copy's lock and would find it missing.
             self.wrote(workspace, app_id, document_id);
         }
+        // A pass yields before each frame. Count it only once it has tried them all,
+        // so a test handing over keys between passes cannot race the first replay.
+        #[cfg(test)]
+        recalls::tried(workspace, frame_count);
         if took {
             let mut hosted = state.lock().await;
             self.keep_soon(&mut hosted);
