@@ -3,8 +3,8 @@
 //! It holds its api (its process link, `TILO_SVC_PROCESS_FD`) and its storage
 //! (`TILO_TILOLANG_PROCESS_STORAGE`) and nothing else. It waits on the API, its instances' windows,
 //! its own wake and a stop (`stop`), and runs a frame of every instance when one of them has
-//! something for it. It ends when the session closes its api and its last window is gone, or
-//! when it is asked to stop: both drop the instances.
+//! something for it. Finish lets admitted work run to completion. Losing the session link or
+//! receiving a stop drops the instances immediately.
 //!
 //! Every wait ends on something its owner then takes out: the API's message is received, the
 //! wake is drained ([`Wake::consume`]), the task's lines are served, a running window's input is
@@ -156,8 +156,6 @@ fn run(api: Arc<Descriptor>) -> (Exit, Option<Arc<Descriptor>>) {
     tilolang_process::session_readings::install();
     let mut host = TilolangProcess::new(wake.waker());
     let mut api = Some(api);
-    // Why the API closed, when the session did not close it.
-    let mut api_failed: Option<String> = None;
     loop {
         run_frames(&mut host, api.as_deref());
         // What each instance plays, as the system's media controls show it: said when it moved.
@@ -178,14 +176,13 @@ fn run(api: Arc<Descriptor>) -> (Exit, Option<Arc<Descriptor>>) {
         }
         // A job the device holds this process for finishes first: its record must say how.
         if api.is_none() && host.is_empty() && !tilolang_process::engines::busy() {
-            let exit = match api_failed {
-                Some(reason) => Exit::failed(reason),
-                None => Exit {
-                    reason: "the session closed its api and no instance runs".to_owned(),
+            return (
+                Exit {
+                    reason: "the session finished and no instance runs".to_owned(),
                     failed: false,
                 },
-            };
-            return (exit, None);
+                None,
+            );
         }
         // Until something arrives, or until the time a view read moves on (its midnight).
         let timeout_ms = host.wakes_in().map_or(-1, |wait| {
@@ -211,19 +208,16 @@ fn run(api: Arc<Descriptor>) -> (Exit, Option<Arc<Descriptor>>) {
             && let Some(open) = api.as_ref()
         {
             match ToProcess::receive(open) {
-                Ok(Some(ToProcess::Finish) | None) => api = None,
+                // A task gets Finish as soon as it starts. A disconnected owner, on
+                // the other hand, can no longer close a background instance for us.
+                Ok(Some(ToProcess::Finish)) => api = None,
+                Ok(None) => return (Exit::stopped(), None),
                 Ok(Some(message)) => take(&mut host, open, message),
                 // The packet was taken: the API carries the next one.
                 Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
                     tracing::error!(%error, "the API carried something unreadable");
                 }
-                // The API itself failed: it carries nothing more, and stays ready, so it is
-                // closed here; the host ends once its instances have.
-                Err(error) => {
-                    tracing::error!(%error, "the API failed");
-                    api_failed = Some(format!("its api failed: {error}"));
-                    api = None;
-                }
+                Err(error) => return (Exit::failed(format!("the API failed: {error}")), None),
             }
         }
     }
