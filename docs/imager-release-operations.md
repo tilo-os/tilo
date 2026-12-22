@@ -299,6 +299,11 @@ testing is possible. The release catalogue refuses these builds before signing.
 
 ## Publishing a release
 
+Before tagging, confirm the [release credentials](#credentials) are available
+to the installer tag and check `t status` for a healthy Apple silicon worker.
+Both Mac packages need that worker. The OS registry and the installer have
+separate signing and publishing jobs.
+
 Pushing a protected `imager-vMAJOR.MINOR.PATCH` tag runs the same checks on the
 tag, then:
 
@@ -322,12 +327,23 @@ A release is the owner's decision: nothing publishes from main.
 
 ## Credentials
 
-The publishing checks read their credentials as t secrets, set in the t server
-configuration; none lives in the repository or on a build machine:
+The t server supplies these secrets to trusted checks. Match each check’s
+`secrets` in `t.toml` to the server’s configured name, repository, ref and
+eligible worker labels. A rule for `tag:v*` does not match `tag:imager-v*`.
+Keep credentials out of the repository, worker images and logs.
+
+Use `t follow RUN_ID` to find skipped signing jobs and
+`t log --run RUN_ID sign/linux-x86_64` to inspect a specific refusal.
+A missing grant can skip a job before a worker starts, even while other
+packages are still building.
 
 | Secret | Check | What |
 |---|---|---|
-| `TILO_LINUX_SIGNING_KEY_ASC`, `TILO_LINUX_EXPECTED_FINGERPRINT` | `sign/linux-{arch}`, `sign/medium-{arch}`, `publish-github-release` | the Linux release key and its full fingerprint |
+| `TILO_CAPTURE_RUNTIME_IDENTITY_KEY`, `TILO_CAPTURE_SERVICE_IDENTITY_KEY`, `TILO_CAPTURE_QUALIFIER_BASE`, `TILO_CAPTURE_SOURCE_ASSETS` | `release/linux-{arch}` | Capture service identities and build inputs |
+| `TILO_MAC_SIGNING_P12`, `TILO_MAC_SIGNING_P12_PASSWORD`, `TILO_MAC_EXPECTED_TEAM_ID`, `TILO_MAC_EXPECTED_CERT_SHA256` | `sign/macos-{arch}` | Developer ID certificate and expected signing identity |
+| `TILO_APPLE_ID`, `TILO_APPLE_TEAM_ID`, `TILO_APPLE_APP_PASSWORD` | `sign/macos-{arch}` | Apple notarization |
+| `TILO_LINUX_SIGNING_KEY_ASC` | `sign/linux-{arch}`, `sign/medium-{arch}` | Linux release signing key |
+| `TILO_LINUX_EXPECTED_FINGERPRINT` | `sign/linux-{arch}`, `sign/medium-{arch}`, `publish-github-release`, `publish-site-downloads` | Full fingerprint of the Linux release key |
 | `TILO_PACKAGES_TOKEN` | `publish-internal-bundle-{arch}`, `publish-target-policy-{arch}` | `write:package` on `code.tilo.so` for the internal installer and target policy packages |
 | `TILO_AUTHENTICODE_CERT_CHAIN`, `TILO_WINDOWS_PUBLISHER` | `sign/windows-{arch}` | with the KMS key t's identity token reaches |
 | `GITHUB_RELEASE_TOKEN` | `publish-github-release` | write access to `tilo-os/releases` |
