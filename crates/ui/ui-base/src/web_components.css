@@ -4577,10 +4577,11 @@ button.w-change-mark {
      draft below, leaving a little extra measure for the outer bubble. */
   padding-inline: clamp(12px, 6% - 8px, 36px);
   @container draft-pane (width > 0px) {
-    /* Take the gutters out of the page padding only where they reduce
-       the column width. Overlay scrollbars need no compensation. */
-    --page-inset: clamp(12px, 6cqi - 8px, 36px);
-    --page-gutter: calc((min(var(--page-measure), 100cqi) - min(var(--page-measure), 100%)) / 2);
+    /* Percentages resolve during layout. Referencing the pane in cqi
+       here would restyle every reply on each frame of a sidebar slide.
+       Restore only the scrollbar space lost below the reading measure. */
+    --page-inset: clamp(12px, 6% + .06 * var(--transcript-gutter, 0px) - 8px, 36px);
+    --page-gutter: clamp(0px, (var(--page-measure) - 100%) / 2, var(--transcript-gutter, 0px) / 2);
     padding-inline: max(10px, var(--page-inset) - var(--page-gutter));
   }
   & > .w-day-sep { margin-block: 0; }

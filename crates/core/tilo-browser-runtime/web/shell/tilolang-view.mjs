@@ -883,6 +883,8 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     if ((attr === 'data-show' || attr === 'data-step-visible') && existing.classList.contains('w-history-jump')) continue;
     if (attr === 'popover' && (existing.matches('.w-msg > .w-hover-toolbar') ||
         (next.matches('.w-ctx-popup[data-menu-for]') && next.dataset.menuFor === existing.dataset.menuFor))) continue;
+    // The generated transcript wrapper owns its scrollbar measurement.
+    if (attr === 'style' && existing.classList.contains('w-conversation') && next.classList.contains('w-conversation')) continue;
     if (attr === 'data-sidebar-collapsed' || attr === 'data-drawer-open' || attr === 'data-restoring') continue;
     if (attr === 'contenteditable' && existing.dataset?.a === 'edit') continue;
     if (!nextNames.has(attr)) existing.removeAttribute(attr);
@@ -9841,6 +9843,14 @@ export function mountTilolangApp({
         const pin = (returning = false) => {
           const reply = list.lastElementChild;
           const w = pane.clientWidth, h = pane.clientHeight;
+          // Only a change in scrollbar space affects the page inset.
+          // Keep the same value across resizes and streamed replies.
+          if (rail && list.hasAttribute('data-page-column')) {
+            const gutter = (pane.offsetWidth - w) + 'px';
+            if (history.style.getPropertyValue('--transcript-gutter') !== gutter) {
+              history.style.setProperty('--transcript-gutter', gutter);
+            }
+          }
           if (toggle && rail.hasAttribute('data-open') && !toggle.offsetWidth) closePrompts();
           if (width !== w || height !== h) centerPrompt();
           // Passing the unread marker can reveal its navigation row in

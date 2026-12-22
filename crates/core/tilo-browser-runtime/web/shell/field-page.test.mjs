@@ -11687,6 +11687,47 @@ test('Assistant jumps between questions without following a streaming reply or l
     latest:'Plan 7',touch:true,collapsed:true,visible:true,short:true});
 });
 
+test('Assistant keeps the reading edges still as a scrollbar appears and a reply streams', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const theme = document.head.appendChild(document.createElement('style'));
+    await new Promise(onReady => window.app = mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    const show = text => app.setReading('thread',
+      '<main class="w-nav-main"><div class="w-docked" style="width:640px;height:480px;flex:none">' +
+      '<div class="w-docked-content"><div class="w-vlist" data-page-column data-follow-end="true">' +
+      '<div class="w-msg" data-agent="1" style="min-height:700px">Reply '+text+'</div></div>' +
+      '<div class="w-history-jump"><button data-jump="latest">Latest</button></div></div>' +
+      '<div class="w-docked-foot"><textarea class="w-rich-input">Draft</textarea></div></div></main>');
+    const frame = () => new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const edges = async () => {
+      await frame();
+      const box = app.surface.querySelector('.w-msg').getBoundingClientRect();
+      return [box.left, box.right];
+    };
+    try {
+      theme.textContent='.w-docked-content {scrollbar-width:none !important}';
+      show('one');
+      const start = await edges();
+      const pane = app.surface.querySelector('.w-docked-content');
+      const full = pane.clientWidth;
+      theme.textContent='.w-docked-content {scrollbar-width:auto !important}';
+      const classic = await edges();
+      const reserved = full - pane.clientWidth;
+      show('one more word');
+      const streamed = await edges();
+      theme.textContent='';
+      return {start,classic,streamed,reserved,restored:await edges()};
+    } finally { app.dispose(); }
+  })()`);
+  assert.ok(result.reserved > 0, JSON.stringify(result));
+  for (const edges of [result.classic,result.streamed,result.restored]) {
+    assert.ok(edges.every((edge,i)=>Math.abs(edge-result.start[i])<1), JSON.stringify(result));
+  }
+});
+
 test('compact Assistant lets a reader revisit a question beside a document while the answer streams', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.send('Emulation.setDeviceMetricsOverride',{width:960,height:640,deviceScaleFactor:1,mobile:false});
