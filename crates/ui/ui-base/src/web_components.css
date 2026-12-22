@@ -8269,6 +8269,15 @@ dialog.w-emoji-pane {
    Keep its content box (the pivot and shift reference) unchanged. */
 .w-chrome-body[data-reserve]:has(.w-magnify) {
   --edge-band: calc(var(--shelf-padding, 0px) + var(--edge-inset, 0px));
+  /* The divider has no tile to bridge the reserved band. Carry a sweep
+     through it on the lane itself, behind the buttons and resize handle. */
+  &.rounded .w-scroll[data-wave-room]:where(:has(.w-drawing[data-drag-start]))::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: var(--shelf-padding);
+    pointer-events: auto;
+  }
   & .w-magnify:not(.tiled) > button.icon-only {
     position: relative;
     &::after { content: ""; position: absolute; inset: 0; --dock-foot: 9px; }
@@ -8282,24 +8291,28 @@ dialog.w-emoji-pane {
     --band: calc(var(--edge-band) / var(--edge-zoom, 1) / (1 + var(--dock-lift, 0)));
   }
   &[data-edge="bottom"] {
+    &.rounded .w-scroll[data-wave-room]::before { bottom: calc(-1 * var(--edge-inset, 0px)); }
     & .w-magnify > button.icon-only::after { bottom: var(--outside); }
     & .w-scroll[data-wave-room] .w-layer:has(> .w-magnify)::before {
       bottom: calc(-1 * var(--band)); padding-bottom: var(--band);
     }
   }
   &[data-edge="top"] {
+    &.rounded .w-scroll[data-wave-room]::before { top: calc(-1 * var(--edge-inset, 0px)); }
     & .w-magnify > button.icon-only::after { top: var(--outside); }
     & .w-scroll[data-wave-room] .w-layer:has(> .w-magnify)::before {
       top: calc(-1 * var(--band)); padding-top: var(--band);
     }
   }
   &[data-edge="leading"] {
+    &.rounded .w-scroll[data-wave-room]::before { left: calc(-1 * var(--edge-inset, 0px)); }
     & .w-magnify > button.icon-only::after { left: var(--outside); }
     & .w-scroll[data-wave-room] .w-layer:has(> .w-magnify)::before {
       left: calc(-1 * var(--band)); padding-left: var(--band);
     }
   }
   &[data-edge="trailing"] {
+    &.rounded .w-scroll[data-wave-room]::before { right: calc(-1 * var(--edge-inset, 0px)); }
     & .w-magnify > button.icon-only::after { right: var(--outside); }
     & .w-scroll[data-wave-room] .w-layer:has(> .w-magnify)::before {
       right: calc(-1 * var(--band)); padding-right: var(--band);

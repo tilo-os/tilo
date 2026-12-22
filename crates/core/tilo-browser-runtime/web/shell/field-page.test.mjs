@@ -6537,13 +6537,17 @@ test('a minimized window restores from its app badge on every dock edge', async 
   }
 });
 
-test('reserved docks keep the shortcut through the last pixel without taking the next band', async t => {
+for (const split of [false, true]) test(split
+  ? 'a sweep at the screen edge crosses the resize gap without leaving the dock'
+  : 'reserved docks keep the shortcut through the last pixel without taking the next band', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const edges = {bottom:'bottom',top:'top',leading:'left',trailing:'right'};
   const shelves = Object.entries(edges).map(([edge,side]) => {
     const vertical = edge !== side;
     const strip = vertical ? ' vertical' : '';
-    const tiles = [0,1,2,3].map(i =>
+    const divider = '<div class="w-drawing" data-drag-start style="flex:none;' +
+      (vertical ? 'width:48px;height:16px' : 'width:16px;height:48px') + '"></div>';
+    const tiles = [0,1,2,3].map(i => (split && i === 2 ? divider : '') +
       '<div class="w-layer"><div class="w-magnify tiled' + strip + '" style="--grow:.55;zoom:1.45">' +
       '<button class="w-btn plain tile icon-only" data-k="' + edge + i + '" aria-label="App ' + i +
       '" data-ev="press">' + i + '</button></div></div>').join('');
@@ -6583,6 +6587,9 @@ test('reserved docks keep the shortcut through the last pixel without taking the
       };
       window.hit=offset=>{const {x,y}=at(offset);return document.elementFromPoint(x,y)?.closest('button')?.dataset.k};
       window.rest=sizes()[1];
+      const grip = shelf.querySelector('[data-drag-start]')?.getBoundingClientRect();
+      if (grip) window.gapPoint = ${side === edge}
+        ? {...at(1), x:grip.x+grip.width/2} : {...at(1), y:grip.y+grip.height/2};
       return at(1);
     })()`);
     assert.equal(await tab.evaluate('hit(1)'), edge+'1', edge);
@@ -6594,7 +6601,19 @@ test('reserved docks keep the shortcut through the last pixel without taking the
       await tab.send('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
     }
     assert.equal(await tab.evaluate('window.pressed'), edge+'1');
-    if (edge === 'bottom') {
+    if (split) {
+      // Sweep through the space beyond the resize grip. Neither an app nor
+      // the grip should take a press there, but both neighbours stay lifted.
+      const {gapPoint, rest} = await tab.evaluate('({gapPoint,rest})');
+      for (let i = 1; i <= 8; i++) {
+        await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved',
+          x:point.x + (gapPoint.x - point.x)*i/8, y:point.y + (gapPoint.y - point.y)*i/8});
+      }
+      const lifted = await settledDock(tab, side !== edge);
+      assert.ok(lifted[2] > rest + 1 && lifted[1] > rest + 1, edge + ': ' + lifted);
+      assert.equal(await tab.evaluate(`document.elementFromPoint(${gapPoint.x},${gapPoint.y})
+        .closest('button,[data-drag-start],.w-scroll')?.classList.contains('w-scroll')`), true, edge);
+    } else if (edge === 'bottom') {
       await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:5,y:5});
       await settledDock(tab, false);
       const gap = await tab.evaluate(`(() => {
