@@ -684,6 +684,14 @@ impl WebRender for DescribedList {
         }
         if ctx.has_event("select_value") {
             out.push_str(" data-select-value");
+            if let Some(value) = &props.reveal
+                && props
+                    .chosen_values
+                    .as_ref()
+                    .is_some_and(|chosen| chosen.contains(value))
+            {
+                let _ = write!(out, r#" data-reveal-value="{}""#, escape(value));
+            }
             if props.multi_select && ctx.has_event("selected_values") {
                 out.push_str(" data-select-many");
             }

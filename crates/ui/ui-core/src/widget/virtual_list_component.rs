@@ -332,7 +332,8 @@ pub struct VirtualListProps {
     /// view at the list's motion, without taking the keyboard or the selection, as an address
     /// book does for the first card under a letter. It moves the list when the key it names
     /// changes; a key the list does not hold yet is shown as soon as it does, and one already
-    /// in view stays where the person scrolled it.
+    /// in view stays where the person scrolled it. A value in chosen_values
+    /// follows the preview once, until another value takes its place.
     pub reveal: Option<String>,
     /// The row the list brought up for `reveal`, once it moved to it: the view takes the ask back
     /// on it (`reveal: .none`), so the same row can be asked for again after a person scrolled
@@ -1263,23 +1264,52 @@ impl ValueEvents {
     }
 }
 
-/// The rows that stand for `values`, as a selection: the host's choice, given back whole. A row
-/// the list has not built yet cannot say what it stands for, so it is chosen once it is built
-/// and the host gives its choice again.
-fn rows_standing_for(rows: &DescribedRows, values: &[String]) -> KeySelection<String> {
-    let mut picked = KeySelection::new();
-    if values.is_empty() {
-        return picked;
+/// Resolve a value-backed preview during the selection pass. Missing rows
+/// can arrive on a later patch, and refreshing a preview leaves a manual
+/// scroll alone until the person moves to another value.
+fn sync_choice(
+    list: &mut VirtualList<DescribedRows>,
+    rows: &DescribedRows,
+    values: Option<&[String]>,
+    reveal: Option<String>,
+    previous: Option<String>,
+) -> Option<String> {
+    let preview = reveal
+        .as_ref()
+        .is_some_and(|target| values.is_some_and(|chosen| chosen.contains(target)));
+    // Contacts can repeat a jump to the same letter after scrolling away.
+    if !preview
+        && let Some(key) = &reveal
+        && (reveal != previous || !list.row_is_visible(key))
+    {
+        list.scroll_reveal(key.as_str());
     }
-    for index in 0..rows.len() {
-        let Some(key) = rows.key_at(index) else {
-            continue;
-        };
-        if value_of(rows, &key).is_some_and(|value| values.contains(&value)) {
+    let Some(values) = values else { return reveal };
+    let mut picked = KeySelection::new();
+    let mut resolved = !preview;
+    if !values.is_empty() {
+        let wanted = values.iter().collect::<std::collections::HashSet<_>>();
+        for index in 0..rows.len() {
+            let Some(key) = rows.key_at(index) else {
+                continue;
+            };
+            let Some(value) = value_of(rows, &key) else {
+                continue;
+            };
+            if !wanted.contains(&value) {
+                continue;
+            }
+            if !resolved && reveal.as_ref() == Some(&value) {
+                if previous != reveal {
+                    list.scroll_reveal_key(super::ListKey::of(&key));
+                }
+                resolved = true;
+            }
             picked.toggle(key);
         }
     }
-    picked
+    list.set_selection(picked);
+    if resolved { reveal } else { None }
 }
 
 /// The commands of a row's menus that declare a shortcut (`key: "Ctrl+Enter"`), each with the
@@ -2093,9 +2123,6 @@ impl Described for DescribedList {
         let chosen_items: Option<Vec<String>> =
             chosen.map(|ids| ids.into_iter().map(|id| id.0).collect());
         list.set_chosen(chosen_items.as_deref());
-        if let Some(values) = &chosen_values {
-            list = list.with_selection(rows_standing_for(&reading.borrow(), values));
-        }
         list = reorderable(list, &reorder);
         let values = ValueEvents {
             select: select_value,
@@ -2145,9 +2172,13 @@ impl Described for DescribedList {
         // // The item the host holds open stands open where its row stands, unless the item is no // row
         // of the list (a place that does not hold it).
         list.hold_open(open.as_ref().map(|item| item.0.as_str()));
-        if let Some(key) = &reveal {
-            list = list.revealing(key.clone());
-        }
+        let revealed = sync_choice(
+            &mut list,
+            &reading.borrow(),
+            chosen_values.as_deref(),
+            reveal,
+            None,
+        );
         if !revealed_changed.is_none() {
             let told = revealed_changed.clone();
             let telling = Rc::clone(&reading);
@@ -2177,7 +2208,7 @@ impl Described for DescribedList {
             face,
             reading,
             unseen: None,
-            revealed: reveal,
+            revealed,
         }
     }
 
@@ -2233,18 +2264,7 @@ impl Described for DescribedList {
             chosen.map(|ids| ids.into_iter().map(|id| id.0).collect());
         let reading = rows.reader();
         *self.reading.borrow_mut() = reading;
-        // The row the view asks to show moves the list when the key it names changes, and never
-        // for the same key again, so a person's own scroll stays. It is taken before the list is
-        // borrowed, since the ask is the component's.
-        // The row the view asks to show moves the list when the key it names changes, and also
-        // when that row is no longer in the window (a person scrolled away and pressed the same
-        // letter again); a row already in view stays where they scrolled it.
-        let outside = |key: &str| self.list().is_some_and(|list| !list.row_is_visible(key));
-        let asking = match &reveal {
-            Some(key) if reveal != self.revealed || outside(key) => Some(key.clone()),
-            _ => None,
-        };
-        self.revealed.clone_from(&reveal);
+        let previous = self.revealed.take();
         let reading = Rc::clone(&self.reading);
         let Some(list) = self.list_mut() else {
             return false;
@@ -2260,9 +2280,6 @@ impl Described for DescribedList {
             list.update_model(move |model| *model = rows);
         }
         list.set_unread(unseen_from);
-        if let Some(key) = &asking {
-            list.scroll_reveal(key.as_str());
-        }
         if !revealed_changed.is_none() {
             let told = revealed_changed.clone();
             let telling = Rc::clone(&reading);
@@ -2273,9 +2290,13 @@ impl Described for DescribedList {
         // person has open as it is, and opens as its row arrives.
         list.hold_open(open.as_ref().map(|item| item.0.as_str()));
         list.set_chosen(chosen_items.as_deref());
-        if let Some(values) = &chosen_values {
-            list.set_selection(rows_standing_for(&reading.borrow(), values));
-        }
+        let revealed = sync_choice(
+            list,
+            &reading.borrow(),
+            chosen_values.as_deref(),
+            reveal,
+            previous,
+        );
         let values = ValueEvents {
             select: select_value,
             selected: selected_values,
@@ -2324,6 +2345,7 @@ impl Described for DescribedList {
             list.set_on_closed(move || closed_changed.fire(None));
         }
         list.set_on_end_reached(end_reached.handler());
+        self.revealed = revealed;
         true
     }
 }

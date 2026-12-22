@@ -5016,7 +5016,7 @@
         },
         {
           "name": "reveal",
-          "doc": "The row the view asks the list to show, by its key: a row below the fold scrolls into view at the list's motion, without taking the keyboard or the selection, as an address book does for the first card under a letter. It moves the list when the key it names changes; a key the list does not hold yet is shown as soon as it does, and one already in view stays where the person scrolled it.",
+          "doc": "The row the view asks the list to show, by its key: a row below the fold scrolls into view at the list's motion, without taking the keyboard or the selection, as an address book does for the first card under a letter. It moves the list when the key it names changes; a key the list does not hold yet is shown as soon as it does, and one already in view stays where the person scrolled it. A value in chosen_values follows the preview once, until another value takes its place.",
           "type": {
             "option": "text"
           }

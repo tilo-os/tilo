@@ -933,6 +933,14 @@ impl VirtualRows {
         self.reveal_without_choosing = true;
     }
 
+    /// A value-backed row already resolved to its stable list key. Defer
+    /// the scroll until layout just like a reveal by resource id.
+    fn scroll_reveal_key(&mut self, key: ListKey) {
+        self.reveal_item = None;
+        self.reveal_pending = Some(key);
+        self.reveal_without_choosing = true;
+    }
+
     fn follow_scroll_to(&mut self, now: Instant) {
         if let Some(at) = self.scroll.follow(now) {
             self.apply_scroll_offset(at);

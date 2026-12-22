@@ -471,19 +471,22 @@ function syncCompletions(root) {
 // Follow a change of focus, then let the reader pan freely until the
 // next change. Scroll just this lane, even inside a zoomed canvas card.
 const revealedItems = new WeakMap();
-function revealSelection(lane, item) {
+function revealSelection(lane, item, value) {
   const previous = revealedItems.get(lane);
   if (!item) return revealedItems.delete(lane);
-  if (previous === item) return;
-  revealedItems.set(lane, item);
-  if (lane.scrollWidth <= lane.clientWidth) return;
+  const identity = value ?? item;
+  if (previous === identity) return;
+  const vertical = value !== undefined;
   const view = lane.getBoundingClientRect();
-  const scale = view.width / lane.offsetWidth;
+  const scale = vertical ? view.height / lane.offsetHeight : view.width / lane.offsetWidth;
   if (!scale) return;
+  revealedItems.set(lane, identity);
   const rect = item.getBoundingClientRect();
-  const dx = Math.min(0, rect.left - view.left) || Math.max(0, rect.right - view.right);
+  const delta = vertical
+    ? Math.min(0, rect.top - view.top) || Math.max(0, rect.bottom - view.bottom)
+    : Math.min(0, rect.left - view.left) || Math.max(0, rect.right - view.right);
   const reduced = lane.ownerDocument.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  lane.scrollBy({left:dx / scale, behavior:previous && !reduced ? 'smooth' : 'instant'});
+  lane.scrollBy({[vertical ? 'top' : 'left']:delta / scale, behavior:previous && !reduced ? 'smooth' : 'instant'});
 }
 
 // Enter the group once with Tab. Arrow navigation uses the same buttons
@@ -7098,7 +7101,7 @@ export function settingSwitches(surface, current, notify) {
 // response. A full scan per absent widget is costly for large collections.
 // These are hints only. The adapters still check the actual controls.
 const pageMarkers = new RegExp([
-  'data-panel-dismiss', 'data-positioned', 'data-inspector-requested', 'data-dialogue', 'data-reorder', 'data-centre', 'data-follow-end', 'w-modal-backdrop', 'data-flight-to', 'data-landing',
+  'data-select-value', 'data-panel-dismiss', 'data-positioned', 'data-inspector-requested', 'data-dialogue', 'data-reorder', 'data-centre', 'data-follow-end', 'w-modal-backdrop', 'data-flight-to', 'data-landing',
   'w-path-lines', 'w-table-wrap', 'w-magnify', 'w-block-editor', 'w-nav-head', 'w-view-tabs', 'w-toolbar-spacer', 'w-toolbar',
   'w-window-frame', 'w-tab-strip', 'w-seg-group', 'data-opens-item', 'w-history-jump', 'w-timeline-month', 'w-autocomplete',
   'data-tree-toggle', 'w-tree-node', 'aria-checked="mixed"', 'w-board', 'w-map canvas',
@@ -10464,6 +10467,15 @@ export function mountTilolangApp({
     if (features.has('w-window-frame')) {
       for (const lane of surface.querySelectorAll('.w-scroll.across.fill')) {
         revealSelection(lane, lane.querySelector(':scope > .w-row > .w-row-item > .w-drop-target > .w-window-frame.focused'));
+      }
+    }
+    if (features.has('data-select-value')) {
+      for (const list of surface.querySelectorAll('.w-vlist[data-select-value]')) {
+        // Reconciliation can reuse a row for a different file.
+        const value = list.dataset.revealValue;
+        if (value === revealedItems.get(list)) continue;
+        const row = value && list.querySelector(`:scope > [data-list-value="${CSS.escape(value)}"][aria-current]`);
+        revealSelection(list, row, value);
       }
     }
     if (features.has('w-tab-strip')) {

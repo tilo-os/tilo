@@ -10040,6 +10040,42 @@ test('minimize follows its dock tile, reverses in place and respects reduced mot
   await tab.evaluate('pane.dispose()');
 });
 
+test('a zoomed Files list follows the preview once and leaves focus and manual scrolling alone', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app(){return JSON.stringify({ok:true,handle:1,body:'<div></div>'})}
+    export function web_set_reading(handle,key,raw){return JSON.stringify({ok:true,body:JSON.parse(raw).html})}
+    export function web_close_app(){}
+  `);
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/files', appId:'so.tilo.files', client:{onChanges(){return ()=>{};}}, onReady}));
+    window.show = (active, count = 60) => {
+      const file = i => '~/A &amp; B/&quot;draft&quot; [' + i + ']';
+      const rows = Array.from({length:count}, (_,i) => '<div style="height:34px" data-list-value="' +
+        file(i) + '"' + (i===0 || i===50 ? ' aria-current="true"' : '') + '>' + i + '</div>');
+      pane.setReading('files',{html:'<button data-k="next">Next</button>' +
+        '<div class="w-vlist" data-select-value data-k="folder" data-reveal-value="' + file(active) +
+        '" style="height:140px;overflow:auto;transform:scale(.7);transform-origin:top left">' +
+        rows.join('') + '</div>'});
+    };
+    window.folder = () => pane.surface.querySelector('.w-vlist');
+    window.visible = i => {
+      const row = folder().children[i].getBoundingClientRect(), view = folder().getBoundingClientRect();
+      return row.top >= view.top - 1 && row.bottom <= view.bottom + 1;
+    };
+    show(0);
+    pane.surface.querySelector('[data-k="next"]').focus();
+  })()`);
+  assert.equal(await tab.evaluate('show(50, 12); show(50); visible(50)'), true);
+  assert.equal(await tab.evaluate('folder().scrollTop=0; show(50); visible(0)'), true);
+  assert.equal(await tab.evaluate('show(0); show(50); visible(50)'), true);
+  assert.equal(await tab.evaluate('document.activeElement.dataset.k'), 'next');
+  await tab.evaluate('pane.dispose()');
+});
+
 test('file clicks preview, extend the selection and activate on the second click', async t => {
   const tab = await fixture(t, `
     export default function init() {}

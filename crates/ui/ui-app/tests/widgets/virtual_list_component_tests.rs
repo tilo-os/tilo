@@ -71,6 +71,50 @@ fn unread_completions_keep_the_day_they_happened() {
     assert_eq!(rows.group_at(1), None);
 }
 
+#[test]
+fn a_preview_follows_the_active_value_without_reselecting_or_stealing_scroll() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let files = |active: usize, count: usize| VirtualListProps {
+        multi_select: true,
+        chosen_values: Some(vec!["a/0".into(), "a/90".into()]),
+        reveal: Some(format!("a/{active}")),
+        ..column_of(DescribedRows::given(
+            (0..count)
+                .map(|i| ListItemProps {
+                    key: format!("row-{i}"),
+                    value: Some(format!("a/{i}")),
+                    row: ItemRow::Row(Box::new(ListRowProps {
+                        title: format!("Chapter {i}"),
+                        ..ListRowProps::default()
+                    })),
+                    ..ListItemProps::default()
+                })
+                .collect(),
+        ))
+    };
+    let mut view = DescribedList::from_props("files", files(90, 12));
+    let frame = |view: &mut DescribedList| {
+        let list = view.list_mut().unwrap();
+        lay_out(list, 220.);
+        list.visible_range()
+    };
+    assert!(frame(&mut view).contains(&0));
+    assert!(view.set_props(files(90, 100)));
+    assert!(frame(&mut view).contains(&90));
+    view.list_mut().unwrap().set_scroll_offset(0.);
+    assert!(view.set_props(files(90, 100)));
+    assert!(frame(&mut view).contains(&0));
+    for active in [0, 90, 0] {
+        assert!(view.set_props(files(active, 100)));
+        assert!(frame(&mut view).contains(&active));
+        let selection = view.list().unwrap().selection();
+        assert_eq!(selection.stored_keys().count(), 2);
+        for key in ["row-0", "row-90"] {
+            assert!(selection.is_selected(&key.to_owned()));
+        }
+    }
+}
+
 /// The props of a list of `rows` that is a column's whole body.
 fn column_of(rows: DescribedRows) -> VirtualListProps {
     VirtualListProps {
