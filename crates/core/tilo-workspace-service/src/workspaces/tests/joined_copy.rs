@@ -758,11 +758,16 @@ async fn a_change_of_keys_tries_only_what_the_copy_could_not_open() {
         },
     )
     .await;
+    // With the source offline only a replay of the retained write can open the note.
+    // A second delivery over the live link could otherwise race the key change.
+    home.shutdown().await;
     let before_the_keys = tried().len();
 
     desk_keys.hand_group_of(&home_keys, &workspace, &readers);
     tilo_test_env::within("the desk reads the home device's note", async {
-        while !reads_note(desk.workspaces(), &workspace, "home").await {
+        while !reads_note(desk.workspaces(), &workspace, "home").await
+            || !tried()[before_the_keys..].iter().any(|frames| *frames > 0)
+        {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
     })
@@ -799,7 +804,6 @@ async fn a_change_of_keys_tries_only_what_the_copy_could_not_open() {
         "a pass after the note was taken in tries nothing: {since:?}"
     );
     desk.shutdown().await;
-    home.shutdown().await;
 }
 
 /// The ask the home device would be sent for its note `note`, by the device `requester`, naming
