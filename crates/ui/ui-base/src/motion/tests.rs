@@ -1268,6 +1268,40 @@ tilo_test_env::scenario! {
     }
 }
 
+#[test]
+fn a_hover_retargets_between_partial_sizes_without_a_wrong_way_frame() {
+    let timing = ControlChange::magnify(on());
+    for hz in [60, 120] {
+        let start = crate::time::now();
+        let tick = Duration::from_secs_f64(1.0 / f64::from(hz));
+        for (rest, peak) in [(0.1, 0.7), (0.7, 0.1)] {
+            let mut size = MotionValue::new(rest);
+            size.follow_hover(rest, peak, timing, start);
+            let painted = size.get(start + tick * 2);
+            let turn = start + tick * 3;
+            // Reverse partway, then try stopping just ahead of the moving tile.
+            let ahead = size.get(turn);
+            for goal in [(painted + rest) / 2.0, ahead + (peak - ahead) * 0.05] {
+                let mut hover = size;
+                hover.follow_hover(painted, goal, timing, turn);
+                if (goal - ahead) * (peak - rest) > 0.0 {
+                    assert!(hover.velocity(turn) * (peak - rest) > 0.0);
+                }
+                let mut last = painted;
+                for frame in 0..=30 {
+                    let next = hover.get(turn + tick * frame);
+                    assert!(
+                        (last.min(goal) - 1e-12..=last.max(goal) + 1e-12).contains(&next),
+                        "{hz} Hz frame {frame}: {last} moved to {next} on the way to {goal}"
+                    );
+                    last = next;
+                }
+                assert!((last - goal).abs() < 1e-6);
+            }
+        }
+    }
+}
+
 tilo_test_env::scenario! {
     fn a_motion_value_keeps_its_curve_through_reversal_deferral_shift_and_capture;
 

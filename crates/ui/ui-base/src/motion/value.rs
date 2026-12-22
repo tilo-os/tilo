@@ -141,25 +141,28 @@ pub struct MotionValue<T: Animatable> {
 }
 
 impl MotionValue<f64> {
-    /// Follow a nonnegative hover response that rests at zero. When a sweep
-    /// ends between frames, discard any rise the person never saw. Carrying
-    /// its velocity would brighten a message toolbar or enlarge a dock tile
-    /// after the pointer had left. When the pointer comes back, reverse
-    /// at the last visible frame if the new target is already above it.
+    /// Follow the pointer from the last visible frame. When it turns back,
+    /// discard only travel that would take the response away from the new
+    /// target. This also covers a dock tile moving between two partial sizes
+    /// and a toolbar dismissed before its first visible frame.
     #[track_caller]
     pub fn follow_hover(&mut self, painted: f64, target: f64, timing: Timing, now: Instant) {
-        if self.target() == 0.0 && painted > 0.0 && target >= painted && !timing.is_instant() {
-            // A partially lowered tile would otherwise spend another frame
-            // shrinking under the pointer. Keep the return velocity when
-            // aiming lower, as on the outer shoulder of a dock wave.
-            self.snap(painted);
-        } else if target == 0.0 && self.target() > 0.0 && !timing.is_instant() {
-            let current = self.get(now);
-            if current > painted || self.velocity(now) > 0.0 {
-                self.snap(painted.min(current));
-            }
+        let Timing::Spring(spring) = timing else {
+            self.snap(target);
+            return;
+        };
+        if (self.target - target).abs() <= f64::EPSILON {
+            self.set(target, timing, now);
+            return;
         }
-        self.set(target, timing, now);
+        let (mut position, mut velocity) = self.channels(now);
+        position[0] = position[0].clamp(painted.min(target), painted.max(target));
+        // A critical spring reaches the goal from one side when its speed
+        // toward it is at most omega times the distance left. Carry useful
+        // momentum without coasting past a nearby stop on the next frame.
+        let limit = spring.omega() * (target - position[0]);
+        velocity[0] = velocity[0].clamp(limit.min(0.0), limit.max(0.0));
+        self.start(target, position, velocity, spring, now);
     }
 }
 
