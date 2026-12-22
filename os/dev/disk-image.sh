@@ -954,7 +954,7 @@ fi
 # runs on lacks fs-verity, so check every object here.
 if [ "$COMPOSEFS" = yes ]; then
   sudo -n python3 -I "$SCRIPT_DIR/check-composefs-verity.py" "$MNT/composefs/objects" \
-    || die "the installed composefs objects lack fs-verity: check $ROOTFS feature flags and kernel $(uname -r) support"
+    || die "could not verify every composefs object on $ROOTFS (kernel $(uname -r))"
 fi
 
 # --- the encrypted root's unlock factors --------------------------------------
