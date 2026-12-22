@@ -2544,11 +2544,10 @@ impl Processes {
             closed
         };
         for process in closed {
-            // The process lets its link go and ends once it runs nothing: what it held belonged
-            // to the session that ended. What waited on a start of it is told here, since this
-            // process is no longer one the follow thread finds to tell.
+            // The last seat is gone. Finish would wait for instances that only
+            // that seat could close, including ones without a window.
             self.starts_end(&process, "the session that served it ended");
-            let _ = ToProcess::Finish.send(&process.socket);
+            let _ = runtime_portal::process_link::close(&process.socket);
         }
     }
 }
@@ -4809,11 +4808,8 @@ mod tests {
             "a process another session still serves runs on"
         );
         assert!(
-            matches!(
-                ToProcess::receive(&served_theirs).unwrap(),
-                Some(ToProcess::Finish)
-            ),
-            "the process the session served is told nothing more comes"
+            ToProcess::receive(&served_theirs).unwrap().is_none(),
+            "the host loses its link when the last session ends"
         );
         // The other two are told nothing: their peers stay open, for a process that keeps
         // running.
