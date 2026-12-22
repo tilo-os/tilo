@@ -13292,6 +13292,48 @@ test('an overview opens its own row in a narrow pane and restores focus on Back'
     actions:[['check','check',null],['tasks','opened','row'],['tasks','closed',null]]});
 });
 
+test('provider sheets fit the app pane and preserve the leading marks beside disclosure arrows', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:1100,height:800,deviceScaleFactor:1,mobile:false});
+  await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const pane = document.body.appendChild(document.createElement('div'));
+    pane.style.cssText = 'position:relative;transform:translateX(40px);--tilo-fade:80ms;--tilo-panel-time:210ms;--tilo-panel-curve:ease-out';
+    const mark = '<svg class="tilo-glyph" fill="currentColor" viewBox="0 0 24 24"></svg>';
+    const rows = ['ChatGPT','GitHub Copilot','Claude','Gemini'].map(name =>
+      '<div class="w-list-row interactive"><span class="w-row-icon">' + mark + '</span>' +
+      '<div class="w-row-main">' + name + '</div><span class="w-row-val">Sign in</span>' +
+      '<span class="w-row-chevron"><svg class="tilo-glyph"></svg></span></div>').join('');
+    window.sheet = async (width,height) => {
+      pane.style.width = width+'px';
+      pane.style.height = height+'px';
+      pane.innerHTML = '<div class="w-modal-backdrop"><div class="w-modal">' +
+        '<h2 class="w-modal-title">Connect a model</h2><div class="w-modal-body">' +
+        '<div class="w-swapped"><div class="w-col" style="gap:10px">' + rows + '</div></div></div>' +
+        '<div class="w-modal-actions"><button class="w-btn secondary">Close</button></div></div></div>';
+      const modal = pane.querySelector('.w-modal'), body = pane.querySelector('.w-modal-body');
+      await new Promise(requestAnimationFrame);
+      const animations = modal.getAnimations();
+      const slides = animations.some(a=>a.transitionProperty === 'translate');
+      await Promise.all(animations.map(a=>a.finished));
+      const box = modal.getBoundingClientRect(), host = pane.getBoundingClientRect();
+      const size = selector => pane.querySelector(selector).getBoundingClientRect().width;
+      return {
+        slides, flush:box.left === host.left && box.right === host.right && box.bottom === host.bottom,
+        fits:body.scrollHeight <= body.clientHeight && body.scrollWidth <= body.clientWidth &&
+          [...pane.querySelectorAll('.w-list-row')].every(row=>row.getBoundingClientRect().height >= 44),
+        mark:size('.w-row-icon svg'), smallArrow:size('.w-row-chevron svg') < size('.w-row-icon svg'),
+      };
+    };
+  })()`);
+  const phone = {slides:true,flush:true,fits:true,mark:24,smallArrow:true};
+  assert.deepEqual(await tab.evaluate('sheet(480,700)'), phone);
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  assert.deepEqual(await tab.evaluate('sheet(320,568)'), {...phone,slides:false});
+  assert.deepEqual(await tab.evaluate('sheet(640,280)'), {...phone,slides:false,flush:false});
+});
+
 test('a dialog keeps key entry reachable above the keyboard and returns to the chosen row', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `

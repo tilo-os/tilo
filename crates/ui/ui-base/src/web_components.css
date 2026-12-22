@@ -2072,6 +2072,13 @@ html, body {
   :is(.w-btn.tile,.w-icon.app-tile,.w-icon.file-preview,.w-row-icon.file-preview) .tile-mark + .tilo-glyph { display: block; }
 }
 .w-btn:disabled { opacity: 0.45; cursor: default; }
+/* Dim the surface of an unavailable action without fading its label into it. */
+.w-btn.primary:disabled {
+  opacity: 1;
+  color: var(--tilo-text-dim);
+  background: var(--tilo-hover);
+  @media (forced-colors: active) { color: GrayText; border-color: GrayText; }
+}
 
 .w-kbd {
   display: inline-flex;
@@ -3955,7 +3962,7 @@ button.w-change-mark {
   width: 16px;
   justify-content: center;
   &:not([class*="tone-"]) { color: var(--tilo-text); }
-  & > .tilo-glyph { width: 20px; height: 20px; flex: none; }
+  & > .tilo-glyph { width: var(--row-mark, 20px); height: var(--row-mark, 20px); flex: none; }
 }
 @media (forced-colors: none) and (prefers-contrast: no-preference) {
   :is(.w-row-icon, .w-icon, .w-btn[aria-haspopup="dialog"]:enabled) > .tilo-glyph[fill="currentColor"] {
@@ -5262,7 +5269,7 @@ button.w-stat-tile:active { background: var(--tilo-press); }
 .w-modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.55);
+  background: var(--tilo-scrim, rgb(0 0 0 / 45%));
   display: flex;
   align-items: center;
   justify-content: center;
@@ -5281,6 +5288,11 @@ button.w-stat-tile:active { background: var(--tilo-press); }
   flex-direction: column;
   gap: 14px;
 }
+/* Size a stepped dialog against its own app, including in a split pane. */
+.w-modal-backdrop:has(.w-swapped) {
+  container: dialog-frame / size;
+  padding: 0;
+}
 @media (prefers-reduced-motion: no-preference) {
   .w-modal-backdrop:has(.w-swapped) {
     transition: background-color var(--tilo-fade) ease;
@@ -5293,8 +5305,7 @@ button.w-stat-tile:active { background: var(--tilo-press); }
   & .w-secret { --peek: 44px; }
   & :is(.w-secret > .w-input, .w-btn[data-fill]) { min-height: 44px; }
 }
-@media (max-height: 300px) and (min-width: 440px) {
-  .w-modal-backdrop:has(.w-swapped) { padding-block: 4px; }
+@container dialog-frame (max-height: 300px) and (min-width: 440px) {
   .w-modal:has(.w-swapped) .w-col:has(> .w-secret + .w-btn.primary + .w-btn.plain:last-child) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
@@ -5305,18 +5316,26 @@ button.w-stat-tile:active { background: var(--tilo-press); }
 }
 /* A choice list has a single surface. Keep its controls in reach on short screens. */
 .w-modal:has(.w-swapped) {
-  max-height: calc(100% - 8px);
-  & .w-modal-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  max-width: min(440px, 100% - 40px);
+  max-height: calc(100% - 48px);
+  & .w-modal-body {
+    min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+    /* Reserve ink outside the field for its focus ring. */
+    margin-inline: -4px; padding-inline: 4px;
+  }
   & .w-card:has(.w-list-row) { padding: 0; border: 0; background: transparent; }
   & .w-list-row.interactive { min-height: 50px; padding-inline: 8px; }
-  @media (max-height: 380px) {
-    padding-block: 12px;
-    & .w-list-row.interactive { min-height: 44px; }
+  @container dialog-frame (max-height: 380px) {
+    max-height: calc(100% - 16px);
+    padding-block: 10px;
+    & .w-list-row.interactive { min-height: 44px; padding-block: 6px; }
+    & .w-col:has(> .w-list-row.interactive) { row-gap: 2px !important; }
   }
   /* The leading artwork gets the full square. Keep the trailing arrow
      at its usual size and avoid squeezing filled marks into a 16px slot. */
   & .w-list-row > .w-row-icon {
-    flex: 0 0 24px;
+    --row-mark: 24px;
+    flex: 0 0 var(--row-mark);
     justify-content: center;
     &:not([class*="tone-"]) { color: var(--tilo-text); }
     & > .tilo-glyph { width: 24px; height: 24px; flex-basis: 24px; }
@@ -5350,16 +5369,22 @@ button.w-stat-tile:active { background: var(--tilo-press); }
   & [data-model-device] select { max-width: 65%; }
   @media (prefers-reduced-motion: no-preference) {
     transition: opacity var(--tilo-fade) ease, translate var(--tilo-move) var(--tilo-settle);
-    @starting-style { opacity: 0; translate: 0 12px; }
+    @starting-style { opacity: 0; translate: 0 var(--dialog-rise, 8px); }
   }
 }
-@media (max-width: 520px) {
-  .w-modal-backdrop:has(.w-swapped) {
-    align-items: flex-end;
-    padding: 12px 0 0;
-    & .w-modal {
-      border-radius: 24px 24px 0 0;
-      padding-bottom: max(20px, env(safe-area-inset-bottom));
+@container dialog-frame (max-width: 520px) {
+  .w-modal:has(.w-swapped) {
+    align-self: flex-end;
+    max-width: 100%;
+    max-height: calc(100% - 12px);
+    @media (prefers-reduced-motion: no-preference) {
+      --dialog-rise: min(32px, 10%);
+      transition: opacity var(--tilo-fade) ease, translate var(--tilo-panel-time) var(--tilo-panel-curve);
+    }
+    border-radius: 24px 24px 0 0;
+    padding-bottom: max(20px, env(safe-area-inset-bottom));
+    @container dialog-frame (max-height: 380px) {
+      padding-bottom: max(10px, env(safe-area-inset-bottom));
     }
   }
 }
