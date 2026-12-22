@@ -1315,12 +1315,28 @@ pub(crate) fn detach(_command: &mut Command) {}
 
 #[cfg(unix)]
 fn alive(pid: u32) -> bool {
+    if pid <= 1 {
+        return false;
+    }
     let Ok(pid) = libc::pid_t::try_from(pid) else {
         return false;
     };
     // SAFETY: signal 0 only checks that the process exists.
     let result = unsafe { libc::kill(pid, 0) };
-    result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    if result != 0 {
+        return std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+    }
+    // A container's init may leave a detached QEMU unreaped. A zombie
+    // answers signal 0 but has already released its disk descriptors.
+    #[cfg(target_os = "linux")]
+    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        && stat
+            .rsplit_once(") ")
+            .is_some_and(|(_, rest)| rest.starts_with("Z "))
+    {
+        return false;
+    }
+    true
 }
 
 #[cfg(not(unix))]
@@ -1803,15 +1819,36 @@ fn power_off(child: &mut Child, monitor_socket: &Path, timeout: u64) -> Option<i
     child.wait().ok().and_then(|status| status.code())
 }
 
+fn wait_for_exit(pid: u32, timeout: Duration) -> bool {
+    let started = Instant::now();
+    while alive(pid) {
+        if started.elapsed() >= timeout {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    true
+}
+
 /// `tilo-vm qemu stop`: power the VM in `run` off at once and stop its TPM.
 pub fn stop_command(run: &Path, tpm_dir: Option<&Path>) -> Outcome {
     let run = RunDir(run.to_path_buf());
-    if run.running().is_some() {
-        let _ = monitor(&run.monitor(), "quit");
-        std::thread::sleep(Duration::from_secs(1));
-    }
     if let Some(pid) = run.running() {
-        terminate(pid);
+        // QEMU can unlink its pidfile before releasing the qcow2 write lock.
+        // Follow the original process through shutdown, including after TERM.
+        let exited =
+            monitor(&run.monitor(), "quit").is_ok() && wait_for_exit(pid, Duration::from_secs(1));
+        if !exited && run.running() == Some(pid) {
+            terminate(pid);
+        }
+        if !exited && !wait_for_exit(pid, Duration::from_secs(15)) {
+            return Outcome {
+                text: format!("QEMU (pid {pid}) did not exit. Its disks may still be in use."),
+                data: json!({ "run": run.0, "running": true, "pid": pid }),
+                next: Vec::new(),
+                failed: true,
+            };
+        }
     }
     let _ = std::fs::remove_file(run.pidfile());
     swtpm::Swtpm {
@@ -1858,6 +1895,36 @@ mod tests {
         )
         .machine;
         Machine::try_from(&args).unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stop_waits_for_disk_release_even_when_the_pidfile_disappears_first() {
+        use std::io::BufRead as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut child = Command::new("sh")
+            .current_dir(dir.path())
+            .args([
+                "-c",
+                "
+                trap 'rm qemu.pid; sleep 0.2; touch released; exit 0' TERM
+                echo $$ > qemu.pid
+                echo ready
+                while :; do sleep 0.1; done
+            ",
+            ])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+        assert_eq!(stdout.lines().next().unwrap().unwrap(), "ready");
+        let result = stop_command(dir.path(), None);
+        let released = dir.path().join("released").exists();
+        let _ = child.kill();
+        child.wait().unwrap();
+        assert!(!result.failed, "{}", result.text);
+        assert!(released);
     }
 
     #[test]
