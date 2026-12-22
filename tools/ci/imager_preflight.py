@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Read-only installer release checks for the operator, before pushing a tag."""
+
+import argparse
+from collections import defaultdict
+from fnmatch import fnmatchcase
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tomllib
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools/ci"))
+from suites import matrix_rows
+
+
+def checks():
+    """Every check of t.toml by name, its matrix expanded."""
+    found = {}
+    for check in tomllib.loads((ROOT / "t.toml").read_text())["check"]:
+        for values in matrix_rows(ROOT, check):
+            def expand(text):
+                for key, value in values.items():
+                    if value is not None:
+                        text = text.replace("{" + key + "}", value)
+                return text
+
+            found[expand(check["name"])] = {
+                **check,
+                **{field: [expand(item) for item in check.get(field, [])]
+                   for field in ("requires", "secrets", "id_token") if field in check},
+                "needs": [expand(need) for need in check.get("needs", [])],
+                "on": [expand(trigger) for trigger in check.get("on", [])],
+                "run": expand(check.get("run", "")),
+            }
+    return found
+
+
+def release_jobs(jobs, reference):
+    """Include required dependencies even when they have no tag trigger."""
+    pending = [name for name, job in jobs.items()
+               if any(fnmatchcase(reference, trigger) for trigger in job["on"] if trigger.startswith("tag:"))]
+    if "publish-site-downloads" not in pending:
+        raise ValueError("installer tag does not trigger site publication")
+    selected = {}
+    while pending:
+        name = pending.pop()
+        if name not in selected:
+            selected[name] = jobs[name]
+            pending.extend(jobs[name]["needs"])
+    return selected
+
+
+def signing_labels(job, reference, config, issues):
+    """t grants credentials for the repository and ref, then intersects the worker labels."""
+    labels = set()
+    for key in job.get("secrets", []):
+        rules = [s for s in config.get("secret", []) if s["name"] == key]
+        for rule in rules:
+            if rule.get("repos") and "tilo" not in rule["repos"]:
+                continue
+            if any(ref.startswith("tag:") and fnmatchcase(reference, ref) for ref in rule.get("refs", [])):
+                labels.update(rule.get("nodes") or ["release"])
+                break
+        else:
+            reason = "not granted to tilo on this tag" if rules else "missing"
+            issues.append(f"{reason}: {key}")
+    for audience in job.get("id_token", []):
+        for rule in config.get("oidc", {}).get("audiences", []):
+            if rule["name"] != audience:
+                continue
+            # t audience rules support only a trailing wildcard.
+            if any(reference.startswith(ref[:-1]) if ref.endswith("*") else reference == ref
+                   for ref in rule["refs"] if ref.startswith("tag:")):
+                labels.update(rule.get("nodes", []))
+                break
+        else:
+            issues.append(f"identity token unavailable for {audience}")
+    return labels
+
+
+def requirements(job):
+    required = set(job.get("requires", [])) - {"arch=any"}
+    if "arch=arm64" in required:
+        required.remove("arch=arm64")
+        required.add("arch=aarch64")
+    if not any(item.startswith("os=") for item in required):
+        required.add("os=linux")
+    if job.get("isolation") in ("vm", "nested"):
+        required.add("vm")
+    return required
+
+
+def eligible(caps, required, labels):
+    provided = {f'os={caps["os"]}', f'arch={caps["arch"]}', *caps["devices"], *caps["labels"]}
+    if caps["vm"]:
+        provided.add("vm")
+    return required <= provided and labels.issubset(caps["labels"])
+
+
+def blockers(jobs, nodes, reference, config):
+    """Explain scheduling and grant problems. Never include server values in diagnostics."""
+    problems = defaultdict(set)
+    healthy = [node["caps"] for node in nodes if node["health"] == "healthy"]
+    for name, job in jobs.items():
+        issues = []
+        required = requirements(job)
+        labels = signing_labels(job, reference, config, issues) if config is not None else set()
+        if not any(eligible(caps, required, labels) for caps in healthy):
+            reason = "no healthy worker for " + " ".join(sorted(required))
+            if labels:
+                reason += " with the required signing labels"
+            issues.append(reason)
+        for reason in issues:
+            problems[reason].add(name)
+    return problems
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--server-config-stdin", action="store_true",
+                        help="also check grants in the t server TOML supplied on standard input")
+    args = parser.parse_args()
+    tag = subprocess.check_output(
+        ["bash", "-c", 'source tools/ci/imager-release/version.sh && echo "$TILO_INSTALLER_RELEASE_TAG"'],
+        cwd=ROOT, text=True, stdin=subprocess.DEVNULL).strip()
+    reference = f"tag:{tag}"
+    jobs = release_jobs(checks(), reference)
+    nodes = json.loads(subprocess.check_output(
+        ["t", "status", "--json"], cwd=ROOT, stdin=subprocess.DEVNULL))["nodes"]
+    used = subprocess.check_output(["git", "ls-remote", "--refs", "origin", f"refs/tags/{tag}"],
+                                   cwd=ROOT, stdin=subprocess.DEVNULL)
+    print(f"{tag} · {len(jobs)} installer checks")
+    if used:
+        print("This tag already exists. Choose a new version in apps/imager/Cargo.toml and Cargo.lock.")
+    if not args.server_config_stdin:
+        print("Grants unchecked. An operator can supply --server-config-stdin.")
+    try:
+        config = tomllib.load(sys.stdin.buffer) if args.server_config_stdin else None
+        problems = blockers(jobs, nodes, reference, config)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        # TOML decoder diagnostics can quote lines of the server configuration.
+        print("Cannot read t server configuration or worker capabilities.", file=sys.stderr)
+        return 2
+    for reason, names in sorted(problems.items()):
+        print(f"{reason} — {', '.join(sorted(names))}")
+    if problems or used or config is None:
+        return 1
+    print("Tag unused. Worker and grant checks passed. Credentials and packages still need verification.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

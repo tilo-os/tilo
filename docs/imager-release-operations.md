@@ -300,15 +300,33 @@ testing is possible. The release catalogue refuses these builds before signing.
 ## Publishing a release
 
 Set the candidate version in `apps/imager/Cargo.toml` and update the matching
-package in `Cargo.lock`. Run `t test release-catalog/imager` to verify both
-media and the embedded USB-free manifests before tagging. Unsigned jobs
-read that version from the manifest. Signing checks require the protected
-tag to match it exactly.
+package in `Cargo.lock`. From the release checkout, run
+`python3 -I tools/ci/imager_preflight.py` before starting the image builds.
+It checks the candidate tag on `origin` and compares the installer jobs and
+their required dependencies with healthy workers in `t status`. This lookup
+doesn’t build anything or publish a tag. Never move an existing release tag.
 
-Before tagging, confirm the [release credentials](#credentials) are available
-to the installer tag and check `t status` for a healthy Apple silicon worker.
-Both Mac packages need that worker. The OS registry and the installer have
-separate signing and publishing jobs.
+The public check leaves grants unchecked and returns a nonzero status. A t
+operator can do the full check from a reviewed checkout on a trusted host
+with access to the server configuration for the same t instance.
+
+```sh
+python3 -I tools/ci/imager_preflight.py --server-config-stdin < /path/to/server-config.toml
+```
+
+Keep the configuration out of CI and the checkout. The report names missing
+[credentials](#credentials), checks the installer tag and repository scope,
+and looks for a worker that meets all the job’s signing labels at once.
+It cannot validate certificate contents, remote service permissions or the
+tools installed on each worker. The Mac build and signing jobs require Apple
+silicon. The Homebrew cask checks currently require both Intel and Apple
+silicon workers. Running an Intel app under Rosetta alone doesn’t test
+Homebrew’s Intel download selection.
+
+Run `t test release-catalog/imager` to verify both media and the embedded
+USB-free manifests before tagging. Unsigned jobs read the version from the
+manifest. Signing checks require the protected tag to match it exactly.
+The OS registry and installer have separate signing and publishing jobs.
 
 Pushing a protected `imager-vMAJOR.MINOR.PATCH` tag runs the same checks on the
 tag, then:

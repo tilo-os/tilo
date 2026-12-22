@@ -9,35 +9,14 @@ from pathlib import Path
 import subprocess
 import tarfile
 import tempfile
-import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/ci"))
-from suites import matrix_rows
+from imager_preflight import blockers, checks, release_jobs
 
 ASSETS = ROOT / "tools/ci/imager-release/assets.sh"
 ARCHES = ("x86_64", "aarch64")
-
-
-def checks():
-    """Every check of t.toml by name, its matrix expanded."""
-    found = {}
-    for check in tomllib.loads((ROOT / "t.toml").read_text())["check"]:
-        for values in matrix_rows(ROOT, check):
-            def expand(text):
-                for key, value in values.items():
-                    if value is not None:
-                        text = text.replace("{" + key + "}", value)
-                return text
-
-            found[expand(check["name"])] = {
-                **check,
-                "needs": [expand(need) for need in check.get("needs", [])],
-                "on": [expand(trigger) for trigger in check.get("on", [])],
-                "run": expand(check.get("run", "")),
-            }
-    return found
 
 
 def idle(on):
@@ -67,6 +46,48 @@ def verify(directory, ref=""):
     environment = {**os.environ, "T_REF": ref}
     return subprocess.run(["bash", str(ASSETS), "verify", str(directory)],
                           capture_output=True, text=True, env=environment)
+
+
+class InstallerPreflight(unittest.TestCase):
+    def test_candidate_needs_the_right_host_for_each_download(self):
+        ref = "tag:imager-v0.1.1"
+        jobs = release_jobs(checks(), ref)
+        self.assertIn("release/windows-x86_64-install", jobs)
+        self.assertNotIn("publish-target-policy-aarch64", jobs)
+        nodes = [{"health": "healthy", "caps": {"os": host, "arch": arch,
+                  "devices": ["/dev/kvm"], "labels": ["disk-100g"], "vm": host == "linux"}}
+                 for host in ("linux", "macos") for arch in ARCHES]
+        self.assertFalse(blockers(jobs, nodes, ref, None))
+        for node in nodes:
+            if node["caps"]["os"] == "macos":
+                node["health"] = {"degraded": {"why": "volume full"}}
+        stopped = set().union(*blockers(jobs, nodes, ref, None).values())
+        self.assertIn("sign/macos-aarch64", stopped)
+        self.assertIn("homebrew-cask-x86_64", stopped)
+        self.assertNotIn("homebrew-formula-x86_64", stopped)
+
+    def test_an_installer_tag_needs_grants_on_the_same_worker(self):
+        ref = "tag:imager-v0.1.1"
+        jobs = {"sign": {"secrets": ["KEY", "CERT"], "id_token": ["signer"]}}
+        nodes = [{"health": "healthy", "caps": {"os": "linux", "arch": "aarch64",
+                  "devices": [], "labels": [label], "vm": False}} for label in ("release", "trusted")]
+        key = {"name": "KEY", "value": "private marker", "refs": ["tag:v*"]}
+        cert = {"name": "CERT", "repos": ["other"], "refs": ["tag:imager-v*"]}
+        config = {"secret": [key, cert]}
+
+        def problems():
+            return blockers(jobs, nodes, ref, config)
+
+        self.assertIn("not granted to tilo on this tag: KEY", problems())
+        self.assertIn("not granted to tilo on this tag: CERT", problems())
+        self.assertIn("identity token unavailable for signer", problems())
+        self.assertNotIn("private marker", str(problems()))
+        key["refs"] = [ref]
+        cert["repos"] = ["tilo"]
+        config["oidc"] = {"audiences": [{"name": "signer", "refs": ["tag:imager-v*"], "nodes": ["trusted"]}]}
+        self.assertTrue(problems())
+        nodes[0]["caps"]["labels"].append("trusted")
+        self.assertFalse(problems())
 
 
 class InstallerRelease(unittest.TestCase):
