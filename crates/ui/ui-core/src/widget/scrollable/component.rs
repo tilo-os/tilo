@@ -329,6 +329,43 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_document_stays_centred_when_its_scrollbar_appears() {
+        use crate::widget::arrange::{Page, Stack};
+        use crate::widget::scrollable::test_support::host_solve;
+        use tilo_ui_base::widget::Spacer;
+
+        for width in [320.0, 960.0] {
+            let column = |height| {
+                let body = Stack::stack().push(Box::new(Spacer::fixed(height)));
+                let mut scroll = Scrollable::from_props(
+                    "document",
+                    ScrollProps {
+                        fill_height: true,
+                        content: Some(Box::new(Page::new().push(Box::new(body)))),
+                        ..Default::default()
+                    },
+                );
+                host_solve(&mut scroll, width, 300.0);
+                let page = scroll.children()[0];
+                let body = page.children()[0].get_rect();
+                let viewport = scroll.get_rect();
+                assert!(
+                    (body.center().x - viewport.center().x).abs() < 1.,
+                    "{body:?} in {viewport:?}"
+                );
+                if height > 300.0 {
+                    let track = scroll.vertical_track().expect("the long page scrolls");
+                    assert!(track.x0 > body.x1, "{track:?} over {body:?}");
+                } else {
+                    assert!(scroll.vertical_track().is_none());
+                }
+                body.width()
+            };
+            assert_eq!(column(40.), column(900.));
+        }
+    }
+
     /// A view is told the part of the content on screen once a frame at most, only when it
     /// moved, and not again for a view built again over the same scroll.
     #[test]

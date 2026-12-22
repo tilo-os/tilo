@@ -2188,8 +2188,24 @@ impl Widget for Scrollable {
             current.padding.bottom != none,
         );
         let content = *styles.laid(child);
-        let (vertical, horizontal) =
-            self.gutters((laid.size.width, laid.size.height), reserved, &content);
+        // A document page already leaves a clear margin on both sides.
+        // Share the trailing one with the overlay track, even before the
+        // page overflows, so typing never moves the column or rewraps it.
+        // Keep the separate lane for persistent bars and linked footers.
+        let shares_margin = self.stable_vertical_gutter
+            && self.overlay
+            && !self.axis_has_horizontal()
+            && self.gutter_probe.is_none()
+            && content.padding.right >= self.content_gutter
+            && self
+                .child
+                .as_ref()
+                .is_some_and(|child| child.readable_column().is_some());
+        let (vertical, horizontal) = if shares_margin {
+            (false, false)
+        } else {
+            self.gutters((laid.size.width, laid.size.height), reserved, &content)
+        };
         // Centred content takes the free room above and below as margin only while it fits: a
         // page taller than the view starts at its top, where scrolling begins.
         let mut changed = false;
