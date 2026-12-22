@@ -1619,6 +1619,7 @@ function updatePrompts(list, rail) {
       rail.append(button);
     }
     if (promptText.get(button) !== text) {
+      button.removeAttribute('aria-description');
       promptText.set(button, text);
       changed = true;
     }
@@ -9442,7 +9443,12 @@ export function mountTilolangApp({
           current.tabIndex = 0;
           centerPrompt();
         };
+        let typed = '', lastKey = 0;
         const resetPrompt = event => {
+          if (event.type === 'focusout') {
+            event.target.removeAttribute('aria-description');
+            if (!rail.contains(event.relatedTarget)) typed = '';
+          }
           if (rail.contains(event.relatedTarget)) return;
           if (event.type === 'focusout' && event.relatedTarget !== toggle) closePrompts();
           rail.removeAttribute(event.type === 'focusout' ? 'data-touch' : 'data-dismissed');
@@ -9480,9 +9486,46 @@ export function mountTilolangApp({
           target.focus({preventScroll:true});
           return true;
         };
+        // Type to explore the loaded questions without leaving the reply.
+        // Keep Space and Enter for native button activation. Continue from
+        // the focused match as the query grows, then wrap at the last turn.
+        const typePrompt = event => {
+          if (event.isComposing || event.defaultPrevented || event.ctrlKey || event.metaKey ||
+              event.altKey || event.key === ' ' || [...event.key].length !== 1) {
+            typed = '';
+            return false;
+          }
+          event.preventDefault();
+          const extend = typed && event.timeStamp - lastKey < 900;
+          typed = extend ? typed + event.key : event.key;
+          lastKey = event.timeStamp;
+          const pattern = new RegExp(typed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu');
+          const buttons = rail.children;
+          const start = Number(event.target.dataset.prompt) + (extend ? 0 : 1);
+          for (let i = 0; i < buttons.length; i++) {
+            const button = buttons[(start + i) % buttons.length];
+            const text = promptText.get(button);
+            const at = text.search(pattern);
+            if (at < 0) continue;
+            // Even a match beyond the abbreviated label should be visible.
+            const word = text.lastIndexOf(' ', at - 1) + 1;
+            const from = at - word < 12 ? word : at;
+            button.ariaDescription = promptLabel((from ? '… ' : '') + text.slice(from, from + 161));
+            button.focus({preventScroll:true});
+            const top = button.offsetTop;
+            const room = rail.clientHeight - button.offsetHeight;
+            if (top < rail.scrollTop + 6 || top > rail.scrollTop + room - 6) {
+              rail.scrollTop = top - room / 2;
+            }
+            break;
+          }
+          return true;
+        };
         const readPrompt = event => {
           if (event.target.parentElement !== rail) return;
           if (event.type === 'keydown') {
+            if (typePrompt(event)) return;
+            event.target.removeAttribute('aria-description');
             if (event.key !== 'Escape') return navigateStrip(event, rail, 'button', true, false, pagePrompts);
             event.preventDefault();
           }

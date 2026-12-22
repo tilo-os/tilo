@@ -11248,11 +11248,22 @@ test('the Assistant question index reveals distinct drafts without moving its ma
         first.dataset.preview.endsWith('installation') && first.ariaLabel.length <= 160);
       show([long+'printing',long+'shortcuts','Last']);
       cases.push(first.ariaLabel.endsWith('printing') && first.dataset.preview.endsWith('printing'));
+      show([long+'[Keyboard] shortcuts','Another','Last']);
+      const pane = app.surface.querySelector('.w-docked-content');
+      const position = pane.scrollTop;
+      third.focus();
+      for (const key of '[key') {
+        document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+      }
+      cases.push(document.activeElement === first && pane.scrollTop === position &&
+        getComputedStyle(first,'::before').content.includes('[Keyboard]'));
+      first.blur();
+      cases.push(!getComputedStyle(first,'::before').content.includes('[Keyboard]'));
       show(['A different question', 'Another', 'Last']);
       return [...cases, !first.hasAttribute('data-preview') && first.ariaLabel === 'A different question'];
     } finally { app.dispose(); }
   })()`);
-  assert.deepEqual(result,[true,true,true,true,true]);
+  assert.deepEqual(result,[true,true,true,true,true,true,true]);
 });
 
 test('Assistant jumps between questions without following a streaming reply or losing the draft', async t => {

@@ -3400,6 +3400,7 @@ button.w-change-mark {
         text-align: start;
       }
       &[data-preview]::before { content: attr(data-preview); }
+      &[aria-description]:focus::before { content: attr(aria-description); }
       &::after {
         content: "";
         grid-column: 2;
@@ -3533,6 +3534,7 @@ button.w-change-mark {
         overflow: hidden;
       }
       &[data-picker-preview]::after { content: attr(data-picker-preview); }
+      &[aria-description]:focus::after { content: attr(aria-description); }
       &[aria-current] {
         color: var(--tilo-accent-ink);
         background: var(--tilo-selected);
