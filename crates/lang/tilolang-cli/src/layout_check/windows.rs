@@ -1148,9 +1148,10 @@ fn the_places_of_a_strip_are_its_tabs(group: &[&dyn Widget]) {
             }
             [bar] => {
                 let tabs = bar.get_rect();
+                let inset = f64::from(tilo_ui_base::Theme::light().tokens.spacing.s2);
                 assert!(
-                    (tabs.y0 - window.y0).abs() < 1.0 && (tabs.x0 - window.x0).abs() < 1.0,
-                    "the tabs are the window's own bar, at its top leading corner: {tabs:?} in {window:?}"
+                    (tabs.y0 - window.y0).abs() < 1.0 && (tabs.x0 - window.x0 - inset).abs() < 1.0,
+                    "the tabs occupy the top bar and clear the leading frame edge by {inset}: {tabs:?} in {window:?}"
                 );
                 assert!(
                     tabs.height() > 40.0 && tabs.height() < 56.0,
@@ -1167,7 +1168,7 @@ fn the_places_of_a_strip_are_its_tabs(group: &[&dyn Widget]) {
                 for shell in shells {
                     let content = shell.get_rect();
                     assert!(
-                        content.y0 >= tabs.y1 - 1.0 && window.y1 - content.y1 < 1.0,
+                        (content.y0 - tabs.y1).abs() < 1.0 && (window.y1 - content.y1).abs() < 1.0,
                         "the place in front fills the window under its bar: {content:?} in {window:?}"
                     );
                 }
