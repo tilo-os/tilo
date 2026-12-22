@@ -576,6 +576,10 @@ impl InternalInstall {
                 },
             ),
         );
+        if let Some(Err(error)) = &self.bounds {
+            self.plan = Some(Err(error.clone()));
+            return;
+        }
         if let Some((min, max)) = self.bounds_gib() {
             let gib = (self.target_bytes / GIB).clamp(min, max);
             self.target_bytes = gib * GIB;

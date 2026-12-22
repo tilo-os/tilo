@@ -114,7 +114,7 @@ imager-setup-internal-plan-shrink =
 imager-setup-internal-plan-free = Free, unpartitioned space on this disk holds Tilo. No existing partition is resized.
 imager-setup-internal-plan-target = Tilo gets { $target }.
 imager-setup-internal-plan-staging = The Tilo installer uses another { $staging } while it runs. That space is given to Tilo after your first login.
-imager-setup-internal-plan-error-space = There is not enough safe space on this disk. Tilo and its installer need { $needed }, but only { $available } can be made available.
+imager-setup-internal-plan-error-space = Tilo and its installer need { $needed }. This disk has { $available } available for setup.
 imager-setup-internal-plan-error-other = No installation plan could be made for this disk: { $detail }
 imager-setup-internal-size-label = Tilo size
 imager-setup-internal-size-help =
@@ -855,7 +855,10 @@ installer-storage-allocation = Up to { $total } for Tilo
 installer-storage-reclaim = After you sign in, the space used for setup becomes part of your Tilo storage.
 installer-storage-total = Up to { $total } total, including { $temporary } for setup.
 
-installer-preview-storage-shortfall = This installation needs { $needed }; { $available } is available. Choose a smaller Tilo size, or install from USB onto another disk. If you move files to other storage first, check the copy before freeing space. Nothing has been changed.
+installer-storage-shortfall-heading = Not enough space
+installer-storage-small-disk = Even an empty disk this size would be too small. Keep your files and use a larger drive.
+installer-storage-no-resize = Setup can’t resize these partitions. Deleting files won’t create the unallocated space Tilo needs. Use another drive or prepare space first.
+installer-preview-storage-shortfall = If you move files to another drive, verify the copies before deleting the originals. Then check again.
 
 installer-preview-storage-unreadable = This disk cannot be prepared from your current system. You can use a USB installer instead.
 

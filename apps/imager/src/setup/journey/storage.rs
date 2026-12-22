@@ -89,19 +89,24 @@ impl Storage {
     }
 
     pub fn accept(&mut self, facts: probe::HostFacts) {
-        self.bounds = facts.basis.as_ref().and_then(|basis| {
-            plan::target_bounds(basis, requirements(0))
-                .ok()
-                .and_then(|bounds| {
-                    let min = bounds
-                        .min_bytes
-                        .max(crate::backend::MIN_TARGET_BYTES)
-                        .div_ceil(1 << 30);
-                    let max = bounds.max_bytes >> 30;
-                    (min <= max).then_some((min, max))
-                })
-        });
         self.facts = Some(facts);
+        self.bounds = None;
+        let Some(basis) = self.facts.as_ref().and_then(|facts| facts.basis.as_ref()) else {
+            self.plan = None;
+            return;
+        };
+        // If even the minimum does not fit, report that minimum. Planning
+        // the default or a saved size here would inflate the shortfall.
+        let bounds = match plan::target_bounds(basis, requirements(0)) {
+            Ok(bounds) => bounds,
+            Err(error) => {
+                self.plan = Some(Err(error));
+                return;
+            }
+        };
+        let min = bounds.min_bytes.div_ceil(1 << 30);
+        let max = bounds.max_bytes >> 30;
+        self.bounds = (min <= max).then_some((min, max));
         if let Some((min, max)) = self.bounds {
             // A stale choice must not turn into a request for the whole disk.
             self.preferred_gib = self.preferred_gib.filter(|gib| (min..=max).contains(gib));
@@ -158,6 +163,23 @@ impl Storage {
             .as_ref()
             .map_err(Clone::clone)?;
         crate::backend::plan::admit_reviewed(plan, requirements(self.selected << 30))
+    }
+
+    /// Free space inside a filesystem only helps when the planner can shrink it.
+    pub fn shortfall(&self) -> Option<(&plan::PlanError, &'static str)> {
+        let error = self.plan.as_ref()?.as_ref().err()?;
+        let plan::PlanError::InsufficientSpace { needed_bytes, .. } = error else {
+            return None;
+        };
+        let basis = self.facts.as_ref()?.basis.as_ref()?;
+        let guidance = if basis.disk.size_bytes <= *needed_bytes {
+            "installer-storage-small-disk"
+        } else if basis.system_volume.is_some() || basis.linux_btrfs_volume.is_some() {
+            "installer-preview-storage-shortfall"
+        } else {
+            "installer-storage-no-resize"
+        };
+        Some((error, guidance))
     }
 
     pub fn selected(&self) -> u64 {
