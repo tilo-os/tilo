@@ -151,6 +151,34 @@ fn document_shell() -> NavShell {
     notes_shell().content_kind(ContentKind::Document)
 }
 
+/// The task list keeps room for nested titles and references alongside
+/// a full reading column, without moving navigation when a task opens.
+#[test]
+fn document_overviews_share_space_with_navigation_until_the_person_resizes_it() {
+    for theme in [Theme::light(), Theme::dark()] {
+        let metrics = Metrics::resolve(&theme);
+        let shell = mail_shell()
+            .content_kind(ContentKind::Document)
+            .content_shown(false);
+        let mut h = harness(shell, 1280, 800, theme);
+        settle(&mut h, 1280, 800);
+        let sidebar = geometry(&h).sidebar_column;
+        assert!(sidebar.width() >= metrics.sidebar_min);
+        h.root_mut::<NavShell>().set_content_shown(true);
+        settle(&mut h, 1280, 800);
+        let open = geometry(&h);
+        assert_eq!(open.sidebar_column, sidebar);
+        assert!(open.content_column.width() >= metrics.reading_measure);
+        h.root_mut::<NavShell>()
+            .stage_sidebar_width(metrics.sidebar);
+        settle(&mut h, 1280, 800);
+        let resized = geometry(&h);
+        assert_eq!(resized.sidebar_column.width(), metrics.sidebar);
+        assert!(open.overview_column.width() > resized.overview_column.width());
+        assert_eq!(open.content_column, resized.content_column);
+    }
+}
+
 /// Two windows in a 1280 strip: a chat and a task list before a task is open.
 /// Navigation should not take a third of the conversation or half the list.
 #[test]

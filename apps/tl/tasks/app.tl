@@ -3636,67 +3636,72 @@ template view task_body(t: Task) {
         }
         std.body() {
             std.suggestions(t)
-            // Share the last line of properties with the compact task actions.
-            facts(t) {
-                if let clock = scheduled_clock(t) {
-                    ui.Button(clock, icon: .clock, size: .small, role: .bar) {
-                        on press: set_time(t)
+            // Keep the scheduled time with the editable facts. The task
+            // reference and project start the next row at every width.
+            stack(gap: .tight) {
+                facts(t) {
+                    if let clock = scheduled_clock(t) {
+                        ui.Button(clock, icon: .clock, size: .small, role: .bar) {
+                            on press: set_time(t)
+                        }
                     }
                 }
                 row(gap: .tight, align: .center, wrap: true) {
-                    ui.Text("#{t.number}", role: .caption, secondary: true)
-                    ui.MenuButton(
-                        t.project?.name ?? "Project",
-                        icon: .folder,
-                        size: .small,
-                        role: .bar,
-                    ) {
-                        ui.MenuItem(
-                            "No project",
-                            icon: .circle_minus,
-                            checked: t.project == .none,
-                            disabled: t.project == .none,
+                    row(gap: .tight, align: .center, wrap: true) {
+                        ui.Text("#{t.number}", role: .caption, secondary: true)
+                        ui.MenuButton(
+                            t.project?.name ?? "Project",
+                            icon: .folder,
+                            size: .small,
+                            role: .bar,
                         ) {
-                            on choose: unfile(t)
-                        }
-                        for p in tasks.projects {
-                            ui.MenuItem(p.name, icon: .folder, checked: t.project == p) {
-                                on choose: file(t, p)
+                            ui.MenuItem(
+                                "No project",
+                                icon: .circle_minus,
+                                checked: t.project == .none,
+                                disabled: t.project == .none,
+                            ) {
+                                on choose: unfile(t)
+                            }
+                            for p in tasks.projects {
+                                ui.MenuItem(p.name, icon: .folder, checked: t.project == p) {
+                                    on choose: file(t, p)
+                                }
                             }
                         }
                     }
-                }
-                ui.MenuButton(
-                    if let e = t.estimate { "{e} points" } else { "Estimate" },
-                    icon: .gauge,
-                    size: .small,
-                    role: .bar,
-                ) {
-                    for n in [1, 2, 3, 5, 8, 13] {
-                        ui.MenuItem("{n}", checked: t.estimate == .some(n)) {
-                            on choose: estimate(t, .some(n))
+                    ui.MenuButton(
+                        if let e = t.estimate { "{e} points" } else { "Estimate" },
+                        icon: .gauge,
+                        size: .small,
+                        role: .bar,
+                    ) {
+                        for n in [1, 2, 3, 5, 8, 13] {
+                            ui.MenuItem("{n}", checked: t.estimate == .some(n)) {
+                                on choose: estimate(t, .some(n))
+                            }
+                        }
+                        ui.MenuItem("No estimate", checked: t.estimate == .none) {
+                            on choose: estimate(t, .none)
                         }
                     }
-                    ui.MenuItem("No estimate", checked: t.estimate == .none) {
-                        on choose: estimate(t, .none)
-                    }
-                }
-                ui.MenuButton(
-                    if t.remind == .none { "Remind" } else { "Reminder set" },
-                    icon: .bell,
-                    size: .small,
-                    role: .bar,
-                ) {
-                    ui.MenuItem("Remind me…", icon: .bell) {
-                        on choose: remind_at(t)
-                    }
-                    ui.MenuItem(
-                        "No reminder",
-                        icon: .bell_off,
-                        checked: t.remind == .none,
-                        disabled: t.remind == .none,
+                    ui.MenuButton(
+                        if t.remind == .none { "Remind" } else { "Reminder set" },
+                        icon: .bell,
+                        size: .small,
+                        role: .bar,
                     ) {
-                        on choose: remind_clear(t)
+                        ui.MenuItem("Remind me…", icon: .bell) {
+                            on choose: remind_at(t)
+                        }
+                        ui.MenuItem(
+                            "No reminder",
+                            icon: .bell_off,
+                            checked: t.remind == .none,
+                            disabled: t.remind == .none,
+                        ) {
+                            on choose: remind_clear(t)
+                        }
                     }
                 }
             }

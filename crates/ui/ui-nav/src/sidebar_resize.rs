@@ -226,7 +226,16 @@ impl NavShell {
     pub(super) fn sidebar_metrics(&mut self, theme: &Theme) -> (Metrics, Option<AdaptiveSidebar>) {
         self.recall_sidebar_width();
         let mut metrics = Metrics::resolve(theme).for_input(theme, self.interaction);
-        let docked_rail = self.inputs.borrow().mode == NavMode::Docked;
+        let inputs = self.inputs.borrow();
+        let docked_rail = inputs.mode == NavMode::Docked;
+        // Keep the same navigation width before and after opening an item.
+        // In a document browser, share the sidebar's spare width with the
+        // overview so nested rows can keep their titles and references together.
+        // Measure long labels against this starting width as usual. An explicit
+        // resize still wins in Inputs::sidebar_width.
+        if inputs.has_overview && inputs.kind == super::ContentKind::Document && !docked_rail {
+            metrics.sidebar = f64::midpoint(metrics.sidebar_min, metrics.sidebar);
+        }
         let adaptive = if docked_rail {
             None
         } else {
