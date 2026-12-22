@@ -91,12 +91,21 @@ impl Neighbours {
             for (i, rect) in buttons.iter_mut().enumerate() {
                 let here = cards[1 - i];
                 let other = cards[i];
-                if width < 160.
+                // A sliver of the second card isn't a usable view. Offer
+                // the same trip as when it is entirely beyond the edge,
+                // but only for a side-by-side pair with a clear gutter.
+                let left = i == self.left;
+                let clipped = if left {
+                    other.x0 < 0. && other.x1 <= here.x0
+                } else {
+                    other.x1 > width && other.x0 >= here.x1
+                };
+                if !clipped
+                    || width < 160.
                     || here.x0 < 0.
                     || here.x1 > width
                     || here.y1 < 44.
                     || here.y1 + 68. > f64::from(room.height)
-                    || (other.x1 > 0. && other.x0 < width)
                 {
                     continue;
                 }
@@ -111,7 +120,8 @@ impl Neighbours {
                     )?
                     .size;
                 let w = f64::from(size.width).clamp(88., max);
-                let x = if i == self.left { 12. } else { width - w - 12. };
+                let x = if left { here.x0 } else { here.x1 - w };
+                let x = x.clamp(12., width - w - 12.);
                 *rect = Rect::from_origin_size((x, here.y1 + 12.), (w, 44.));
                 self.visible.set(Some((i, *rect)));
             }

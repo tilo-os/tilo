@@ -9271,6 +9271,20 @@ test('the canvas reveals a new preview, preserves manual zoom and follows keyboa
   assert.equal(await tab.evaluate("read('caret'); jump() === null"), true);
   await tab.evaluate("read('two')");
   assert.deepEqual(await tab.evaluate("bounds('folder')"), held);
+  // A partially visible card still needs a way to bring it fully into
+  // view. The jump belongs below the readable card, clear of the other.
+  await tab.evaluate(`document.body.style.width='720px';
+    room.dispatchEvent(new KeyboardEvent('keydown',{key:'Home'}))`);
+  const folder = await tab.evaluate("bounds('folder')");
+  assert.ok(await tab.evaluate("bounds('preview')[0] < 720 && bounds('preview')[1] > 720"));
+  assert.ok(await tab.evaluate(`jump().textContent === 'Preview' &&
+    jump().getBoundingClientRect().right <= room.querySelector('[data-item=folder]').getBoundingClientRect().right`));
+  await tab.evaluate('jump().click()');
+  assert.ok(await tab.evaluate("bounds('preview')[1] <= 720 && bounds('folder')[0] < 0 && bounds('folder')[1] > 0"));
+  assert.ok(await tab.evaluate(`jump().textContent === 'Field guide' &&
+    jump().getBoundingClientRect().left >= room.querySelector('[data-item=preview]').getBoundingClientRect().left`));
+  await tab.evaluate('jump().click()');
+  assert.deepEqual(await tab.evaluate("bounds('folder')"), folder);
   await tab.evaluate(`document.body.style.width='768px';
     room.dispatchEvent(new KeyboardEvent('keydown',{key:'Home'}))`);
   assert.equal(await tab.evaluate("jump() === null"), true);

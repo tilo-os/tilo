@@ -4282,11 +4282,16 @@ function canvasMotion(surface, send) {
       const [a,b] = pair;
       const left = pin => x + pin.offsetLeft * scale;
       const right = pin => left(pin) + pin.offsetWidth * scale;
-      const [here, other] = right(a) <= 0 || left(a) >= width ? [b,a] : [a,b];
+      const fitsAcross = pin => left(pin) >= 0 && right(pin) <= width;
+      const [here, other] = fitsAcross(a) ? [a,b] : [b,a];
+      // Keep the jump when only part of the neighbour peeks into view.
+      // Align it under the readable card, clear of the other one's controls.
+      const before = right(other) <= left(here);
+      const after = left(other) >= right(here);
       const bottom = y + (here.offsetTop + here.offsetHeight) * scale;
       const name = other.querySelector(':scope > .w-canvas-place')?.getAttribute('aria-label')?.trim();
-      if (!name || (left(other) < width && right(other) > 0) ||
-          left(here) < 0 || right(here) > width || bottom < 44 || bottom + 68 > height) {
+      if (!name || width < 160 || !fitsAcross(here) || fitsAcross(other) ||
+          (!before && !after) || bottom < 44 || bottom + 68 > height) {
         hideJump();
         return;
       }
@@ -4307,7 +4312,9 @@ function canvasMotion(surface, send) {
       }
       neighbour = other;
       if (jump.firstChild.textContent !== name) jump.firstChild.textContent = name;
-      jump.dataset.side = left(other) >= width ? 'right' : 'left';
+      jump.dataset.side = before ? 'left' : 'right';
+      jump.style.left = before ? Math.max(12, left(here)) + 'px' : '';
+      jump.style.right = after ? Math.max(12, width - right(here)) + 'px' : '';
       jump.style.top = Math.round(bottom + 12) + 'px';
       if (!jump.isConnected) map.appendChild(jump);
     }

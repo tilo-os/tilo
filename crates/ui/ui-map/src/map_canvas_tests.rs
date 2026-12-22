@@ -644,6 +644,17 @@ fn repeated_zoom_holds_the_centre_and_a_press_takes_over_mid_flight() {
 
 #[test]
 fn a_phone_can_visit_the_paired_preview_and_return_without_moving_the_cards() {
+    visit_preview_and_return(390., 340., 55.);
+}
+
+#[test]
+fn a_partly_visible_preview_and_folder_remain_reachable_in_both_directions() {
+    // Each card peeks in beside its neighbour. Press below the fully
+    // visible one, not over the exposed part of the other card.
+    visit_preview_and_return(720., 490., 200.);
+}
+
+fn visit_preview_and_return(width: f64, forward: f64, back: f64) {
     use tilo_ui_base::synthetic_input::{cursor_moved, mouse_press, mouse_release};
     use tilo_ui_controls::testing::Dispatch;
     let card = |key: &str, name: &str, x, width| MapPinProps {
@@ -676,17 +687,17 @@ fn a_phone_can_visit_the_paired_preview_and_return_without_moving_the_cards() {
             &Theme::dark(),
             &mut text,
         )
-        .expect("phone layout");
+        .expect("canvas layout");
     };
-    layout(&mut map, 390.);
+    layout(&mut map, width);
     let original = map.camera;
     let mut input = Dispatch::new();
-    for (x, key) in [(340., "detail"), (55., "files")] {
+    for (x, key) in [(forward, "detail"), (back, "files")] {
         let y = map
             .laid
             .borrow()
             .values()
-            .find(|rect| rect.x0 >= 0. && rect.x1 <= 390.)
+            .find(|rect| rect.x0 >= 0. && rect.x1 <= width)
             .expect("visible card")
             .y1
             + 34.;
@@ -697,10 +708,10 @@ fn a_phone_can_visit_the_paired_preview_and_return_without_moving_the_cards() {
         input.send(&mut map, &mouse_release());
         assert!(map.free_press.is_none());
         map.step_camera(tilo_ui_base::motion::frame_now() + std::time::Duration::from_secs(1));
-        layout(&mut map, 390.);
+        layout(&mut map, width);
         let shown = map.laid.borrow()[key];
         assert!(
-            shown.x0 >= 0. && shown.x1 <= 390.,
+            shown.x0 >= 0. && shown.x1 <= width,
             "{key} should be readable: {shown:?}"
         );
     }
