@@ -684,6 +684,11 @@ impl InstallerPreview {
             content = content
                 .with_extra_top_padding(2.0 * theme.tokens.spacing.rhythm.get(Rhythm::Section));
         }
+        if let Some(error) = self.draft_error {
+            content = content.push(Box::new(
+                ui::widget::Banner::info(t(error)).with_id("installer.draft-error"),
+            ));
+        }
         if let Some(error) = self.error
             && self.password_validation().is_none()
         {

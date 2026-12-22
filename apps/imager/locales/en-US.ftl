@@ -828,6 +828,9 @@ installer-preview-invalid-choice = That choice isn't available on this page.
 
 installer-preview-wrong-page = This action isn't available on the current page.
 installer-demo-unavailable = This action isn't available in the demo.
+installer-draft-save-failed = Setup couldn’t save your choices. Keep this window open to continue with them.
+installer-draft-clear-failed = Setup couldn’t clear your saved choices. They may appear again when you reopen setup.
+
 installer-demo-notice-title = Preview only
 installer-demo-notice-body = Example data. Nothing will be installed or connected.
 
