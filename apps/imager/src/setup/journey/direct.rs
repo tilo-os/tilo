@@ -49,7 +49,7 @@ pub(super) fn space_needed(plan: &crate::backend::plan::Plan) -> String {
 
 pub(super) fn drive_preview(plan: &crate::backend::plan::Plan) -> ui::widget::Column {
     use super::{Row, Text, TextRole, illustration::SetupArt, layout, t, t_args};
-    let (total, temporary) = allocation(plan);
+    let (total, _) = allocation(plan);
     let disk = &plan.basis.disk;
     let allocated = disk
         .partitions
@@ -75,20 +75,13 @@ pub(super) fn drive_preview(plan: &crate::backend::plan::Plan) -> ui::widget::Co
     let after = track(
         &t("installer-storage-after"),
         t_args("installer-storage-allocation", &[("total", total.into())]),
-        "installer.storage.impact",
+        "installer.storage.after",
         true,
-    );
-    let reclaim = t_args(
-        "installer-storage-reclaim",
-        &[("temporary", temporary.into())],
     );
     layout::stack()
         .with_rhythm(super::Rhythm::Sibling)
         .push(Box::new(before))
         .push(Box::new(after))
-        .push(Box::new(
-            Text::new(&reclaim).with_id("installer.storage.temporary"),
-        ))
 }
 
 impl InstallerPreview {
