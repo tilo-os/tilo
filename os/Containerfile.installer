@@ -91,10 +91,9 @@ RUN test -x /usr/libexec/tilo/tilo-installer \
     && /usr/libexec/tilo-uki-cmdline show /boot/tilo-target/tilo-target.efi | grep -qw systemd.mount-extra=LABEL=TILO_BOOT:/boot:ext4:ro,nosuid,nodev,noexec \
     && ! /usr/libexec/tilo-uki-cmdline show /boot/tilo-target/tilo-target.efi | grep -qw tilo.install \
     && systemctl enable tilo-installer-code-refresh.service tilo-firstboot-user.service tilo-firstboot-autologin-cleanup.service tilo-installer-setup.service tilo-live-recovery.service \
-    # USB-free installation: recognise a staged installer and grow its root on
-    # the live side (both conditioned on tilo.install), and reclaim the staging
-    # partitions once on the installed system (conditioned on its record).
-    && systemctl enable tilo-staging-handoff.service tilo-installer-grow-root.service tilo-staging-reclaim.timer \
+    # The live system recognises a staged installer and grows its root.
+    # The separately signed target owns the reclaim timer.
+    && systemctl enable tilo-staging-handoff.service tilo-installer-grow-root.service \
     # bootc's fallback grow stretches the root partition to the end of the disk in a VM. A
     # staged installer's root ends where the space it installs into begins, so the grow would
     # make the staging record no longer match and the installer refuse the install.

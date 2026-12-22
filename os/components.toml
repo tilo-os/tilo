@@ -772,8 +772,8 @@ files = [
   { from = "tilo-default-start", to = "/usr/libexec/tilo-default-start", mode = "0755" },
 ]
 
-# USB-free install: tilo-staging-reclaim.service (enabled by the installer
-# image, which inherits the helper from here) returns the staging partitions to
+# USB-free install: the installed system's timer starts
+# tilo-staging-reclaim.service to return the staging partitions to
 # the Tilo root after the first real session; a swap takes effect at its next
 # start.
 [[component]]

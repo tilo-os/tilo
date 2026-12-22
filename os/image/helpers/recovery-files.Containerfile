@@ -17,6 +17,8 @@ COPY --chmod=0755 os/usr/lib/systemd/system-generators/tilo-boot-mode-generator 
 COPY --chmod=0755 os/usr/lib/systemd/system-generators/tilo-esp-generator /usr/lib/systemd/system-generators/tilo-esp-generator
 COPY \
     os/usr/lib/systemd/system/tilo-boot-entries.service \
+    os/usr/lib/systemd/system/tilo-staging-reclaim.service \
+    os/usr/lib/systemd/system/tilo-staging-reclaim.timer \
     os/usr/lib/systemd/system/tilo-boot-entries.timer \
     os/usr/lib/systemd/system/tilo-deployment-finalize.service \
     os/usr/lib/systemd/system/tilo-esp-write@.service \

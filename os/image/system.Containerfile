@@ -796,6 +796,7 @@ RUN --mount=type=bind,source=os/usr/lib/systemd/system/authselect-apply-changes.
     systemctl enable tilo-authd.service && \
     systemctl enable tilo-rollback-harden.timer && \
     systemctl enable tilo-rollback-confirm.timer && \
+    systemctl enable tilo-staging-reclaim.timer && \
     systemctl enable tilo-boot-entries.timer tilo-boot-health.service tilo-boot-fallback.service && \
     systemctl enable tilo-deployment-status.socket && \
     systemctl enable bootc-fetch-apply-updates.timer && \

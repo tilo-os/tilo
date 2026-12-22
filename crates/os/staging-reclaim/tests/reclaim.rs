@@ -660,7 +660,7 @@ fn units_are_scoped_to_their_side_of_the_install() {
     );
     let installer = fs::read_to_string(repo.join("os/Containerfile.installer")).unwrap();
     assert!(installer.contains(
-        "systemctl enable tilo-staging-handoff.service tilo-installer-grow-root.service tilo-staging-reclaim.timer"
+        "systemctl enable tilo-staging-handoff.service tilo-installer-grow-root.service"
     ));
     // The compiled helper reaches the installer, and the targets it installs,
     // from the base image.
