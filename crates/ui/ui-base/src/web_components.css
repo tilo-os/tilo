@@ -8539,8 +8539,10 @@ dialog.w-emoji-pane {
    from the scroll range. */
 .w-chrome-body .w-scroll.across:has(.w-magnify) > .w-row { min-width: max-content; }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  /* The first lift stretches the entire rim. Keep it separate from the
-     workspace so that starting the wave doesn't repaint the desktop. */
+  /* Keep the shelf and its stretching rim separate from the workspace
+     before the first lift. The glass and shortcuts move together even
+     when the pointer crosses from pinned to running apps. */
+  .w-chrome-body.rounded:has(.w-magnify:not([data-fixed])),
   .w-chrome-body.rounded:has(.w-magnify:not([data-fixed]))::before {
     will-change: transform;
   }
