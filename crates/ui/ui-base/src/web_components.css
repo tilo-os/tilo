@@ -7686,9 +7686,9 @@ dialog.w-emoji-pane {
 .w-chrome-body[data-edge="top"] .w-drag-run:has(.w-magnify) { align-items: start; }
 .w-chrome-body:is([data-edge="leading"], [data-edge="trailing"]) .w-drag-run:has(.w-magnify) { flex-direction: column; }
 .w-chrome-body[data-edge="leading"] .w-drag-run:has(.w-magnify) { align-items: start; }
-.w-chrome-body[data-edge="top"] { --dock-origin: center top; }
-.w-chrome-body[data-edge="leading"] { --dock-origin: left center; }
-.w-chrome-body[data-edge="trailing"] { --dock-origin: right center; }
+.w-chrome-body[data-edge="top"] { --dock-origin: center top; --dock-outward: top; }
+.w-chrome-body[data-edge="leading"] { --dock-origin: left center; --dock-outward: left; }
+.w-chrome-body[data-edge="trailing"] { --dock-origin: right center; --dock-outward: right; }
 .w-chrome-body.rounded:has(.w-magnify) {
   position: relative; isolation: isolate; --shelf-padding: 7px; padding: var(--shelf-padding);
 }
@@ -8051,6 +8051,8 @@ dialog.w-emoji-pane {
     z-index: -2;
     border-radius: inherit;
     pointer-events: none;
+    /* Leave the running mark on a clean patch of the shelf. */
+    mask-image: linear-gradient(to var(--dock-outward, bottom), black 70%, transparent);
     --plate-ink: var(--tilo-accent-ink, var(--tilo-accent));
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--plate-line, var(--plate-ink)) 22%, transparent);
     background-color: light-dark(color-mix(in srgb, var(--plate-ink) 11%, transparent),
