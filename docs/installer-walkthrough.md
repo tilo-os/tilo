@@ -471,6 +471,12 @@ a workspace.
 
 ### Copy from an old drive
 
+If you already use Tilo, check for a recent edit in the destination
+workspace first. You may already have the files you need. For just a few
+documents, copy them from the drive in **Files**. If you can’t find
+**Migrations** in an existing workspace, ask its owner to check whether
+the app is available there.
+
 Open the drive in **Files**, then choose **Bring something in** in
 **Migrations**. Open **Import from a drive** and check **People and access**
 before selecting a profile. People in the destination workspace can see the
@@ -520,9 +526,12 @@ includes all available categories. Passwords go into the workspace vault.
 Sign-ins can open sites without asking for a password, and some services
 such as Slack can become workspace accounts.
 
-When the import finishes, check the receipt for how many bookmarks, pages
-and signed-in sites came over. Items already in the workspace are counted
-separately.
+After the import, check the counts. Items already in the workspace are
+counted separately. Choose **Bookmarks** to open Browser and try a saved
+link, or **Passwords** to open the vault. If the counts have no arrows,
+open those apps from the desktop. To check which profile you imported,
+expand **Import details**. Keep the original until you’ve checked the
+items you need.
 
 If you imported sign-ins, Tilo can suggest accounts from those sites to
 the workspace. If you also imported passwords, a suggestion can include an
