@@ -8032,7 +8032,7 @@ dialog.w-emoji-pane {
     border-radius: inherit;
     pointer-events: none;
     --plate-ink: var(--tilo-accent-ink, var(--tilo-accent));
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--plate-ink) 22%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--plate-line, var(--plate-ink)) 22%, transparent);
     background-color: light-dark(color-mix(in srgb, var(--plate-ink) 11%, transparent),
       color-mix(in srgb, var(--plate-ink) 20%, transparent));
     opacity: 0;
@@ -8048,9 +8048,12 @@ dialog.w-emoji-pane {
   .ts-tl-host .w-layer > .w-magnify.tiled:not([data-fixed], [data-landing])::after {
     transform-origin: var(--dock-origin, center bottom);
     transform: scale(calc(1 / (1 + var(--dock-lift, 0))));
-    /* Once the face covers the slot, leave just the running mark. */
+    /* Clear the rim first. A neighbouring face covers its top edge
+       early in the wave, leaving a stray outline below the artwork. */
+    --plate-line: color-mix(in srgb, var(--tilo-accent-ink, var(--tilo-accent))
+      clamp(0%, 100% - 1250% * var(--dock-lift, 0), 100%), transparent);
     --plate-ink: color-mix(in srgb, var(--tilo-accent-ink, var(--tilo-accent))
-      clamp(0%, 100% - 400% * var(--dock-lift, 0), 100%), transparent);
+      clamp(0%, 100% - 500% * var(--dock-lift, 0), 100%), transparent);
   }
 }
 @media (hover: hover) and (forced-colors: none) and (prefers-contrast: no-preference) {

@@ -726,7 +726,7 @@ impl Magnify {
         self.selection_pending = self.selection.is_moving(now);
         // As the face lifts clear, let the running mark carry selection.
         // Read the painted size so a reversal or a held press stays in sync.
-        let visibility = (1.0 - 4.0 * self.applied).clamp(0.0, 1.0);
+        let visibility = (1.0 - self.applied / 0.20).clamp(0.0, 1.0);
         let selection = self.selection.get(now);
         let selected = unit_opacity(selection * visibility);
         let hover = unit_opacity(self.painted_lift);
@@ -753,13 +753,18 @@ impl Magnify {
                 None,
                 &plate,
             );
-            scene.stroke(
-                &vello::kurbo::Stroke::new(1.0),
-                transform,
-                accent.with_alpha(0.22 * selected),
-                None,
-                &rect.inset(-0.5).to_rounded_rect(radius - 0.5),
-            );
+            // The rim is already partly obscured at a neighbour's lift.
+            // Clear it before the fill so no outline hangs below the icon.
+            let rim = unit_opacity(selection * (1.0 - self.applied / 0.08).clamp(0.0, 1.0));
+            if rim > 0.0 {
+                scene.stroke(
+                    &vello::kurbo::Stroke::new(1.0),
+                    transform,
+                    accent.with_alpha(0.22 * rim),
+                    None,
+                    &rect.inset(-0.5).to_rounded_rect(radius - 0.5),
+                );
+            }
         }
         if hover > 0.0 {
             scene.fill(

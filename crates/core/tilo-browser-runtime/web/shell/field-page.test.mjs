@@ -5614,12 +5614,14 @@ test('limited dock lift lights only the pointed face and yields to full magnific
         return faces.map(tile => getComputedStyle(tile).boxShadow);
       };
       row.style.setProperty('--tilo-text', 'black');
+      row.style.setProperty('--tilo-accent', 'royalblue');
+      faces[2].dataset.active = '';
       const r = faces[2].querySelector('button').getBoundingClientRect();
       return {x:r.x+r.width/2, y:r.y+r.height/2};
     })()`);
     const rest = await tab.evaluate('plates()');
     const base = await settledDock(tab, vertical);
-    const samples = [];
+    const samples = [], selection = [];
     for (const amount of [.02, .09, .6]) {
       await tab.evaluate(`faces.forEach(tile => tile.style.setProperty('--grow', ${amount}))`);
       await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
@@ -5627,6 +5629,10 @@ test('limited dock lift lights only the pointed face and yields to full magnific
       assert.ok(sizes[2] > base[2]);
       const lit = await tab.evaluate('plates()');
       samples.push(lit[2]);
+      selection.push(await tab.evaluate(`(() => {
+        const plate = getComputedStyle(faces[2], '::after');
+        return {rim:plate.boxShadow, fill:plate.backgroundColor};
+      })()`));
       assert.deepEqual(lit.filter((_, i) => i !== 2), rest.filter((_, i) => i !== 2));
       await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:1, y:1});
       await settledDock(tab, vertical);
@@ -5636,6 +5642,11 @@ test('limited dock lift lights only the pointed face and yields to full magnific
     assert.notEqual(samples[1], rest[2]);
     assert.notEqual(samples[0], samples[1]);
     assert.equal(samples[2], rest[2]);
+    // A modest lift has already cleared the outline, but the tint
+    // still distinguishes the selection until the artwork covers it.
+    assert.notEqual(selection[0].rim, selection[1].rim);
+    assert.equal(selection[1].rim, selection[2].rim);
+    assert.notEqual(selection[1].fill, selection[2].fill);
   }
 });
 
