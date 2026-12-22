@@ -140,12 +140,19 @@ laptop has passed hardware checks and the Windows recovery path is verified.
 
 ## Check first login before building a disk
 
-Run `t cargo test --locked -p tilo-session --test it_layout setup_walk::keyboard_defers_media_and_takes_the_tour`
-when changing setup or keyboard focus. This starts a headless session and
-drives the same keys as the installed guest from backup through the desktop.
-It creates a test identity in memory and checks that deferring optional media
-leaves the download alone. Use the full cycle to verify that an interrupted
-login returns to the right step on disk.
+Run `t test setup-walk` to walk first login in a headless session. It runs
+the device daemon in process and opens the installed apps through the launcher
+and sandbox. It skips building the standalone daemon and CLI.
+
+For a keyboard or focus change, run just the path from backup to the desktop.
+
+```sh
+t test setup-walk/tilo-session --test setup_walk::keyboard_defers_media_and_takes_the_tour
+```
+
+That walk creates an identity in memory, drives the keys the installed guest
+uses and checks that deferring optional media leaves the download alone.
+Use the full cycle to verify that an interrupted login resumes on disk.
 
 ## Check the installer host before building an OS
 

@@ -100,10 +100,10 @@ setup = "property-cases"
 # The programs the session's tests start beside their own: the lock screen
 # and the on-screen keyboard are apps of other packages, tilolang-process runs a task's programs, and the launcher is what
 # a test asks whether it takes the command line the session starts an app
-# with. Each device a test starts runs the device daemon, which starts the test's
+# with. A separate device daemon can start the test's
 # session as its person's shell (`test-support` names that session to it). Cargo
 # builds none of them for a test. The harness builds them before any
-# test starts, in one Cargo invocation (tools/build-sibling-binaries.sh), and
+# test starts (tools/build-sibling-binaries.sh), and
 # hands each path to the run's tests as TILO_SIBLING_BIN_<bin>, which
 # tilo_test_env::sibling_binary answers with. A test starts only programs its
 # run built: one that asked Cargo for its own would resolve and compile the
@@ -116,13 +116,25 @@ setup = "property-cases"
 command = [
     "bash", "tools/build-sibling-binaries.sh",
     "tilolang-process:tilolang-process=tilolang-process/app-launch", "launcher:tilo-launcher=launcher/dev-overrides",
-    "tilo-daemon:tilo-runtime=tilo-daemon/test-support,tilo-daemon/agents", "tilo-cli:tilo",
 ]
 
 [[profile.default.scripts]]
 platform = { host = 'cfg(target_os = "linux")' }
 filter = "package(tilo-session)"
 setup = "session-siblings"
+
+# The setup walk runs the daemon in the session process. Its hand-offs still
+# launch real sandboxed apps through session-siblings above.
+[scripts.setup.session-device]
+command = [
+    "bash", "tools/build-sibling-binaries.sh",
+    "tilo-daemon:tilo-runtime=tilo-daemon/test-support,tilo-daemon/agents", "tilo-cli:tilo",
+]
+
+[[profile.default.scripts]]
+platform = { host = 'cfg(target_os = "linux")' }
+filter = "package(tilo-session) and not test(setup_walk::)"
+setup = "session-device"
 
 # The device daemon's process tests ask this computer's `app`, a program of another
 # package, for a development build's id, as a dev session's build asks it.
