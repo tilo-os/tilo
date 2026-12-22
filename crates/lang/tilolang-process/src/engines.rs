@@ -44,6 +44,8 @@ pub fn register_all() {
             crate::db_engine::register();
             crate::containers_engine::register();
             crate::files_engine::register();
+            // Project searches and commands need the Code Editor's own sandboxed process.
+            code_engine::register();
             // The Hex Editor's bytes: a window read and changed on this device answers here, as
             // a session's own process answers it for the windows it hosts.
             hex_engine::register();
