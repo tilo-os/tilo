@@ -2,7 +2,7 @@
 installed before anything is published, and the real release check refuses an
 incomplete, corrupt or (on a tag) unsigned set."""
 import hashlib
-import itertools
+import sys
 import json
 import os
 from pathlib import Path
@@ -13,6 +13,9 @@ import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools/ci"))
+from suites import matrix_rows
+
 ASSETS = ROOT / "tools/ci/imager-release/assets.sh"
 ARCHES = ("x86_64", "aarch64")
 
@@ -21,10 +24,7 @@ def checks():
     """Every check of t.toml by name, its matrix expanded."""
     found = {}
     for check in tomllib.loads((ROOT / "t.toml").read_text())["check"]:
-        matrix = check.get("matrix", {})
-        for row, lane in itertools.product(matrix.get("arch", [None]), matrix.get("lane", [{}])):
-            values = dict(row if isinstance(row, dict) else {"arch": row}, **lane)
-
+        for values in matrix_rows(ROOT, check):
             def expand(text):
                 for key, value in values.items():
                     if value is not None:
@@ -74,10 +74,12 @@ class InstallerRelease(unittest.TestCase):
         found = checks()
         for arch in ARCHES:
             disk = f"medium/disk-{arch}"
-            package = f"medium/imager-{arch}"
+            package = f"release/medium-{arch}"
             cycle = f"medium/cycle-{arch}"
             self.assertIn(f"medium/target-{arch}", found[disk]["needs"])
+            self.assertIn(disk, found[f"medium/imager-{arch}"]["needs"])
             self.assertIn(disk, found[package]["needs"])
+            self.assertIn(package, found[f"sign/medium-{arch}"]["needs"])
             self.assertIn(disk, found[cycle]["needs"])
             self.assertNotIn(package, found[cycle]["needs"])
             gates = found[f"publish-internal-bundle-{arch}"]["needs"]
@@ -98,7 +100,7 @@ class InstallerRelease(unittest.TestCase):
         for arch in ARCHES:
             rehearsal = f"release/internal-rehearsal-{arch}"
             self.assertIn(rehearsal, found[f"release/linux-{arch}"]["needs"])
-            self.assertIn(f"medium/imager-{arch}", found[rehearsal]["needs"])
+            self.assertIn(f"release/medium-{arch}", found[rehearsal]["needs"])
             self.assertNotIn("secrets", found[rehearsal])
             with self.subTest(arch=arch), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
@@ -219,7 +221,7 @@ print(args[args.index("--scenario") + 1], Path(args[args.index("--imager") + 1])
                 self.assertIn(release, found[f"sign/linux-{arch}"]["needs"])
                 self.assertIn("release-catalog/imager", found[release]["needs"])
             self.assertNotIn("secrets", found[f"release/flatpak-{arch}"])
-            self.assertIn(f"medium/imager-{arch}", found["release-catalog/imager"]["needs"])
+            self.assertIn(f"release/medium-{arch}", found["release-catalog/imager"]["needs"])
             for platform in ("windows", "macos"):
                 self.assertEqual(["tag:imager-v*"], found[f"release/{platform}-{arch}"]["on"])
                 self.assertIn("release-catalog/imager", found[f"release/{platform}-{arch}"]["needs"])

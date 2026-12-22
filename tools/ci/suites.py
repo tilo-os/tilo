@@ -414,15 +414,9 @@ def always_run(root: Path) -> set[str]:
     return guarded
 
 
-def instances(root: Path, check: dict) -> set[str]:
-    """The check's name and every instance its matrix makes (`flows/four-devices`)."""
-    name = check.get("name")
-    if not isinstance(name, str) or not name:
-        return set()
-    names = {name}
-    matrix = check.get("matrix")
-    if not isinstance(matrix, dict):
-        return names
+def matrix_rows(root: Path, check: dict):
+    """Yield the substitutions for each concrete check, including a single unparameterized check."""
+    matrix = check.get("matrix", {})
     axes: list[list[dict[str, str]]] = []
     for key, value in matrix.items():
         if key == "set":
@@ -437,7 +431,16 @@ def instances(root: Path, check: dict) -> set[str]:
             axes.append([{key: item} if isinstance(item, str) else item
                          for item in value if isinstance(item, (str, dict))])
     for combination in itertools.product(*axes):
-        fields = {key: value for row in combination for key, value in row.items()}
+        yield {key: value for row in combination for key, value in row.items()}
+
+
+def instances(root: Path, check: dict) -> set[str]:
+    """The check's name and every instance its matrix makes (`flows/four-devices`)."""
+    name = check.get("name")
+    if not isinstance(name, str) or not name:
+        return set()
+    names = {name}
+    for fields in matrix_rows(root, check):
         try:
             names.add(name.format(**fields))
         except (KeyError, IndexError):
