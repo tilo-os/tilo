@@ -51,6 +51,7 @@ zeroize.workspace = true
 tilo-device-identity = { version = "0.1.0", path = "../../core/tilo-device-identity" }
 
 [dev-dependencies]
+fleet-catalogue = { package = "tilo-fleet-catalogue", version = "0.1.0", path = "../../core/fleet-catalogue" }
 tilo-api = { path = "../../core/tilo-api", features = ["test-support"] }
 tilo-clock = { path = "../../platform/tilo-clock", features = ["test-support"] }
 # The device's daemon a test's machine runs: what its programs read the device through.

@@ -19168,6 +19168,7 @@ dependencies = [
  "tilo-collab-types",
  "tilo-device-identity",
  "tilo-files",
+ "tilo-fleet-catalogue",
  "tilo-identity",
  "tilo-identity-client",
  "tilo-paths",
