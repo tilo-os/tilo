@@ -89,11 +89,16 @@ pub fn disk_row(disk: &Disk, control: &Control, selected: bool) -> Bound {
         })
         .secondary(secondary)
         .secondary_lines(if notes.is_empty() { 1 } else { 3 })
-        .meta(capacity(disk))
         .selected(selected)
         .checked(selected)
         .with_enabled(!unavailable(disk))
         .on_activate(move || fire.fire());
+    // The fallback title already includes the capacity.
+    let row = if model.is_empty() {
+        row
+    } else {
+        row.meta(capacity(disk))
+    };
     Bound::new(Box::new(row), [(control.effect().console_id(), control)]).activated_by_keys(control)
 }
 

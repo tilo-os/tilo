@@ -2593,6 +2593,7 @@ tilo_test_env::scenario! {
             });
             app.tpm2 = false;
             assert_eq!(app.step, Step::Disk);
+            assert!(app.status.is_empty());
             assert_eq!(local_text(&app.hostname), "studio");
             assert_eq!(local_text(&app.username), "ada");
             assert_eq!(app.keymap(), "German");
