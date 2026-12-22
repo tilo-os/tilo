@@ -871,6 +871,15 @@ if ! printf '%s' "$TILO_PASS" | python3 "$dev_dir/serial-console.py" "$run/seria
   --run /usr/libexec/tilo-recovery-boot-check 2>/dev/null \
   | awk '
       /^== Tilo recovery, boot-side ==$/ { print "recovery check started" }
+      /^FAIL  bootc status / { print "bootc cannot read the installed deployments" }
+      /^FAIL  no LoaderEntrySelected / { print "selected EFI entry unavailable" }
+      /^FAIL  a tilo-repair[.]conf / { print "conflicting repair configuration" }
+      /^FAIL  the repair image/ { print "repair menu metadata invalid" }
+      /^FAIL  the boot loader sorts/ { print "repair menu order invalid" }
+      /^FAIL  repair mode is the DEFAULT/ { print "repair entry selected by default" }
+      /^FAIL  no bootc loader entries/ { print "bootc loader entries missing" }
+      /^FAIL  [0-9]+ deployment entries/ { print "boot attempt counters missing" }
+      /^FAIL  (tilo-boot-health|systemd-bless-boot)/ { print "boot health dependency failed" }
       /^FAIL  no .*tilo-repair[.]efi/ { print "repair image missing" }
       /^FAIL  bootctl/ { print "boot loader inspection failed" }
       /^FAIL  .*repair UKI/ { print "repair image verification failed" }

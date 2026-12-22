@@ -1,0 +1,55 @@
+composefs: keep Tilo's other-OS shortcuts out of deployment management
+
+tilo-install-boot-menu puts systemd-boot chainloaders on a shared ESP.
+These have neither a bootc version nor a composefs digest. Recognize the
+installer's reserved names and ownership marker before parsing deployments,
+both when listing them and when removing one. Continue to reject broken
+deployment entries.
+
+--- a/crates/lib/src/bootc_composefs/status.rs
++++ b/crates/lib/src/bootc_composefs/status.rs
+@@ -246,4 +246,11 @@
+ }
+
++/// Only shortcuts written by tilo-install-boot-menu, never bootc deployments.
++pub(super) fn is_tilo_chainloader(name: &str, contents: &str) -> bool {
++    (name == "tilo-windows.conf" || name.starts_with("tilo-linux-"))
++        && contents.starts_with("# Tilo owner root=UUID=")
++        && contents.lines().any(|line| line.starts_with("efi /EFI/"))
++}
++
+ /// Get sorted boot entries
+ /// The sort here is done in terms of what will be shown on the boot menu
+@@ -318,4 +325,7 @@
+             .with_context(|| format!("Failed to read {:?}", file_name))?;
+
++        if is_tilo_chainloader(file_name, &contents) {
++            continue;
++        }
+         let config = parse_bls_config(&contents).context("Parsing bls config")?;
+
+@@ -1650,4 +1660,13 @@
+         tempdir.atomic_write("loader/entries.staged/staged.conf", staged_entry)?;
+
++        tempdir.atomic_write(
++            "loader/entries/tilo-windows.conf",
++            "# Tilo owner root=UUID=abcdef\ntitle Windows\nefi /EFI/Microsoft/Boot/bootmgfw.efi\n",
++        )?;
++        tempdir.atomic_write(
++            "loader/entries/tilo-linux-fedora.conf",
++            "# Tilo owner root=UUID=abcdef\ntitle Linux (fedora)\nefi /EFI/fedora/shimaa64.efi\n",
++        )?;
++
+         let result = list_type1_entries(&tempdir)?;
+         assert_eq!(result.len(), 2);
+--- a/crates/lib/src/bootc_composefs/delete.rs
++++ b/crates/lib/src/bootc_composefs/delete.rs
+@@ -52,5 +52,8 @@
+             .with_context(|| format!("Reading {file_name}"))?;
+
++        if super::status::is_tilo_chainloader(&file_name, &cfg) {
++            continue;
++        }
+         let bls_config = parse_bls_config(&cfg)?;
+
+         match &bls_config.cfg_type {
