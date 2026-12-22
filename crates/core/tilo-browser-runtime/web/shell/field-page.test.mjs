@@ -3494,7 +3494,7 @@ test('a short editor leaves room for the live dock as its size changes', async t
     '<div data-at="top"><div class="w-col"><div data-guide-for="[]"></div></div></div>' +
     '<div class="w-layer"><div class="w-col"><div class="w-row" id="dock" style="height:142px">' +
     '<div class="w-chrome-body" data-edge="top"></div></div></div></div>' +
-    '<div class="w-col" data-at="center"><div class="w-col">' +
+    '<div class="w-col" data-at="center"><div class="w-col"><div class="w-col" style="height:116px;flex:none"></div>' +
     '<div class="w-panel" data-sized style="height:360px"><div class="w-panel-head">Dock</div>' +
     '<div class="w-panel-body">Style<div class="w-card"><div class="w-chrome-body rounded" data-edge="bottom">' +
     'Dock preview</div></div></div></div></div></div></div>';
@@ -3531,21 +3531,28 @@ test('desktop editor keeps tabs and dock reachable while scrolling a long page',
     <div class="w-col" data-at="leading"><div class="w-col">
       <div data-guide-for='["dock"]' data-k="left"></div>
     </div></div>
-    <div id="dock" style="position:absolute;inset:auto 0 0;height:96px">
+    <div id="bar" style="position:absolute;inset:0 0 auto;height:36px">
+      <div class="w-chrome-body" data-edge="top">Top bar</div>
+    </div>
+    <div id="dock" style="position:absolute;inset:auto 0 0;height:88px">
       <div class="w-chrome-body" data-edge="bottom">Dock</div>
     </div>
     <div class="w-col" data-at="center"><div class="w-col">
       <div class="w-panel" data-sized style="--panel-width:264px">
-        <div class="w-panel-head">Dock</div>
+        <div class="w-panel-head"><button class="w-btn primary">Done</button></div>
         <div class="w-panel-body"><div class="w-col">
           <div class="w-view-tabs"><button class="w-seg">Style</button></div>
           <div class="w-col" style="height:450px;flex-shrink:0">
             <div class="w-swapped" data-fill><div class="w-scroll">
+              <div class="w-seg-field fill"><span class="role-caption">Dock edge</span>
+                <div class="w-seg-group w-toggle-group fill"><button class="w-seg" id="first">Top</button></div>
+              </div>
               <div style="height:600px"></div><button id="last">Always</button>
             </div></div>
           </div>
         </div></div>
       </div>
+      <div class="w-col" style="height:44px;flex:none"></div>
     </div></div>
   </div>`;
   const tab = await fixture(t, `
@@ -3556,7 +3563,7 @@ test('desktop editor keeps tabs and dock reachable while scrolling a long page',
     export function web_close_app() {}
   `);
   await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
-  await tab.send('Emulation.setDeviceMetricsOverride',{width:680,height:480,deviceScaleFactor:1,mobile:false});
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:568,height:320,deviceScaleFactor:1,mobile:false});
   await tab.evaluate(`(async () => {
     const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
     await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
@@ -3566,12 +3573,15 @@ test('desktop editor keeps tabs and dock reachable while scrolling a long page',
   assert.deepEqual(await tab.evaluate(`(() => {
     const rect = s => document.querySelector(s).getBoundingClientRect();
     const tab = rect('.w-seg');
+    const first = rect('#first');
+    const ready = rect('.w-panel').top > rect('#bar').bottom && rect('.w-panel-head button').height >= 44 &&
+      first.height >= 44 && first.top >= tab.bottom && first.bottom <= rect('.w-scroll').bottom;
     document.querySelector('#last').scrollIntoView({block:'nearest',behavior:'instant'});
     const last = rect('#last');
-    return [tab.height >= 44, rect('.w-seg').top === tab.top,
+    return [ready, tab.height >= 44, rect('.w-seg').top === tab.top,
       last.top > tab.bottom && last.bottom <= rect('.w-panel').bottom,
       rect('.w-panel').bottom < rect('#dock').top];
-  })()`), [true,true,true,true]);
+  })()`), [true,true,true,true,true]);
 });
 
 test('a keypad press leaves its edge clickable and respects reduced motion', async t => {

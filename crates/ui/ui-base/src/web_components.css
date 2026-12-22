@@ -8611,6 +8611,7 @@ dialog.w-emoji-pane {
 }
 @supports (animation-timeline: scroll(self inline)) {
   .w-reading :is(.w-table-wrap, .w-reading-code),
+  .w-panel[data-sized] .w-view-tabs + .w-col > .w-swapped[data-fill] > .w-scroll,
   .w-board:not([data-moving]),
   .document-tools:not([data-slots]) > .w-toolbar,
   .w-docked-foot .w-scroll.strip.across:has(.w-chip-rm),
@@ -8626,6 +8627,15 @@ dialog.w-emoji-pane {
       --run-direction: to right;
       animation-timeline: scroll(self inline);
       &:dir(rtl) { --run-direction: to left; }
+    }
+    .w-swapped[data-fill] > &.w-scroll:not(.strip) {
+      --dock-start-limit: 10px;
+      --dock-end-limit: 10px;
+      scroll-padding-block: 10px;
+      @media (forced-colors: active), (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
+        animation: none;
+        mask-image: none;
+      }
     }
     /* An opaque first column already marks the leading edge. */
     &[data-pin-first] { --label-edge: 0px; }
@@ -8815,6 +8825,11 @@ dialog.w-emoji-pane {
     &[data-at="trailing"] { right: 84px; }
     &[data-at="leading"] { left: 84px; }
   }
+  /* The native inspector uses empty stacks to clear the bar and dock.
+     fitInspector already measures both live edges on the web. Counting
+     those stacks again offsets the panel by half their height. */
+  & > :is([data-at="leading"], [data-at="center"], [data-at="trailing"])
+    .w-col:has(> .w-panel[data-sized]) > .w-col:empty { display: none; }
   & > [data-at]:has(> .w-col > [data-guide-for]) {
     position: absolute; inset: auto; z-index: 20; width: auto; height: auto;
     pointer-events: none;
@@ -8832,7 +8847,6 @@ dialog.w-emoji-pane {
   &[data-at="center"] { align-items: center; }
   & > .w-row { flex: none !important; }
   & .w-panel-head > .w-row { width: 100%; }
-  & .w-panel-body > .w-col { gap: 8px; }
   /* The page has an authored height for native layout. On the web it
      must shrink with the panel, leaving only the page itself scrollable. */
   & .w-panel-body > .w-col:has(> .w-col > .w-swapped[data-fill]) {
@@ -8873,6 +8887,28 @@ dialog.w-emoji-pane {
       max-height: min(680px, var(--editor-room, 66dvh));
     }
     position: relative; top: var(--editor-offset, 0px);
+  }
+  /* Give the scrolling page room for a complete control when a dock
+     and a bar share a shallow screen. Recover padding first. */
+  & .w-panel[data-sized] {
+    --editor-space: calc((var(--editor-room, 300px) - 178px) / 6);
+    & > .w-panel-head { padding-block: clamp(1px, var(--editor-space), 12px); }
+    & > .w-panel-body {
+      padding-block: clamp(3px, var(--editor-space), 10px);
+      & > .w-col { gap: clamp(4px, var(--editor-space), 8px) !important; }
+    }
+    @media (pointer: coarse) {
+      & > .w-panel-head {
+        padding-block: clamp(1px, var(--editor-space), 6px);
+        & .w-btn { min-height: 44px; }
+        & .w-btn.icon-only { min-width: 44px; }
+        & .w-btn.primary:not(.icon-only) {
+          border-block: 5px solid transparent;
+          background-clip: padding-box;
+          border-radius: 12px;
+        }
+      }
+    }
   }
   & .w-panel-body { container: inspector / inline-size; }
   @container inspector (width < 270px) {
