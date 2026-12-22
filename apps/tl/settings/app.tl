@@ -576,7 +576,7 @@ fn empty_ask() -> Option<json.Value> {
 /// One setting: what it is, a line about it, and the control that changes it at the row's
 /// trailing edge.
 template view setting(title: Text, about: Text, control: View) {
-    ui.ListRow(title, secondary: about) {
+    ui.ListRow(title, wrap_title: true, secondary: about, secondary_lines: 4) {
         trailing: {
             control
         }
@@ -793,16 +793,16 @@ view appearance_pane(s: Settings) {
         ui.Text("Automatic switches at sunrise and sunset.", role: .caption, secondary: true)
     }
     ui.Section("Look") {
-        setting("High contrast", "Stronger ink and surfaces for everything drawn") {
+        setting("High contrast", "Make text and controls stand out") {
             ui.Toggle(bind: a.high_contrast)
         }
-        setting("Reduce motion", "Turn animations down, for a screen that is easier to follow") {
+        setting("Reduce motion", "Limit movement during transitions") {
             ui.Toggle(bind: a.reduce_motion)
         }
-        setting("Reduce transparency", "Draw panels solid instead of seeing through them") {
+        setting("Reduce transparency", "Use solid panel backgrounds") {
             ui.Toggle(bind: a.reduce_transparency)
         }
-        setting("Text size", "The size of text everywhere, before an app's own") {
+        setting("Text size", "Default text size across apps") {
             ui.Slider(
                 bind: a.text_scale,
                 label: "Text size",
@@ -812,7 +812,7 @@ view appearance_pane(s: Settings) {
                 shows_value: true,
             )
         }
-        setting("Control size", "How large buttons, switches and rows are") {
+        setting("Control size", "Buttons, switches and list rows") {
             ui.Slider(
                 bind: a.ui_scale,
                 label: "Control size",
@@ -822,7 +822,7 @@ view appearance_pane(s: Settings) {
                 shows_value: true,
             )
         }
-        setting("Accent", "The colour presses and selections take") {
+        setting("Accent", "Colour for actions and selections") {
             stack(gap: .tight) {
                 ui.ColorSwatchPicker(
                     swatches: [
@@ -866,8 +866,8 @@ view appearance_pane(s: Settings) {
                 }
             }
         }
-        setting("Interface face", "The typeface the desktop is drawn in") {
-            ui.ToggleGroup(selected: ui_face_index(a.ui_face), label: "Interface face") {
+        setting("Interface font", "Font for menus and controls") {
+            ui.ToggleGroup(selected: ui_face_index(a.ui_face), label: "Interface font") {
                 ui.Segment("Follow the theme") {
                     on press: settings.set_ui_face(a, .none)
                 }

@@ -384,7 +384,7 @@ template view theme_editor(t: settings.ThemeRecord) {
                 on change(value): review_contrast(t.id, "", value)
             }
         }
-        setting("Interface face", "The typeface the desktop is drawn in") {
+        setting("Interface font", "Font for menus and controls") {
             ui.TextInput(bind: t.face, placeholder: "Tilo Sans")
         }
         setting("Text size", "The body text's size, in points") {
