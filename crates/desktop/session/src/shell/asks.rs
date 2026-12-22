@@ -342,9 +342,28 @@ impl Shared {
         }
     }
 
-    /// Launch an app from setup or the launchpad. A resource link would require
-    /// an existing resource inside the app, which a new workspace may lack.
+    fn workspace_for_action(&self, name: &str) -> Option<String> {
+        let workspace = self
+            .handle
+            .read(|tree| tree.active_workspace().map(|held| held.id().to_string()));
+        if workspace.is_none() {
+            self.answer_failed(name, &t("action-failed-no-workspace"));
+        }
+        workspace
+    }
+
+    /// Open from setup or the launchpad. Only a shell without a launcher
+    /// handles the tab itself. A refused workspace open must stay refused.
     pub(crate) fn open_app(&self, app: &str) {
+        if let Some(apps) = &self.launch {
+            let Some(workspace) = self.workspace_for_action(&t("action-failed-that-app")) else {
+                return;
+            };
+            if let Err(error) = apps.open_package(&workspace, app) {
+                self.answer_failed(&t("action-failed-that-app"), &error);
+            }
+            return;
+        }
         let launch = ChromeEffect::OpenApp {
             app: app.into(),
             beside: None,
@@ -472,13 +491,7 @@ impl Shared {
     /// action works on): the app starts when it is closed and its action arrives ready to act. A
     /// launchpad card and a person's card ask for their app actions this way.
     pub(crate) fn invoke_app_action(&self, action: LaunchpadAppAction) {
-        let Some(workspace) = self.handle.read(|tree| {
-            tree.active_workspace()
-                .map(|workspace| workspace.id().to_string())
-        }) else {
-            // There is no workspace for the app to act in: the person hears it from the card they
-            // pressed, which has nothing else to say it on.
-            self.answer_failed(&action.display_name, &t("action-failed-no-workspace"));
+        let Some(workspace) = self.workspace_for_action(&action.display_name) else {
             return;
         };
         let mut invoked = tilo_desktop_search::InvokeTarget::action(

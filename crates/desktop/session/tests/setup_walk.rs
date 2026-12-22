@@ -275,16 +275,19 @@ fn opens_from_setup(session: &mut Session, row: &str, app: &str) {
     );
 }
 
-fn hand_off_to(row: &str, app: &str) {
+fn hand_off_to(row: &str, app: &str) -> crate::common::linked::Fixture {
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut fixture = at_the_hand_off(app);
     press(&mut fixture.session, row);
     opens_from_setup(&mut fixture.session, row, app);
+    fixture
 }
 
 #[test]
 fn hand_off_opens_migration() {
-    hand_off_to("Bring your things from Windows", "migrate");
+    let mut fixture = hand_off_to("Bring your things from Windows", "migrate");
+    // A tab alone can appear before the workspace accepts the app.
+    fixture.until_published("so.tilo.migrate");
 }
 
 #[test]
