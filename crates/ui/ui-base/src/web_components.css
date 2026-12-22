@@ -8910,6 +8910,9 @@ dialog.w-emoji-pane {
       }
     }
   }
+  /* The first and last controls sit flush with the scrolling page.
+     Keep their focus rings inside the hit area on all four sides. */
+  & .w-panel-body :is(.w-btn, .w-seg, .w-card):focus-visible { outline-offset: -2px; }
   & .w-panel-body { container: inspector / inline-size; }
   @container inspector (width < 270px) {
     & .w-panel-body > .w-col { --inspector-page: 456px; }

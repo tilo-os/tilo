@@ -3527,7 +3527,7 @@ test('a short editor leaves room for the live dock as its size changes', async t
 
 test('desktop editor keeps tabs and dock reachable while scrolling a long page', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
-  const html = `<div class="w-layer" style="height:100%;width:100%">
+  const html = `<div class="w-layer" style="height:100%;width:100%;--tilo-focus:blue">
     <div class="w-col" data-at="leading"><div class="w-col">
       <div data-guide-for='["dock"]' data-k="left"></div>
     </div></div>
@@ -3547,7 +3547,7 @@ test('desktop editor keeps tabs and dock reachable while scrolling a long page',
               <div class="w-seg-field fill"><span class="role-caption">Dock edge</span>
                 <div class="w-seg-group w-toggle-group fill"><button class="w-seg" id="first">Top</button></div>
               </div>
-              <div style="height:600px"></div><button id="last">Always</button>
+              <div style="height:600px"></div><button id="last" class="w-btn">Always</button>
             </div></div>
           </div>
         </div></div>
@@ -3576,10 +3576,15 @@ test('desktop editor keeps tabs and dock reachable while scrolling a long page',
     const first = rect('#first');
     const ready = rect('.w-panel').top > rect('#bar').bottom && rect('.w-panel-head button').height >= 44 &&
       first.height >= 44 && first.top >= tab.bottom && first.bottom <= rect('.w-scroll').bottom;
-    document.querySelector('#last').scrollIntoView({block:'nearest',behavior:'instant'});
+    const button = document.querySelector('#last');
+    button.focus({preventScroll:true});
+    button.scrollIntoView({block:'nearest',behavior:'instant'});
+    const style = getComputedStyle(button);
+    const ring = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth);
     const last = rect('#last');
     return [ready, tab.height >= 44, rect('.w-seg').top === tab.top,
-      last.top > tab.bottom && last.bottom <= rect('.w-panel').bottom,
+      button.matches(':focus-visible') && parseFloat(style.outlineWidth) > 0 &&
+        last.top - ring > tab.bottom && last.bottom + ring <= rect('.w-scroll').bottom + 1,
       rect('.w-panel').bottom < rect('#dock').top];
   })()`), [true,true,true,true,true]);
 });
