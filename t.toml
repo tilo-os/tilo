@@ -6152,8 +6152,9 @@ arch = ["x86_64", "aarch64"]
 
 [[check]]
 name = "build/windows-{arch}"
-# Fetches from mirrors, registries and release hosts no fixed list names.
-egress = { to = ["0.0.0.0/0", "::/0"] }
+# The SDK job supplies the Microsoft downloads. Keep compilation offline
+# so a second packaging or Wine check can use the same executable.
+env = { CARGO_NET_OFFLINE = "true", TILO_FONT_ASSETS_OFFLINE = "1" }
 run = "bash tools/ci/windows/build.sh imager {arch} /target/windows/sdk/sdk-{arch}.tar.zst /target/windows/{arch}/build"
 needs = ["build/windows-sdk-{arch}"]
 image = "registry.tilo.so/tilo/tilo-builder@sha256:da7c1556f8a38b33e5e85f8086bbd162194a2377e56898481000cefb4412fa9d"
@@ -6226,8 +6227,7 @@ default = false
 
 [[check]]
 name = "package/windows-{arch}"
-# Fetches from mirrors, registries and release hosts no fixed list names.
-egress = { to = ["0.0.0.0/0", "::/0"] }
+# Inno Setup and Wine are already in the builder image.
 run = "bash apps/imager/packaging/package-windows.sh {arch} /target/windows/{arch}/build/imager.exe /target/windows/{arch}/package"
 needs = ["build/windows-{arch}"]
 image = "registry.tilo.so/tilo/tilo-builder@sha256:da7c1556f8a38b33e5e85f8086bbd162194a2377e56898481000cefb4412fa9d"
@@ -6465,8 +6465,6 @@ name = "{lane}/windows-x86_64-install"
 # Wine creates thousands of small files. Keep its disposable prefix on the
 # guest's private ext4 scratch disk, off the shared output mount.
 env = { TILO_WINE_ROOT = "/var/tmp/tilo-wine" }
-# Fetches from mirrors, registries and release hosts no fixed list names.
-egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/windows/wine-test.sh install /target/windows/x86_64/{directory}"
 needs = ["{producer}/windows-x86_64"]
 # The 32-bit Inno Setup tools need WoW64 in a guest kernel.
@@ -6604,8 +6602,8 @@ arch = ["x86_64", "aarch64"]
 
 [[check]]
 name = "package/windows-winget"
-# Fetches from mirrors, registries and release hosts no fixed list names.
-egress = { to = ["0.0.0.0/0", "::/0"] }
+# validate-winget.py verifies each Microsoft schema against its pinned SHA-256.
+egress = { to = ["raw.githubusercontent.com:443"], pinned = true }
 run = '''set -eu
 source tools/ci/imager-release/version.sh
 root=$TMPDIR/winget-release
