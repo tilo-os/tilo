@@ -1,9 +1,7 @@
 //! The installer window: the wizard's steps, what each one validates, and the
 //! install they start.
 //!
-//! Every taffy node needs a widget in `children()` that mirrors it, or focus order
-//! breaks. Nothing of the install enters a document: its secrets must never reach
-//! history.
+//! Nothing of the install enters a document: its secrets must never reach history.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -27,7 +25,8 @@ use tilo_ui_base::tokens::typography::TextRole;
 use tilo_ui_base::{widget::DrawChild as _, widget::Spacer, widget::Widget};
 use tilo_ui_choosers::GuidedPage;
 use ui::widget::{
-    Dropdown, ListRow, Property, PropertyList, Row, Spinner, Stepper, Text, TextInput,
+    DisclosureRow, DisclosureState, Dropdown, ListRow, Property, PropertyList, Row, Spinner,
+    Stepper, Text, TextInput,
 };
 
 use install_profile_model::{
@@ -513,6 +512,7 @@ pub struct InstallerApp {
     locale: tilo_ui_base::LocalState<String>,
     timezone: tilo_ui_base::LocalState<String>,
     keymap: tilo_ui_base::LocalState<String>,
+    review_details: DisclosureState,
     erase_confirmation: tilo_ui_base::LocalState<String>,
     erase_confirmation_seen: String,
     timezones: Vec<String>,
@@ -683,6 +683,7 @@ impl InstallerApp {
             install_plan: false,
             device_label: String::new(),
             keymap: tilo_ui_base::LocalState::new(DEFAULT_KEYMAP_NAME.to_string()),
+            review_details: DisclosureState::new(),
             erase_confirmation: tilo_ui_base::LocalState::new(String::new()),
             erase_confirmation_seen: String::new(),
             timezones: crate::timezones::offered().to_vec(),
@@ -2339,27 +2340,39 @@ impl InstallerApp {
         let remaining = self.selected_full_guided_plan().map_or(0, |full| {
             full.free_size_bytes.saturating_sub(plan.free_size_bytes)
         });
-        crate::setup::strings::t_args(
-            "installer-storage-allocation-summary",
-            &[
-                (
-                    "capacity",
-                    sized(plan.free_size_bytes, Units::Binary).into(),
-                ),
-                ("remaining", sized(remaining, Units::Binary).into()),
-                ("details", Self::alongside_capacity_summary(plan).into()),
-            ],
-        )
-    }
-
-    fn alongside_capacity_summary(plan: &GuidedAlongsidePlan) -> String {
-        crate::setup::strings::t_args(
+        let allocation = CATALOG.t_args(
             "installer-storage-alongside-capacity",
             &[
                 ("root", sized(plan.root_size_bytes, Units::Binary).into()),
                 ("total", sized(plan.free_size_bytes, Units::Binary).into()),
             ],
+        );
+        if remaining == 0 {
+            return allocation;
+        }
+        CATALOG.t_args(
+            "installer-storage-allocation-summary",
+            &[
+                ("details", allocation.into()),
+                ("remaining", sized(remaining, Units::Binary).into()),
+            ],
         )
+    }
+
+    fn alongside_boot_guidance(&self) -> String {
+        if !self.uses_guided_alongside() {
+            return CATALOG.t("installer-review-shared-efi");
+        }
+        if let Some(host) = self
+            .internal_host()
+            .filter(|_| self.selected_disk_hosts_installer())
+        {
+            return CATALOG.t_args(
+                "installer-choose-os-restart",
+                &[("host", ArgValue::Text(host.display_name().to_owned()))],
+            );
+        }
+        CATALOG.t(ALONGSIDE_BOOT_GUIDANCE)
     }
 
     fn alongside_storage_guidance(&self) -> String {
@@ -2905,6 +2918,51 @@ impl InstallerApp {
         ));
     }
 
+    fn review_system_settings(&self) -> DisclosureRow {
+        let mut details = vec![
+            Property::new(
+                CATALOG.t("installer-property-hostname"),
+                local_text(&self.hostname).trim(),
+            ),
+            Property::new(
+                CATALOG.t("installer-property-timezone"),
+                self.timezone().trim(),
+            ),
+            Property::new(
+                CATALOG.t("installer-property-keyboard"),
+                self.keymap().trim(),
+            ),
+            Property::new(
+                CATALOG.t("installer-property-filesystem"),
+                self.filesystem(),
+            ),
+            Property::new(CATALOG.t("installer-property-encryption"), "LUKS"),
+            Property::new(
+                CATALOG.t("installer-property-network"),
+                network_summary(&self.network),
+            ),
+        ];
+        let full_name = local_text(&self.full_name);
+        if !full_name.trim().is_empty() {
+            details.push(Property::new(
+                CATALOG.t("installer-property-name"),
+                full_name.trim(),
+            ));
+        }
+        if !self.codecs {
+            details.push(Property::new(
+                CATALOG.t("installer-property-formats"),
+                CATALOG.t("installer-review-formats-deferred"),
+            ));
+        }
+        DisclosureRow::new(
+            CATALOG.t("installer-review-settings"),
+            Box::new(PropertyList::new(details)),
+        )
+        .with_id("installer.review.settings")
+        .with_state(&self.review_details)
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "the review is one linear visual composition and splitting it would obscure its exact destructive-plan ordering"
@@ -2937,11 +2995,11 @@ impl InstallerApp {
         ));
         summary.push(Property::new(
             CATALOG.t("installer-property-method"),
-            if self.install_method == InstallMethod::Alongside {
-                "Alongside"
+            CATALOG.t(if self.install_method == InstallMethod::Alongside {
+                "installer-method-alongside"
             } else {
-                "Erase the entire disk"
-            },
+                "installer-method-erase"
+            }),
         ));
         if self.install_method == InstallMethod::Alongside
             && let Some(disk) = self.selected_disk_ref()
@@ -2951,62 +3009,37 @@ impl InstallerApp {
                     CATALOG.t("installer-property-storage"),
                     self.alongside_allocation_summary(&plan),
                 ));
-                summary.push(Property::new(
-                    CATALOG.t("installer-property-existing-partitions"),
-                    "Preserved byte-for-byte; none resized, moved, or deleted",
-                ));
                 if let Some(host) = self
                     .internal_host()
                     .filter(|_| self.selected_disk_hosts_installer())
                 {
-                    let host = host.display_name();
                     summary.push(Property::new(
                         CATALOG.t("installer-property-this-disk"),
                         CATALOG.t_args(
                             "installer-disk-holds-installer",
-                            &[("host", ArgValue::Text(host.to_owned()))],
+                            &[("host", ArgValue::Text(host.display_name().to_owned()))],
                         ),
                     ));
                     summary.push(Property::new(
                         CATALOG.t("installer-property-installer-space"),
-                        "Returned to Tilo automatically after you first sign in",
-                    ));
-                    summary.push(Property::new(
-                        CATALOG.t("installer-property-choose-os"),
-                        CATALOG.t_args(
-                            "installer-choose-os-restart",
-                            &[("host", ArgValue::Text(host.to_owned()))],
-                        ),
-                    ));
-                } else {
-                    summary.push(Property::new(CATALOG.t("installer-property-choose-os"),
-                        "Use the firmware boot picker; its current default and existing entries are preserved",
+                        CATALOG.t("installer-review-return-space"),
                     ));
                 }
             } else {
-                summary.push(Property::new(
-                    CATALOG.t("installer-property-tilo-root"),
-                    disk.alongside_root()
-                        .map_or("<missing>", |p| p.name.as_str()),
-                ));
-                summary.push(Property::new(
-                    CATALOG.t("installer-property-tilo-efi"),
-                    disk.efi_partition()
-                        .map_or("<missing>", |p| p.name.as_str()),
-                ));
-                summary.push(Property::new(
-                    CATALOG.t("installer-property-existing-partitions"),
-                    "Preserved byte-for-byte; none resized, moved, or deleted",
-                ));
-                summary.push(Property::new(CATALOG.t("installer-property-choose-os"),
-                    "Tilo adds safe menu shortcuts for unambiguous Windows/Linux loaders on this shared EFI partition",
-                ));
+                for (key, partition) in [
+                    ("installer-property-tilo-boot", disk.alongside_boot()),
+                    ("installer-property-tilo-root", disk.alongside_root()),
+                    ("installer-property-tilo-efi", disk.efi_partition()),
+                ] {
+                    summary.push(Property::new(
+                        CATALOG.t(key),
+                        partition.map_or("<missing>", |p| p.name.as_str()),
+                    ));
+                }
             }
-        }
-        if self.install_method == InstallMethod::Alongside {
             summary.push(Property::new(
-                CATALOG.t("installer-property-boot-choice"),
-                crate::setup::strings::t(ALONGSIDE_BOOT_GUIDANCE),
+                CATALOG.t("installer-property-choose-os"),
+                self.alongside_boot_guidance(),
             ));
             summary.push(Property::new(
                 CATALOG.t("installer-property-existing-files"),
@@ -3014,57 +3047,28 @@ impl InstallerApp {
             ));
         }
         summary.push(Property::new(
-            CATALOG.t("installer-property-filesystem"),
-            self.filesystem(),
-        ));
-        summary.push(Property::new(
-            CATALOG.t("installer-property-encryption"),
-            "LUKS",
-        ));
-        summary.push(Property::new(
             CATALOG.t("installer-property-unlocks-with"),
             self.encryption_factors().join(", "),
         ));
-        summary.push(Property::new(
-            CATALOG.t("installer-property-hostname"),
-            local_text(&self.hostname).trim(),
-        ));
-        summary.push(Property::new(
-            CATALOG.t("installer-property-timezone"),
-            self.timezone().trim(),
-        ));
-        summary.push(Property::new(
-            CATALOG.t("installer-property-keyboard"),
-            self.keymap().trim(),
-        ));
-        summary.push(Property::new(
-            CATALOG.t("installer-property-formats"),
-            if self.codecs {
-                "Install once the new system is online"
-            } else {
-                "Not now (available later in Settings, Updates)"
-            },
-        ));
-        summary.push(Property::new(
-            CATALOG.t("installer-property-username"),
-            local_text(&self.username).trim(),
-        ));
-        let full_name = local_text(&self.full_name);
-        if !full_name.trim().is_empty() {
+        let username = local_text(&self.username);
+        if !username.trim().is_empty() {
             summary.push(Property::new(
-                CATALOG.t("installer-property-name"),
-                full_name.trim(),
+                CATALOG.t("installer-property-username"),
+                username.trim(),
             ));
         }
-        summary.push(Property::new(
-            CATALOG.t("installer-property-network"),
-            network_summary(&self.network),
-        ));
+        if self.codecs {
+            summary.push(Property::new(
+                CATALOG.t("installer-property-formats"),
+                CATALOG.t("installer-review-formats-enabled"),
+            ));
+        }
         children.push(Box::new(
             PropertyList::new(summary).with_id("installer.review.summary"),
         ));
+        children.push(Box::new(self.review_system_settings()));
         children.push(Box::new(
-            Text::new(&crate::setup::strings::t("installer-image-note"))
+            Text::new(&CATALOG.t("installer-image-note"))
                 .with_role(TextRole::Caption)
                 .with_color(dim),
         ));

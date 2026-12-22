@@ -73,18 +73,22 @@ pub(super) fn disk_with_two_guided_extents() -> Disk {
 }
 
 fn assert_tree_mirrors(widget: &dyn Widget, taffy: &TaffyTree<()>, node: NodeId) {
-    let wc = widget.children();
-    let tc = taffy.children(node).unwrap();
+    let children = widget.children();
+    let mut nodes = taffy.children(node).unwrap();
+    // Input skips a closed disclosure's hidden body. A decorator, meanwhile,
+    // shares its inner widget's layout node. Compare the routed tree with
+    // the nodes it can reach, keeping all visible nodes in order.
+    if nodes.len() > children.len() {
+        nodes.retain(|&child| taffy.style(child).unwrap().display != Display::None);
+    }
     assert_eq!(
-        wc.len(),
-        tc.len(),
-        "widget '{}' has {} children but its taffy node has {}",
-        widget.name(),
-        wc.len(),
-        tc.len()
+        children.len(),
+        nodes.len(),
+        "layout children of {}",
+        widget.name()
     );
-    for (w, &n) in wc.iter().zip(tc.iter()) {
-        assert_tree_mirrors(*w, taffy, n);
+    for (child, node) in children.into_iter().zip(nodes) {
+        assert_tree_mirrors(child, taffy, node);
     }
 }
 
@@ -529,12 +533,13 @@ tilo_test_env::scenario! {
                 capacity.contains(&sized(expected_bytes, Units::Binary)),
                 "missing selected capacity: {capacity}"
             );
-            assert!(
-                capacity.contains(&sized(full.free_size_bytes - expected_bytes, Units::Binary)),
-                "missing unused space: {capacity}"
+            assert!(capacity.contains(&sized(plan.root_size_bytes, Units::Binary)));
+            let remaining = full.free_size_bytes - expected_bytes;
+            assert_eq!(
+                capacity.contains(&sized(remaining, Units::Binary)),
+                remaining > 0,
+                "unused space should appear only for a partial allocation: {capacity}"
             );
-            assert!(capacity.contains("remains unused"), "{capacity}");
-            assert!(capacity.contains("unallocated space"), "{capacity}");
             assert!(
                 find_accessible(&app, &crate::setup::strings::t(LINUX_ALONGSIDE_READY)).is_some()
             );
@@ -634,13 +639,8 @@ tilo_test_env::scenario! {
             app.step = Step::Review;
             assert!(app.uses_guided_alongside());
             let _ = build(&mut app);
-            assert!(
-                find_accessible(
-                    &app,
-                    "Use the firmware boot picker; its current default and existing entries are preserved"
-                )
-                .is_some()
-            );
+            assert!(find_accessible(&app, &CATALOG.t(ALONGSIDE_BOOT_GUIDANCE)).is_some());
+            assert!(find_accessible(&app, &CATALOG.t("installer-review-shared-efi")).is_none());
 
             app.install_state = InstallState::Done;
             app.step = Step::Install;
@@ -690,7 +690,7 @@ tilo_test_env::scenario! {
             app.step = Step::Review;
             let _ = build(&mut app);
             assert!(
-                find_accessible(&app, &crate::setup::strings::t(ALONGSIDE_BOOT_GUIDANCE)).is_some()
+                find_accessible(&app, &CATALOG.t("installer-review-shared-efi")).is_some()
             );
             assert!(
                 find_accessible(&app, &crate::setup::strings::t(ALONGSIDE_FILES_GUIDANCE))
@@ -2027,6 +2027,58 @@ tilo_test_env::scenario! {
                 !app.recovery_key_copied,
                 "explicit saved acknowledgement must not be inferred from clipboard state"
             );
+        }
+    }
+}
+
+#[test]
+fn review_distinguishes_prepared_partitions_from_free_space() {
+    use crate::hosting::{Store, testing::TestHost};
+    for (mode, disk) in [("prepared", 0), ("guided", 1)] {
+        for (name, theme, width) in [
+            ("dark", Theme::dark(), 1280),
+            ("light", Theme::light(), 480),
+        ] {
+            let mut app = InstallerApp::with_disks(Disk::samples());
+            app.shot_alongside_review();
+            app.selected_disk = Some(disk);
+            let mut host = TestHost::run(Store::in_memory(), Box::new(app), (width, 800));
+            host.harness().set_theme(theme.with_reduce_motion(true));
+            host.settle();
+            host.with_widget::<InstallerApp, _>(|app| {
+                let disk = app.selected_disk_ref().unwrap();
+                if mode == "prepared" {
+                    for part in [
+                        disk.alongside_boot(),
+                        disk.alongside_root(),
+                        disk.efi_partition(),
+                    ] {
+                        assert!(find_accessible(app, &part.unwrap().name).is_some());
+                    }
+                } else {
+                    assert!(
+                        find_accessible(app, &CATALOG.t("installer-property-storage")).is_some()
+                    );
+                    assert!(
+                        find_accessible(app, &CATALOG.t("installer-property-tilo-boot")).is_none()
+                    );
+                }
+            })
+            .expect("live installer");
+            if let Some(directory) = std::env::var_os("TILO_UI_SCREENSHOT_DIR") {
+                host.harness().render_png(
+                    &std::path::PathBuf::from(directory)
+                        .join(format!("review-{mode}-{width}-{name}.png")),
+                );
+            }
+            host.harness()
+                .click_named("installer.review.settings")
+                .unwrap();
+            host.settle();
+            host.with_widget::<InstallerApp, _>(|app| {
+                assert!(find_accessible(app, &CATALOG.t("installer-property-keyboard")).is_some());
+            })
+            .expect("expanded settings");
         }
     }
 }
