@@ -200,7 +200,7 @@ view setup(s: session.Setup) screen "Setup" {
                 fills_height: true,
             ) {
                 body: {
-                    done_page(s, short)
+                    done_page(s, short, full_screen)
                 }
                 actions: {
                     footer(s, full_screen)
@@ -224,7 +224,7 @@ view setup(s: session.Setup) screen "Setup" {
                 progress_name: stage_described(s),
                 scroll_label: if s.step == "tour" { tour_stage(s) } else { stage_name(s) },
                 shows_bar: s.step != "backup",
-                reveals_focus: s.step == "backup",
+                reveals_focus: s.step == "backup" or s.step == "tour" and s.tour == 4,
                 fills_height: true,
             ) {
                 // A form keeps the field Tab reaches in view; a page of explanation keeps its bar
@@ -603,7 +603,7 @@ template view backup_page(
             }
         }
     } else if not s.backup_available {
-        done_page(s, short)
+        done_page(s, short, false)
     } else {
         stack(gap: .section) {
             page_title("Back up your Tilo identity")
@@ -848,8 +848,8 @@ view progress_notice(s: session.Setup) {
 }
 
 /// The hand-off: the identity is ready, or this device joined someone's.
-view done_page(s: session.Setup, short: Bool) {
-    stack(gap: .section) {
+view done_page(s: session.Setup, short: Bool, full_screen: Bool) {
+    stack(gap: if full_screen and space.height < 38.0 { .related } else { .section }) {
         progress_notice(s)
         let compact = space.compact and not short
         stack(gap: .related) {
@@ -976,46 +976,56 @@ view done_page(s: session.Setup, short: Bool) {
                 paragraph("Use one identity to open your workspaces on every Tilo device.")
             }
         }
-        // The migration engine can offer browsers and accounts even when no old disk was found.
-        stack(gap: if compact and space.height > 38.0 { .group } else { .none }) {
-            ui.ListRow(
-                if s.old_system != "" {
-                    "Bring your things from {s.old_system}"
-                } else { "Bring your things over" },
-                icon: .hard_drive,
-                secondary: "Choose what to copy",
-                description: "Review sources and choose what to copy into your workspace",
-                disclosure: true,
-            ) {
-                on activate: session.choose(s, option: "migrate")
+        setup_choices(s)
+        if full_screen {
+            ui.Button("Take a tour", role: .plain, fill) {
+                on press: session.choose(s, option: "tour")
             }
-            ui.ListRow(
-                "Connect your accounts",
-                icon: .user,
-                secondary: "Mail, calendars and storage",
-                description: "Mail, calendars and cloud storage you already use",
-                disclosure: true,
-            ) {
-                on activate: session.choose(s, option: "accounts")
-            }
-            ui.ListRow(
-                "Get help from Assistant",
-                icon: .sparkles,
-                secondary: "Plan your setup",
-                description: "Choose a model or ask for a setup checklist",
-                disclosure: true,
-            ) {
-                on activate: session.choose(s, option: "assistant")
-            }
-            ui.ListRow(
-                "Choose apps in the Store",
-                icon: .store,
-                secondary: "Find more apps",
-                description: "Add what you need beside the apps Tilo comes with",
-                disclosure: true,
-            ) {
-                on activate: session.choose(s, option: "store")
-            }
+        }
+    }
+}
+
+/// The same destinations remain available after learning how the desktop works.
+view setup_choices(s: session.Setup) {
+    // The migration engine can offer browsers and accounts even when no old disk was found.
+    stack(gap: if space.compact and space.height > 38.0 { .group } else { .none }) {
+        ui.ListRow(
+            if s.old_system != "" {
+                "Bring your things from {s.old_system}"
+            } else { "Bring your things over" },
+            icon: .hard_drive,
+            secondary: "Choose what to copy",
+            description: "Review sources and choose what to copy into your workspace",
+            disclosure: true,
+        ) {
+            on activate: session.choose(s, option: "migrate")
+        }
+        ui.ListRow(
+            "Connect your accounts",
+            icon: .user,
+            secondary: "Mail, calendars and storage",
+            description: "Mail, calendars and cloud storage you already use",
+            disclosure: true,
+        ) {
+            on activate: session.choose(s, option: "accounts")
+        }
+        ui.ListRow(
+            "Get help from Assistant",
+            icon: .sparkles,
+            secondary: "Plan your setup",
+            description: "Choose a model or ask for a setup checklist",
+            disclosure: true,
+        ) {
+            on activate: session.choose(s, option: "assistant")
+        }
+        ui.ListRow(
+            "Choose apps in the Store",
+            icon: .store,
+            secondary: "Find more apps",
+            description: "Add what you need beside the apps Tilo comes with",
+            disclosure: true,
+        ) {
+            on activate: session.choose(s, option: "store")
         }
     }
 }
@@ -1094,20 +1104,9 @@ view tour_page(s: session.Setup) {
         } else {
             stack(gap: .related) {
                 page_title("Your first five minutes")
-                paragraph("Open Search to find these options or revisit the Desktop tour.")
+                paragraph("Choose where to start, or find these apps later in Search.")
             }
-            tour_tip(
-                "Migrations",
-                "Review files and browser data before copying them into this workspace.",
-            ) {
-                ui.Icon(.hard_drive, accent: true)
-            }
-            tour_tip("Accounts", "Connect your mail, calendars or cloud storage in Settings.") {
-                ui.Icon(.user, accent: true)
-            }
-            tour_tip("Assistant", "Try asking “How do I add my other computer?”") {
-                ui.Icon(.sparkles, accent: true)
-            }
+            setup_choices(s)
         }
     }
 }
@@ -1127,17 +1126,20 @@ view tour_tip(title: Text, body: Text, icon: View) {
 view footer(s: session.Setup, full_screen: Bool) {
     if s.step == "tour" {
         actions {
-            ui.Button("Skip tour", key: "Escape") {
-                on press: session.skip(s)
-            }
-            ui.Button("Back") {
-                on press: session.back(s)
-            }
             if s.tour == 4 {
-                ui.Button("Enter Tilo", role: .primary, default_focus: true) {
+                ui.Button("Back") {
+                    on press: session.back(s)
+                }
+                ui.Button("Enter Tilo", role: .primary, key: "Escape", default_focus: true) {
                     on press: session.finish(s)
                 }
             } else {
+                ui.Button("Skip tour", key: "Escape") {
+                    on press: session.skip(s)
+                }
+                ui.Button("Back") {
+                    on press: session.back(s)
+                }
                 ui.Button("Continue", role: .primary, default_focus: true) {
                     on press: session.continue(s)
                 }
@@ -1300,8 +1302,7 @@ view footer(s: session.Setup, full_screen: Bool) {
             }
         }
     } else if s.step == "ready" {
-        // Keep Return on the direct route to the desktop. Roomier screens can also
-        // offer a guided introduction without displacing the setup choices.
+        // On compact screens the tour scrolls with the choices. Return always opens the desktop.
         if full_screen {
             row {
                 ui.Button("Continue to desktop", role: .primary, default_focus: true, fill) {

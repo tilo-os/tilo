@@ -1820,6 +1820,23 @@ fn first_login_footer_semantics_enter_the_desktop_and_complete_first_use() {
     assert!(!first_use(&ceremony));
 }
 
+#[test]
+fn a_reopened_tour_offers_destinations_only_on_its_last_page() {
+    let mut ceremony = Ceremony::new_tour();
+    for _ in 0..3 {
+        act(&mut ceremony, OnboardingEffect::choose("accounts"));
+        assert!(!ceremony.finished());
+        act(&mut ceremony, OnboardingEffect::Continue);
+    }
+    act(&mut ceremony, OnboardingEffect::choose("assistant"));
+    assert!(ceremony.finished());
+    assert_eq!(
+        ceremony.take_then_open(),
+        Some(Destination::App("so.tilo.assistant"))
+    );
+    assert_eq!(ceremony.take_then_open(), None);
+}
+
 /// Each destination leaves setup and opens once. A choice during backup has no effect.
 #[test]
 fn the_hand_off_opens_only_the_chosen_destination_once() {

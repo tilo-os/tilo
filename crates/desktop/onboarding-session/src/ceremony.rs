@@ -1789,9 +1789,7 @@ impl Ceremony {
                 && self.identity_ready_page
                 && !self.codec_page;
             let knows_where_it_stands = self.backup_was_verified || self.backup_skip_acknowledged;
-            // A reopened, tour-only flow exposes “Skip tour” on every page.
-            // Its action is KEY_FINISH, so it must dismiss from every page,
-            // not only from the final hand-off page.
+            // A reopened tour has no pending identity work. It can close at any point.
             if self.portable_backup_only || self.tour_only {
                 self.finish_ceremony();
             } else if (at_tour_end || skipping_tour) && self.flow.is_done() {

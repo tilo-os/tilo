@@ -212,8 +212,8 @@ The optional tour teaches the navigation model:
 1. **Move** through a horizontal strip of windows.
 2. **Arrange** strips inside workspaces.
 3. **Share** a workspace deliberately and review its permissions.
-4. **Begin** from the real desktop with the shortcuts and handoff actions you
-   just learned still in context.
+4. **Begin** by opening Migrations, Accounts, Assistant or the Store.
+   Choose **Enter Tilo** to go straight to your desktop.
 
 You can reopen it later by searching for **Desktop tour**. Start with Personal,
 open Notes from search, create one note, move between its window and Files, and
