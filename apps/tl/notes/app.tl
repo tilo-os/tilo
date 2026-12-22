@@ -1917,7 +1917,11 @@ template view note_page(
             ui.BlockEditor(
                 bind: n.body,
                 placeholder: "Write something",
-                min_lines: if space.height < 36.0 { 3 } else { 5 },
+                min_lines: if not sub_notes.is_empty() {
+                    // Leave a line to continue a short parent note without
+                    // pushing the pages it leads to below the fold.
+                    2
+                } else if space.height < 36.0 { 3 } else { 5 },
                 size: 16.0,
                 links: if linking { nb.notes.matching(link_text).take(48) } else { [] },
                 reveal: reveal,
