@@ -8678,10 +8678,9 @@ default = false
 
 [[check]]
 name = "os-apple-layer-image-aarch64"
-run = "bash os/image/build-layer.sh layer image aarch64 /target/os/aarch64/layers/image"
+run = "read -r generation < /target/os/aarch64/next-generation && TILO_GENERATION=$generation bash os/image/build-layer.sh layer image aarch64 /target/os/aarch64/layers/image"
 env = { TILO_KERNEL_REF = "localhost/tilo-kernel:local" }
-needs = ["os-apple-layers-aarch64", "os-base-aarch64", "os-layer-packages-aarch64", "os-assets-image-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-compile-boot-aarch64", "os-tools-aarch64", "os-compiled-image-aarch64", "os-payload-aarch64"]
-egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
+needs = ["os-next-generation-aarch64", "os-apple-layers-aarch64", "os-base-aarch64", "os-layer-packages-aarch64", "os-assets-image-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-compile-boot-aarch64", "os-tools-aarch64", "os-compiled-image-aarch64", "os-payload-aarch64"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 requires = ["arch=aarch64", "disk-100g"]
 isolation = "vm"
