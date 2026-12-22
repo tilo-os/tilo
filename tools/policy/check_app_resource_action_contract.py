@@ -145,6 +145,8 @@ NOT_CONTROL_CALLBACKS = {
     "on_activate_view": "activates the widget's published view action for the entry it opened",
     "on_command": "the slash menu's row for a command the view placed fires the view's own "
     "command event, which runs what the view declared as its other controls are run",
+    "on_disabled_enter": "records Enter while a field awaits validation. Only the dialog's "
+    "existing submit action can apply the validated answer",
     "on_dismiss": "a dialog's or popover's close control, published as a native view action; "
     "a banner's follows its published dismiss button",
     "on_expand": "folds or unfolds a row: what this window shows, no edit",
