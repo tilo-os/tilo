@@ -561,18 +561,28 @@ impl WebRender for Chip {
             ""
         };
         let interactive = props.enabled && ctx.has_event("press");
-        let tag = if interactive { "button" } else { "span" };
+        let removable = props.enabled && ctx.has_event("remove");
+        // Opening and removing an attachment are independent keyboard targets.
+        let split = interactive && removable;
+        let tag = if interactive && !split {
+            "button"
+        } else {
+            "span"
+        };
         let _ = write!(out, "<{tag}");
-        if interactive {
+        if interactive && !split {
             out.push_str(" type=\"button\"");
         }
         let _ = write!(out, " class=\"w-chip {tone}{selected}\"");
         ctx.write_key_attr(out);
+        if split {
+            out.push_str(r#"><button type="button" class="w-chip-body""#);
+        }
         if interactive {
             ctx.write_event_attrs("press", out);
-        }
-        if let Some(on) = props.selected {
-            let _ = write!(out, " aria-pressed=\"{on}\"");
+            if let Some(on) = props.selected {
+                let _ = write!(out, " aria-pressed=\"{on}\"");
+            }
         }
         if let Some(desc) = props
             .description
@@ -588,13 +598,27 @@ impl WebRender for Chip {
         } else if let Some(icon) = props.icon {
             out.push_str(&ctx.icon_svg(icon));
         }
-        let _ = write!(out, "<span>{}</span>", escape(&props.label));
-        if ctx.has_event("remove") && props.enabled {
+        out.push_str("<span>");
+        if props.icon == Some(tilo_ui_base::icons::Icon::Paperclip) {
+            out.push_str(&tilo_ui_base::page_css::path_label(&props.label));
+        } else {
+            out.push_str(&escape(&props.label));
+        }
+        out.push_str("</span>");
+        if split {
+            out.push_str("</button>");
+        }
+        if removable {
             let _ = write!(
                 out,
-                "<span class=\"w-chip-rm\" role=\"button\" tabindex=\"0\" aria-label=\"Remove {}\" data-a=\"fire\" data-ev=\"remove\" data-k=\"{}\" data-stop-prop=\"true\">{}</span>",
+                r#"<button type="button" class="w-chip-rm" aria-label="{} {}" data-stop-prop="true""#,
+                escape(&tilo_ui_base::i18n::widget_text("Remove")),
                 escape(&props.label),
-                escape(ctx.key()),
+            );
+            ctx.write_event_attrs("remove", out);
+            let _ = write!(
+                out,
+                ">{}</button>",
                 ctx.icon_svg(tilo_ui_base::icons::Icon::X)
             );
         }

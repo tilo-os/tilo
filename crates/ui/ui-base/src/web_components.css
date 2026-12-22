@@ -365,22 +365,13 @@ html, body {
     flex: none; max-width: min(260px, 80cqi); height: 32px;
     padding-inline: 10px 1px; gap: 6px;
     cursor: default;
-    & > span:not(.w-chip-rm) {
-      min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
-    }
-    &:has(.w-chip-rm:focus-visible) { outline: 2px solid var(--tilo-focus); }
     @media (prefers-reduced-motion: no-preference) {
       transition: opacity var(--tilo-fade, 120ms) ease, translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out);
       @starting-style { opacity: 0; translate: 0 4px; }
     }
   }
-  & .w-chip-rm {
-    flex: none; margin: 0; width: 28px; height: 28px;
-    &:focus-visible { outline-offset: -2px; }
-  }
-  @media (any-pointer: coarse) {
-    & .w-chip { height: 46px; }
-    & .w-chip-rm { width: 44px; height: 44px; }
+  @media not (any-pointer: coarse) {
+    & .w-chip-rm { width: 28px; height: 28px; }
   }
 }
 @container draft-pane (height < 460px) {
@@ -2638,6 +2629,7 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 
 .w-chip {
   appearance: none;
+  box-sizing: border-box; min-width: 0; max-width: 100%; white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -2650,22 +2642,43 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   font: inherit;
   font-size: 12px;
   font-weight: 500;
-  cursor: pointer;
+  &:has(> .w-chip-rm) { padding-inline-end: 1px; gap: 3px; }
+  &:has(> .w-chip-body) { padding-inline-start: 0; gap: 0; }
 }
 .w-chip.selected { background: var(--tilo-selected); border-color: var(--tilo-accent); }
-.w-chip-rm {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  margin-left: 2px;
-  border-radius: 999px;
-  opacity: 0.72;
-  cursor: pointer;
+:is(.w-chip, .w-chip-body) > span:not(.w-faces) {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
 }
+:is(.w-chip, .w-chip-body) > :is(.w-faces, .tilo-glyph) { flex-shrink: 0; }
+.w-chip-body, .w-chip-rm {
+  display: inline-flex; align-items: center; justify-content: center;
+  font: inherit; color: inherit; background: transparent;
+  border: 0; padding: 0; border-radius: inherit;
+  &:focus-visible { outline: 2px solid var(--tilo-focus); outline-offset: -2px; }
+}
+.w-chip-body {
+  min-width: 0; align-self: stretch; gap: 6px; padding-inline: 10px 3px;
+}
+.w-chip-rm { flex: none; width: 24px; height: 24px; opacity: 0.8; }
 .w-chip-rm .tilo-glyph { width: 12px; height: 12px; flex: 0 0 12px; }
-.w-chip-rm:hover { opacity: 1; background: var(--tilo-hover); }
+button:is(.w-chip, .w-chip-body, .w-chip-rm) {
+  cursor: pointer;
+  &:focus-visible { opacity: 1; }
+  @media (hover: hover) {
+    &:hover { opacity: 1; background: var(--tilo-hover); }
+  }
+  &:active { background: var(--tilo-selected); }
+  @media (prefers-reduced-motion: no-preference) {
+    transition: background-color var(--tilo-fade, 120ms) ease, opacity var(--tilo-fade, 120ms) ease;
+    & > .tilo-glyph { transition: scale var(--tilo-move, 160ms) var(--tilo-settle, ease-out); }
+    &:active > .tilo-glyph { scale: 0.88; }
+  }
+}
+@media (any-pointer: coarse) {
+  button.w-chip, .w-chip:has(> .w-chip-rm) { min-height: 46px; }
+  .w-chip-rm { width: 44px; height: 44px; }
+  .w-chip-rm .tilo-glyph { width: 14px; height: 14px; flex-basis: 14px; }
+}
 
 .w-avatar, .w-face {
   display: inline-flex; align-items: center; justify-content: center;
@@ -3224,9 +3237,6 @@ button.w-change-mark {
   flex-basis: min(100%, 17rem) !important;
   & > :is(.w-avatar, time) { flex: none; }
   & > .w-text.multiline { text-wrap: balance; }
-}
-@media (pointer: coarse) {
-  .w-msg .w-row > button.w-chip { min-height: 44px; }
 }
 /* Keep the browser from anchoring a conversation to the growing contents
    of a disclosure. The reader opened it from its heading. */
@@ -6395,8 +6405,6 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
       line-height: 1.55;
     }
     & .w-avatar { width: 36px; height: 36px; }
-    & .w-chip { max-width: 100%; }
-    & .w-chip > span { overflow: hidden; text-overflow: ellipsis; }
     & > .w-list-item + .w-list-item { border-top: 1px solid var(--tilo-border); padding-top: 20px; }
   }
   & .w-nav-head:has(.w-detail-back) {

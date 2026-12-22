@@ -960,6 +960,43 @@ fn an_undated_task_in_today_does_not_inherit_the_last_due_day() {
 }
 
 #[test]
+fn task_attachment_opens_and_detaches_independently() {
+    let mut files = app_files();
+    files.insert(
+        "apps/tl/tasks/task-attachment.scenario.tl".to_owned(),
+        r#"scenario "a lease" -> Task {
+    tasks.numbers += 1
+    tasks.items.insert(Task(
+        number: 1,
+        title: "Review the lease",
+        attachments: [File.of_text("Mill Lane lease agreement.txt", "Lease")],
+    ))
+}"#
+        .to_owned(),
+    );
+    let page = open(
+        &files_json(&files),
+        "apps/tl/tasks",
+        r#"{"scenario":"a lease","width":320,"height":568}"#,
+    );
+    let h = handle(&page);
+    let body = page["body"].as_str().expect("task");
+    let open = button_with_label(body, "Mill Lane lease agreement");
+    assert!(open.contains("<span>.txt</span>"));
+    let remove = button_with_label(body, "Remove Mill Lane lease agreement.txt");
+    assert_eq!(fire(h, open)["pressed"][0]["action"], "open_attachment");
+    let detached = fire(h, remove);
+    assert_eq!(detached["pressed"][0]["action"], "detach");
+    assert!(
+        !detached["body"]
+            .as_str()
+            .expect("updated task")
+            .contains("Mill Lane")
+    );
+    assert!(tilolang_web::web_close_app(h));
+}
+
+#[test]
 fn a_task_ticked_on_the_page_is_done_in_the_next_render() {
     fn haircut(body: &str) -> Option<&str> {
         body.split("<input ")

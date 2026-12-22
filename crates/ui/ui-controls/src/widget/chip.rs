@@ -577,11 +577,12 @@ pub fn paint_pill(
         if spare <= 1.0 {
             String::new()
         } else {
-            text_renderer.elide_to_width_style(
-                pill.label,
-                tilo_ui_base::num::f32_of_f64(spare + 0.5),
-                &metrics.label,
-            )
+            let width = tilo_ui_base::num::f32_of_f64(spare + 0.5);
+            if matches!(pill.lead, ChipLead::Glyph(Icon::Paperclip)) {
+                text_renderer.elide_path(pill.label, width, &metrics.label)
+            } else {
+                text_renderer.elide_to_width_style(pill.label, width, &metrics.label)
+            }
         }
     };
     let (label_w, label_h) = if label.is_empty() {

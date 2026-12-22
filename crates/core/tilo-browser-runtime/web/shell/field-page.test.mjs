@@ -14309,6 +14309,48 @@ test('a draft picker opens at the chosen model and keeps its actions in reach', 
     keys:['Model 32', 'Model 31', 'Model 39', 'Model 0', 'Model 0']});
 });
 
+test('attachment chips keep Open and Remove reachable when a narrow task updates', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const body = '<div style="width:210px"><span class="w-chip" data-k="file">' +
+    '<button type="button" class="w-chip-body" data-a="fire" data-ev="press" data-k="file">' +
+    '<span><span class="w-path"><span>' + 'Lease'.repeat(24) + '</span><span>.txt</span></span></span></button>' +
+    '<button type="button" class="w-chip-rm" data-a="fire" data-ev="remove" data-k="file" data-stop-prop="true">×</button></span></div>';
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app(){return JSON.stringify({ok:true,handle:1,body:${JSON.stringify(body)}})}
+    export function web_set_reading(handle,key,body){return JSON.stringify({ok:true,body})}
+    export function web_act(handle,raw){window.events.push(JSON.parse(raw).event);return web_open_app()}
+    export function web_close_app(){}
+  `);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    window.events = [];
+    let app;
+    await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/tasks',
+      appId:'so.tilo.tasks',client:{onChanges(){return ()=>{};}},onReady}));
+    const chip = document.querySelector('.w-chip');
+    const [open,remove] = chip.children;
+    const [stem,ext] = chip.querySelector('.w-path').children;
+    const fits = ['ltr','rtl'].every(dir=>{
+      chip.dir = dir;
+      const r = remove.getBoundingClientRect();
+      return chip.parentElement.scrollWidth <= 210 && stem.scrollWidth > stem.clientWidth &&
+        ext.clientWidth > 0 && ext.scrollWidth === ext.clientWidth && r.width >= 44 && r.height >= 44 &&
+        document.elementFromPoint(r.x + r.width/2, r.y + r.height/2) === remove;
+    });
+    remove.focus();
+    app.setReading('task', ${JSON.stringify(body.replace('Lease','Updated'))});
+    return {fits, stable:document.activeElement === remove && open.textContent.startsWith('Updated')};
+  })()`);
+  assert.deepEqual(result, {fits:true, stable:true});
+  await tab.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'});
+  await tab.send('Input.dispatchKeyEvent', {type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+  await tab.evaluate('document.querySelector(".w-chip-body").click()');
+  assert.deepEqual(await tab.evaluate('window.events'), ['remove','press']);
+});
+
 test('long drafts and picker popovers fit a short Assistant split pane', async t => {
   const tab = await fixture(t);
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
@@ -14357,7 +14399,7 @@ test('long drafts and picker popovers fit a short Assistant split pane', async t
     queue.className = 'w-scroll strip across';
     queue.innerHTML = '<div class="w-row">' + Array.from({length:8}, (_, index) =>
       '<span class="w-chip"><span>Project-' + 'long-name-'.repeat(12) + index +
-      '.pdf</span><span class="w-chip-rm" role="button" tabindex="0">×</span></span>').join('') + '</div>';
+      '.pdf</span><button type="button" class="w-chip-rm">×</button></span>').join('') + '</div>';
     pane.lastElementChild.prepend(queue);
     const remove = [...queue.querySelectorAll('.w-chip-rm')];
     const fitsQueue = queue.scrollWidth > queue.clientWidth && pane.scrollWidth === pane.clientWidth &&

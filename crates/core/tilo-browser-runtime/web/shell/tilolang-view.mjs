@@ -420,6 +420,8 @@ function formatDraft(field, command) {
 function controlKey(node) {
   if (node.dataset.viewGroup) return 'views:' + node.dataset.viewGroup;
   const key = node.tagName + ':' + node.dataset.k;
+  // A chip's two sibling buttons fire different events on the same widget.
+  if (node.dataset.ev === 'remove' && node.classList.contains('w-chip-rm')) return 'remove:' + key;
   return node.dataset.val !== undefined && node.matches('.w-seg, .w-ac-item, .w-chip, .w-reaction, .w-mini-day')
     ? key + ':' + node.dataset.val : key;
 }
