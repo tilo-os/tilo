@@ -51,6 +51,24 @@ fn a_narrow_strip_keeps_the_front_title_and_close_together() {
                 >= 3
         );
     }
+
+    let pointer_end = b.tab_rects[2].x1;
+    let close = b.close_hit_rects[0].width();
+    b.set_interaction_environment(tilo_ui_base::interaction::InteractionEnvironment::TOUCH);
+    tests::lay_out_at_width_with(&mut b, 266.0, &theme);
+    assert!(b.tab_rects[2].x1 > pointer_end);
+    assert!(b.close_hit_rects[0].width() >= close);
+    for (i, title) in ["Q3 plan", "Standups", "Monday"].iter().enumerate() {
+        assert_eq!(
+            b.visible_title(i, &mut text, &theme).as_deref(),
+            Some(*title)
+        );
+    }
+
+    b.tabs_mut()[0].title = "quarterly plan".into();
+    tests::lay_out_at_width_with(&mut b, 254.0, &theme);
+    assert!(b.close_hit_rects[0].width() >= close);
+    assert!(chip_alpha_at(b.reveal_px[0], CLOSE_HIT_PX) > 0.99);
 }
 
 /// A view's strip (no new-tab button, no maximize) laid out the first time, before any

@@ -361,6 +361,16 @@ fn empty() -> Element {
     Box::new(Spacer::token(SpacingStep::S0))
 }
 
+/// The title supplies its own gutter. Tabs need room at the opposite
+/// edge from the controls so the selected face clears the frame stroke.
+fn bar_end(tabbed: bool) -> Element {
+    if tabbed {
+        Box::new(Spacer::token(SpacingStep::S2))
+    } else {
+        empty()
+    }
+}
+
 /// The control a shell's reading gives a window, as `x, y` in its pixels: the dock icon or the
 /// search row it was asked for from, or nothing when the reading names none.
 fn control_of(control: &[i64]) -> Option<Point> {
@@ -542,9 +552,9 @@ impl Described for WindowFrame {
         // A tab or a long page title takes the space left by the actual buttons.
         // A touch target or a live viewer count can be wider than a pointer button.
         let (before, after) = if controls_leading {
-            (inline, empty())
+            (inline, bar_end(tabbed))
         } else {
-            (empty(), inline)
+            (bar_end(tabbed), inline)
         };
         let own = Stack::row()
             .align(Align::Center)
@@ -901,6 +911,14 @@ impl WindowFrame {
                 .and_then(|row| row.replace(slot, overlay))
         {
             let _ = self.layers.replace(OVERLAY, inline);
+        }
+        if (self.shape == BarShape::Tabs) != (shape == BarShape::Tabs)
+            && let Some(row) = self.own_bar_row()
+        {
+            let _ = row.replace(
+                if slot == BEFORE { AFTER } else { BEFORE },
+                bar_end(shape == BarShape::Tabs),
+            );
         }
         self.shape = shape;
         let bar = shape != BarShape::Merged;
@@ -2345,6 +2363,13 @@ mod tests {
                 let bar = frame.layers.children()[CONTENT].children()[OWN_BAR];
                 let label = bar.children()[slot].get_rect();
                 let pill = frame.pill;
+                if slot == TABS {
+                    assert!(
+                        label.x0 > frame.bar.x0 && label.x1 < frame.bar.x1,
+                        "the selected tab clears both frame edges: {label:?} in {:?}",
+                        frame.bar
+                    );
+                }
                 assert!(
                     label.width() > 0.0
                         && if leading {

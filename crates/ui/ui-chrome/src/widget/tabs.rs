@@ -1375,9 +1375,8 @@ impl TabBar {
         } else {
             Self::draw_pill_leading_glyph(scene, transform, r, (t, image), accent, text_color)
         };
-        let title_x = title_x0(r, leading_shift + self.author_slot(t.id));
+        let (title_x, clip_x1) = self.title_bounds(i, r, leading_shift + self.author_slot(t.id));
         let title_y = r.center().y - f64::from(th) / 2.0;
-        let clip_x1 = r.x1 - self.drawn_reserve(i, r);
         if self.renaming() == Some(t.id) {
             return;
         }
@@ -2056,12 +2055,21 @@ impl TabBar {
         }
     }
 
+    fn touch_strip(&self) -> bool {
+        !self.show_maximize && !self.interaction.supports_hover()
+    }
+
     fn target_reveal(&self, i: usize) -> Reveal {
         let Some(t) = self.tabs.get(i) else {
             return Reveal::None;
         };
         if self.pinned_ids.contains(&t.id) || !self.closable || self.solo() {
             return Reveal::None;
+        }
+        // A finger selects a window tab directly. Growing the close chip
+        // under that finger can shift the hit target before release.
+        if self.touch_strip() {
+            return self.resting_reveal(i);
         }
         let pressed = self.press_origin.is_some_and(|(j, _)| j == i);
         // The pointer opens a pill by resting on its body (never its ×, never on the way to a
@@ -2376,9 +2384,26 @@ impl TabBar {
     }
 
     fn title_zone_without_faces(&self, i: usize, r: Rect) -> (f64, f64) {
-        let x0 = r.x0 + PILL_PAD_X + self.leading_zone(i);
-        let reserve = self.drawn_reserve(i, r);
-        let x1 = r.x1 - reserve;
+        self.title_bounds(i, r, self.leading_zone(i))
+    }
+
+    fn title_bounds(&self, i: usize, r: Rect, lead: f64) -> (f64, f64) {
+        let mut x0 = title_x0(r, lead);
+        let mut x1 = r.x1 - self.drawn_reserve(i, r);
+        // Borrow padding before cutting a plain title short. The hit rectangles
+        // stay put and the title stops before the close target.
+        if self.touch_strip() && lead == 0.0 {
+            let missing = (self.shaped_title_width(i) - (x1 - x0)).max(0.0);
+            if self.resting_reveal(i) == Reveal::None {
+                let inset = (missing * 0.5).min(PILL_PAD_X - TOUCH_LABEL_PAD);
+                x0 -= inset;
+                x1 = (x1 + inset).min(r.x1);
+            } else {
+                let inset = missing.min(PILL_PAD_X - TOUCH_CLOSE_PAD);
+                x0 -= inset;
+                x1 = (x1 + (missing - inset).min(TITLE_CHIP_GAP - TOUCH_CLOSE_PAD)).min(r.x1);
+            }
+        }
         (x0, x1.max(x0))
     }
 
@@ -3401,6 +3426,10 @@ pub const NEW_TAB_CHIP_PX: f64 = TAB_BAR_HEIGHT - 2.0 * TAB_PILL_INSET_Y;
 const PILL_GAP: f64 = 6.0;
 /// Text inset on either end of a pill; the leading glyph starts here too.
 const PILL_PAD_X: f64 = 12.0;
+/// Narrow touch strips already separate pills with a gap. Keep a little
+/// more space inside the selected face and before its close target.
+const TOUCH_LABEL_PAD: f64 = 4.0;
+const TOUCH_CLOSE_PAD: f64 = 6.0;
 const CLOSE_W: f64 = 18.0;
 /// The glyph remains compact; its pointer target does not.
 const CLOSE_HIT_PX: f64 = 32.0;
@@ -3728,7 +3757,7 @@ impl Widget for TabBar {
                 0.0
             } else {
                 let resting = self.resting_reveal(i);
-                let kept = if resting == Reveal::Close && at_least {
+                let kept = if resting == Reveal::Close && (at_least || self.touch_strip()) {
                     resting.reserve()
                 } else {
                     0.0
@@ -4456,6 +4485,40 @@ impl TabBar {
             || self.toolbar_row.needs_animation_frame()
     }
 
+    /// Give short labels enough space to stand whole before sharing the
+    /// remaining room among longer names. On the narrowest phones keep
+    /// a readable fragment beside the active close target first.
+    fn fit_touch_titles(&self, order: &[usize], floors: &mut [f64], available: f64) {
+        let mut spare = available - floors.iter().sum::<f64>();
+        if spare < 0.0 {
+            return;
+        }
+        for (&i, floor) in order.iter().zip(floors.iter_mut()) {
+            if self.tabs[i].id == self.active_id && self.resting_reveal(i) == Reveal::Close {
+                let mut target = (self.squeeze_floor(i) + MIN_TITLE_PX).max(*floor);
+                if self.leading_zone(i) == 0.0 {
+                    let padding = PILL_PAD_X + TITLE_CHIP_GAP - 2.0 * TOUCH_CLOSE_PAD;
+                    target -= padding;
+                }
+                let extra = (target - *floor).min(spare);
+                *floor += extra;
+                spare -= extra;
+            }
+        }
+        for (&i, floor) in order.iter().zip(floors) {
+            if self.resting_reveal(i) == Reveal::None
+                && self.leading_zone(i) == 0.0
+                && !self.icon_only(self.tabs[i].id)
+            {
+                let whole = self.shaped_title_width(i).ceil() + 2.0 * TOUCH_LABEL_PAD;
+                if whole <= PILL_MIN_PX && whole > *floor && whole - *floor <= spare {
+                    spare -= whole - *floor;
+                    *floor = whole;
+                }
+            }
+        }
+    }
+
     /// Visual-part ordering (pinned first) plus each part's fitted width and in-flight reveal
     /// growth — the inputs `apply_layout`'s placement loop turns into rects — and whether the
     /// row stands at its least, its tabs down to their glyphs.
@@ -4554,11 +4617,18 @@ impl TabBar {
             comfortable[slot] = resting[slot];
         }
         let at_least = !fits(&comfortable, plus);
-        let floors = if at_least { least } else { comfortable };
+        let mut floors = if at_least { least } else { comfortable };
+        if self.touch_strip() {
+            self.fit_touch_titles(&visual_order, &mut floors, row.width() - gaps - plus);
+        }
         // A pill opening under the pointer grows into what the row has left once every pill
         // stands at its floor, never into a neighbour's floor.
-        let spare_width =
-            spare_width.min((row.width() - floors.iter().sum::<f64>() - gaps - plus).max(0.0));
+        let spare_width = if self.touch_strip() {
+            // A touch strip only needs the resting close and modified marks.
+            0.0
+        } else {
+            spare_width.min((row.width() - floors.iter().sum::<f64>() - gaps - plus).max(0.0))
+        };
         let fit_avail = if laid_out && self.solo() {
             (row.width() - plus).max(1.0)
         } else if laid_out {
