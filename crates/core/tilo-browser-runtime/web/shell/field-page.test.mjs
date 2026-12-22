@@ -5677,6 +5677,48 @@ test('dock activation lifts only the artwork toward the workspace on each edge',
   })()`), false);
 });
 
+test('a second dock activation lifts from the visible return without stacking or moving the hit box', async t => {
+  const tab = await dockFixture(t);
+  const samples = await tab.evaluate(`(() => {
+    const tile = document.querySelector('.w-magnify');
+    const button = tile.querySelector('button');
+    button.innerHTML = '<span class="tile-mark">M</span><span class="w-badge">3</span>';
+    const [ink, count] = button.children;
+    const parts = [button, ink, count];
+    const rest = parts.map(el => el.getBoundingClientRect().top);
+    const sample = ms => {
+      const motions = tile.getAnimations({subtree:true}).filter(m => !(m instanceof CSSTransition));
+      for (const motion of motions) {
+        motion.pause();
+        motion.currentTime = ms;
+      }
+      const [hit, lift, badge] = parts.map((el, i) => rest[i] - el.getBoundingClientRect().top);
+      return {hit, lift, badge, motions:motions.length};
+    };
+    button.click();
+    const returning = sample(160);
+    button.click();
+    const again = sample(0);
+    const peak = sample(40);
+    button.click();
+    return [returning, again, peak, sample(0), sample(40)];
+  })()`);
+  for (const {hit, lift, badge, motions} of samples) {
+    assert.equal(hit, 0);
+    assert.equal(motions, 3);
+    assert.ok(Math.abs(lift - badge) < .05 && lift > 0 && lift <= 4, JSON.stringify(samples));
+  }
+  assert.ok(Math.abs(samples[0].lift - samples[1].lift) < .05);
+  assert.ok(samples[2].lift > samples[1].lift + 1);
+  assert.ok(Math.abs(samples[2].lift - samples[3].lift) < .05);
+  assert.deepEqual(await tab.evaluate('window.dockClicks'), ['app0', 'app0', 'app0']);
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  // Cancelling compositor animations need not mutate the DOM.
+  assert.equal(await tab.evaluate(`new Promise(resolve => requestAnimationFrame(() => {
+    resolve(document.querySelector('.w-magnify').getAnimations({subtree:true}).length);
+  }))`), 0);
+});
+
 test('the compact shelf fits pins and a running app at both ends without losing touch targets', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tile = i => '<div class="w-layer"><div class="w-magnify tiled" style="zoom:1;--grow:.65">' +

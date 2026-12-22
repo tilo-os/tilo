@@ -4805,6 +4805,19 @@ function paintedSlot(item) {
   return {rect, zoom, center:item.center + (item.vertical ? dy : dx)};
 }
 
+// Match native Attention::pulse. Kick only the remaining distance and
+// let a critically damped spring carry the artwork home. The browser
+// interpolates the samples for the plate, glyph and counter together.
+function launchCurve(height) {
+  const slope = height + (1 - height) * Math.E;
+  const samples = Array.from({length:33}, (_, i) => {
+    const t = i / 4;
+    return i === 32 ? 0 : ((height + slope * t) * Math.exp(-t)).toFixed(5);
+  });
+  return 'linear(' + samples.join(',') + ')';
+}
+const firstLaunch = launchCurve(0);
+
 // Move the icon plate and its artwork together. The miniature underneath
 // and the button holding the pointer must stay registered to the window.
 function animateDockArt(tile, frames, timing) {
@@ -6500,9 +6513,9 @@ function dockMotion(surface, followDock) {
   win.addEventListener('pointercancel', cancel, true);
   // The launch belongs to the artwork. Moving the button itself makes
   // a second click miss and nudges the target of a restore in flight.
-  const launches = new Set();
+  const launches = new Map();
   function cancelLaunches() {
-    for (const motion of launches) motion.cancel();
+    for (const parts of launches.values()) for (const motion of parts) motion.cancel();
     launches.clear();
   }
   reduced.addEventListener('change', cancelLaunches);
@@ -6513,26 +6526,26 @@ function dockMotion(surface, followDock) {
     if (reduced.matches) return;
     const edge = tile.closest('.w-chrome-body')?.dataset.edge;
     if (!edge) return;
-    // Repeated activation should never stack two kicks on the same icon.
-    for (const motion of launches) if (motion.effect.target === tile) return;
+    // The eased progress is the visible fraction of travel. Sampling the
+    // animation avoids a layout read, even on a magnified or sliding dock.
+    const prior = launches.get(tile);
+    const height = prior?.[0].effect.getComputedTiming().progress ?? 0;
+    if (prior) for (const motion of prior) motion.cancel();
     const restore = tile.hasAttribute('data-landing');
     const travel = tile.hasAttribute('data-fixed') ? 2 : 4;
     const sign = edge === 'top' || edge === 'leading' ? 1 : -1;
     const side = edge === 'leading' || edge === 'trailing';
     const peak = (sign * travel) + 'px';
-    const frames = restore ? [
-      {scale:'1', easing:'ease-out'},
-      {scale:'1.09', offset:.36, easing:'cubic-bezier(.45,0,.22,1)'},
-      {scale:'1'},
-    ] : [
-      {translate:'0px 0px', easing:'cubic-bezier(.22,.7,.42,1)'},
-      {translate:side ? peak + ' 0px' : '0px ' + peak, offset:.27, easing:'cubic-bezier(.45,0,.22,1)'},
-      {translate:'0px 0px'},
-    ];
-    for (const motion of animateDockArt(tile, frames, {duration:restore ? 210 : 290, composite:'add'})) {
-      launches.add(motion);
-      motion.onfinish = motion.oncancel = () => launches.delete(motion);
-    }
+    const frames = restore ? {scale:['1', '1.09']}
+      : {translate:['0px 0px', side ? peak + ' 0px' : '0px ' + peak]};
+    const parts = animateDockArt(tile, frames, {
+      duration:restore ? 210 : 290, composite:'add', easing:height ? launchCurve(height) : firstLaunch,
+    });
+    launches.set(tile, parts);
+    const plate = parts[0];
+    plate.onfinish = plate.oncancel = () => {
+      if (launches.get(tile) === parts) launches.delete(tile);
+    };
   });
   surface.addEventListener('pointerover', event => {
     if (active?.pressed == null && !active?.pointer?.layer) move(event);
