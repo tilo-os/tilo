@@ -1,10 +1,5 @@
-//! `Rule`: a horizontal rule of a size the view gives it, with a tick at each end, for what is
-//! measured rather than written — a map's scale bar.
-//!
-//! A rule that fills its row is a `divider`. This one is sized: the view measures the thing it
-//! stands for (a map's scale at the camera it shows) and asks for that many logical pixels, so
-//! the line's length means the distance its label names. The ticks at the ends read as a
-//! measurement's ends, as a map's scale bar's do.
+//! A full-width separator uses the theme's border. Sized or ticked rules
+//! represent measurements, such as a map scale, and use legible text ink.
 
 use std::collections::HashMap;
 
@@ -23,14 +18,13 @@ pub use component::RuleProps;
 /// How far a tick reaches from the rule, in logical pixels.
 const TICK: f32 = 4.0;
 
-/// The rule's thickness when the view does not say otherwise, in logical pixels.
-const THICKNESS: f32 = 1.5;
+/// Thickness of a measurement in logical pixels.
+const MEASURE: f32 = 1.5;
 
 /// A horizontal rule of a given length, ticked at each end.
 pub struct Rule {
     props: RuleProps,
     rect: Rect,
-    thickness: f32,
 }
 
 impl Default for Rule {
@@ -38,7 +32,6 @@ impl Default for Rule {
         Self {
             props: RuleProps::default(),
             rect: Rect::ZERO,
-            thickness: THICKNESS,
         }
     }
 }
@@ -73,9 +66,12 @@ impl Rule {
         self.props.label = label.filter(|label| !label.trim().is_empty());
     }
 
-    /// The ink it draws in: the person's own text ink, which reads on every surface and theme.
-    fn ink(theme: &Theme) -> vello::peniko::Color {
-        theme.tokens.colors.text_primary
+    fn measuring(&self) -> bool {
+        self.props.length.is_some() || self.props.ticks
+    }
+
+    fn thickness(&self) -> f32 {
+        if self.measuring() { MEASURE } else { 1.0 }
     }
 }
 
@@ -95,9 +91,9 @@ impl Widget for Rule {
                 taffy::style_helpers::length(length as f32)
             });
         let height = if self.props.ticks {
-            self.thickness + 2.0 * TICK
+            self.thickness() + 2.0 * TICK
         } else {
-            self.thickness
+            self.thickness()
         };
         let style = Style {
             flex_shrink: 0.0,
@@ -129,9 +125,13 @@ impl Widget for Rule {
         draw_rule(
             scene,
             transform,
-            theme,
+            if self.measuring() {
+                theme.tokens.colors.text_primary
+            } else {
+                theme.tokens.colors.border_standard
+            },
             self.rect,
-            self.thickness,
+            self.thickness(),
             self.props.ticks,
         );
     }
@@ -152,12 +152,11 @@ impl Widget for Rule {
 fn draw_rule(
     scene: &mut Scene,
     transform: Affine,
-    theme: &Theme,
+    ink: vello::peniko::Color,
     rect: Rect,
     thickness: f32,
     ticks: bool,
 ) {
-    let ink = Rule::ink(theme);
     let middle = rect.center().y;
     let stroke = f64::from(thickness);
     let line = Rect::new(

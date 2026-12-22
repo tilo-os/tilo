@@ -3893,6 +3893,13 @@ button.w-change-mark {
   min-width: 0;
   transition: background var(--tilo-fade, 110ms) ease;
 }
+/* A resource can supply a draggable row or use the default list row.
+   Both own the available hit area up to a sibling date or action. */
+.w-row > :is(.w-list-row, .w-drag-source)[data-fill] {
+  flex: 1 1 0%;
+  flex-grow: attr(data-fill type(<number>), 1);
+  min-width: 0;
+}
 .w-list-row.dense { padding: 5px 8px; }
 .w-list-row.interactive, .w-drag-source[role="button"]:has(> .w-list-row) { cursor: pointer; }
 .w-drag-source[role="button"]:has(> .w-list-row):focus-visible {

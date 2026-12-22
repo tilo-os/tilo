@@ -7957,6 +7957,36 @@ test('live chart readings interpolate on the same path and settle immediately wi
   }
 });
 
+test('recent resources open across the row and leave the trailing action clear', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const hits = await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    document.body.innerHTML = ['Note', 'Task'].map((name, i) =>
+      '<div class="w-row"><div data-fill="1" role="button" class="' +
+      (i ? 'w-list-row interactive' : 'w-drag-source') + '">' +
+      (i ? '' : '<div class="w-list-row">') +
+      '<div class="w-row-main"><div class="w-row-title">' + name + '</div></div>' +
+      (i ? '' : '</div>') + '</div><button>History</button></div>').join('');
+    const check = (width, dir) => {
+      document.body.dir = dir;
+      return [...document.querySelectorAll('.w-row')].every(row => {
+        row.style.width = width + 'px';
+        const box = row.getBoundingClientRect();
+        const x = dir === 'rtl' ? box.left : box.right;
+        const at = inset => document.elementFromPoint(x + (dir === 'rtl' ? inset : -inset), box.y + box.height / 2);
+        const action = row.lastElementChild;
+        return at(6) === action && row.firstElementChild.contains(at(action.offsetWidth + 12))
+          && row.scrollWidth <= row.clientWidth;
+      });
+    };
+    const wide = check(580, 'ltr');
+    document.querySelector('.w-row-title').textContent = 'LongTitle'.repeat(40);
+    return [wide, check(230, 'ltr'), check(230, 'rtl')];
+  })()`);
+  assert.deepEqual(hits, [true, true, true]);
+});
+
 test('a trailing reading opens the row while a trailing control keeps its own action', async t => {
   const tab = await fixture(t, `
     export default function init() {}

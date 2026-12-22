@@ -278,48 +278,43 @@ view strips_view(a: Layout, lists: Bool, shared: Text) {
         }
     } else if let workspace = shown_workspace(a) {
         if workspace_holds_nothing(a, workspace.key) {
-            // The wallpaper cannot guarantee contrast. Give the actions
-            // a theme surface, edge to edge when the band is narrow.
-            if space.compact {
-                ui.Chrome(shape: .square, material: .calm, fill: 1) {
-                    scroll(axis: .vertical, fill) {
-                        page {
-                            start_cards(true)
-                        }
-                    }
-                }
+            // Size the surface to its contents even on a phone. Keep the
+            // scroll outside so short displays can reach every action.
+            let right = if space.compact {
+                0.0
             } else {
-                // Keep the launch actions beside default edge widgets even
-                // when the centred page would reach under them.
-                let right = start_widget_room(.calendar)
+                start_widget_room(.calendar)
                     .max(start_widget_room(.team))
                     .max(start_widget_room(.music))
-                let left = start_widget_room(.system_monitor)
-                let band = space.width * space.rem
-                let spare = ((band - 764.0) / 2.0).max(0.0)
-                let tight = band - left - right < 24.0 * space.rem
-                row(gap: .none, align: .stretch, fill) {
-                    if left > spare and not tight {
-                        let rail = 1rem * (left / space.rem)
-                        stack(min: rail, max: rail) {
-                        }
+            }
+            let left = if space.compact { 0.0 } else { start_widget_room(.system_monitor) }
+            let band = space.width * space.rem
+            let spare = ((band - 764.0) / 2.0).max(0.0)
+            let tight = band - left - right < 24.0 * space.rem
+            row(gap: .none, align: .stretch, fill) {
+                if left > spare and not tight {
+                    let rail = 1rem * (left / space.rem)
+                    stack(min: rail, max: rail) {
                     }
-                    scroll(axis: .vertical, fill) {
-                        page {
-                            row(distribute: .center) {
-                                ui.Chrome(shape: .rounded, material: .calm) {
+                }
+                scroll(axis: .vertical, fill) {
+                    page {
+                        row(distribute: .center) {
+                            stack(max: 42rem, fill: 1.0) {
+                                ui.Card(accessible_name: workspace.name) {
                                     start_cards(
-                                        band - left - right < 36.0 * space.rem
+                                        space.compact
+                                            or band - left - right < 36.0 * space.rem
                                             or space.height < 42.0,
                                     )
                                 }
                             }
                         }
                     }
-                    if right > spare {
-                        let rail = 1rem * (right / space.rem)
-                        stack(min: rail, max: rail) {
-                        }
+                }
+                if right > spare {
+                    let rail = 1rem * (right / space.rem)
+                    stack(min: rail, max: rail) {
                     }
                 }
             }
@@ -369,11 +364,8 @@ view start_cards(short: Bool) {
         .take(6)
         .filter(r -> r.mine and resource(r.resource) != .none)
         .take(if roomy { 3 } else { 1 })
-    let narrow = space.width < 21.0
-    stack(
-        gap: if roomy { .section } else { .sibling },
-        padding: if space.compact { .none } else { .section },
-    ) {
+    let narrow = space.width < 24.0
+    stack(gap: if roomy { .group } else { .tight }) {
         row(gap: .sibling, align: .center, wrap: true) {
             // A side dock can leave less than twelve ems on a phone.
             // Let the launcher wrap below the heading in that space.
@@ -390,7 +382,7 @@ view start_cards(short: Bool) {
                 on press: device.show_surface(device.overlays, surface: "launcher")
             }
         }
-        grid(min: if short { 8rem } else { 13rem }, gap: .sibling) {
+        grid(min: if short { 6.5rem } else { 13rem }, gap: .sibling) {
             for notes in [true, false] {
                 let name = if notes { "Notes" } else { "Tasks" }
                 ui.ListRow(
@@ -461,6 +453,7 @@ view start_cards(short: Bool) {
                 }
             }
         }
+        ui.Rule()
         stack(gap: .tight) {
             ui.ListRow(
                 "Connect an agent",

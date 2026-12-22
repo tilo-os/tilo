@@ -343,6 +343,11 @@ impl Icon {
         for sub in icon_subpaths(self) {
             scene.fill(Fill::NonZero, local, color, None, sub);
         }
+        // The pin's stem and cap are open strokes. Filling the head alone
+        // loses both, leaving a small trapezoid beside a pinned resource.
+        if self == Self::Pin {
+            self.draw(scene, transform, rect, color);
+        }
     }
 
     /// Same as [`Icon::draw`] but with an explicit output stroke width in pixels — use when a call site
