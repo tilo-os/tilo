@@ -12,13 +12,13 @@ for tool in qemu-img qemu-io "qemu-system-$(uname -m)" tesseract convert sfdisk 
 done
 tesseract --list-langs | grep -Fx eng >/dev/null
 "$TILO_VM_BIN" --help >/dev/null
-export TILO_INSTALLER_CYCLE_STORAGE=/var/tmp/tilo-installer-cycle-$$
 [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]
 # t mounts a 16 MiB /run. The ARM firmware variables alone occupy 64 MiB.
 # Keep the directory private and short enough for the longest QMP socket.
-work=$(mktemp -d /var/tmp/vm.XXXXXXXX)
+# Nested t jobs have a private disk at /tmp. Writes to /var consume RAM.
+work=$(mktemp -d /tmp/vm.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
-export XDG_RUNTIME_DIR=$work
+export XDG_RUNTIME_DIR=$work TILO_INSTALLER_CYCLE_STORAGE="$work/storage"
 if [[ $1 == --preflight ]]; then
   case $(uname -m) in
     aarch64) vars=/usr/share/edk2/aarch64/vars-template-pflash.raw ;;
@@ -48,8 +48,13 @@ if [[ $1 == --preflight ]]; then
       fi
       grep -Fq "$failure" "$out/broken-view-error.txt"
     done
-    frame=$'Terminal\ncycle-tilo'
-    wait_screen working Terminal 1 0 "" stop-at-view-error
+    frame='Cycle User Strip1 Terminal 2:51 AM'
+    shot_ocr >/dev/null
+    if screen_matches @terminal; then
+      die "accepted the desktop strip before Terminal opened"
+    fi
+    frame+=$'\n\nTerminal ~ Qos\n\n~ $'
+    wait_screen working @terminal 1 0 "" stop-at-view-error
     test -s "$out/working.txt"
   )
   for kind in windows linux; do test -s "$TILO_EFI_FIXTURES/$kind.efi"; done

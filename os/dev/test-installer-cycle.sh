@@ -792,7 +792,7 @@ complete_first_login 11
 check_hostname() {
   local name=$1
   "$vm" keys ctrl-alt-t
-  wait_app_screen "$name-terminal" 'Terminal|cycle.?tilo' 60 2 \
+  wait_app_screen "$name-terminal" @terminal 60 2 \
     || die "the installed Terminal did not open"
   # The offline runtime includes coreutils. It need not include the separate
   # Fedora hostname package. Read the same kernel name through uname.
