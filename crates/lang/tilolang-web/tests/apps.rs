@@ -2976,22 +2976,12 @@ fn desktop_and_calculator_keep_their_specialized_controls_on_the_page() {
 #[test]
 fn launch_cards_adapt_to_the_pane_and_files_keep_their_phone_grid() {
     let files = files_json(&app_files());
-    for (app, scenario, width, height, minimum) in [
-        (
-            "apps/tl/shell",
-            "an empty shell's start cards",
-            390,
-            568,
-            "8rem",
-        ),
-        (
-            "apps/tl/shell",
-            "an empty shell's start cards",
-            1280,
-            800,
-            "13rem",
-        ),
-        ("apps/tl/files", "a grid of files", 390, 568, "8rem"),
+    let start = "an empty shell's start cards";
+    for (app, scenario, width, height, minimum, descriptions) in [
+        ("apps/tl/shell", start, 390, 568, "6.5rem", false),
+        ("apps/tl/shell", start, 844, 390, "6.5rem", false),
+        ("apps/tl/shell", start, 1280, 800, "13rem", true),
+        ("apps/tl/files", "a grid of files", 390, 568, "8rem", false),
     ] {
         let page = open(
             &files,
@@ -3044,7 +3034,8 @@ fn launch_cards_adapt_to_the_pane_and_files_keep_their_phone_grid() {
                 assert_eq!(calls[0]["argument"]["card"], destination, "{calls:?}");
             }
             assert!(buttons.next().is_none(), "only two launch cards");
-            assert_eq!(cards.contains("Write ideas down"), width > 390);
+            assert_eq!(cards.contains("Write ideas down"), descriptions);
+            assert_eq!(cards.contains("Plan what to do next"), descriptions);
         } else {
             let (tag, body) = cards
                 .split_once(r#"<section class="w-card interactive""#)
