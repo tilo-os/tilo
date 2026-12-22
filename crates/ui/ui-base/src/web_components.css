@@ -7133,7 +7133,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 @container month (width < 960px) {
   .w-timeline-cell .w-timeline-chip { flex-direction: column; gap: 0; align-items: stretch; }
 }
-@container month (width < 510px) {
+@container month (width < 420px) {
   .w-timeline-cell { min-height: 58px; gap: 1px; padding: 2px; }
   .w-timeline-cell .w-timeline-daynum { align-self: center; }
   .w-month-date { justify-content: center; }
@@ -7149,21 +7149,28 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   }
 }
 .w-day-marks { display: none; }
-@container month (width < 510px) {
-  .w-timeline-cell.has-agenda {
+/* When a schedule follows the grid, Calendar reserves one row of touch
+   targets per week. Event titles belong in the schedule, even if the day cells
+   are wide enough for text. A standalone month keeps its own actions. */
+.w-col:has(+ .w-col > .w-docked) .w-timeline-month {
+  background: transparent;
+  border-color: transparent;
+  & > .w-timeline-dow { background: transparent; }
+  & > .w-timeline-cell.has-agenda {
+    border-radius: var(--tilo-control-radius, 8px);
     min-height: 47px;
     padding: 0;
     & > .w-timeline-chip { display: none; }
     & > .w-month-date {
       flex: 1;
       flex-direction: column;
-      justify-content: start;
-      padding-top: 4px;
+      justify-content: center;
+      padding-block: 2px;
       gap: 1px;
-      border-radius: 0;
+      border-radius: inherit;
       &:focus-visible { outline: 2px solid var(--tilo-focus); outline-offset: -2px; }
     }
-    & .w-timeline-daynum { width: 26px; height: 26px; font-size: 13px; }
+    & .w-timeline-daynum { align-self: center; width: 26px; height: 26px; font-size: 13px; }
     & .w-day-marks {
       display: flex;
       gap: 3px;

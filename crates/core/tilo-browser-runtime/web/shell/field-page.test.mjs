@@ -13146,7 +13146,8 @@ test('Calendar keeps busy weeks level and lets the keyboard explore dates before
       const days = Array.from({length:42},(_,i)=>'<div class="w-timeline-cell'+(i===8?' selected':'')+'">' +
         '<button class="w-month-date"><time class="w-timeline-daynum">'+i+'</time></button>' +
         (i===8?meetings:'')+'</div>').join('');
-      app.setReading('thread','<div class="w-timeline-month" style="width:350px">'+days+'</div>');
+      app.setReading('thread','<div class="w-col"><div class="w-timeline-month" style="width:350px">'+days+
+        '</div></div><div class="w-col"><div class="w-docked"></div></div>');
       const month = app.surface.querySelector('.w-timeline-month');
       const dates = [...month.querySelectorAll('.w-month-date')];
       const busy = dates[8], event = month.querySelector('.w-timeline-chip');
@@ -13162,11 +13163,22 @@ test('Calendar keeps busy weeks level and lets the keyboard explore dates before
       const path = ['ArrowDown','ArrowLeft','Home','End','ArrowUp'].map(move);
       month.dir = 'rtl';
       path.push(move('ArrowRight'));
-      month.style.width = '900px';
-      return {compact,hit,path,wide:event.offsetWidth > 0 && !busy.querySelector('.w-day-marks').offsetWidth};
+      // A grid with an agenda keeps all six weeks level even on a wide phone.
+      month.style.width = '540px';
+      const number = busy.querySelector('time').getBoundingClientRect();
+      const cell = busy.getBoundingClientRect();
+      const split = !event.offsetWidth && busy.querySelector('.w-day-marks').offsetWidth > 0 &&
+        cell.height >= 44 && cell.height === dates[0].getBoundingClientRect().height &&
+        Math.abs(number.left + number.width/2 - cell.left - cell.width/2) < 1;
+      // A sidebar can leave a standalone grid narrower than that phone.
+      // Its event buttons are the only way to open a meeting directly.
+      app.surface.querySelector('.w-docked').remove();
+      month.style.width = '492px';
+      const standalone = event.offsetWidth > 0 && !busy.querySelector('.w-day-marks').offsetWidth;
+      return {compact,hit,path,standalone,split};
     } finally { app.dispose(); }
   })()`);
-  assert.deepEqual(result, {compact:true,hit:true,path:[15,14,14,20,13,12],wide:true});
+  assert.deepEqual(result, {compact:true,hit:true,path:[15,14,14,20,13,12],standalone:true,split:true});
 });
 
 test('a due group drops its overdue warning at the last check and restores it on undo', async t => {

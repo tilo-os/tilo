@@ -3105,16 +3105,21 @@ view window(c: Calendars) {
                 let weeks = if first.start_of_week() + 35d <= last {
                     6.0
                 } else if first.start_of_week() + 28d <= last { 5.0 } else { 4.0 }
+                // Keep room for the window header, a day heading and two rows.
+                // If seven dates or the schedule cannot fit, use the full month
+                // list so every day remains reachable without a grid.
+                let grid_height = 112.0 + weeks * 48.0
+                let month_list = space.width * space.rem < 352.0
+                    or space.height * space.rem < grid_height + 208.0
                 stack(gap: .none, fill: true) {
-                    // Seven 48dp dates and a scrollbar need 352dp.
-                    if space.width * space.rem < 352.0 {
+                    if month_list {
                         timeline_controls(c, place, picked)
                     } else {
-                        stack(height: (112.0 + weeks * 48.0) * 1dp) {
+                        stack(height: grid_height * 1dp) {
                             timeline(c, chosen, searched, hidden, place, picked)
                         }
                     }
-                    agenda(c, chosen, searched, hidden, place)
+                    agenda(c, chosen, searched, hidden, place, month_list: month_list)
                 }
             } else if place == "week" and space.compact {
                 // A phone's week is the days it holds, one after another: the timeline's seven
@@ -3445,7 +3450,12 @@ template view timeline_controls(c: Calendars, place: State<Text>, picked: State<
         if not month_schedule(place, space.width * space.rem) {
             stack(fill, min: 14rem) {
                 std.add_entry(
-                    std.say("New event, such as Lunch with Sam Friday at 1pm"),
+                    if space.width < 64.0 {
+                        // Leave room for the navigator and date controls beside the example.
+                        std.say("New event")
+                    } else {
+                        std.say("New event, such as Lunch with Sam Friday at 1pm")
+                    },
                     quick_add(c),
                 )
             }
@@ -3667,10 +3677,10 @@ view agenda(
     searched: Text,
     hidden: Text,
     place: State<Text>,
+    month_list: Bool = false,
 ) {
     // The next three weeks, from the day the window stands on; the week a phone shows is the
     // seven days it holds.
-    let month_list = place == "month" and space.width * space.rem < 352.0
     let from = if month_list {
         first_of_month(c.anchor_at.day())
     } else if place == "week" { c.anchor_at.day().start_of_week() } else { c.anchor_at.day() }
@@ -3728,7 +3738,7 @@ view agenda(
             }
             if rows.is_empty() {
                 ui.EmptyState(
-                    if month_list {
+                    if place == "month" {
                         std.say("No entries shown")
                     } else {
                         std.say("No entries shown for the next three weeks")
