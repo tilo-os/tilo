@@ -7047,6 +7047,17 @@ test('dock hover follows distance on both axes without moving its layout or swal
       try {
         for (const delta of [4,8,12,8,4,0]) { move('pointermove', delta); await tick(); }
         const sweepReads = reads;
+        // A parent scroll rechecks the anchors. At the same resting
+        // positions a six-pixel step should move the same distance.
+        const steps = [];
+        for (const refresh of [false, true]) {
+          if (refresh) item.closest('.w-chrome-body').dispatchEvent(new Event('scroll'));
+          move('pointermove', 6);
+          await tick(1000/144);
+          steps.push(sizes(${vertical}));
+          move('pointermove', 0);
+          await tick(1000);
+        }
         move('pointerout', 0);
         await tick();
         const returning = sizes(${vertical})[2];
@@ -7066,7 +7077,7 @@ test('dock hover follows distance on both axes without moving its layout or swal
         const next = sizes(${vertical});
         await tick(1000);
         const rested = sizes(${vertical})[2];
-        return {sweepReads, returning, resumed, peak, rested, badge, exit, next};
+        return {steps, sweepReads, returning, resumed, peak, rested, badge, exit, next};
       } finally {
         delete performance.now;
         window.requestAnimationFrame = request;
@@ -7078,6 +7089,8 @@ test('dock hover follows distance on both axes without moving its layout or swal
     assert.ok(tracking.next.every((size,i) => size <= tracking.exit[i] + .01), JSON.stringify(tracking));
     assert.equal(tracking.peak, middle[2], 're-entry completes the lift');
     assert.equal(tracking.rested, point.size, 'a long frame completes the return');
+    assert.ok(tracking.steps[0][3] > middle[3], 'the neighbouring app rises on the input frame');
+    assert.deepEqual(tracking.steps[1], tracking.steps[0], 'remeasuring the shelf preserves sweep tracking');
     assert.equal(tracking.sweepReads, 0, 'moving across a stable shelf reuses resting geometry');
     assert.ok(tracking.returning > point.size && tracking.resumed > tracking.returning &&
       tracking.resumed < middle[2], 'reversing a return keeps the partial lift');

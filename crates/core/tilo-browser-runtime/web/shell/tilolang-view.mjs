@@ -5913,6 +5913,12 @@ function dockMotion(surface, followDock) {
             old = byLayer.get(item.layer);
           }
           item.weight = old?.weight ?? 0;
+          // A title update or parent scroll can remeasure a stationary
+          // slot mid-sweep. Keep its pointer sample so the next frame
+          // tracks the hand just as closely as an uninterrupted sweep.
+          if (old && old.center === item.center && old.extent === item.extent && old.grow === item.grow) {
+            item.wanted = old.wanted;
+          }
           // Adding a running app can change the available lift and how
           // much padding each face lends to the shelf. Carry the actual
           // painted pose across that change, including a mid-slide reversal.
@@ -5976,8 +5982,11 @@ function dockMotion(surface, followDock) {
       // The slide already interpolates from the last painted pose. Solve
       // its destination with the new radius immediately, otherwise the old
       // weights change the gain again mid-slide and overshoot on reversal.
-      if (sliding.length && geometry.support !== support && !leaving) {
-        for (const item of items) item.weight = undefined;
+      if (geometry && geometry.support !== support) {
+        for (const item of items) {
+          item.wanted = undefined;
+          if (sliding.length && !leaving) item.weight = undefined;
+        }
       }
       const travel = packed ? .4 * items.reduce((min, item) =>
         Math.min(min, item.extent - item.inset), Infinity) : Infinity;
