@@ -2193,6 +2193,75 @@ fn dragging_the_dock_to_the_screen_boundary_moves_its_live_tiles() {
 }
 
 #[test]
+fn dock_marks_follow_local_window_groups_without_moving_the_shortcut() {
+    use serde_json::json;
+    use tilolang_runtime::ResourceRef;
+
+    let mut shell = StagedWindow::staged(
+        "the traditional desktop",
+        (1280, 800),
+        tilo_ui_base::Theme::light().with_reduce_motion(false),
+    );
+    let host = shell.instance.host().expect("desktop");
+    let at = ResourceRef::parse_id("session:windows", "so.tilo.device#Windows").unwrap();
+    let (mut windows, _) = host.runtime().reading(&at).unwrap();
+    let mut tab = windows["all"][0].clone();
+    tab["group_key"] = json!("first");
+    tab["workspace_key"] = json!("home");
+    let mut all = vec![tab.clone()];
+    tab["focused"] = json!(false);
+    for (key, group) in [
+        ("tab", "first"),
+        ("remote", "second"),
+        ("away", "third"),
+        ("p2", "fourth"),
+        ("p4", "fifth"),
+        ("p5", "sixth"),
+    ] {
+        tab["key"] = json!(key);
+        tab["group_key"] = json!(group);
+        tab["elsewhere"] = json!(key == "remote");
+        tab["workspace_key"] = json!(if key == "away" { "work" } else { "home" });
+        all.push(tab.clone());
+    }
+    // Keep Chat on the shelf while Notes opens, groups and closes windows.
+    let chat = windows["all"][2].clone();
+    let mut target = None;
+    for (count, expected) in [(4, 1), (5, 2), (6, 3), (7, 3), (4, 1)] {
+        windows["all"] = json!([&all[..count], std::slice::from_ref(&chat)].concat());
+        crate::fixtures::set_reading(&host, "session:windows", &windows);
+        shell.exchange();
+        settle(&mut shell);
+        let tile = shell
+            .accessible()
+            .into_iter()
+            .filter(|n| n.name.as_deref() == Some("Notes"))
+            .filter_map(|n| n.bounds)
+            .find(|b| b.y0 > 700.)
+            .expect("Notes in the dock");
+        assert_eq!(*target.get_or_insert(tile), tile);
+        // Count separate strokes in the accent ink below the app artwork.
+        let centre = usize_of_f64(f64::midpoint(tile.x0, tile.x1));
+        let bottom = usize_of_f64(tile.y1);
+        let marks = shell
+            .harness
+            .render_rgba()
+            .chunks_exact(1280 * 4)
+            .skip(bottom - 7)
+            .take(9)
+            .map(|row| {
+                let pixels = &row.as_chunks::<4>().0[centre - 10..centre + 10];
+                pixels
+                    .split(|[r, _, b, _]| b.saturating_sub(*r) < 75)
+                    .filter(|span| span.len() >= 2)
+                    .count()
+            })
+            .max();
+        assert_eq!(marks, Some(expected), "{count} session tabs");
+    }
+}
+
+#[test]
 fn repeated_dock_presses_visit_each_local_window_once() {
     use serde_json::json;
     use tilolang_runtime::ResourceRef;

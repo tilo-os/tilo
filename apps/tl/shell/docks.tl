@@ -673,6 +673,32 @@ fn dock_group(w: device.Window) -> Text {
     if w.group_key == "" { w.key } else { w.group_key }
 }
 
+/// Count only the windows a second press can visit. The mark has room for
+/// three segments. Stop there, even when an app has hundreds of tabs.
+fn dock_peers(windows: List<device.Window>, destination: Option<device.Window>) -> Int {
+    if windows.len() < 2 {
+        return 0
+    }
+    if let first = destination {
+        let group = dock_group(first)
+        if let second = windows.find(
+                w -> w.workspace_key == first.workspace_key and dock_group(w) != group,
+            ) {
+            let other = dock_group(second)
+            if windows.len() > 2
+                and windows.any(
+                    w -> w.workspace_key == first.workspace_key
+                        and dock_group(w) != group
+                        and dock_group(w) != other,
+                ) {
+                return 2
+            }
+            return 1
+        }
+    }
+    0
+}
+
 /// Use the current workspace first. An app open only in another workspace
 /// still has a destination, but repeated presses stay in the chosen workspace.
 fn dock_destination_window(windows: List<device.Window>, front: Text) -> Option<device.Window> {
@@ -784,11 +810,7 @@ view dock_tile(
     let windows = dock_windows(item.key)
     let current = windows.find(w -> w.key == front)
     let destination = dock_destination_window(windows, front)
-    let multiple = if let first = destination {
-        windows.any(
-            w -> w.workspace_key == first.workspace_key and dock_group(w) != dock_group(first),
-        )
-    } else { false }
+    let peers = if s.editing == "" { dock_peers(windows, destination) } else { 0 }
     let is_running = item.running or not windows.is_empty()
     let attention = dock_attention(item, windows)
     let count = dock_count(item)
@@ -855,9 +877,7 @@ view dock_tile(
             }
         }
         ui.Magnify(
-            active: focused
-                and look == .tiles
-                and (s.editing != "" or s.dock_fit == .full and extra == .none),
+            active: focused and look == .tiles,
             keep: if focused { front },
             scale: scale,
             tile: if look == .tiles {
@@ -878,7 +898,7 @@ view dock_tile(
                 role: if look == .tiles { .tile } else { .plain },
                 toggled: focused and look != .tiles,
                 description: if s.editing == ""
-                    and (not focused or multiple)
+                    and (not focused or peers > 0)
                     and (destination?.title ?? "") != ""
                     and destination?.title != .some(title) {
                     "Switch to {destination?.title ?? title}"
@@ -905,19 +925,20 @@ view dock_tile(
                 12.0
             } else if not is_running {
                 0.0
-            } else if multiple {
-                if focused { 10.0 } else if taskbar { 6.0 } else { 4.0 }
+            } else if peers > 0 {
+                if focused and peers == 1 { 10.0 } else if focused or taskbar { 6.0 } else { 4.0 }
             } else if taskbar {
                 if focused { 16.0 } else { 8.0 }
             } else if focused { 10.0 } else { 4.0 }
             let depth = if focused and s.editing != "" {
                 3.0
             } else if not is_running { 0.0 } else if taskbar or focused { 3.0 } else { 4.0 }
-            // Keep both shapes through the transition so the second dot
-            // can grow and retract without changing the tile's layout.
-            let tail = if multiple and s.editing == "" { depth } else { 0.0 }
-            let gap = if multiple and s.editing == "" { 2.0 } else { 0.0 }
-            let start = (16.0 - span - gap - tail) / 2.0
+            // Retain all three segments so a new window grows its own dot
+            // while the existing ones slide apart. The whole run stays centred.
+            let step = depth + 2.0
+            let start = (16.0 - span - step * peers.to_float()) / 2.0
+            let next = start + span + if peers > 0 { 2.0 } else { 0.0 }
+            let last = next + if peers > 1 { step } else if peers > 0 { depth } else { 0.0 }
             row(
                 at: if edge == .left {
                     .leading
@@ -930,7 +951,20 @@ view dock_tile(
                 ui.Drawing(
                     [
                         dock_mark(access, start, span, depth, focused),
-                        dock_mark(access, start + span + gap, tail, depth, focused),
+                        dock_mark(
+                            access,
+                            next,
+                            if peers > 0 { depth } else { 0.0 },
+                            depth,
+                            focused,
+                        ),
+                        dock_mark(
+                            access,
+                            last,
+                            if peers > 1 { depth } else { 0.0 },
+                            depth,
+                            focused,
+                        ),
                     ],
                     motion: .brisk,
                     meaning: .decoration,
