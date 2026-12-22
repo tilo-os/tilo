@@ -883,6 +883,24 @@ impl ContextMenu {
         &self.items
     }
 
+    /// Update a submenu's choices without reopening the parent or losing
+    /// its position. The open child and the next visit use the same actions.
+    pub fn set_submenu_items(&mut self, index: usize, items: Vec<MenuItem>) {
+        let Some(MenuItem::Action {
+            submenu: Some(choices),
+            ..
+        }) = self.items.get_mut(index)
+        else {
+            return;
+        };
+        if let Some((row, child)) = self.submenu.as_mut()
+            && *row == index
+        {
+            child.set_items(items.clone());
+        }
+        *choices = items;
+    }
+
     pub fn set_item_enabled(&mut self, index: usize, enabled: bool) {
         let Some(MenuItem::Action {
             enabled: item_enabled,

@@ -201,6 +201,7 @@ pub struct Toolbar {
     measured_scale: Option<f32>,
     detached: Vec<Option<tilo_ui_controls::widget::floating_surface::DetachedContent>>,
     theme: Theme,
+    platform: tilo_ui_base::platform::PlatformConventions,
     interaction: tilo_ui_base::interaction::InteractionEnvironment,
     shown: tilo_ui_base::scroll_copy::ShownFrames<damage::BarShown>,
 }
@@ -237,6 +238,7 @@ impl Toolbar {
             measured_scale: None,
             detached: Vec::new(),
             theme: Theme::dark(),
+            platform: tilo_ui_base::platform::PlatformConventions::default(),
             interaction: tilo_ui_base::interaction::InteractionEnvironment::default(),
             shown: tilo_ui_base::scroll_copy::ShownFrames::default(),
         }
@@ -504,13 +506,29 @@ impl Toolbar {
     }
 
     pub fn set_menu(&mut self, index: usize, items: Vec<MenuItem>) {
-        if let Some(command) = self.command_mut(index) {
-            command.menu = Some(items.clone());
-        }
+        let Some(command) = self.command_mut(index) else {
+            return;
+        };
+        let added = command.menu.is_none();
+        command.menu = Some(items.clone());
         if let Some((open, menu)) = self.item_menu.as_mut()
             && *open == index
         {
-            menu.set_items(items);
+            menu.set_items(items.clone());
+        }
+        // More holds its own copy. Callbacks can change with the document
+        // even when the same buttons remain folded.
+        if let Some(row) = self
+            .menu_indices
+            .iter()
+            .position(|entry| *entry == Some(index))
+        {
+            if added {
+                self.menu_indices.clear();
+                self.reconcile_menu();
+            } else {
+                self.menu.set_submenu_items(row, items);
+            }
         }
     }
 
@@ -1142,43 +1160,47 @@ impl Toolbar {
                 .menu
                 .hovered()
                 .and_then(|row| self.menu_indices.get(row).copied().flatten());
-            self.menu = ContextMenu::new();
-            for index in &indices {
-                self.menu
-                    .push(match index.and_then(|index| self.command(index)) {
-                        Some(command) => {
-                            let mut row = match &command.menu {
-                                Some(items) => MenuItem::submenu(command.name(), items.clone()),
-                                None => MenuItem::action(command.name(), || {}),
-                            };
-                            if let Some(icon) = command.icon {
-                                row = row.with_icon(icon);
-                            } else if command.swatch.is_some() {
-                                row = row.with_icon(tilo_ui_base::icons::Icon::Palette);
-                            }
-                            if let Some(active) = command.active {
-                                row = row.with_checked(active);
-                            }
-                            if let Some(shortcut) = &command.shortcut {
-                                row = row.with_shortcut(shortcut.clone());
-                            }
-                            if let Some(address) = command.published_address() {
-                                row = row.for_action(address);
-                            }
-                            if let Some(why) = &command.description {
-                                row = row.with_description(why.clone());
-                            }
-                            if command.enabled && command.action.is_some() {
-                                row.refused_unless(command.is_enabled())
-                            } else {
-                                row.with_enabled(command.is_enabled())
-                            }
+            // Build the list once. Pushing one row at a time refilters
+            // every prefix of a long toolbar on each resize.
+            let rows = indices
+                .iter()
+                .map(|index| match index.and_then(|index| self.command(index)) {
+                    Some(command) => {
+                        let mut row = match &command.menu {
+                            Some(items) => MenuItem::submenu(command.name(), items.clone()),
+                            None => MenuItem::action(command.name(), || {}),
+                        };
+                        if let Some(icon) = command.icon {
+                            row = row.with_icon(icon);
+                        } else if command.swatch.is_some() {
+                            row = row.with_icon(tilo_ui_base::icons::Icon::Palette);
                         }
-                        None => MenuItem::separator(),
-                    });
-            }
+                        if let Some(active) = command.active {
+                            row = row.with_checked(active);
+                        }
+                        if let Some(shortcut) = &command.shortcut {
+                            row = row.with_shortcut(shortcut.clone());
+                        }
+                        if let Some(address) = command.published_address() {
+                            row = row.for_action(address);
+                        }
+                        if let Some(why) = &command.description {
+                            row = row.with_description(why.clone());
+                        }
+                        if command.enabled && command.action.is_some() {
+                            row.refused_unless(command.is_enabled())
+                        } else {
+                            row.with_enabled(command.is_enabled())
+                        }
+                    }
+                    None => MenuItem::separator(),
+                })
+                .collect();
+            self.menu = self.popup(rows);
             self.menu_indices = indices;
-            if open && self.has_overflow() {
+            if open && !self.has_overflow() {
+                self.focus = focused_index.map(Target::Item).or(self.focus);
+            } else if open {
                 self.open_menu(true);
                 if let Some(row) = self
                     .menu_indices
@@ -1192,9 +1214,34 @@ impl Toolbar {
         if !self.has_overflow() {
             self.menu.close();
         }
-        if let Some(viewport) = self.viewport {
+        self.place_menus();
+    }
+
+    /// Keep the same live popup and selection when its button folds.
+    /// Folded buttons have an empty rect, so More becomes their anchor.
+    fn place_menus(&mut self) {
+        let viewport = self.viewport.unwrap_or(self.rect);
+        if self.menu.is_open() {
             self.menu.reanchor(self.overflow_rect, viewport);
         }
+        if let Some((index, menu)) = self.item_menu.as_mut() {
+            let anchor = self.item_rects.get(*index).copied().unwrap_or(Rect::ZERO);
+            let (target, anchor) = if anchor.is_zero_area() {
+                (Target::Overflow, self.overflow_rect)
+            } else {
+                (Target::Item(*index), anchor)
+            };
+            self.focus = Some(target);
+            menu.reanchor(anchor, viewport);
+        }
+    }
+
+    fn overflow_expanded(&self) -> bool {
+        self.menu.is_open()
+            || self
+                .item_menu
+                .as_ref()
+                .is_some_and(|(i, _)| !self.is_shown(*i))
     }
 
     fn open_menu(&mut self, keyboard: bool) {
@@ -1212,12 +1259,19 @@ impl Toolbar {
         }
     }
 
+    fn popup(&self, items: Vec<MenuItem>) -> ContextMenu {
+        let mut menu = ContextMenu::with_items(items);
+        menu.set_platform_conventions(self.platform);
+        menu.set_interaction_environment(self.interaction);
+        menu
+    }
+
     fn open_item_menu(&mut self, index: usize, keyboard: bool) {
         let Some(items) = self.command(index).and_then(|c| c.menu.clone()) else {
             return;
         };
-        let anchor = self.item_rects.get(index).copied().unwrap_or(self.rect);
-        let mut menu = ContextMenu::with_items(items);
+        let anchor = self.item_rect(index).unwrap_or(self.overflow_rect);
+        let mut menu = self.popup(items);
         menu.open_anchored(anchor, self.viewport.unwrap_or(self.rect));
         if keyboard {
             menu.focus_first_action();
@@ -1696,7 +1750,11 @@ impl Widget for Toolbar {
         &mut self,
         conventions: tilo_ui_base::platform::PlatformConventions,
     ) {
-        Widget::set_platform_conventions(&mut self.menu, conventions);
+        self.platform = conventions;
+        self.menu.set_platform_conventions(conventions);
+        if let Some((_, menu)) = self.item_menu.as_mut() {
+            menu.set_platform_conventions(conventions);
+        }
         for item in &mut self.items {
             if let ToolbarItem::Element(element) = item {
                 element.set_platform_conventions(conventions);
@@ -1906,9 +1964,9 @@ impl Widget for Toolbar {
             reason = "a draw binds only the parts it uses"
         )]
         let (scene, transform, text, theme, mut env) = ctx.parts();
-        self.viewport = env.viewport.or(self.viewport);
-        if let Some(viewport) = self.viewport {
-            self.menu.reanchor(self.overflow_rect, viewport);
+        if env.viewport.is_some() && self.viewport != env.viewport {
+            self.viewport = env.viewport;
+            self.place_menus();
         }
         self.menu.layout_within(text, theme);
         self.update_hovers(theme);
@@ -2035,7 +2093,7 @@ impl Widget for Toolbar {
                 "More commands",
                 None,
                 Some(self.overflow_icon()),
-                false,
+                self.overflow_expanded(),
                 true,
             );
         }
@@ -2071,10 +2129,7 @@ impl Widget for Toolbar {
                 ));
             }
         }
-        if let Some((index, menu)) = self.item_menu.as_mut() {
-            if let (Some(viewport), Some(anchor)) = (self.viewport, self.item_rects.get(*index)) {
-                menu.reanchor(*anchor, viewport);
-            }
+        if let Some((_, menu)) = self.item_menu.as_mut() {
             menu.draw_overlay(&mut tilo_ui_base::draw::DrawCtx::new(
                 scene,
                 transform,
@@ -2234,6 +2289,10 @@ impl Widget for Toolbar {
     ) {
         if self.interaction != environment {
             self.interaction = environment;
+            self.menu.set_interaction_environment(environment);
+            if let Some((_, menu)) = self.item_menu.as_mut() {
+                menu.set_interaction_environment(environment);
+            }
             self.layout_dirty = true;
             self.measured_scale = None;
         }
@@ -2364,7 +2423,7 @@ impl Widget for Toolbar {
                         "More commands".to_owned(),
                         Some(self.overflow_icon()),
                         "toolbar.overflow".to_owned(),
-                        Some(self.menu.is_open()),
+                        Some(self.overflow_expanded()),
                         None,
                         true,
                         None,
@@ -3365,6 +3424,91 @@ mod command_state_tests {
             let _ = sorted;
         }
 
+    }
+
+    #[test]
+    fn open_choices_follow_the_command_into_more_and_back() {
+        use tilo_ui_base::interaction::InteractionEnvironment;
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let picked = Rc::new(Cell::new(false));
+        let mark = Rc::clone(&picked);
+        let mut tb = Toolbar::new(Orientation::Horizontal)
+            .push_icon(Icon::Plus, "New", || {})
+            .with_priority(2)
+            .push_menu(
+                "Sort",
+                vec![
+                    MenuItem::action("Name", || {}),
+                    MenuItem::action("Date", move || mark.set(true)),
+                ],
+            )
+            .push_icon(Icon::Eye, "Preview", || {});
+        tb.viewport = Some(Rect::new(0.0, 0.0, 800.0, 600.0));
+        let mut text = TextRenderer::new();
+        let theme = Theme::dark();
+        let wide = Rect::new(120.0, 80.0, 560.0, 136.0);
+        let narrow = Rect::new(120.0, 80.0, 230.0, 136.0);
+        tb.lay_out_in(wide, &mut text, &theme);
+        let sort = tb.item_rect(1).expect("Sort is on the bar");
+        click(&mut tb, sort.center());
+        assert!(tb.item_menu.as_mut().unwrap().1.focus_item(1));
+        tb.set_interaction_environment(InteractionEnvironment::TOUCH);
+        for (rect, folded) in [(narrow, true), (wide, false)] {
+            tb.lay_out_in(rect, &mut text, &theme);
+            let anchor = if folded {
+                tb.overflow_rect
+            } else {
+                tb.item_rect(1).unwrap()
+            };
+            assert_eq!(tb.item_rect(1).is_none(), folded);
+            let (_, menu) = tb.item_menu.as_ref().expect("choices stay open");
+            assert_eq!(menu.hovered(), Some(1));
+            let panel = menu.get_rect();
+            assert!(panel.y0 >= anchor.y1 - 0.5 && panel.x0 <= anchor.x1 && panel.x1 >= anchor.x0);
+            let node = Widget::accessibility(&tb).unwrap();
+            assert!(
+                node.children
+                    .iter()
+                    .any(|child| child.bounds == Some(anchor.into())
+                        && child.state.expanded == Some(true))
+            );
+        }
+        let date = tb.item_menu.as_ref().unwrap().1.item_rect(1).unwrap();
+        assert!(date.height() >= f64::from(InteractionEnvironment::TOUCH.minimum_target()) - 0.5);
+        click(&mut tb, date.center());
+        assert!(picked.get());
+        assert_eq!(tb.focus, Some(Target::Item(1)));
+    }
+
+    #[test]
+    fn a_folded_menu_tracks_the_current_document() {
+        use tilo_ui_base::interaction::InteractionEnvironment;
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let mut tb = Toolbar::new(Orientation::Horizontal)
+            .push_menu("Note actions", vec![MenuItem::action("Pin", || {})])
+            .push_icon(Icon::Eye, "Preview", || {});
+        tb.viewport = Some(Rect::new(0.0, 0.0, 800.0, 600.0));
+        tb.set_interaction_environment(InteractionEnvironment::TOUCH);
+        lay(&mut tb, 48.0);
+        tb.open_overflow();
+        tb.menu.open_submenu(0, true);
+        let called = Rc::new(Cell::new(false));
+        let mark = Rc::clone(&called);
+        tb.set_menu(0, vec![MenuItem::action("Unpin", move || mark.set(true))]);
+        let nested = tb
+            .menu
+            .nested_menu_for_tests()
+            .expect("submenu remains open");
+        assert_eq!(
+            nested.items().first().and_then(MenuItem::label),
+            Some("Unpin")
+        );
+        let row = nested.item_rect(0).unwrap();
+        let finger = f64::from(InteractionEnvironment::TOUCH.minimum_target());
+        assert!(row.height() >= finger - 0.5);
+        assert!(tb.menu.item_rect(0).unwrap().height() >= finger - 0.5);
+        click(&mut tb, row.center());
+        assert!(called.get());
     }
 
     /// A toolbar's row of elements is measured before the solve, so the pass that solved it

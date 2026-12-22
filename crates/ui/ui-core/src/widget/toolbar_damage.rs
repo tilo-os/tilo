@@ -79,6 +79,7 @@ impl Toolbar {
         if self.has_overflow() {
             let mut hasher = rustc_hash::FxHasher::default();
             bits(self.overflow_rect).hash(&mut hasher);
+            self.overflow_expanded().hash(&mut hasher);
             face(Target::Overflow, &mut hasher);
             pieces.push(Piece {
                 key: u64::MAX,
