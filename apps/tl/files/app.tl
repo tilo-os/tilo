@@ -65,6 +65,8 @@ type Listing {
     error: Text = ""
     /// Whether an action has read it at all.
     read: Bool = false
+    // Whether the disk returned entries but the hidden-file filter kept all of them out.
+    only_hidden: Bool = false
     /// The watch this window keeps on the folder, so a change on the disk shows at once.
     watch: Text = ""
 }
@@ -578,22 +580,29 @@ agents action hold_entries(l: Listing, files: Files, source: Text) uses files, t
         match File.list(l.path) {
             // The folder is arranged as it is read, once, so a draw of the window reads the
             // order it shows instead of ordering ten thousand entries again for every frame.
-            .ok(found) => ordered_entries(
-                found
-                    .map(
-                        e -> Entry(
-                            name: e.name,
-                            path: e.path,
-                            folder: e.folder,
-                            size: e.size,
-                            modified: e.modified,
-                            hidden: e.hidden,
-                        ),
-                    )
-                    .filter(e -> not e.hidden or s.hidden),
-                s.sort,
-                s.ascending,
-            ),
+            .ok(found) => {
+                let rows = ordered_entries(
+                    found
+                        .map(
+                            e -> Entry(
+                                name: e.name,
+                                path: e.path,
+                                folder: e.folder,
+                                size: e.size,
+                                modified: e.modified,
+                                hidden: e.hidden,
+                            ),
+                        )
+                        .filter(e -> not e.hidden or s.hidden),
+                    s.sort,
+                    s.ascending,
+                )
+                let concealed = rows.is_empty() and not found.is_empty()
+                if l.only_hidden != concealed {
+                    l.only_hidden = concealed
+                }
+                rows
+            }
             .err(why) => {
                 l.error = why
                 return
@@ -3263,6 +3272,75 @@ fn visible_entries(s: Session) -> List<Entry> {
     } else { [] }
 }
 
+// The canvas and the window must agree on whether the folder has been read.
+// Offer to reveal hidden names only when the reading actually contained some.
+view folder_status(f: Files, s: Session, folder: Option<workspace.Folder>, compact: Bool) {
+    let tree = workspace_place(s.here)
+    let listing = place_listing(s)
+    let failed = if tree { folder?.error ?? "" } else { listing?.error ?? "" }
+    let concealed = if tree {
+        if let current = folder { not current.entries.is_empty() } else { false }
+    } else { listing?.only_hidden ?? false }
+    if tree and (folder == .none or failed != "") {
+        ui.EmptyState(
+            if folder == .none {
+                "Contents of “{name_of(s.here)}” not yet available"
+            } else {
+                "Couldn’t open “{name_of(s.here)}”"
+            },
+            icon: .folder,
+            message: failed,
+            action: if folder == .none { "Refresh" } else { "Try again" },
+            error: folder != .none,
+            inline: compact,
+        ) {
+            on act: sync_tree(f, s.here)
+        }
+    } else if failed != "" {
+        ui.EmptyState(
+            "Couldn’t open “{name_of(s.here)}”",
+            icon: .folder,
+            message: failed,
+            action: "Try again",
+            error: true,
+            inline: compact,
+        ) {
+            on act: refresh(f)
+        }
+    } else if not tree
+        and (not (listing?.read ?? false)
+            or device.folders.cloud.any(c -> c.path == s.here and c.health == "syncing")) {
+        ui.EmptyState("Reading “{name_of(s.here)}”…", icon: .folder, inline: compact)
+    } else if s.here == "~/Remote" and not device.folders.cloud_ready {
+        ui.EmptyState(
+            "Waiting for your cloud folders",
+            icon: .cloud,
+            message: "The files service is starting; your cloud accounts join this folder once it mounts them.",
+            inline: compact,
+        )
+    } else if s.here == "trash" {
+        ui.EmptyState("Trash is empty", icon: .trash_2, inline: compact)
+    } else if not s.hidden and concealed {
+        ui.EmptyState(
+            "All items are hidden",
+            icon: .eye_off,
+            action: "Show hidden files",
+            inline: compact,
+        ) {
+            on act: toggle_hidden(f, true)
+        }
+    } else {
+        ui.EmptyState(
+            "This folder is empty",
+            icon: .folder,
+            action: if compact { "Refresh" },
+            inline: compact,
+        ) {
+            on act: refresh(f)
+        }
+    }
+}
+
 /// Folder contents
 ///
 /// One virtual list in a place. Its companion reads the same reader's selection.
@@ -3317,30 +3395,8 @@ view folder_contents(f: Files) {
                 applications(f)
             } else if s.here == "shared" {
                 shared_files(f, s)
-            } else if unavailable {
-                ui.EmptyState(
-                    if folder == .none {
-                        "Contents of “{name_of(s.here)}” not yet available"
-                    } else {
-                        "Couldn’t open “{name_of(s.here)}”"
-                    },
-                    icon: .folder,
-                    message: if let current = folder { current.error } else { "" },
-                    action: if folder == .none { "Refresh" } else { "Try again" },
-                    error: folder != .none,
-                    inline: true,
-                ) {
-                    on act: sync_tree(f, s.here)
-                }
             } else if entries.is_empty() {
-                ui.EmptyState(
-                    "This folder is empty",
-                    icon: .folder,
-                    action: "Refresh",
-                    inline: true,
-                ) {
-                    on act: refresh(f)
-                }
+                folder_status(f, s, folder, true)
             } else {
                 entry_list(f, s, entries, naming, name, true)
             }
@@ -3493,7 +3549,6 @@ view files(f: Files) {
         let tree = workspace_place(s.here)
         let folder = if tree { workspace_folder(s.here) } else { .none }
         let unavailable = if let current = folder { current.error != "" } else { tree }
-        let listing = place_listing(s)
         let visible = visible_entries(s)
         let chosen = selected_rows(s, visible)
         let picked: Option<Entry> = if chosen.len() == 1 { chosen.first() } else { .none }
@@ -3688,75 +3743,16 @@ view files(f: Files) {
                         applications(f)
                     } else if s.here == "shared" {
                         shared_files(f, s)
-                    } else if tree {
-                        if unavailable {
-                            ui.EmptyState(
-                                if folder == .none {
-                                    "Contents of “{name_of(s.here)}” not yet available"
-                                } else {
-                                    "Couldn’t open “{name_of(s.here)}”"
-                                },
-                                icon: .folder,
-                                message: if let current = folder { current.error } else { "" },
-                                action: if folder == .none { "Refresh" } else { "Try again" },
-                                error: folder != .none,
-                            ) {
-                                on act: sync_tree(f, s.here)
-                            }
-                        } else if visible.is_empty() {
-                            ui.EmptyState("This folder is empty", icon: .folder)
-                        } else if s.columns {
-                            entry_columns(f, s, visible, naming, name)
-                        } else if s.grid {
-                            ui.Scroll(fill, reveals_focus: true) {
-                                entry_grid(f, s, visible, acted_on(f))
-                            }
-                        } else {
-                            entry_list(f, s, visible, naming, name, false)
-                        }
-                    } else if let l = listing {
-                        if l.error != "" and visible.is_empty() {
-                            ui.EmptyState(
-                                "Couldn’t open “{name_of(s.here)}”",
-                                icon: .folder,
-                                message: l.error,
-                                action: "Try again",
-                                error: true,
-                            ) {
-                                on act: refresh(f)
-                            }
-                        } else if visible.is_empty()
-                            and (not l.read
-                                or device.folders.cloud.any(
-                                    c -> c.path == s.here and c.health == "syncing",
-                                )) {
-                            // A cloud account's folder whose first listing has not landed is
-                            // not filled yet, never empty: it reads until the account answers.
-                            ui.EmptyState("Reading “{name_of(s.here)}”…", icon: .folder)
-                        } else if visible.is_empty()
-                            and s.here == "~/Remote"
-                            and not device.folders.cloud_ready {
-                            // The cloud accounts mount under ~/Remote once the login's files
-                            // service reaches them: until it answers, the folder is not empty of
-                            // the person's accounts, it is not filled yet.
-                            ui.EmptyState(
-                                "Waiting for your cloud folders",
-                                icon: .cloud,
-                                message: "The files service is starting; your cloud accounts join this folder once it mounts them.",
-                            )
-                        } else if visible.is_empty() {
-                            ui.EmptyState("This folder is empty", icon: .folder)
-                        } else if s.columns {
-                            entry_columns(f, s, visible, naming, name)
-                        } else if s.grid {
-                            ui.Scroll(fill, reveals_focus: true) {
-                                entry_grid(f, s, visible, acted_on(f))
-                            }
-                        } else {
-                            entry_list(f, s, visible, naming, name, false)
+                    } else if visible.is_empty() {
+                        folder_status(f, s, folder, false)
+                    } else if s.columns {
+                        entry_columns(f, s, visible, naming, name)
+                    } else if s.grid {
+                        ui.Scroll(fill, reveals_focus: true) {
+                            entry_grid(f, s, visible, acted_on(f))
                         }
                     } else {
-                        ui.EmptyState("Reading “{name_of(s.here)}”…", icon: .folder)
+                        entry_list(f, s, visible, naming, name, false)
                     }
                     // Keep the file under the pointer when selection changes.
                     if not unavailable
@@ -5165,6 +5161,9 @@ view selection_bar(
     name: State<Text>,
 ) {
     let roomy = space.width_class == .expanded or space.width_class == .wide
+    let paste_label = if s.carrying.len() == 1 {
+        if s.cutting { "Move here" } else { "Paste" }
+    } else if s.cutting { "Move {s.carrying.len()} here" } else { "Paste {s.carrying.len()} here" }
     stack(gap: .none) {
         divider()
         row(gap: .related, align: .center, padding: .related) {
@@ -5192,13 +5191,7 @@ view selection_bar(
                         on press: cut(f)
                     }
                     if not s.carrying.is_empty() {
-                        ui.ToolbarButton(
-                            if s.cutting {
-                                "Move {s.carrying.len()} here"
-                            } else { "Paste {s.carrying.len()} here" },
-                            icon: .clipboard_paste,
-                            priority: 25,
-                        ) {
+                        ui.ToolbarButton(paste_label, icon: .clipboard_paste, priority: 25) {
                             on press: paste(f)
                         }
                     }
@@ -5224,16 +5217,23 @@ view selection_bar(
                 ui.Button("Clear", icon: .x, icon_only: true, role: .plain) {
                     on press: clear_selection(f)
                 }
-            } else if not s.carrying.is_empty() {
-                spacer()
-                ui.Button(
-                    if s.cutting {
-                        "Move {s.carrying.len()} here"
-                    } else { "Paste {s.carrying.len()} here" },
-                    icon: .clipboard_paste,
-                    role: .primary,
-                ) {
+            } else if let first = s.carrying.first() {
+                ui.Icon(if s.cutting { .scissors } else { .copy }, secondary: true)
+                stack(gap: .none, fill) {
+                    ui.Text(name_of(first), role: .subheading, path: true, lines: 1, truncate)
+                    ui.Text(
+                        name_of(parent_of(first)),
+                        role: .caption,
+                        secondary: true,
+                        lines: 1,
+                        truncate,
+                    )
+                }
+                ui.Button(paste_label, icon: .clipboard_paste, role: .primary) {
                     on press: paste(f)
+                }
+                ui.Button("Cancel", icon: .x, icon_only: true, role: .plain) {
+                    on press: carry(f, [], false)
                 }
             }
         }

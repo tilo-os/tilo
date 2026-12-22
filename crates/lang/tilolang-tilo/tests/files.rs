@@ -1080,6 +1080,66 @@ fn select_all_and_paste_copy_every_chosen_entry_and_a_taken_name_is_kept_both() 
 }
 
 #[test]
+fn revealing_hidden_files_updates_the_folder_in_both_views() {
+    let app = Files::new();
+    write(&app.disk.home, "Projects/.draft", "one");
+    app.call("arrive", vec![app.root_value()]);
+    app.call("go", vec![app.root_value(), Files::text("~/Projects")]);
+    let mut window = app.window();
+    let mut canvas = files_view(&app, "folder_contents");
+    for view in [&mut window, &mut canvas] {
+        assert!(has(view, "All items are hidden"));
+        assert!(!has(view, ".draft"));
+    }
+    let state = canvas
+        .tree()
+        .of_kind("ui.EmptyState")
+        .into_iter()
+        .find(|n| n.props.get("action") == Some(&Value::text("Show hidden files")))
+        .unwrap();
+    let reveal = canvas.event_action_now(&state.key, "act").unwrap();
+    canvas.invoke(&reveal).unwrap();
+    for view in [&mut window, &mut canvas] {
+        view.poll_patches().unwrap();
+        assert!(has(view, ".draft"));
+        assert!(!has(view, "All items are hidden"));
+    }
+}
+
+#[test]
+fn cancelling_a_move_at_the_destination_keeps_the_named_original() {
+    let app = Files::new();
+    write(&app.disk.home, "Downloads/report.pdf", "pdf");
+    std::fs::create_dir_all(app.disk.home.join("Documents")).unwrap();
+    app.call("arrive", vec![app.root_value()]);
+    app.call(
+        "carry",
+        vec![
+            app.root_value(),
+            Value::List(vec![Files::text("~/Downloads/report.pdf")]),
+            Value::Bool(true),
+        ],
+    );
+    app.call("go", vec![app.root_value(), Files::text("~/Documents")]);
+    let mut window = app.window();
+    assert!(has(&mut window, "report.pdf"));
+    assert!(has(&mut window, "Move here"));
+    let button = window
+        .tree()
+        .of_kind("ui.Button")
+        .into_iter()
+        .find(|n| n.props.get("label") == Some(&Value::text("Cancel")))
+        .unwrap();
+    let cancel = window.event_action_now(&button.key, "press").unwrap();
+    window.invoke(&cancel).unwrap();
+    window.poll_patches().unwrap();
+    assert!(!has(&mut window, "Move here"));
+    assert_eq!(carried(&app)["paths"], serde_json::json!([]));
+    assert!(app.disk.home.join("Downloads/report.pdf").exists());
+    assert!(!app.disk.home.join("Documents/report.pdf").exists());
+}
+
+#[test]
 fn an_entry_cut_from_one_folder_moves_to_another_and_keeps_its_name() {
     let app = Files::new();
     let home = app.disk.home.clone();

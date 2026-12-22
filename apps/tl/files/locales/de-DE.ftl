@@ -65,6 +65,10 @@ d-fzgm7n2x = Beobachtung
 
 d-hy1nsbs0-filter-read = Gelesen
 
+d-zd2udi3x = Nur ausgeblendete Einträge
+
+d-hy1nsbs0-filter-only_hidden = Nur ausgeblendete Einträge
+
 d-khab557i = Ort
     .doc = Ein Ort, den die Seitenleiste anbietet, als Ressource gehalten, damit die Suche des Systems ihn auch nach seinem Namen findet.
     .noun = { $count ->
@@ -484,7 +488,8 @@ d-n9jkqy4o = Dateien
     .w-selected = { $len } ausgewählt
     .w-compress = Komprimieren
     .w-clear = Auswahl aufheben
-    .w-move-here = { $len } hierher verschieben
+    .w-move-here = Hierher verschieben
+    .w-move-here-2 = { $len } hierher verschieben
     .w-paste-here = { $len } hier einfügen
     .w-parent-folder = Übergeordneter Ordner
     .w-folder-preview = Ordnervorschau
@@ -547,13 +552,7 @@ d-n9jkqy4o = Dateien
     .w-name-of-the-new-file = Name der neuen Datei
     .w-from-a-template = Aus einer Vorlage
     .w-new-name = Neuer Name
-    .w-couldn-t-open = „{ $name_of }“ konnte nicht geöffnet werden
-    .w-contents-of-not-yet-available = Der Inhalt von „{ $name_of }“ ist noch nicht verfügbar
-    .w-try-again = Erneut versuchen
-    .w-reading = „{ $name_of }“ wird gelesen…
-    .w-this-folder-is-empty = Dieser Ordner ist leer
-    .w-waiting-for-your-cloud-folders = Wartet auf deine Cloud-Ordner
-    .w-the-files-service-is-starting-your = Der Dateidienst startet; deine Cloud-Konten fügen sich diesem Ordner hinzu, sobald er sie einbindet.
+    .w-cancel = Abbrechen
     .w-files = Dateien
     .w-ctrl-c = Strg+C
     .w-ctrl-x = Strg+X
@@ -1659,6 +1658,19 @@ d-5d6qdado = Geteilte Dateien
     .w-shared-by = Geteilt von { $granted_by_name } ({ $allows })
     .w-open-folder = Ordner öffnen
 
+d-gh6bmvqv = Ordnerstatus
+    .w-couldn-t-open = „{ $name_of }“ konnte nicht geöffnet werden
+    .w-contents-of-not-yet-available = Der Inhalt von „{ $name_of }“ ist noch nicht verfügbar
+    .w-try-again = Erneut versuchen
+    .w-reading = „{ $name_of }“ wird gelesen…
+    .w-this-folder-is-empty = Dieser Ordner ist leer
+    .w-waiting-for-your-cloud-folders = Wartet auf deine Cloud-Ordner
+    .w-the-files-service-is-starting-your = Der Dateidienst startet; deine Cloud-Konten fügen sich diesem Ordner hinzu, sobald er sie einbindet.
+    .w-refresh = Aktualisieren
+    .w-trash-is-empty = Der Papierkorb ist leer
+    .w-all-items-are-hidden = Alle Einträge sind ausgeblendet
+    .w-show-hidden-files = Versteckte Dateien zeigen
+
 d-fekajxtv = Ordnerinhalt
     .w-up = Nach oben
     .w-preview = Vorschau
@@ -1666,10 +1678,6 @@ d-fekajxtv = Ordnerinhalt
     .w-name-of-the-new-file = Name der neuen Datei
     .w-new-name = Neuer Name
     .w-from-a-template = Aus einer Vorlage
-    .w-couldn-t-open = „{ $name_of }“ konnte nicht geöffnet werden
-    .w-contents-of-not-yet-available = Der Inhalt von „{ $name_of }“ ist noch nicht verfügbar
-    .w-try-again = Erneut versuchen
-    .w-this-folder-is-empty = Dieser Ordner ist leer
     .w-refresh = Aktualisieren
     .w-files = Dateien
     .w-ctrl-c = Strg+C
