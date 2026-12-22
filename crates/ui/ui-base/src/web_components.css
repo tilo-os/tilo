@@ -6875,6 +6875,12 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
    window controls. Measure the overview itself: a sidebar takes space
    even in a wide window. Touch keeps the two rows of larger targets. */
 @media not (pointer: coarse) {
+  /* Four desktop buttons fit beside the picker at the default Tasks
+     width. Tighten their gaps without shrinking the actual hit areas. */
+  .w-window-frame:not(.controls-leading):has(> .w-window-bar.shares-overview > .w-row > :last-child:nth-child(4)) {
+    --window-controls: 152px;
+    & > .w-window-bar > .w-row > button + button { margin-inline-start: -4px; }
+  }
   .w-window-frame.controls-leading:has(> .w-window-bar > .w-row > .window-light.zoom:nth-child(3):nth-last-child(2)) {
     --window-controls: 152px;
   }
@@ -6882,6 +6888,8 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
     or ((width >= 480px) and style(--controls-in-sidebar: 1)) {
     .w-nav-pane-head.shares-window:has(.w-view-tabs) {
       padding: 6px; gap: 2px; flex-wrap: nowrap;
+      /* Keep the absolute drag surface clear of the adjacent button. */
+      &::after { flex-basis: calc(var(--window-controls) - 8px); }
       & > .w-nav-pane-title-wrap { min-height: 0; gap: 4px; flex: 1 0 110px; }
       & > .w-nav-pane-actions > .w-view-tabs {
         order: 0; flex: 0 1 auto;

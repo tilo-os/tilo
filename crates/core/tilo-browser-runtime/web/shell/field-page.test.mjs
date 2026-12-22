@@ -4034,7 +4034,7 @@ test('an overview shares its title row with window controls and leaves every act
     const label = header.querySelector('.w-nav-pane-title');
     // The lights need less room than regular window buttons. At compact
     // widths that extra space used to put the tabs on top of the title.
-    return [[true,320],[true,379],[false,320],[false,379],[true,528],[false,580],
+    return [[true,320],[true,379],[false,320],[false,379],[true,528],[false,528],[false,544],[false,580],
       [true,769],[true,900],[false,900]].map(([leading,width])=>{
       frame.classList.toggle('controls-leading',leading);
       lights.forEach((el,i)=>{
@@ -4046,17 +4046,20 @@ test('an overview shares its title row with window controls and leaves every act
         const r = el.getBoundingClientRect();
         return r.width && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
       });
+      const action = header.querySelector('.primary').getBoundingClientRect();
+      const toggle = header.querySelector('.w-sidebar-toggle').getBoundingClientRect();
       const title = label.getBoundingClientRect();
       const row = bar.getBoundingClientRect();
       const firstLine = title.top >= row.top && title.bottom <= row.bottom &&
         label.clientWidth > 0 && label.scrollWidth <= label.clientWidth;
       const rowsFit = width < 380 ? tabs.getBoundingClientRect().top >= row.bottom :
         header.offsetHeight === bar.offsetHeight;
-      return [firstLine, rowsFit, tabs.clientWidth===tabs.scrollWidth,
+      const clear = width < 528 || (leading ? toggle.left >= row.right : action.right <= row.left);
+      return [firstLine, rowsFit && clear, tabs.clientWidth===tabs.scrollWidth,
         visible, header.scrollWidth===header.clientWidth];
     });
   })()`);
-  assert.deepEqual(desktop,Array(9).fill([true,true,true,true,true]));
+  assert.deepEqual(desktop,Array(11).fill([true,true,true,true,true]));
 });
 
 test('keyboard focus reveals only the active pane scrollbar without shifting its contents', async t => {
