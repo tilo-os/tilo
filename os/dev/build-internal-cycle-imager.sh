@@ -83,5 +83,5 @@ binary="${CARGO_TARGET_DIR:-$repo/target}/release/imager"
 [ -x "$binary" ] || die "cargo did not produce $binary"
 # The embedded catalog is plain JSON inside the binary; prove it is this one.
 grep -aFq "$manifest_sha256" "$binary" || die "built imager does not embed the bundle's manifest digest"
-install -m 0755 "$binary" "$output"
+install -D -m 0755 "$binary" "$output"
 printf '%s  %s\n' "$(sha256sum "$output" | awk '{print $1}')" "$output"

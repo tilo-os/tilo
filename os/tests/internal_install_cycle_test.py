@@ -279,13 +279,16 @@ if [ {done} = 1 ]; then exec sleep 10; fi
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn('no partial write-root', result.stderr)
 
-    def test_release_refuses_development_executable(self):
+    def test_release_refuses_unpacked_test_executables(self):
         cycle = HARNESS.with_name('ci-internal-install-cycle.sh')
-        result = subprocess.run(['bash', cycle, '--development', 'bundle', 'out', '/bin/true', 'retained'],
-                                env=dict(os.environ, T_REF='tag:imager-v1.2.3'),
-                                capture_output=True, text=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('development inputs require a branch', result.stderr)
+        for mode in ('--development', '--rehearsal'):
+            with self.subTest(mode=mode):
+                result = subprocess.run(
+                    ['bash', cycle, mode, 'bundle', 'out', '/bin/true', 'retained'],
+                    env=dict(os.environ, T_REF='tag:imager-v1.2.3'),
+                    capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('test executables require a branch', result.stderr)
 
     def test_release_requires_the_packaged_binary_and_matching_bundle(self):
         cycle = REPO / 'os/dev/ci-internal-install-cycle.sh'
