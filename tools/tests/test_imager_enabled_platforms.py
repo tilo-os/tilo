@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import tarfile
 import tempfile
+import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -251,6 +252,55 @@ print(args[args.index("--scenario") + 1], Path(args[args.index("--imager") + 1])
                     )
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("source.json does not match", result.stderr)
+
+    def test_mac_jobs_pass_artifacts_across_separate_host_directories(self):
+        jobs = checks()
+        for arch in ARCHES:
+            with self.subTest(arch=arch), tempfile.TemporaryDirectory(prefix="Mac jobs ") as directory:
+                root = Path(directory)
+
+                def put(name, contents):
+                    path = root / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(contents)
+
+                # Run the actual t commands and tag guard. Stand in only for the
+                # Mac tools, passing the input bytes through each handoff.
+                for name in ("tools/ci/macos/installer-job.sh", "tools/ci/imager-release/version.sh",
+                             "apps/imager/Cargo.toml"):
+                    put(name, (ROOT / name).read_text())
+                put("tools/ci/macos/build-imager.sh",
+                    'set -eu; mkdir -p "$2"; cp "$TILO_RELEASE_CATALOG" "$2/imager"')
+                put("apps/imager/packaging/package-macos.sh",
+                    'set -eu; mkdir -p "$3"; cp "$2" "$3/tilo-imager-macos-$1.dmg"')
+                put("apps/imager/packaging/macos/verify-dmg.sh",
+                    'set -eu; mkdir -p "$3"; cp "$2" "$3/verified"')
+                put("tools/ci/macos/sign-imager.sh",
+                    'set -eu; cmp "$2/imager" "$3/tilo-imager-macos-$1.dmg"; mkdir -p "$4"; cp "$2/imager" "$4/signed"')
+
+                def run(stage, needs, ref="", success=True):
+                    job = root / stage
+                    out = job / "upper"
+                    out.mkdir(parents=True, exist_ok=True)
+                    given = job / "given-target"
+                    if not given.exists():
+                        given.symlink_to(root / needs)
+                    env = dict(PATH=os.environ["PATH"], CARGO_TARGET_DIR=str(out), T_REF=ref)
+                    result = subprocess.run(jobs[f"{stage}/macos-{arch}"]["run"], shell=True, cwd=root,
+                                            env=env, capture_output=True, text=True)
+                    self.assertEqual(result.returncode == 0, success, result.stderr)
+                    return out / "macos" / arch
+
+                put(f"build/macos/{arch}/build/imager", arch)
+                run("package", "build")
+                installed = run("install", "package/upper")
+                self.assertEqual((installed / "install/verified").read_text(), arch)
+                put("catalog/imager-release/catalog/tilo-installer-catalog-v2.json", "tag media")
+                run("release", "catalog")
+                run("sign", "release/upper", success=False)
+                version = tomllib.loads((root / "apps/imager/Cargo.toml").read_text())["package"]["version"]
+                signed = run("sign", "release/upper", f"tag:imager-v{version}")
+                self.assertEqual((signed / "signed/signed").read_text(), "tag media")
 
     def test_every_platform_is_built_and_installed_before_a_tag_publishes(self):
         found = checks()

@@ -6323,11 +6323,7 @@ arch = ["aarch64", "x86_64"]
 
 [[check]]
 name = "package/macos-{arch}"
-run = '''set -eu
-source tools/ci/imager-release/version.sh
-TILO_IMAGER_BINARY="${TILO_IMAGER_BINARY:-$CARGO_TARGET_DIR/macos/{arch}/build/imager}"
-bash apps/imager/packaging/package-macos.sh {arch} "$TILO_IMAGER_BINARY" "$CARGO_TARGET_DIR/macos/{arch}/package"
-'''
+run = "bash tools/ci/macos/installer-job.sh package {arch}"
 needs = ["build/macos-{arch}"]
 requires = ["os=macos", "arch=arm64"]
 outputs = ["/target/macos/{arch}/package/*"]
@@ -6341,11 +6337,7 @@ arch = ["aarch64", "x86_64"]
 # started offscreen from the mount, and the capture kept as the check's output.
 [[check]]
 name = "install/macos-{arch}"
-run = '''set -eu
-source tools/ci/imager-release/version.sh
-bash apps/imager/packaging/macos/verify-dmg.sh {arch} \
-  "$CARGO_TARGET_DIR/macos/{arch}/package/tilo-imager-macos-{arch}.dmg" "$CARGO_TARGET_DIR/macos/{arch}/install"
-'''
+run = "bash tools/ci/macos/installer-job.sh install {arch}"
 needs = ["package/macos-{arch}"]
 requires = ["os=macos", "arch=arm64"]
 outputs = ["/target/macos/{arch}/install/*"]
@@ -6365,12 +6357,7 @@ arch = ["aarch64", "x86_64"]
 name = "release/macos-{arch}"
 # Installs packages (rustup targets) from hosts no fixed list names.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = '''set -eu
-source tools/ci/imager-release/version.sh
-export TILO_RELEASE_CATALOG=/target/imager-release/catalog/tilo-installer-catalog-v2.json
-bash tools/ci/macos/build-imager.sh {arch} "$CARGO_TARGET_DIR/macos/{arch}/release-build"
-bash apps/imager/packaging/package-macos.sh {arch} "$CARGO_TARGET_DIR/macos/{arch}/release-build/imager" "$CARGO_TARGET_DIR/macos/{arch}/release-package"
-'''
+run = "bash tools/ci/macos/installer-job.sh release {arch}"
 needs = ["release-catalog/imager"]
 requires = ["os=macos", "arch=arm64"]
 outputs = ["/target/macos/{arch}/release-build/*", "/target/macos/{arch}/release-package/*"]
@@ -6384,7 +6371,7 @@ arch = ["aarch64", "x86_64"]
 name = "sign/macos-{arch}"
 # Takes the Developer ID certificate and Apple notarization credentials from t's secrets, and reaches Apple's notary service.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "source tools/ci/imager-release/version.sh require-tag && bash tools/ci/macos/sign-imager.sh {arch} \"$CARGO_TARGET_DIR/macos/{arch}/release-build\" \"$CARGO_TARGET_DIR/macos/{arch}/release-package\" \"$CARGO_TARGET_DIR/macos/{arch}/signed\""
+run = "bash tools/ci/macos/installer-job.sh sign {arch}"
 needs = ["release/macos-{arch}"]
 requires = ["os=macos", "arch=arm64"]
 outputs = ["/target/macos/{arch}/signed/*"]
