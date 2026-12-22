@@ -656,7 +656,8 @@ impl super::ShellPart {
                 continue;
             }
             let (_, _, width, height) = posed.rect;
-            let wanted = picture_scale((width / size.width).min(height / size.height));
+            let shown = (width / size.width).min(height / size.height);
+            let wanted = picture_scale(shown, drawing.scale, self.output_scale);
             if let Some(picture) = pictures.get(&posed.key)
                 && picture.generation == drawing.generation
                 && wanted <= picture.scale
@@ -774,7 +775,10 @@ impl super::ShellPart {
 /// The scale a picture shown at `shown` of its window's size is rendered at: never past the
 /// window's own pixels, and up from `shown` to the next half octave, so a picture that grows or
 /// shrinks a little (a card's hover, a flight's last frames) is not rendered again for it.
-fn picture_scale(shown: f64) -> f64 {
+fn picture_scale(shown: f64, recorded: f64, output: f64) -> f64 {
+    // A minimized window can keep its scene across a display scale change.
+    // Size its texture in output pixels relative to the recorded scene pixels.
+    let shown = shown * (output / recorded);
     if !shown.is_finite() || shown >= 1.0 {
         return 1.0;
     }
@@ -819,4 +823,19 @@ fn frame_of(
             rgba: colour(line.color),
         }),
     }
+}
+
+#[test]
+fn a_minimized_picture_tracks_display_density_without_redrawing_for_every_pixel() {
+    // A 1024 logical pixel window was last recorded on a 1.25x screen.
+    // Its 64 logical pixel dock preview moves to a denser display, then
+    // grows under the pointer. The source scene remains at 1280 pixels.
+    let texture = |width, output| 1280.0 * picture_scale(width / 1024.0, 1.25, output);
+    let standard = texture(64., 1.0);
+    let dense = texture(64., 2.0);
+    assert!((64.0..96.0).contains(&standard));
+    assert!((128.0..192.0).contains(&dense));
+    assert_eq!(dense.to_bits(), texture(65., 2.0).to_bits());
+    assert!(texture(96., 2.0) >= 192.);
+    assert!(texture(1024., 2.0) <= 1280.);
 }
