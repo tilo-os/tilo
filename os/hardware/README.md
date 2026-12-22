@@ -95,7 +95,8 @@ for the identifier and SoC mapping.
 
 ### M3 development profiles
 
-These three models use I²C for USB power delivery. The development kernel
+The iMac and MacBook Pro use I²C for USB power delivery. The MacBook Air
+uses SPMI and needs the SN201202x driver in early boot. The development kernel
 adds the [Asahi M3 reference trees](https://github.com/AsahiLinux/linux/tree/6ba0637d1ed9a2e3639dd3fc9eca6cd0483a6434/arch/arm64/boot/dts/apple)
 and [Type-C PHY driver](https://github.com/AsahiLinux/linux/blob/6ba0637d1ed9a2e3639dd3fc9eca6cd0483a6434/drivers/phy/apple/atc.c)
 to the same 16 KiB build. The paired boot environment must supply a device
@@ -107,8 +108,10 @@ boot or recovery.
 | iMac 24″, two ports | M3 | Mac15,4 | t8122 | j433 |
 | iMac 24″, four ports | M3 | Mac15,5 | t8122 | j434 |
 | MacBook Pro 14″ | M3 | Mac15,3 | t8122 | j504 |
+| MacBook Air 13″ | M3 | Mac15,12 | t8122 | j613 |
+| MacBook Air 15″ | M3 | Mac15,13 | t8122 | j615 |
 
-M3 MacBook Air models need the SPMI power controller driver. M3 Pro, Max
+M3 Pro, Max
 and Ultra use different SoCs. The pinned kernel has no M4 board trees.
 Do not substitute a profile for another Mac.
 
@@ -161,7 +164,7 @@ small disk fixtures without compiling the OS.
 Bring a USB keyboard and mouse. The [Apple-only driver source](../kernel/apple-input/source.sh)
 uses the SPI and DockChannel input drivers from [Asahi Linux](https://github.com/AsahiLinux/linux/tree/6ba0637d1ed9a2e3639dd3fc9eca6cd0483a6434/drivers/hid).
 The M1 MacBook profiles request the SPI transport at early boot. The M2
-MacBooks and the M3 MacBook Pro above request DockChannel and its RTKit helper. The installed bootloader
+and M3 MacBooks above request DockChannel and its RTKit helper. The installed bootloader
 must supply a device tree describing the input hardware. A trackpad may
 also need firmware from the paired installation.
 

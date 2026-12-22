@@ -578,7 +578,7 @@ APPLE_USB_MODELS = {
     "t6020": ("j414s", "j416s", "j474s"),
     "t6021": ("j414c", "j416c", "j475c"),
     "t6022": ("j180d", "j475d"),
-    "t8122": ("j433", "j434", "j504"),
+    "t8122": ("j433", "j434", "j504", "j613", "j615"),
 }
 
 
@@ -605,9 +605,13 @@ def load_definition(name, directory=PROFILES_DIR):
         if name in {"apple-j293", "apple-j313", "apple-j314s", "apple-j314c", "apple-j316s", "apple-j316c"}:
             definition["boot_modules"].extend(["spi-apple", "spi-hid-apple-of", "hid-magicmouse"])
         elif name in {"apple-j413", "apple-j415", "apple-j493", "apple-j414s", "apple-j414c",
-                      "apple-j416s", "apple-j416c", "apple-j504"}:
+                      "apple-j416s", "apple-j416c", "apple-j504", "apple-j613", "apple-j615"}:
             definition["boot_modules"].extend(["apple-dockchannel", "apple-rtkit-helper",
                                                "dockchannel-hid", "hid-magicmouse"])
+        # On M3 Air the boot drive depends on USB power delivery over SPMI.
+        if name in {"apple-j613", "apple-j615"}:
+            definition["boot_modules"].remove("tps6598x")
+            definition["boot_modules"].extend(["spmi-apple-controller", "sn201202x"])
         # These Macs share a kernel and the firmware supplies the tree. Seal
         # the selected profile into the UKI so an export can check it offline.
         definition.setdefault("kernel_args", []).append(f"tilo.hardware={name}")

@@ -229,11 +229,11 @@ class HardwareProfileTest(unittest.TestCase):
 
     def test_shared_usb_drivers_keep_the_mac_identity_through_uki_preparation(self):
         (self.kernel / "config").write_text("CONFIG_ARM64=y\nCONFIG_ARM64_16K_PAGES=y\n")
-        for model in ("apple-j313", "apple-j413"):
+        for model in ("apple-j313", "apple-j413", "apple-j613"):
             for name in hardware_profile.load_definition(model)["boot_modules"]:
                 (self.kernel / "kernel" / f"{name}.ko.zst").write_bytes(b"module")
         for profile in ("apple-j313", "apple-j413", "apple-j473", "apple-j475d",
-                        "apple-j433", "apple-j434", "apple-j504"):
+                        "apple-j433", "apple-j434", "apple-j504", "apple-j613", "apple-j615"):
             with self.subTest(profile=profile):
                 prepare.prepare_profile(profile, self.root, self.kver, self.firmware,
                                         target_update_ref=TARGET_REF)
@@ -242,11 +242,15 @@ class HardwareProfileTest(unittest.TestCase):
                 self.assertIn(f"tilo.hardware={profile}", args)
                 drivers = (self.root / prepare.DRACUT_PATH).read_text()
                 self.assertEqual("spi-hid-apple-of" in drivers, profile == "apple-j313")
-                self.assertEqual("dockchannel-hid" in drivers, profile in {"apple-j413", "apple-j504"})
+                air = profile in {"apple-j613", "apple-j615"}
+                self.assertEqual("dockchannel-hid" in drivers, air or profile in {"apple-j413", "apple-j504"})
+                self.assertEqual("sn201202x" in drivers, air)
+                self.assertEqual("spmi-apple-controller" in drivers, air)
+                self.assertEqual("tps6598x" in drivers, not air)
                 self.assertIsNone(hardware_profile.resolve_profile(self.root, self.kver, "aarch64"))
 
         before = self.snapshot()
-        for profile in ("apple-j613", "apple-j773g", "apple-j999"):
+        for profile in ("apple-j514s", "apple-j773g", "apple-j999"):
             with self.subTest(profile=profile), self.assertRaisesRegex(ValueError, "unsupported hardware profile"):
                 prepare.prepare_profile(profile, self.root, self.kver, self.firmware,
                                         target_update_ref=TARGET_REF)

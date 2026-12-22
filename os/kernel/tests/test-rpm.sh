@@ -44,6 +44,8 @@ if [[ -n ${TILO_TEST_PROFILE:-} ]]; then
         # A module that is present but lacks its OF alias cannot bind at boot.
         modprobe -C "$tmp/modprobe.d" -d "$root" -S "$release" --show-depends \
             'of:NphyT(null)Capple,t8122-atcphy'
+        modprobe -C "$tmp/modprobe.d" -d "$root" -S "$release" --show-depends \
+            'of:Nusb-pdT(null)Capple,sn201202x'
         for binding in spi-hid-transport dockchannel dockchannel-hid rtk-helper-asc4; do
             modprobe -C "$tmp/modprobe.d" -d "$root" -S "$release" --show-depends \
                 "of:NinputT(null)Capple,$binding"
