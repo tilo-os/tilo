@@ -4,7 +4,14 @@ param(
     [string] $Architecture = "x86_64"
 )
 $ErrorActionPreference = "Stop"
-$Version = if ($env:TILO_VERSION) { $env:TILO_VERSION -replace '^imager-v', '' -replace '^v', '' } else { "0.1.0" }
+$Version = if ($env:TILO_VERSION) {
+    $env:TILO_VERSION -replace '^imager-v', '' -replace '^v', ''
+} else {
+    $Metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0) { throw "Could not read the installer version from Cargo" }
+    ($Metadata.packages | Where-Object { $_.name -eq 'imager' }).version
+}
+if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw "Expected installer version MAJOR.MINOR.PATCH" }
 $ReleaseRepository = if ($env:TILO_RELEASE_REPOSITORY) { $env:TILO_RELEASE_REPOSITORY } else { "tilo-os/releases" }
 $ReleaseServer = if ($env:TILO_RELEASE_SERVER) { $env:TILO_RELEASE_SERVER.TrimEnd('/') } else { "https://github.com" }
 if ($ReleaseRepository -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {

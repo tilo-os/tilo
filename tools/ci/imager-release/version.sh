@@ -1,9 +1,10 @@
-# Source from the repository root. Unsigned t jobs have no T_REF. Build the
+# Source from a packaging script or a t job. Unsigned t jobs have no T_REF. Build the
 # candidate from the reviewed manifest and bind it to the protected tag
 # before any signing or publication. Never manufacture a trusted reference.
-TILO_VERSION=$(python3 -I -c 'import tomllib
-with open("apps/imager/Cargo.toml", "rb") as manifest:
-    print(tomllib.load(manifest)["package"]["version"])') || exit 1
+TILO_VERSION=$(python3 -I -c 'import sys, tomllib
+with open(sys.argv[1], "rb") as manifest:
+    print(tomllib.load(manifest)["package"]["version"])' \
+    "$(dirname -- "${BASH_SOURCE[0]}")/../../../apps/imager/Cargo.toml") || exit 1
 [[ $TILO_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
   echo "Imager needs a MAJOR.MINOR.PATCH version" >&2
   exit 1

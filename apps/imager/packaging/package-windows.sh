@@ -23,7 +23,10 @@ sign="${4:-}"
 repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)"
 iscc="${ISCC:-/opt/inno-setup/ISCC.exe}"
 
-version="${TILO_VERSION:-0.1.0}"
+if [ -z "${TILO_VERSION:-}" ]; then
+  source "$repo/tools/ci/imager-release/version.sh"
+fi
+version="$TILO_VERSION"
 version="${version#imager-v}"
 version="${version#v}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \

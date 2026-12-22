@@ -49,6 +49,27 @@ def verify(directory, ref=""):
 
 
 class InstallerPreflight(unittest.TestCase):
+    def test_signing_ref_must_match_the_version_used_for_packaging(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest = root / "apps/imager/Cargo.toml"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text('[package]\nversion = "3.2.1"\n')
+            script = root / "tools/ci/imager-release/version.sh"
+            script.parent.mkdir(parents=True)
+            script.write_bytes(ASSETS.with_name("version.sh").read_bytes())
+
+            def read_version(ref, *mode):
+                return subprocess.run(
+                    ["bash", "-c", 'source "$0" "$@" && echo "$TILO_VERSION $TILO_INSTALLER_RELEASE_TAG"',
+                     script, *mode], env={**os.environ, "T_REF": ref, "TILO_VERSION": "9.9.9"},
+                    text=True, capture_output=True)
+
+            self.assertEqual(read_version("").stdout.strip(), "3.2.1 imager-v3.2.1")
+            self.assertEqual(read_version("tag:imager-v3.2.1", "require-tag").returncode, 0)
+            for ref in ("", "main", "tag:v3.2.1", "tag:imager-v3.2.0"):
+                self.assertNotEqual(read_version(ref, "require-tag").returncode, 0, ref)
+
     def test_candidate_needs_the_right_host_for_each_download(self):
         ref = "tag:imager-v0.1.1"
         jobs = release_jobs(checks(), ref)

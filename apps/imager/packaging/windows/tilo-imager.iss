@@ -3,7 +3,7 @@
 #define MyAppExeName "tilo-imager.exe"
 #define ReviewKey "Software\Classes\SystemFileAssociations\.zst\shell\Tilo.ReviewImage"
 #ifndef MyVersion
-  #define MyVersion "0.1.0"
+  #error MyVersion must be supplied by the package builder
 #endif
 #ifndef MyOut
   #define MyOut "dist/tilo-imager"

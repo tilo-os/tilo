@@ -6324,7 +6324,7 @@ arch = ["aarch64", "x86_64"]
 [[check]]
 name = "package/macos-{arch}"
 run = '''set -eu
-case "${T_REF:-}" in tag:imager-v*) export TILO_VERSION="${T_REF#tag:imager-v}" ;; esac
+source tools/ci/imager-release/version.sh
 TILO_IMAGER_BINARY="${TILO_IMAGER_BINARY:-$CARGO_TARGET_DIR/macos/{arch}/build/imager}"
 bash apps/imager/packaging/package-macos.sh {arch} "$TILO_IMAGER_BINARY" "$CARGO_TARGET_DIR/macos/{arch}/package"
 '''
@@ -6342,7 +6342,7 @@ arch = ["aarch64", "x86_64"]
 [[check]]
 name = "install/macos-{arch}"
 run = '''set -eu
-case "${T_REF:-}" in tag:imager-v*) export TILO_VERSION="${T_REF#tag:imager-v}" ;; esac
+source tools/ci/imager-release/version.sh
 bash apps/imager/packaging/macos/verify-dmg.sh {arch} \
   "$CARGO_TARGET_DIR/macos/{arch}/package/tilo-imager-macos-{arch}.dmg" "$CARGO_TARGET_DIR/macos/{arch}/install"
 '''
@@ -6606,7 +6606,16 @@ arch = ["x86_64", "aarch64"]
 name = "package/windows-winget"
 # Fetches from mirrors, registries and release hosts no fixed list names.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "root=$TMPDIR/winget-release\nrm -rf \"$root\" && mkdir -p \"$root\"\ncp /target/windows/x86_64/package/tilo-imager-setup-windows-x86_64.exe* /target/windows/aarch64/package/tilo-imager-setup-windows-aarch64.exe* \"$root/\"\npython3 apps/imager/packaging/generate-winget.py \"$root\" --version 0.1.0 --base-url https://github.com/tilo-os/releases/releases/download/imager-v0.1.0\npython3 apps/imager/packaging/validate-winget.py \"$root/winget\"\nrm -rf /target/windows/winget && cp -r \"$root/winget\" /target/windows/winget\n"
+run = '''set -eu
+source tools/ci/imager-release/version.sh
+root=$TMPDIR/winget-release
+rm -rf "$root" && mkdir -p "$root"
+cp /target/windows/x86_64/package/tilo-imager-setup-windows-x86_64.exe* /target/windows/aarch64/package/tilo-imager-setup-windows-aarch64.exe* "$root/"
+python3 apps/imager/packaging/generate-winget.py "$root" --version "$TILO_VERSION" \
+  --base-url "https://github.com/tilo-os/releases/releases/download/$TILO_INSTALLER_RELEASE_TAG"
+python3 apps/imager/packaging/validate-winget.py "$root/winget"
+rm -rf /target/windows/winget && cp -r "$root/winget" /target/windows/winget
+'''
 needs = ["package/windows-x86_64", "package/windows-aarch64"]
 image = "registry.tilo.so/tilo/tilo-builder@sha256:da7c1556f8a38b33e5e85f8086bbd162194a2377e56898481000cefb4412fa9d"
 outputs = ["/target/windows/winget/*"]
