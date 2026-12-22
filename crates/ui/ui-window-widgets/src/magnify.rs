@@ -790,18 +790,22 @@ impl Magnify {
             let transform = transform
                 * vello::kurbo::Affine::scale_about(0.82 + 0.18 * selection, rect.center());
             let accent = colors.intent.accent_ink;
-            // Fade the last 30% into the shelf, so the running mark never
-            // shares a baseline with the rim as focus changes.
+            // Light the base of the artwork without boxing in its top or
+            // badge. Start one fifth of the way across the slot, peak at
+            // 70%, then fade before the running mark on the outer edge.
             let end = match self.edge {
                 ChromeEdge::Bottom => Point::new(rect.center().x, rect.y1),
                 ChromeEdge::Top => Point::new(rect.center().x, rect.y0),
                 ChromeEdge::Leading => Point::new(rect.x0, rect.center().y),
                 ChromeEdge::Trailing => Point::new(rect.x1, rect.center().y),
             };
-            let start = rect.center().lerp(end, 0.4);
+            let start = rect.center().lerp(end, -0.6);
             let wash = |alpha| {
-                vello::peniko::Gradient::new_linear(start, end)
-                    .with_stops([accent.with_alpha(alpha), accent.with_alpha(0.0)].as_slice())
+                vello::peniko::Gradient::new_linear(start, end).with_stops([
+                    (0.0_f32, accent.with_alpha(0.0)),
+                    (0.625, accent.with_alpha(alpha)),
+                    (1.0, accent.with_alpha(0.0)),
+                ])
             };
             let strength = if colors.palette.dark { 0.20 } else { 0.105 };
             scene.fill(
@@ -818,7 +822,7 @@ impl Magnify {
                 scene.stroke(
                     &vello::kurbo::Stroke::new(1.0),
                     transform,
-                    &wash(0.22 * rim),
+                    &wash(0.14 * rim),
                     None,
                     &rect.inset(-0.5).to_rounded_rect(radius - 0.5),
                 );

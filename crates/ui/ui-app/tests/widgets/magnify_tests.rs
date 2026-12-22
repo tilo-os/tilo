@@ -1895,6 +1895,7 @@ fn switching_active_tiles_changes_only_paint_and_settles() {
         (Theme::light().with_reduce_motion(true), false),
         (Theme::high_contrast(), false),
     ] {
+        let high_contrast = theme.tokens.colors.palette.high_contrast;
         let props = |active| MagnifyProps {
             active,
             tile: Some("folder".into()),
@@ -1929,7 +1930,14 @@ fn switching_active_tiles_changes_only_paint_and_settles() {
             );
             assert!(settle(&mut driver, &mut Vec::new()));
             assert_eq!(driver.targets()["files"], start);
-            assert_eq!(driver.render_rgba() != idle, active);
+            let frame = driver.render_rgba();
+            assert_eq!(frame != idle, active);
+            if active && !high_contrast {
+                // The top of the artwork should stay clear when focus
+                // changes. Contrast themes deliberately outline it.
+                let top = tilo_ui_base::num::usize_of_f64(start.y0 + start.height() * 0.15);
+                assert!(frame[..top * 240 * 4] == idle[..top * 240 * 4]);
+            }
         }
     }
 }
