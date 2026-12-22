@@ -489,8 +489,10 @@ the partition, LUKS header, mapping and filesystem after a second unlock).
 The partition can grow before the filesystem does. Both shutdowns from
 Tilo must complete without forcing the VM off.
 
-Use `medium/internal-cycle-x86_64` to rehearse the distribution medium with a
-test executable. Only the tagged check tests the packaged Imager. None of
+Use `medium/internal-cycle-x86_64` or `medium/internal-cycle-aarch64` to
+rehearse the exported distribution bundle with a test executable and the
+prepared Fedora guest. Both run without a development proof port.
+Only the tagged check tests the packaged Imager. None of
 these VM checks qualifies Windows or a physical ARM device.
 
 The installer still checks the actual computer and the proposed disk

@@ -3,6 +3,7 @@
 # development and tagged release checks.
 #
 #   ./os/dev/ci-internal-install-cycle.sh INSTALLER_DISK OUT_DIR
+#   ./os/dev/ci-internal-install-cycle.sh --rehearsal EXPORT_DIR OUT_DIR IMAGER RETAINED_DIR
 #   ./os/dev/ci-internal-install-cycle.sh --development EXPORT_DIR OUT_DIR IMAGER RETAINED_DIR
 #
 #   ./os/dev/ci-internal-install-cycle.sh EXPORT_DIR OUT_DIR SIGNED_PACKAGES [RETAINED_DIR]
@@ -24,11 +25,11 @@ set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 die() { printf 'ci-internal-install-cycle: %s\n' "$*" >&2; exit 1; }
-if [[ ${1:-} == --development ]]; then
-  [[ ${T_REF:-} != tag:* ]] || die "development inputs require a branch"
-  [[ $# == 5 ]] || die "expected --development EXPORT_DIR OUT_DIR IMAGER RETAINED_DIR"
+if [[ ${1:-} == --development || ${1:-} == --rehearsal ]]; then
+  [[ ${T_REF:-} != tag:* ]] || die "test executables require a branch"
+  [[ $# == 5 ]] || die "expected $1 EXPORT_DIR OUT_DIR IMAGER RETAINED_DIR"
+  mode=${1#--}
   shift
-  mode=development
 elif [[ $# == 3 || $# == 4 ]]; then
   mode=package
 elif [[ $# == 2 ]]; then
@@ -61,12 +62,12 @@ if [[ ${T_REF:-} == tag:imager-v* ]]; then
 fi
 cycle_options=()
 retained=
-if [[ $mode == development ]]; then
-  cycle_options=(--install-proof)
+if [[ $mode == development || $mode == rehearsal ]]; then
+  if [[ $mode == development ]]; then cycle_options=(--install-proof); fi
   retained=$4
   export_dir="$input"
   imager="$3"
-  [[ -x $imager ]] || die "missing development Imager: $imager"
+  [[ -x $imager ]] || die "missing test Imager: $imager"
 elif [[ $mode == package ]]; then
   export_dir="$input"
   cycle_options=(--require-guided)
@@ -106,7 +107,7 @@ if [[ -z $retained ]]; then
     "$repo/tools/ci/packages/os-vm.txt" "$repo/tools/ci/packages/qemu-$arch.txt" \
     "$repo/tools/ci/packages/installer-cycle.txt" >/dev/null
 fi
-if [[ $mode != development ]]; then
+if [[ $mode == package || $mode == disk ]]; then
   imager="$work/imager"
   if [[ $mode == package ]]; then
     # Extract only the executable. Its embedded manifest digest is checked by

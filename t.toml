@@ -7570,11 +7570,14 @@ default = false
 [check.matrix]
 arch = ["x86_64", "aarch64"]
 
+# Both USB-free checks reuse the prepared Fedora guest. Rehearse the
+# distribution bundle as packaged, without the development proof port.
+# Keep VM disks in nested jobs' disk-backed /tmp. The /var overlay uses RAM.
 [[check]]
-name = "internal-cycle-imager-{arch}"
+name = "{builder}-{arch}"
 egress = { to = ["code.tilo.so:443"], pinned = true }
-run = "bash os/dev/build-internal-cycle-imager.sh /target/internal-cycle/bundle-{arch} imager-v0.0.0 /target/internal-cycle/imager-{arch}"
-needs = ["internal-cycle-bundle-{arch}"]
+run = "bash os/dev/build-internal-cycle-imager.sh /target/{bundle}{arch} imager-v0.0.0 /target/internal-cycle/imager-{arch}"
+needs = ["{producer}-{arch}"]
 env = { CARGO_PROFILE_RELEASE_LTO = "off", CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16" }
 requires = ["arch={arch}"]
 outputs = ["/target/internal-cycle/imager-{arch}"]
@@ -7582,14 +7585,18 @@ timeout_secs = 7200
 default = false
 [check.matrix]
 arch = ["x86_64", "aarch64"]
+source = [
+    { source = "dev", builder = "internal-cycle-imager", producer = "internal-cycle-bundle", bundle = "internal-cycle/bundle-" },
+    { source = "medium", builder = "medium/internal-imager", producer = "medium/imager", bundle = "imager-medium/" },
+]
 
 [[check]]
-name = "internal-install-cycle-{arch}"
+name = "{cycle}-{arch}"
 dispatch_inputs = { scenario = "all" }
-run = "SCENARIO=${T_INPUT_SCENARIO:-all} bash os/dev/ci-internal-install-cycle.sh --development /target/internal-cycle/bundle-{arch} /target/internal-cycle/evidence-{arch} /target/internal-cycle/imager-{arch} /target/server-plan-retained"
-needs = ["{retained}", "internal-cycle-bundle-{arch}", "internal-cycle-imager-{arch}", "tilo-vm-tool-{arch}"]
+run = "SCENARIO=${T_INPUT_SCENARIO:-all} bash os/dev/ci-internal-install-cycle.sh --{mode} /target/{bundle}{arch} /target/internal-cycle/evidence-{arch} /target/internal-cycle/imager-{arch} /target/server-plan-retained"
+needs = ["{retained}", "{producer}-{arch}", "{builder}-{arch}", "tilo-vm-tool-{arch}"]
 image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
-env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm", TILO_VM_ARCH = "{arch}", TILO_DISTROBOX = "", TILO_ACCEL = "kvm", TILO_INTERNAL_CYCLE_RELEASE_TAG = "imager-v0.0.0", TILO_INTERNAL_CYCLE_MAX_INSTALL_SECONDS = "3600" }
+env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm", TILO_VM_ARCH = "{arch}", TILO_DISTROBOX = "", TILO_ACCEL = "kvm", TILO_INTERNAL_CYCLE_RELEASE_TAG = "imager-v0.0.0", TILO_INTERNAL_CYCLE_STORAGE_ROOT = "/tmp/tilo-internal-cycle", TILO_INTERNAL_CYCLE_MAX_INSTALL_SECONDS = "3600" }
 requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
 isolation = "nested"
 outputs = ["/target/internal-cycle/evidence-{arch}/**"]
@@ -7605,28 +7612,10 @@ arch = [
     { arch = "aarch64", retained = "server-plan-retained-aarch64" },
 ]
 
-# The USB-free installation round trip on the x86-64 release medium: a retained Fedora stages the
-# internal bundle, reboots into the staged installer, installs Tilo beside it, and comes back to
-# an intact Fedora after the installed system's first boot (os/dev/ci-internal-install-cycle.sh).
-# Fedora Cloud Base is pinned by the same URL and SHA-256 the server install proof pins.
-[[check]]
-name = "medium/internal-cycle-x86_64"
-# dnf installs from Fedora's mirrors, the Fedora image is fetched by URL, and the test Imager
-# builds from this tree: no fixed host list names them all.
-egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "SCENARIO=all TILO_INTERNAL_CYCLE_RELEASE_TAG=imager-v0.0.0 TILO_INTERNAL_CYCLE_RUN_ID=t-${T_COMMIT:0:12} TILO_INTERNAL_CYCLE_STORAGE_ROOT=/var/tmp/tilo-installer-internal-cycle TILO_ACCEL=kvm TILO_MEM=8192 TILO_INTERNAL_CYCLE_MAX_INSTALL_SECONDS=3600 bash os/dev/ci-internal-install-cycle.sh /target/imager-medium/x86_64/disk.qcow2 /target/imager-internal-cycle"
-needs = ["medium/imager-x86_64", "tilo-vm-binary-x86_64"]
-env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm", CARGO_PROFILE_RELEASE_LTO = "off", CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16" }
-requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
-isolation = "vm"
-outputs = ["/target/imager-internal-cycle/**"]
-evidence = ["/target/imager-internal-cycle/**"]
-cache = false
-git = true
-timeout_secs = 14400
-heavy = true
-default = false
-on = ["dispatch"]
+source = [
+    { source = "dev", mode = "development", cycle = "internal-install-cycle", builder = "internal-cycle-imager", producer = "internal-cycle-bundle", bundle = "internal-cycle/bundle-" },
+    { source = "medium", mode = "rehearsal", cycle = "medium/internal-cycle", builder = "medium/internal-imager", producer = "medium/imager", bundle = "imager-medium/" },
+]
 
 # Exercise the release bundle before enabling the guided install in the Linux
 # host packages. This rehearsal needs neither the signing keys nor a proof port.
@@ -7652,7 +7641,7 @@ name = "release/internal-rehearsal-{arch}"
 run = """
 set -eu
 source os/dev/fedora-cloud-base.sh
-work=$(mktemp -d /var/tmp/ic.XXXXXXXX)
+work=$(mktemp -d /tmp/ic.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 export XDG_RUNTIME_DIR="$work" TILO_INTERNAL_CYCLE_STORAGE="$work/storage"
 bash os/dev/test-internal-install-cycle.sh --scenario round-trip --graphics software \
@@ -7684,7 +7673,7 @@ name = "release/internal-cycle-{arch}"
 run = "SCENARIO=all TILO_INTERNAL_CYCLE_RELEASE_TAG=${T_REF#tag:} TILO_INTERNAL_CYCLE_RUN_ID=t-${T_COMMIT:0:12} bash os/dev/ci-internal-install-cycle.sh /target/imager-medium/{arch} /target/imager-release-cycle/{arch} /target/linux/{arch}/signed /target/server-plan-retained"
 needs = ["medium/imager-{arch}", "sign/linux-{arch}", "{retained}", "tilo-vm-tool-{arch}"]
 image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
-env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm", TILO_VM_ARCH = "{arch}", TILO_DISTROBOX = "", TILO_ACCEL = "kvm", TILO_INTERNAL_CYCLE_MAX_INSTALL_SECONDS = "3600" }
+env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm", TILO_VM_ARCH = "{arch}", TILO_DISTROBOX = "", TILO_ACCEL = "kvm", TILO_INTERNAL_CYCLE_STORAGE_ROOT = "/tmp/tilo-internal-cycle", TILO_INTERNAL_CYCLE_MAX_INSTALL_SECONDS = "3600" }
 requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
 isolation = "nested"
 outputs = ["/target/imager-release-cycle/{arch}/**"]
