@@ -402,7 +402,9 @@ prove_prepared_foreign_boot_entries() {
     done
     for _ in $(seq 1 20); do
       image="$(shot_ocr foreign-menu-observe 2>/dev/null || true)"
-      if grep -Fqi 'Windows' "$out/foreign-menu-observe.txt" 2>/dev/null \
+      # The UEFI font's lowercase w can read as u. This only locates
+      # the menu. Each fixture still has to display its full boot marker.
+      if grep -Eqi 'Windo[wu]s' "$out/foreign-menu-observe.txt" 2>/dev/null \
           && grep -Fqi 'Linux' "$out/foreign-menu-observe.txt" 2>/dev/null; then
         cp -f "$image" "$out/foreign-boot-menu-$index.png"
         cp -f "$out/foreign-menu-observe.txt" "$out/foreign-boot-menu-$index.txt"
