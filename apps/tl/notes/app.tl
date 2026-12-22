@@ -1873,14 +1873,12 @@ template view note_page(
             // app can give it: one asks the person for a file, the other makes a note. A picture is
             // written where the person is writing; the words of the block a page was made from
             // become the link to that page, which every reader opens.
+            // Leave a line to continue a short note. Keep the same
+            // writing area as the first child is added or removed.
             ui.BlockEditor(
                 bind: n.body,
                 placeholder: "Write something",
-                min_lines: if not sub_notes.is_empty() {
-                    // Leave a line to continue a short parent note without
-                    // pushing the pages it leads to below the fold.
-                    2
-                } else if space.height < 36.0 { 3 } else { 5 },
+                min_lines: 2,
                 size: 16.0,
                 links: if linking { nb.notes.matching(link_text).take(48) } else { [] },
                 reveal: reveal,
