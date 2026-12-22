@@ -3113,27 +3113,6 @@ function runGestures(surface, send, restDock) {
   const itemSelector = '.w-drag-run[data-reorder] > [data-run-item]';
   const rows = run => [...run.querySelectorAll(':scope > [data-run-item]')];
   const reduced = win.matchMedia('(prefers-reduced-motion: reduce)');
-  // A fitting dock can be sorted by touch. In a crowded one the browser
-  // owns the swipe, and the inspector still offers every shortcut by grip.
-  const touch = win.matchMedia('(any-pointer: coarse)');
-  const sizes = new win.ResizeObserver(entries => {
-    for (const {target} of entries) {
-      const lane = target.closest('.w-scroll');
-      if (!lane) continue;
-      const vertical = lane.querySelector('.w-drag-run[data-vertical]');
-      const fits = vertical ? lane.scrollHeight <= lane.clientHeight : lane.scrollWidth <= lane.clientWidth;
-      lane.toggleAttribute('data-touch-sort',fits);
-    }
-  });
-  function refresh() {
-    sizes.disconnect();
-    if (!touch.matches) return;
-    for (const lane of surface.querySelectorAll('.w-scroll:has(.w-drag-run[data-reorder] .w-magnify)')) {
-      sizes.observe(lane);
-      if (lane.firstElementChild) sizes.observe(lane.firstElementChild);
-    }
-  }
-  on(touch,'change',refresh);
   // The same resource can appear in the editor and the dock. Settle
   // surviving views from their visible positions after one synchronous edit.
   function finish(run, item, slot) {
@@ -3338,7 +3317,7 @@ function runGestures(surface, send, restDock) {
     finish(run,item,items[index]);
     rows(run)[index]?.querySelector('.w-run-grip,.w-magnify > button')?.focus();
   });
-  return {reset,refresh,dispose() { reset(); sizes.disconnect(); controller.abort(); }};
+  return {reset,dispose() { reset(); controller.abort(); }};
 }
 
 // Panes mounted by the same workspace client share one drag. Only an opaque
@@ -5731,6 +5710,42 @@ function dockMotion(surface, followDock) {
   surface.addEventListener('keydown', interrupt, true);
   reduced.addEventListener('change', interrupt);
   surface.addEventListener('pointerdown', hideHint);
+  // Touch sorting and the taskbar position marker use the same resting
+  // bounds. Observe both the lane and the run so opening another app
+  // updates the marker even when the taskbar itself hasn't resized.
+  const touch = win.matchMedia('(any-pointer: coarse)');
+  const taskbar = '.w-chrome-body[data-reserve]:not(.rounded) .w-scroll.strip.across:has(.w-magnify)';
+  const sizes = new win.ResizeObserver(entries => {
+    const lanes = new Set(entries.map(({target}) => target.closest('.w-scroll')));
+    for (const lane of lanes) {
+      if (!lane) continue;
+      const vertical = lane.querySelector('.w-drag-run[data-vertical]');
+      const span = vertical ? lane.clientHeight : lane.clientWidth;
+      const total = vertical ? lane.scrollHeight : lane.scrollWidth;
+      lane.toggleAttribute('data-touch-sort', touch.matches && span >= total);
+      if (lane.matches(taskbar)) {
+        // A few pixels of tile padding can extend past the last face.
+        const overflow = span > 0 && total - span > 4;
+        lane.toggleAttribute('data-taskbar-overflow', overflow);
+        if (overflow) {
+          lane.style.setProperty('--taskbar-span', span + 'px');
+          lane.style.setProperty('--taskbar-visible', span / total);
+        } else {
+          lane.style.removeProperty('--taskbar-span');
+          lane.style.removeProperty('--taskbar-visible');
+        }
+      }
+    }
+  });
+  function observeLanes() {
+    sizes.disconnect();
+    const selector = touch.matches ? taskbar + ', .w-scroll:has(.w-drag-run[data-reorder] .w-magnify)' : taskbar;
+    for (const lane of surface.querySelectorAll(selector)) {
+      sizes.observe(lane);
+      if (lane.firstElementChild) sizes.observe(lane.firstElementChild);
+    }
+  }
+  touch.addEventListener('change', observeLanes);
   // Measure the visible fraction once per gesture. The browser moves the
   // thumb with the actual scroll offset, including during touch inertia.
   const indicators = new Map();
@@ -6487,6 +6502,7 @@ function dockMotion(surface, followDock) {
   // manual scrolling until a different item becomes the requested one.
   const kept = new WeakMap();
   function refresh(hasDeparture) {
+    observeLanes();
     // The menu lives inside the lane, but crossing its rows must not
     // make the shortcuts underneath it follow the pointer.
     const menu = surface.querySelector('.w-layer > .w-magnify ~ .w-ctx-popup');
@@ -6677,6 +6693,8 @@ function dockMotion(surface, followDock) {
       interrupt();
       for (const timer of indicators.values()) win.clearTimeout(timer);
       indicators.clear();
+      sizes.disconnect();
+      touch.removeEventListener('change', observeLanes);
       win.removeEventListener('blur', interrupt);
       reduced.removeEventListener('change', interrupt);
       surface.removeEventListener('pointerdown', hold);
@@ -10663,7 +10681,6 @@ export function mountTilolangApp({
     }
     if (reorder) {
       runs ??= runGestures(surface,sendWebCmd,() => dock?.rest());
-      runs.refresh();
     } else if (runs) {
       runs.dispose();
       runs = null;

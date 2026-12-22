@@ -8670,6 +8670,29 @@ dialog.w-emoji-pane {
     }
   }
 }
+/* A full taskbar can clip exactly between two apps. Keep the position
+   visible along the workspace edge, away from the running indicators.
+   The background follows native scrolling without moving hit targets. */
+@keyframes taskbar-position {
+  from { background-position-x: calc(50% - var(--travel)), center; }
+  to { background-position-x: calc(50% + var(--travel)), center; }
+}
+@supports (animation-timeline: scroll(self inline)) {
+  .w-chrome-body[data-reserve]:not(.rounded) .w-scroll.strip.across[data-taskbar-overflow]:not([data-wave-room],[data-sliding]) {
+    --track-edge: -3px;
+    --track-width: min(var(--taskbar-span) * .45, 180px);
+    --thumb-width: max(12px, var(--track-width) * var(--taskbar-visible));
+    --travel: calc((var(--track-width) - var(--thumb-width)) / 2);
+    background: linear-gradient(color-mix(in srgb, var(--tilo-text-dim) 65%, transparent) 0 0)
+      center var(--track-edge) / var(--thumb-width) 2px no-repeat,
+      linear-gradient(var(--tilo-border) 0 0) center var(--track-edge) / var(--track-width) 2px no-repeat;
+    background-origin: content-box;
+    animation-name: strip-start, strip-end, taskbar-position;
+    animation-range: 0px 24px, calc(100% - 24px) 100%, normal;
+    &:dir(rtl) { animation-direction: normal, normal, reverse; }
+    [data-edge="top"] & { --track-edge: calc(100% + 3px); }
+  }
+}
 /* Scroll position lives in the rim, clear of the running marks. The
    shelf is the containing block so the thumb never extends the strip. */
 @keyframes dock-position { from { background-position: 0% 0%; } to { background-position: 100% 100%; } }

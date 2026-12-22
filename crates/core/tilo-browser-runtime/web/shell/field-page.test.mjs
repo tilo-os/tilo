@@ -4671,7 +4671,9 @@ test('board moves keep the source in place until release and respect touch, Esca
 
 async function dockFixture(t, grip = '<div class="w-drawing" data-drag-start style="flex:none;width:16px;height:16px"></div>', options = {}) {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
-  const run = vertical => '<div class="w-chrome-body rounded" data-edge="' + (vertical ? 'leading' : 'bottom') + '">' +
+  const run = vertical => (options.taskbar && !vertical
+    ? '<div class="w-chrome-body" data-reserve data-edge="bottom" style="width:180px;--tilo-text-dim:gray;--tilo-border:silver">'
+    : '<div class="w-chrome-body rounded" data-edge="' + (vertical ? 'leading' : 'bottom') + '">') +
     '<div class="w-scroll strip' + (vertical ? '' : ' across') + '"><div class="w-drag-run">' +
     Array.from({length: 5}, (_, i) => '<div class="w-layer"><div class="w-magnify tiled' + (vertical ? ' vertical' : '') +
       '" style="' + (options.tileZoom ? 'zoom:' + options.tileZoom + ';' : '') + '--grow:0.6;--tile-0:skyblue;--tile-1:blue;--tile-2:navy"><button class="w-btn plain tile icon-only" aria-label="App ' + i + '" title="Launch" data-ev="press" data-k="app' + i +
@@ -4847,6 +4849,26 @@ test('a fixed taskbar keeps counters inside the band and touch targets clear of 
     assert.equal(band.pitch, pitch);
     assert.ok(band.inside && band.clear && band.touch >= 44, JSON.stringify(band));
   }
+});
+
+test('a full taskbar shows the hidden run before a swipe and clears the marker when all apps fit', async t => {
+  const tab = await dockFixture(t, '', {taskbar:true});
+  await tab.evaluate(`(() => {
+    window.lane = document.querySelector('.w-chrome-body[data-reserve] .w-scroll');
+    window.track = () => getComputedStyle(lane).backgroundImage !== 'none';
+    window.position = () => getComputedStyle(lane).backgroundPositionX;
+  })()`);
+  await tab.waitFor('lane.scrollWidth > lane.clientWidth && track()', {timeout:3000});
+  const start = await tab.evaluate('position()');
+  await tab.evaluate('lane.scrollLeft = lane.scrollWidth');
+  await t.waitFor(async () => assert.notEqual(await tab.evaluate('position()'), start), {timeout:3000});
+  const end = await tab.evaluate('position()');
+  await tab.evaluate("lane.parentElement.dataset.edge = 'top'; lane.dir = 'rtl'; lane.scrollLeft = 0");
+  await t.waitFor(async () => assert.equal(await tab.evaluate('position()'), end), {timeout:3000});
+  await tab.evaluate('lane.scrollLeft = -lane.scrollWidth');
+  await t.waitFor(async () => assert.equal(await tab.evaluate('position()'), start), {timeout:3000});
+  await tab.evaluate("lane.parentElement.style.width = '600px'");
+  await tab.waitFor('lane.scrollWidth === lane.clientWidth && !track()', {timeout:3000});
 });
 
 test('plain and compact dock badges never shift neighbouring shortcuts or collapse a dot', async t => {
