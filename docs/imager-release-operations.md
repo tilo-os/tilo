@@ -299,6 +299,12 @@ testing is possible. The release catalogue refuses these builds before signing.
 
 ## Publishing a release
 
+Set the candidate version in `apps/imager/Cargo.toml` and update the matching
+package in `Cargo.lock`. Run `t test release-catalog/imager` to verify both
+media and the embedded USB-free manifests before tagging. Unsigned jobs
+read that version from the manifest. Signing checks require the protected
+tag to match it exactly.
+
 Before tagging, confirm the [release credentials](#credentials) are available
 to the installer tag and check `t status` for a healthy Apple silicon worker.
 Both Mac packages need that worker. The OS registry and the installer have
@@ -355,8 +361,10 @@ packages are still building.
 
 For [USB-free installation](architecture/usb-free-install.md), Imager
 uses the manifest embedded for the host architecture to plan disk space
-offline. It downloads the two raw images when the user proceeds. Each
-`medium/imager-{arch}` check derives the bundle from its live disk.
+offline. It downloads the two raw images when the user proceeds. The
+`release/medium-{arch}` check packages the same verified disk as
+`medium/imager-{arch}`, using the candidate version for download URLs and
+the internal bundle.
 
 1. **Test** (`export` or `publish`): installs `btrfs-progs`/`dosfstools`/
    `qemu-img`, runs `os/tests/internal_bundle_test.py`,
@@ -370,9 +378,10 @@ offline. It downloads the two raw images when the user proceeds. Each
    type), reserves the handoff files, shrinks
    the Btrfs root to its minimum plus 1 GiB, and writes
    `tilo-internal-installer-ARCH{.json,-esp.img,-root.img}` plus the catalog
-   entry `internal-catalog-ARCH.json`. Tag builds record the tag as
-   `release_id`; rehearsals record `rehearsal-<sha>`.
-3. **Catalog** (tag only). In `release-catalog/imager`, `build-release-catalog.sh`
+   entry `internal-catalog-ARCH.json`. Candidate builds use
+   `imager-vMAJOR.MINOR.PATCH` for `release_id`. Development media use
+   `imager-v0.0.0`.
+3. **Catalog**. In `release-catalog/imager`, `build-release-catalog.sh`
    checks every entry against the exact manifest bytes beside it, parses the
    manifest with the exporter's own validator, requires the package URL
    from step 4, and with `TILO_REQUIRE_INTERNAL_BUNDLE=1` requires both

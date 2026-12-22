@@ -6246,6 +6246,7 @@ name = "release/windows-{arch}"
 # Fetches from mirrors, registries and release hosts no fixed list names.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = """set -eu
+source tools/ci/imager-release/version.sh
 export TILO_RELEASE_CATALOG=/target/imager-release/catalog/tilo-installer-catalog-v2.json
 bash tools/ci/windows/build.sh imager {arch} /target/windows/sdk/sdk-{arch}.tar.zst /target/windows/{arch}/release-build
 bash apps/imager/packaging/package-windows.sh {arch} /target/windows/{arch}/release-build/imager.exe /target/windows/{arch}/release-package
@@ -6265,7 +6266,7 @@ arch = ["x86_64", "aarch64"]
 name = "sign/windows-{arch}"
 # Takes an identity token from t (at its deployment's own address) to registries and AWS STS/KMS: no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/windows/sign.sh {arch} /target/windows/{arch}/release-build /target/windows/{arch}/release-package /target/windows/{arch}/signed"
+run = "source tools/ci/imager-release/version.sh require-tag && bash tools/ci/windows/sign.sh {arch} /target/windows/{arch}/release-build /target/windows/{arch}/release-package /target/windows/{arch}/signed"
 needs = ["release/windows-{arch}"]
 image = "registry.tilo.so/tilo/tilo-builder@sha256:da7c1556f8a38b33e5e85f8086bbd162194a2377e56898481000cefb4412fa9d"
 env = { TILO_AUTHENTICODE_KMS_KEY = "arn:aws:kms:us-east-1:125650147312:alias/tilo-authenticode-signing", AWS_SIGNING_ROLE_ARN = "arn:aws:iam::125650147312:role/TiloTPackageSigner" }
@@ -6365,7 +6366,8 @@ name = "release/macos-{arch}"
 # Installs packages (rustup targets) from hosts no fixed list names.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = '''set -eu
-export TILO_VERSION="${T_REF#tag:imager-v}" TILO_RELEASE_CATALOG=/target/imager-release/catalog/tilo-installer-catalog-v2.json
+source tools/ci/imager-release/version.sh
+export TILO_RELEASE_CATALOG=/target/imager-release/catalog/tilo-installer-catalog-v2.json
 bash tools/ci/macos/build-imager.sh {arch} "$CARGO_TARGET_DIR/macos/{arch}/release-build"
 bash apps/imager/packaging/package-macos.sh {arch} "$CARGO_TARGET_DIR/macos/{arch}/release-build/imager" "$CARGO_TARGET_DIR/macos/{arch}/release-package"
 '''
@@ -6382,7 +6384,7 @@ arch = ["aarch64", "x86_64"]
 name = "sign/macos-{arch}"
 # Takes the Developer ID certificate and Apple notarization credentials from t's secrets, and reaches Apple's notary service.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/macos/sign-imager.sh {arch} \"$CARGO_TARGET_DIR/macos/{arch}/release-build\" \"$CARGO_TARGET_DIR/macos/{arch}/release-package\" \"$CARGO_TARGET_DIR/macos/{arch}/signed\""
+run = "source tools/ci/imager-release/version.sh require-tag && bash tools/ci/macos/sign-imager.sh {arch} \"$CARGO_TARGET_DIR/macos/{arch}/release-build\" \"$CARGO_TARGET_DIR/macos/{arch}/release-package\" \"$CARGO_TARGET_DIR/macos/{arch}/signed\""
 needs = ["release/macos-{arch}"]
 requires = ["os=macos", "arch=arm64"]
 outputs = ["/target/macos/{arch}/signed/*"]
@@ -6531,7 +6533,7 @@ arch = ["x86_64", "aarch64"]
 [[check]]
 name = "release/linux-{arch}"
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/linux-imager/package.sh {arch} /target/linux/{arch}/release native"
+run = "source tools/ci/imager-release/version.sh require-tag && bash tools/ci/linux-imager/package.sh {arch} /target/linux/{arch}/release native"
 needs = ["os-assets-appimage-{arch}", "release-catalog/imager", "release/internal-rehearsal-{arch}"]
 requires = ["arch={arch}"]
 outputs = ["/target/linux/{arch}/release/*.tar.gz*", "/target/linux/{arch}/release/*.AppImage*"]
@@ -6560,7 +6562,7 @@ arch = ["x86_64", "aarch64"]
 [[check]]
 name = "release/flatpak-{arch}"
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/linux-imager/package.sh {arch} /target/linux/{arch}/release flatpak"
+run = "source tools/ci/imager-release/version.sh && bash tools/ci/linux-imager/package.sh {arch} /target/linux/{arch}/release flatpak"
 needs = ["release-catalog/imager"]
 requires = ["arch={arch}"]
 outputs = ["/target/linux/{arch}/release/*.flatpak*"]
@@ -6632,7 +6634,7 @@ secrets = ["TILO_SITE_TOKEN"]
 
 [[check]]
 name = "sign/linux-{arch}"
-run = "bash tools/ci/linux-imager/sign.sh {arch} /target/linux/{arch}/release /target/linux/{arch}/signed"
+run = "source tools/ci/imager-release/version.sh require-tag && bash tools/ci/linux-imager/sign.sh {arch} /target/linux/{arch}/release /target/linux/{arch}/signed"
 # It signs bytes its needs left; the node adds nothing of its own architecture.
 requires = ["arch=any"]
 needs = ["release/linux-{arch}", "release/flatpak-{arch}"]
@@ -6651,8 +6653,8 @@ arch = ["x86_64", "aarch64"]
 name = "publish-internal-bundle-{arch}"
 # Publishes with a stored token, to the forge's package registry.
 egress = { to = ["code.tilo.so:443"] }
-run = "GITHUB_REF_NAME=${T_REF#tag:} FORGEJO_TOKEN=$TILO_PACKAGES_TOKEN bash apps/imager/packaging/publish-internal-bundle.sh /target/imager-medium/{arch}/bundle"
-needs = ["medium/imager-{arch}", "medium/cycle-x86_64", "medium/cycle-aarch64", "release/internal-cycle-x86_64", "release/internal-cycle-aarch64"]
+run = "source tools/ci/imager-release/version.sh require-tag && GITHUB_REF_NAME=${T_REF#tag:} FORGEJO_TOKEN=$TILO_PACKAGES_TOKEN bash apps/imager/packaging/publish-internal-bundle.sh /target/imager-medium/{arch}/bundle"
+needs = ["release/medium-{arch}", "medium/cycle-x86_64", "medium/cycle-aarch64", "release/internal-cycle-x86_64", "release/internal-cycle-aarch64"]
 requires = ["arch={arch}"]
 cache = false
 timeout_secs = 3600
@@ -6666,11 +6668,11 @@ arch = ["x86_64", "aarch64"]
 # apps/imager/release-catalog.json.
 [[check]]
 name = "release-catalog/imager"
-run = "python3 -I tools/ci/publish/installer_target.py check /target/imager-medium && TILO_REQUIRE_INTERNAL_BUNDLE=1 GITHUB_REF_NAME=${T_REF#tag:} bash apps/imager/packaging/build-release-catalog.sh /target/imager-medium /target/imager-release/catalog"
+run = "source tools/ci/imager-release/version.sh && python3 -I tools/ci/publish/installer_target.py check /target/imager-medium && TILO_REQUIRE_INTERNAL_BUNDLE=1 GITHUB_REF_NAME=$TILO_INSTALLER_RELEASE_TAG bash apps/imager/packaging/build-release-catalog.sh /target/imager-medium /target/imager-release/catalog"
 # The catalogue names what the release ships, each artifact given by its own need: nothing here is
 # built for the node's architecture.
 requires = ["arch=any"]
-needs = ["medium/imager-x86_64", "medium/imager-aarch64"]
+needs = ["release/medium-x86_64", "release/medium-aarch64"]
 image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
 outputs = ["/target/imager-release/catalog/*"]
 cache = false
@@ -6694,6 +6696,7 @@ name = "publish-github-release"
 # Publishes with a stored token, to hosts no fixed list names.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = """set -eu
+source tools/ci/imager-release/version.sh require-tag
 export GITHUB_REF_NAME="${T_REF#tag:}" GITHUB_SHA="{commit}"
 bash tools/ci/imager-release/assets.sh gather /target/imager-release/published "${T_REF#tag:imager-v}"
 apps/imager/packaging/publish-github-release.sh /target/imager-release/published
@@ -7433,8 +7436,8 @@ arch = ["x86_64", "aarch64"]
 # The VM reads the same disk as the packaging job. Only publication and
 # USB-free staging need the compressed download or exported bundle.
 [[check]]
-name = "medium/imager-{arch}"
-run = "bash tools/ci/publish/installer-release-medium.sh --package {arch} /target/imager-disk/{arch} /target/imager-medium/{arch}"
+name = "{producer}-{arch}"
+run = "{prepare}bash tools/ci/publish/installer-release-medium.sh --package {arch} /target/imager-disk/{arch} /target/imager-medium/{arch}"
 needs = ["medium/disk-{arch}"]
 image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
 requires = ["arch={arch}", "disk-100g"]
@@ -7446,6 +7449,10 @@ default = false
 on = ["dispatch"]
 [check.matrix]
 arch = ["x86_64", "aarch64"]
+producer = [
+    { producer = "medium/imager", prepare = "" },
+    { producer = "release/medium", prepare = "source tools/ci/imager-release/version.sh && " },
+]
 
 # A release signs the medium it ships, in a keyring that exists only for the check: the payload
 # and its digest are copied into the directory the release gathers a tag's media from, and the
@@ -7453,8 +7460,8 @@ arch = ["x86_64", "aarch64"]
 # sign step's, on x86_64, so a person verifies the medium with the same release key.
 [[check]]
 name = "sign/medium-{arch}"
-run = "bash tools/ci/linux-imager/sign-medium.sh {arch} /target/imager-medium/{arch} /target/imager-medium-signed/{arch} /target/imager-release/catalog"
-needs = ["medium/imager-{arch}", "release-catalog/imager"]
+run = "source tools/ci/imager-release/version.sh require-tag && bash tools/ci/linux-imager/sign-medium.sh {arch} /target/imager-medium/{arch} /target/imager-medium-signed/{arch} /target/imager-release/catalog"
+needs = ["release/medium-{arch}", "release-catalog/imager"]
 image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
 requires = ["arch={arch}"]
 outputs = ["/target/imager-medium-signed/{arch}/*"]
@@ -7640,16 +7647,17 @@ arch = ["x86_64", "aarch64"]
 name = "release/internal-rehearsal-{arch}"
 run = """
 set -eu
+source tools/ci/imager-release/version.sh
 source os/dev/fedora-cloud-base.sh
 work=$(mktemp -d /tmp/ic.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 export XDG_RUNTIME_DIR="$work" TILO_INTERNAL_CYCLE_STORAGE="$work/storage"
 bash os/dev/test-internal-install-cycle.sh --scenario round-trip --graphics software \
-    --release-tag "${T_REF#tag:}" --fedora-sha256 "$default_fedora_sha256" \
+    --release-tag "$TILO_INSTALLER_RELEASE_TAG" --fedora-sha256 "$default_fedora_sha256" \
     --prepared-dir /target/server-plan-retained --imager /target/rehearsal-imager/{arch}/imager \
     --bundle-dir /target/imager-medium/{arch} --out /target/internal-rehearsal/{arch}
 """
-needs = ["medium/imager-{arch}", "release/rehearsal-imager-{arch}", "{retained}", "tilo-vm-tool-{arch}"]
+needs = ["release/medium-{arch}", "release/rehearsal-imager-{arch}", "{retained}", "tilo-vm-tool-{arch}"]
 image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
 env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm", TILO_VM_ARCH = "{arch}", TILO_DISTROBOX = "", TILO_ACCEL = "kvm", TILO_INTERNAL_CYCLE_MAX_INSTALL_SECONDS = "3600" }
 requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
@@ -7670,8 +7678,8 @@ arch = [
 # This check has no signing keys or publishing credentials.
 [[check]]
 name = "release/internal-cycle-{arch}"
-run = "SCENARIO=all TILO_INTERNAL_CYCLE_RELEASE_TAG=${T_REF#tag:} TILO_INTERNAL_CYCLE_RUN_ID=t-${T_COMMIT:0:12} bash os/dev/ci-internal-install-cycle.sh /target/imager-medium/{arch} /target/imager-release-cycle/{arch} /target/linux/{arch}/signed /target/server-plan-retained"
-needs = ["medium/imager-{arch}", "sign/linux-{arch}", "{retained}", "tilo-vm-tool-{arch}"]
+run = "source tools/ci/imager-release/version.sh && SCENARIO=all TILO_INTERNAL_CYCLE_RELEASE_TAG=$TILO_INSTALLER_RELEASE_TAG TILO_INTERNAL_CYCLE_RUN_ID=$T_RUN_ID bash os/dev/ci-internal-install-cycle.sh /target/imager-medium/{arch} /target/imager-release-cycle/{arch} /target/linux/{arch}/signed /target/server-plan-retained"
+needs = ["release/medium-{arch}", "sign/linux-{arch}", "{retained}", "tilo-vm-tool-{arch}"]
 image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
 env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm", TILO_VM_ARCH = "{arch}", TILO_DISTROBOX = "", TILO_ACCEL = "kvm", TILO_INTERNAL_CYCLE_STORAGE_ROOT = "/tmp/tilo-internal-cycle", TILO_INTERNAL_CYCLE_MAX_INSTALL_SECONDS = "3600" }
 requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
