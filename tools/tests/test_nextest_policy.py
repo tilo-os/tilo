@@ -510,52 +510,49 @@ class SetupHandedProgramTests(unittest.TestCase):
                 builds[name] = command[2:]
         return builds
 
-    def rules_running(self, setup: str) -> list[tuple[str, list[str] | None]]:
-        """(package, test terms) for every rule that runs `setup`.
-
-        `terms` is None where a rule names its tests in a way this check does not read (a regex),
-        which leaves every test of the package running the setup.
-        """
-        rules = []
-        for profile in ("default", "ci"):
-            for rule in self.config().get("profile", {}).get(profile, {}).get("scripts", []):
-                if rule.get("setup") != setup:
-                    continue
-                terms = TEST_TERM.findall(rule["filter"])
-                if any(term.startswith("/") for term in terms):
-                    terms = None
-                for package in PACKAGE.findall(rule["filter"]):
-                    rules.append((package, terms))
-        return rules
+    def rules_running(self, setup: str) -> list[tuple[str, str]]:
+        """The package and full filter of each rule that enables this setup."""
+        config = self.config()
+        return [
+            (package, rule["filter"])
+            for profile in ("default", "ci")
+            for rule in config.get("profile", {}).get(profile, {}).get("scripts", [])
+            if rule.get("setup") == setup
+            for package in PACKAGE.findall(rule["filter"])
+        ]
 
     @staticmethod
-    def exact_names(family: dict) -> list[str] | None:
-        """The tests a family's run picks by exact name, or None where its selection is not one
-        this check reads.
-
-        A `-E` that asks for whole names (`test(=name)`) and says no `not` runs those heard
-        alone. A
-        selection by substring, by regex, under `not`, or none at all (the package's every test)
-        leaves open which tests the run holds.
-        """
+    def runs_any(family: dict, rule: str) -> bool:
+        """Require the setup unless the family's selection excludes every test it serves."""
         arguments = family.get("args", [])
         expression = next((arguments[index + 1] for index, argument in enumerate(arguments)
                            if argument in ("-E", "--filter-expr", "--filterset")), None)
-        if expression is None:
-            return None
-        if re.search(r"\bnot\b", expression) or re.search(r"\btest\(\s*[^=]", expression):
-            return None
-        return TEST_EXACT.findall(expression) or None
+        # A single integration binary cannot run a setup scoped to another
+        # binary. Do not apply this to unions or to a multiple-target build.
+        target = re.match(r"package\([\w-]+\) and binary\(([\w-]+)\) and ", rule)
+        if (target and "|" not in rule and len(top_level(rule, "or")) == 1
+                and arguments.count("--test") == 1 and "--tests" not in arguments
+                and "--all-targets" not in arguments and not any(a.startswith("--test=") for a in arguments)):
+            selected = arguments[arguments.index("--test") + 1]
+            if re.fullmatch(r"[\w-]+", selected) and selected != target[1]:
+                return False
+        if not expression:
+            return True
+        # A module-only run and its exact complement never overlap. More
+        # complex negations cannot be read as a list of positive terms.
+        if re.search(r"\bnot\b", rule):
+            excluded = re.fullmatch(r"package\([\w-]+\) and not (test\([\w:]+\))", rule)
+            return not excluded or expression != excluded[1]
 
-    @classmethod
-    def runs_any(cls, family: dict, terms: list[str] | None) -> bool:
-        """Whether `family`'s run holds a test a rule naming `terms` enables the setup for."""
-        if not terms:
+        terms = TEST_TERM.findall(rule)
+        if not terms or any(term.startswith("/") for term in terms):
             return True
-        names = cls.exact_names(family)
-        if names is None:
+        # Only an explicit list of whole test names can rule out a setup
+        # selected by substring. Keep unknown selections conservative.
+        if re.search(r"\bnot\b", expression) or re.search(r"\btest\(\s*[^=]", expression):
             return True
-        return any(term in name for name in names for term in terms)
+        names = TEST_EXACT.findall(expression)
+        return not names or any(term in name for name in names for term in terms)
 
     @staticmethod
     def packages_tested(family: dict, members: set[str]) -> set[str] | None:
@@ -586,13 +583,13 @@ class SetupHandedProgramTests(unittest.TestCase):
         self.assertIn("session-siblings", setups, "the setups that build programs are read")
         checked = 0
         for name, entries in setups.items():
-            for tested, terms in self.rules_running(name):
+            for tested, rule in self.rules_running(name):
                 testing = self.families_testing(tested)
                 self.assertTrue(testing, f"{tested} is a package a family tests")
                 for family in testing:
                     # Only the tests the rule asks for enable the setup, and only where the run
                     # holds one: a family that picks another test of the package owes nothing.
-                    if not self.runs_any(family, terms):
+                    if not self.runs_any(family, rule):
                         continue
                     handed = {
                         started(entry) for entry in family.get("starts", {}).get(tested, [])
@@ -632,10 +629,21 @@ class SetupHandedProgramTests(unittest.TestCase):
         family = {"name": "throughput", "tool": "nextest", "packages": ["first"],
                   "args": ["--tests", "--run-ignored", "only", "-E",
                            "test(=workspace_actions::throughput::a_workspace_is_measured)"]}
-        self.assertEqual(self.exact_names(family),
-                         ["workspace_actions::throughput::a_workspace_is_measured"])
-        self.assertFalse(self.runs_any(family, ["hosted_coding_agents::"]))
-        self.assertTrue(self.runs_any(family, ["workspace_actions::throughput::"]))
+        self.assertFalse(self.runs_any(family, "test(hosted_coding_agents::)"))
+        self.assertTrue(self.runs_any(family, "test(workspace_actions::throughput::)"))
+
+    def test_binary_scoped_setup_is_needed_only_for_a_build_that_includes_it(self):
+        rule = "package(first) and binary(it) and test(open::)"
+        self.assertFalse(self.runs_any({"args": ["--test", "layout"]}, rule))
+        self.assertTrue(self.runs_any({"args": ["--test", "it"]}, rule))
+        self.assertTrue(self.runs_any({"args": ["--test", "layout", "--test", "it"]}, rule))
+        self.assertTrue(self.runs_any({"args": ["--tests"]}, rule))
+
+    def test_only_the_excluded_module_can_skip_a_setup(self):
+        rule = "package(first) and not test(local::)"
+        self.assertFalse(self.runs_any({"args": ["-E", "test(local::)"]}, rule))
+        for expression in ("test(other::)", "test(local::) or test(other::)", "test(=other::one)"):
+            self.assertTrue(self.runs_any({"args": ["-E", expression]}, rule))
 
     def test_a_family_whose_selection_is_not_read_owes_every_setup(self):
         # A substring term, a regex or a `not` leaves open which tests run.
@@ -644,9 +652,8 @@ class SetupHandedProgramTests(unittest.TestCase):
                            "test(/^throughput::/)"):
             family = {"name": "some", "tool": "nextest", "args": ["-E", expression]}
             with self.subTest(expression=expression):
-                self.assertIsNone(self.exact_names(family))
-                self.assertTrue(self.runs_any(family, ["hosted_coding_agents::"]))
-        self.assertTrue(self.runs_any({"name": "whole"}, ["hosted_coding_agents::"]),
+                self.assertTrue(self.runs_any(family, "test(hosted_coding_agents::)"))
+        self.assertTrue(self.runs_any({"name": "whole"}, "test(hosted_coding_agents::)"),
                         "a family running a package whole owes every module's setup")
 
     def test_a_family_that_names_its_packages_is_read_whatever_its_filter_leaves_out(self):

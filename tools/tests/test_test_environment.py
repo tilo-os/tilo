@@ -205,6 +205,10 @@ class TestEnvironmentSetupTests(unittest.TestCase):
         self.assertEqual(siblings["command"][:2], ["bash", "tools/build-sibling-binaries.sh"])
         self.assertEqual(siblings["command"][2:], [
             "tilolang-process:tilolang-process=tilolang-process/app-launch", "launcher:tilo-launcher=launcher/dev-overrides",
+        ])
+        device = scripts.pop("session-device")
+        self.assertEqual(device["command"], [
+            "bash", "tools/build-sibling-binaries.sh",
             "tilo-daemon:tilo-runtime=tilo-daemon/test-support,tilo-daemon/agents", "tilo-cli:tilo",
         ])
         # The `ci` profile inherits the `default` profile's setup scripts, so a
@@ -219,6 +223,12 @@ class TestEnvironmentSetupTests(unittest.TestCase):
                 [(rule["filter"], rule["platform"]) for rule in rules],
                 expected,
                 f"the {profile} profile builds the session's siblings for its tests",
+            )
+            devices = [rule for rule in config["profile"][profile]["scripts"]
+                       if "session-device" in setups(rule)]
+            self.assertEqual(
+                [(rule["filter"], rule["platform"]) for rule in devices],
+                [(name + " and not test(setup_walk::)", platform) for name, platform in expected],
             )
         # A branched device's vault keys are read through the app that keeps
         # them, as a desktop starts it, so the run that drives it builds the

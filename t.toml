@@ -4810,6 +4810,22 @@ evidence = ["/target/people-bar-shots/**", "/target/people-bar-shots-light/**"]
 timeout_secs = 3600
 default = false
 
+# Walk first login in the session. The device runs in process, while the
+# desktop opens the installed apps with the same launcher and host as CI.
+[[cargo]]
+name = "setup-walk"
+tool = "nextest"
+on = ["dispatch"]
+requires = ["arch=x86_64"]
+egress = { to = ["code.tilo.so:443"], pinned = true }
+wrapper = ["bash", "tools/ci/nextest.sh"]
+unify = "workspace-unify"
+packages = ["tilo-session"]
+args = ["--locked", "--profile", "ci", "--test", "it_layout", "-E", "test(setup_walk::)"]
+isolation = { nested = ["tilo-session"] }
+needs = ["font-seed", "test-assets"]
+starts = { tilo-session = ["launcher:tilo-launcher=dev-overrides", "tilolang-process:tilolang-process@test=app-launch"] }
+
 # These tests compose the real shell against a test session link in-process.
 # They never launch an app, so the session's sibling binaries are unnecessary.
 # Keep ask-banner-shots below for the daemon and launcher round trip.
