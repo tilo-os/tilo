@@ -699,9 +699,9 @@ d-809samc3 = Art von
 d-4dnpiqnl = Apps
     .w-no-apps-yet = Noch keine Apps
     .w-an-app-this-workspace-installs-stands = Eine App, die dieser Arbeitsbereich installiert, steht hier, einen Druck vom Öffnen entfernt.
-    .w-pending = Ausstehend — { $value }
+    .w-why-is-an-app-pending = Warum steht eine App noch aus? { $value }
     .w-applications = Apps
-    .w-pending-2 = Ausstehend
+    .w-pending = Ausstehend
 
 d-bkr4ph6l = Vorschau
     .doc = Die Vorschau, die für das Bild unter `path` erstellt wurde, einmal aufbewahrt, damit das Fenster sie erneut zeichnet, ohne das Gerät jedes Mal zu fragen; die Datei ist keine, solange das Gerät sagt, dass es keine Vorschau hat, und `modified` ist, wann sich das Bild so geändert hat, wie es war, als die Vorschau entstand, eine, die vor der Änderung des Bildes entstand, wird erneut erstellt.

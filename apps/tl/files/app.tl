@@ -5100,7 +5100,7 @@ view applications(f: Files) {
         let reason = pending.first()?.pending
         let shared = pending.len() > 1 and pending.all(a -> a.pending == reason)
         if shared {
-            ui.Banner("Pending — {reason ?? ""}", kind: .warning, icon: .cloud_off)
+            ui.Banner("Why is an app pending? {reason ?? ""}", kind: .warning, icon: .cloud_off)
         }
         ui.VirtualList(name: "Applications", in_column: true) {
             for a in apps.sort_by(x -> x.name.lower()) {
