@@ -469,19 +469,90 @@ fn sweeping_toward_the_next_tile_moves_it_on_the_input_frame() {
     assert!((driver.targets()["t3"].height() - first).abs() <= 1.0);
 }
 
+// Read the scale used by the shelf. Rounding each moving edge to
+// pixels can change the measured height of a resting neighbour by one.
+fn scales(widget: &dyn Widget, values: &mut Vec<f64>) {
+    if widget.as_any().is_some_and(|item| item.is::<Magnify>()) {
+        values.push(widget.magnification());
+    } else {
+        widget.for_each_child(&mut |child| scales(child, values));
+    }
+}
+
+#[test]
+fn returning_to_the_same_shortcut_reverses_from_the_visible_wave() {
+    use tilo_process_services::time::testing::with_monotonic_time;
+
+    use tilo_ui_app::widget::arrange::{Align, Distribute, Row as Shelf};
+
+    for (hz, theme) in [(60, Theme::light()), (120, Theme::dark())] {
+        // The middle shortcut stays under the same point at every scale
+        // on a centred dock. An edge-aligned row can expose another face.
+        let row = scaled_dock(0.65, 5, Some(1.2))
+            .no_wrap()
+            .with_align_items(taffy::AlignItems::FlexEnd);
+        let root = Shelf::row()
+            .fill_width()
+            .distribute(Distribute::Center)
+            .align(Align::End)
+            .push(Box::new(bottom_shelf(Box::new(row))));
+        let mut driver = Driver::for_root(
+            tilo_ui_app::State::new(),
+            root,
+            (600, 140),
+            theme.with_reduce_motion(false),
+        );
+        driver.relayout();
+        driver.hover_at(590., 139.);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        let rest = driver.targets()["t2"];
+        let at = rest.center();
+        driver.hover_at(at.x, at.y);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        let peak = driver.targets()["t2"].height();
+        let start = Instant::now();
+        let tick = Duration::from_secs_f64(1.0 / f64::from(hz));
+        with_monotonic_time(start, || driver.hover_at(590., 139.));
+        let mut last = Vec::new();
+        with_monotonic_time(start + tick * 2, || {
+            driver.poll_frame().unwrap();
+            let height = driver.targets()["t2"].height();
+            assert!(
+                height > rest.height() && height < peak,
+                "{hz} Hz: {height} of {peak}"
+            );
+            assert!(driver.targets()["t2"].contains(at));
+            scales(driver.root_widget(), &mut last);
+        });
+        // Deliver the return before the next paint, with the spring still
+        // carrying downward velocity from the exit.
+        for frame in 3..=12 {
+            with_monotonic_time(start + tick * frame, || {
+                if frame == 3 {
+                    tilo_ui_base::motion::note_pointer(at);
+                    driver.dispatch_to_root(&cursor_moved(at.x, at.y));
+                }
+                driver.poll_frame().unwrap();
+                let mut now = Vec::new();
+                scales(driver.root_widget(), &mut now);
+                assert_eq!(now.len(), 5);
+                assert!(
+                    now.iter().zip(&last).all(|(a, b)| a >= b),
+                    "{hz} Hz frame {frame}: {last:?} to {now:?}"
+                );
+                last = now;
+            });
+        }
+        with_monotonic_time(start + Duration::from_millis(500), || {
+            driver.poll_frame().unwrap();
+            assert_eq!(driver.targets()["t2"].height(), peak);
+        });
+    }
+}
+
 #[test]
 fn a_fleeting_hover_returns_from_the_last_visible_frame() {
     use tilo_process_services::time::testing::with_monotonic_time;
-
-    // Read the scale used by the shelf. Rounding each moving edge to
-    // pixels can change the measured height of a resting neighbour by one.
-    fn scales(widget: &dyn Widget, values: &mut Vec<f64>) {
-        if widget.as_any().is_some_and(|item| item.is::<Magnify>()) {
-            values.push(widget.magnification());
-        } else {
-            widget.for_each_child(&mut |child| scales(child, values));
-        }
-    }
 
     for (theme, tile) in [(Theme::light(), "t0"), (Theme::dark(), "t4")] {
         let mut driver = shelf_driver(theme.with_reduce_motion(false));
