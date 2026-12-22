@@ -32,7 +32,10 @@ carried="$(lipo -archs "$binary")"
 [ "$carried" = "$wanted_arch" ] \
   || { printf '%s is built for %s, not %s\n' "$binary" "$carried" "$wanted_arch" >&2; exit 1; }
 
-version="${TILO_VERSION:-0.1.0}"
+if [ -z "${TILO_VERSION:-}" ]; then
+  source "$repo/tools/ci/imager-release/version.sh"
+fi
+version="$TILO_VERSION"
 version="${version#imager-v}"
 version="${version#v}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
@@ -67,7 +70,7 @@ cp "$binary" "$app/Contents/MacOS/tilo-imager-bin"
 cp "$repo/apps/imager/packaging/macos/tilo-imager" "$app/Contents/MacOS/tilo-imager"
 chmod +x "$app/Contents/MacOS/tilo-imager" "$app/Contents/MacOS/tilo-imager-bin"
 cp "$repo/apps/imager/packaging/macos/Info.plist" "$app/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" \
+/usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $version" \
   -c "Add :CFBundleVersion string $version" "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"
 

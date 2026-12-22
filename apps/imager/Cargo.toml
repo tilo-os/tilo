@@ -1,6 +1,6 @@
 [package]
 name = "imager"
-version = "0.1.0"
+version = "0.1.1"
 description = "Writes OS images to drives and installs Tilo"
 edition = "2024"
 publish.workspace = true
