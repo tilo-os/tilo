@@ -1901,6 +1901,7 @@ mod tests {
     #[test]
     fn stop_waits_for_disk_release_even_when_the_pidfile_disappears_first() {
         use std::io::BufRead as _;
+        use tilo_test_env::SpawnUnderEnvLock as _;
 
         let dir = tempfile::tempdir().unwrap();
         let mut child = Command::new("sh")
@@ -1915,7 +1916,7 @@ mod tests {
             ",
             ])
             .stdout(Stdio::piped())
-            .spawn()
+            .spawn_locked()
             .unwrap();
         let stdout = std::io::BufReader::new(child.stdout.take().unwrap());
         assert_eq!(stdout.lines().next().unwrap().unwrap(), "ready");
