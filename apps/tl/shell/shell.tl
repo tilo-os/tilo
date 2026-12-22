@@ -52,10 +52,7 @@ template view shell_around(
     // touch targets and insets. Below a 288-point document, lay the
     // additional shelves out together below it, keeping the main dock fixed.
     let sides = s.docks.filter(d -> d.edge == .left or d.edge == .right)
-    let fold_sides = space.compact
-        and dock_width < 440.0
-        and side_reserved(s, .left, true)
-        and side_reserved(s, .right, true)
+    let fold_sides = fold_side_docks(s, dock_width)
     let beside: List<ExtraDock> = if fold_sides { [] } else { sides }
     // Share the floating dock's ground when both groups fit. Keep
     // navigation outside its scroll lane so it never scrolls offscreen.
@@ -137,7 +134,7 @@ template view shell_around(
                     bar_on_edge(s, traditional, shared)
                 }
             }
-            if fold_sides {
+            if fold_sides and not join_side_docks(s, dock_width) {
                 let lane = dock_width / sides.len().max(1).to_float()
                 row(gap: .none, align: .center) {
                     for edge in [Edge.left, Edge.right] {

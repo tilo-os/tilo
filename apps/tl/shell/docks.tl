@@ -569,13 +569,17 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
     } else {
         // A phone still gives every icon its full touch target. Spend spare
         // width on the preferred size before letting a long dock scroll.
+        let joined = join_side_docks(s, compact_width)
         let fitting = compact_width > 0.0
         let shown = if fitting and access {
             s.dock_scale.min(side_face(s, compact_width) / 48.0)
+        } else if joined {
+            s.dock_scale.min(1.0)
         } else if fitting {
             compact_shelf_scale(compact_width, count, s.dock_scale)
         } else { preferred }
-        let tight = fitting and not access and compact_shelf_tight(compact_width, count, shown)
+        let tight = joined
+            or fitting and not access and compact_shelf_tight(compact_width, count, shown)
         if s.editing != "" and not fitting {
             dock_move_handle(s, .none, shown)
         }
@@ -621,6 +625,15 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                             dock_grip(s, preview, fitted: fitted)
                         }
                         minimized_windows(held, shown)
+                    }
+                    if joined {
+                        for edge in [Edge.left, Edge.right] {
+                            if let d = s.docks.find(d -> d.edge == edge) {
+                                stack(min: 8dp) {
+                                }
+                                extra_run(s, d, compact_width, true)
+                            }
+                        }
                     }
                 }
             }
@@ -999,13 +1012,26 @@ view dock_tile(
     }
 }
 
+template view shortcut_lane(joined: Bool, side: Bool, keep: Text, content: View) {
+    if joined {
+        content
+    } else {
+        ui.Scroll(strip: true, across: not side, keep: keep) {
+            content
+        }
+    }
+}
+
 view extra_run(s: Shell, d: ExtraDock, compact_width: Float, folded: Bool) {
+    let joined = folded and join_side_docks(s, compact_width)
     let saved = saved_shortcuts(s, .some(d))
     let compact = compact_width > 0.0
     state preview: Float = 0.0
     let side = not folded and (d.edge == .left or d.edge == .right)
     let shown = if not compact {
         preview
+    } else if joined {
+        d.scale.min(1.0)
     } else if side {
         d.scale.min(side_face(s, compact_width) / 48.0)
     } else {
@@ -1024,12 +1050,13 @@ view extra_run(s: Shell, d: ExtraDock, compact_width: Float, folded: Bool) {
             on press: choose_shortcuts(s, d.id())
         }
     } else {
-        ui.Scroll(strip: true, across: not side, keep: if s.editing == "" { front } else { "" }) {
+        shortcut_lane(joined, side, if s.editing == "" { front } else { "" }) {
             ui.DragRun(
                 fill: 0,
-                gap: if compact
-                    and not side
-                    and compact_shelf_tight(compact_width, saved.len(), shown) {
+                gap: if joined
+                    or compact
+                        and not side
+                        and compact_shelf_tight(compact_width, saved.len(), shown) {
                     .none
                 } else if d.look == .tiles { .tight } else { .sibling },
                 axis: if side { .vertical } else { .horizontal },
@@ -1087,4 +1114,23 @@ view extra_dock(s: Shell, d: ExtraDock, compact_width: Float, folded: Bool) {
             }
         }
     }
+}
+
+fn fold_side_docks(s: Shell, width: Float) -> Bool {
+    width > 0.0
+        and width < 440.0
+        and side_reserved(s, .left, true)
+        and side_reserved(s, .right, true)
+}
+
+/// Share the floating shelf to leave room for the document. The editor
+/// keeps separate grounds so each dock can still be selected.
+fn join_side_docks(s: Shell, width: Float) -> Bool {
+    width > 0.0
+        and dock_shows(s)
+        and not frames_style()
+        and s.dock_edge == .bottom
+        and s.dock_fit == .floating
+        and s.editing == ""
+        and fold_side_docks(s, width)
 }
