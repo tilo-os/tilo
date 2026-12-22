@@ -938,6 +938,7 @@ pub struct ModalDialog<C: Widget + ?Sized> {
     tertiary_destructive: bool,
     quiet_footer: bool,
     primary_enabled: bool,
+    disabled_enter: Option<Box<dyn FnMut()>>,
     primary_check: Option<Box<dyn Fn(&dyn Widget) -> bool>>,
     dismiss: Option<tilo_ui_controls::widget::dismissal::Dismissal>,
     destructive: bool,
@@ -1010,6 +1011,7 @@ impl<C: Widget + 'static> ModalDialog<C> {
             tertiary_destructive: false,
             quiet_footer: false,
             primary_enabled: true,
+            disabled_enter: None,
             primary_check: None,
             dismiss: None,
             destructive: false,
@@ -1291,6 +1293,14 @@ impl<C: Widget + 'static> ModalDialog<C> {
             // a `C`: erasing its type to `dyn Widget` keeps the data pointer.
             check(unsafe { &*std::ptr::from_ref(content).cast::<C>() })
         }));
+        self
+    }
+
+    /// Observe an unhandled Enter while the default action awaits validation.
+    /// The disabled action itself never runs. Destructive dialogs default to Cancel.
+    #[must_use]
+    pub fn on_disabled_enter(mut self, notify: impl FnMut() + 'static) -> Self {
+        self.disabled_enter = Some(Box::new(notify));
         self
     }
 
@@ -2409,7 +2419,15 @@ impl Widget for ModalDialog<dyn Widget> {
                         && enter
                         && let Some(slot) = self.default_slot()
                     {
-                        self.activate(slot);
+                        if slot == Slot::Primary
+                            && self.primary_action.is_some()
+                            && !self.primary_enabled_now()
+                            && let Some(notify) = &mut self.disabled_enter
+                        {
+                            notify();
+                        } else {
+                            self.activate(slot);
+                        }
                     }
                 }
                 *ctx.handled = true;

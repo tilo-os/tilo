@@ -8539,6 +8539,58 @@ fn asked_form() -> wire::Form {
     }
 }
 
+#[test]
+fn enter_while_a_form_validates_waits_for_the_whole_word() {
+    for (valid, more_typing) in [(true, false), (false, false), (true, true)] {
+        let mut form = asked_form();
+        form.ready = false;
+        let mut page = page_with_a_question();
+        page.push(ToUi::Form(Some(Box::new(form.clone()))));
+        let (mut app, mut harness) = drawn(&page);
+        for _ in 0..4 {
+            let _ = harness.poll_frame();
+        }
+        harness.type_text("travel");
+        drawn_window(&mut harness).flush();
+        harness.key("Enter");
+        drawn_window(&mut harness).flush();
+        let messages = sent(&mut app);
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, ToApp::FormEdit { text, .. } if text == "travel")),
+            "{messages:?}"
+        );
+        let submitted = |m: &ToApp| matches!(m, ToApp::FormSubmit { form: 9 });
+        assert!(!messages.iter().any(submitted));
+        if more_typing {
+            harness.type_text("s");
+            drawn_window(&mut harness).flush();
+        }
+        for (value, ready, expected) in [
+            ("tra", true, false),
+            (
+                if more_typing { "travels" } else { "travel" },
+                valid,
+                valid && !more_typing,
+            ),
+            ("travel", true, false),
+        ] {
+            form.fields[0].1 = value.to_owned();
+            form.ready = ready;
+            send(&mut app, &[ToUi::Form(Some(Box::new(form.clone())))]);
+            drawn_window(&mut harness).receive();
+            drawn_window(&mut harness).flush();
+            let heard = sent(&mut app);
+            assert_eq!(
+                heard.iter().filter(|m| submitted(m)).count(),
+                usize::from(expected),
+                "{value}, {valid}, {more_typing}: {heard:?}"
+            );
+        }
+    }
+}
+
 /// A question a press raises takes the keyboard in its field: the keys typed after the press,
 /// before the app answered it, are that field's, never the field the keyboard was in.
 #[test]

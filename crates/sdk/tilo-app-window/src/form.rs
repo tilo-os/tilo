@@ -29,6 +29,7 @@ const ERROR: &str = "form~~error";
 pub struct Answers {
     submit: Cell<bool>,
     cancel: Cell<bool>,
+    enter: Cell<bool>,
 }
 
 pub struct Shown {
@@ -86,6 +87,7 @@ impl Shown {
         let check = Rc::clone(&ready);
         let submit = Rc::clone(&answers);
         let cancel = Rc::clone(&answers);
+        let enter = Rc::clone(&answers);
         let mut sheet = ModalDialog::new(form.title.clone(), Pane::new(fields))
             .with_test_id(format!("{KEY}sheet"))
             .with_destructive(form.destructive)
@@ -94,6 +96,7 @@ impl Shown {
                 cancel.cancel.set(true);
             })
             .primary_enabled_if(move |_| check.get())
+            .on_disabled_enter(move || enter.enter.set(true))
             .with_foot_sheet()
             .open(true);
         let mut shown = Self {
@@ -144,6 +147,24 @@ impl Shown {
                 self.sent.remove(key);
                 reconciler.set_text(key, text);
                 reconciler.set_flag(key, text == "true");
+            }
+        }
+        // Only the reply to the last edit may complete a buffered Enter.
+        // A rejected value or a changed action requires a fresh press.
+        if self.answers.enter.get() {
+            if !form.confirm
+                || form.destructive
+                || self.submit != form.submit
+                || form.error.is_some()
+                || self
+                    .sent
+                    .keys()
+                    .any(|key| !form.fields.iter().any(|(k, _)| k == key))
+            {
+                self.answers.enter.set(false);
+            } else if self.sent.is_empty() {
+                self.answers.enter.set(false);
+                self.answers.submit.set(form.ready);
             }
         }
         sheet.invalidate_layout();
@@ -235,10 +256,17 @@ impl Shown {
     /// The window shows the field `key` holding `text` until the app reads it: an answer the app
     /// wrote before it read these letters does not put its own text back under them.
     pub fn note_typing(&mut self, key: &str, text: &str) {
+        self.answers.enter.set(false);
         self.sent.insert(key.to_owned(), text.to_owned());
     }
 
     pub fn take_answer(&self) -> Option<ToApp> {
+        if self.answers.cancel.take() {
+            return Some(ToApp::FormCancel { form: self.id });
+        }
+        if self.sent.is_empty() {
+            self.answers.enter.set(false);
+        }
         // A quick choice that says everything the form asks is the answer as soon as the form reads
         // whole, with no second press.
         if self.picked.get() && self.ready.get() {
@@ -251,9 +279,7 @@ impl Shown {
             self.answers.submit.set(false);
             return Some(ToApp::FormSubmit { form: self.id });
         }
-        if self.answers.cancel.take() {
-            return Some(ToApp::FormCancel { form: self.id });
-        }
+
         None
     }
 
@@ -279,6 +305,7 @@ impl Shown {
         if answered {
             self.picked.set(true);
         }
+        self.answers.enter.set(false);
         self.sent.insert(field, text);
         Some(edit)
     }
