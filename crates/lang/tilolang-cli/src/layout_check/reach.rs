@@ -103,7 +103,7 @@ fn unchosen_destinations(
 }
 
 /// Where a finger taps the surface a window draws on — the map its places stand on — and what the
-/// surface is called: points of a grid over it, those nothing drawn on it stands on first, so a
+/// surface is called: points of a grid over it, skipping anything drawn on it, so a
 /// press there is the surface's own (a click on free canvas).
 pub(super) fn surface_presses(
     staged: &stage::Staged,
@@ -134,19 +134,16 @@ pub(super) fn surface_presses(
         .and_then(|access| access.name.clone())
         .unwrap_or_else(|| "surface".to_owned());
     let [x, y, width, height] = surface.rect;
-    let places: Vec<[f64; 4]> = surface
-        .children
-        .iter()
-        .filter(|child| child.widget == "MapPin")
-        .map(|child| child.rect)
-        .collect();
+    // MapPin is a declaration. The retained Map places the actual views and
+    // its navigation buttons together inside one manual layout region.
+    let places = surface.children.iter().flat_map(|region| &region.children);
     let inside = |point: (f64, f64)| {
         point.0 >= 0.0
             && point.1 >= 0.0
             && point.0 < f64::from(viewport.0)
             && point.1 < f64::from(viewport.1)
     };
-    let (mut free, mut covered) = (Vec::new(), Vec::new());
+    let mut free = Vec::new();
     for across in 1..=6 {
         for down in 1..=6 {
             let point = (
@@ -156,18 +153,19 @@ pub(super) fn surface_presses(
             if !inside(point) {
                 continue;
             }
-            let stands = places.iter().any(|place| {
-                let [x, y, width, height] = *place;
+            let stands = places.clone().any(|place| {
+                let [x, y, width, height] = place.rect;
                 point.0 >= x && point.0 <= x + width && point.1 >= y && point.1 <= y + height
             });
-            if stands {
-                covered.push((name.clone(), point));
-            } else {
+            if !stands {
                 free.push((name.clone(), point));
+                if free.len() == 3 {
+                    return free;
+                }
             }
         }
     }
-    free.into_iter().chain(covered).take(3).collect()
+    free
 }
 
 /// Where a finger taps to open a row when the window keeps none chosen: the middle of the first row

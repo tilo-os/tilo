@@ -2839,10 +2839,20 @@ impl AppCheck<'_> {
         layer: &str,
         of_size: &[Layout],
     ) -> Result<(), String> {
+        use tilo_ui_base::a11y::Role;
+        // A caret can open the same view at every touch size. Audit its
+        // placement at each one, even if a smaller phone saw it first.
+        let typing = |window: &stage::Staged| {
+            window
+                .harness()
+                .focused_access_node()
+                .is_some_and(|node| matches!(node.role, Role::TextInput | Role::MultilineTextInput))
+        };
         let mut tapped = None;
         for (name, at) in surface_presses(staged, viewport) {
+            let was_typing = typing(staged);
             staged.tap_at(at)?;
-            if self.shows_unseen(staged) {
+            if (!was_typing && typing(staged)) || self.shows_unseen(staged) {
                 tapped = Some(name);
                 break;
             }
