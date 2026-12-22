@@ -2652,10 +2652,8 @@ impl ListRow {
         if let Some(width) = trailing_width {
             face = face.trailing_width(width);
         }
-        if let Some(lift_box) = self.lift_box {
-            face = face.frame(lift_box);
-        } else if self.trailing_wrapped() {
-            face = face.frame(self.outer());
+        if let Some(frame) = self.frame_override() {
+            face = face.frame(frame);
         }
         if let Some(swipe) = &self.swipe
             && self.swipe_offset > 0.0

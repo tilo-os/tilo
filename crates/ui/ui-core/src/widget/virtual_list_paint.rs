@@ -162,7 +162,7 @@ impl VirtualRows {
             let lift_bleed = self.lift;
             let mut content = crate::widget::row_content_box(row.widget.as_ref());
             let mut row_pill_box: Option<Rect> = None;
-            let list_row_mut = if let Some(list_row) = row
+            let mut list_row_mut = if let Some(list_row) = row
                 .widget
                 .as_any_mut()
                 .and_then(|any| any.downcast_mut::<crate::widget::ListRow>())
@@ -176,8 +176,9 @@ impl VirtualRows {
                     .and_then(|inner| inner.as_any_mut())
                     .and_then(|any| any.downcast_mut::<crate::widget::ListRow>())
             };
+            let ring = focused == Some(&row.key) && !self.rows_paint_focus;
             let handed = !self.delegate_selection
-                && list_row_mut.is_some_and(|list_row| {
+                && list_row_mut.as_deref_mut().is_some_and(|list_row| {
                     let around = content
                         .get_or_insert_with(|| tilo_ui_base::widget::Widget::get_rect(list_row));
                     let lift_box = super::lift::selection_around(row_rect, *around, lift_bleed);
@@ -186,6 +187,13 @@ impl VirtualRows {
                     crate::widget::RowSelectionSink::take_selection(list_row, selection);
                     true
                 });
+            let ring_bounds = ring.then(|| {
+                list_row_mut
+                    .filter(|row| !row.is_card())
+                    .map_or(row_pill_box.unwrap_or(row_rect), |row| {
+                        crate::widget::ListRow::selection_bounds(row.selection_frame())
+                    })
+            });
             if drop_target_key.as_ref() == Some(&row.key) {
                 let pill = row_pill_box.unwrap_or_else(|| {
                     let around = content.unwrap_or(row_rect);
@@ -241,22 +249,6 @@ impl VirtualRows {
                     selection.join(),
                 );
             }
-            if self.is_focused
-                && !self.rows_paint_focus
-                && self.focused_key.as_ref() == Some(&row.key)
-            {
-                let radius = f64::from(theme.tokens.radii.item);
-                let focus_rect = row_pill_box
-                    .map(|pill| pill + vello::kurbo::Vec2::new(0.0, dy))
-                    .unwrap_or(row_rect);
-                tilo_ui_controls::widget::paint_focus_ring(
-                    scene,
-                    transform,
-                    focus_rect.inset(-2.0),
-                    (radius - 2.0).max(0.0),
-                    theme,
-                );
-            }
             if let Some(place) = self
                 .row_presence
                 .as_ref()
@@ -304,6 +296,18 @@ impl VirtualRows {
                         .draw_child(ctx.scene, row_transform, ctx.text, theme, &env);
                 },
             );
+            // A delegated row paints its own selection. Its keyboard ring
+            // belongs above that fill, inside the same gutters and clip.
+            if let Some(bounds) = ring_bounds {
+                let radius = f64::from(theme.tokens.radii.item);
+                tilo_ui_controls::widget::paint_focus_ring(
+                    scene,
+                    row_transform,
+                    bounds.inset(-2.0),
+                    (radius - 2.0).max(0.0),
+                    theme,
+                );
+            }
             if let Some(marks) = tree.as_ref() {
                 let shown = slot;
                 let shown = if shown.height() > 0.0 {

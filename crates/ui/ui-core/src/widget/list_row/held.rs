@@ -18,6 +18,17 @@ impl ListRow {
         }
     }
 
+    pub(super) fn frame_override(&self) -> Option<Rect> {
+        self.lift_box
+            .or_else(|| self.trailing_wrapped().then(|| self.outer()))
+    }
+
+    /// The frame the row paints, including a list's lift or a wrapped control.
+    /// The list owns keyboard focus even when the row owns selection.
+    pub(crate) fn selection_frame(&self) -> Rect {
+        self.frame_override().unwrap_or_else(|| self.text_band())
+    }
+
     /// Paint the row's hover and selection over `lift_box`, the box the list that holds it lifts
     /// a chosen row in: one box whether the list or the row draws the state, so a chosen row
     /// under the pointer never shows a second, smaller box inside its own.

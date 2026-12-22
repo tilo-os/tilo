@@ -39,6 +39,12 @@ pub(super) struct TextFrame {
     pub(super) facts_cy: f64,
 }
 
+impl super::ListRow {
+    pub(crate) fn selection_bounds(frame: Rect) -> Rect {
+        selection_rect(frame, 1.0 / f64::from(tilo_ui_base::widget::device_scale()))
+    }
+}
+
 /// The rect a row's selection paints in: its frame, less `hairline` on each side. A panel's edge
 /// and the hairline it draws there stay the panel's, so a lifted row inside it never paints over
 /// them, while rows that join keep one continuous band.
@@ -175,11 +181,10 @@ impl ListRowFace<'_> {
             let lifted = self.selected || self.interaction.pressed;
             let hovered = self.interaction.hovered && !self.interaction.disabled;
             let pressed = self.interaction.pressed && !self.selected;
-            let hairline = 1.0 / f64::from(tilo_ui_base::widget::device_scale());
             paint_row_selection_joined(
                 ctx.scene,
                 ctx.transform,
-                selection_rect(frame_row, hairline),
+                super::ListRow::selection_bounds(frame_row),
                 SelectionState::new(self.selected, hovered, pressed),
                 ground,
                 theme,
@@ -507,7 +512,7 @@ impl ListRowFace<'_> {
             tilo_ui_controls::widget::activation::paint_focus_ring(
                 ctx.scene,
                 ctx.transform,
-                frame_row.inset(-2.0),
+                super::ListRow::selection_bounds(frame_row).inset(-2.0),
                 (m.radius - 2.0).max(0.0),
                 theme,
             );

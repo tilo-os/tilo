@@ -416,6 +416,72 @@ fn a_press_chooses_a_trees_row_whatever_the_view_reports() {
     }
 }
 
+/// Keyboard focus must survive the selected row's background. At the same time
+/// the sidebar gutters should look exactly as they did after a pointer click.
+#[test]
+fn keyboard_focus_traces_the_selected_tree_row_inside_its_gutters() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let queue = tilo_ui_base::Intents::default();
+    for theme in [Theme::light(), Theme::dark(), Theme::high_contrast()] {
+        let tree = DescribedTreeView::from_props(
+            "tree",
+            TreeViewProps {
+                fill: true,
+                selection_follows_focus: true,
+                nodes: vec![
+                    node("Plans", None, false, &queue),
+                    node("Trip to Lisbon", None, false, &queue),
+                ]
+                .into(),
+                ..TreeViewProps::default()
+            },
+        );
+        let mut driver =
+            Driver::for_root(tilo_ui_app::State::new(), tree, (280, 200), theme.clone());
+        let row = driver
+            .root::<DescribedTreeView>()
+            .test_list()
+            .row_rect(&"Trip to Lisbon".to_owned())
+            .expect("note in the sidebar");
+        driver.click_at(row.center().x, row.center().y);
+        driver.relayout();
+        assert_eq!(
+            driver.root::<DescribedTreeView>().selected(),
+            ["Trip to Lisbon"]
+        );
+        let clicked = driver.render_rgba();
+        driver.key("ArrowUp");
+        assert_eq!(driver.root::<DescribedTreeView>().selected(), ["Plans"]);
+        driver.key("ArrowDown");
+        assert_eq!(
+            driver.root::<DescribedTreeView>().selected(),
+            ["Trip to Lisbon"]
+        );
+        assert!(tilo_ui_base::focus_visible::shown());
+        driver.relayout();
+        let focused = driver.render_rgba();
+        let pixel = |x: usize, y: usize| {
+            let start = (y * 280 + x) * 4;
+            start..start + 3
+        };
+        let top = row.y0.round() as usize;
+        let middle = row.center().y.round() as usize;
+        let changed = |x, y| clicked[pixel(x, y)] != focused[pixel(x, y)];
+        assert!(
+            changed(140, top) || changed(140, top + 1),
+            "focus visible over the fill in {} {row:?} {} {:?}",
+            theme.name,
+            focused.len(),
+            (0..100).filter(|&y| changed(140, y)).collect::<Vec<_>>()
+        );
+        assert!(
+            !changed(0, middle) && !changed(279, middle),
+            "focus stays clear of the pane edges in {}",
+            theme.name
+        );
+    }
+}
+
 /// A row of a tree holds what it shows: the box that ticks it off and the quick action over
 /// its corner are controls of the row, reached and worked under the one node it is.
 #[test]
