@@ -7485,21 +7485,43 @@ arch = ["x86_64", "aarch64"]
 # power cycle, and reads the installed desktop's first login off the framebuffer; the alongside
 # modes also prove the foreign Windows and Linux partitions and their shared ESP are unchanged.
 [[check]]
-name = "medium/cycle-{arch}"
-run = "bash tools/ci/installer-cycle-host.sh bash tools/ci/installer-release-cycle.sh /target/imager-disk/{arch} /target/imager-medium-cycle/{arch}"
+name = "medium/cycle-{mode}-{arch}"
+run = "bash tools/ci/installer-cycle-host.sh bash tools/ci/installer-release-cycle.sh /target/imager-disk/{arch} /target/imager-cycle-modes/{arch} {mode}"
 needs = ["medium/disk-{arch}", "tilo-vm-tool-{arch}", "installer-cycle-tools-{arch}", "installer-efi-{arch}"]
 image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
 env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
 requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
 isolation = "nested"
-outputs = ["/target/imager-medium-cycle/{arch}/**"]
+outputs = ["/target/imager-cycle-modes/{arch}/{mode}/**"]
 # A failed run keeps what each guest and its installer said: the serial tails, the installer's
 # console state and the screens it was on.
-evidence = ["/target/imager-medium-cycle/{arch}/**"]
+evidence = ["/target/imager-cycle-modes/{arch}/{mode}/**"]
 cache = false
 git = true
 timeout_secs = 14400
 heavy = true
+default = false
+on = ["dispatch"]
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+mode = ["erase", "prepared-alongside", "guided-alongside"]
+
+# Preserve the release gate and its evidence paths while t schedules the
+# three independent guests according to available RAM, KVM and disk.
+[[check]]
+name = "medium/cycle-{arch}"
+needs = ["medium/cycle-erase-{arch}", "medium/cycle-prepared-alongside-{arch}", "medium/cycle-guided-alongside-{arch}"]
+run = """
+set -eu
+for mode in erase prepared-alongside guided-alongside; do
+  test "$(cat /target/imager-cycle-modes/{arch}/$mode/verdict.txt)" = PASS
+done
+mkdir -p /target/imager-medium-cycle
+cp -a /target/imager-cycle-modes/{arch} /target/imager-medium-cycle/{arch}
+"""
+requires = ["arch=any"]
+outputs = ["/target/imager-medium-cycle/{arch}/**"]
+cache = false
 default = false
 on = ["dispatch"]
 [check.matrix]

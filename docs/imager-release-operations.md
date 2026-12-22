@@ -25,9 +25,12 @@ to exercise just the ARM64 sandbox and its device probe. Use `t test install/lin
 to install all three packages together in a separate VM.
 
 `medium/disk-{arch}` builds and verifies the bootable installer disk.
-`medium/cycle-{arch}` boots that disk directly. In parallel,
-`medium/imager-{arch}` packages the same bytes as the download and USB-free
-bundle. The cycle can run by itself while working on first login.
+`medium/cycle-{arch}` requires three independent VM runs on that disk.
+For a first-login change, run `t test medium/cycle-erase-x86_64`.
+For partition changes, use `medium/cycle-prepared-alongside-{arch}` or
+`medium/cycle-guided-alongside-{arch}`. Each job retains its own failure
+screens and serial logs. In parallel, `medium/imager-{arch}` packages the
+same bytes as the download and USB-free bundle.
 `release-assets/imager` gathers all of them into the release a person downloads
 and checks it is complete, with every checksum
 (`tools/ci/imager-release/assets.sh`). On main that is a dry run: it produces
