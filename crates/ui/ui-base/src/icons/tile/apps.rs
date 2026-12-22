@@ -186,6 +186,61 @@ pub(super) const POKER: &[Layer] = &[
     (GOLD, "M9 19H15V21H9Z"),
 ];
 
+// The two windows sit above the floating dock, leaving the monitor
+// with the presentation chart to Slides.
+pub(super) const SHELL: &[Layer] = &[
+    (
+        NAVY,
+        "M1 4Q1 2 3 2H15Q17 2 17 4V12Q17 14 15 14H3Q1 14 1 12Z",
+    ),
+    (SKY, "M3 5H15V12H3Z"),
+    (SHADE, "M6 7H17V14H6Z"),
+    (
+        PAPER,
+        "M8 8Q8 6 10 6H21Q23 6 23 8V14Q23 16 21 16H10Q8 16 8 14Z",
+    ),
+    (FOLD, "M8 9H13V16H10Q8 16 8 14Z"),
+    (INK, "M15 10H21V11.5H15ZM15 13H19V14.5H15Z"),
+    (
+        NAVY,
+        "M4 20Q4 17.5 6.5 17.5H17.5Q20 17.5 20 20Q20 22.5 17.5 22.5H6.5Q4 22.5 4 20Z",
+    ),
+    (MINT, "M6.5 18.75H9V21.25H6.5Z"),
+    (GOLD, "M10.75 18.75H13.25V21.25H10.75Z"),
+    (CORAL, "M15 18.75H17.5V21.25H15Z"),
+];
+
+pub(super) const LAPTOP: &[Layer] = &[
+    (NAVY, "M2 6Q2 3 5 3H19Q22 3 22 6V18H2Z"),
+    (SKY, "M4 5H20V16H4Z"),
+    (GOLD, "M12 10A3 3 0 1 0 18 10A3 3 0 1 0 12 10"),
+    (MINT, "M4 15L9 9L16 16H4Z"),
+    (FOLD, "M11 16L20 10V16Z"),
+    (SHADE, "M0 19H24Q24 22 20 22H4Q0 22 0 19Z"),
+    (PAPER, "M0 18H9L10 19H14L15 18H24Q24 21 20 21H4Q0 21 0 18Z"),
+];
+
+pub(super) const ACCOUNTS: &[Layer] = &[
+    (NAVY, "M13 7L18 2L20 4L15 9ZM17 11L22 6L24 8L19 13Z"),
+    (SHADE, "M6 12L14 4L22 12L14 20Q6 20 6 12Z"),
+    (
+        PAPER,
+        "M1 20L6 15Q3 10 8 6L11 3L21 13L18 16Q14 21 9 18L4 23Z",
+    ),
+    (FOLD, "M9 18L16 8L21 13L18 16Q14 21 9 18Z"),
+    (GOLD, "M9 4L12 1L23 12L20 15Z"),
+    (NAVY, "M8 11L10 9L15 14L13 16Z"),
+];
+
+pub(super) const IMAGER: &[Layer] = &[
+    (SHADE, "M3 8H21V21Q21 24 18 24H6Q3 24 3 21Z"),
+    (NAVY, "M3 7L9 1H19Q21 1 21 3V20Q21 22 19 22H5Q3 22 3 20Z"),
+    (GOLD, "M9 4H11V9H9ZM13 3H15V9H13ZM17 3H19V9H17Z"),
+    (PAPER, "M5 11H19V20H5Z"),
+    (CORAL, "M5 11H19V14H5Z"),
+    (INK, "M7 16H14V18H7Z"),
+];
+
 pub(super) const WINDOW: &[Layer] = &[
     (SHADE, "M1 6H23V19Q23 22 20 22H4Q1 22 1 19Z"),
     (

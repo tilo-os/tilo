@@ -14,12 +14,13 @@ use crate::ColorCompat;
 fn tile_hue(identity: &str) -> crate::tokens::colors::PresenceHue {
     use crate::tokens::colors::PresenceHue;
     match identity {
-        "messages-square" | "layout-dashboard" | "box" | "columns-2" | "zap" | "eye"
-        | "layout-grid" | "bookmark" | "book-open" | "film" | "play" | "user-plus" | "command"
-        | "keyboard" | "scan-line" | "list-video" | "sparkles" => PresenceHue::Violet,
-        "user" | "folder" | "folder-open" | "cloud-sun" | "cloud" | "globe" | "printer"
-        | "send" => PresenceHue::Sky,
-        "list-ordered"
+        "panel-top" | "messages-square" | "layout-dashboard" | "box" | "columns-2" | "zap"
+        | "eye" | "layout-grid" | "bookmark" | "book-open" | "film" | "play" | "user-plus"
+        | "command" | "keyboard" | "scan-line" | "list-video" | "sparkles" => PresenceHue::Violet,
+        "laptop" | "user" | "folder" | "folder-open" | "cloud-sun" | "cloud" | "globe"
+        | "printer" | "send" => PresenceHue::Sky,
+        "sd-card"
+        | "list-ordered"
         | "git-branch"
         | "shield"
         | "users"
@@ -28,8 +29,10 @@ fn tile_hue(identity: &str) -> crate::tokens::colors::PresenceHue {
         | "rss"
         | "pen-tool"
         | "archive" => PresenceHue::Orange,
-        "text-cursor" | "activity" | "shield-check" | "cpu" | "map-pin" | "bot" | "fingerprint"
-        | "lock" | "screen-share" | "chart-pie" | "list" | "square-pen" => PresenceHue::Teal,
+        "plug" | "text-cursor" | "activity" | "shield-check" | "cpu" | "map-pin" | "bot"
+        | "fingerprint" | "lock" | "screen-share" | "chart-pie" | "list" | "square-pen" => {
+            PresenceHue::Teal
+        }
         "notebook" | "sticky-note" => PresenceHue::Amber,
         "kanban" | "app-window" | "truck" | "monitor-smartphone" | "database" | "upload"
         | "key" | "sun" | "message-circle" | "file-search" | "file-text" | "mail" | "inbox"
@@ -807,6 +810,10 @@ const KEYS: &[Layer] = &[
 
 fn layers(icon: &str) -> &'static [Layer] {
     match icon {
+        "panel-top" => apps::SHELL,
+        "sd-card" => apps::IMAGER,
+        "laptop" => apps::LAPTOP,
+        "plug" => apps::ACCOUNTS,
         "truck" => apps::MIGRATIONS,
         "user" => apps::SETUP,
         "trophy" => apps::POKER,
@@ -1050,6 +1057,10 @@ mod tests {
             "onboarding",
             "poker",
             "windows",
+            "shell",
+            "device",
+            "connected-accounts",
+            "imager",
             "devices",
             "remote",
             "db-client",

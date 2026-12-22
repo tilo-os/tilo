@@ -54,6 +54,7 @@ fn named(name: &str) -> Option<Icon> {
         "messages" => Icon::MessageCircle,
         "sheets" => Icon::Table,
         "db-client" => Icon::Database,
+        "shell" => Icon::PanelTop,
         "slides" => Icon::PictureInPicture2,
         "ebook" => Icon::BookOpen,
         "canvas" => Icon::PenTool,

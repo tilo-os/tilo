@@ -1,5 +1,5 @@
 app so.tilo.shell "Shell" (
-    icon: .monitor,
+    icon: .panel_top,
     category: .system,
     window: shell_settings for Shell,
     resources: .own,
