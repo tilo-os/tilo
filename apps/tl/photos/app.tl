@@ -1715,7 +1715,6 @@ view library(lib: Library) {
     state slide: Int = 0
     state zoom: Float = 1.0
     state confirming: Bool = false
-    state shared: Text = ""
     state cropping: Bool = false
     state crop_edges: List<Float> = [0.0, 0.0, 1.0, 1.0]
     // The details of many photos at once: open while the person edits the selection, and what
@@ -1775,7 +1774,7 @@ view library(lib: Library) {
                     on press: set(selection, place_ids(lib, place))
                 }
                 ui.Button("Clear selection", icon: .trash) {
-                    on press: set(selection, [])
+                    on press: set(editing_details, false).then(set(selection, []))
                 }
                 if not selection.is_empty() {
                     ui.Button("Edit details", icon: .pencil) {
@@ -1809,7 +1808,9 @@ view library(lib: Library) {
                     }
                 }
                 ui.Button("Done", icon: .check, role: .primary) {
-                    on press: set(selecting, false).then(set(selection, []))
+                    on press: set(editing_details, false)
+                        .then(set(selecting, false))
+                        .then(set(selection, []))
                 }
             } else {
                 ui.Button("Open", icon: .image, role: .primary) {
@@ -1927,7 +1928,9 @@ view library(lib: Library) {
                 // thousand pictures says at once how many of them the library has.
                 if lib.import_job != "" {
                     import_progress(lib)
-                } else if lib.import_found > 0 or not lib.import_issues.is_empty() {
+                } else if lib.import_found > 1
+                    or lib.import_stopped
+                    or not lib.import_issues.is_empty() {
                     ui.Banner(
                         if lib.import_found == 0 {
                             "Nothing could be imported"
@@ -1968,7 +1971,7 @@ view library(lib: Library) {
                         }
                     }
                 }
-                if lib.notice != "" {
+                if lib.notice != "" and not editing_details {
                     ui.Banner(lib.notice, kind: .info, action: "Dismiss") {
                         on act: dismiss_notice(lib)
                     }
@@ -1998,17 +2001,7 @@ view library(lib: Library) {
                     album_editor(lib, album_delete_confirm)
                 } else if let p = lib.photos.find(x -> x.id == viewing) {
                     ui.PageSlide(level: 1) {
-                        viewer(
-                            lib,
-                            p,
-                            viewing,
-                            zoom,
-                            confirming,
-                            shared,
-                            cropping,
-                            crop_edges,
-                            comparing,
-                        )
+                        viewer(lib, p, viewing, zoom, confirming, cropping, crop_edges, comparing)
                     }
                 } else if let album = lib.albums.find(a -> a.id == place) {
                     album_place(
@@ -2019,7 +2012,6 @@ view library(lib: Library) {
                         selecting,
                         selection,
                         confirming,
-                        shared,
                         comparing,
                         big,
                     )
@@ -2038,7 +2030,6 @@ view library(lib: Library) {
                         selecting,
                         selection,
                         confirming,
-                        shared,
                         comparing,
                         big,
                         merging_person,
@@ -2057,7 +2048,6 @@ view library(lib: Library) {
                         selecting,
                         selection,
                         confirming,
-                        shared,
                         comparing,
                         big,
                     )
@@ -2549,7 +2539,6 @@ view library_grid(
     selecting: State<Bool>,
     selection: State<List<Text>>,
     confirming: State<Bool>,
-    shared: State<Text>,
     comparing: State<Bool>,
     big: Bool,
 ) {
@@ -2587,7 +2576,6 @@ view library_grid(
                     on activate: check_picture(p)
                         .then(set(viewing, p.id))
                         .then(set(confirming, false))
-                        .then(set(shared, ""))
                         .then(set(comparing, false))
                 }
             }
@@ -2822,7 +2810,6 @@ view viewer(
     viewing: State<Text>,
     zoom: State<Float>,
     confirming: State<Bool>,
-    shared: State<Text>,
     cropping: State<Bool>,
     crop_edges: State<List<Float>>,
     comparing: State<Bool>,
@@ -2846,7 +2833,6 @@ view viewer(
                 on press: set(viewing, previous_id(lib, p))
                     .then(set(comparing, false))
                     .then(set(confirming, false))
-                    .then(set(shared, ""))
                     .then(set(cropping, false))
                     .then(set(zoom, 1.0))
             }
@@ -2862,7 +2848,6 @@ view viewer(
                 on press: set(viewing, next_id(lib, p))
                     .then(set(comparing, false))
                     .then(set(confirming, false))
-                    .then(set(shared, ""))
                     .then(set(cropping, false))
                     .then(set(zoom, 1.0))
             }
@@ -2920,7 +2905,7 @@ view viewer(
                 on press: file.save(export_photo(p), name: p.name)
             }
             ui.ToolbarButton("Share", icon: .screen_share, priority: 19) {
-                on press: copy_link(lib, p).then(set(shared, photo_link(p)))
+                on press: copy_link(lib, p)
             }
             ui.ToolbarButton("Remove", icon: .trash, key: "Delete") {
                 on press: set(confirming, true)
@@ -3017,9 +3002,6 @@ view viewer(
                 }
             }
         }
-        if shared != "" {
-            ui.Text(shared, role: .caption, secondary: true)
-        }
         details(lib, p)
     }
 }
@@ -3034,7 +3016,6 @@ view album_place(
     selecting: State<Bool>,
     selection: State<List<Text>>,
     confirming: State<Bool>,
-    shared: State<Text>,
     comparing: State<Bool>,
     big: Bool,
 ) {
@@ -3056,17 +3037,7 @@ view album_place(
                 icon: .folder,
             )
         } else {
-            library_grid(
-                lib,
-                album.id,
-                viewing,
-                selecting,
-                selection,
-                confirming,
-                shared,
-                comparing,
-                big,
-            )
+            library_grid(lib, album.id, viewing, selecting, selection, confirming, comparing, big)
         }
     }
 }
@@ -3114,7 +3085,6 @@ view person_place(
     selecting: State<Bool>,
     selection: State<List<Text>>,
     confirming: State<Bool>,
-    shared: State<Text>,
     comparing: State<Bool>,
     big: Bool,
     merging: State<Bool>,
@@ -3155,7 +3125,7 @@ view person_place(
                 }
             }
         }
-        library_grid(lib, place, viewing, selecting, selection, confirming, shared, comparing, big)
+        library_grid(lib, place, viewing, selecting, selection, confirming, comparing, big)
     }
 }
 
