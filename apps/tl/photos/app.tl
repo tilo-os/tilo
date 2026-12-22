@@ -894,6 +894,20 @@ fn day_word(day: Text) -> Text {
     day.replace(":", "-")
 }
 
+/// Read a full calendar date in the reader's locale. Keep partial dates as entered.
+fn capture_label(when: Text) -> Text {
+    let day = day_word(capture_day(when))
+    if day.len() == 10 {
+        if let date = Date.parse(day, near: Time("1970-01-01T00:00:00Z")) {
+            if date.iso() == day {
+                let year = day.slice(0, 4)
+                return std.say("{date}, {year}")
+            }
+        }
+    }
+    day
+}
+
 /// The picture a window shows for `p`: the person's edited one where they made one, else the
 /// photograph as it came.
 fn shown_picture(p: Photo) -> Text {
@@ -932,7 +946,7 @@ fn card_state(p: Photo) -> List<Text> {
     } else if p.picture_state == "unreadable" {
         [std.say("Could not open this photo")]
     } else if p.captured_at != "" {
-        [day_word(capture_day(p.captured_at))]
+        [capture_label(p.captured_at)]
     } else if p.favorite { [std.say("Favorite")] } else { [] }
 }
 
@@ -2994,7 +3008,7 @@ view viewer(
             )
         }
         if p.captured_at != "" {
-            ui.Text(day_word(capture_day(p.captured_at)), role: .caption, secondary: true)
+            ui.Text(capture_label(p.captured_at), role: .caption, secondary: true)
         }
         if not p.tags.is_empty() {
             row(gap: .related, wrap: true) {
@@ -3419,17 +3433,12 @@ view details(lib: Library, p: Photo) {
 /// A photo's own page, as search, a link or another app opens it.
 view photo(p: Photo) {
     state zoom: Float = 1.0
+    // Reserve room for the header, margins, caption and touch controls. The viewer
+    // fits the original inside this space without stretching or cutting it.
+    let width = (space.width - if space.compact { 2.5 } else { 4.0 }).clamp(10.0, 56.0)
+    let height = (space.height - 14.0).clamp(12.0, 48.0)
     ui.NavShell(content_kind: .page, title: p.name) {
         actions: {
-            ui.Button("Zoom out", icon: .minus, icon_only: true, role: .plain) {
-                on press: set(zoom, (zoom - 0.25).max(1.0))
-            }
-            ui.Button("Zoom in", icon: .plus, icon_only: true, role: .plain) {
-                on press: set(zoom, (zoom + 0.25).min(4.0))
-            }
-            ui.Button("Fit to view", icon: .maximize_2, icon_only: true, role: .plain) {
-                on press: set(zoom, 1.0)
-            }
             ui.Button(
                 if p.favorite { "Remove from favorites" } else { "Favorite" },
                 icon: .star,
@@ -3461,17 +3470,28 @@ view photo(p: Photo) {
                             ui.ImageViewer(
                                 shown_picture(p),
                                 alt: p.name,
-                                aspect: if space.compact { 1.0 } else { 1.5 },
+                                aspect: width / height,
                                 zoom: zoom,
                             )
-                        }
-                        if p.captured_at != "" {
-                            row(distribute: .center) {
-                                ui.Text(
-                                    day_word(capture_day(p.captured_at)),
-                                    role: .caption,
-                                    secondary: true,
-                                )
+                            if p.captured_at != "" {
+                                row(distribute: .center) {
+                                    ui.Text(
+                                        capture_label(p.captured_at),
+                                        role: .caption,
+                                        secondary: true,
+                                    )
+                                }
+                            }
+                            row(distribute: .center, align: .center, gap: .related, wrap: true) {
+                                ui.Button("Zoom out", icon: .minus, icon_only: true, role: .plain) {
+                                    on press: set(zoom, (zoom - 0.25).max(1.0))
+                                }
+                                ui.Button("Zoom in", icon: .plus, icon_only: true, role: .plain) {
+                                    on press: set(zoom, (zoom + 0.25).min(4.0))
+                                }
+                                ui.Button("Fit to view", icon: .maximize_2, role: .plain) {
+                                    on press: set(zoom, 1.0)
+                                }
                             }
                         }
                     }

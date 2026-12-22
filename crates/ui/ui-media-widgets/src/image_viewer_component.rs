@@ -38,9 +38,9 @@ pub struct ZoomableImage {
     shown: Shown,
     alt: Option<String>,
     viewer: Option<ImageViewer>,
-    /// The width over the height the box stands at before the picture's shape is known: the
-    /// picture's own once it is here.
+    /// The picture fits this box even after its bytes arrive.
     aspect: Option<f64>,
+    placed_aspect: Option<f64>,
     /// The zoom the view last set, so a person's scroll and drag inside the picture are not
     /// undone by the next update carrying the same value: only a changed value is applied.
     zoom: Option<f64>,
@@ -58,6 +58,7 @@ impl ZoomableImage {
             alt: None,
             viewer: None,
             aspect: None,
+            placed_aspect: None,
             zoom: None,
             rect: vello::kurbo::Rect::ZERO,
         }
@@ -167,9 +168,9 @@ impl Widget for ZoomableImage {
             .is_some_and(Widget::needs_animation_frame)
     }
 
-    /// One box at the aspect it was built at: placed once, it asks for no layout.
+    /// Only a new box shape needs layout. Panning, zooming and loading pixels do not.
     fn is_layout_dirty(&self) -> bool {
-        self.rect == vello::kurbo::Rect::ZERO
+        self.rect == vello::kurbo::Rect::ZERO || self.placed_aspect != self.aspect
     }
 
     fn build_layout(
@@ -181,7 +182,7 @@ impl Widget for ZoomableImage {
         // One leaf of its own, whether or not the picture is here: the viewer paints into the
         // rect it is given, so it never takes a percentage height of its own (which, inside a
         // scrolling page whose height is its content's, never resolves). The box takes the
-        // width it is given and stands at its aspect until the picture's shape is known.
+        // width it is given and stands at its aspect.
         let _ = theme;
         use tilo_ui_base::widget::TaffyTreeExt;
         let aspect = self.aspect.unwrap_or(4.0 / 3.0);
@@ -208,6 +209,7 @@ impl Widget for ZoomableImage {
         node: taffy::NodeId,
         origin: vello::kurbo::Point,
     ) {
+        self.placed_aspect = self.aspect;
         self.rect = tilo_ui_base::widget::layout_rect(taffy, node, origin);
         if let Some(viewer) = &mut self.viewer {
             viewer.apply_layout(taffy, node, origin);
@@ -300,6 +302,38 @@ impl Described for ZoomableImage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_the_frame_shape_reflows_but_zooming_does_not() {
+        let mut viewer = ZoomableImage::default();
+        let mut tree = taffy::TaffyTree::new();
+        let mut nodes = std::collections::HashMap::new();
+        for aspect in [1.0, 2.0] {
+            viewer.set_props(ImageViewerProps {
+                aspect: Some(aspect),
+                ..Default::default()
+            });
+            assert!(viewer.is_layout_dirty());
+            let node =
+                viewer.build_layout(&mut tree, &tilo_ui_base::theme::Theme::light(), &mut nodes);
+            tree.compute_layout(
+                node,
+                taffy::Size {
+                    width: taffy::AvailableSpace::Definite(320.0),
+                    height: taffy::AvailableSpace::MaxContent,
+                },
+            )
+            .unwrap();
+            viewer.apply_layout(&tree, node, vello::kurbo::Point::ORIGIN);
+            assert_eq!(viewer.get_rect().height(), 320.0 / aspect);
+            viewer.set_props(ImageViewerProps {
+                aspect: Some(aspect),
+                zoom: Some(2.0),
+                ..Default::default()
+            });
+            assert!(!viewer.is_layout_dirty());
+        }
+    }
 
     /// The view's zoom controls reach the picture: a viewer opens at the zoom its view set, not
     /// at the whole picture, so a view that keeps a zoom shows it from the first frame.
