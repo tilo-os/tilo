@@ -1126,8 +1126,14 @@ fn place_header(
                     && let Some(Some(rect)) = placed.get_mut(index)
                     && *rect != Rect::ZERO
                 {
-                    rect.y0 += line;
-                    rect.y1 += line;
+                    // The measured header wrapped after the initial plan. The
+                    // body gives up a line at its top and keeps its bottom edge.
+                    if moved == Part::Body(column) {
+                        rect.y0 = (rect.y0 + line).min(rect.y1);
+                    } else {
+                        rect.y0 += line;
+                        rect.y1 += line;
+                    }
                 }
             }
         }

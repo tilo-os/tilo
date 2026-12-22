@@ -1669,6 +1669,11 @@ fn a_wrapped_primary_runs_where_it_is_drawn() {
         button.width() > 0. && button.y0 >= more.y1,
         "{button:?} {more:?}"
     );
+    let body = part_rect(&h, Part::Body(Column::Content));
+    assert!(
+        body.y0 >= button.y1 && (body.y1 - 568.0).abs() <= 1.0,
+        "the body below {button:?} must still end at the window edge: {body:?}"
+    );
     assert!(!h.root::<NavShell>().test_part_hidden(primary));
     h.click_at(button.center().x, button.center().y);
     assert!(opened.get());
