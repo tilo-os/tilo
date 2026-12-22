@@ -899,15 +899,21 @@ tilo_test_env::scenario! {
     {
         use crate::setup::staging::probe::Blocker;
         use tilo_ui_base::theme::Theme;
-        for (blockers, theme, name) in [
-            (vec![], Theme::light(), "check-light"),
-            (vec![Blocker::SecureBootOn, Blocker::Hibernation], Theme::dark(), "check-dark"),
+        // A missing processor name must not make a Surface eligible for
+        // internal installation, even when the host checks all pass.
+        let dell = ("Dell", "XPS 13 9345", "Snapdragon X Elite");
+        let surface = ("Microsoft Corporation", "Surface Pro 11 (LCD)", "LCD");
+        let dedicated = "installer-preview-target-dedicated-media";
+        for ((vendor, model, variant), reason, blockers, theme, name) in [
+            (surface, "installer-preview-target-snapdragon", vec![], Theme::light(), "surface-lcd"),
+            (dell, dedicated, vec![], Theme::light(), "check-light"),
+            (dell, dedicated, vec![Blocker::SecureBootOn, Blocker::Hibernation], Theme::dark(), "check-dark"),
         ] {
             let fakes = install_flow::tests::Fakes::new(blockers);
             let mut fixture = guarded(Handoff::Check, fakes, HostOs::Windows);
             let mut runtime = fixture.fakes.runtime();
-            runtime.support_report = Arc::new(|| {
-                let mut report = hardware_report::SupportReport::declared_model("Dell", "XPS 13 9345", "Snapdragon X Elite").unwrap();
+            runtime.support_report = Arc::new(move || {
+                let mut report = hardware_report::SupportReport::declared_model(vendor, model, variant).unwrap();
                 report.identity.source = hardware_report::ReportSource::LocalScan;
                 report.architecture = Some("aarch64".into());
                 report
@@ -918,7 +924,7 @@ tilo_test_env::scenario! {
             wait_for(setup, "the host scan finished", |s| s.support_report.is_some());
             assert!(!setup.check_ready());
             assert!(!setup.internal_install.offers_full_os());
-            assert_eq!(setup.internal_readiness_text(), t("installer-preview-target-dedicated-media"));
+            assert_eq!(setup.internal_readiness_text(), t(reason));
             let actions = setup.internal_projection().availability;
             assert!(!actions.install && !actions.firmware_settings && !actions.disable_fast_startup);
             let root = composition(setup);

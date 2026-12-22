@@ -614,6 +614,8 @@ tilo_test_env::scenario! {
         assert_eq!(setup.target.blocking_reason(), Some("installer-preview-target-snapdragon"));
         setup.target.set_fields("Microsoft", "Surface Laptop 7", "Intel", "", "");
         assert!(setup.target.ready());
+        setup.target.set_fields("Lenovo", "ThinkPad T14s Gen 6", "Intel", "", "");
+        assert!(setup.target.ready());
         setup.target.set_fields("HP", "EliteBook Ultra G1i", "Intel", "", "");
         assert!(setup.target.ready());
         setup.target.set_fields("Acer", "Swift 14 AI SF14-51", "Intel", "", "");
@@ -686,6 +688,10 @@ tilo_test_env::scenario! {
             ("SAMSUNG ELECTRONICS CO., LTD.", "960XMA", "", "installer-preview-target-snapdragon"),
             ("Samsung", "NP960XMB-KB1UK", "", "installer-preview-target-snapdragon"),
             ("Microsoft Corporation", "Surface Laptop, 7th Edition", "", "installer-preview-target-snapdragon"),
+            ("Microsoft", "Surface Pro 11 (LCD)", "", "installer-preview-target-snapdragon"),
+            ("Microsoft Corporation", "Microsoft Surface Laptop 7 (13.8″)", "", "installer-preview-target-snapdragon"),
+            ("Microsoft", "Surface Pro, 11th Edition", "", "installer-preview-target-snapdragon"),
+            ("Lenovo", "ThinkPad T14s Gen 6 (21N1, OLED)", "", "installer-preview-target-snapdragon"),
             ("Microsoft", "Surface Pro 11", "", "installer-preview-target-snapdragon"),
             ("Dell Inc.", "XPS 13 9345", "OLED", "installer-preview-target-payload-missing"),
             ("Lenovo", "21N1", "Snapdragon X", "installer-preview-target-payload-missing"),
