@@ -2042,12 +2042,15 @@ html, body {
 }
 .w-btn.tile .w-dot, .w-edge-cell .w-dot { width: 10px; height: 10px; }
 /* Counts and dots follow the corner without growing into the artwork.
-   Limit the resting count to 18px even on a magnified shelf. */
+   Use the tile's zoom on every edge. Only floating desktop lanes
+   declare a shared scale, and a full taskbar can reach 200% too. */
 .w-magnify.tiled > .w-btn.tile > :is(.w-badge, .w-dot) {
   inset-block-start: -2px; inset-inline-end: -2px;
-  transform-origin: 70% 30%;
-  &:dir(rtl) { transform-origin: 30% 30%; }
-  transform: scale(calc(min(1, 1.125 / var(--dock-scale, 1)) / (1 + var(--dock-lift, 0))));
+  transform-origin: 85% 15%;
+  &:dir(rtl) { transform-origin: 15% 15%; }
+  &.w-dot { transform-origin: center; }
+  --badge-scale: calc(min(1, 1.125 / var(--edge-zoom, 1)) / (1 + var(--dock-lift, 0)));
+  transform: scale(var(--badge-scale));
   pointer-events: none;
 }
 /* Forced colours flatten a dot into its button and remove the halo
@@ -8061,6 +8064,14 @@ dialog.w-emoji-pane {
     &::before, & > .w-btn.tile > :is(.tile-mark, .tilo-glyph) {
       transform: translate(calc(var(--rise-x, 0) * var(--art-rise)), calc(var(--rise-y, -1) * var(--art-rise)))
         scale(calc(1 - var(--clearance-factor)));
+    }
+    /* Follow the inset corner and the lift together. Keep translate
+       available for the launch and press animations. */
+    & > .w-btn.tile > :is(.w-badge, .w-dot) {
+      --inward: -1;
+      &:dir(rtl) { --inward: 1; }
+      transform: translate(calc((var(--rise-x, 0) + var(--inward)) * var(--art-rise)),
+        calc((var(--rise-y, -1) + 1) * var(--art-rise))) scale(var(--badge-scale));
     }
     /* The full-size button wash would leave a second silhouette. */
     & > .w-btn.tile:is(:hover,:active):enabled { background: transparent; }
