@@ -107,6 +107,47 @@ class HardwareProfileTest(unittest.TestCase):
         subprocess.run([sys.executable, SCRIPT, "--check-export",
                         "--profile", profile, "--firmware-dir", staged], check=True)
 
+    def test_collector_resolves_multiple_driver_conflicts_in_one_retry(self):
+        profile = "x1e80100-dell-latitude-7455"
+        collector = stage_board_firmware.make_collector(profile, self.work)
+        staged = self.work / profile
+        run = [sys.executable, "-I", collector]
+        old = self.firmware / "previous release"
+        audio = self.firmware / "audio"
+        other = self.firmware / "other"
+        for folder in (old, audio, other):
+            folder.mkdir()
+        for name in NAMES:
+            target = audio if name in ("qcadsp8380.mbn", "adsp_dtbs.elf") else other
+            (self.firmware / name).rename(target / name)
+        for name in ("adsp_dtbs.elf", "cdsp_dtbs.elf"):
+            (old / name).write_bytes(b"obsolete")
+        (old / "private.inf").write_bytes(b"unrelated")
+
+        result = subprocess.run([*run, "--source", self.firmware], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        for name in ("adsp_dtbs.elf", "cdsp_dtbs.elf"):
+            self.assertIn(f"choose one driver revision for {name}", result.stderr)
+        for folder in (audio, other, old):
+            self.assertIn(str(folder), result.stderr)
+        self.assertNotIn("private.inf", result.stderr)
+        self.assertFalse(staged.exists())
+
+        selected = [*run, "--source", audio, "--source", other]
+        image = "qcadsp8380.mbn"
+        (audio / image).rename(other / image)
+        result = subprocess.run(selected, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("both qcadsp8380.mbn and adsp_dtbs.elf", result.stderr)
+        self.assertFalse(staged.exists())
+
+        (other / image).rename(audio / image)
+        subprocess.run(selected, check=True)
+        manifest = json.loads((staged / "manifest.json").read_text())
+        self.assertEqual(manifest, {**self.manifest, "profile": profile})
+        subprocess.run([sys.executable, SCRIPT, "--check-export",
+                        "--profile", profile, "--firmware-dir", staged], check=True)
+
     def test_collector_fails_without_publishing_a_partial_folder(self):
         profile = "x1e80100-asus-vivobook-s15"
         tool = SCRIPT.parent / "stage_board_firmware.py"
