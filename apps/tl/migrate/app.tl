@@ -690,34 +690,79 @@ view migration_body(g: Migration) {
                     } else {
                         ui.Icon(.triangle_alert, size: .large, tone: .warning)
                     }
-                    stack(fill, gap: .tight) {
+                    stack(fill) {
                         text(
                             if g.unreadable.is_empty() {
                                 "Import complete"
                             } else { "Some items couldn’t be imported" },
                             role: .title,
                         )
-                        let brought = brought_said(g)
-                        if brought != "" {
-                            text(brought, secondary: true)
-                        }
-                    }
-                }
-                if g.already_there > 0 {
-                    text("{g.already_there} already here", secondary: true)
-                }
-                row(gap: .related, align: .center, wrap: true) {
-                    if g.source == "browsers" and not g.brought.is_empty() {
-                        ui.Button("Open Browser", icon: .globe, role: .primary) {
-                            on press: session.open_app(app: "so.tilo.browser")
-                        }
                     }
                     ui.Button(
                         "Import details",
-                        icon: if details { .chevron_down } else { .chevron_right },
+                        icon: if details { .chevron_up } else { .chevron_down },
+                        icon_only: true,
                         role: .plain,
                     ) {
                         on press: set(details, not details)
+                    }
+                }
+                // A drive can hold both files and browser profiles. Link each
+                // result to the app that received it, even on a partial import.
+                stack(gap: .tight) {
+                    let open_browser = session.open_app(app: "so.tilo.browser")
+                    for c in g.brought {
+                        if c.kind == "files" {
+                            ui.ListRow(
+                                "Files",
+                                icon: .folder,
+                                meta: "{c.count}",
+                                mark: .arrow_up_right,
+                            ) {
+                                on activate: session.open_app(app: "so.tilo.file-explorer")
+                            }
+                        } else if c.kind == "bookmarks" {
+                            ui.ListRow(
+                                "Bookmarks",
+                                icon: .bookmark,
+                                meta: "{c.count}",
+                                mark: .arrow_up_right,
+                            ) {
+                                on activate: open_browser
+                            }
+                        } else if c.kind == "pages of history" {
+                            ui.ListRow(
+                                "Pages visited",
+                                icon: .history,
+                                meta: "{c.count}",
+                                mark: .arrow_up_right,
+                            ) {
+                                on activate: open_browser
+                            }
+                        } else if c.kind == "sign-ins" {
+                            ui.ListRow(
+                                "Website sign-ins",
+                                icon: .globe,
+                                meta: "{c.count}",
+                                mark: .arrow_up_right,
+                            ) {
+                                on activate: open_browser
+                            }
+                        } else if c.kind == "passwords" {
+                            ui.ListRow(
+                                "Passwords",
+                                icon: .key,
+                                meta: "{c.count}",
+                                mark: .arrow_up_right,
+                            ) {
+                                on activate: session.open_app(app: "so.tilo.passwords")
+                            }
+                        } else {
+                            text("{c.count} {c.kind}", secondary: true)
+                        }
+                    }
+                    if g.already_there > 0 {
+                        text("{g.already_there} already here", secondary: true)
                     }
                 }
                 if details {
@@ -838,8 +883,8 @@ view account_to_connect(x: Item) {
                 on activate: session.open_app(app: "so.tilo.music")
             }
         } else if x.key.ends_with("/discord") {
-            ui.ListRow(x.title, secondary: "Open Browser", icon: .globe, mark: .arrow_up_right) {
-                on activate: session.open_app(app: "so.tilo.browser")
+            ui.ListRow(x.title, secondary: "Open Discord", icon: .discord, mark: .arrow_up_right) {
+                on activate: session.open_app(app: "so.tilo.discord")
             }
         } else if added {
             ui.ListRow(address, icon: .circle_check) {
