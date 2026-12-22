@@ -5712,11 +5712,13 @@ test('a second dock activation lifts from the visible return without stacking or
   assert.ok(samples[2].lift > samples[1].lift + 1);
   assert.ok(Math.abs(samples[2].lift - samples[3].lift) < .05);
   assert.deepEqual(await tab.evaluate('window.dockClicks'), ['app0', 'app0', 'app0']);
+  // A frame can arrive before Chromium dispatches the preference change.
+  await tab.evaluate(`matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', () => {
+    document.body.dataset.motionChanged = 'yes';
+  }, {once:true})`);
   await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
-  // Cancelling compositor animations need not mutate the DOM.
-  assert.equal(await tab.evaluate(`new Promise(resolve => requestAnimationFrame(() => {
-    resolve(document.querySelector('.w-magnify').getAnimations({subtree:true}).length);
-  }))`), 0);
+  await tab.waitFor("document.body.dataset.motionChanged === 'yes'");
+  assert.equal(await tab.evaluate(`document.querySelector('.w-magnify').getAnimations({subtree:true}).length`), 0);
 });
 
 test('the compact shelf fits pins and a running app at both ends without losing touch targets', async t => {
