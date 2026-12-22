@@ -817,7 +817,7 @@ impl DatePicker {
         }
     }
 
-    /// The 7×6 day cells: selection fill, today ring and day-number text.
+    /// The day grid, with its moving selection and event marks.
     /// Split out of `draw` to keep that function readable.
     fn draw_day_grid(
         &mut self,
@@ -835,64 +835,23 @@ impl DatePicker {
         let (vy, vm) = self.month_view;
         let chosen_at = self.follow_disc(theme.motion());
 
-        // The chosen day's disc first, where it stands this frame, under every day's number.
-        if let (Some(at), Some((_, cell))) = (
-            chosen_at,
-            self.day_rects.iter().find(|(day, _)| *day == self.selected),
-        ) {
-            let disc = day_disc(*cell);
+        let chosen = chosen_at.and_then(|at| {
+            let (_, cell) = self
+                .day_rects
+                .iter()
+                .find(|(day, _)| *day == self.selected)?;
+            Some(vello::kurbo::Circle::new(at, day_disc(*cell).radius))
+        });
+        let moving = self.disc_moving();
+        let draw_disc = |scene: &mut Scene, disc: &vello::kurbo::Circle| {
             scene.fill(
                 vello::peniko::Fill::NonZero,
                 transform,
                 tokens.colors.intent.accent,
                 None,
-                &vello::kurbo::Circle::new(at, disc.radius),
+                disc,
             );
-        }
-        for (date, cell_rect) in &self.day_rects {
-            let is_in_view_month = date.year() == vy && date.month() == vm;
-            let disc = day_disc(*cell_rect);
-            // A day's number reads on the disc once the disc has reached it.
-            let is_selected = *date == self.selected
-                && chosen_at.is_none_or(|at| at.distance(disc.center) < disc.radius / 2.0);
-            let is_today = *date == today && is_in_view_month;
-
-            if self.hovered == Some(*date) && !is_selected {
-                scene.fill(
-                    vello::peniko::Fill::NonZero,
-                    transform,
-                    tokens.colors.lift_on(tokens.colors.surfaces.raised, 0.5),
-                    None,
-                    &disc,
-                );
-            }
-
-            let day_str = date.day().to_string();
-            // Today is told by its number in your colour, never by a ring that reads as focus.
-            let color = if is_selected {
-                tokens.colors.intent.on_accent
-            } else if is_today {
-                tokens.colors.intent.accent_ink
-            } else if is_in_view_month {
-                text_color
-            } else {
-                dim_color
-            };
-            let (tw, th) = text_renderer.measure_style(&day_str, None, &text_style);
-            let tx = cell_rect.center().x - f64::from(tw) / 2.0;
-            let ty = centered_text_top(cell_rect.y0, cell_rect.height(), f64::from(th));
-            if self.marked.contains(date) {
-                let r = (cell_rect.height().min(cell_rect.width()) * 0.06).max(1.5);
-                let dot = vello::kurbo::Circle::new(
-                    Point::new(
-                        cell_rect.center().x,
-                        (ty + f64::from(th) + r + 1.0).min(cell_rect.y1 - r - 1.0),
-                    ),
-                    r,
-                );
-                scene.fill(vello::peniko::Fill::NonZero, transform, color, None, &dot);
-            }
-            if self.navigator && self.is_focused && is_selected {
+            if self.navigator && self.is_focused {
                 scene.stroke(
                     &Stroke::new(2.0),
                     transform,
@@ -901,14 +860,72 @@ impl DatePicker {
                     &vello::kurbo::Circle::new(disc.center, disc.radius + 1.0),
                 );
             }
+        };
+        let mut label = |scene: &mut Scene, date: Date, cell: Rect, color| {
+            let day = date.day().to_string();
+            let (tw, th) = text_renderer.measure_style(&day, None, &text_style);
+            let tx = cell.center().x - f64::from(tw) / 2.0;
+            let mut ty = centered_text_top(cell.y0, cell.height(), f64::from(th));
+            // Reserve the same baseline across the month. Leave a clear rim
+            // below the mark even inside a narrow navigator's selection.
+            if self.navigator || !self.marked.is_empty() {
+                let side = cell.height().min(cell.width());
+                ty -= side / 16.0;
+                if self.marked.contains(&date) {
+                    let dot = vello::kurbo::Circle::new(
+                        cell.center() + Vec2::new(0.0, side * 0.25),
+                        (side * 0.06).max(1.5),
+                    );
+                    scene.fill(vello::peniko::Fill::NonZero, transform, color, None, &dot);
+                }
+            }
             text_renderer.draw_style(
                 scene,
-                &day_str,
+                &day,
                 color,
                 transform.pre_translate(Vec2::new(tx, ty)),
                 None,
                 &text_style,
             );
+        };
+        for &(date, cell) in &self.day_rects {
+            let in_month = date.year() == vy && date.month() == vm;
+            if self.hovered == Some(date) && date != self.selected {
+                scene.fill(
+                    vello::peniko::Fill::NonZero,
+                    transform,
+                    tokens.colors.lift_on(tokens.colors.surfaces.raised, 0.5),
+                    None,
+                    &day_disc(cell),
+                );
+            }
+            let color = if date == self.selected
+                && !moving
+                && let Some(disc) = chosen
+            {
+                draw_disc(scene, &disc);
+                tokens.colors.intent.on_accent
+            } else if date == today && in_month {
+                tokens.colors.intent.accent_ink
+            } else if in_month {
+                text_color
+            } else {
+                dim_color
+            };
+            label(scene, date, cell, color);
+        }
+        // In flight the disc can straddle numbers or pass over other weeks.
+        // Repaint only the covered ink, above hover and in the disc's colour.
+        if moving && let Some(disc) = chosen {
+            draw_disc(scene, &disc);
+            scene.push_clip_layer(vello::peniko::Fill::NonZero, transform, &disc);
+            let bounds = disc.bounding_box();
+            for &(date, cell) in &self.day_rects {
+                if cell.intersect(bounds).area() > 0.0 {
+                    label(scene, date, cell, tokens.colors.intent.on_accent);
+                }
+            }
+            scene.pop_layer();
         }
     }
 }

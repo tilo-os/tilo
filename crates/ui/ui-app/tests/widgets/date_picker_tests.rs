@@ -266,6 +266,38 @@ tilo_test_env::scenario! {
         let _ = app.targets();
     }
 
+    phase the_first_event_marks_the_selected_day_without_moving_the_numbers;
+    {
+        let day = Date::new(2026, 6, 30).unwrap();
+        for (width, theme) in [(168u32, Theme::dark()), (224, Theme::light())] {
+            let picker = DatePicker::new(day).navigator();
+            let mut host = Driver::for_root(
+                tilo_ui_app::State::new(),
+                picker,
+                (width, 300),
+                theme,
+            );
+            let cell = host.root::<DatePicker>().test_day_rects().iter()
+                .find(|(date, _)| *date == day).unwrap().1;
+            let before = host.render_rgba();
+            host.root_mut::<DatePicker>().set_marked([day]);
+            host.poll_frame().unwrap();
+            let after = host.render_rgba();
+            let mut changed = 0;
+            for (index, (a, b)) in before.chunks_exact(4).zip(after.chunks_exact(4)).enumerate() {
+                if a == b {
+                    continue;
+                }
+                let index = u32::try_from(index).unwrap();
+                let point = Point::new(f64::from(index % width) + 0.5, f64::from(index / width) + 0.5);
+                assert!(cell.contains(point) && point.y > cell.center().y,
+                    "adding one event displaced other ink at {point:?} in {cell:?}");
+                changed += 1;
+            }
+            assert!(changed >= 4, "the selected day must still show its event");
+        }
+    }
+
     phase a_described_navigator_fits_both_arrows_and_every_day_in_a_sidebar;
     {
         let props = DatePickerProps {
