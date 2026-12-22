@@ -5869,11 +5869,18 @@ function dockMotion(surface, followDock) {
       waves.delete(run);
       if (active === wave) active = null;
     }
+    // A late frame may still be queued for the old direction. Count
+    // only the time since the reversal, starting at the painted height.
+    function setLeaving(next) {
+      if (leaving === next) return;
+      leaving = next;
+      if (frame) lastTime = win.performance.now();
+    }
     function leave() {
       if (!strength) return stop();
       raise(null);
       pointer = null;
-      leaving = true;
+      setLeaving(true);
       schedule();
     }
     // Same compact, twice-differentiable curve as Magnify::target.
@@ -6424,7 +6431,7 @@ function dockMotion(surface, followDock) {
         aimJump(event, next);
         pointer = next;
       }
-      leaving = false;
+      setLeaving(false);
       if (fresh) refreshLane();
       if (fixed) {
         if (raised) schedule();

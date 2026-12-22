@@ -5126,6 +5126,9 @@ test('a fast crossing between docks lets both shelves move and reverse from the 
       const full = tick(250);
       const entering = cross(bottom, side);
       const midway = tick(22);
+      // No frame painted while the main thread was busy. Both shelves
+      // reverse just before it can paint again.
+      now += 240;
       const reversing = cross(side, bottom);
       let slotReads = 0;
       for (const layer of lanes[0].querySelectorAll('.w-layer')) {
@@ -5149,7 +5152,8 @@ test('a fast crossing between docks lets both shelves move and reverse from the 
   assert.deepEqual(entering, full);
   assert.ok(full[0] > midway[0] && midway[0] > rest[0] && midway[1] > rest[1]);
   assert.deepEqual(reversing, midway);
-  assert.ok(returning[0] > midway[0] && returning[1] < midway[1]);
+  assert.ok(returning[0] > midway[0] && returning[0] < full[0]);
+  assert.ok(returning[1] < midway[1] && returning[1] > rest[1]);
   assert.deepEqual(settled, full);
   assert.equal(samples.slotReads, 0);
   assert.deepEqual(blurred, rest);
