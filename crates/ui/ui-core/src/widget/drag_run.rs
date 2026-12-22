@@ -599,6 +599,14 @@ impl DragRun {
                 // on one ground, ruled apart, each with a grip at its trailing end that says it
                 // moves. A column of tiles (a dock on a side edge) stays loose.
                 let list = self.is_list();
+                // In a ruled list the space between rows belongs to the
+                // draggable target. Keep the default padding unless the
+                // caller asks for a tighter stack.
+                let inset = if self.gap == Rhythm::Tight {
+                    Rhythm::Tight
+                } else {
+                    Rhythm::Related
+                };
                 let mut column = if list {
                     FlexStack::stack().gap(Rhythm::None).padding(Rhythm::Tight)
                 } else {
@@ -618,7 +626,7 @@ impl DragRun {
                         column = column.push(Box::new(
                             FlexRow::row()
                                 .gap(Rhythm::Related)
-                                .padding(Rhythm::Related)
+                                .padding(inset)
                                 .align(Align::Center)
                                 .push_fit(view, crate::widget::arrange::Fit::fill(1.0))
                                 .push(Box::new(

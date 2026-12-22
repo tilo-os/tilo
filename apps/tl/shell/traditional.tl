@@ -865,9 +865,7 @@ view traditional_bar() {
                         }
                     }
                 } else if part.kind == .spacer {
-                    if s.bar_parts.find(i -> i.kind == .spacer and i.shown) == .some(part) {
-                        spacer
-                    }
+                    spacer
                 } else if part.kind == .people {
                     if room == .roomy {
                         people_button(hide_faces: false)

@@ -461,7 +461,6 @@ view edit_bar(s: Shell) {
         }
     }
     showing_options(s, bar: true)
-    bar_parts(s)
 }
 
 /// Keep every app in place as the person pins and unpins it. The live
@@ -854,6 +853,7 @@ view desktop_editor(
 ) {
     // Keep the inspector's place when moving it to the other side of the screen.
     state dock_page: Int = 0
+    state bar_page: Int = 0
     state preview_shortcut: Text = ""
     let wide = not compact and room >= 1060.0
     // Tall tablets use touch-sized controls. Allow the last visibility
@@ -893,6 +893,7 @@ view desktop_editor(
                 previewing,
                 preview_shortcut,
                 dock_page,
+                bar_page,
                 low,
             )
         }
@@ -911,12 +912,23 @@ view desktop_editor(
                 previewing,
                 preview_shortcut,
                 dock_page,
+                bar_page,
                 low,
             )
         }
     } else if not wide {
         stack(at: if low { .bottom } else { .center }) {
-            edit_panel(s, compact, viewport, width, previewing, preview_shortcut, dock_page, low)
+            edit_panel(
+                s,
+                compact,
+                viewport,
+                width,
+                previewing,
+                preview_shortcut,
+                dock_page,
+                bar_page,
+                low,
+            )
         }
     } else {
         // Leave the edge drop lane clear, including when a handle other
@@ -941,6 +953,7 @@ view desktop_editor(
                     previewing,
                     preview_shortcut,
                     dock_page,
+                    bar_page,
                     low,
                 )
                 if not left {
@@ -970,6 +983,7 @@ view edit_panel(
     previewing: State<Text>,
     preview_shortcut: State<Text>,
     dock_page: State<Int>,
+    bar_page: State<Int>,
     low: Bool,
 ) {
     state preview_picker: Bool = false
@@ -1012,7 +1026,7 @@ view edit_panel(
     // Keep the filter above the scrolling cards. Use the unfiltered count
     // so the inspector stays put when there is a single match.
     let filterable = choosing and device.apps.installed.len() + 1 > columns * 3
-    let room = if desktop or compact and dock_selected and picked == .none {
+    let room = if desktop or compact and (s.editing == "bar" or dock_selected and picked == .none) {
         (available - 44.0).max(100.0)
     } else { available }
     // Size the extra dock inspector for the longest of its three pages.
@@ -1235,6 +1249,12 @@ view edit_panel(
                                     )
                                 }
                             }
+                        } else if s.editing == "bar" {
+                            ui.ViewTabs(label: "Top bar", selected: bar_page) {
+                                ui.Segment("Style")
+                                ui.Segment("Items")
+                                on change(i): set(bar_page, i)
+                            }
                         } else if dock_selected and picked == .none {
                             ui.ViewTabs(label: "Dock", selected: dock_page) {
                                 ui.Segment("Style")
@@ -1251,6 +1271,8 @@ view edit_panel(
                                     "{s.editing}/apps"
                                 } else if dock_selected {
                                     "{s.editing}/{dock_page}/{s.editing_shortcut}"
+                                } else if s.editing == "bar" {
+                                    "bar/{bar_page}"
                                 } else { s.editing },
                                 motion: .brisk,
                                 fill,
@@ -1276,7 +1298,11 @@ view edit_panel(
                                         } else if s.editing == "windows" {
                                             edit_windows(s, width)
                                         } else if s.editing == "bar" {
-                                            edit_bar(s)
+                                            if bar_page == 0 {
+                                                edit_bar(s)
+                                            } else {
+                                                bar_parts(s, inspector: true)
+                                            }
                                         } else {
                                             if dock_page == 0 {
                                                 ui.ToggleGroup(caption: "Dock edge", fill: true) {

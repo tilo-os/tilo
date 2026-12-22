@@ -328,6 +328,9 @@ d-vglzmkiy = Das Ein/Aus-Teil entfernen
 d-g7yuomid = Das Aufgaben-Teil entfernen
     .doc = Eine Shell, die das zurückgezogene Teil `tasks` behielt, verliert es: was ein Agent tut, ist der Zug einer Unterhaltung, den Chat zeigt, also hat die Leiste keinen Haufen laufender Aufgaben.
 
+d-m2fejilx = Abstände der Leiste beibehalten
+    .doc = Behält die ursprünglichen Abstände der Schreibtischleiste bei.
+
 d-gqoxv77q = Notizbuchsymbol für Notizen
     .doc = Angeheftete Verknüpfungen zu Notizen erhalten das neue Notizbuchsymbol, wenn sie noch das alte Standardsymbol verwenden.
 
@@ -811,15 +814,11 @@ d-grqdyggg = Einstellungen der Shell
     .w-material = Ausführung
     .w-when-it-shows = Sichtbarkeit
     .w-size = Größe
+    .w-parts-in-order = Reihenfolge der Elemente
     .w-dock = Dock
     .w-show-the-dock = Das Dock zeigen
 
-d-p7ismolp = Leistenteile
-    .w-parts-in-order = Teile, in Reihenfolge
-
 d-6phinc3w = Teilzeile
-    .w-shown = Gezeigt
-    .w-hidden = Verborgen
 
 d-e25dashr = Dockeinstellungen
 
@@ -1463,6 +1462,7 @@ d-fcxy4mu5 = Shell-Ansicht
     .w-clear-filter = Filter löschen
     .w-done = Fertig
     .w-top-bar = Obere Leiste
+    .w-parts-in-order = Reihenfolge der Elemente
     .w-dock = Dock
     .w-dock-edge = Dock-Kante
 

@@ -528,9 +528,18 @@ view dock_size_options(s: Shell, extra: Option<ExtraDock> = .none, caption: Opti
 }
 
 /// The bar's parts, in the person's order, each shown or hidden, drag-reorderable in place.
-view bar_parts(s: Shell) {
-    section("Parts, in order") {
-        ui.DragRun(axis: .vertical, align: .stretch) {
+view bar_parts(s: Shell, inspector: Bool = false) {
+    let title = std.say("Parts, in order")
+    stack(gap: .related) {
+        if not inspector {
+            ui.Text(title, role: .heading)
+        }
+        ui.DragRun(
+            name: title,
+            axis: .vertical,
+            align: .stretch,
+            gap: if inspector and not space.compact { .tight } else { .related },
+        ) {
             on drop(moved: BarPart, at: Int): place_part(s, moved, at)
             for part in s.bar_parts {
                 ui.DragItem(part, title: part_name(part.kind)) {
@@ -538,23 +547,20 @@ view bar_parts(s: Shell) {
                 }
             }
         }
-        row(gap: .related) {
-            if s.bar_parts.any(p -> p.kind == BarPartKind.app_menu) {
-                button(hide_app_menus(s))
-            } else {
-                button(show_app_menus(s))
-            }
+        // Once added, app menus use the same visibility control as
+        // every other part so restoring them preserves their position.
+        if not s.bar_parts.any(p -> p.kind == BarPartKind.app_menu) {
+            button(show_app_menus(s))
         }
     }
 }
 
-/// One bar part in the settings: its glyph, its name, and whether it shows.
+/// The drag handle moves the part. Its named switch controls visibility.
 view part_row(s: Shell, part: BarPart) {
-    ui.ListRow(part_name(part.kind), icon: part.kind.icon(), selected: part.shown) {
-        trailing: {
-            ui.Button(if part.shown { "Shown" } else { "Hidden" }, toggled: part.shown) {
-                on press: show_part(s, part, not part.shown)
-            }
+    row(align: .center, gap: .related) {
+        ui.Icon(part.kind.icon(), secondary: true)
+        ui.Toggle(shown: part.shown, label: part_name(part.kind), fill) {
+            on check(on): show_part(s, part, on)
         }
     }
 }

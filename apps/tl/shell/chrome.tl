@@ -311,6 +311,16 @@ migration action drop_the_tasks_part(s: Shell) {
     s.bar_parts.remove_where(p -> p.kind == BarPartKind.tasks)
 }
 
+/// Keep the desktop bar's original spacing. Earlier versions showed only the first enabled gap.
+migration action preserve_bar_spacing(s: Shell) {
+    if bar_is_traditional(s) {
+        let gaps = s.bar_parts.filter(p -> p.kind == .spacer and p.shown)
+        if let second = gaps.at(1) {
+            second.shown = false
+        }
+    }
+}
+
 /// Give pinned Notes shortcuts the new notebook icon if they still use the old default.
 migration action notes_notebook(s: Shell) {
     for item in s.dock_items {
@@ -398,6 +408,15 @@ action apply(s: Shell, layout: ChromePreset) (icon: .layout_grid, label: "Use th
     // strip controls remain available in the same editor as every other part.
     let desktop = layout == .macos or layout == .windows_desktop
     if desktop or bar_is_traditional(s) {
+        // A desktop starts with the clock in the trailing group. Turning
+        // on the second gap lets the clock sit between two flexible spaces.
+        let gaps = s.bar_parts.filter(p -> p.kind == .spacer)
+        if let first = gaps.first() {
+            first.shown = true
+        }
+        if let second = gaps.at(1) {
+            second.shown = not desktop
+        }
         if let workspace = s.bar_parts.find(p -> p.kind == .workspace) {
             workspace.shown = not desktop
         }

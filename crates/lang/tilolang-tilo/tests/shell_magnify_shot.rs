@@ -1747,6 +1747,91 @@ fn check_inspector(pixels: &[u8]) {
     assert!(edges < 20, "{edges} sharp edges behind the inspector");
 }
 
+#[test]
+fn editing_bar_items_keeps_the_dock_page_and_updates_the_live_menus() {
+    for (name, theme) in [
+        ("light", tilo_ui_base::Theme::light()),
+        ("dark", tilo_ui_base::Theme::dark()),
+    ] {
+        let mut shell = StagedWindow::staged("editing the desktop", (1280, 800), theme);
+        settle(&mut shell);
+        let select = |shell: &mut StagedWindow, bottom| {
+            let grip = editor_grip(shell.harness.root_widget(), bottom).expect("editor handle");
+            shell.harness.click_at(grip.x, grip.y);
+            shell.exchange();
+            settle(shell);
+        };
+        let toggle = |shell: &mut StagedWindow, part: &str| {
+            // The retained switch owns the bounds of its accessible name.
+            let snapshot = shell.harness.inspection();
+            let [x, y, w, h] = snapshot
+                .root
+                .nodes()
+                .into_iter()
+                .filter(|node| {
+                    node.semantics.as_ref().and_then(|a| a.name.as_deref()) == Some(part)
+                })
+                .max_by(|a, b| a.rect[1].total_cmp(&b.rect[1]))
+                .expect("bar switch")
+                .rect;
+            assert!(w > 32.0 && h > 20.0 && y + h < 680.0, "{x},{y} {w}x{h}");
+            shell.harness.click_at(x + w - 18.0, y + h / 2.0);
+            shell.exchange();
+            settle(shell);
+        };
+        let menus = |shell: &StagedWindow| {
+            shell.accessible().iter().any(|node| {
+                node.name.as_deref() == Some("File") && node.bounds.is_some_and(|b| b.y0 < 60.0)
+            })
+        };
+        select(&mut shell, false);
+        assert!(
+            shell.shows("Bar edge") && menus(&shell),
+            "{:?}",
+            shell.said()
+        );
+        let out = captures();
+        std::fs::create_dir_all(&out).expect("captures");
+        shell
+            .harness
+            .render_png(&out.join(format!("editor-bar-style-{name}.png")));
+        shell.press("Items");
+        settle(&mut shell);
+        assert!(!shell.shows("Bar edge") && shell.shows("App menus"));
+        shell
+            .harness
+            .render_png(&out.join(format!("editor-bar-items-{name}.png")));
+        let clock = |shell: &StagedWindow| {
+            let snapshot = shell.harness.inspection();
+            snapshot
+                .root
+                .nodes()
+                .into_iter()
+                .find_map(|node| {
+                    let access = node.semantics.as_ref()?;
+                    access.nodes().into_iter().find_map(|part| {
+                        (part.name.as_deref() == Some("4:28 PM"))
+                            .then(|| part.bounds.map_or(node.rect[0], |rect| rect.x0))
+                    })
+                })
+                .expect("live clock")
+        };
+        let right = clock(&shell);
+        toggle(&mut shell, "Gap");
+        assert!(clock(&shell) < right - 100.0);
+        toggle(&mut shell, "Gap");
+        assert!((clock(&shell) - right).abs() < 1.0);
+        toggle(&mut shell, "App menus");
+        assert!(!menus(&shell), "{:?}", shell.said());
+        select(&mut shell, true);
+        assert!(shell.shows("Dock edge"));
+        select(&mut shell, false);
+        assert!(shell.shows("App menus"));
+        toggle(&mut shell, "App menus");
+        assert!(menus(&shell));
+    }
+}
+
 /// The inspector leaves the right edge free for drop destinations.
 /// Escape clears the guides without moving the selected dock.
 #[test]
