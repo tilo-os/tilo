@@ -59,9 +59,28 @@ pub(super) struct Groups {
     /// Only actively turning disclosures need a clock. Reversing a fold
     /// reuses its spring, even if the rows have already been remounted.
     turns: HashMap<String, MotionValue<f64>>,
+    pub(super) branches: HashMap<ListKey, MotionValue<f64>>,
     pub(super) turn_damage: Vec<Rect>,
     /// The band height the last theme asks, in logical pixels.
     pub height: f64,
+}
+
+/// Both section and row disclosures reverse from their current angle.
+pub(super) fn turn<K: Eq + std::hash::Hash>(
+    turns: &mut HashMap<K, MotionValue<f64>>,
+    key: K,
+    open: bool,
+    motion: EffectiveMotion,
+) {
+    let timing = Disclose::SPEC.timing(Direction::of(open), motion, input_source());
+    if timing.is_instant() {
+        turns.remove(&key);
+    } else {
+        turns
+            .entry(key)
+            .or_insert_with(|| MotionValue::new(f64::from(!open)))
+            .set(f64::from(open), timing, frame_now());
+    }
 }
 
 pub(super) fn group_of(model: &dyn AnyModel, index: usize, tail: Option<&str>) -> Option<Group> {
@@ -184,21 +203,13 @@ impl Groups {
         if self.open.get(heading).copied().unwrap_or(true) == open {
             return false;
         }
-        let timing = Disclose::SPEC.timing(Direction::of(open), motion, input_source());
-        if timing.is_instant() {
-            self.turns.remove(heading);
-        } else {
-            self.turns
-                .entry(heading.to_owned())
-                .or_insert_with(|| MotionValue::new(f64::from(!open)))
-                .set(f64::from(open), timing, frame_now());
-        }
+        turn(&mut self.turns, heading.to_owned(), open, motion);
         self.open.insert(heading.to_owned(), open);
         true
     }
 
     pub(super) fn turning(&self) -> bool {
-        !self.turns.is_empty() || !self.fading.is_empty()
+        !self.turns.is_empty() || !self.fading.is_empty() || !self.branches.is_empty()
     }
 
     pub(super) fn place(&mut self, index: usize, index_group: Group, top: f64, closed: bool) {
@@ -608,7 +619,6 @@ impl VirtualRows {
         self.update_band_hover();
         // Record the final sample before retiring the spring. Once the rows
         // settle, turning an arrow only repaints its own heading.
-        self.groups.turn_damage.clear();
         if self.groups.turning() {
             for band in &bands {
                 if self.groups.turns.contains_key(&band.heading)

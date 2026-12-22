@@ -674,3 +674,48 @@ tilo_test_env::scenario! {
         assert_eq!(list.focused_key(), Some(&2), "a page down the flat rows");
     }
 }
+
+#[test]
+fn folding_turns_only_the_branch_and_reverses_in_place() {
+    use crate::test_support::present_widget;
+    use tilo_process_services::time::Duration;
+    use tilo_ui_base::motion::{note_source, pin_frame_at};
+    use tilo_ui_base::tokens::MotionSource;
+
+    let theme = Theme::dark();
+    let mut list = nested()
+        .with_tree(Rc::new(TreeMarks::default()))
+        .with_indent_guides();
+    let (tree, node) = lay_out(&mut list, 300.0);
+    present_widget(&mut list, &theme);
+    let at = list.disclosure_rect(&0).unwrap().center();
+    let key = ListKey::new(0_u64);
+    let start = tilo_process_services::time::now();
+    {
+        let _frame = pin_frame_at(start);
+        note_source(MotionSource::Pointer);
+        press(&mut list, at.x, at.y, &tree, node);
+        assert!(list.row_folded(&0));
+        assert!(list.needs_animation_frame());
+    }
+    let midway = start + Duration::from_millis(40);
+    {
+        let _frame = pin_frame_at(midway);
+        let (tree, node) = lay_out(&mut list, 300.0);
+        present_widget(&mut list, &theme);
+        assert!(list.groups.turn_damage.iter().any(|area| area.contains(at)));
+        let angle = list.groups.branches[&key].get(midway);
+        assert!(angle > 0.0 && angle < 1.0);
+        press(&mut list, at.x, at.y, &tree, node);
+        assert!(!list.row_folded(&0));
+        assert!((list.groups.branches[&key].get(midway) - angle).abs() < 0.001);
+    }
+    let _frame = pin_frame_at(start + Duration::from_secs(1));
+    let (tree, node) = lay_out(&mut list, 300.0);
+    present_widget(&mut list, &theme);
+    assert!(list.groups.branches.is_empty());
+    present_widget(&mut list, &theme.with_reduce_motion(true));
+    press(&mut list, at.x, at.y, &tree, node);
+    assert!(list.row_folded(&0));
+    assert!(list.groups.branches.is_empty());
+}

@@ -1695,7 +1695,7 @@ view add_child(n: Note) {
 
 /// A note's row in the tree: a pin when the person pinned it.
 view note_node(n: Note) {
-    ui.TreeViewRow(icon: if n.pinned { .pin } else { .file_text }, tone: .secondary)
+    ui.TreeViewRow(icon: if n.pinned { .pin } else { .file_text })
 }
 
 /// The notes on their own, as a place shows them: each note a row, in the notebook's

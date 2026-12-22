@@ -1548,6 +1548,7 @@ impl DescribedTreeView {
             },
         )
         .with_tree(Rc::clone(&marks))
+        .with_indent_guides()
         .with_id(key)
         .with_semantic_key(|key: &String| format!("node:{key}"));
         if let Some(name) = &name {

@@ -356,7 +356,12 @@ impl VirtualRows {
         let keep = self
             .shown
             .keep()
-            .filter(|keep| keep.moving() && opacity >= 1.0 && self.row_motion.is_empty())
+            .filter(|keep| {
+                keep.moving()
+                    && opacity >= 1.0
+                    && self.row_motion.is_empty()
+                    && self.groups.branches.is_empty()
+            })
             .filter(|_| !self.arrivals.needs_redraw(now))?;
         // A bar beside the rows stands in its own gutter, painted over the list's ground:
         // rows show nothing there, so the pixels a copy keeps there are none of theirs.

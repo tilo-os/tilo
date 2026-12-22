@@ -2040,7 +2040,7 @@ impl Described for DescribedList {
             move |rows, _, key, build| row_of(rows, key, feel, marks.as_deref(), build)
         });
         if let Some(marks) = &marks {
-            list = list.with_tree(Rc::clone(marks));
+            list = list.with_tree(Rc::clone(marks)).with_indent_guides();
         }
         if let Some(title) = tail_title {
             list = list.with_tail_title(title);

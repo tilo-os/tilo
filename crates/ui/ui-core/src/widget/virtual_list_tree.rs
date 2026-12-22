@@ -54,14 +54,15 @@ impl Chevrons {
         theme: &Theme,
         key: &ListKey,
         row: Rect,
-        folded: bool,
-    ) -> Option<(Rect, bool)> {
+    ) -> Option<Rect> {
         let gutter = self.gutter(marks, key)?;
         let side = f64::from(theme.tokens.metrics.icon_sm);
         let cy = row.center().y;
-        Some((
-            Rect::new(gutter, cy - side / 2.0, gutter + side, cy + side / 2.0),
-            folded,
+        Some(Rect::new(
+            gutter,
+            cy - side / 2.0,
+            gutter + side,
+            cy + side / 2.0,
         ))
     }
 
@@ -91,27 +92,6 @@ impl Chevrons {
                 &Rect::new(x - 0.5, row.y0, x + 0.5, row.y1),
             );
         }
-    }
-
-    pub(super) fn paint(
-        &self,
-        marks: &Rc<Marks>,
-        scene: &mut Scene,
-        transform: Affine,
-        theme: &Theme,
-        key: &ListKey,
-        row: Rect,
-        folded: bool,
-    ) {
-        let Some((chevron, folded)) = self.rect(marks, theme, key, row, folded) else {
-            return;
-        };
-        let icon = if folded {
-            tilo_ui_base::icons::Icon::ChevronRight
-        } else {
-            tilo_ui_base::icons::Icon::ChevronDown
-        };
-        icon.draw(scene, transform, chevron, theme.text_dim);
     }
 }
 
@@ -380,6 +360,7 @@ impl VirtualRows {
         if marks.is_folded(key) == folded {
             return false;
         }
+        super::groups::turn(&mut self.groups.branches, key.clone(), !folded, self.motion);
         marks.fold(key, folded);
         if let Some(callback) = &mut self.on_fold {
             callback(key, folded);

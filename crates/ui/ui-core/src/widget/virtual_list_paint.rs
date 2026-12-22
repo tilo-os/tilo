@@ -21,6 +21,7 @@ impl VirtualRows {
         let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
         self.painted_lifts.clear();
         self.painted_chevrons.clear();
+        self.groups.turn_damage.clear();
         // A frame is drawn once: what it shows is told once, when it shows other rows.
         self.tell_in_view();
         self.corners = tilo_ui_base::scroll::scrollbar::SurfaceCorners::seen(theme, transform);
@@ -304,7 +305,7 @@ impl VirtualRows {
                 },
             );
             if let Some(marks) = tree.as_ref() {
-                let shown = row.widget.get_rect();
+                let shown = slot;
                 let shown = if shown.height() > 0.0 {
                     shown
                 } else {
@@ -323,18 +324,41 @@ impl VirtualRows {
                         theme,
                         marks.depth(&row.key),
                         line,
-                        crate::ColorCompat::with_alpha_factor(guide_color, alpha),
+                        guide_color,
                     );
                 }
                 let folded = marks.is_folded(&row.key) || open.as_ref() == Some(&row.key);
                 // A row on its way shows its placeholder alone: nothing to open or fold yet.
                 let arrived = row.state == super::MountedRowState::Ready;
-                if arrived {
-                    chevrons.paint(marks, scene, transform, theme, &row.key, line, folded);
-                }
-                if arrived && let Some(rect) = chevrons.rect(marks, theme, &row.key, line, folded) {
+                if arrived && let Some(rect) = chevrons.rect(marks, theme, &row.key, line) {
+                    use tilo_ui_base::icons::Icon;
+                    let mut icon = if folded {
+                        Icon::ChevronRight
+                    } else {
+                        Icon::ChevronDown
+                    };
+                    let mut arrow = transform;
+                    if let Some(turn) = self.groups.branches.get(&row.key) {
+                        // Include the final frame before retiring the turn. An
+                        // inline editor can override an unfolding branch.
+                        self.groups.turn_damage.push(rect.inflate(1.0, 1.0));
+                        if !self.motion.reduced()
+                            && !self.motion.still()
+                            && (turn.target() < 0.5) == folded
+                            && turn.is_moving(now)
+                        {
+                            let angle = turn.get(now).clamp(0.0, 1.0);
+                            icon = Icon::ChevronRight;
+                            arrow = transform
+                                * Affine::rotate_about(
+                                    std::f64::consts::FRAC_PI_2 * angle,
+                                    rect.center(),
+                                );
+                        }
+                    }
+                    icon.draw(scene, arrow, rect, theme.text_dim);
                     self.painted_chevrons
-                        .push(crate::widget::virtual_list::RowChevron { rect: rect.0, line });
+                        .push(crate::widget::virtual_list::RowChevron { rect, line });
                 }
             }
             if clipped.is_some() {
@@ -345,6 +369,9 @@ impl VirtualRows {
             }
             tilo_ui_base::scene_parts::end_widget(scene, row_key);
         }
+        self.groups.branches.retain(|_, turn| {
+            !self.motion.reduced() && !self.motion.still() && turn.is_moving(now)
+        });
         // Use viewport coordinates even during overscroll. Sticky group
         // headings, edit fields, drop targets and scrollbars paint above.
         if let Some([mut top, mut bottom]) = edges {
