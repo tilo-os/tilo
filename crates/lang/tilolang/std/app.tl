@@ -780,20 +780,25 @@ template view document_page(content: View, wide: Bool = false) {
     ui.Scroll(fill_height: true) {
         if wide {
             page(full) {
-                // A document's blocks are groups of their own: the gutter between groups stands
-                // over each section's heading, which keeps its content a step under it, so a
-                // heading reads with what it opens.
-                stack(gap: .group) {
+                std.document_blocks {
                     content
                 }
             }
         } else {
             page {
-                stack(gap: .group) {
+                std.document_blocks {
                     content
                 }
             }
         }
+    }
+}
+
+/// A document keeps more space between sections than between rows. On short
+/// pages, save room between groups so wrapped controls keep their full size.
+template view document_blocks(content: View, lead: Int = 0) {
+    stack(lead: lead, gap: if space.height < 42.0 { .section } else { .group }) {
+        content
     }
 }
 
@@ -805,19 +810,17 @@ template view document_page(content: View, wide: Bool = false) {
 /// cell out of every line, so the body starts on the page's gutter and the heading keeps its
 /// control beside its title.
 template view body(content: View) {
-    // A document's blocks under its heading are groups of their own, a group gutter apart: a
-    // section's heading keeps its content a step under it and more room over it.
-    stack(lead: 1, gap: .group) {
+    std.document_blocks(lead: 1) {
         content
     }
 }
 
 /// The page's own sections after the writing it holds: what links here, the discussion, the
 /// history. A rule says where a person's writing ends, so a heading the page goes by never reads
-/// as another line of what was written, and each section stands a group gutter under it, further
-/// from the writing than the writing's own headings stand from each other.
+/// as another line of what was written. On a short page use the section gutter around the
+/// rule and between sections. The rows and the comment field keep their full touch targets.
 template view after_body(content: View) {
-    stack(gap: .group) {
+    std.document_blocks {
         divider()
         content
     }

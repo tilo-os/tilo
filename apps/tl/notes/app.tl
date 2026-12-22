@@ -1875,10 +1875,9 @@ template view note_page(
                 or n.title.trim() != ""
                     and other.body.text.lower().contains(n.title.trim().lower())),
     )
-    // The page's blocks are groups of their own, a group gutter apart: the head, the body, what
-    // links here and the discussion. The title, where the note stands and what it
-    // holds are one head, closer together.
-    stack(gap: .group) {
+    // Match the spacing below the writing when the page is short. Keep the
+    // title and its details closer together even when the tags wrap.
+    std.document_blocks {
         if nb.notice != "" {
             ui.Banner("Notes", message: nb.notice, kind: .info, action: "Dismiss") {
                 on act: dismiss_notice(nb)
@@ -2041,47 +2040,51 @@ view note_details(n: Note) {
             text("From {n.service} by {n.by}", role: .caption, secondary: true)
         }
     }
-    row(gap: .sibling, align: .center, wrap: true) {
-        if n.pinned and made == .none {
-            ui.Icon(.pin, size: .small, secondary: true)
-        }
-        // When it was made — and, for a page brought here from another service, when it
-        // arrived — then when it was written since; who made it is the window's History's
-        // to say.
-        if let at = made {
-            row(gap: .tight, align: .center) {
-                if n.pinned {
-                    ui.Icon(.pin, size: .small, secondary: true)
-                }
-                text(made_said, role: .caption, secondary: true)
-                ui.Time(at, role: .caption, secondary: true)
+    // A wrapped line of controls can sit close to the facts without
+    // running the date and the word count together.
+    row(gap: if space.compact { .tight } else { .sibling }, align: .center, wrap: true) {
+        row(gap: .sibling, align: .center, wrap: true) {
+            if n.pinned and made == .none {
+                ui.Icon(.pin, size: .small, secondary: true)
             }
-        }
-        if shows_edited {
-            if let at = edited {
-                row(gap: .tight) {
-                    text("Edited", role: .caption, secondary: true)
+            // When it was made — and, for a page brought here from another service, when it
+            // arrived — then when it was written since; who made it is the window's History's
+            // to say.
+            if let at = made {
+                row(gap: .tight, align: .center) {
+                    if n.pinned {
+                        ui.Icon(.pin, size: .small, secondary: true)
+                    }
+                    text(made_said, role: .caption, secondary: true)
                     ui.Time(at, role: .caption, secondary: true)
                 }
             }
-        }
-        if tasks_total > 0 {
-            row(gap: .tight, align: .center) {
-                ui.ProgressRing(tasks_done.to_float() / tasks_total.to_float(), size: .small)
-                text("{tasks_done}/{tasks_total} done", role: .caption, secondary: true)
+            if shows_edited {
+                if let at = edited {
+                    row(gap: .tight) {
+                        text("Edited", role: .caption, secondary: true)
+                        ui.Time(at, role: .caption, secondary: true)
+                    }
+                }
             }
-        }
-        // A note nobody has written yet holds no words to count.
-        if count > 0 {
-            let mins = (count + 199) / 200
-            if count == 1 {
-                text("1 word", role: .caption, secondary: true)
-            } else {
-                text("{count} words", role: .caption, secondary: true)
-                if count >= 200 {
-                    row(gap: .tight, align: .center) {
-                        ui.Icon(.clock, size: .small, secondary: true)
-                        text("{mins} min read", role: .caption, secondary: true)
+            if tasks_total > 0 {
+                row(gap: .tight, align: .center) {
+                    ui.ProgressRing(tasks_done.to_float() / tasks_total.to_float(), size: .small)
+                    text("{tasks_done}/{tasks_total} done", role: .caption, secondary: true)
+                }
+            }
+            // A note nobody has written yet holds no words to count.
+            if count > 0 {
+                let mins = (count + 199) / 200
+                if count == 1 {
+                    text("1 word", role: .caption, secondary: true)
+                } else {
+                    text("{count} words", role: .caption, secondary: true)
+                    if count >= 200 {
+                        row(gap: .tight, align: .center) {
+                            ui.Icon(.clock, size: .small, secondary: true)
+                            text("{mins} min read", role: .caption, secondary: true)
+                        }
                     }
                 }
             }

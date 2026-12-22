@@ -3568,9 +3568,7 @@ template view task_time(t: Task) {
 /// A task where it stands: opened in the list it is an item of, or as a page of its own. Its
 /// number stands here, and a row beside the page leaves it out: one place says it, at every width.
 template view task_body(t: Task) {
-    // The task's head — what it is and what was written of it — and the groups under it: the
-    // page's own blocks, a group gutter apart.
-    stack(gap: .group) {
+    std.document_blocks {
         stack(gap: .related) {
             row(gap: .related, align: .center) {
                 ui.Checkbox(bind: t.done) {
