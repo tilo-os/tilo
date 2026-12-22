@@ -666,6 +666,17 @@ pub struct Drawing {
 const WHEEL_LINE: f64 = 40.0;
 
 impl Drawing {
+    fn layout_size(&self) -> Size<Dimension> {
+        if self.fills_width {
+            Size {
+                width: Dimension::percent(1.0),
+                height: Dimension::length(self.height),
+            }
+        } else {
+            Size::from_lengths(self.width, self.height)
+        }
+    }
+
     /// The theme its shapes are drawn in: the one it names, or `running` when it names none the
     /// toolkit ships.
     #[must_use]
@@ -1288,20 +1299,37 @@ impl Widget for Drawing {
             self.drag.caption = caption;
         }
         self.layout_dirty = false;
-        let size = if self.fills_width {
-            Size {
-                width: Dimension::percent(1.0),
-                height: Dimension::length(self.height),
-            }
-        } else {
-            Size::from_lengths(self.width, self.height)
-        };
         let style = Style {
-            size,
+            size: self.layout_size(),
             flex_shrink: 0.0,
             ..Default::default()
         };
         taffy.widget_leaf(style, node_map, self)
+    }
+
+    // A size change can reuse this leaf. Update its dimensions before
+    // the parent measures the row, retaining the parent's other styles.
+    fn size_before_solve(
+        &mut self,
+        taffy: &mut TaffyTree<()>,
+        node: NodeId,
+        _text: &mut TextRenderer,
+    ) {
+        if !self.layout_dirty {
+            return;
+        }
+        let size = self.layout_size();
+        if let Ok(style) = taffy.style(node)
+            && style.size != size
+        {
+            let mut style = style.clone();
+            style.size = size;
+            let _ = taffy.set_style(node, style);
+        }
+    }
+
+    fn layout_measured(&mut self) {
+        self.layout_dirty = false;
     }
 
     tilo_ui_base::rect_geometry!();
