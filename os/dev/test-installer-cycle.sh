@@ -370,6 +370,40 @@ PY
   rm -f -- "$raw"
 }
 
+# A missed firmware key did not select a row. Restart the same attempt
+# without writing to the disk or advancing to another boot entry.
+open_foreign_menu() {
+  local index=$1 image attempt
+  for attempt in {1..6}; do
+    cycle_step "boot-menu-$index-attempt-$attempt"
+    "$vm" boot-target --2d --no-tpm
+    # Cover the firmware handoff even with a zero menu timeout.
+    for _ in $(seq 1 80); do
+      "$vm" keys spc
+      sleep 0.05
+    done
+    for _ in $(seq 1 20); do
+      image="$(shot_ocr foreign-menu-observe 2>/dev/null || true)"
+      # The UEFI font's lowercase w can read as u. This only locates
+      # the menu. Each fixture still has to display its full boot marker.
+      if grep -Eqi 'Windo[wu]s' "$out/foreign-menu-observe.txt" 2>/dev/null \
+          && grep -Fqi 'Linux' "$out/foreign-menu-observe.txt" 2>/dev/null; then
+        cp -f "$image" "$out/foreign-boot-menu-$index.png"
+        cp -f "$out/foreign-menu-observe.txt" "$out/foreign-boot-menu-$index.txt"
+        return 0
+      fi
+      "$vm" status | grep -q '^running' || break
+      if [ -s "$out/foreign-menu-observe.txt" ] && disk_prompt "$out/foreign-menu-observe.txt"; then
+        break
+      fi
+      "$vm" keys spc
+      sleep 1
+    done
+    "$vm" stop
+  done
+  die "could not open the installed systemd-boot menu for $index"
+}
+
 # Prepared-alongside reuses the foreign ESP, so the production helper creates
 # same-filesystem systemd-boot entries for both controlled EFI applications.
 # Open the real boot UI and try its displayed numeric shortcuts until both
@@ -377,7 +411,7 @@ PY
 # a keyboard/framebuffer black-box proof: it does not edit the installed disk,
 # inject a guest command, or infer execution from an entry file alone.
 prove_prepared_foreign_boot_entries() {
-  local index image marker current_menu menu_seen=0 windows_index="" linux_index=""
+  local index image marker expected windows_index=3 linux_index=4
   [ "$install_mode" = prepared-alongside ] || return 0
   if [ "$software_tpm" -eq 1 ]; then
     printf '%s\n' \
@@ -391,37 +425,11 @@ prove_prepared_foreign_boot_entries() {
   fi
 
   phase=foreign-loader-proof
-  for index in $(seq 1 9); do
-    current_menu=0
-    "$vm" boot-target --2d --no-tpm
-    # The monitor is available before firmware handoff. Repeating Space makes
-    # the systemd-boot menu deterministic even when loader.conf has timeout 0.
-    for _ in $(seq 1 80); do
-      "$vm" keys spc
-      sleep 0.05
-    done
-    for _ in $(seq 1 20); do
-      image="$(shot_ocr foreign-menu-observe 2>/dev/null || true)"
-      # The UEFI font's lowercase w can read as u. This only locates
-      # the menu. Each fixture still has to display its full boot marker.
-      if grep -Eqi 'Windo[wu]s' "$out/foreign-menu-observe.txt" 2>/dev/null \
-          && grep -Fqi 'Linux' "$out/foreign-menu-observe.txt" 2>/dev/null; then
-        cp -f "$image" "$out/foreign-boot-menu-$index.png"
-        cp -f "$out/foreign-menu-observe.txt" "$out/foreign-boot-menu-$index.txt"
-        current_menu=1
-        menu_seen=1
-        break
-      fi
-      "$vm" status | grep -q '^running' || break
-      "$vm" keys spc
-      sleep 1
-    done
-    if [ "$current_menu" -eq 0 ]; then
-      "$vm" stop >/dev/null 2>&1 || true
-      continue
-    fi
-
-    # systemd-boot displays and accepts 1..9 for its first nine menu rows.
+  # The fixture has Tilo and Repair first, then our two entries. Never
+  # count systemd-boot's automatic Windows Boot Manager as our chainloader.
+  for expected in windows linux; do
+    if [ "$expected" = windows ]; then index=$windows_index; else index=$linux_index; fi
+    open_foreign_menu "$index"
     "$vm" keys "$index"
     sleep 0.5
     "$vm" keys ret
@@ -439,19 +447,13 @@ prove_prepared_foreign_boot_entries() {
       "$vm" status | grep -q '^running' || break
       sleep 1
     done
-    if [ -n "$marker" ]; then
-      cp -f "$image" "$out/foreign-$marker-boot-marker.png"
-      cp -f "$out/foreign-marker-observe.txt" "$out/foreign-$marker-boot-marker.txt"
-      copy_evidence "foreign-$marker"
-      if [ "$marker" = windows ]; then windows_index="$index"; else linux_index="$index"; fi
-    fi
-    "$vm" stop >/dev/null 2>&1 || true
-    [ -z "$windows_index" ] || [ -z "$linux_index" ] || break
+    [ "$marker" = "$expected" ] || die "entry $index did not start the $expected fixture"
+    cp -f "$image" "$out/foreign-$marker-boot-marker.png"
+    cp -f "$out/foreign-marker-observe.txt" "$out/foreign-$marker-boot-marker.txt"
+    copy_evidence "foreign-$marker"
+    "$vm" stop
   done
 
-  [ "$menu_seen" -eq 1 ] || die "could not open the installed systemd-boot menu"
-  [ -n "$windows_index" ] || die "Windows fixture entry never executed from the installed boot menu"
-  [ -n "$linux_index" ] || die "Linux fixture entry never executed from the installed boot menu"
   printf 'fixture=controlled-unsigned-efi-applications\nselection_verified=true\nmenu=installed-systemd-boot\nwindows_numeric_entry=%s\nlinux_numeric_entry=%s\nwindows_marker=TILO FOREIGN WINDOWS BOOT PASS\nlinux_marker=TILO FOREIGN LINUX BOOT PASS\nsecure_boot_verified=false\nreal_windows_boot_verified=false\nreal_linux_distribution_boot_verified=false\n' \
     "$windows_index" "$linux_index" > "$out/foreign-boot-selection.txt"
   printf 'controlled_foreign_efi_menu_boot_evidence=foreign-boot-selection.txt\n' \
