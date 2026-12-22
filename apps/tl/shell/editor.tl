@@ -465,7 +465,8 @@ view edit_bar(s: Shell) {
 
 /// Keep every app in place as the person pins and unpins it. The live
 /// shelf shows the result, including the order in which apps were added.
-view shortcut_picker(s: Shell, extra: Option<ExtraDock>, columns: Int, query: Text) {
+view shortcut_picker(s: Shell, extra: Option<ExtraDock>, columns: Int, query: Text, dense: Bool) {
+    let look = extra?.look ?? s.dock_look
     let saved = saved_shortcuts(s, extra)
     let launcher = device.App(
         key: "launcher",
@@ -479,7 +480,7 @@ view shortcut_picker(s: Shell, extra: Option<ExtraDock>, columns: Int, query: Te
     if entries.is_empty() {
         ui.EmptyState("No matching apps", icon: .search, inline: true)
     }
-    grid(columns: columns, gap: if columns < 3 { .related } else { .sibling }) {
+    grid(columns: columns, gap: .sibling) {
         for entry in entries {
             let held = saved.find(i -> i.key == entry.key)
             ui.Card(accessible_name: entry.name, selected: held != .none, compact: true) {
@@ -497,18 +498,41 @@ view shortcut_picker(s: Shell, extra: Option<ExtraDock>, columns: Int, query: Te
                     pin(s, entry.key, entry.name, entry.icon)
                 }
                 body: {
-                    layers {
-                        stack(align: .center, gap: .related, padding: .tight) {
+                    if columns == 1 {
+                        // At large type or beside a side dock, spend the row on the name.
+                        // Reserve the check column so toggling never moves the next row.
+                        row(align: .center, gap: .related, padding: .tight) {
                             ui.Icon(
                                 if entry.icon == "" { .app_window } else { entry.icon },
-                                size: .preview,
-                                tile: true,
+                                size: .large,
+                                tile: look == .tiles,
                             )
-                            ui.Text(entry.name, role: .label, lines: 2, truncate)
+                            ui.Text(entry.name, role: .label, lines: 2, truncate, fill)
+                            ui.Icon(
+                                if held != .none { .check } else { .plus },
+                                size: .small,
+                                accent: held != .none,
+                                secondary: held == .none,
+                            )
                         }
-                        if held != .none {
-                            stack(at: .top_trailing) {
-                                ui.Icon(.check, size: .small, accent: true)
+                    } else {
+                        layers {
+                            stack(
+                                align: .center,
+                                gap: if dense { .tight } else { .related },
+                                padding: if dense { .none } else { .tight },
+                            ) {
+                                ui.Icon(
+                                    if entry.icon == "" { .app_window } else { entry.icon },
+                                    size: if look == .compact { .large } else { .preview },
+                                    tile: look == .tiles,
+                                )
+                                ui.Text(entry.name, role: .label, lines: 2, truncate)
+                            }
+                            if held != .none {
+                                stack(at: .top_trailing) {
+                                    ui.Icon(.check, size: .small, accent: true)
+                                }
                             }
                         }
                     }
@@ -1064,6 +1088,8 @@ view edit_panel(
     let room = if desktop or compact and (s.editing == "bar" or dock_selected and picked == .none) {
         (available - 44.0).max(100.0)
     } else { available }
+    // Fit two complete rows on short phones without shrinking the icons.
+    let dense = compact or room < 16.0 * space.rem
     // Size the extra dock inspector for the longest of its three pages.
     // Keep the tabs still when switching, and scroll long shortcut lists.
     let page_height = if desktop {
@@ -1074,7 +1100,11 @@ view edit_panel(
         // Keep the header fixed and let a short list uncover the desktop.
         // Selecting a tile never changes the number of rows.
         let rows = ((device.apps.installed.len() + 1).to_float() / columns.to_float()).ceil()
-        room.min(rows.to_float() * 8.0 * space.rem)
+        // A single line and its icon share a touch target in the list.
+        let pitch = if columns == 1 {
+            (3.0 * space.rem).max(64.0)
+        } else if dense { 7.0 * space.rem } else { 8.0 * space.rem }
+        room.min(rows.to_float() * pitch)
     } else if let part = bar_item {
         let rows = if part.shown { 3.0 } else { 2.0 }
         let pitch = if compact { 56.0 } else { 40.0 }
@@ -1330,6 +1360,7 @@ view edit_panel(
                                                 selected,
                                                 columns,
                                                 if filterable { app_filter } else { "" },
+                                                dense,
                                             )
                                         } else if let part = bar_item {
                                             bar_item_tools(s, part, bar_page)

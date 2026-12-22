@@ -2548,8 +2548,24 @@ fn compact_picker_leaves_room_for_a_full_size_shelf_as_tiles_are_added() {
         for face in faces {
             assert!(panel.y1 + 8.0 <= face.y0, "{panel:?} covers {face:?}");
         }
+        let settings = shell
+            .accessible()
+            .into_iter()
+            .filter(|node| node.name.as_deref() == Some("Settings"))
+            .filter_map(|node| node.bounds)
+            // Once pinned, the dock itself has a Settings button too.
+            .find(|bounds| (panel.y0..panel.y1).contains(&bounds.y0))
+            .expect("Settings in the second row");
+        assert!(
+            settings.y1 < panel.y1,
+            "{settings:?} extends past {panel:?}"
+        );
         if count == 3 {
-            shell.tap("Chat");
+            // Touch the label end of the second row without scrolling.
+            shell
+                .harness
+                .tap_at(f64::midpoint(settings.x0, settings.x1), settings.y1 - 4.0);
+            shell.exchange();
             settle(&mut shell);
         }
     }
