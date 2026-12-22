@@ -834,13 +834,8 @@ impl WebWindow {
             if let Some(max) = layout_length(node, "max") {
                 let _ = write!(out, "max-width:{max};");
             }
-            if let Some(weight) = node.props.get("fill").and_then(wire_float)
-                && weight.is_finite()
-                && weight > 0.0
-            {
+            if let Some(weight) = fill_weight(node) {
                 let _ = write!(out, "flex:{weight} 1 0%;");
-            } else if node.props.get("fill").and_then(wire_bool) == Some(true) {
-                out.push_str("flex:1 1 0%;");
             }
             out.push_str(r#"">"#);
             self.render_node(level, node, out);
@@ -3348,6 +3343,17 @@ fn write_gap(node: &Node, css: &mut String) {
     }
 }
 
+// A zero weight leaves a control group at its natural width. Treating
+// the presence of the property as a request to grow can instead squeeze
+// its label to a single character beside a flexible spacer.
+fn fill_weight(node: &Node) -> Option<f64> {
+    let fill = node.props.get("fill")?;
+    if wire_bool(fill) == Some(true) {
+        return Some(1.0);
+    }
+    wire_float(fill).filter(|weight| weight.is_finite() && *weight > 0.0)
+}
+
 fn write_layout_style(node: &Node, is_col: bool, out: &mut String) {
     let mut css = String::new();
     if let Some(height) = layout_length(node, "height") {
@@ -3406,11 +3412,10 @@ fn write_layout_style(node: &Node, is_col: bool, out: &mut String) {
     if !is_col && node.props.get("wrap").and_then(wire_bool) == Some(true) {
         css.push_str("flex-wrap:wrap;");
     }
-    if node.props.contains_key("fill") {
-        if is_col {
-            css.push_str("flex:1 1 0%;");
-        } else {
-            css.push_str("flex:1 1 0%;width:100%;");
+    if let Some(weight) = fill_weight(node) {
+        let _ = write!(css, "flex:{weight} 1 0%;");
+        if !is_col {
+            css.push_str("width:100%;");
         }
     }
     if !css.is_empty() {
@@ -3827,6 +3832,31 @@ fn render_ask_overlay(ask: &Ask, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rows_and_columns_share_space_only_when_given_positive_weight() {
+        crate::i18n::ensure();
+        let window = WebWindow::new((320, 568), Theme::dark());
+        for kind in ["row", "stack"] {
+            let mut controls = Node::empty(kind, "position");
+            for (value, grows) in [
+                (WireVal::Int(0), false),
+                (WireVal::Bool(false), false),
+                (WireVal::Bool(true), true),
+                (WireVal::Float(2.0), true),
+            ] {
+                controls.props.insert("fill".into(), value);
+                let mut html = String::new();
+                window.render_node(Level::Root, &controls, &mut html);
+                assert_eq!(html.contains("flex:"), grows, "{html}");
+                assert_eq!(
+                    html.contains("width:100%"),
+                    grows && kind == "row",
+                    "{html}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn a_portrait_keeps_its_fallback_and_never_fetches_an_imported_address() {
