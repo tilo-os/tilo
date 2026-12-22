@@ -292,7 +292,13 @@ fn place_header(
             .widget(*index)
             .and_then(super::button_of)
             .is_some_and(|button| button.is_shown_compact());
-        if capable && now {
+        // A path or document toolbar gets the space the activity sentence
+        // would occupy. Reserve the face even on the first layout and when
+        // switching from a header that cached the full sentence.
+        if capable && inputs.leading[ci] && ctx.widget(*index).is_some_and(super::change_mark) {
+            full.push(m.chip);
+            compact.push(m.chip);
+        } else if capable && now {
             full.push(fit.full.get(i).copied().flatten().unwrap_or(*w));
             compact.push(*w);
         } else {
@@ -1168,7 +1174,12 @@ fn place_header(
         };
         let (lw, lh) = measure(ctx, index, Some(spare))?;
         if let Some(slot) = placed.get_mut(index) {
-            let width = if column == Column::Content && inputs.content_control {
+            // A standalone percentage-width control such as Breadcrumb
+            // has a line height but no intrinsic width. Give it the same
+            // remaining space as a view supplied through the leading slot.
+            let width = if column == Column::Content
+                && (inputs.content_control || (lw == 0.0 && lh > 0.0))
+            {
                 spare
             } else {
                 lw.min(spare)

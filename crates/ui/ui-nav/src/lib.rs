@@ -2861,7 +2861,8 @@ impl NavShell {
                 if !part.capable.get(i).copied().unwrap_or(false) {
                     continue;
                 }
-                let want = part.compact && !(part.words_labelled && Some(i) == part.words);
+                let want = (header.leading.is_some() && change_mark(&**action))
+                    || (part.compact && !(part.words_labelled && Some(i) == part.words));
                 // The host rebuilds a view's actions whenever the view changes, and a rebuilt
                 // action is a fresh button with its label back: what the row wants is compared
                 // with the button as it stands now on every layout, never with what it set on a

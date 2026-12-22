@@ -1151,6 +1151,65 @@ impl Widget for Filtered {
     }
 }
 
+#[test]
+fn a_path_keeps_its_room_beside_the_activity_review() {
+    I18nManager::register_widget_messages();
+    let activity = ChangeMark::from_props(
+        "activity",
+        ChangeMarkProps {
+            window: true,
+            by: Some(Person::named("Marina")),
+            said: Some("updated the field guide for the northern inlet".to_owned()),
+            content: vec![TestLeaf::fill("review").boxed().0],
+            ..Default::default()
+        },
+    );
+    let shell = NavShell::new()
+        .content(TestLeaf::fill("content").boxed().0)
+        .content_header(
+            "",
+            vec![Box::new(activity), icon("new", Icon::Plus, "New folder")],
+        );
+    let mut h = harness(shell, 840, 600, Theme::light());
+    let review = Part::Action(Column::Content, 0);
+    let leading = Part::Leading(Column::Content);
+    settle(&mut h, 840, 600);
+    let expanded = part_rect(&h, review).width();
+    let path = Box::new(Breadcrumb::new(vec![
+        "Home".into(),
+        "Documents".into(),
+        "Taxes".into(),
+    ]));
+    h.root_mut::<NavShell>()
+        .set_content_header_leading(Some(path));
+    for width in [840, 480, 1080] {
+        settle(&mut h, width, 600);
+        let face = part_rect(&h, review);
+        let path = part_rect(&h, leading);
+        let new = part_rect(&h, Part::Action(Column::Content, 1));
+        assert!(
+            path.width() > f64::from(width) - 180.0,
+            "{path:?} at {width}"
+        );
+        assert!(path.x1 <= face.x0 && face.x1 <= new.x0 && face.width() > 0.0);
+        assert!(face.width() < expanded && face.width() <= new.width() + 1.0);
+        let button = h
+            .root::<NavShell>()
+            .test_part(review)
+            .and_then(button_of)
+            .unwrap();
+        let description = Widget::tooltip(button).unwrap();
+        assert!(description.contains("Marina") && description.contains("northern inlet"));
+        assert_eq!(
+            button.accessibility().unwrap().name.as_deref(),
+            Some(description.as_ref())
+        );
+    }
+    h.root_mut::<NavShell>().set_content_header_leading(None);
+    settle(&mut h, 840, 600);
+    assert_eq!(part_rect(&h, review).width(), expanded);
+}
+
 /// Where a header's parts land against each other: a leading fill (a path) stands in the
 /// content's row before its actions; a list's action stands at its own column's trailing edge
 /// and keeps its place while an item is selected beside it; and a short column title is never

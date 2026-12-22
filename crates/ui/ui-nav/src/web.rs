@@ -206,7 +206,11 @@ impl WebRender for NavShell {
                 ctx.render_part("leading", out);
             }
             if has_actions {
-                out.push_str("<div class=\"w-nav-actions\">");
+                out.push_str(if has_leading {
+                    r#"<div class="w-nav-actions" data-leading>"#
+                } else {
+                    r#"<div class="w-nav-actions">"#
+                });
                 header_actions(ctx, "actions", compact, &commands, out);
                 out.push_str("</div>");
             }

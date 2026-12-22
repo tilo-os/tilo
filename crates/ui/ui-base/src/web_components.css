@@ -2718,6 +2718,12 @@ button.w-change-mark {
 }
 .w-change-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .w-catch-up > .w-change-mark { max-width: 216px; }
+/* Keep paths and editing tools in view. The button retains the full
+   summary as its accessible name and tooltip. */
+.w-nav-head > .w-nav-actions[data-leading] > .w-catch-up > .w-change-mark {
+  justify-content: center;
+  & .w-change-label, & .w-face:not(:first-child) { display: none; }
+}
 .w-nav-sidebar > .w-catch-up {
   flex: none;
   margin: 6px 8px 0;
