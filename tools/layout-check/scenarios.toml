@@ -687,6 +687,18 @@ file = "apps/tl/migrate/0005-choose-a-home.scenario.tl"
 title = "Choose a home"
 
 [[scenario]]
+name = "migrate/a-profile-from-an-old-drive"
+app = "migrate"
+file = "apps/tl/migrate/0006-a-profile-from-an-old-drive.scenario.tl"
+title = "A profile from an old drive"
+
+[[scenario]]
+name = "migrate/only-saved-passwords"
+app = "migrate"
+file = "apps/tl/migrate/0007-only-saved-passwords.scenario.tl"
+title = "Only saved passwords"
+
+[[scenario]]
 name = "monitor/a-busy-machine"
 app = "monitor"
 file = "apps/tl/monitor/0001-a-busy-machine.scenario.tl"

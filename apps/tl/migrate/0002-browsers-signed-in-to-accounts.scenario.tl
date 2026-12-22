@@ -81,6 +81,14 @@ scenario "browsers signed in to accounts" -> Migration {
             within: "firefox/default-release",
         ),
     )
+    g.items.insert(
+        Item(
+            key: "firefox/default-release/account/discord",
+            kind: "account-to-connect",
+            title: "Discord",
+            within: "firefox/default-release",
+        ),
+    )
     g.brought.insert(Count(kind: "bookmarks", count: 412))
     g.brought.insert(Count(kind: "passwords", count: 12))
     g.brought.insert(Count(kind: "sign-ins", count: 38))
