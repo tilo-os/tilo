@@ -1967,6 +1967,7 @@ template view note_page(
                             item: child,
                             secondary: child.body.excerpt,
                             wrap_title: true,
+                            dense: space.height < 36.0,
                             icon: if child.pinned { .pin } else { .file_text },
                         ) {
                             on activate: open(child)
@@ -1987,6 +1988,7 @@ template view note_page(
                             item: b,
                             secondary: b.body.excerpt,
                             wrap_title: true,
+                            dense: space.height < 36.0,
                             icon: .link,
                         ) {
                             on activate: open(b)

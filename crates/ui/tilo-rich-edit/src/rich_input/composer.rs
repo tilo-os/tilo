@@ -45,7 +45,11 @@ impl ComposerRow {
 
     fn surface(row: Row, chrome: Chrome) -> Self {
         Self {
-            row: row.padding(Rhythm::Related),
+            row: row.padding(if chrome == Chrome::Row {
+                Rhythm::Tight
+            } else {
+                Rhythm::Related
+            }),
             chrome,
             focus: Thumb::default(),
             pending: false,
@@ -138,8 +142,7 @@ impl Decorator for ComposerRow {
             self.embed_draft();
         }
         self.shadow = match self.chrome {
-            Chrome::Embedded => None,
-            Chrome::Row => Some(theme.tokens.elevation.contact),
+            Chrome::Embedded | Chrome::Row => None,
             Chrome::WithTools => Some(theme.tokens.elevation.window.with_alpha_scaled(0.45)),
         };
         if self.chrome == Chrome::WithTools {
@@ -207,9 +210,7 @@ impl Decorator for ComposerRow {
             }
             // A writing surface sits closer to the page than the controls
             // on it. Bring it gently toward the page as the caret enters.
-            if self.chrome == Chrome::WithTools {
-                fill = mix8(colors.surfaces.content, fill, 0.44 - 0.12 * level);
-            }
+            fill = mix8(colors.surfaces.content, fill, 0.44 - 0.12 * level);
         }
         surface::card(scene, transform, rect, radius, fill);
         if level > 0.0 {

@@ -1340,6 +1340,10 @@ for (const fallback of [false, true]) {
         appDir:'apps/tl/notes', appId:'so.tilo.notes', onReady}));
       const pane = app.surface.querySelector('.w-scroll'), draft = pane.querySelector('textarea');
       const send = pane.querySelector('button');
+      pane.style.setProperty('--tilo-raised', '#ddd');
+      pane.style.setProperty('--tilo-ground', '#fff');
+      const row = draft.parentElement;
+      const idleBackground = getComputedStyle(row).backgroundColor;
       const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
       const visible = () => {
         const r = send.getBoundingClientRect();
@@ -1351,6 +1355,8 @@ for (const fallback of [false, true]) {
       await frame();
       const idle = draft.clientHeight;
       const compact = idle < 50 && visible();
+      const focus = idleBackground !== getComputedStyle(row).backgroundColor &&
+        getComputedStyle(send).backgroundColor === 'rgba(0, 0, 0, 0)' && !row.getAnimations().length;
       draft.value = 'Could we place the order before the summer holidays? We need six chairs.';
       draft.dispatchEvent(new Event('input', {bubbles:true}));
       await frame();
@@ -1362,9 +1368,9 @@ for (const fallback of [false, true]) {
       draft.value = '';
       draft.dispatchEvent(new Event('input', {bubbles:true}));
       await frame();
-      return {compact, grew, wrapped, shrank:draft.clientHeight === idle};
+      return {compact, focus, grew, wrapped, shrank:draft.clientHeight === idle};
     })()`);
-    assert.deepEqual(result, {compact:true, grew:true, wrapped:true, shrank:true});
+    assert.deepEqual(result, {compact:true, focus:true, grew:true, wrapped:true, shrank:true});
   });
 }
 

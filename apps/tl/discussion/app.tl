@@ -201,43 +201,47 @@ template view comment_thread(
 ) {
     state answering: Bool = false
     state answer: RichText = RichText("")
-    stack(gap: .tight) {
-        comment_row(c, spoke, editing, revised)
-        if not replies.is_empty() {
-            stack(gap: .tight, padding: .related) {
-                for r in replies {
-                    comment_row(r, spoke, editing, revised)
+    row(gap: .related, align: .start) {
+        ui.Avatar(who: created(c)?.who, size: .small)
+        stack(gap: .tight, fill: 1.0) {
+            comment_row(c, spoke, editing, revised)
+            for r in replies {
+                row(gap: .related, align: .start) {
+                    ui.Avatar(who: created(r)?.who, size: .small)
+                    stack(fill: 1.0, gap: .tight) {
+                        comment_row(r, spoke, editing, revised)
+                    }
                 }
             }
-        }
-        row(gap: .tight) {
-            ui.Button(
-                if answering { "Cancel" } else { "Reply" },
-                icon: .reply,
-                role: .plain,
-                size: .small,
-            ) {
-                on press: if answering {
-                    set(answering, false).then(set(answer, RichText("")))
-                } else { set(answering, true) }
+            row(gap: .sibling, wrap: true) {
+                ui.Button(
+                    if answering { "Cancel" } else { "Reply" },
+                    icon: .reply,
+                    role: .plain,
+                    size: .small,
+                ) {
+                    on press: if answering {
+                        set(answering, false).then(set(answer, RichText("")))
+                    } else { set(answering, true) }
+                }
+                ui.Button(
+                    if c.resolved { "Open again" } else { "Resolve" },
+                    icon: .circle_check,
+                    role: .plain,
+                    size: .small,
+                    toggled: c.resolved,
+                ) {
+                    on press: resolve(c, not c.resolved)
+                }
             }
-            ui.Button(
-                if c.resolved { "Open again" } else { "Resolve" },
-                icon: .circle_check,
-                role: .plain,
-                size: .small,
-                toggled: c.resolved,
-            ) {
-                on press: resolve(c, not c.resolved)
+            if answering {
+                std.composer(
+                    answer,
+                    "Write a reply",
+                    reply(c, answer).then(set(answering, false)),
+                    speakers: spoke,
+                )
             }
-        }
-        if answering {
-            std.composer(
-                answer,
-                "Write a reply",
-                reply(c, answer).then(set(answering, false)),
-                speakers: spoke,
-            )
         }
     }
 }
@@ -253,48 +257,41 @@ view comment_row(
     revised: State<RichText>,
 ) {
     let made = created(c)
-    row(gap: .tight, align: .start) {
-        avatar(made?.who)
-        // What the comment holds, under the line naming who said it: the face stands beside the
-        // whole of it rather than over it.
-        stack(gap: .tight, fill: 1.0) {
-            row(gap: .tight, align: .center) {
-                if let who = made?.who {
-                    text(who.name() ?? phrase("tilolang-unnamed-member"), role: .label)
-                }
-                if c.by_agent {
-                    ui.Badge("Agent", tone: .info)
-                }
-                if c.resolved {
-                    ui.Badge("Resolved", tone: .success)
-                }
-                if let at = made?.at {
-                    ui.Time(at, role: .caption, secondary: true)
-                }
+    row(gap: .related, align: .center, wrap: true) {
+        if let who = made?.who {
+            text(who.name() ?? phrase("tilolang-unnamed-member"), role: .label)
+        }
+        if c.by_agent {
+            ui.Badge("Agent", tone: .info)
+        }
+        if c.resolved {
+            ui.Badge("Resolved", tone: .success)
+        }
+        if let at = made?.at {
+            ui.Time(at, role: .caption, secondary: true)
+        }
+    }
+    if editing == c {
+        rich_input(bind: revised, placeholder: "Edit comment", speakers: spoke) {
+            on submit: edit(c, revised).then(set(editing, .none))
+        }
+        row {
+            ui.Button("Cancel") {
+                on press: set(editing, .none)
             }
-            if editing == c {
-                rich_input(bind: revised, placeholder: "Edit comment", speakers: spoke) {
-                    on submit: edit(c, revised).then(set(editing, .none))
-                }
-                row {
-                    ui.Button("Cancel") {
-                        on press: set(editing, .none)
-                    }
-                    ui.Button("Save", icon: .check, role: .primary) {
-                        on press: edit(c, revised).then(set(editing, .none))
-                    }
-                }
-            } else {
-                written(c)
+            ui.Button("Save", icon: .check, role: .primary) {
+                on press: edit(c, revised).then(set(editing, .none))
             }
-            if made?.who == invoker {
-                ui.HoverToolbar {
-                    ui.Button("Edit", icon: .pencil, icon_only: true) {
-                        on press: set(revised, c.text).then(set(editing, c))
-                    }
-                    button(delete(comments, c))
-                }
+        }
+    } else {
+        written(c)
+    }
+    if made?.who == invoker {
+        ui.HoverToolbar {
+            ui.Button("Edit", icon: .pencil, icon_only: true) {
+                on press: set(revised, c.text).then(set(editing, c))
             }
+            button(delete(comments, c))
         }
     }
 }

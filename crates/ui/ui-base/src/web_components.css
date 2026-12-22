@@ -791,6 +791,15 @@ html, body {
   padding-inline-start: 14px;
   & > :is(textarea, button) { scroll-margin-block: 16px; }
   &:not(:focus-within) { box-shadow: none; }
+  @media (forced-colors: none) and (prefers-contrast: no-preference) {
+    --draft-ground: var(--tilo-field-bg, var(--tilo-raised));
+    background: color-mix(in srgb, var(--draft-ground) 44%, var(--tilo-ground, Canvas));
+    &:focus-within { background: color-mix(in srgb, var(--draft-ground) 32%, var(--tilo-ground, Canvas)); }
+    --draft-action: transparent;
+    @media (prefers-reduced-motion: no-preference) {
+      transition-property: border-color, box-shadow, background-color;
+    }
+  }
 }
 .w-card-body > textarea.w-rich-input[data-submit],
 .w-docked-foot textarea.w-input,
@@ -872,7 +881,7 @@ html, body {
   & > textarea.w-rich-input ~ .w-btn.icon-only {
     &.plain:not(:hover, :active) {
       color: var(--tilo-text-dim);
-      background: var(--tilo-raised);
+      background: var(--draft-action, var(--tilo-raised));
     }
     & > .tilo-glyph {
       width: 18px;

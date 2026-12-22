@@ -9,9 +9,8 @@ scenario "a reply to a comment" -> Comment {
         at: 2026-06-24T10:02Z,
     )
     invoke(
-        comment(comments, RichText("Ask the neighbours what they pay first.")),
+        reply(ask, RichText("Ask the neighbours what they pay first.")),
         by: leo,
         at: 2026-06-24T11:45Z,
-        from: ask,
     )
 }
