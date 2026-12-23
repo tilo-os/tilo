@@ -552,6 +552,11 @@ view migration_row(g: Migration) {
 /// not be read, and the runs that brought things in.
 view migration_page(g: Migration) {
     state switching: Bool = false
+    state editing: Option<Item> = .none
+    let suggestions = if g.state == .complete {
+        g.items.filter(x -> x.kind == "account-to-connect")
+    } else { [] }
+    let connecting = suggestions.any(x -> editing == .some(x))
     std.document(g) {
         if g.source == "disk" and (g.state == .offered or switching) {
             let destination = if let gov = workspace.access.governance { gov.name } else { "" }
@@ -615,10 +620,13 @@ view migration_page(g: Migration) {
             }
             if g.state == .offered {
                 source_start(g)
-            } else {
+            } else if not connecting {
                 migration_body(g)
             }
-            if g.source == "disk" and g.state != .running {
+            if not suggestions.is_empty() {
+                accounts_to_connect(suggestions, editing)
+            }
+            if g.source == "disk" and g.state != .running and not connecting {
                 ui.Button("Choose another profile", icon: .folder, role: .plain) {
                     on press: set(switching, true)
                 }
@@ -681,8 +689,6 @@ view source_start(g: Migration) {
 /// what could not be read, and the runs that brought things in.
 view migration_body(g: Migration) {
     state details: Bool = false
-    // Rows share the window's form. Only the item that opened it owns the draft and sign-in.
-    state editing: Option<Item> = .none
     stack(gap: .group) {
         if g.state == .complete {
             stack(gap: .related) {
@@ -709,64 +715,62 @@ view migration_body(g: Migration) {
                         on press: set(details, not details)
                     }
                 }
-                if details or not g.items.any(x -> editing == .some(x)) {
-                    // A drive can hold both files and browser profiles. Link each
-                    // result to the app that received it, even on a partial import.
-                    stack(gap: .tight) {
-                        let open_browser = session.open_app(app: "so.tilo.browser")
-                        for c in g.brought {
-                            if c.kind == "files" {
-                                ui.ListRow(
-                                    "Files",
-                                    icon: .folder,
-                                    meta: "{c.count}",
-                                    mark: .arrow_up_right,
-                                ) {
-                                    on activate: session.open_app(app: "so.tilo.file-explorer")
-                                }
-                            } else if c.kind == "bookmarks" {
-                                ui.ListRow(
-                                    "Bookmarks",
-                                    icon: .bookmark,
-                                    meta: "{c.count}",
-                                    mark: .arrow_up_right,
-                                ) {
-                                    on activate: open_browser
-                                }
-                            } else if c.kind == "pages of history" {
-                                ui.ListRow(
-                                    "Pages visited",
-                                    icon: .history,
-                                    meta: "{c.count}",
-                                    mark: .arrow_up_right,
-                                ) {
-                                    on activate: open_browser
-                                }
-                            } else if c.kind == "sign-ins" {
-                                ui.ListRow(
-                                    "Website sign-ins",
-                                    icon: .globe,
-                                    meta: "{c.count}",
-                                    mark: .arrow_up_right,
-                                ) {
-                                    on activate: open_browser
-                                }
-                            } else if c.kind == "passwords" {
-                                ui.ListRow(
-                                    "Passwords",
-                                    icon: .key,
-                                    meta: "{c.count}",
-                                    mark: .arrow_up_right,
-                                ) {
-                                    on activate: session.open_app(app: "so.tilo.passwords")
-                                }
-                            } else {
-                                text("{c.count} {c.kind}", secondary: true)
+                // A drive can hold both files and browser profiles. Link each
+                // result to the app that received it, even on a partial import.
+                stack(gap: .tight) {
+                    let open_browser = session.open_app(app: "so.tilo.browser")
+                    for c in g.brought {
+                        if c.kind == "files" {
+                            ui.ListRow(
+                                "Files",
+                                icon: .folder,
+                                meta: "{c.count}",
+                                mark: .arrow_up_right,
+                            ) {
+                                on activate: session.open_app(app: "so.tilo.file-explorer")
                             }
+                        } else if c.kind == "bookmarks" {
+                            ui.ListRow(
+                                "Bookmarks",
+                                icon: .bookmark,
+                                meta: "{c.count}",
+                                mark: .arrow_up_right,
+                            ) {
+                                on activate: open_browser
+                            }
+                        } else if c.kind == "pages of history" {
+                            ui.ListRow(
+                                "Pages visited",
+                                icon: .history,
+                                meta: "{c.count}",
+                                mark: .arrow_up_right,
+                            ) {
+                                on activate: open_browser
+                            }
+                        } else if c.kind == "sign-ins" {
+                            ui.ListRow(
+                                "Website sign-ins",
+                                icon: .globe,
+                                meta: "{c.count}",
+                                mark: .arrow_up_right,
+                            ) {
+                                on activate: open_browser
+                            }
+                        } else if c.kind == "passwords" {
+                            ui.ListRow(
+                                "Passwords",
+                                icon: .key,
+                                meta: "{c.count}",
+                                mark: .arrow_up_right,
+                            ) {
+                                on activate: session.open_app(app: "so.tilo.passwords")
+                            }
+                        } else {
+                            text("{c.count} {c.kind}", secondary: true)
                         }
-                        if g.already_there > 0 {
-                            text("{g.already_there} already here", secondary: true)
-                        }
+                    }
+                    if g.already_there > 0 {
+                        text("{g.already_there} already here", secondary: true)
                     }
                 }
                 if details {
@@ -834,20 +838,31 @@ view migration_body(g: Migration) {
                 }
             }
         }
-        if g.state == .complete and g.items.any(x -> x.kind == "account-to-connect") {
-            accounts_to_connect(g, editing)
-        }
     }
 }
 
 /// Browser sign-ins are suggestions. Only a person's explicit choice starts a provider flow.
-view accounts_to_connect(g: Migration, editing: State<Option<Item>>) {
-    section("Continue in Tilo") {
-        for x in g.items.filter(x -> x.kind == "account-to-connect") {
+view accounts_to_connect(suggestions: List<Item>, editing: State<Option<Item>>) {
+    let selected = suggestions.find(x -> editing == .some(x))
+    // Keep a single call site for the draft and pending sign-in. Put the
+    // selected mailbox first and leave only other mail providers below it.
+    let shown = if let current = selected {
+        [current]
+            + suggestions.filter(
+                x -> x != current and (x.key.ends_with("/google") or x.key.ends_with("/microsoft")),
+            )
+    } else { suggestions }
+    stack(gap: .related) {
+        if selected == .none {
+            text("Continue in Tilo", role: .heading)
+        }
+        for x in shown {
             account_to_connect(x, editing)
         }
-        ui.ListRow("Calendars and cloud storage", icon: .cloud, mark: .arrow_up_right) {
-            on activate: session.open_settings(link: "settings://accounts")
+        if selected == .none {
+            ui.ListRow("Calendars and cloud storage", icon: .cloud, mark: .arrow_up_right) {
+                on activate: session.open_settings(link: "settings://accounts")
+            }
         }
     }
 }
@@ -891,6 +906,7 @@ view account_to_connect(x: Item, editing: State<Option<Item>>) {
         } else { "" }
     } else { "" }
     let can_sign_in = mailbox == .none or reconnect != ""
+    let mail_title = if reconnect != "" { "Reconnect {x.title} mail" } else { "Add {x.title} mail" }
     stack(gap: .related) {
         if x.key.ends_with("/spotify") {
             ui.ListRow(x.title, secondary: "Open Music", icon: .music, mark: .arrow_up_right) {
@@ -931,16 +947,14 @@ view account_to_connect(x: Item, editing: State<Option<Item>>) {
                 }
             }
         } else if provider != "" and not active {
-            ui.ListRow(
-                if reconnect != "" { "Reconnect {x.title} mail" } else { "Add {x.title} mail" },
-                secondary: x.note,
-                icon: .mail,
-                mark: .chevron_right,
-            ) {
+            ui.ListRow(mail_title, secondary: x.note, icon: .mail, mark: .chevron_right) {
                 on activate: close.then(set(typed, x.note)).then(set(editing, .some(x)))
             }
         } else if active {
-            ui.ListRow(x.title, secondary: if pending != "" { address } else { "" }, icon: .mail)
+            text(mail_title, role: .title)
+            if pending != "" {
+                text(address, secondary: true)
+            }
         }
         if active and pending == "" {
             ui.TextInput(bind: typed, placeholder: "Email address")
@@ -963,6 +977,7 @@ view account_to_connect(x: Item, editing: State<Option<Item>>) {
                     ui.Button(
                         "Sign in with {x.title}",
                         icon: .log_in,
+                        role: .primary,
                         enabled: address != "",
                         description: if address == "" {
                             "Enter your email address first."
