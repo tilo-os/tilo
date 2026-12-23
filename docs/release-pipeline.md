@@ -455,6 +455,10 @@ The checks run `tools/ci/publish/os-release.sh` in stages:
   browser) and uses the same keys for both passes so signatures can match.
   Private keys stay in the VM. These keys cannot sign an OS release.
 - `reproduce` uses the second payload and fresh layers to rebuild each image.
+  In a run covering several Snapdragon models, `os-release-rebuild-snapdragon`
+  builds a second base, tools, packages, kernel and system once. Each model
+  uses those independent inputs to rebuild its own trust and image layers,
+  then compares the whole image with its original digest.
   On success the check saves the matching digest in `reproduce/digest` and
   discards the duplicate image. A mismatch fails the check and leaves
   `reproduce/diff.txt` as evidence. Preview builds skip this second pass.
