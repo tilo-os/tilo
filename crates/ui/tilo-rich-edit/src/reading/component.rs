@@ -450,7 +450,10 @@ impl Reading {
             .or_else(|| self.measured.as_deref().filter(fits))
         {
             laid.layout.total_height
-        } else if let Some((_, height)) = self.column_heights.iter().find(|(width, _)| *width == w)
+        } else if let Some((_, height)) = self
+            .column_heights
+            .iter()
+            .find(|(width, _)| width.to_bits() == w.to_bits())
         {
             *height
         } else {
