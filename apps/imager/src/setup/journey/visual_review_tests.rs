@@ -59,6 +59,8 @@ pub(super) fn evidence(harness: &mut ui::headless::Driver, name: &str) {
 #[test]
 #[cfg(unix)]
 fn current_migrate_password_and_review_raster_matrix() {
+    // Use the same walk and filenames for quick design reviews and the full matrix.
+    let identity_only = std::env::var("T_INPUT_SCREENS").as_deref() == Ok("identity");
     let private = tempfile::tempdir().unwrap();
     let mut environment = tilo_test_env::ScopedEnv::new();
     for key in [
@@ -82,6 +84,9 @@ fn current_migrate_password_and_review_raster_matrix() {
     ] {
         for viewport in [(1180, 820), (640, 800), (320, 800)] {
             for text_scale in [1.0, 2.0] {
+                if identity_only && !matches!((viewport.0, text_scale), (320, _) | (1180, 1.0)) {
+                    continue;
+                }
                 let tag = format!("{tag}-{}x{}-text{text_scale}", viewport.0, viewport.1);
                 let mut app = Walk::at(
                     Page::Migrate,
@@ -105,6 +110,9 @@ fn current_migrate_password_and_review_raster_matrix() {
                 app.act([InstallerPreviewEffect::ContinuePreview]);
                 app.edit(|preview| preview.journey.page = Page::Review);
                 evidence(app.harness(), &format!("review-identity-{tag}"));
+                if identity_only {
+                    continue;
+                }
                 app.with_widget::<InstallerPreview, _>(|preview| {
                     preview.live = false;
                     preview.journey.page = Page::Password;
