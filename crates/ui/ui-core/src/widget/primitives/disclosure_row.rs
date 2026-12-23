@@ -272,8 +272,6 @@ pub struct DisclosureRow {
     /// inset, the chevron small beside its words (design-language, "A dense row"). What an
     /// answer's steps fold under, among content rather than in a list.
     dense: bool,
-    /// How wide a dense row's words were drawn: its chevron stands after them.
-    dense_words: std::cell::Cell<f64>,
     /// How the person points: a finger's coarse press needs a header a finger can hit, however
     /// few lines it has.
     environment: tilo_ui_base::interaction::InteractionEnvironment,
@@ -312,7 +310,6 @@ impl DisclosureRow {
             focused: false,
             separator: false,
             dense: false,
-            dense_words: std::cell::Cell::new(0.0),
             environment: tilo_ui_base::interaction::InteractionEnvironment::default(),
             rect: Rect::ZERO,
             header: Rect::ZERO,
@@ -567,25 +564,6 @@ impl DisclosureRow {
         wanted.min((line * 0.4).max(0.0))
     }
 
-    fn chevron_rect(&self, theme: &Theme) -> Rect {
-        let icon = f64::from(theme.tokens.metrics.icon_control);
-        let cy = self.header.center().y;
-        if self.dense {
-            // Small, right after the words it opens, as a link's glyph stands.
-            let small = (icon * 0.75).round();
-            let x0 = self.header.x0
-                + self.dense_words.get()
-                + f64::from(theme.tokens.spacing.rhythm.tight);
-            return Rect::new(x0, cy - small / 2.0, x0 + small, cy + small / 2.0);
-        }
-        Rect::new(
-            self.header.x1 - icon,
-            cy - icon / 2.0,
-            self.header.x1,
-            cy + icon / 2.0,
-        )
-    }
-
     fn paint_header(&self, ctx: &mut PaintCtx<'_>) {
         let theme = ctx.theme;
         let colors = &theme.tokens.colors;
@@ -610,7 +588,6 @@ impl DisclosureRow {
         let gap = f64::from(theme.tokens.spacing.rhythm.sibling);
         let cy = self.header.center().y;
         let x = self.header.x0 + Self::text_inset(self.leading.as_ref(), theme);
-        let chevron = self.chevron_rect(theme);
         let end = if self.trailing.is_some() && self.trailing_rect.width() > 0.0 {
             self.trailing_rect.x0
         } else {
@@ -619,7 +596,7 @@ impl DisclosureRow {
         let text_end = if self.dense {
             end - icon
         } else {
-            end.min(chevron.x0)
+            end.min(self.header.x1 - icon)
         };
         let mut text = Rect::new(x, self.header.y0, text_end - gap, self.header.y1);
         if !self.side.is_empty() {
@@ -663,7 +640,7 @@ impl DisclosureRow {
                 }
             }
         }
-        if self.dense {
+        let (left, size) = if self.dense {
             let style = theme.text(tilo_ui_base::TextRole::Caption);
             let shown = ctx.text.elide_to_width_style(
                 &self.title,
@@ -671,7 +648,6 @@ impl DisclosureRow {
                 &style,
             );
             let (w, h) = ctx.text.measure_style(&shown, None, &style);
-            self.dense_words.set(f64::from(w));
             ctx.text.draw_style(
                 ctx.scene,
                 &shown,
@@ -681,13 +657,14 @@ impl DisclosureRow {
                 None,
                 &style,
             );
+            // The painted text already starts past any leading icon or avatar.
+            let after = text.x0 + f64::from(w) + f64::from(theme.tokens.spacing.rhythm.tight);
+            (after, (icon * 0.75).round())
         } else {
             self.face().paint(ctx, text);
-        }
-        // The chevron turns a quarter, from pointing at the row's end to
-        // pointing down, with the reveal. Recompute after drawing dense text so
-        // `dense_words` already holds the measured width on the first paint.
-        let chevron = self.chevron_rect(theme);
+            (self.header.x1 - icon, icon)
+        };
+        let chevron = Rect::new(left, cy - size / 2.0, left + size, cy + size / 2.0);
         let turn = Disclose::reveal(self.progress(), 1.0).turn;
         let centre = chevron.center();
         let rotated = ctx.transform
