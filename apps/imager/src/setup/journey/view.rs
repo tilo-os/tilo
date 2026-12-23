@@ -13,12 +13,11 @@ impl InstallerPreview {
         } else {
             j.page.key()
         };
-        let heading_role = if matches!(j.page, Page::Migrate | Page::Storage | Page::Destination)
-            && self.rect.width() < self.profile_breakpoint
-            && theme.text_scale > 1.25
-        {
+        let compact = self.rect.width() < self.profile_breakpoint;
+        let large_text_in_compact_view = compact && theme.text_scale > 1.25;
+        let heading_role = if large_text_in_compact_view {
             TextRole::Title
-        } else if j.page == Page::Destination && self.rect.width() < self.profile_breakpoint {
+        } else if j.page == Page::Destination && compact {
             TextRole::LargeTitle
         } else if matches!(j.page, Page::Destination | Page::Password) {
             TextRole::Display
@@ -67,7 +66,7 @@ impl InstallerPreview {
             .with_align(tilo_ui_base::ParagraphAlign::Start)
             .with_role(heading_role)
             .with_heading_level(1);
-        let heading = if j.page == Page::Destination {
+        let heading = if j.page == Page::Destination || large_text_in_compact_view {
             heading
         } else {
             heading.with_balanced_wrap()
@@ -76,7 +75,8 @@ impl InstallerPreview {
         if !matches!(
             j.page,
             Page::Migrate | Page::Password | Page::Devices | Page::Storage
-        ) && self.rect.width() < self.profile_breakpoint
+        ) && compact
+            && !large_text_in_compact_view
         {
             title =
                 title.with_horizontal_padding(0.0, theme.tokens.spacing.rhythm.get(Rhythm::Group));
@@ -249,6 +249,9 @@ impl InstallerPreview {
                 }
             }
             Page::Review => {
+                if self.review_needs_backup() {
+                    body = body.push(Box::new(self.backup_reminder()));
+                }
                 let computer_usb_fallback =
                     j.destination == Some(Destination::Computer) && !self.direct_route_enabled();
                 if self.live
@@ -352,6 +355,8 @@ impl InstallerPreview {
                     setup = setup.push(Box::new(
                         Text::new(&t(if plan_server {
                             "installer-preview-deferred-handoff-server"
+                        } else if self.review_needs_backup() {
+                            "installer-review-restore-backup"
                         } else if self.sign_in.signed_in {
                             "installer-preview-restore-handoff"
                         } else {

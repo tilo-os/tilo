@@ -716,8 +716,9 @@ impl InstallerPreview {
             "sign-in-for-migration" => {
                 page == Page::Migrate && self.live && !self.sign_in.signed_in
             }
-            "open-migrations" | "open-accounts" | "open-identity-backup-settings" => {
-                page == Page::Migrate && self.live
+            "open-migrations" | "open-accounts" => page == Page::Migrate && self.live,
+            "open-identity-backup-settings" => {
+                (page == Page::Migrate && self.live) || self.review_needs_backup()
             }
             "set-preview-device-name" => page == Page::Devices || page == Page::Machine,
             "check-storage" => page == Page::Storage && self.live,
@@ -1027,7 +1028,7 @@ impl InstallerPreview {
                     return Err(error);
                 }
                 self.advance_journey()?;
-                if page == Page::Migrate && !self.sign_in.signed_in {
+                if page == Page::Migrate {
                     self.leave_login_form();
                 }
             }

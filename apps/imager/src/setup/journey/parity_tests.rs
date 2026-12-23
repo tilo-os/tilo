@@ -1052,3 +1052,47 @@ fn leaving_device_linking_discards_the_code_on_back_and_later() {
         app.click("installer.back");
     }
 }
+
+#[test]
+fn review_offers_identity_backup_without_reopening_the_import_flow() {
+    let mut app = harness::Walk::at(Page::Migrate, (320, 800), Theme::light());
+    app.edit(|preview| {
+        use_guided_linux_host(preview);
+        preview.live = true;
+    });
+    app.click("installer.choice.new");
+    app.edit(|preview| preview.sign_in.complete_login());
+    app.act([
+        InstallerPreviewEffect::ContinuePreview,
+        InstallerPreviewEffect::ContinuePreview,
+    ]);
+    if app.read()["page"] == "storage" {
+        app.act([InstallerPreviewEffect::ContinuePreview]);
+    }
+    assert_eq!(app.read()["page"], "review");
+    assert_shows(
+        &mut app,
+        &[
+            t("installer-migrate-backup"),
+            t("installer-review-backup-help"),
+            t("installer-review-restore-backup"),
+        ],
+    );
+    let actions = offered(&mut app, InstallerPreviewEffect::OPERATION);
+    assert!(
+        actions
+            .iter()
+            .any(|id| id == "open-identity-backup-settings")
+    );
+    for action in [
+        InstallerPreviewEffect::OpenAccounts,
+        InstallerPreviewEffect::OpenMigrations,
+    ] {
+        assert_refused(
+            &mut app,
+            &action,
+            "wrong_page",
+            &t("installer-preview-wrong-page"),
+        );
+    }
+}

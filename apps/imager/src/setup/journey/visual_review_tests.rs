@@ -102,10 +102,11 @@ fn current_migrate_password_and_review_raster_matrix() {
                 }
                 app.edit(|preview| preview.sign_in.complete_login());
                 evidence(app.harness(), &format!("migrate-ready-{tag}"));
-                app.edit(|preview| preview.live = false);
-                app.effect(&InstallerPreviewEffect::ContinuePreview)
-                    .unwrap();
+                app.act([InstallerPreviewEffect::ContinuePreview]);
+                app.edit(|preview| preview.journey.page = Page::Review);
+                evidence(app.harness(), &format!("review-identity-{tag}"));
                 app.with_widget::<InstallerPreview, _>(|preview| {
+                    preview.live = false;
                     preview.journey.page = Page::Password;
                     preview.dirty = true;
                 })

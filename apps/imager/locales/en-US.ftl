@@ -242,6 +242,7 @@ installer-migrate-login-required = Sign in first to manage this identity, files 
 installer-migrate-next = After installation, use your other device or a backup to sign in again.
 installer-migrate-new-backup = This identity stays on your current system. Save an encrypted backup somewhere you can reach after installation.
 installer-migrate-backup = Back up your identity
+installer-review-backup-help = In Settings, choose “Back up” and save to another drive.
 installer-migrate-backup-help = In Devices and access, choose “Back up”.
 installer-migrate-backup-failed = Couldn’t open Settings. On this system, open Tilo Settings, choose Devices and access, then Back up.
 installer-migrate-review = Check who can see them.
@@ -821,6 +822,7 @@ installer-preview-password-mismatch = The passwords don't match.
 
 installer-preview-deferred-handoff = When Tilo starts, set a password. Then you can sign in or create an identity, connect accounts and bring over files.
 
+installer-review-restore-backup = At first login, choose “Use my existing Tilo identity” and restore your backup with its passphrase.
 installer-preview-restore-handoff = When Tilo starts, set a password and choose “Use my existing Tilo identity”. Restore your encrypted backup or approve this computer from another device.
 
 installer-preview-deferred-handoff-server = Your identity and sign-ins finish on the server after it installs. A server has no login password.
@@ -931,7 +933,7 @@ installer-review-setup = Your setup
 
 installer-review-device-body = Device name
 
-installer-review-usb-fallback = Direct installation isn’t enabled in this build. Make a USB installer, then restart this computer from it.
+installer-review-usb-fallback = To install Tilo on this computer, make a USB installer and restart from it.
 
 installer-review-usb-choice-required = Choose Make a USB installer to continue on this computer.
 

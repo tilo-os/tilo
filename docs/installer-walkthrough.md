@@ -256,8 +256,10 @@ one of these options.
   will see and choose **Create my identity**. The new identity stays
   on the current system. **Back it up before writing the drive.**
 
-On **Keep your workspace**, choose **Back up your identity**. You can also
-open **Settings** directly. In **Devices and access**, choose **Back up**.
+On **Keep your workspace**, choose **Back up your identity**. If you created
+your identity while setting up this computer, you can also do this on the
+final review screen. Either shortcut opens **Settings**. In **Devices and
+access**, choose **Back up**.
 Save the encrypted file on a different drive you can reach after installation.
 Keep the passphrase separately and wait for Tilo to verify the file.
 The backup restores access to your workspaces. Make a separate copy of
