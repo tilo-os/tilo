@@ -67,6 +67,7 @@ const MIN_THUMB_LEN: f64 = tilo_ui_base::scroll::scrollbar::MIN_THUMB_LEN;
 /// Content must exceed the viewport by more than this (logical px) before
 /// its scrollbar is shown.
 const FIT_EPS: f32 = 0.5;
+const STRIP_FIT_EPS: f32 = 1.0;
 /// How far the bar's grab/reveal zone extends past its track, so the thin
 /// thumb stays grabbable near the edge.
 const HOVER_EXPAND: f64 = 6.0;
@@ -1706,7 +1707,7 @@ impl Scrollable {
         let horizontal = self.axis_has_horizontal()
             && self.show_scrollbar
             && viewport_w > 0.0
-            && content_w > viewport_w + FIT_EPS;
+            && content_w > viewport_w + if self.strip { STRIP_FIT_EPS } else { FIT_EPS };
         let fresh = NeededGutters {
             size,
             gutters: (false, false),
@@ -2242,6 +2243,28 @@ impl Widget for Scrollable {
         true
     }
 
+    // The parent measures a hugging strip before the strip can reserve
+    // its track. Repeat that measurement only when the gutter changes,
+    // so the thumb never shares a row with the running marks.
+    fn adjust_layout_style(
+        &mut self,
+        tree: &mut TaffyTree<()>,
+        node: NodeId,
+        _text: &mut TextRenderer,
+    ) -> bool {
+        if !self.horizontal_strip() || self.max_height != Some(f32::INFINITY) {
+            return false;
+        }
+        let (Ok(style), Ok(layout)) = (tree.style(node), tree.layout(node)) else {
+            return false;
+        };
+        let reserved = style.padding.bottom != taffy::LengthPercentage::length(0.0);
+        if layout.size.height <= 0.0 || reserved == (layout.padding.bottom > 0.0) {
+            return false;
+        }
+        tree.mark_dirty(node).is_ok()
+    }
+
     fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
         self.scroll_unplaced = false;
         // The window's own tree holds the limit now ([`Self::size_before_solve`]).
@@ -2340,7 +2363,7 @@ impl Widget for Scrollable {
             // The lane and its final tile round independently. A one-pixel
             // overhang would put a permanent thumb across the running marks
             // and let a wheel nudge the whole dock by that pixel.
-            if *extent <= room + 1.0 {
+            if *extent <= room + STRIP_FIT_EPS {
                 *extent = extent.min(room);
             }
             self.strip_rest = *extent;

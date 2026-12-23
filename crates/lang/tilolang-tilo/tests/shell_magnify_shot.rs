@@ -1546,16 +1546,23 @@ fn a_fitting_phone_dock_leaves_the_running_marks_clear() {
     use tilo_ui_base::widget::ScrollAxis;
     use ui::widget::Scrollable;
 
-    fn lane_at(widget: &dyn tilo_ui_base::Widget, point: Point) -> Option<bool> {
+    fn lane_at(widget: &dyn tilo_ui_base::Widget, tile: Rect) -> Option<bool> {
         if let Some(lane) = widget.as_any().and_then(|a| a.downcast_ref::<Scrollable>())
             && lane.is_strip()
-            && widget.get_rect().contains(point)
+            && widget.get_rect().contains(tile.center())
         {
-            return Some(lane.thumb_rect(ScrollAxis::Horizontal).is_some());
+            let thumb = lane.thumb_rect(ScrollAxis::Horizontal);
+            if let Some(track) = thumb {
+                assert!(
+                    track.y0 >= tile.y1,
+                    "thumb {track:?} covers the marks under {tile:?}"
+                );
+            }
+            return Some(thumb.is_some());
         }
         let mut found = None;
         widget.for_each_child(&mut |child| {
-            found = found.or_else(|| lane_at(child, point));
+            found = found.or_else(|| lane_at(child, tile));
         });
         found
     }
@@ -1566,7 +1573,7 @@ fn a_fitting_phone_dock_leaves_the_running_marks_clear() {
         let mut shell = StagedWindow::staged(scenario, (390, 800), tilo_ui_base::Theme::dark());
         shell.harness.hover_at(4., 4.);
         settle(&mut shell);
-        let at = Point::new(195., 770.);
+        let at = dock(&shell)[0];
         assert_eq!(
             lane_at(shell.harness.root_widget(), at),
             Some(overflow),
