@@ -631,6 +631,29 @@ pub fn edge_outline(rect: Rect, radius: f64) -> RoundedRect {
     RoundedRect::from_rect(rect.inset(-0.5), (radius - 0.5).max(0.0))
 }
 
+/// A parallel edge around a surface with independent corner radii. A negative
+/// offset takes the edge inside. Corners against a screen edge stay square.
+#[must_use]
+pub fn parallel_edge(body: &RoundedRect, offset: f64) -> RoundedRect {
+    let r = body.radii();
+    let adjust = |radius: f64| {
+        if radius > 0.0 {
+            (radius + offset).max(0.0)
+        } else {
+            0.0
+        }
+    };
+    RoundedRect::from_rect(
+        body.rect().inset(offset),
+        (
+            adjust(r.top_left),
+            adjust(r.top_right),
+            adjust(r.bottom_right),
+            adjust(r.bottom_left),
+        ),
+    )
+}
+
 /// Whole logical pixels for an edged surface ([`crate::paint::snap_rect`]).
 fn snap(rect: Rect) -> Rect {
     crate::paint::snap_rect(rect)
@@ -1121,7 +1144,7 @@ pub fn paint_border(
         transform,
         ink,
         None,
-        &RoundedRect::from_rect(rect.inset(-half), (body.radii().top_left - half).max(0.0)),
+        &parallel_edge(body, -half),
     );
     true
 }

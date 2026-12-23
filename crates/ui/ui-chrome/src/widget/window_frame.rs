@@ -23,7 +23,6 @@
 
 use taffy::{NodeId, TaffyTree};
 use vello::kurbo::{Point, Rect, RoundedRect, Vec2};
-use vello::peniko::{BlendMode, Fill};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
@@ -36,7 +35,7 @@ use tilo_ui::{
     widget::arrange::Align, widget::arrange::At, widget::arrange::Fit, widget::arrange::Layers,
     widget::arrange::Part, widget::arrange::Stack,
 };
-use tilo_ui::{widget::primitives::SurfaceLevel, widget::primitives::paint_surface};
+use tilo_ui::{widget::primitives::SurfaceLevel, widget::primitives::paint_window_shape};
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::interaction::InteractionEnvironment;
 use tilo_ui_base::motion::{CROSS_FADE, Direction, MotionValue};
@@ -1909,23 +1908,17 @@ impl WindowFrame {
                 theme,
             );
         }
-        let on = paint_surface(scene, transform, rect, SurfaceLevel::Window, theme);
-        scene.push_layer(
-            Fill::NonZero,
-            BlendMode::default(),
-            1.0,
-            transform,
-            &RoundedRect::new(rect.x0, rect.y0, rect.x1, rect.y1, radii),
-        );
-        // Paint the glass immediately behind the layer that holds the controls.
-        let actions = if self.merged { OVERLAY } else { CONTENT };
-        for (index, child) in self.layers.children_mut().into_iter().enumerate() {
-            if index == actions && !self.controls_leading {
-                crate::widget::window_controls::paint_pill(scene, transform, self.pill, theme);
+        let body = RoundedRect::from_rect(rect, radii);
+        paint_window_shape(scene, transform, body, theme, |scene, on| {
+            // Paint the glass immediately behind the layer that holds the controls.
+            let actions = if self.merged { OVERLAY } else { CONTENT };
+            for (index, child) in self.layers.children_mut().into_iter().enumerate() {
+                if index == actions && !self.controls_leading {
+                    crate::widget::window_controls::paint_pill(scene, transform, self.pill, theme);
+                }
+                child.draw_child(scene, transform, text, on, &env);
             }
-            child.draw_child(scene, transform, text, &on, &env);
-        }
-        scene.pop_layer();
+        });
         // The window in front wears the focused edge whatever the finish is: a shell tells the
         // person which window the keyboard is in, and a quiet border would say nothing.
         // With traffic lights, the discs and lift already distinguish the
@@ -1950,17 +1943,7 @@ impl WindowFrame {
                 transform,
                 edge,
                 None,
-                &RoundedRect::new(
-                    rect.x0 + inset,
-                    rect.y0 + inset,
-                    rect.x1 - inset,
-                    rect.y1 - inset,
-                    corner_radii(
-                        (radius - inset).max(0.0),
-                        self.square_leading,
-                        self.square_trailing,
-                    ),
-                ),
+                &tilo_ui_base::surface::parallel_edge(&body, -inset),
             );
         }
     }
@@ -2005,6 +1988,7 @@ mod tests {
     use tilo_ui_base::{component::Described, component::Event, component::ResourceId};
     use vello::Scene;
     use vello::kurbo::Affine;
+    use vello::peniko::Fill;
 
     tilo_test_env::scenario! {
         fn bar_named_finds_the_bar_the_frame_laid_out;
@@ -2195,6 +2179,40 @@ mod tests {
         assert_eq!((both.top_right, both.bottom_right), (0.0, 0.0));
         let inside = corner_radii(12.0, false, false);
         assert_eq!((inside.top_left, inside.bottom_right), (12.0, 12.0));
+    }
+
+    #[test]
+    fn a_tiled_window_fills_the_square_corners_inside_its_focus_edge() {
+        for theme in [Theme::dark(), Theme::light()] {
+            for leading in [true, false] {
+                let mut frame = WindowFrame::from_props(
+                    "tile",
+                    WindowFrameProps {
+                        square_leading: leading,
+                        square_trailing: !leading,
+                        focused: true,
+                        ..WindowFrameProps::default()
+                    },
+                );
+                frame.rect = Rect::new(40., 40., 200., 160.);
+                let image = draw_window(&theme, &mut frame);
+                let sample =
+                    |x, y| tilo_ui_base::offscreen::OffscreenRenderer::sample(&image, 240, x, y);
+                let (square, round) = if leading { (42, 197) } else { (197, 42) };
+                for y in [42, 157] {
+                    assert_eq!(
+                        sample(square, y),
+                        sample(120, y),
+                        "no wallpaper inside the square edge"
+                    );
+                    assert_ne!(
+                        sample(round, y),
+                        sample(120, y),
+                        "the free corner stays rounded"
+                    );
+                }
+            }
+        }
     }
 
     /// The window in front wears the accent on its edge, whatever the finish: a shell says which

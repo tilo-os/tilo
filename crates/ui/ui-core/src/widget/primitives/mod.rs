@@ -29,7 +29,7 @@ pub use surfaces_component::{
 
 pub use floating_panel::{FloatingPanel, FloatingPanelFace, FloatingPanelLayout, snap_to_edges};
 pub use key_hint::{KeyHint, KeyHintProps, KeyHints, KeyHintsFace, KeyHintsProps};
-pub use surface::{Surface, SurfaceLevel, paint_surface, paint_window_card};
+pub use surface::{Surface, SurfaceLevel, paint_surface, paint_window_card, paint_window_shape};
 pub use text_stack::{
     StackSize, TextLineAlign, TextLineFace, TextStack, TextStackFace, TextStackProps,
 };

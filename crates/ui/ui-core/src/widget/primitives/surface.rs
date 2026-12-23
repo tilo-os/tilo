@@ -135,13 +135,37 @@ pub fn paint_window_card(
     theme: &Theme,
     content: impl FnOnce(&mut Scene, &Theme),
 ) -> Theme {
+    let radius = SurfaceLevel::Window.radius(theme).min(rect.height() / 2.0);
+    paint_window_shape(
+        scene,
+        transform,
+        RoundedRect::from_rect(rect, radius),
+        theme,
+        content,
+    )
+}
+
+/// Paint a window whose corners can meet a display edge. The material, the
+/// clip for the app and the edge all follow the same outline.
+pub fn paint_window_shape(
+    scene: &mut Scene,
+    transform: Affine,
+    body: RoundedRect,
+    theme: &Theme,
+    content: impl FnOnce(&mut Scene, &Theme),
+) -> Theme {
+    let rect = body.rect();
     let fill = SurfaceLevel::Window.color(theme);
     let on = theme.on_ground(fill);
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
         return on;
     }
-    let radius = SurfaceLevel::Window.radius(theme).min(rect.height() / 2.0);
-    let body = RoundedRect::from_rect(rect, radius);
+    let r = body.radii();
+    let radius = r
+        .top_left
+        .max(r.top_right)
+        .max(r.bottom_left)
+        .max(r.bottom_right);
     tilo_ui_base::surface::shadow(
         scene,
         transform,
@@ -176,7 +200,7 @@ pub fn paint_window_card(
             transform,
             theme.window_edge(),
             None,
-            &RoundedRect::from_rect(rect.inflate(0.5, 0.5), radius + 0.5),
+            &tilo_ui_base::surface::parallel_edge(&body, 0.5),
         );
     }
     on
