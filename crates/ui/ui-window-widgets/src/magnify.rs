@@ -132,6 +132,11 @@ pub(crate) fn at_shortcut<T>(
 }
 
 impl DockPointer {
+    /// Move the peak with a shortcut revealed under a resting pointer.
+    pub(crate) fn carry(&mut self, delta: f64) {
+        self.offset += delta;
+    }
+
     fn aim(&mut self, dock: &dyn Widget, edge: ChromeEdge, margin: Rect) -> Option<Point> {
         let Some(at) = last_pointer() else {
             *self = Self::default();

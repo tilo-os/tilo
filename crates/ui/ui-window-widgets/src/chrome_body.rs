@@ -1,6 +1,8 @@
 //! The body of the system's chrome — a bar or a dock — as a described component.
 
 use taffy::{NodeId, TaffyTree};
+use tilo_clock::time::{Duration, Instant};
+use tilo_ui::widget::Scrollable;
 use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect, RoundedRect, Stroke};
 
@@ -117,6 +119,11 @@ pub struct ChromeBody {
     /// The fixed point on the dock's outer edge, independent of tile growth.
     anchor: Option<Point>,
     pointer: crate::magnify::DockPointer,
+    // Only an overflowing shelf can reveal a shortcut. Sleep between
+    // the last pointer sample and the single check of the raised face.
+    reveal_enabled: bool,
+    hover_due: Option<(Instant, Point)>,
+    revealing: Option<(Point, f32)>,
     margin: Rect,
     /// The style the container was built with, kept while the band is held so it comes back when
     /// the growth settles.
@@ -179,6 +186,9 @@ impl Described for ChromeBody {
             raised: false,
             anchor: None,
             pointer: crate::magnify::DockPointer::default(),
+            reveal_enabled: false,
+            hover_due: None,
+            revealing: None,
             margin: Rect::ZERO,
             resting_style: None,
             container,
@@ -229,6 +239,8 @@ impl Described for ChromeBody {
         }
         if self.edge != edge {
             self.anchor = None;
+            self.hover_due = None;
+            self.revealing = None;
             self.pointer = crate::magnify::DockPointer::default();
             self.rest_across = None;
             self.rest_along = None;
@@ -291,6 +303,19 @@ fn overflows(tree: &TaffyTree<()>, node: NodeId, edge: ChromeEdge, room: f32) ->
         };
         length > room + 1.0 || overflows(tree, child, edge, room)
     })
+}
+
+// A dock can hold more than one strip. Only visit the one the pointer hit.
+fn strip_at(widget: &mut dyn Widget, point: Point) -> Option<&mut Scrollable> {
+    if widget.as_any().is_some_and(|v| v.is::<Scrollable>()) {
+        let strip = widget.as_any_mut()?.downcast_mut::<Scrollable>()?;
+        return (strip.is_strip() && strip.content_viewport_rect().contains(point))
+            .then_some(strip);
+    }
+    widget
+        .children_mut()
+        .into_iter()
+        .find_map(|child| strip_at(child, point))
 }
 
 impl ChromeBody {
@@ -679,18 +704,82 @@ impl Decorator for ChromeBody {
         event: &winit::event::WindowEvent,
         ctx: &mut tilo_ui_base::widget::EventCtx<'_>,
     ) {
-        if let winit::event::WindowEvent::CursorMoved { position, .. } = event {
-            let at = Point::new(position.x / ctx.scale_factor, position.y / ctx.scale_factor);
-            if let Some(point) = self.shortcut_at_edge(at, |_, point| Some(point))
-                && !self.container.wants_pointer_capture()
-            {
-                let mapped =
-                    tilo_ui_base::widget::event_offset(event, at - point, ctx.scale_factor);
-                self.container.handle_event(&mapped, ctx);
-                return;
+        use winit::event::WindowEvent;
+        match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                let at = Point::new(position.x / ctx.scale_factor, position.y / ctx.scale_factor);
+                if self.reveal_enabled && self.revealing.is_none() {
+                    let point = crate::magnify::edge_point(self.edge, self.margin, at);
+                    let band = self.container.get_rect();
+                    let distance = match self.edge {
+                        ChromeEdge::Top | ChromeEdge::Bottom => {
+                            (point.x - band.x0).min(band.x1 - point.x)
+                        }
+                        ChromeEdge::Leading | ChromeEdge::Trailing => {
+                            (point.y - band.y0).min(band.y1 - point.y)
+                        }
+                    };
+                    if self.hover_due.is_none_or(|(_, p)| p != point) {
+                        self.hover_due = (band.contains(point)
+                            && distance < self.across(band) * 2.0)
+                            .then(|| (frame_now() + Duration::from_millis(280), point));
+                    }
+                }
+                if let Some(point) = self.shortcut_at_edge(at, |_, point| Some(point))
+                    && !self.container.wants_pointer_capture()
+                {
+                    let mapped =
+                        tilo_ui_base::widget::event_offset(event, at - point, ctx.scale_factor);
+                    self.container.handle_event(&mapped, ctx);
+                    return;
+                }
             }
+            WindowEvent::CursorLeft { .. }
+            | WindowEvent::Focused(false)
+            | WindowEvent::MouseWheel { .. }
+            | WindowEvent::KeyboardInput { .. }
+            | WindowEvent::MouseInput { .. }
+            | WindowEvent::Touch(_) => {
+                self.hover_due = None;
+                if let Some((at, _)) = self.revealing.take()
+                    && let Some(strip) = strip_at(&mut self.container, at)
+                {
+                    strip.scroll_by(0.0, 0.0);
+                }
+                if matches!(event, WindowEvent::MouseWheel { .. }) {
+                    self.pointer = crate::magnify::DockPointer::default();
+                }
+            }
+            _ => {}
         }
         self.container.handle_event(event, ctx);
+    }
+
+    fn next_wake_deadline(&self) -> Option<Instant> {
+        self.container
+            .next_wake_deadline()
+            .into_iter()
+            .chain(self.hover_due.map(|(due, _)| due))
+            .min()
+    }
+
+    fn serve_deadline(&mut self, now: Instant) -> bool {
+        let changed = self.container.serve_deadline(now);
+        if let Some((due, at)) = self.hover_due
+            && due <= now
+        {
+            self.hover_due = None;
+            if !tilo_ui_base::focus_visible::navigating()
+                && let Some(strip) = strip_at(&mut self.container, at)
+                && let Some(face) =
+                    crate::magnify::at_shortcut(strip, at, &|tile, _| Some(tile.get_rect()))
+                && strip.reveal_hovered_control(face, at)
+            {
+                self.revealing = Some((at, strip.offset_along_axis()));
+                return true;
+            }
+        }
+        changed
     }
 
     fn tooltip_target_at(&self, at: Point) -> Option<(Rect, String)> {
@@ -728,7 +817,7 @@ impl Decorator for ChromeBody {
         state: &tilo_ui_base::widget::AppModel,
         path: &tilo_ui_base::widget::ModelPath,
     ) -> bool {
-        crate::magnify::layout_run(
+        let changed = crate::magnify::layout_run(
             crate::magnify::RunLayout::input(
                 &self.container,
                 self.reserve,
@@ -737,7 +826,17 @@ impl Decorator for ChromeBody {
                 self.edge,
             ),
             || self.container.update(state, path),
-        )
+        );
+        if let Some((at, previous)) = self.revealing.take()
+            && let Some(strip) = strip_at(&mut self.container, at)
+        {
+            let current = strip.offset_along_axis();
+            self.pointer.carry(f64::from(previous - current));
+            if strip.moving() {
+                self.revealing = Some((at, current));
+            }
+        }
+        changed
     }
 
     fn build_layout(
@@ -965,6 +1064,13 @@ impl Decorator for ChromeBody {
 
     fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
         let (scene, transform, _, theme, _) = ctx.parts();
+        self.reveal_enabled = self.reserve
+            && self.shape == ChromeShape::Rounded
+            && self.local_wave
+            && !theme.motion().reduced();
+        if !self.reveal_enabled {
+            self.hover_due = None;
+        }
         self.paint_body(scene, transform, theme);
         if !self.raised {
             self.draw_controls(ctx);

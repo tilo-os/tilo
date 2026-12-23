@@ -1296,7 +1296,8 @@ impl Scrollable {
     }
 
     /// The offset this view draws at, along the axis it scrolls.
-    fn offset_along_axis(&self) -> f32 {
+    #[must_use]
+    pub fn offset_along_axis(&self) -> f32 {
         if self.axis_has_horizontal() {
             self.offset_x
         } else {
@@ -1315,7 +1316,8 @@ impl Scrollable {
     }
 
     /// Whether a motion of this view's own is under way.
-    fn moving(&self) -> bool {
+    #[must_use]
+    pub fn moving(&self) -> bool {
         let now = tilo_ui_base::motion::frame_now();
         self.glide.is_active() || self.scroll_to.target().is_some() || self.scroll_to.is_moving(now)
     }

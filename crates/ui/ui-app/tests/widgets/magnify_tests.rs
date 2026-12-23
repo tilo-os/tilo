@@ -1582,6 +1582,78 @@ fn a_crowded_dock_opens_around_the_hovered_tile_without_scrolling() {
 }
 
 #[test]
+fn a_pause_reveals_the_clipped_shortcut_without_losing_the_press() {
+    use tilo_process_services::time::testing::with_monotonic_time;
+    for side in [false, true] {
+        let mut driver = if side {
+            crowded_side_shelf()
+        } else {
+            crowded_shelf()
+        };
+        driver.relayout();
+        driver.hover_at(4.0, 4.0);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        let lane = driver.widget_mut::<Scrollable>().unwrap();
+        let clip = lane.content_viewport_rect();
+        if side {
+            lane.scroll_by(0.0, 22.0);
+        } else {
+            lane.scroll_by(22.0, 0.0);
+        }
+        driver.relayout();
+        let first = driver.targets()["t0"];
+        let leading = |rect: Rect| if side { rect.y0 } else { rect.x0 };
+        assert!(leading(first) < leading(clip), "{first:?} in {clip:?}");
+        let mut at = first.center();
+        if side {
+            at.y = clip.y0 + 9.0;
+        } else {
+            at.x = clip.x0 + 9.0;
+        }
+        assert!(first.contains(at), "{at:?} outside {first:?}");
+        let offset = |driver: &mut Driver| {
+            let strip = driver.widget_mut::<Scrollable>().unwrap();
+            if side {
+                strip.offset_y()
+            } else {
+                strip.offset_x()
+            }
+        };
+        let start = Instant::now();
+        with_monotonic_time(start, || driver.hover_at(at.x, at.y));
+        let mut intermediate = false;
+        for ms in (16..=800).step_by(16) {
+            with_monotonic_time(start + Duration::from_millis(ms), || {
+                driver.poll_frame().unwrap();
+                let tile = driver.targets()["t0"];
+                let scroll = offset(&mut driver);
+                assert!(
+                    tile.contains(at),
+                    "lost {at:?} at {ms}ms in {tile:?}, scroll {scroll}"
+                );
+                if ms < 200 {
+                    assert_eq!(scroll, 22.0);
+                }
+                intermediate |= scroll > 0.0 && scroll < 22.0;
+            });
+        }
+        let shown = driver.targets()["t0"];
+        assert!(
+            leading(shown) >= leading(clip),
+            "{first:?} -> {shown:?}, clip {clip:?}, offset {}",
+            offset(&mut driver)
+        );
+        assert!(intermediate, "expected a glide");
+        assert_eq!(driver.drawn_tooltip().unwrap().0, "Tile 0");
+        with_monotonic_time(start + Duration::from_secs(1), || {
+            driver.press_and_hold_at(at.x, at.y);
+            assert!(driver.root_widget().has_held_press());
+            driver.release_here();
+        });
+    }
+}
+
+#[test]
 fn a_moving_shelf_names_the_tile_currently_under_the_pointer() {
     use tilo_process_services::time::testing::with_monotonic_time;
 

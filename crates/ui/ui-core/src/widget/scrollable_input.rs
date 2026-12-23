@@ -7,7 +7,8 @@ use super::{
     deadline_after, f32_of_f64,
 };
 use tilo_ui_base::scroll::scrollbar::PressOutcome;
-use vello::kurbo::Point;
+use tilo_ui_base::widget::Widget;
+use vello::kurbo::{Point, Rect};
 use winit::event::{MouseScrollDelta, TouchPhase};
 use winit::keyboard::{Key, NamedKey};
 
@@ -153,6 +154,44 @@ impl Scrollable {
         self.kinetic.reset();
         self.move_along_axis(to, source, tilo_ui_base::motion::frame_now());
         true
+    }
+
+    /// Bring a clipped control into a scrolling strip after a hover pause.
+    /// Preserve a small rim without moving the control past the pointer.
+    pub fn reveal_hovered_control(&mut self, face: Rect, at: Point) -> bool {
+        if !self.strip
+            || self.moving()
+            || self.held_by_a_gesture()
+            || self.motion.reduced()
+            || self.wants_pointer_capture()
+            || self.has_held_press()
+        {
+            return false;
+        }
+        let clip = self.content_viewport_rect();
+        let (start, end, low, high, point, room) = if self.horizontal_strip() {
+            (face.x0, face.x1, clip.x0, clip.x1, at.x, self.viewport_w)
+        } else {
+            (face.y0, face.y1, clip.y0, clip.y1, at.y, self.viewport_h)
+        };
+        if self.strip_rest <= room + FIT_EPS
+            || end - start > high - low
+            || point < start + 2.0
+            || point > end - 2.0
+        {
+            return false;
+        }
+        let delta = if start < low {
+            (start - low - 4.0).max(start - point + 2.0)
+        } else if end > high {
+            (end - high + 4.0).min(end - point - 2.0)
+        } else {
+            return false;
+        };
+        self.advance_strip(
+            f32_of_f64(delta),
+            tilo_ui_base::tokens::MotionSource::Pointer,
+        )
     }
 
     /// Page/Home/End/Arrow navigation while focused. Returns `true` when
