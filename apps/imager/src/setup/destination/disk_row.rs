@@ -29,29 +29,21 @@ pub fn too_small() -> String {
     )
 }
 
-fn unavailable(disk: &Disk) -> bool {
-    disk.blocks_install() || disk.read_only || disk.too_small() || !disk.identity_ready()
-}
-
 fn notes(disk: &Disk) -> Vec<String> {
     let mut notes = Vec::new();
     if disk.hosts_staged_installer() {
         notes.push(crate::setup::strings::t("installer-prepared-drive"));
     } else if disk.is_system {
-        notes.push(
-            "Unavailable because this is the disk the live system is running from.".to_owned(),
-        );
+        notes.push(crate::setup::strings::t("installer-disk-live"));
     }
     if disk.read_only {
-        notes.push("Unavailable because this disk is read-only.".to_owned());
+        notes.push(crate::setup::strings::t("installer-disk-read-only"));
     }
     if disk.too_small() {
         notes.push(too_small());
     }
     if !disk.identity_ready() {
-        notes.push(
-            "Unavailable because the installer could not verify which physical disk this is. Refresh the disk list or reconnect it.".to_owned(),
-        );
+        notes.push(crate::setup::strings::t("installer-disk-unverified"));
     }
     notes
 }
@@ -67,7 +59,7 @@ pub fn disk_row(disk: &Disk, control: &Control, selected: bool) -> Bound {
         model.to_string()
     };
     let notes = notes(disk);
-    let mut secondary = if disk.hosts_staged_installer() {
+    let details = if disk.hosts_staged_installer() {
         disk.name.trim().to_owned()
     } else {
         crate::contents::drive_line(
@@ -76,10 +68,12 @@ pub fn disk_row(disk: &Disk, control: &Control, selected: bool) -> Bound {
             &disk.partition_filesystems(),
         )
     };
-    for note in &notes {
-        secondary.push_str(". ");
-        secondary.push_str(note.trim_end_matches('.'));
-    }
+    // Keep the reason visible even if the partition list is long.
+    let secondary = if notes.is_empty() {
+        details
+    } else {
+        format!("{} · {details}", notes.join(" · "))
+    };
     let fire = control.clone();
     let row = ListRow::new(disk.name.as_str(), title)
         .icon(if disk.removable {
@@ -87,11 +81,12 @@ pub fn disk_row(disk: &Disk, control: &Control, selected: bool) -> Bound {
         } else {
             Icon::HardDrive
         })
+        .two_line_title()
         .secondary(secondary)
-        .secondary_lines(if notes.is_empty() { 1 } else { 3 })
+        .secondary_lines(if notes.is_empty() { 2 } else { 3 })
         .selected(selected)
         .checked(selected)
-        .with_enabled(!unavailable(disk))
+        .with_enabled(disk.selectable())
         .on_activate(move || fire.fire());
     // The fallback title already includes the capacity.
     let row = if model.is_empty() {
@@ -275,9 +270,13 @@ mod tests {
             let description = node.description.as_deref().expect("disabled reason");
             assert!(node.state.disabled);
             assert!(!row.is_focusable());
-            assert!(description.contains("live system is running from"));
-            assert!(description.contains("disk is read-only"));
-            assert!(description.contains("could not verify which physical disk"));
+            for reason in [
+                "installer-disk-live",
+                "installer-disk-read-only",
+                "installer-disk-unverified",
+            ] {
+                assert!(description.contains(&crate::setup::strings::t(reason)));
+            }
 
             let mut doc = AutoCommit::new();
             assert!(!row.perform_action(

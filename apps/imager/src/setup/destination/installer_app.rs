@@ -2146,30 +2146,39 @@ impl InstallerApp {
             children.push(Box::new(
                 Text::new(&CATALOG.t("installer-install-tilo")).with_role(TextRole::Title),
             ));
-            self.compose_install_method(theme, children);
         }
-        if self.disks.is_empty() {
+        // Group the rows without changing the device indices used by selection and refresh.
+        let mut targets: Vec<Box<dyn Widget>> = Vec::new();
+        let mut blocked: Vec<Box<dyn Widget>> = Vec::new();
+        for (i, disk) in self.disks.iter().enumerate() {
+            let row = Box::new(disk_row(
+                disk,
+                &self.control(DestinationEffect::SelectDisk {
+                    device: disk.name.clone(),
+                }),
+                self.selected_disk == Some(i),
+            ));
+            if disk.selectable() {
+                targets.push(row);
+            } else {
+                blocked.push(row);
+            }
+        }
+        if targets.is_empty() {
             children.push(Box::new(
-                Text::new(&crate::setup::strings::t("installer-storage-no-drives"))
-                    .with_role(TextRole::Body)
-                    .with_color(danger),
+                Text::new(&CATALOG.t("installer-storage-no-drives")).with_role(TextRole::Body),
             ));
         } else {
-            let rows = self
-                .disks
-                .iter()
-                .enumerate()
-                .map(|(i, disk)| {
-                    Box::new(disk_row(
-                        disk,
-                        &self.control(DestinationEffect::SelectDisk {
-                            device: disk.name.clone(),
-                        }),
-                        self.selected_disk == Some(i),
-                    )) as Box<dyn Widget>
-                })
-                .collect();
-            children.push(Box::new(ui::widget::Section::new(rows)));
+            children.push(Box::new(ui::widget::Section::new(targets)));
+            if self.selected_disk.is_none() {
+                children.push(Box::new(
+                    Text::new(&CATALOG.t("installer-disk-choose"))
+                        .with_role(TextRole::Body)
+                        .with_color(theme.text_dim),
+                ));
+            } else if prepared.is_none() {
+                self.compose_install_method(theme, children);
+            }
         }
         if prepared.is_none() {
             children.extend(self.windows_alongside_preparation(theme));
@@ -2243,11 +2252,18 @@ impl InstallerApp {
                 ));
             }
         }
+        if !blocked.is_empty() {
+            children.push(Box::new(ui::widget::Section::titled(
+                CATALOG.t("installer-unavailable-disks"),
+                blocked,
+            )));
+        }
         children.push(Box::new(
             ActionButton::new(
                 "installer-action-refresh-disks",
                 self.control(DestinationEffect::RefreshDisks),
             )
+            .quiet()
             .with_test_id("disk_refresh"),
         ));
         actions.push(self.nav_row(
@@ -2279,13 +2295,13 @@ impl InstallerApp {
             "installer-storage-keep-guidance"
         });
         children.push(Box::new(
-            Text::new(&guidance)
-                .with_role(TextRole::Caption)
-                .with_color(if self.install_method == InstallMethod::Erase {
+            Text::new(&guidance).with_role(TextRole::Body).with_color(
+                if self.install_method == InstallMethod::Erase {
                     danger
                 } else {
                     dim
-                }),
+                },
+            ),
         ));
     }
 
@@ -3616,10 +3632,7 @@ impl InstallerApp {
         self.disks = disks;
         self.selected_disk = previous.and_then(|identity| {
             self.disks.iter().position(|disk| {
-                DiskMethodIdentity::of(disk).as_ref() == Some(&identity)
-                    && !disk.blocks_install()
-                    && !disk.read_only
-                    && !disk.too_small()
+                disk.selectable() && DiskMethodIdentity::of(disk).as_ref() == Some(&identity)
             })
         });
         self.reset_disk_method();

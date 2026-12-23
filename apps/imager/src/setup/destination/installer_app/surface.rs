@@ -504,6 +504,8 @@ impl InstallerApp {
                     "too_small",
                     crate::setup::destination::disk_row::too_small(),
                 ))
+            } else if !disk.identity_ready() {
+                Some(("unverified_disk", t("installer-disk-unverified")))
             } else {
                 None
             }
@@ -916,21 +918,19 @@ impl InstallerApp {
             }
             DestinationEffect::SelectDisk { device } => {
                 self.require_step(Step::Disk)?;
-                let index = self
+                let (index, disk) = self
                     .disks
                     .iter()
-                    .position(|disk| disk.name == device)
+                    .enumerate()
+                    .find(|(_, disk)| disk.name == device)
                     .ok_or_else(|| {
                         t_args(
                             "installer-blocked-no-such-disk",
                             &[("device", ArgValue::Text(device.clone()))],
                         )
                     })?;
-                let usable = self.disks.get(index).is_some_and(|disk| {
-                    !disk.blocks_install() && !disk.read_only && !disk.too_small()
-                });
-                if !usable {
-                    return Err(format!("{device} cannot be an installation target"));
+                if let Some((_, reason)) = self.disk_blocked(disk) {
+                    return Err(reason);
                 }
                 if self.selected_disk != Some(index) {
                     self.clear_erase_confirmation();
