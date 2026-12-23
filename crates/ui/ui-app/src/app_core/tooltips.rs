@@ -75,7 +75,7 @@ pub(crate) struct TooltipLayer {
     host: TooltipHost,
     side: TooltipSide,
     pointer: Point,
-    left_at: Option<Instant>,
+    left_at: Option<(Instant, Point)>,
     redraw: bool,
     animating: bool,
     keyboard: bool,
@@ -134,7 +134,7 @@ impl TooltipLayer {
     }
 
     fn expire_gap(&mut self, now: Instant) -> bool {
-        if let Some(left) = self.left_at
+        if let Some((left, _)) = self.left_at
             && now.saturating_duration_since(left) >= GAP
         {
             self.left_at = None;
@@ -167,7 +167,7 @@ impl TooltipLayer {
                 self.left_at = None;
             } else if was_drawn && self.in_strip(anchor) {
                 self.left_at
-                    .get_or_insert_with(tilo_process_services::time::now);
+                    .get_or_insert_with(|| (tilo_process_services::time::now(), self.pointer));
                 current = Some((anchor, label.to_owned(), self.side));
             }
         }
@@ -216,7 +216,7 @@ impl TooltipLayer {
 
     pub(crate) fn next_wake(&self) -> Option<Instant> {
         self.left_at
-            .map(|left| left + GAP)
+            .map(|(left, _)| left + GAP)
             .or_else(|| self.host.reveal_at())
     }
 
@@ -272,8 +272,19 @@ impl TooltipLayer {
             // Keep a hint only along its row or rail. Leaving across
             // the short axis, or moving into the workspace, hides it at once.
             if self.in_strip(anchor) && !anchor.contains(point) {
-                // Multiple samples in the gutter must not postpone dismissal.
-                self.left_at.get_or_insert(now);
+                // Count deliberate travel along a dock from the last
+                // renewal. Subpixel jitter and a moving icon underneath
+                // a still pointer must not keep a caption awake.
+                let (since, start) = self.left_at.get_or_insert((now, point));
+                let travel = if self.side.beside() {
+                    point.y - start.y
+                } else {
+                    point.x - start.x
+                };
+                if travel.abs() >= 1. && self.side.is_dock() && self.host.visible().is_some() {
+                    *since = now;
+                    *start = point;
+                }
                 return false;
             }
         }
@@ -307,6 +318,36 @@ impl TooltipLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dock_caption_follows_a_slow_crossing_until_the_pointer_pauses() {
+        let start = tilo_process_services::time::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        for side in [TooltipSide::DockAbove, TooltipSide::DockRight] {
+            let point = |along, across| {
+                if side.beside() {
+                    Point::new(across, along)
+                } else {
+                    Point::new(along, across)
+                }
+            };
+            let mut layer = TooltipLayer::default();
+            let files = (Rect::new(0., 0., 48., 48.), "Files".to_owned(), side);
+            layer.on_pointer(point(24., 24.), Some(files), at(0));
+            layer.tick_at(at(200));
+            for (ms, x) in [(220, 49.), (280, 52.), (340, 55.)] {
+                layer.on_pointer(point(x, 24.), None, at(ms));
+                layer.tick_at(at(ms + 50));
+                assert_eq!(layer.visible().map(|(name, _)| name), Some("Files"));
+            }
+            let wake = layer.next_wake().expect("dismissal after crossing");
+            layer.on_pointer(point(55.1, 24.), None, at(395));
+            layer.on_pointer(point(55., 25.), None, at(400));
+            assert_eq!(layer.next_wake(), Some(wake));
+            layer.tick_at(wake);
+            assert!(layer.visible().is_none());
+        }
+    }
 
     #[test]
     fn a_sweep_discovers_the_current_dock_shortcut_even_across_a_gap() {
