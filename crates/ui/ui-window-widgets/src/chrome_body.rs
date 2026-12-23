@@ -957,6 +957,9 @@ impl Decorator for ChromeBody {
             crate::magnify::RunLayout::placed_tiles()
         });
         if !growing {
+            if self.tiles > 1 {
+                crate::magnify::measure_dividers(&self.container);
+            }
             self.rest_across = Some(self.across(self.container.get_rect()));
             // A wave reaches two neighbours on either side. Once two
             // such groups fit, jumping between them should never push

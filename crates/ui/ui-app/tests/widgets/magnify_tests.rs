@@ -90,8 +90,7 @@ fn settle(driver: &mut Driver, along: &mut Vec<f64>) -> bool {
     })
 }
 
-#[test]
-fn a_short_control_names_itself_above_the_raised_dock() {
+fn divided_shelf(zoom: f64) -> Driver {
     use tilo_ui_app::widget::arrange::{Align, Distribute, Row as Shelf};
 
     let tile = |name: &str| {
@@ -99,7 +98,7 @@ fn a_short_control_names_itself_above_the_raised_dock() {
             name,
             MagnifyProps {
                 scale: Some(1.5),
-                zoom: 0.65,
+                zoom,
                 tile: Some(name.to_owned()),
                 body: Some(Box::new(Button::icon_only(name, Icon::Folder, name))),
                 ..Default::default()
@@ -132,6 +131,42 @@ fn a_short_control_names_itself_above_the_raised_dock() {
         Theme::light().with_reduce_motion(false),
     );
     driver.relayout();
+    driver
+}
+
+#[test]
+fn the_resize_handle_keeps_its_hit_area_and_the_wave_crosses_without_a_dip() {
+    let mut driver = divided_shelf(1.5);
+    driver.hover_at(0.0, 0.0);
+    assert!(settle(&mut driver, &mut Vec::new()));
+    let rest = driver.targets();
+    let start = rest["files"].center();
+    let end = rest["tasks"].center();
+    let mut peak = 0.0;
+    for step in (0..=10).chain((0..10).rev()) {
+        let at = start.lerp(end, f64::from(step) / 10.0);
+        driver.hover_at(at.x, at.y);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        let frame = driver.targets();
+        let width = frame["tasks"].x1 - frame["files"].x0;
+        if peak == 0.0 {
+            peak = width;
+            assert!(frame["files"].height() > rest["files"].height() * 2.0);
+        }
+        assert!(
+            (width - peak).abs() <= 2.0,
+            "step {step}: {width} vs {peak}"
+        );
+        assert!((frame["grip"].width() - rest["grip"].width()).abs() <= 1.0);
+        if step == 5 {
+            assert!(frame["grip"].contains(at));
+        }
+    }
+}
+
+#[test]
+fn a_short_control_names_itself_above_the_raised_dock() {
+    let mut driver = divided_shelf(0.65);
     let rest = driver.targets();
     let grip = rest["grip"];
     driver.hover_at(grip.center().x, grip.center().y);

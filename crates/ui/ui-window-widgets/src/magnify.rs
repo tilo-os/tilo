@@ -5,6 +5,7 @@
 //! input to the widgets: the item itself receives no move once the pointer is off it, so a view
 //! that tracked hover would stall at its last place.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 
 use crate::ChromeEdge;
@@ -273,6 +274,53 @@ fn slot_gap(row: &taffy::Style) -> f64 {
     } else {
         0.0
     }
+}
+
+/// A narrow divider separates groups of shortcuts without taking a turn
+/// at the peak. Record the actual distance just once at rest. On moving
+/// frames only the two neighbours need to adjust their falloff.
+pub(crate) fn measure_dividers(shelf: &dyn Widget) {
+    fn visit<'a>(widget: &'a dyn Widget, previous: &mut Option<&'a Magnify>) {
+        let Some(tile) = widget.as_any().and_then(|w| w.downcast_ref::<Magnify>()) else {
+            for child in widget.children() {
+                visit(child, previous);
+            }
+            return;
+        };
+        if tile.tile.is_none() || tile.zoom <= 0.0 || tile.rest.is_zero_area() {
+            *previous = None;
+            return;
+        }
+        let Some(other) = previous.replace(tile) else {
+            return;
+        };
+        if other.axis != tile.axis || other.clip != tile.clip {
+            return;
+        }
+        let delta = tile.rest.center() - other.rest.center();
+        let (along, across) = match tile.axis {
+            MagnifyAxis::Horizontal => (delta.x, delta.y),
+            MagnifyAxis::Vertical => (delta.y, delta.x),
+        };
+        let pitch = tile.rest_extent() + tile.slot_gap;
+        // Exclude rounding differences and gaps big enough for another
+        // shortcut. Never bridge between different sized preview wells.
+        if across.abs() > 1.0
+            || (tile.rest_extent() - other.rest_extent()).abs() > 1.0
+            || along.abs() <= pitch.max(other.rest_extent() + other.slot_gap) + 1.0
+            || along.abs() >= 2.0 * pitch
+        {
+            return;
+        }
+        let (first, last) = if along > 0.0 {
+            (other, tile)
+        } else {
+            (tile, other)
+        };
+        first.after.set(along.abs());
+        last.before.set(along.abs());
+    }
+    visit(shelf, &mut None);
 }
 
 /// On long shelves spend the nearest gaps
@@ -546,6 +594,8 @@ pub struct Magnify {
     /// so its own growth never chases the pointer that caused it.
     rest: Rect,
     slot_gap: f64,
+    before: Cell<f64>,
+    after: Cell<f64>,
     focus: Option<Point>,
     skew: f64,
     /// Largest growth in this shelf at its last layout, zero at rest.
@@ -596,6 +646,8 @@ impl Magnify {
             device_scale: 1.0,
             rest: Rect::ZERO,
             slot_gap: 0.0,
+            before: Cell::new(0.0),
+            after: Cell::new(0.0),
             focus: None,
             skew: 0.0,
             run_growth: 0.0,
@@ -778,6 +830,20 @@ impl Magnify {
         let support = self.support(extent);
         let radius = support * extent;
         let zoom = self.available_zoom(radius);
+        // Map the physical gap to one ordinary pitch. The easing leaves
+        // the slope at both centres unchanged. The handle, pointer hits
+        // and the highlight still use their actual positions.
+        let span = if delta < 0.0 {
+            self.before.get()
+        } else {
+            self.after.get()
+        };
+        let delta = if span > 0.0 {
+            let extra = span - (extent + self.slot_gap);
+            delta - extra.copysign(delta) * falloff(1.0 - delta.abs() / span)
+        } else {
+            delta
+        };
         // Apply the shift outside the centre, tapering continuously as
         // the hand moves again. The pointed tile still reaches full size.
         let delta = if self.skew == 0.0 {
@@ -1223,6 +1289,9 @@ impl Widget for Magnify {
         let first_layout = self.rest.is_zero_area();
         if self.applied <= 1e-4 && (growth <= 1e-4 || first_layout) {
             self.rest = rect;
+            // Clear both spans even if the last other shortcut disappeared.
+            self.before.set(0.0);
+            self.after.set(0.0);
             if self.tile.is_some() {
                 self.slot_gap = flex_slot(taffy, node)
                     .and_then(|(parent, _)| taffy.style(parent).ok())
