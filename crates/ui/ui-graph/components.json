@@ -7603,7 +7603,7 @@
         },
         {
           "name": "mode",
-          "doc": "How the text is shown: `paged` a page at a time, `continuous` one column scrolled, or `two_up` two pages side by side.",
+          "doc": "How the text is shown: `paged` a page at a time, `continuous` one column scrolled, or `two_up` two pages side by side. Use `inline` for text inside a scrolling page that also holds the title, byline and other controls.",
           "type": {
             "option": "text"
           }

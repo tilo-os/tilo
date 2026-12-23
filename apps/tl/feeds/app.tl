@@ -899,7 +899,7 @@ view feeds(lib: Library) {
         // so the pane reads something and the list keeps its room until one is opened.
         content: {
             if let a = shown.first() {
-                article_page(a)
+                story(a, false)
             } else if not lib.feeds.is_empty() {
                 ui.EmptyState(
                     "No article selected",
@@ -1144,19 +1144,41 @@ view article_row(a: Article, place: Text) {
 }
 
 /// An article's page: its title, byline, date, tags and body, in the reading face, size and paper
-/// its reader chose, with the article's own commands above it.
+/// its reader chose, with the article's commands beside its tags.
 view article_page(a: Article) {
+    story(a, true)
+}
+
+/// An article opened directly needs the source that the library puts in its column header.
+view story(a: Article, show_source: Bool) {
     let lib = root Library
     let reader = lib.readers.first() ?? Reader()
     // The article scrolls in the column it is read in, as a page longer than the window is.
     ui.Scroll(fill_height: true) {
         page {
-            stack(gap: .group) {
+            stack(gap: .related) {
+                if show_source {
+                    ui.Text(a.feed.name, role: .caption, secondary: true)
+                }
+                ui.Text(a.title, role: .large_title)
                 row(gap: .related, align: .center, wrap: true) {
-                    row(gap: .related, align: .center, wrap: true) {
+                    if a.author != "" {
+                        ui.Text(a.author, role: .subheading)
+                    }
+                    if let published = a.published {
+                        ui.Time(published, role: .caption, past: true, secondary: true)
+                    }
+                    if a.url != "" {
+                        ui.Link(a.url, label: "Open original", role: .caption)
+                    }
+                }
+                row(gap: .related, align: .center, wrap: true) {
+                    row(gap: .tight, align: .center, wrap: true) {
                         ui.Button(
                             if a.starred { "Remove star" } else { "Star article" },
                             icon: .star,
+                            icon_only: true,
+                            toggled: a.starred,
                             role: .plain,
                             keys: ["s"],
                         ) {
@@ -1164,44 +1186,28 @@ view article_page(a: Article) {
                         }
                         ui.Button(
                             if a.read { "Mark as unread" } else { "Mark as read" },
-                            icon: .mail,
+                            icon: if a.read { .mail } else { .mail_open },
+                            icon_only: true,
                             role: .plain,
                             keys: ["m"],
                         ) {
                             on press: set_read(a)
                         }
-                        ui.Button("Edit tags…", icon: .tag, role: .plain) {
+                        ui.Button("Edit tags…", icon: .tag, icon_only: true, role: .plain) {
                             on press: set_tags(a)
                         }
                         reading_menu(reader)
                     }
-                    if a.url != "" {
-                        ui.Link(a.url, label: "Open original", role: .caption)
-                    }
-                }
-                ui.Text(a.title, role: .large_title)
-                row(gap: .related, wrap: true) {
-                    if a.author != "" {
-                        ui.Text(a.author, role: .caption, secondary: true)
-                    }
-                    if let published = a.published {
-                        ui.Time(published, role: .caption, secondary: true)
-                    }
-                    ui.Text(a.feed.name, role: .caption, secondary: true)
-                }
-                if not a.tags.is_empty() {
-                    row(gap: .tight, wrap: true) {
-                        for tag in a.tags.sort_by(t -> t) {
-                            ui.Chip(tag, icon: .tag) {
-                                on press: show_tag(reader, tag)
-                            }
+                    for tag in a.tags.sort_by(t -> t) {
+                        ui.Chip(tag) {
+                            on press: show_tag(reader, tag)
                         }
                     }
                 }
                 divider()
                 ui.Reading(
                     a.body,
-                    mode: "continuous",
+                    mode: "inline",
                     scale: reader.scale,
                     face: reader.face,
                     paper: paper_of(reader),

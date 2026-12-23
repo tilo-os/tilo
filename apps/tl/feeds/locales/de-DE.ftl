@@ -577,13 +577,15 @@ d-4odicc56 = Artikelzeile
 d-37yldcjy = Artikelzeile
 
 d-ruo7nyba = Artikelseite
+
+d-oxlvxhun = Artikel
     .w-remove-star = Stern entfernen
     .w-star-article = Artikel mit Stern markieren
     .w-mark-as-unread = Als ungelesen markieren
     .w-mark-as-read = Als gelesen markieren
     .w-edit-tags = Schlagwörter bearbeiten…
     .w-open-original = Original öffnen
-    .w-continuous = fortlaufend
+    .w-inline = inline
 
 d-zmnwlend = Lesemenü
     .w-reading-settings = Leseeinstellungen

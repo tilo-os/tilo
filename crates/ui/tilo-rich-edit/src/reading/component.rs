@@ -40,11 +40,11 @@ pub enum ReadingMode {
 }
 
 impl ReadingMode {
-    /// The mode a case name reads as (`"paged"`, `"continuous"`, `"two_up"`).
+    /// The mode a case name reads as (`"paged"`, `"continuous"`, `"inline"`, `"two_up"`).
     #[must_use]
     pub fn from_name(name: &str) -> Self {
         match name {
-            "continuous" => Self::Continuous,
+            "continuous" | "inline" => Self::Continuous,
             "two_up" => Self::TwoUp,
             _ => Self::Paged,
         }
@@ -91,7 +91,8 @@ pub struct ReadingProps {
     /// The book's language, for hyphenation in its words.
     pub language: Option<String>,
     /// How the text is shown: `paged` a page at a time, `continuous` one column scrolled, or
-    /// `two_up` two pages side by side.
+    /// `two_up` two pages side by side. Use `inline` for text inside a scrolling
+    /// page that also holds the title, byline and other controls.
     pub mode: Option<String>,
     /// Ordinal of the current section. Moving between sections turns the sheet too.
     pub section: Option<i64>,
@@ -194,6 +195,7 @@ pub struct Reading {
     face: String,
     language: String,
     mode: ReadingMode,
+    inline: bool,
     section: Option<i64>,
     section_count: Option<i64>,
     adjacent: [Adjacent; 2],
@@ -229,6 +231,10 @@ pub struct Reading {
     reported_position: Option<([i64; 7], f64)>,
     rect: Rect,
     laid: Option<Laid>,
+    // Intrinsic sizing must not move the selection or the visible reading anchor.
+    measured: Option<Box<Laid>>,
+    // A responsive page can try the same few column widths repeatedly.
+    column_heights: Vec<(f32, f32)>,
     reported: Option<usize>,
     reveal: Option<(usize, usize)>,
     shown_reveal: Option<(usize, usize)>,
@@ -391,8 +397,16 @@ impl Reading {
     }
 
     fn page_box(&self, mode: ReadingMode) -> Rect {
+        self.inset_page(self.rect, mode)
+    }
+
+    const PAPER_INSET: f64 = 0.055;
+    const MIN_INSET: f64 = 18.0;
+    const MAX_INSET: f64 = 56.0;
+
+    fn inset_page(&self, rect: Rect, mode: ReadingMode) -> Rect {
         if self.paper.is_none() {
-            return self.rect;
+            return rect;
         }
         // A wide window gives the page room to breathe instead of
         // stretching a single line all the way across the display.
@@ -401,8 +415,8 @@ impl Reading {
             Some("wide") => (32.0, 30.0),
             _ => (24.0, 36.0),
         };
-        let width = self.rect.width();
-        let height = self.rect.height();
+        let width = rect.width();
+        let height = rect.height();
         let column = measure * f64::from(self.style.body_size());
         let limit = if mode == ReadingMode::TwoUp {
             2.0 * column + 48.0
@@ -413,10 +427,53 @@ impl Reading {
             .clamp(gutter, gutter * 2.5)
             .min(width.max(0.0) / 6.0)
             .max((width - limit) / 2.0);
-        let y = (height * 0.055)
-            .clamp(18.0, 56.0)
+        let y = (height * Self::PAPER_INSET)
+            .clamp(Self::MIN_INSET, Self::MAX_INSET)
             .min(height.max(0.0) / 6.0);
-        self.rect.inflate(-x, -y)
+        rect.inflate(-x, -y)
+    }
+
+    /// Inside a scrolling page the parent owns the whole column. Give it the
+    /// length of the article, keeping a bounded reader free to scroll itself.
+    fn column_height(&mut self, width: f32, text: &mut TextRenderer) -> f32 {
+        let rect = self.inset_page(Rect::new(0.0, 0.0, f64::from(width), 0.0), self.mode);
+        let w = tilo_ui_base::num::f32_of_f64(rect.width());
+        if w <= 1.0 {
+            return 0.0;
+        }
+        let (_, h) = self.layout_size(w, 0.0);
+        let fits = |laid: &&Laid| (laid.width - w).abs() < 0.5 && (laid.height - h).abs() < 0.5;
+        let height = if let Some(laid) = self
+            .laid
+            .as_ref()
+            .filter(fits)
+            .or_else(|| self.measured.as_deref().filter(fits))
+        {
+            laid.layout.total_height
+        } else if let Some((_, height)) = self.column_heights.iter().find(|(width, _)| *width == w)
+        {
+            *height
+        } else {
+            let measured =
+                self.measured
+                    .insert(Box::new(self.typeset(self.text.as_ref(), w, h, text)));
+            let height = measured.layout.total_height;
+            if self.column_heights.len() == 16 {
+                self.column_heights.remove(0);
+            }
+            self.column_heights.push((w, height));
+            height
+        };
+        if self.paper.is_none() {
+            height.ceil()
+        } else {
+            // Invert the two vertical insets from inset_page.
+            let body = f64::from(height);
+            let inset = (body * Self::PAPER_INSET / (1.0 - 2.0 * Self::PAPER_INSET))
+                .clamp(Self::MIN_INSET, Self::MAX_INSET)
+                .min(body / 4.0);
+            tilo_ui_base::num::f32_of_f64((body + 2.0 * inset).ceil())
+        }
     }
 
     /// The title and byline of a short frontispiece sit just above the
@@ -485,7 +542,10 @@ impl Reading {
         self.end_preview();
         // A resize moves the lines under a drag. Its source character
         // offsets stay valid until set_props receives different text.
-        self.laid = Some(self.typeset(self.text.as_ref(), w, h, text));
+        self.laid = Some(match self.measured.take() {
+            Some(laid) if (laid.width - w).abs() < 0.5 && (laid.height - h).abs() < 0.5 => *laid,
+            _ => self.typeset(self.text.as_ref(), w, h, text),
+        });
         if let Some(preview) = &mut self.preview {
             preview.laid.take();
         }
@@ -1465,6 +1525,7 @@ impl Described for Reading {
             face: String::new(),
             language: "en".to_owned(),
             mode: ReadingMode::Paged,
+            inline: false,
             page: 0,
             place: 0.0,
             paper: None,
@@ -1500,6 +1561,8 @@ impl Described for Reading {
             reported_position: None,
             rect: Rect::ZERO,
             laid: None,
+            measured: None,
+            column_heights: Vec::new(),
             reported: None,
             reveal: None,
             shown_reveal: None,
@@ -1622,9 +1685,9 @@ impl Described for Reading {
         let text_changed = self.text != value;
         let typography_changed = style != self.style
             || face.as_deref().is_some_and(|face| face != self.face)
-            || mode
-                .as_deref()
-                .is_some_and(|mode| ReadingMode::from_name(mode) != self.mode)
+            || mode.as_deref().is_some_and(|mode| {
+                ReadingMode::from_name(mode) != self.mode || (mode == "inline") != self.inline
+            })
             || language
                 .as_deref()
                 .is_some_and(|l| !l.is_empty() && l != self.language);
@@ -1691,6 +1754,9 @@ impl Described for Reading {
         self.style = style;
         if let Some(face) = face {
             self.face = face;
+        }
+        if let Some(name) = mode.as_deref() {
+            self.inline = name == "inline";
         }
         let mode = mode.as_deref().map_or(self.mode, ReadingMode::from_name);
         let mode_changed = self.mode != mode;
@@ -1866,6 +1932,8 @@ impl Described for Reading {
         // Hand the outgoing layout to the turn above before invalidating it.
         if typeset || prepared.is_some() {
             self.reflow |= prepared.is_some();
+            self.measured = None;
+            self.column_heights.clear();
             self.laid = prepared;
         }
         if changed.is_some() || text_changed {
@@ -1940,7 +2008,7 @@ impl Widget for Reading {
         &mut self,
         known: taffy::Size<Option<f32>>,
         available: taffy::Size<taffy::AvailableSpace>,
-        _text: &mut TextRenderer,
+        text: &mut TextRenderer,
     ) -> taffy::Size<f32> {
         let width = known.width.unwrap_or(match available.width {
             taffy::AvailableSpace::Definite(width) => width,
@@ -1948,6 +2016,11 @@ impl Widget for Reading {
         });
         let height = if self.sample {
             self.sample_height()
+        } else if self.inline
+            && known.height.is_none()
+            && !matches!(available.height, taffy::AvailableSpace::Definite(_))
+        {
+            self.column_height(width, text)
         } else {
             known.height.unwrap_or(match available.height {
                 taffy::AvailableSpace::Definite(height) => height,
@@ -2419,6 +2492,60 @@ mod tests {
     fn long_text() -> String {
         "A reading page breaks its words into pages as the column it is given holds them. "
             .repeat(80)
+    }
+
+    #[test]
+    fn a_scrolling_page_can_own_the_whole_article_without_an_inner_scroll() {
+        use taffy::AvailableSpace::{Definite, MaxContent};
+        let mut text = TextRenderer::new();
+        for paper in [None, Some(Color::from_rgb8(245, 234, 214))] {
+            for (article, short) in [("One line.".to_owned(), true), (long_text(), false)] {
+                let (mut book, _) = reader(&article, None);
+                book.set_props(ReadingProps {
+                    value: book.text.clone(),
+                    mode: Some("inline".to_owned()),
+                    ..ReadingProps::default()
+                });
+                book.paper = paper;
+                let width = 340.0;
+                let measure = |book: &mut Reading, height, text: &mut TextRenderer| {
+                    book.measure(
+                        taffy::Size {
+                            width: Some(width),
+                            height: None,
+                        },
+                        taffy::Size {
+                            width: Definite(width),
+                            height,
+                        },
+                        text,
+                    )
+                    .height
+                };
+                let height = measure(&mut book, MaxContent, &mut text);
+                assert_eq!(
+                    measure(&mut book, taffy::AvailableSpace::MinContent, &mut text),
+                    height
+                );
+                if short {
+                    assert!(height > 0.0 && height < 120.0, "{height}");
+                } else {
+                    assert!(height > 900.0, "{height}");
+                }
+                lay_out(&mut book, width, height).unwrap();
+                let laid = book.laid.as_ref().unwrap();
+                assert!(
+                    (book.content_rect().height() - f64::from(laid.layout.total_height)).abs()
+                        < 1.1
+                );
+                assert_eq!(measure(&mut book, Definite(240.0), &mut text), 240.0);
+                lay_out(&mut book, width, 240.0).unwrap();
+                assert_eq!(
+                    book.scroll_extent(book.laid.as_ref().unwrap()) > 0.0,
+                    !short
+                );
+            }
+        }
     }
 
     #[test]
