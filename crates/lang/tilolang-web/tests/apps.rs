@@ -94,16 +94,17 @@ fn button_with_label<'a>(body: &'a str, needle: &str) -> &'a str {
         .expect("labelled button")
 }
 
+fn button_attr<'a>(tag: &'a str, name: &str) -> &'a str {
+    tag.split_once(&format!(r#"{name}=""#))
+        .expect("button attribute")
+        .1
+        .split_once('"')
+        .expect("closing attribute quote")
+        .0
+}
+
 fn fire(handle: u32, tag: &str) -> Json {
-    let attr = |name: &str| {
-        tag.split_once(&format!("{name}=\""))
-            .expect("event attribute")
-            .1
-            .split('"')
-            .next()
-            .expect("event attribute")
-            .to_owned()
-    };
+    let attr = |name: &str| button_attr(tag, name);
     let mut cmd = serde_json::json!({"kind":"fire","key":attr("data-k"),"event":attr("data-ev")});
     // A NavList handles selection on behalf of its items. Each button supplies
     // its own value to the shared handler, just as in tilolang-view.mjs.
@@ -113,7 +114,7 @@ fn fire(handle: u32, tag: &str) -> Json {
     {
         cmd.as_object_mut()
             .expect("fire command")
-            .insert("value".to_owned(), Json::String(attr(name)));
+            .insert("value".to_owned(), Json::String(attr(name).to_owned()));
     }
     let res: Json = serde_json::from_str(&tilolang_web::web_act(handle, &cmd.to_string()))
         .expect("event response");
@@ -4460,21 +4461,20 @@ fn channel_creation_belongs_in_the_group_menu() {
 }
 
 fn files_view_command(page: u32, state: &Json, command: &str) -> Json {
-    let trigger = button_with_label(
-        state["body"].as_str().unwrap(),
-        r#"aria-label="View options""#,
-    );
-    let key = trigger
-        .split_once(r#"data-k=""#)
-        .unwrap()
-        .1
-        .split('"')
-        .next()
-        .unwrap();
+    let body = state
+        .get("body")
+        .and_then(Json::as_str)
+        .expect("Files view");
+    let trigger = button_with_label(body, r#"aria-label="View options""#);
+    let key = button_attr(trigger, "data-k");
     let cmd = serde_json::json!({"kind":"menu_open","key":key});
-    let opened: Json =
-        serde_json::from_str(&tilolang_web::web_act(page, &cmd.to_string())).unwrap();
-    let menu = opened["body"].as_str().unwrap();
+    let opened: Json = serde_json::from_str(&tilolang_web::web_act(page, &cmd.to_string()))
+        .expect("View options response");
+    assert_eq!(opened.get("ok"), Some(&Json::Bool(true)), "{opened}");
+    let menu = opened
+        .get("body")
+        .and_then(Json::as_str)
+        .expect("View options menu");
     fire(page, button_with_label(menu, &format!(">{command}<")))
 }
 
@@ -4515,14 +4515,15 @@ fn files_reads_the_same_kept_preview_in_rows_and_cards_only_while_presented() {
         assert!(!body.contains(png));
         let mut keys = Vec::new();
         for (before, _) in body.match_indices("data-portrait=\"") {
-            let key = body[..before]
+            let (prefix, portrait) = body.split_at(before);
+            let key = prefix
                 .rsplit_once("data-k=\"")
                 .unwrap()
                 .1
                 .split('"')
                 .next()
                 .unwrap();
-            let address = body[before..].split('"').nth(1).unwrap();
+            let address = portrait.split('"').nth(1).unwrap();
             assert!(tilolang_web::web_media(page, address).is_empty());
             keys.push(key.to_owned());
         }
