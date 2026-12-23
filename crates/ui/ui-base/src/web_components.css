@@ -8580,7 +8580,7 @@ dialog.w-emoji-pane {
   transition: opacity var(--chrome-fade, 0ms);
   content: ""; position: absolute; pointer-events: none; z-index: -2;
   --dock-stretch: inherit; --dock-offset: inherit;
-  --bleed: var(--dock-bleed, 0px);
+  --bleed: calc(var(--dock-bleed, 0px) + var(--slide-bleed, 0px));
   --extra: calc((50% - var(--bleed)) * (var(--dock-stretch) - 1));
   --start: calc(var(--bleed) - var(--extra) + var(--dock-offset));
   --end: calc(var(--bleed) - var(--extra) - var(--dock-offset));

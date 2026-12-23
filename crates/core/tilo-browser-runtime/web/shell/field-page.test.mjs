@@ -10407,13 +10407,13 @@ async function runningDock(t) {
       container:document.body, appDir:'apps/tl/shell', appId:'so.tilo.shell', onReady,
     }));
     window.show = (apps, label='Notes') => {
-      const tile = (id, name) => '<div class="w-layer" data-k="'+id+'"><div class="w-magnify tiled" style="--grow:.6">' +
-        '<button class="w-btn tile large icon-only" aria-label="'+name+'"></button></div></div>';
+      const tile = (id, name, key=id) => '<div class="w-layer" data-k="'+key+'"><div class="w-magnify tiled" data-dock-art="'+id+'" style="--grow:.6">' +
+        '<button class="w-btn tile large icon-only" aria-label="'+name+'"><svg class="tile-mark" viewBox="0 0 24 24"></svg></button></div></div>';
       app.setReading('desktop','<div class="w-row" style="width:580px;justify-content:center;margin-top:150px">' +
-        '<div class="w-chrome-body rounded" data-edge="bottom"><div class="w-scroll strip across">' +
+        '<div class="w-chrome-body rounded" data-glass data-edge="bottom"><div class="w-scroll strip across">' +
         '<div class="w-row" style="gap:0">' + tile('notes',label) + tile('mail','Mail') +
-        '<div class="w-drawing" data-k="resize" data-drag-start style="width:16px;height:44px"></div>' +
-        apps.map(name=>tile(name,name)).join('') + '</div></div></div></div>');
+        (apps.length ? '<div class="w-drawing" data-k="resize" data-drag-start style="width:16px;height:44px"></div>' : '') +
+        apps.map((name,i)=>tile(name,name,'slot'+i)).join('') + '</div></div></div></div>');
     };
     show([]);
     window.pin = document.querySelector('[aria-label=Notes]');
@@ -10431,6 +10431,60 @@ async function runningDock(t) {
   })()`);
   return tab;
 }
+
+test('glass follows a reversing dock and a closed app leaves only its artwork', async t => {
+  const tab = await runningDock(t);
+  const result = await tab.evaluate(`(() => {
+    const body = document.querySelector('.w-chrome-body');
+    const pose = ms => {
+      for (const a of document.getAnimations()) {
+        a.pause();
+        a.currentTime = ms;
+      }
+      const rim = new DOMMatrix(getComputedStyle(body,'::before').transform);
+      const mask = getComputedStyle(body,'::after');
+      const width = body.getBoundingClientRect().width;
+      // Resolve the browser's percentage or calc() against the backing
+      // layer, including the extra wallpaper exposed during contraction.
+      const inset = mask.clipPath.match(/^inset\\(0px (.+?) round/)[1];
+      const probe = document.createElement('div');
+      const pad = -parseFloat(mask.left);
+      probe.style.cssText = 'position:absolute;width:' + (width+2*pad) + 'px';
+      const edge = probe.appendChild(document.createElement('div'));
+      edge.style.marginLeft = inset;
+      document.body.append(probe);
+      const glass = width + 2*(pad - parseFloat(getComputedStyle(edge).marginLeft));
+      probe.remove();
+      if (Math.abs(glass - rim.a*width) > 1) throw Error('glass missed rim: '+[glass,rim.a*width]);
+      return glass;
+    };
+    show(['Tasks','Files']);
+    const narrow = pose(0);
+    const grip = body.querySelector('[data-drag-start]');
+    if (Number(getComputedStyle(grip).opacity)) throw Error('divider painted over the last pin');
+    const growing = pose(80);
+    if (!Number(getComputedStyle(grip).opacity)) throw Error('missing divider');
+    const button = name => document.querySelector('[aria-label='+name+']');
+    const location = node => node.getBoundingClientRect().x;
+    const files = location(button('Files'));
+    const mark = location(button('Tasks').firstElementChild);
+    show(['Files']);
+    const reversed = pose(0);
+    const icon = document.querySelector('.ts-tl-host > .app-tile[inert]');
+    const first = icon.getBoundingClientRect();
+    const same = Math.abs(files - location(button('Files'))) < 1 &&
+      Math.abs(mark - location(icon.firstElementChild)) < 1;
+    const absent = !button('Tasks') && !icon.querySelector('button') &&
+      !icon.contains(document.elementFromPoint(first.x+first.width/2,first.y+first.height/2));
+    const shrinking = pose(45);
+    return [growing > narrow, Math.abs(growing-reversed)<1, shrinking < reversed,
+      same, absent, icon.getBoundingClientRect().width < first.width, Number(getComputedStyle(icon).opacity)>0];
+  })()`);
+  assert.deepEqual(result, Array(7).fill(true));
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await tab.waitFor("!document.querySelector('.ts-tl-host > .app-tile[inert]') && !slide()");
+  await tab.evaluate('app.dispose()');
+});
 
 test('a focused dock caption follows the painted icon through a slide and reversal', async t => {
   const tab = await runningDock(t);

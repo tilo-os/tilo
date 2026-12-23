@@ -5145,11 +5145,63 @@ function windowFlights(surface, send) {
   const slides = new Set();
   const entrances = new Map();
   const slidingLanes = new Map();
+  const departures = new Set();
+  // Running apps are a computed list, keyed by position. Follow their
+  // artwork across a splice. Pins and restore targets have their own keys.
+  function runningArt(layer) {
+    if (layer.parentElement.hasAttribute('data-run-item')) return;
+    return layer.querySelector(':scope > .w-magnify.tiled:not([data-landing])')?.dataset.dockArt;
+  }
+  // Only keep the painted mark. The button, action and accessibility node
+  // leave immediately, even if the app was still growing into its slot.
+  function retiringIcon(layer) {
+    const tile = layer.querySelector(':scope > .w-magnify');
+    const mark = tile?.querySelector(':scope > button > svg.tile-mark');
+    if (!mark) return;
+    const rect = mark.getBoundingClientRect();
+    const host = surface.parentElement;
+    if (!rect.width || !host?.offsetWidth) return;
+    const bounds = host.getBoundingClientRect();
+    const scale = bounds.width / host.offsetWidth;
+    if (!scale) return;
+    const icon = doc.createElement('span');
+    icon.className = 'w-icon app-tile';
+    icon.inert = true;
+    icon.setAttribute('aria-hidden','true');
+    // Above the dock overlay, below the editor.
+    icon.style.cssText = 'position:absolute;pointer-events:none;z-index:11;translate:-50% -50%';
+    icon.style.left = (host.scrollLeft + (rect.x + rect.width/2 - bounds.x)/scale) + 'px';
+    icon.style.top = (host.scrollTop + (rect.y + rect.height/2 - bounds.y)/scale) + 'px';
+    // Both the live tile and the standalone app icon inset the glyph by 1/8.
+    icon.style.setProperty('--tile-size', rect.width / .75 / scale + 'px');
+    for (const prop of ['--tile-0','--tile-1','--tile-2']) {
+      icon.style.setProperty(prop, tile.style.getPropertyValue(prop));
+    }
+    icon.style.opacity = doc.defaultView.getComputedStyle(layer).opacity;
+    icon.append(mark.cloneNode(true));
+    return icon;
+  }
+  function depart(icon) {
+    surface.parentElement.append(icon);
+    // Shrink fast enough to clear the last neighbour as the shelf closes.
+    const motion = icon.animate([{opacity:icon.style.opacity, scale:1}, {opacity:0, scale:.18}],
+      {duration:145, easing:'cubic-bezier(.2,.62,.32,1)', fill:'forwards'});
+    departures.add(motion);
+    motion.onfinish = motion.oncancel = () => {
+      departures.delete(motion);
+      icon.remove();
+    };
+  }
   function clearSlides(keepEntrances = false) {
     if (!keepEntrances) {
       for (const motion of entrances.values()) motion.cancel();
       entrances.clear();
     }
+    for (const motion of departures) {
+      motion.effect.target.remove();
+      motion.cancel();
+    }
+    departures.clear();
     for (const motion of slides) {
       settlingSlots.delete(motion.effect.target);
       motion.cancel();
@@ -5169,15 +5221,26 @@ function windowFlights(surface, send) {
       // Another view can reorder the same pins without a local gesture.
       const before = surface.querySelectorAll('.w-magnify'), after = next.querySelectorAll('.w-magnify');
       const pin = tile => tile.parentElement?.parentElement?.dataset.runItem;
-      if (before.length === after.length && (dropping || [...before].every((tile,i) => pin(tile) === pin(after[i])))) return;
+      if (before.length === after.length && (dropping || [...before].every((tile,i) =>
+        pin(tile) === pin(after[i]) && tile.dataset.dockArt === after[i].dataset.dockArt))) return;
     }
+    const incomingArt = new Set(Array.from(next.querySelectorAll('[data-dock-art]'),
+      tile => tile.dataset.dockArt));
     for (const lane of surface.querySelectorAll('.w-chrome-body.rounded .w-scroll.strip')) {
       // A scrolling lane has its own reveal motion. Don't compete with it.
       const span = lane.classList.contains('across') ? 'offsetWidth' : 'offsetHeight';
       if (!lane[span] || lane.firstElementChild?.[span] > lane[span]) continue;
       const boxes = new Map();
+      const leaving = [];
       for (const layer of lane.querySelectorAll(shelfItems)) {
-        boxes.set(layer, layer.getBoundingClientRect());
+        const art = runningArt(layer);
+        const key = art || layer;
+        if (!boxes.has(key)) boxes.set(key, []);
+        boxes.get(key).push(layer.getBoundingClientRect());
+        if (art && !incomingArt.has(art)) {
+          const icon = retiringIcon(layer);
+          if (icon) leaving.push(icon);
+        }
       }
       const body = lane.closest('.w-chrome-body');
       const rim = body.getBoundingClientRect();
@@ -5186,7 +5249,7 @@ function windowFlights(surface, send) {
         const t = previous.motion.effect.getComputedTiming().progress ?? 1;
         for (const key of ['x','y','width','height']) rim[key] += (previous.rim[key] - rim[key]) * (1 - t);
       }
-      slots.set(lane, {span, boxes, body, rim});
+      slots.set(lane, {span, boxes, body, rim, leaving});
     }
     // A second launch redirects the slide without restarting a face's fade.
     clearSlides(true);
@@ -5206,17 +5269,36 @@ function windowFlights(surface, send) {
       return {offset, x:across ? along : cross, y:across ? cross : along};
     });
   }
+  // Clip the unscaled backdrop to the same edges as the moving rim. Use
+  // relative insets so an embedded desktop and a live hover wave both fit.
+  function slideGlass(body, bounds, rim, across, timing) {
+    const axis = across ? 'x' : 'y', size = across ? 'width' : 'height';
+    const start = (rim[axis] - bounds[axis]) / bounds[size];
+    const end = 1 - rim[size] / bounds[size] - start;
+    // A shrinking shelf needs the previous strip of wallpaper until
+    // the rim catches up. Reserve that space once for the entire slide.
+    const bleed = Math.max(0, -start, -end) * (across ? body.offsetWidth : body.offsetHeight);
+    const edge = (name, delta) =>
+      'calc(var(--' + name + ') + (100% - 2 * var(--bleed)) * ' + delta + ' * var(--dock-stretch))';
+    function mask(a, b) {
+      const left = edge('start', a), right = edge('end', b);
+      return {clipPath:'inset(' + (across ? '0 ' + right + ' 0 ' + left : left + ' 0 ' + right) + ' round 20px)',
+        '--slide-bleed':bleed + 'px'};
+    }
+    return body.animate([mask(start, end), mask(0, 0)],
+      {duration:timing.duration, easing:timing.easing, pseudoElement:'::after'});
+  }
   function settleShelf() {
     const landing = new Set([...active.values()].map(flight => flight.to));
-    for (const [lane, {span, boxes, body, rim}] of slots) {
+    for (const [lane, {span, boxes, body, rim, leaving}] of slots) {
       if (!surface.contains(lane) || !lane[span] || lane.firstElementChild?.[span] > lane[span]) continue;
       const moves = [];
       for (const layer of lane.querySelectorAll(shelfItems)) {
-        const prior = boxes.get(layer);
+        const prior = boxes.get(runningArt(layer) || layer)?.shift();
         const preview = layer.querySelector(':scope > .w-magnify[data-landing]');
         if (!prior) {
           if (preview) moves.push({layer});
-          else if (layer.matches('.w-layer')) moves.push({layer, entering:true});
+          else moves.push({layer, entering:true});
           continue;
         }
         // A window in flight already targets the final preview position.
@@ -5227,8 +5309,9 @@ function windowFlights(surface, send) {
           moves.push({layer, box, prior});
         }
       }
-      if (!moves.length) continue;
       const bounds = body.getBoundingClientRect();
+      for (const icon of leaving) depart(icon);
+      if (!moves.length) continue;
       // When pins trade places, take the travelling shortcut over its
       // neighbours. A normal recenter moves every pin the same way.
       const across = span === 'offsetWidth';
@@ -5249,12 +5332,16 @@ function windowFlights(surface, send) {
         group.motion = body.animate([{transform:pose(bounds, rim)}, {transform:'none'}],
           {...timing, pseudoElement:'::before'});
         moving.push(group.motion);
+        if (body.hasAttribute('data-glass')) moving.push(slideGlass(body, bounds, rim, across, timing));
       }
       for (const {layer, box, prior, entering} of moves) {
         if (entering) {
-          // The rim and neighbours need a head start to make space. Keep
-          // the button at full size and fade the artwork and mark together.
-          const fade = layer.animate([{opacity:0}, {opacity:1}], {duration:190, easing:'ease-in-out'});
+          // A new resize handle starts directly over the last pin. Let the
+          // pins clear its slot before revealing the line. The hit area and
+          // the new app button stay full size throughout.
+          const fade = layer.matches('.w-drawing')
+            ? layer.animate([{opacity:0}, {opacity:1}], {delay:60, duration:120, fill:'backwards'})
+            : layer.animate([{opacity:0}, {opacity:1}], {duration:190, easing:'ease-in-out'});
           entrances.set(layer, fade);
           fade.oncancel = fade.onfinish = () => entrances.delete(layer);
           continue;

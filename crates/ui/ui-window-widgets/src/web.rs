@@ -165,6 +165,10 @@ impl WebRender for Magnify {
         }
         out.push('"');
         ctx.write_key_attr(out);
+        // A computed run can reuse a slot for another app as windows close.
+        if let Some(identity) = &props.tile {
+            let _ = write!(out, r#" data-dock-art="{}""#, escape(identity));
+        }
         if let Some(name) = props.keep.as_deref().filter(|s| !s.is_empty()) {
             let _ = write!(out, r#" data-keep="{}""#, escape(name));
         }
