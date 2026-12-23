@@ -159,15 +159,17 @@ fn ready_desktop_flow() -> DesktopFlow {
 }
 
 /// These routes exercise the Linux host even when running the Windows binary.
+fn use_guided_linux_host(preview: &mut InstallerPreview) {
+    preview.linux = true;
+    preview.full_os_host = false;
+    preview.capabilities.prepared_installation = true;
+    preview.dirty = true;
+}
+
 fn guided_linux_setup() -> TestHost {
     let mut app = TestHost::launched(&["--setup"]);
-    app.with_widget::<InstallerPreview, _>(|preview| {
-        preview.linux = true;
-        preview.full_os_host = false;
-        preview.capabilities.prepared_installation = true;
-        preview.dirty = true;
-    })
-    .unwrap();
+    app.with_widget::<InstallerPreview, _>(use_guided_linux_host)
+        .unwrap();
     app
 }
 
@@ -1015,7 +1017,10 @@ fn leaving_device_linking_discards_the_code_on_back_and_later() {
     use ui::headless::SemanticExpectation;
 
     let mut app = harness::Walk::at(Page::Migrate, (320, 800), Theme::light());
-    app.edit(|preview| preview.live = true);
+    app.edit(|preview| {
+        use_guided_linux_host(preview);
+        preview.live = true;
+    });
     let submit = "installer.migrate.sign-in";
     for later in [false, true] {
         app.click("installer.choice.returning");
