@@ -98,6 +98,38 @@ impl SignIn {
         self.signing_in.is_some() || self.opening.is_some()
     }
 
+    pub(super) fn page_copy(&self) -> (&'static str, &'static str) {
+        match (self.signed_in, self.arrival) {
+            (true, Some(Arrival::New)) => (
+                "installer-preview-migrate-heading",
+                "installer-migrate-new-backup",
+            ),
+            (true, _) => (
+                "installer-preview-migrate-heading",
+                "installer-migrate-next",
+            ),
+            (false, Some(Arrival::New)) => (
+                "installer-migrate-new-heading",
+                "installer-migrate-new-help",
+            ),
+            (false, Some(Arrival::Returning)) => (
+                "installer-migrate-link-heading",
+                "installer-migrate-ticket-help",
+            ),
+            (false, None) => (
+                "installer-preview-identity-heading",
+                "installer-preview-migrate-intro",
+            ),
+        }
+    }
+
+    /// The name can be edited again. Never restore a one-time code on return.
+    fn clear_ticket_and_status(&mut self) {
+        self.ticket.zeroize();
+        self.status = None;
+        self.status_is_error = false;
+    }
+
     /// The person says whether they used Tilo before (`new`, `returning`); false when `choice`
     /// is no answer to that.
     pub(super) fn choose(&mut self, choice: &str) -> bool {
@@ -106,8 +138,7 @@ impl SignIn {
         };
         if self.arrival != Some(arrival) {
             self.signed_in = false;
-            self.status = None;
-            self.ticket.zeroize();
+            self.clear_ticket_and_status();
         }
         self.arrival = Some(arrival);
         true
@@ -282,6 +313,17 @@ impl SignIn {
 }
 
 impl InstallerPreview {
+    pub(super) fn in_login_form(&self) -> bool {
+        self.journey.page == Page::Migrate
+            && !self.sign_in.signed_in
+            && self.sign_in.arrival.is_some()
+    }
+
+    pub(super) fn leave_login_form(&mut self) {
+        self.sign_in.clear_ticket_and_status();
+        self.field_values[0].set(String::new());
+    }
+
     /// Whether the person used Tilo before, what that way in needs, the sign-in and the way to
     /// the migration app.
     pub(super) fn migrate_content(&self) -> ui::widget::Column {
@@ -349,44 +391,37 @@ impl InstallerPreview {
     }
 
     fn migration_login(&self) -> ui::widget::Column {
-        let arrival = self.sign_in.arrival;
-        let mut content = layout::related();
-        for choice in [Arrival::New, Arrival::Returning] {
-            content = content.push(Box::new(self.arrival_row(choice, arrival == Some(choice))));
-        }
-        if arrival == Some(Arrival::Returning) {
-            content = content.push(Box::new(Text::new(&t("installer-migrate-ticket-help"))));
-        }
-        let (field, sign_in) = match arrival {
+        let (field, sign_in) = match self.sign_in.arrival {
+            None => {
+                return layout::related()
+                    .push(Box::new(self.arrival_row(Arrival::New)))
+                    .push(Box::new(self.arrival_row(Arrival::Returning)));
+            }
             Some(Arrival::New) => (
-                Some(self.field("name", &self.sign_in.name, TextInputKind::Name)),
+                self.field("name", &self.sign_in.name, TextInputKind::Name),
                 "installer-migrate-create",
             ),
             Some(Arrival::Returning) => (
-                Some(self.field("ticket", &self.sign_in.ticket, TextInputKind::Code)),
+                self.field("ticket", &self.sign_in.ticket, TextInputKind::Code),
                 "installer-migrate-sign-in",
             ),
-            None => (None, "installer-migrate-sign-in"),
         };
-        if let Some(field) = field {
-            content = content.push(Box::new(field));
-        }
-        if arrival.is_some() {
-            content = content.push(Box::new(
-                self.button(
-                    "installer.migrate.sign-in",
-                    sign_in,
-                    InstallerPreviewEffect::SignInForMigration,
-                )
-                .role(ButtonRole::Primary)
-                .with_enabled(self.live && !self.sign_in.busy() && self.sign_in.ready()),
-            ));
-        }
-        content
+        let submit = self
+            .button(
+                "installer.migrate.sign-in",
+                sign_in,
+                InstallerPreviewEffect::SignInForMigration,
+            )
+            .role(ButtonRole::Primary)
+            .control_size(ui::widget::ControlSize::Large)
+            .with_enabled(self.live && !self.sign_in.busy() && self.sign_in.ready());
+        layout::stack()
+            .with_rhythm(Rhythm::Group)
+            .push(Box::new(field))
+            .push(Box::new(submit))
     }
 
-    /// Choose whether to create an identity or use one from another device.
-    fn arrival_row(&self, arrival: Arrival, selected: bool) -> ListRow {
+    fn arrival_row(&self, arrival: Arrival) -> ListRow {
         let key = arrival.key();
         let title = t(&format!("installer-preview-{key}-title"));
         let description = t(&format!("installer-preview-{key}-body"));
@@ -401,7 +436,6 @@ impl InstallerPreview {
             .secondary(description)
             .secondary_lines(5)
             .emphasized(true)
-            .selected(selected)
             .disclosure()
             .on_activate(move || {
                 commands

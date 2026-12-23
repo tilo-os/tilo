@@ -928,6 +928,7 @@ impl InstallerPreview {
             InstallerPreviewEffect::ChoosePreview { choice }
                 if page == Page::Migrate && self.sign_in.choose(&choice) =>
             {
+                self.pending_slide = Some(direction);
                 self.field_values[0].set(self.sign_in.ticket.clone());
                 self.error = None;
                 self.dirty = true;
@@ -1026,6 +1027,9 @@ impl InstallerPreview {
                     return Err(error);
                 }
                 self.advance_journey()?;
+                if page == Page::Migrate && !self.sign_in.signed_in {
+                    self.leave_login_form();
+                }
             }
             InstallerPreviewEffect::EditPreview { section } => {
                 self.journey.edit(&section)?;
@@ -1123,7 +1127,13 @@ impl InstallerPreview {
                 return Err("installer-preview-storage-unavailable");
             }
             InstallerPreviewEffect::BackInPreview => {
-                self.journey.back()?;
+                if self.in_login_form() {
+                    self.leave_login_form();
+                    self.sign_in.arrival = None;
+                    self.pending_slide = Some(direction);
+                } else {
+                    self.journey.back()?;
+                }
             }
             InstallerPreviewEffect::RestartPreview => {
                 let capture = self.capture;
@@ -1977,7 +1987,8 @@ impl InstallerPreview {
                 t("installer-migrate-busy"),
             ));
         }
-        if self.journey.history.is_empty() && !self.journey.cancels_edit() {
+        if self.journey.history.is_empty() && !self.journey.cancels_edit() && !self.in_login_form()
+        {
             statuses.push(EffectStatus::unavailable(
                 InstallerPreviewEffect::BACK_IN_PREVIEW,
                 "at_start",
