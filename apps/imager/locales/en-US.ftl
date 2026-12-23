@@ -215,7 +215,7 @@ installer-preview-another-title = On another computer
 
 installer-preview-another-body = Check its hardware first.
 
-installer-preview-migrate-heading = Keep your workspace
+installer-preview-migrate-heading = Before you install
 
 installer-preview-migrate-intro = One identity opens your workspaces on every device.
 
@@ -240,7 +240,7 @@ installer-migrate-arrival-required = Say whether you’ve used Tilo before.
 
 installer-migrate-login-required = Sign in first to manage this identity, files and accounts.
 installer-migrate-next = After installation, use your other device or a backup to sign in again.
-installer-migrate-new-backup = This identity stays on your current system. Save an encrypted backup somewhere you can reach after installation.
+installer-migrate-new-backup = Save an encrypted identity backup on another drive. It lets you sign in again. Copy your files separately.
 installer-migrate-backup = Back up your identity
 installer-review-backup-help = In Settings, choose “Back up” and save to another drive.
 installer-migrate-backup-help = In Devices and access, choose “Back up”.
@@ -822,7 +822,7 @@ installer-preview-password-mismatch = The passwords don't match.
 
 installer-preview-deferred-handoff = When Tilo starts, set a password. Then you can sign in or create an identity, connect accounts and bring over files.
 
-installer-review-restore-backup = At first login, choose “Use my existing Tilo identity” and restore your backup with its passphrase.
+installer-review-restore-backup = At first login, choose “Use my existing Tilo identity”, then “Restore from a backup”. Open the file with its passphrase.
 installer-preview-restore-handoff = When Tilo starts, set a password and choose “Use my existing Tilo identity”. Restore your encrypted backup or approve this computer from another device.
 
 installer-preview-deferred-handoff-server = Your identity and sign-ins finish on the server after it installs. A server has no login password.

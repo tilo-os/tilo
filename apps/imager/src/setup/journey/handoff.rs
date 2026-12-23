@@ -169,6 +169,7 @@ mod tests {
             live: true,
             linux: true,
             full_os_host: false,
+            capabilities: super::super::capabilities::GuidedCapabilities::guided(),
             ..Default::default()
         }
     }
@@ -185,7 +186,6 @@ mod tests {
             let mut env = tilo_test_env::ScopedEnv::new();
             env.set(crate::setup::internal_install_flow::RUNTIME_ALLOW_VAR, "1");
             let mut preview = linux_preview();
-            preview.capabilities.prepared_installation = true;
             preview.journey.destination = Some(Destination::Computer);
             preview
                 .apply(InstallerPreviewEffect::ContinuePreview)
@@ -195,7 +195,6 @@ mod tests {
             assert!(preview.journey.password.is_empty());
 
             let mut another = linux_preview();
-            another.capabilities.prepared_installation = true;
             another.journey.destination = Some(Destination::Another);
             another
                 .apply(InstallerPreviewEffect::ContinuePreview)
@@ -211,7 +210,6 @@ mod tests {
             let mut env = tilo_test_env::ScopedEnv::new();
             env.set(crate::setup::internal_install_flow::RUNTIME_ALLOW_VAR, "0");
             let mut preview = linux_preview();
-            preview.capabilities.prepared_installation = true;
             preview.journey.destination = Some(Destination::Computer);
             preview
                 .apply(InstallerPreviewEffect::ContinuePreview)
@@ -226,7 +224,6 @@ mod tests {
             let mut env = tilo_test_env::ScopedEnv::new();
             env.set(crate::setup::internal_install_flow::RUNTIME_ALLOW_VAR, "1");
             let mut preview = linux_preview();
-            preview.capabilities.prepared_installation = true;
             preview.storage.stage();
             preview.journey.destination = Some(Destination::Computer);
             preview

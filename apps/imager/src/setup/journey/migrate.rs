@@ -166,11 +166,11 @@ impl SignIn {
 
     /// Make the person's identity here, or sign in with the ticket, through `tilo login` off the
     /// UI thread; [`Self::poll`] reads its answer.
-    pub(super) fn start(&mut self) -> Result<(), &'static str> {
+    pub(super) fn start(&mut self, program: &std::path::Path) -> Result<(), &'static str> {
         if self.busy() {
             return Err("installer-migrate-busy");
         }
-        let mut command = Command::new("tilo");
+        let mut command = Command::new(program);
         command.arg("login");
         let (starting, input) = match self.arrival {
             None => return Err("installer-migrate-arrival-required"),

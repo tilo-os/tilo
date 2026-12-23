@@ -196,7 +196,7 @@ installer-preview-computer-usb-body = Erstelle einen USB-Stick für diesen Compu
 installer-native-full-os-body = Installiere neben Windows, ohne USB-Laufwerk. Du prüfst die Änderungen am Laufwerk vor der Installation.
 installer-preview-another-title = Auf einem anderen Computer
 installer-preview-another-body = Prüfe zuerst die Hardware.
-installer-preview-migrate-heading = Deinen Arbeitsbereich behalten
+installer-preview-migrate-heading = Vor der Installation
 installer-preview-migrate-intro = Eine Identität öffnet deine Arbeitsbereiche auf allen Geräten.
 installer-preview-ticket-label = Einmalcode
 installer-migrate-new-heading = Dein erster Arbeitsbereich
@@ -212,7 +212,7 @@ installer-migrate-name-required = Gib den Namen ein, den andere sehen.
 installer-migrate-arrival-required = Sag, ob du Tilo schon verwendet hast.
 installer-migrate-login-required = Melde dich zuerst an, um diese Identität, Dateien und Konten zu verwalten.
 installer-migrate-next = Melde dich nach der Installation über dein anderes Gerät oder mit einer Sicherung wieder an.
-installer-migrate-new-backup = Diese Identität bleibt auf deinem bisherigen System. Speichere eine verschlüsselte Sicherung an einem Ort, den du nach der Installation erreichst.
+installer-migrate-new-backup = Speichere eine verschlüsselte Sicherung deiner Identität auf einem anderen Laufwerk. Damit kannst du dich wieder anmelden. Kopiere deine Dateien separat.
 installer-migrate-backup = Deine Identität sichern
 installer-review-backup-help = Wähle in den Einstellungen „Sichern“ und speichere die Kopie auf einem anderen Laufwerk.
 installer-migrate-backup-help = Wähle unter „Geräte und Zugriff“ die Option „Sichern“.
@@ -603,7 +603,7 @@ installer-preview-password-invalid = Wähle ein anderes Passwort.
 installer-preview-password-mismatch = Die Passwörter stimmen nicht überein.
 installer-preview-deferred-handoff = Lege beim ersten Start von Tilo ein Passwort fest. Dann kannst du dich anmelden oder eine Identität erstellen, Konten verbinden und Dateien übernehmen.
 
-installer-review-restore-backup = Wähle bei der ersten Anmeldung „Meine vorhandene Tilo-Identität verwenden“ und stelle die Sicherung mit deiner Passphrase wieder her.
+installer-review-restore-backup = Wähle bei der ersten Anmeldung „Meine vorhandene Tilo-Identität verwenden“ und dann „Aus einer Sicherung wiederherstellen“. Öffne die Datei mit deiner Passphrase.
 installer-preview-restore-handoff = Lege beim ersten Start von Tilo ein Passwort fest und wähle „Meine vorhandene Tilo-Identität verwenden“. Lade deine verschlüsselte Sicherung oder bestätige diesen Computer auf einem anderen Gerät.
 
 installer-preview-deferred-handoff-server = Deine Identität und Anmeldungen werden auf dem Server abgeschlossen, nachdem er installiert ist. Ein Server hat kein Anmeldepasswort.

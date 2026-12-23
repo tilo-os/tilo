@@ -17,7 +17,7 @@ fn preview() -> InstallerPreview {
     // These phases model the Linux route; a Windows host takes the native
     // Full Tilo setup straight from its destination.
     preview.full_os_host = false;
-    preview.capabilities.prepared_installation = true;
+    preview.capabilities = super::capabilities::GuidedCapabilities::guided();
     preview.journey.destination = Some(Destination::Another);
     preview
 }

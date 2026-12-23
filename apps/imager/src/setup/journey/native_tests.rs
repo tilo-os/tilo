@@ -1044,6 +1044,7 @@ tilo_test_env::scenario! {
             live: true,
             linux: true,
             full_os_host: false,
+            capabilities: super::super::capabilities::GuidedCapabilities::guided(),
             ..InstallerPreview::default()
         };
         preview.journey.destination = Some(Destination::Computer);

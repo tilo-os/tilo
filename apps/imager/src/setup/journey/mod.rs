@@ -1034,7 +1034,12 @@ impl InstallerPreview {
                 return Ok(());
             }
             InstallerPreviewEffect::SignInForMigration => {
-                self.sign_in.start()?;
+                let program = self
+                    .capabilities
+                    .login_program
+                    .as_deref()
+                    .ok_or("installer-migrate-sign-in-failed")?;
+                self.sign_in.start(program)?;
                 self.field_values[0].set(String::new());
                 self.error = None;
                 self.dirty = true;
@@ -1389,6 +1394,14 @@ impl InstallerPreview {
             if self.journey.history.last() == Some(&Page::Target) {
                 self.journey.history.pop();
             }
+        }
+        if self.live && self.capabilities.login_program.is_none() {
+            // Identity setup belongs at first login when the host cannot sign in.
+            // Editing a review rebuilds history, so keep Back on that route too.
+            if self.journey.page == Page::Migrate {
+                self.journey.next()?;
+            }
+            self.journey.history.retain(|page| *page != Page::Migrate);
         }
         if self.journey.page == Page::Devices
             && self.journey.destination == Some(Destination::Another)

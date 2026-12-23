@@ -244,9 +244,13 @@ native packages.
 
 ### Keep your workspace
 
-On **Your Tilo identity**, choose **Later** to set up your identity after
-installation. If you want to bring files or connect accounts now, choose
-one of these options.
+If Imager goes straight to the computer name, you'll set up your identity
+at first login. You don't need to install any extra tools. Before you erase
+a drive, copy any files that exist only there to another drive.
+
+On Linux hosts with the `tilo` command available, **Your Tilo identity**
+lets you start early. Choose **Later** to wait until first login, or choose
+how to sign in now.
 
 - **Sign in** if you already use Tilo. On a signed-in device, open
   **Settings → Devices and access → Add a device**. Enter the code on
@@ -256,14 +260,17 @@ one of these options.
   will see and choose **Create my identity**. The new identity stays
   on the current system. **Back it up before writing the drive.**
 
-On **Keep your workspace**, choose **Back up your identity**. If you created
+On **Before you install**, choose **Back up your identity**. If you created
 your identity while setting up this computer, you can also do this on the
 final review screen. Either shortcut opens **Settings**. In **Devices and
 access**, choose **Back up**.
 Save the encrypted file on a different drive you can reach after installation.
 Keep the passphrase separately and wait for Tilo to verify the file.
-The backup restores access to your workspaces. Make a separate copy of
-any files that exist only on this computer.
+The backup holds your identity. It doesn't contain your files.
+
+At first login, choose **Use my existing Tilo identity → Restore from a backup**.
+Open the saved file and enter its passphrase. If you still have a signed-in
+device, you can choose **Use a code from another device** instead.
 
 ## Boot the installation medium
 
