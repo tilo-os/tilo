@@ -651,9 +651,12 @@ fn a_workspace_skill_starts_the_selected_chat_and_tracks_the_reply() {
         ],
     );
     let mut open = window(&ada);
-    select(&mut open, "New chat");
     let prompt = "Use the Release Notes skill";
-    let start = button_in(&mut open, prompt);
+    let send = format!("Send “{prompt}”");
+    assert_shows(&mut open, &send);
+    assert!(!shown(&mut open).iter().any(|s| s == "Help me set up Tilo"));
+    select(&mut open, "New chat");
+    let start = button_in(&mut open, &send);
     assert!(
         !shown(&mut open)
             .iter()

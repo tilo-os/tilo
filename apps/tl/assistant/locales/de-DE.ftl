@@ -74,10 +74,6 @@ d-pgnszmt6 = Modelleinstellungen öffnen
 d-hjrrt35d = Arbeitsbereichs-Berechtigungen öffnen
     .doc = Öffnet die Berechtigungen und Freigaben des Arbeitsbereichs in den Einstellungen.
 
-d-aiozyv63 = Ideen
-    .w-catch-me-up-on = Bring mich zu { $title } auf den neuesten Stand
-    .w-use-the-skill = Nutze die Fähigkeit { $name }
-
 d-usrn4eqr = Durchlauf-Kopfzeile
     .w-failed = Fehlgeschlagen
     .w-stopped = Angehalten
@@ -283,6 +279,7 @@ d-k3y3wvcj = Fenster
     .w-chat-title = Titel des Chats
     .w-what-can-i-do-for-you = Was kann ich für dich tun?
     .w-review = „{ $task }“ prüfen
+    .w-use-the-skill-2 = Nutze die Fähigkeit { $name }
     .w-up-next = Als Nächstes
     .w-agents = Agenten
     .w-sub-agent = Unterassistent
@@ -343,6 +340,7 @@ d-byxs7gw6 = Neuer Chat
 d-byxs7gw6-title = Titel
 
 d-es6ow2lg = Vorschlag
+    .w-send = „{ $prompt }“ senden
 
 d-hvjkch3s = Neuer Chat
 
