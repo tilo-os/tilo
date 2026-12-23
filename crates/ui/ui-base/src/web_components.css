@@ -9643,8 +9643,18 @@ dialog.w-emoji-pane {
     }
   }
   @media (prefers-reduced-motion: no-preference) {
-    transition: opacity var(--tilo-fade, 120ms) ease-out, scale var(--tilo-move, 160ms) var(--tilo-settle, ease-out);
+    transition: opacity var(--tilo-fade, 120ms) ease-out,
+      scale var(--tilo-move, 160ms) var(--tilo-settle, ease-out),
+      translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out);
     @starting-style { opacity: 0; scale: .965; }
+  }
+}
+/* Start just inside the gap beside the resting shortcut. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  @starting-style {
+    .w-chrome-body[data-edge] .w-layer > .w-ctx-popup[data-menu-for] {
+      translate: calc(-5px * var(--rise-x, 0)) calc(-5px * var(--rise-y, -1));
+    }
   }
 }
 .w-menu-item.destructive { color: var(--tilo-danger); }

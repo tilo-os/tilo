@@ -16189,15 +16189,17 @@ test('dock shortcut menus open inward, return focus and choose without launching
     function dock(side) {
       const menu = edge === side ? '<div class="w-menu-popup w-ctx-popup" role="menu" data-menu-for="' + side +
         '"><button class="w-menu-item" data-k="new" data-ev="choose">New window</button>' +
-        '<button class="w-menu-item" data-k="edit" data-ev="choose">Edit desktop</button></div>' : '';
+        '<button class="w-menu-item" data-k="edit" data-ev="choose">Edit desktop</button>' +
+        '<button class="w-menu-item" data-k="window" data-ev="choose">The observatory — recordings from the midnight shift</button></div>' : '';
       return '<div class="w-chrome-body" data-edge="' + side + '" style="position:fixed;' +
-        (side === 'bottom' ? 'bottom:10px;left:45%' : 'left:10px;top:25%') + '">' +
+        ({bottom:'bottom:10px;left:45%', top:'top:10px;left:45%',
+          leading:'left:10px;top:35%', trailing:'right:10px;top:35%'})[side] + '">' +
         '<div class="w-drag-run" data-reorder="pins"><div data-run-item><div class="w-layer" data-ctx-menu="' + side +
         '"><div class="w-magnify tiled" style="--grow:0.6"><button class="w-btn tile icon-only" aria-label="Notes" ' +
         'data-ev="press" data-k="launch">N</button></div>' + menu + '</div></div></div></div>';
     }
     export function web_open_app() {
-      return JSON.stringify({ok:true,handle:1,body:dock('bottom') + dock('leading')});
+      return JSON.stringify({ok:true,handle:1,body:dock('bottom') + dock('leading') + dock('top') + dock('trailing')});
     }
     export function web_act(handle, raw) {
       const cmd = JSON.parse(raw);
@@ -16217,7 +16219,13 @@ test('dock shortcut menus open inward, return focus and choose without launching
     window.press = key => document.activeElement.dispatchEvent(new KeyboardEvent('keydown',
       {key,shiftKey:key==='F10',bubbles:true,cancelable:true}));
   })()`);
-  for (const side of ['bottom','leading']) {
+  const resize = width => tab.send('Emulation.setDeviceMetricsOverride',
+    {width,height:430,deviceScaleFactor:1,mobile:false});
+  for (const side of ['bottom','leading','top','trailing']) {
+    await resize(540);
+    const reduce = side === 'trailing';
+    await tab.send('Emulation.setEmulatedMedia', {features:[
+      {name:'prefers-reduced-motion',value:reduce ? 'reduce' : 'no-preference'}]});
     const point = await tab.evaluate(`(() => {
       window.tile = document.querySelector('[data-ctx-menu="${side}"] button');
       const r = tile.getBoundingClientRect();
@@ -16227,17 +16235,27 @@ test('dock shortcut menus open inward, return focus and choose without launching
       await tab.send('Input.dispatchMouseEvent', {type,...point,button:'right',clickCount:1,buttons:+(type==='mousePressed')*2});
     }
     assert.equal(await tab.evaluate('document.activeElement.dataset.k'), 'new');
-    assert.ok(await tab.evaluate(`(() => {
-      const r = document.querySelector('.w-ctx-popup').getBoundingClientRect();
+    await tab.evaluate(`Promise.all(document.querySelector('.w-ctx-popup').getAnimations().map(a=>a.finished)).then(()=>true)`);
+    await resize(280);
+    await tab.waitFor(`(() => {
+      const menu = document.querySelector('.w-ctx-popup');
+      const r = menu.getBoundingClientRect();
       const slot = tile.closest('.w-layer').getBoundingClientRect();
-      return !document.querySelector('.w-dock-label') && r.left >= 0 && r.top >= 0 &&
-        r.right <= innerWidth && r.bottom <= innerHeight &&
-        ('${side}' === 'bottom' ? r.bottom <= slot.top : r.left >= slot.right);
-    })()`));
+      return !document.querySelector('.w-dock-label') && r.left >= 7 && r.top >= 7 &&
+        r.right <= innerWidth - 7 && r.bottom <= innerHeight - 7 && menu.scrollWidth <= menu.clientWidth &&
+        ({bottom:r.bottom < slot.top, top:r.top > slot.bottom,
+          leading:r.left > slot.right, trailing:r.right < slot.left})['${side}'];
+    })()`);
     assert.ok(await tab.evaluate("press('Escape'); document.activeElement === tile && !document.querySelector('.w-ctx-popup')"));
-    await tab.evaluate("press('F10'); press('ArrowDown'); document.activeElement.click()");
+    const motion = await tab.evaluate(`(() => {
+      press('F10');
+      return document.querySelector('.w-ctx-popup').getAnimations().map(a=>a.transitionProperty);
+    })()`);
+    if (reduce) assert.deepEqual(motion, []);
+    else assert.ok(motion.includes('translate') && motion.includes('opacity'));
+    await tab.evaluate("press('ArrowDown'); document.activeElement.click()");
   }
-  assert.deepEqual(await tab.evaluate('window.chosen'), ['edit','edit']);
+  assert.deepEqual(await tab.evaluate('window.chosen'), ['edit','edit','edit','edit']);
 });
 
 test('right-click opens a cursor-anchored context menu, autofocuses inline rename, and dismisses cleanly', async t => {

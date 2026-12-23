@@ -9767,16 +9767,20 @@ export function mountTilolangApp({
       }
       // A software keyboard can shrink the visual viewport independently
       // of CSS viewport units. Keep the trigger visible and scroll long menus.
-      menu.style.setProperty('--menu-width', Math.max(0, right - x - 8) + 'px');
-      const width = menu.offsetWidth;
+      const available = right - x - 8;
       // Centre shortcut actions on the resting slot, not the transient
       // position of a magnified face. A side dock opens into the desktop.
       if (edge && rect) {
         const side = edge === 'leading' || edge === 'trailing';
         const gap = 14;
+        // Wrap long window titles before measuring height. On a side dock
+        // the space behind the shortcut isn't available to the menu.
+        const inward = edge === 'leading' ? right - rect.right - gap : rect.left - gap - x - 8;
         const room = side ? bottom - y - 8 : edge === 'top' ? bottom - rect.bottom - gap : rect.top - y - 8 - gap;
+        const across = side ? Math.min(available, Math.max(128, inward)) : available;
+        menu.style.setProperty('--menu-width', Math.max(0, across) + 'px');
         menu.style.setProperty('--menu-room', Math.max(0, room) + 'px');
-        const height = menu.offsetHeight;
+        const width = menu.offsetWidth, height = menu.offsetHeight;
         const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
         const left = Math.max(x + 8, Math.min(right - width, side
           ? edge === 'leading' ? rect.right + gap : rect.left - width - gap : cx - width / 2));
@@ -9787,6 +9791,8 @@ export function mountTilolangApp({
         placeMenu(menu, left, top);
         return;
       }
+      menu.style.setProperty('--menu-width', Math.max(0, available) + 'px');
+      const width = menu.offsetWidth;
       const rail = !pointer && !trigger.closest('.w-toolbar') && rect.left < x + 64 &&
         rect.width <= 48 && rect.right + width + 8 <= right && rect.top + menu.scrollHeight <= bottom;
       const anchorX = pointer?.x ?? (rail ? rect.right + 8 : rect.left);
