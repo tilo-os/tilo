@@ -430,6 +430,8 @@ The checks run `tools/ci/publish/os-release.sh` in stages:
   Packaging depends on the files they produce, so an unrelated guide edit
   can reuse the packaged output.
   One isolated VM packages the two builds separately with layer reuse disabled.
+  Each pass packs and signs the apps once. The app store and runtime stages
+  both read that pass’s `apps-payload` image by its local image ID.
   It generates a temporary key for each publisher (apps, native runtime and
   browser) and uses the same keys for both passes so signatures can match.
   Private keys stay in the VM. These keys cannot sign an OS release.
