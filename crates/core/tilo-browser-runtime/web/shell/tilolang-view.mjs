@@ -5807,14 +5807,57 @@ function dockMotion(surface, followDock) {
   });
   // A wheel takes over from keyboard focus even when the mouse hasn't
   // moved. Keep DOM focus, but never tether a label to an offscreen icon.
-  let rolling;
+  let rolling, revealDelay;
+  function cancelReveal() {
+    if (revealDelay == null) return;
+    win.clearTimeout(revealDelay);
+    revealDelay = null;
+  }
   function interrupt() {
+    cancelReveal();
     if (!rolling) return;
     const {lane, smooth} = rolling;
     rolling = null;
     if (smooth) lane.scrollBy({left:0, top:0, behavior:'instant'});
   }
+  // Only a deliberate pause on a clipped shortcut should pull it into
+  // view. A wheel, a returning wave or a redraw under a still pointer
+  // must never initiate another scroll. Measure once after the lift.
+  function offerReveal(event) {
+    cancelReveal();
+    const lane = active?.run;
+    if (rolling || event.buttons || !lane?.hasAttribute('data-dock-overflow')) return;
+    const {clientX:x, clientY:y} = event;
+    revealDelay = win.setTimeout(() => {
+      revealDelay = null;
+      if (rolling || keyboard || !target || target !== shownTarget || active?.run !== lane || !lane.isConnected ||
+          !target.matches(shortcut) || !target.contains(surface.ownerDocument.elementFromPoint(x,y))) return;
+      const across = lane.classList.contains('across');
+      const bounds = lane.getBoundingClientRect();
+      const face = target.getBoundingClientRect();
+      const start = across ? 'left' : 'top', end = across ? 'right' : 'bottom';
+      const scale = across ? bounds.width / lane.offsetWidth : bounds.height / lane.offsetHeight;
+      if (!scale || face[end] - face[start] > bounds[end] - bounds[start]) return;
+      // Keep the original point inside the face, even at the last pixel
+      // of the lane. The wave recedes from the fade as the tile rises.
+      const point = across ? x : y;
+      if (point < face[start] + 2 * scale || point > face[end] - 2 * scale) return;
+      const delta = face[start] < bounds[start]
+        ? Math.max(face[start] - bounds[start] - 4 * scale, face[start] - point + 2 * scale)
+        : face[end] > bounds[end]
+          ? Math.min(face[end] - bounds[end] + 4 * scale, face[end] - point - 2 * scale) : 0;
+      const range = across ? lane.scrollWidth - lane.clientWidth : lane.scrollHeight - lane.clientHeight;
+      const sign = across && lane.matches(':dir(rtl)') ? -1 : 1;
+      const at = sign * (across ? lane.scrollLeft : lane.scrollTop);
+      const to = Math.max(0, Math.min(range, at + sign * delta / scale));
+      if (Math.abs(to - at) < 1) return;
+      rolling = {lane, smooth:true, to, reveal:target, pointer:active.pointer};
+      lane.scrollTo({[start]:to * sign, behavior:'smooth'});
+    }, discover + gutterGrace);
+  }
   function wheel(event, lane) {
+    cancelReveal();
+    if (rolling?.reveal) interrupt();
     const vertical = !lane.classList.contains('across');
     const span = vertical ? lane.clientHeight : lane.clientWidth;
     const range = (vertical ? lane.scrollHeight : lane.scrollWidth) - span;
@@ -5918,10 +5961,13 @@ function dockMotion(surface, followDock) {
   // Scrolling a document (including follow-end during a streamed reply)
   // doesn't move the dock. Keep its label and cached anchors intact.
   surface.addEventListener('scroll', event => {
+    if (event.target === active?.run) cancelReveal();
     showPosition(event.target);
     for (const wave of waves.values()) wave.scroll(event.target);
     if (sizing || !target || !event.target.contains(target)) return;
-    if (keyboard && target === surface.ownerDocument.activeElement) {
+    const revealing = rolling?.reveal === target && rolling.lane === event.target;
+    if (revealing && !active?.fixed) return; // The wave anchors its own caption.
+    if (revealing || (keyboard && target === surface.ownerDocument.activeElement)) {
       hintFrame ??= win.requestAnimationFrame(showHint);
     } else hideHint();
   }, true);
@@ -6026,7 +6072,13 @@ function dockMotion(surface, followDock) {
       const first = items[0];
       const rect = first.layer.getBoundingClientRect();
       const delta = (vertical ? rect.top + rect.height / 2 : rect.left + rect.width / 2) - first.center;
+      // Carry the lifted face with its reveal. Let the normal jump
+      // correction give the offset back as soon as the hand moves.
+      if (pointer && geometry.revealing === pointer) {
+        pointer.bias = (pointer.bias ?? 0) + delta;
+      }
       for (const item of items) item.center += delta;
+      geometry.revealing = null;
       geometry.scrolled = false;
     }
     function resetWave() {
@@ -6558,6 +6610,9 @@ function dockMotion(surface, followDock) {
     function scroll(node) {
       if (node === run && geometry && !geometry.stale) {
         geometry.scrolled = true;
+        // scrollend can precede the animation frame reading the final offset.
+        geometry.revealing = rolling?.lane === run ? rolling.pointer : null;
+        if (pointer && geometry.revealing !== pointer) pointer.bias = pointer.skew = 0;
         if (pointer) schedule();
       } else if (node.contains(run)) invalidate();
     }
@@ -6836,6 +6891,7 @@ function dockMotion(surface, followDock) {
     // window owns focus. Resume only on real movement over the surface.
     lostFocus = false;
     if (resumeHover) surface.removeAttribute('data-dock-touch');
+    if (active || revealDelay != null) offerReveal(event);
     const resume = resumeHover && !active?.pointer;
     resumeHover = false;
     // Reduced motion has no wave to hold keyboard ownership. A scroll

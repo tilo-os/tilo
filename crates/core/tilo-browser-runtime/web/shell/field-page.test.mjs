@@ -6230,6 +6230,50 @@ test('a shortcut at either scroll boundary rises into view without moving the do
   await tab.evaluate('app.dispose()');
 });
 
+test('a pause reveals the clipped shortcut under the pointer without chasing a wheel or a press', async t => {
+  const tab = await dockFixture(t);
+  for (const vertical of [false, true]) {
+    const point = await tab.evaluate(`(() => {
+      window.strip = document.querySelectorAll('.w-scroll')[+${vertical}];
+      const across = !${vertical};
+      const start = across ? 'left' : 'top', end = across ? 'right' : 'bottom';
+      const button = strip.querySelectorAll('button')[3];
+      const r = button.getBoundingClientRect();
+      const axis = (r[start] + r[end])/2;
+      strip.style[across ? 'width' : 'height'] = (axis - strip.getBoundingClientRect()[start]) + 'px';
+      const x = across ? axis-8 : r.x+r.width/2, y = across ? r.y+r.height/2 : axis-8;
+      window.onFace = () => button.contains(document.elementFromPoint(x,y));
+      window.visible = () => button.getBoundingClientRect()[end] <= strip.getBoundingClientRect()[end];
+      window.position = () => across ? strip.scrollLeft : strip.scrollTop;
+      return {x,y};
+    })()`);
+    await tab.waitFor("strip.hasAttribute('data-dock-overflow')");
+    assert.deepEqual(await tab.evaluate('[onFace(),visible()]'), [true,false]);
+    const move = () => tab.send('Input.dispatchMouseEvent',{type:'mouseMoved', ...point});
+    await move();
+    await tab.send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,...point});
+    await tab.evaluate('new Promise(resolve=>setTimeout(resolve,400))');
+    assert.equal(await tab.evaluate('position()'), 0);
+    await tab.send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',...point});
+    await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:2,y:2});
+    await settledDock(tab,vertical);
+    await move();
+    await tab.waitFor('visible() && position()>0', {timeout:3000});
+    await settledDock(tab,vertical);
+    assert.deepEqual(await tab.evaluate("[onFace(),document.querySelector('.w-dock-label')?.textContent]"), [true,'App 3']);
+    await tab.evaluate('window.dockClicks = []');
+    for (const type of ['mousePressed','mouseReleased']) {
+      await tab.send('Input.dispatchMouseEvent',{type,button:'left',buttons:type==='mousePressed'?1:0,clickCount:1,...point});
+    }
+    assert.deepEqual(await tab.evaluate('window.dockClicks'), ['app3']);
+    await tab.send('Input.dispatchMouseEvent',{type:'mouseWheel',deltaX:0,deltaY:-120,...point});
+    await tab.waitFor('position()===0',{timeout:3000});
+    await tab.evaluate('new Promise(resolve=>setTimeout(resolve,450))');
+    assert.equal(await tab.evaluate('position()'), 0);
+    await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:2,y:2});
+  }
+});
+
 test('a coasting dock labels the shortcut where the pointer lands during the scroll', async t => {
   const {tab, resize} = await floatingDock(t, 31, [1]);
   await resize(520);
