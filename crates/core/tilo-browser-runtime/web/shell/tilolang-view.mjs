@@ -2139,7 +2139,109 @@ function overviewKey(event) {
 // Keep a conversation traversable with Tab. Only group the direct message
 // actions, leaving embedded views and the menus they open to own their keys.
 const messageActions = '[data-dialogue] > .w-msg > :is(.w-hover-toolbar, .w-row:has(> button[data-icon="reply"]))';
-const actionButtons = ':scope > button.icon-only:not([hidden])';
+const actionButtons = ':scope > button.icon-only:not([hidden]), :scope > .w-menu-wrap > button.icon-only[aria-haspopup="menu"]:not([hidden])';
+function messageToolbar(button) {
+  if (!button?.matches?.('button.icon-only')) return null;
+  const parent = button.parentElement;
+  const row = parent?.matches('.w-menu-wrap') ? parent.parentElement : parent;
+  return row?.matches(messageActions) ? row : null;
+}
+
+// One caption for the whole conversation. Native anchor positioning keeps
+// it attached through streaming and resizing without measuring every reply.
+function conversationHints(surface) {
+  const doc = surface.ownerDocument, win = doc.defaultView;
+  const hint = doc.createElement('div');
+  if (!hint.showPopover || !win.CSS.supports('position-area: top span-all') ||
+      !win.CSS.supports('justify-self: anchor-center')) return;
+  hint.className = 'w-action-hint';
+  hint.popover = 'manual';
+  hint.dir = 'auto';
+  // The button itself already has this accessible name.
+  hint.setAttribute('aria-hidden', 'true');
+  let owner, timer, title, key;
+  function close() {
+    win.clearTimeout(timer);
+    if (!owner) return;
+    doc.removeEventListener('keydown', onKey, true);
+    win.removeEventListener('blur', close);
+    if (title && !owner.hasAttribute('title') && owner.dataset.k === key) owner.title = title;
+    owner = null;
+    hint.remove();
+  }
+  function composer(button) {
+    if (!button?.matches('button.icon-only:not([data-uploading])') || button.closest('.w-popover-body')) return null;
+    return button.closest('.w-docked-foot .w-col:has(> .w-row > textarea.w-rich-input), .w-card:has(> .w-card-body > textarea.w-rich-input[data-submit])');
+  }
+  function show() {
+    if (!owner?.isConnected || !surface.contains(owner) || owner.matches(':disabled, [aria-expanded=true]')) return close();
+    title = owner.title;
+    hint.textContent = title || owner.getAttribute('aria-label');
+    if (!hint.textContent) return close();
+    // Keep the last line readable. A trailing action row leaves its
+    // opposite end free. Actions in the byline get their own label above.
+    const row = messageToolbar(owner);
+    const draft = !row && composer(owner);
+    if (!row && !draft) return close();
+    const beside = row?.matches('.w-row') && win.getComputedStyle(row).gridColumnStart === 'auto';
+    hint.toggleAttribute('data-beside', !!beside);
+    hint.toggleAttribute('data-rtl', owner.matches(':dir(rtl)'));
+    // Keep the label above the whole draft, including wrapped lines.
+    const inset = draft ? owner.getBoundingClientRect().top - draft.getBoundingClientRect().top : 0;
+    hint.style.marginTop = hint.style.marginBottom = Math.max(7, 7 + inset) + 'px';
+    owner.removeAttribute('title');
+    surface.parentElement.append(hint);
+    hint.showPopover({source:beside ? row : owner});
+  }
+  function enter(button, keyboard) {
+    if ((!messageToolbar(button) && !composer(button)) || button.closest('[popover]')) return;
+    const warm = hint.isConnected;
+    close();
+    owner = button;
+    key = button.dataset.k;
+    title = '';
+    doc.addEventListener('keydown', onKey, true);
+    win.addEventListener('blur', close);
+    if (keyboard || warm) show();
+    else timer = win.setTimeout(show, 380);
+  }
+  surface.addEventListener('pointerover', e => {
+    if (e.pointerType === 'mouse' && !e.buttons && !owner?.matches(':focus-visible')) {
+      const button = e.target.closest('button');
+      if (button !== owner) enter(button, false);
+    }
+  });
+  surface.addEventListener('pointerout', e => {
+    if (owner?.contains(e.target) && !owner.contains(e.relatedTarget) && !owner.matches(':focus-visible')) {
+      const next = e.relatedTarget?.closest?.('button');
+      if (!messageToolbar(next) && !composer(next)) close();
+    }
+  });
+  surface.addEventListener('focusin', e => {
+    if (e.target.matches(':focus-visible')) enter(e.target, true);
+  });
+  surface.addEventListener('focusout', e => { if (owner === e.target) close(); });
+  surface.addEventListener('pointerdown', close, true);
+  surface.addEventListener('scroll', close, true);
+  function onKey(e) {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Escape' && hint.isConnected) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    close();
+  }
+  return {close, refresh() {
+    if (!owner) return;
+    if (!surface.contains(owner) || owner.dataset.k !== key || owner.matches(':disabled, [aria-expanded=true]')) return close();
+    if (hint.isConnected) {
+      title = owner.title;
+      hint.textContent = title || owner.getAttribute('aria-label');
+      owner.removeAttribute('title');
+    }
+  }};
+}
+
 function messageStop(row) {
   const buttons = [...row.querySelectorAll(actionButtons)].filter(b => b.matches(':enabled'));
   const current = buttons.find(b => b === row.ownerDocument.activeElement) ??
@@ -7505,7 +7607,7 @@ export function settingSwitches(surface, current, notify) {
 const pageMarkers = new RegExp([
   'data-select-value', 'data-panel-dismiss', 'data-positioned', 'data-inspector-requested', 'data-dialogue', 'data-reorder', 'data-centre', 'data-follow-end', 'w-modal-backdrop', 'data-flight-to', 'data-landing',
   'w-path-lines', 'w-table-wrap', 'w-magnify', 'w-block-editor', 'w-nav-head', 'w-view-tabs', 'w-toolbar-spacer', 'w-toolbar',
-  'w-window-frame', 'w-tab-strip', 'w-seg-group', 'data-opens-item', 'w-history-jump', 'w-timeline-month', 'w-autocomplete',
+  'w-window-frame', 'w-tab-strip', 'w-rich-input', 'w-seg-group', 'data-opens-item', 'w-history-jump', 'w-timeline-month', 'w-autocomplete',
   'data-swipe', 'data-tree-toggle', 'w-tree-node', 'aria-checked="mixed"', 'w-board', 'w-map canvas',
   'data-window-picture', 'w-drawing', 'data-in-view', 'data-drop-ev', 'w-drag-source',
   'data-guide-for', 'data-portrait', 'data-medium', 'w-card-body', 'data-swap="choose"',
@@ -7561,7 +7663,7 @@ export function mountTilolangApp({
   // Keep the native field and session out of the action's wire shape.
   const textActions = new WeakMap();
   let pendingEditPressed = [];
-  let activity = null, historyFeed = null;
+  let activity = null, historyFeed = null, actionHints;
   let unsubChanges = null;
   let unsubDurable = null;
   let hydrating = false;
@@ -11024,6 +11126,8 @@ export function mountTilolangApp({
         } else noteDraft = null;
       }
     }
+    if (features.has('data-dialogue') || features.has('w-rich-input')) actionHints ??= conversationHints(surface);
+    actionHints?.refresh();
     if (features.has('data-dialogue')) {
       for (const row of surface.querySelectorAll(messageActions)) {
         row.setAttribute('role', 'toolbar');
@@ -12531,9 +12635,8 @@ export function mountTilolangApp({
   // Tab can land below a pinned heading. The browser still considers
   // the whole control visible, so account for the heading ourselves.
   surface.addEventListener('focusin', ({target}) => {
-    if (target.matches?.('button.icon-only') && target.parentElement?.matches(messageActions)) {
-      messageStop(target.parentElement);
-    }
+    const toolbar = messageToolbar(target);
+    if (toolbar) messageStop(toolbar);
     if (paragraphSelection && !target.closest?.('.w-toolbar')) paragraphSelection = null;
     if (target.matches?.('.w-list-group :is(.w-open-item, .w-row-check):focus-visible')) revealOverviewRow(target);
   });
@@ -12548,8 +12651,8 @@ export function mountTilolangApp({
       if (!ev.repeat) sendWebCmd({kind:'menu_open', key:ev.target.closest('.w-layer').dataset.ctxMenu});
       return;
     }
-    const actions = ev.target.parentElement;
-    if (actions?.matches(messageActions)) {
+    const actions = messageToolbar(ev.target);
+    if (actions) {
       navigateStrip(ev, actions, actionButtons, actions.matches(':popover-open'));
       if (ev.defaultPrevented) return;
     }
@@ -13226,6 +13329,7 @@ export function mountTilolangApp({
       }
       if (!visible) {
         visibilityEpoch += 1;
+        actionHints?.close();
         clearAddressNotice();
       }
       host.style.display = visible ? 'flex' : 'none';
@@ -13277,6 +13381,7 @@ export function mountTilolangApp({
       maskSecret();
       sendFailure?.close?.();
       clearAddressNotice();
+      actionHints?.close();
       copies.dispose();
       replyModels?.dispose();
       activity?.dispose();

@@ -16138,6 +16138,82 @@ test('short earlier answers share their byline with actions without narrowing th
   assert.deepEqual(await measure(), expected);
 });
 
+test('Assistant names each reply action and reaches More in the same keyboard stop', async t => {
+  const {css,tab} = await assistantReadingFixture(t, {
+    args: ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'],
+  });
+  const point = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    await new Promise(onReady=>window.app=mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    window.reply = title => app.setReading('chat','<div class="w-vlist" data-page-column data-dialogue>' +
+      '<div class="w-list-item w-msg" data-agent="1"><div class="w-msg-head">Assistant</div>' +
+      '<article class="w-reading">The installer is ready.</article><div class="w-row">' +
+      '<button class="w-btn icon-only" data-icon="copy" title="Copy" aria-label="Copy"></button>' +
+      '<button class="w-btn icon-only" data-icon="reply" title="Reply" aria-label="Reply"></button>' +
+      '<div class="w-menu-wrap"><button class="w-btn icon-only" aria-haspopup="menu" title="'+title+'" aria-label="'+title+'"></button>' +
+      '</div></div></div></div>');
+    reply('More');
+    window.tools = [...document.querySelectorAll('[role=toolbar] button')];
+    window.hint = () => document.querySelector('.w-action-hint');
+    window.state = () => [tools.indexOf(document.activeElement),tools.map(b=>b.tabIndex),hint()?.textContent ?? ''];
+    const r = tools[0].getBoundingClientRect();
+    return {x:r.x+5,y:r.y+5};
+  })()`);
+  const key = key => tab.send('Input.dispatchKeyEvent',{type:'keyDown',key,code:key});
+  await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
+  await tab.waitFor('hint()?.textContent === "Copy"');
+  assert.equal(await tab.evaluate('hint().getBoundingClientRect().left >= tools[2].getBoundingClientRect().right'),true);
+  await key('Escape');
+  assert.deepEqual(await tab.evaluate('[!!hint(),tools[0].title]'),[false,'Copy']);
+  await tab.evaluate('tools[0].focus()');
+  await key('ArrowRight');
+  assert.deepEqual(await tab.evaluate('state()'),[1,[-1,0,-1],'Reply']);
+  await key('ArrowRight');
+  assert.deepEqual(await tab.evaluate('state()'),[2,[-1,-1,0],'More']);
+  await tab.evaluate('reply("More actions")');
+  assert.deepEqual(await tab.evaluate('state()'),[2,[-1,-1,0],'More actions']);
+  await key('Escape');
+  assert.deepEqual(await tab.evaluate('state()'),[2,[-1,-1,0],'']);
+  await tab.evaluate('tools[0].parentElement.dir="rtl"');
+  await key('ArrowRight');
+  assert.deepEqual(await tab.evaluate('state()'),[1,[-1,0,-1],'Reply']);
+  await tab.evaluate('app.dispose()');
+  assert.equal(await tab.evaluate('!!hint()'),false);
+});
+
+test('composer labels clear the draft and leave attachment clicks and touch alone', async t => {
+  const {css,tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await tab.evaluate(`(async()=>{
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    await new Promise(onReady=>window.app=mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    app.setReading('draft','<div class="w-docked-foot" style="margin-top:180px"><div class="w-col">' +
+      '<div class="w-row"><textarea class="w-rich-input" rows="3">An unfinished draft</textarea></div>' +
+      '<div class="w-row"><button class="w-btn icon-only" title="Attach files" aria-label="Attach files"></button></div></div></div>');
+    window.attach = document.querySelector('.w-docked-foot button');
+    window.hint = () => document.querySelector('.w-action-hint');
+    attach.dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'touch'}));
+  })()`);
+  await tab.evaluate('new Promise(resolve=>setTimeout(resolve,450))');
+  assert.equal(await tab.evaluate('!!hint()'), false);
+  await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+  assert.deepEqual(await tab.evaluate(`(()=>{
+    attach.focus();
+    const draft = document.querySelector('textarea');
+    return [hint()?.textContent,hint()?.getBoundingClientRect().bottom <= draft.getBoundingClientRect().top,
+      hint()?.getAnimations().length, draft.value];
+  })()`),['Attach files',true,0,'An unfinished draft']);
+  assert.deepEqual(await tab.evaluate(`(()=>{
+    attach.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerType:'mouse'}));
+    return [!!hint(),attach.title];
+  })()`),[false,'Attach files']);
+  await tab.evaluate('app.dispose()');
+});
+
 test('earlier Assistant actions appear in place on hover and keyboard focus', async t => {
   const tab = await fixture(t, null, {}, {
     args: ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'],

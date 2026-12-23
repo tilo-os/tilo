@@ -3527,6 +3527,40 @@ button.w-change-mark {
 /* A page column holds contributions from many members. The avatar,
    name and time identify the author without assigning everyone a side. */
 .w-vlist[data-page-column] { gap: 10px; }
+.w-action-hint[popover] {
+  position: fixed;
+  inset: auto;
+  position-area: top span-all;
+  position-try-fallbacks: flip-block;
+  justify-self: anchor-center;
+  &[data-beside] {
+    position-area: right span-all;
+    &[data-rtl] { position-area: left span-all; }
+    align-self: anchor-center;
+    justify-self: normal;
+  }
+  margin: 7px 8px;
+  max-width: min(22em, 100% - 16px);
+  box-sizing: border-box;
+  padding: 5px 10px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--tilo-text);
+  background: var(--tilo-raised, Canvas);
+  border: 1px solid var(--tilo-border);
+  border-radius: 9px;
+  box-shadow: 0 3px 12px #0002;
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: opacity var(--tilo-fade, 120ms) ease, scale var(--tilo-fade, 120ms) ease;
+    @starting-style { opacity: 0; scale: .95; }
+  }
+}
 .w-list-item.w-msg {
   display: flex; flex-direction: column; align-self: stretch;
   padding-block: 8px; padding-inline: 48px 12px; gap: 6px; border-radius: var(--tilo-radius, 8px);
