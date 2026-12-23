@@ -906,6 +906,7 @@ imager-write-failed = { $name } konnte nicht geschrieben werden. Schließe das L
 imager-install-failed = { $name } konnte nicht installiert werden. Schließe das Laufwerk wieder an und prüfe dann erneut.
 imager-drop-title = Abbilddatei verwenden
 imager-drop-here = Abbild hier ablegen
+imager-drop-one = Lege nur ein Abbild auf einmal ab. Lass die Prüfsummendatei weg.
 imager-drop-message = ISO, IMG, IMG.ZST oder RAW
 imager-empty-drives = USB-Laufwerk oder SD-Karte einlegen
 imager-usb-target = Wähle den Prozessor oder das Modell des Computers, der vom USB-Laufwerk starten soll.

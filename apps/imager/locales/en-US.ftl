@@ -1184,6 +1184,7 @@ imager-write-failed = Writing { $name } failed. Reconnect the drive, then review
 imager-install-failed = Installing { $name } failed. Reconnect the drive, then review and retry.
 imager-drop-title = Use an image file
 imager-drop-here = Drop a disk image here
+imager-drop-one = Drop one disk image at a time. Leave the checksum file out.
 imager-drop-message = ISO, IMG, IMG.ZST or RAW
 imager-empty-drives = Insert a USB drive or SD card
 imager-usb-target = Choose the processor or model of the computer that will start from USB.

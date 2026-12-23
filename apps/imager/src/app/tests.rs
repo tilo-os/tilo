@@ -1239,7 +1239,7 @@ fn local_archive_review_uses_the_expanded_file_and_never_offers_installation() {
 
     // A late worker answer after Cancel cannot replace the reviewed source.
     host.with_widget::<ImagerApp, _>(|app| {
-        app.apply_command(Command::Dropped(path.clone()));
+        app.apply_command(Command::Dropped(vec![path.clone()]));
         assert!(!app.can_advance(Step::Source));
         app.cancel_preparation().unwrap();
     })
@@ -1275,6 +1275,64 @@ fn local_archive_review_uses_the_expanded_file_and_never_offers_installation() {
     reviewed.read_to_end(&mut bytes).unwrap();
     assert_eq!(bytes.len(), disk.len());
     assert_eq!(bytes.iter().zip(&disk).position(|(a, b)| a != b), None);
+}
+
+#[test]
+fn a_drive_choice_belongs_to_the_reviewed_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("first.img");
+    let second = dir.path().join("second.img");
+    std::fs::write(&first, [1; 1024]).unwrap();
+    std::fs::write(&second, [2; 1024]).unwrap();
+    let mut host = TestHost::capture(Some("source"));
+    host.with_widget::<ImagerApp, _>(|app| {
+        app.take_chosen_image(Some(chosen_handle(&first))).unwrap();
+        app.select_target(0);
+        assert!(app.can_advance(Step::Drive));
+
+        app.apply_command(Command::Dropped(vec![second.clone()]));
+        assert_eq!(app.resource_source().unwrap().name, "second.img");
+        assert!(app.can_advance(Step::Source));
+        assert!(!app.can_advance(Step::Drive));
+
+        for files in [
+            vec![first.clone(), second.clone()],
+            vec![dir.path().join("missing.img")],
+        ] {
+            app.take_chosen_image(Some(chosen_handle(&first))).unwrap();
+            app.select_target(0);
+            assert!(app.can_advance(Step::Drive));
+            app.apply_command(Command::Dropped(files));
+            assert!(app.status_is_error);
+            assert!(!app.can_advance(Step::Source));
+            assert!(app.target().is_none());
+            assert!(app.source_file.is_none());
+        }
+    })
+    .unwrap();
+    assert!(host.state().source.is_none());
+}
+
+#[test]
+fn a_shared_image_change_invalidates_only_the_previous_drive_choice() {
+    let (mut app, doc) = seeded_app();
+    app.select_target(0);
+    app.goto(Step::Confirm);
+    present(&mut app, &doc);
+    assert_eq!(app.step, Step::Confirm);
+    assert!(app.can_advance(Step::Drive));
+    let mut other = demo_state();
+    other.select_source(
+        app.recent
+            .iter()
+            .find(|s| s.kind == SourceKind::IsoFile)
+            .unwrap()
+            .clone(),
+    );
+    present(&mut app, &document(&other));
+    assert_eq!(app.step, Step::Source);
+    assert!(app.target().is_none());
+    assert!(app.can_advance(Step::Source));
 }
 
 #[test]
@@ -1624,6 +1682,7 @@ fn write_completion_failure_and_cancel_return_to_a_truthful_state() {
             error: None,
         };
         app.write_another();
+        assert!(app.target().is_none());
         assert_eq!(app.step, Step::Source);
         assert_eq!(app.progress.phase, JobPhase::Idle);
     }
