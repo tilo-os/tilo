@@ -9522,9 +9522,9 @@ arch = ["x86_64", "aarch64"]
 
 [[check]]
 name = "os-preview-image-{arch}"
-egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
-run = "bash os/image/preview.sh {arch} /target/os/{arch}/preview-image"
-needs = ["os-base-{arch}", "os-assets-image-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-layer-packages-{arch}", "os-layer-kernel-{arch}", "os-layer-system-{arch}", "os-layer-trust-release-{arch}", "os-tools-{arch}", "os-compiled-image-release-{arch}", "os-compile-release-{arch}", "os-preview-payload-{arch}"]
+# Use the same verified generation as release builds. Image assembly stays offline.
+run = "read -r generation < /target/os/{arch}/next-generation && TILO_GENERATION=$generation bash os/image/preview.sh {arch} /target/os/{arch}/preview-image"
+needs = ["os-next-generation-{arch}", "os-base-{arch}", "os-assets-image-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-layer-packages-{arch}", "os-layer-kernel-{arch}", "os-layer-system-{arch}", "os-layer-trust-release-{arch}", "os-tools-{arch}", "os-compiled-image-release-{arch}", "os-compile-release-{arch}", "os-preview-payload-{arch}"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 env = { TILO_OS_FLAVOUR = "release" }
 requires = ["arch={arch}", "disk-100g"]
