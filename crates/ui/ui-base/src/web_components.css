@@ -5603,11 +5603,14 @@ button.w-stat-tile:active { background: var(--tilo-press); }
   align-items: center;
   justify-content: center;
   z-index: 60;
-  padding: 20px;
+  container: dialog-frame / size;
 }
 .w-modal {
   width: 100%;
-  max-width: 440px;
+  max-width: min(440px, 100% - 40px);
+  max-height: calc(100% - 48px);
+  overflow: auto;
+  overscroll-behavior: contain;
   padding: 20px;
   border-radius: var(--tilo-floating-radius, 12px);
   background: var(--tilo-floating-ground);
@@ -5617,13 +5620,8 @@ button.w-stat-tile:active { background: var(--tilo-press); }
   flex-direction: column;
   gap: 14px;
 }
-/* Size a stepped dialog against its own app, including in a split pane. */
-.w-modal-backdrop:has(.w-swapped) {
-  container: dialog-frame / size;
-  padding: 0;
-}
 @media (prefers-reduced-motion: no-preference) {
-  .w-modal-backdrop:has(.w-swapped) {
+  .w-modal-backdrop {
     transition: background-color var(--tilo-fade) ease;
     @starting-style { background-color: transparent; }
   }
@@ -5643,20 +5641,46 @@ button.w-stat-tile:active { background: var(--tilo-press); }
     & > .w-btn { min-width: 0; height: auto; padding-inline: 8px; white-space: normal; overflow-wrap: anywhere; }
   }
 }
-/* A choice list has a single surface. Keep its controls in reach on short screens. */
-.w-modal:has(.w-swapped) {
-  max-width: min(440px, 100% - 40px);
-  max-height: calc(100% - 48px);
-  & .w-modal-body {
-    min-height: 0; overflow-y: auto; overscroll-behavior: contain;
-    /* Reserve ink outside the field for its focus ring. */
-    margin-inline: -4px; padding-inline: 4px;
+/* Keep the title and actions visible while the body scrolls. Let very
+   short panes scroll the whole surface if the controls alone fill it. */
+.w-modal {
+  & > :is(.w-modal-title, .w-modal-desc, .w-modal-actions) {
+    flex: none; min-width: 0; overflow-wrap: anywhere;
   }
-  & .w-card:has(.w-list-row) { padding: 0; border: 0; background: transparent; }
-  & .w-list-row.interactive { min-height: 50px; padding-inline: 8px; }
+  & > .w-modal-body {
+    min-height: min(48px, 24cqh);
+    overflow: auto; overscroll-behavior: contain;
+    /* Leave room for focus rings at the edge of the scrollport. */
+    margin: -4px; padding: 4px;
+    & > .w-labelled + :is(.w-labelled, .w-checkbox) { margin-top: 8px; }
+    @media (pointer: coarse) {
+      & input.w-input { min-height: 44px; font-size: 16px; }
+    }
+  }
+  & > .w-modal-actions {
+    flex-wrap: wrap;
+    & > .w-btn {
+      min-width: 0; max-width: 100%; min-height: 32px; height: auto;
+      padding-block: 5px; white-space: normal; overflow-wrap: anywhere;
+      @media (pointer: coarse) { min-height: 44px; }
+    }
+  }
   @container dialog-frame (max-height: 380px) {
     max-height: calc(100% - 16px);
     padding-block: 10px;
+  }
+  & > .w-modal-title { font-size: 20px; letter-spacing: -.02em; }
+  & > .w-modal-title[tabindex="-1"]:focus { outline: none; }
+  @media (prefers-reduced-motion: no-preference) {
+    transition: opacity var(--tilo-fade) ease, translate var(--tilo-move) var(--tilo-settle);
+    @starting-style { opacity: 0; translate: 0 var(--dialog-rise, 8px); }
+  }
+}
+/* A choice list has a single surface. */
+.w-modal:has(.w-swapped) {
+  & .w-card:has(.w-list-row) { padding: 0; border: 0; background: transparent; }
+  & .w-list-row.interactive { min-height: 50px; padding-inline: 8px; }
+  @container dialog-frame (max-height: 380px) {
     & .w-list-row.interactive { min-height: 44px; padding-block: 6px; }
     & .w-col:has(> .w-list-row.interactive) { row-gap: 2px !important; }
   }
@@ -5669,6 +5693,10 @@ button.w-stat-tile:active { background: var(--tilo-press); }
     &:not([class*="tone-"]) { color: var(--tilo-text); }
     & > .tilo-glyph { width: 24px; height: 24px; flex-basis: 24px; }
   }
+  & [data-model-device] { align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  & [data-model-device] select { max-width: 65%; }
+}
+.w-modal:has(.w-swapped, .w-key-hints) {
   & .w-modal-actions > .w-btn.secondary:only-child {
     min-height: 38px; padding-inline: 16px; border-radius: 999px;
     @media (pointer: coarse) { min-height: 44px; }
@@ -5692,17 +5720,9 @@ button.w-stat-tile:active { background: var(--tilo-press); }
       }
     }
   }
-  & .w-modal-title { font-size: 20px; letter-spacing: -.02em; }
-  & .w-modal-title[tabindex="-1"]:focus { outline: none; }
-  & [data-model-device] { align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
-  & [data-model-device] select { max-width: 65%; }
-  @media (prefers-reduced-motion: no-preference) {
-    transition: opacity var(--tilo-fade) ease, translate var(--tilo-move) var(--tilo-settle);
-    @starting-style { opacity: 0; translate: 0 var(--dialog-rise, 8px); }
-  }
 }
 @container dialog-frame (max-width: 520px) {
-  .w-modal:has(.w-swapped) {
+  .w-modal {
     align-self: flex-end;
     max-width: 100%;
     max-height: calc(100% - 12px);
@@ -5726,9 +5746,25 @@ button.w-stat-tile:active { background: var(--tilo-press); }
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.w-modal:has(.w-key-hints) { max-height: 100%; }
-.w-modal-body:has(.w-key-hints) { overflow: auto; }
-.w-modal .w-key-hints { flex-direction: column; flex-wrap: nowrap; }
+/* Put the command at the reading edge. A long key combination must
+   not move the start of the next command. */
+.w-modal .w-key-hints {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 0;
+  & > [role="listitem"] {
+    min-height: 34px;
+    padding-block: 5px;
+    justify-content: flex-end;
+    & + [role="listitem"] { border-top: 1px solid var(--tilo-border); }
+    & > span { order: -1; flex: 1 1 7em; padding-inline-end: 8px; }
+    & > .w-kbd { max-width: 100%; min-width: 24px; min-height: 22px; }
+  }
+}
+.w-modal-body:has(.w-key-hints):focus-visible {
+  border-radius: var(--tilo-item-radius, 6px);
+  outline-offset: -2px;
+}
 .w-modal-title { margin: 0; font-size: 16px; font-weight: 600; }
 .w-modal-desc { margin: 0; font-size: 13.5px; color: var(--tilo-text-dim); }
 .w-modal-actions { display: flex; justify-content: flex-end; gap: 8px; }

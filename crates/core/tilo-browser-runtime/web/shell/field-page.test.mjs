@@ -14584,6 +14584,52 @@ test('a utility panel opens above its trigger and dismisses without touching the
   await tab.evaluate('pane.dispose()');
 });
 
+test('a shortcut guide follows its pane and gains keyboard paging only when the list overflows', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const items = ['Month view','Day view','Week view','Agenda view','Previous or next week',
+    'Delete the event on its page','Show this reference'].map(label =>
+    '<div role="listitem"><kbd class="w-kbd">' + (label.startsWith('Previous') ? 'Up, Down' : label[0]) +
+    '</kbd><span>' + label + '</span></div>').join('');
+  const html = '<div id="frame" style="width:720px;height:600px;transform:translateZ(0)">' +
+    '<div class="w-modal-backdrop"><div class="w-modal" role="dialog">' +
+    '<h2 class="w-modal-title">Keyboard shortcuts</h2><div class="w-modal-body">' +
+    '<div class="w-key-hints" role="list">' + items + '</div></div>' +
+    '<div class="w-modal-actions"><button class="w-btn secondary">Close</button></div></div></div></div>';
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok:true,handle:1,css:${JSON.stringify(css)},body:${JSON.stringify(html)}});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/calendar',appId:'so.tilo.calendar',client:{onChanges(){return ()=>{};}},onReady}));
+    window.guide = document.querySelector('.w-modal-body');
+    window.panel = guide.parentElement;
+    window.dismiss = panel.querySelector('button');
+    window.box = el => el.getBoundingClientRect();
+  })()`);
+  const key = (key, windowsVirtualKeyCode) => tab.send('Input.dispatchKeyEvent',
+    {type:'rawKeyDown', key, code:key, windowsVirtualKeyCode});
+  assert.ok(await tab.evaluate('panel.getAnimations().length === 0 && box(panel).width < box(frame).width'));
+  await key('Tab', 9);
+  assert.ok(await tab.evaluate('document.activeElement === dismiss'));
+  await tab.evaluate("Object.assign(frame.style,{width:'320px',height:'210px'});true");
+  await key('Tab', 9);
+  assert.ok(await tab.evaluate(`document.activeElement === guide && box(panel).bottom === box(frame).bottom &&
+    box(dismiss).bottom <= box(guide).top && guide.scrollWidth <= guide.clientWidth`));
+  await key('End', 35);
+  await tab.waitFor('box(guide.querySelector("[role=listitem]:last-child")).bottom <= box(guide).bottom', {timeout:3000});
+  assert.ok(await tab.evaluate('box(dismiss).top >= box(frame).top && guide.scrollTop > 0'));
+  await tab.evaluate("frame.style.height='600px'");
+  await key('Tab', 9);
+  await key('Tab', 9);
+  assert.ok(await tab.evaluate('document.activeElement === dismiss'));
+});
+
 test('a modal takes Tab in both directions and returns focus to its own opener', async t => {
   const main = '<main><button data-k="help" data-ev="press">Keyboard shortcuts</button>' +
     '<button data-k="sync" data-ev="press">Sync calendars</button>' +

@@ -10504,6 +10504,10 @@ export function mountTilolangApp({
   }
 
   function modalStops() {
+    // A shortcut guide can become scrollable while the pane resizes
+    // without a new app render. Include it only while it needs paging.
+    const guide = modal.querySelector(':scope > .w-modal-body:has(.w-key-hints)');
+    if (guide) guide.tabIndex = guide.scrollHeight > guide.clientHeight ? 0 : -1;
     return [...modal.querySelectorAll(focusable + ', [contenteditable="true"]')].filter(el =>
       !el.matches(':disabled') && !el.closest('[inert]') && el.getClientRects().length &&
       (el.tabIndex >= 0 || (el.isContentEditable && !el.hasAttribute('tabindex'))) &&
@@ -10536,8 +10540,6 @@ export function mountTilolangApp({
       modal = visibleModal();
       if (modal) {
         if (!origins.has(modal) && opener && !modal.contains(trigger)) origins.set(modal, opener);
-        const body = modal.querySelector(':scope > .w-modal-body:has(.w-key-hints)');
-        if (body && body.scrollHeight > body.clientHeight) body.tabIndex = 0;
         for (let child = modal.parentElement; child !== surface; child = child.parentElement) {
           for (const node of child.parentElement.children) {
             if (node === child || node.inert || node.matches('.w-notices')) continue;
@@ -10581,7 +10583,8 @@ export function mountTilolangApp({
       // A utility panel's first action can clear notifications or open
       // another page. Enter must not run it on arrival.
       const title = modal.hasAttribute('data-panel-dismiss') ? modal :
-        modal.querySelector('.w-swapped') && modal.querySelector('.w-modal-title');
+        modal.querySelector('.w-swapped, :scope > .w-modal-body[tabindex="-1"] .w-key-hints') &&
+          modal.querySelector('.w-modal-title');
       if (title) title.tabIndex = -1;
       const cancel = stops.find(el => el.matches('.w-modal-actions > button.secondary'));
       const first = stops.find(el => el.hasAttribute('autofocus')) ?? title ??
