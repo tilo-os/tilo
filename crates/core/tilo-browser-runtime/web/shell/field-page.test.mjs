@@ -19163,18 +19163,22 @@ test('Browser cancels a starting address on tab change, session change or refusa
   assert.deepEqual(await tab.evaluate('[!!input(), !!frame(), sent]'), [false,false,[start,start]]);
 });
 
+async function visitOrigin(t, visits, handle) {
+  const server = createServer((request, response) => {
+    visits.push(request.url);
+    response.setHeader('Cache-Control', 'no-store');
+    handle(request.url, response);
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  // Chrome can leave a connection open while the test waits to close
+  // the server. The browser itself is torn down by a later hook.
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+  return 'http://127.0.0.1:' + server.address().port;
+}
+
 test('typed and history visits cannot leave a previous document under a different starting address', async t => {
   const visits = [];
-  async function site(handle) {
-    const server = createServer((request, response) => {
-      visits.push(request.url);
-      response.setHeader('Cache-Control', 'no-store');
-      handle(request.url, response);
-    });
-    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
-    return 'http://127.0.0.1:' + server.address().port;
-  }
+  const site = handle => visitOrigin(t, visits, handle);
   const other = await site((_, response) => { response.writeHead(204); response.end(); });
   const garden = await site((path, response) => {
     if (path === '/redirect') response.writeHead(302, {Location:other + '/empty'});
@@ -19261,23 +19265,14 @@ test('typed and history visits cannot leave a previous document under a differen
 
 test('Browser keeps a filled form when its starting address redirects and a fresh tab gets 204', async t => {
   const requests = [];
-  async function origin(handle) {
-    const server = createServer((request, response) => {
-      requests.push(request.url);
-      handle(response);
-    });
-    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    t.after(() => new Promise(resolve => server.close(resolve)));
-    return 'http://127.0.0.1:' + server.address().port;
-  }
-  const garden = await origin(response => {
-    response.writeHead(200, {'Content-Type':'text/html', 'Cache-Control':'no-store'});
+  const garden = await visitOrigin(t, requests, (_, response) => {
+    response.writeHead(200, {'Content-Type':'text/html'});
     // Only the original input value makes the link keyboard reachable.
     response.end('<style>input:invalid + a {display:none}</style>' +
       '<form><input required pattern="Beans"><a href="/filled">Continue</a></form>');
   });
-  const start = await origin(response => {
-    if (requests.length === 1) response.writeHead(302, {Location:garden + '/form', 'Cache-Control':'no-store'});
+  const start = await visitOrigin(t, requests, (_, response) => {
+    if (requests.length === 1) response.writeHead(302, {Location:garden + '/form'});
     else response.writeHead(204);
     response.end();
   });
