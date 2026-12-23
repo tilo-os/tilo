@@ -89,11 +89,18 @@ fn current_migrate_password_and_review_raster_matrix() {
                     theme.clone().with_text_scale(text_scale),
                 );
                 evidence(app.harness(), &format!("migrate-{tag}"));
-                app.edit(|preview| {
-                    preview.live = true;
-                    assert!(preview.sign_in.choose("new"));
-                    preview.sign_in.complete_login();
-                });
+                app.edit(|preview| preview.live = true);
+                for choice in ["returning", "new"] {
+                    app.effect(&InstallerPreviewEffect::ChoosePreview {
+                        choice: choice.into(),
+                    })
+                    .unwrap();
+                    evidence(app.harness(), &format!("migrate-{choice}-{tag}"));
+                    if choice == "returning" {
+                        app.effect(&InstallerPreviewEffect::BackInPreview).unwrap();
+                    }
+                }
+                app.edit(|preview| preview.sign_in.complete_login());
                 evidence(app.harness(), &format!("migrate-ready-{tag}"));
                 app.edit(|preview| preview.live = false);
                 app.effect(&InstallerPreviewEffect::ContinuePreview)

@@ -25,13 +25,14 @@ impl InstallerPreview {
         } else {
             TextRole::LargeTitle
         };
+        let migration = (j.page == Page::Migrate).then(|| self.sign_in.page_copy());
         let imported = j.page == Page::Target && self.target.report().is_some();
         let heading = if key == "storage" && self.storage.shortfall().is_some() {
             t("installer-storage-shortfall-heading")
         } else if imported {
             self.target.report_heading()
-        } else if j.page == Page::Migrate && !self.sign_in.signed_in {
-            t("installer-preview-identity-heading")
+        } else if let Some((heading, _)) = migration {
+            t(heading)
         } else if j.page == Page::Devices && j.destination == Some(Destination::Another) {
             t("installer-preview-devices-another-heading")
         } else {
@@ -52,12 +53,8 @@ impl InstallerPreview {
             && !self.windows_setup()
         {
             t("installer-guided-host-unavailable")
-        } else if j.page == Page::Migrate && self.sign_in.signed_in {
-            t(if self.sign_in.arrival == Some(migrate::Arrival::New) {
-                "installer-migrate-new-backup"
-            } else {
-                "installer-migrate-next"
-            })
+        } else if let Some((_, intro)) = migration {
+            t(intro)
         } else if j.page == Page::Devices && j.destination == Some(Destination::Another) {
             t("installer-preview-devices-another-intro")
         } else if j.page == Page::Password && j.destination == Some(Destination::Desktop) {
@@ -87,7 +84,7 @@ impl InstallerPreview {
         let mut header = layout::related();
         let direct_storage = key == "storage";
         if j.page == Page::Migrate
-            && self.sign_in.arrival.is_none()
+            && !self.sign_in.signed_in
             && self.room_for_illustration()
             && theme.text_scale <= 1.25
         {
@@ -665,10 +662,7 @@ impl InstallerPreview {
             && !(self.live && self.journey.page == Page::Review && !self.journey.editing_choices())
         {
             actions = actions.push(Box::new(self.button("installer.next", label, effect).role(
-                if self.journey.page == Page::Migrate
-                    && !self.sign_in.signed_in
-                    && self.sign_in.arrival.is_some()
-                {
+                if self.in_login_form() {
                     ButtonRole::Plain
                 } else {
                     ButtonRole::Primary

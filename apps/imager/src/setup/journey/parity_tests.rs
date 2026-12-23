@@ -393,6 +393,7 @@ fn the_internal_staging_route_walks_the_review_and_keeps_the_setup_when_no_relea
     assert_shows(
         &mut app,
         &[
+            t("installer-migrate-new-help"),
             t("installer-preview-name-label"),
             t("installer-migrate-create"),
         ],
@@ -1007,4 +1008,42 @@ fn the_preview_route_walks_every_page_and_writes_nothing() {
             .any(|label| label.starts_with("Carry this single-use code to the computer:")),
         "{carried:?}"
     );
+}
+
+#[test]
+fn leaving_device_linking_discards_the_code_on_back_and_later() {
+    use ui::headless::SemanticExpectation;
+
+    let mut app = harness::Walk::at(Page::Migrate, (320, 800), Theme::light());
+    app.edit(|preview| preview.live = true);
+    let submit = "installer.migrate.sign-in";
+    for later in [false, true] {
+        app.click("installer.choice.returning");
+        app.effect(&InstallerPreviewEffect::SetMigrateTicket {
+            ticket: "example-device-code".into(),
+        })
+        .unwrap();
+        app.harness()
+            .expect(&SemanticExpectation::named(submit).enabled(true))
+            .unwrap();
+        if later {
+            app.click("installer.next");
+            assert_eq!(app.read()["page"], "devices");
+            app.click("installer.back");
+        } else {
+            app.click("installer.back");
+            assert_shows(
+                &mut app,
+                &[
+                    t("installer-preview-new-title"),
+                    t("installer-preview-returning-title"),
+                ],
+            );
+            app.click("installer.choice.returning");
+        }
+        app.harness()
+            .expect(&SemanticExpectation::named(submit).enabled(false))
+            .unwrap();
+        app.click("installer.back");
+    }
 }
