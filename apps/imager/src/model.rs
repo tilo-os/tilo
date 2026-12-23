@@ -19,18 +19,21 @@ pub enum SourceKind {
     IsoFile,
     /// A Tilo installer/live image authenticated by the release catalog.
     TiloImage,
+    /// A local archive. Its path names the compressed file, while size and
+    /// identity describe the temporary disk the person reviewed.
+    ZstdImage,
 }
 
 impl SourceKind {
     pub fn tag(&self) -> &'static str {
         match self {
-            SourceKind::IsoFile => "LOCAL",
+            SourceKind::IsoFile | SourceKind::ZstdImage => "LOCAL",
             SourceKind::TiloImage => "Tilo",
         }
     }
     pub fn long(&self) -> &'static str {
         match self {
-            SourceKind::IsoFile => "Local disk image (unverified)",
+            SourceKind::IsoFile | SourceKind::ZstdImage => "Local disk image (unverified)",
             SourceKind::TiloImage => "Tilo system image",
         }
     }
@@ -71,6 +74,11 @@ pub(crate) fn is_image_archive(path: &std::path::Path) -> bool {
 }
 
 impl Source {
+    pub(crate) fn is_archive(&self) -> bool {
+        // Older reviews recorded .img.zst files as IsoFile.
+        self.kind == SourceKind::ZstdImage || is_image_archive(std::path::Path::new(&self.path))
+    }
+
     /// Stable identity of a reviewed source. Prefer immutable digest, then
     /// platform identity, then the canonical path/name fallback.
     pub fn id(&self) -> String {

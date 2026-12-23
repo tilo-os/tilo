@@ -63,7 +63,7 @@ impl Imager {
     fn remember(&mut self, mut source: Source) {
         // An anonymous expansion has no lasting identity. Reopen the archive
         // through the chooser and review a fresh expansion on every use.
-        if crate::model::is_image_archive(std::path::Path::new(&source.path)) {
+        if source.is_archive() {
             source.identity = None;
         }
         let rank = self

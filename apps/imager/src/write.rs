@@ -93,6 +93,7 @@ impl WriteRequest {
             .as_ref()
             .and_then(|image| image.helper_path.as_ref())
         {
+            self.source.kind = crate::model::SourceKind::IsoFile;
             self.source.path = path
                 .to_str()
                 .ok_or_else(|| io::Error::other("invalid temporary image path"))?
@@ -559,9 +560,9 @@ fn spawn_privileged_helper(req: WriteRequest, control: &JobControl, tx: &Sender<
 fn reviewed_source(
     req: &WriteRequest,
 ) -> io::Result<crate::backend::write::helper::ReviewedSource> {
-    let file = match &req.source_file {
+    let mut file = match &req.source_file {
         Some(image) => image.file.try_clone()?,
-        None if crate::model::is_image_archive(Path::new(&req.source.path)) => {
+        None if req.source.is_archive() => {
             return Err(io::Error::other(
                 "Reopen the compressed image before writing.",
             ));
@@ -590,6 +591,12 @@ fn reviewed_source(
         }
         None => std::fs::File::open(&req.source.path)?,
     };
+    // Older saved selections may have classified a renamed archive as a disk.
+    if crate::backend::probe::starts_with_zstd(&mut file)? {
+        return Err(io::Error::other(
+            "Reopen the compressed image before writing.",
+        ));
+    }
     Ok(crate::backend::write::helper::ReviewedSource {
         file,
         size: req.source.size,
@@ -1095,6 +1102,24 @@ mod tests {
         let written = std::fs::read(target.path()).unwrap();
         assert!(written.starts_with(&disk));
         assert_eq!(&written[disk.len()..], &[0xff]);
+    }
+
+    #[test]
+    fn an_old_raw_review_cannot_write_a_renamed_archive() {
+        use ruzstd::encoding::{CompressionLevel, compress_to_vec};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("download.img");
+        let bytes = compress_to_vec(&[0; 4096][..], CompressionLevel::Fastest);
+        std::fs::write(&path, &bytes).unwrap();
+        let mut request = req();
+        request.source = Source {
+            path: path.to_string_lossy().into_owned(),
+            size: bytes.len() as u64,
+            identity: SourceIdentity::from_file(&std::fs::File::open(path).unwrap()).unwrap(),
+            ..Source::default()
+        };
+        assert!(reviewed_source(&request).is_err());
     }
 
     #[test]

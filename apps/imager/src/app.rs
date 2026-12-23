@@ -209,8 +209,7 @@ impl ImagerApp {
             Step::Source => {
                 self.preparation.is_none()
                     && self.source.as_ref().is_some_and(|source| {
-                        !crate::model::is_image_archive(std::path::Path::new(&source.path))
-                            || self.held_image(source).is_some()
+                        !source.is_archive() || self.held_image(source).is_some()
                     })
             }
             Step::Drive => self.selected.is_some() && self.image_fits(),
@@ -809,10 +808,10 @@ impl ImagerApp {
             // Archived entries describe the previous expansion. Show the new
             // review (and its actual size) instead when the path is reused.
             .filter(|(_, recent)| {
-                !self.source.as_ref().is_some_and(|current| {
-                    current.path == recent.path
-                        && crate::model::is_image_archive(std::path::Path::new(&current.path))
-                })
+                !self
+                    .source
+                    .as_ref()
+                    .is_some_and(|current| current.path == recent.path && current.is_archive())
             })
             .filter(|(_, recent)| !self.releases().iter().any(|r| r.matches_source(recent)))
             .map(|(i, _)| i)
@@ -1557,23 +1556,21 @@ impl ImagerApp {
         self.review_source(None);
         self.dirty = true;
     }
-    fn open_image(&mut self, file: std::fs::File, path: PathBuf) -> Result<(), String> {
+    fn open_image(&mut self, mut file: std::fs::File, path: PathBuf) -> Result<(), String> {
         if self.preparation.is_some() {
             return Err(CATALOG.t("imager-status-download-busy"));
         }
-        if !crate::model::is_image_archive(&path) {
-            // A rejected replacement must not leave Continue pointing at
-            // the previous image and drive. Cancelling the picker is separate.
-            return self
-                .review_file(file.into(), &path)
-                .inspect_err(|_| self.clear_image_review());
-        }
-        self.clear_image_review();
-        if !file
-            .metadata()
-            .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
-        {
-            return Err(CATALOG.t("imager-image-unreadable"));
+        use crate::backend::probe::{LocalImage, inspect_local_image};
+        match inspect_local_image(&mut file, &path) {
+            Some(LocalImage::Disk(source)) => {
+                self.review_file(file.into(), source);
+                return Ok(());
+            }
+            Some(LocalImage::Archive) => self.clear_image_review(),
+            None => {
+                self.clear_image_review();
+                return Err(CATALOG.t("imager-image-unreadable"));
+            }
         }
         let name = path
             .file_name()
@@ -1625,27 +1622,23 @@ impl ImagerApp {
                 _ => "imager-unpack-failed",
             })
         });
-        if let Err(error) = result.and_then(|image| self.review_file(image, path)) {
-            self.fail(&error);
+        match result {
+            Ok(mut image) => {
+                if let Some(source) =
+                    crate::backend::probe::inspect_expanded_file(&mut image.file, path)
+                {
+                    self.review_file(image, source);
+                } else {
+                    self.fail(&CATALOG.t("imager-image-unreadable"));
+                }
+            }
+            Err(error) => self.fail(&error),
         }
     }
 
-    fn review_file(
-        &mut self,
-        mut image: crate::release::HeldImage,
-        path: &std::path::Path,
-    ) -> Result<(), String> {
-        // Preserve the original chooser reference for reopening. Only the
-        // expanded descriptor's size and identity go to drive review.
-        let source = if crate::model::is_image_archive(path) {
-            crate::backend::probe::inspect_expanded_file(&mut image.file, path)
-        } else {
-            crate::backend::probe::inspect_source_file(&mut image.file, path)
-        }
-        .ok_or_else(|| CATALOG.t("imager-image-unreadable"))?;
+    fn review_file(&mut self, image: crate::release::HeldImage, source: Source) {
         self.source_file = Some((source.id(), std::sync::Arc::new(image)));
         self.select_source(&source);
-        Ok(())
     }
     fn download_release(&mut self, index: usize, release: TiloRelease) {
         self.dirty = true;
@@ -1913,7 +1906,9 @@ impl ImagerApp {
         };
         src.installable = self.source_is_official(&src);
         if !src.installable {
-            src.kind = SourceKind::IsoFile;
+            if src.kind == SourceKind::TiloImage {
+                src.kind = SourceKind::IsoFile;
+            }
             src.expected_sha256 = None;
         }
         if src.installable {
@@ -2754,7 +2749,7 @@ impl ImagerApp {
             }
             Command::Recent(index) => {
                 if let Some(source) = self.recent.get(index).cloned() {
-                    if crate::model::is_image_archive(std::path::Path::new(&source.path)) {
+                    if source.is_archive() {
                         self.restore(std::path::Path::new(&source.path));
                     } else {
                         self.select_source(&source);
