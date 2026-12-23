@@ -162,7 +162,7 @@ fn ready_desktop_flow() -> DesktopFlow {
 fn use_guided_linux_host(preview: &mut InstallerPreview) {
     preview.linux = true;
     preview.full_os_host = false;
-    preview.capabilities.prepared_installation = true;
+    preview.capabilities = capabilities::GuidedCapabilities::guided();
     preview.dirty = true;
 }
 
@@ -318,6 +318,36 @@ fn the_desktop_route_offers_the_desktop_choice_and_hands_the_review_to_its_setup
     );
     assert_shows(&mut app, &[t("installer-preview-destination-heading")]);
     assert_refused_with(&mut app, "back-in-preview", "at_start");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn setup_without_the_cli_leaves_identity_for_first_login_even_after_a_review_edit() {
+    use InstallerPreviewEffect as Effect;
+    let mut app = harness::Walk::launched_with(&[
+        ("PATH", ""),
+        (crate::setup::internal_install_flow::RUNTIME_ALLOW_VAR, "0"),
+    ]);
+    app.act([Effect::ChooseAndContinuePreview {
+        choice: "computer".into(),
+    }]);
+    assert_eq!(app.read()["page"], "devices");
+    app.act([Effect::ContinuePreview]);
+    assert_shows(&mut app, &[t("installer-preview-deferred-handoff")]);
+    app.act([
+        Effect::EditPreview {
+            section: "devices".into(),
+        },
+        Effect::SetPreviewDeviceName {
+            value: "Kitchen".into(),
+        },
+        Effect::ContinuePreview,
+    ]);
+    assert_eq!(app.read()["page"], "review");
+    app.act([Effect::BackInPreview]);
+    assert_eq!(app.read()["page"], "devices");
+    app.act([Effect::BackInPreview]);
+    assert_eq!(app.read()["page"], "destination");
 }
 
 // Full Tilo next to the current system, through the internal staging setup.

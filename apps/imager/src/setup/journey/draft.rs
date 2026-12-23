@@ -337,7 +337,7 @@ mod tests {
         let mut preview = InstallerPreview {
             live: true,
             full_os_host: false,
-            capabilities: guided(),
+            capabilities: super::super::capabilities::GuidedCapabilities::guided(),
             port: crate::hosting::Port::new(store, tilo_process_services::wake::WakeHandle::new()),
             ..InstallerPreview::default()
         };
@@ -474,7 +474,7 @@ mod tests {
         let mut preview = InstallerPreview {
             live: true,
             full_os_host: false,
-            capabilities: guided(),
+            capabilities: super::super::capabilities::GuidedCapabilities::guided(),
             ..InstallerPreview::default()
         };
         preview
@@ -486,13 +486,6 @@ mod tests {
             !draft_file(&home).exists(),
             "a window whose resource is not kept writes no choices"
         );
-    }
-
-    /// A host that offers the guided pages, whatever it is built for.
-    fn guided() -> crate::setup::journey::capabilities::GuidedCapabilities {
-        crate::setup::journey::capabilities::GuidedCapabilities {
-            prepared_installation: true,
-        }
     }
 
     fn draft_file(home: &tilo_test_env::TestHome) -> std::path::PathBuf {
