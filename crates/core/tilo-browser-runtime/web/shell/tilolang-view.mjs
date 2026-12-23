@@ -4190,7 +4190,9 @@ function drawingGestures(surface, send, resizeGrip) {
     if (!shape) return clearHover();
     const el = shape.parentElement.parentElement;
     const key = el.dataset.k, value = Number(shape.dataset.idx);
-    if (hovered?.el === el && hovered.key === key && hovered.value === value) return;
+    // A divider only lights up after the pointer settles. While crossing
+    // it, renew the pending dwell without sending an action to the shell.
+    if (hovered?.el === el && hovered.key === key && hovered.value === value && !hovered.timer) return;
     if (hovered?.el !== el || hovered?.timer) clearHover();
     const entry = {el, key, value};
     hovered = entry;
@@ -5891,9 +5893,14 @@ function dockMotion(surface, followDock) {
       delay = win.setTimeout(showHint, discoverAt - now);
     }
   }
-  function crossGutter(lane) {
-    hint.setAttribute('data-gap', '');
+  function crossGutter(lane, moving = false) {
     win.clearTimeout(delay);
+    if (moving) {
+      if (hint.dataset.gap !== 'moving') hint.dataset.gap = 'moving';
+      delay = win.setTimeout(() => crossGutter(lane), gutterGrace);
+      return;
+    }
+    hint.setAttribute('data-gap', '');
     delay = win.setTimeout(() => {
       // A lifted face can reach the pointer before the browser dispatches
       // pointerover. Check once when the gutter grace period expires.
@@ -5923,7 +5930,7 @@ function dockMotion(surface, followDock) {
       hideHint();
       crossing = {lane, due, until:win.performance.now() + gutterGrace};
     } else if (hint.isConnected && lane && lane.contains(event.relatedTarget)) {
-      crossGutter(lane);
+      if (hint.dataset.gap !== 'moving') crossGutter(lane);
     } else if (hint.isConnected && event.type === 'pointerout' && !reduced.matches) {
       // Keep following the receding face. A quick return reverses the
       // same transition, without a second discovery delay or a stale copy.
@@ -7122,6 +7129,18 @@ function dockMotion(surface, followDock) {
   }
   surface.addEventListener('pointermove', event => {
     if (event.pointerType === 'touch' || active?.pressed != null) return;
+    // A deliberate sweep can spend several frames between the shortcuts
+    // on either side of the divider. Only start fading when motion stops.
+    // Pointerover from the wave itself must not prolong the crossing.
+    if (shownTarget && target && !keyboard && !sizing && !event.buttons && !hint.hasAttribute('data-leaving')) {
+      if (hint.hasAttribute('data-gap')) {
+        const lane = laneOf(target);
+        if (lane?.contains(event.target)) crossGutter(lane, true);
+      } else if (shownTarget !== target && target.contains(event.target) && target.matches(dockGrip)) {
+        win.clearTimeout(delay);
+        delay = win.setTimeout(showHint, gripDwell);
+      }
+    }
     // The shrinking dock itself can cause pointerover while another
     // window owns focus. Resume only on real movement over the surface.
     lostFocus = false;

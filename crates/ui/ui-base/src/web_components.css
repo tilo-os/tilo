@@ -8290,7 +8290,7 @@ dialog.w-emoji-pane {
     @starting-style { opacity: 0; scale: .94; }
     /* A quick crossing keeps the caption solid. Fade a stationary gap
        within the dock's 90ms grace period and reverse on re-entry. */
-    &[data-gap]:not([data-leaving]) {
+    &[data-gap=""]:not([data-leaving]) {
       opacity: 0;
       transition: opacity min(55ms, var(--tilo-fade, 130ms)) ease-in 30ms;
     }

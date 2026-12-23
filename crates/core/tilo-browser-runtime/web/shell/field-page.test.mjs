@@ -6579,16 +6579,30 @@ test('a dock handle keeps its hit area and label while hover updates the shell',
   await move(x,y);
   const lifted = await settledDock(tab,false);
   const [gx,gy] = await tab.evaluate("centre(document.querySelector('[data-drag-start]'))");
-  // Passing the divider on the way to another icon does not repaint the shell.
-  await tab.evaluate(`(async () => {
+  // Take longer than the hover delay to traverse the divider. The
+  // caption and the shell should both wait for a pause in the crossing.
+  await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 4'");
+  const crossing = await tab.evaluate(`(async () => {
     const shape = document.querySelector('[data-hover] rect');
-    shape.dispatchEvent(new PointerEvent('pointermove', {bubbles:true, pointerType:'mouse'}));
-    // Cross into the gap on the shelf. Leaving for document.body starts
-    // the exit animation before the next real mouse event can arrive.
-    shape.dispatchEvent(new PointerEvent('pointerout', {bubbles:true, relatedTarget:shape.closest('.w-drag-run')}));
-    await new Promise(requestAnimationFrame);
-    await new Promise(requestAnimationFrame);
+    const lane = shape.closest('.w-drag-run');
+    const icon = lane.querySelectorAll('button')[4];
+    const label = document.querySelector('.w-dock-label');
+    for (const motion of label.getAnimations()) motion.finish();
+    const [x,y] = centre(shape);
+    const point = (node, type, relatedTarget, dx) => node.dispatchEvent(new PointerEvent(type,
+      {bubbles:true, pointerType:'mouse', relatedTarget, clientX:x+dx, clientY:y}));
+    point(icon,'pointerout',lane,-10);
+    point(lane,'pointermove',null,-10);
+    const fading = label.getAnimations().some(a => a.transitionProperty === 'opacity');
+    point(shape,'pointerover',lane,-6);
+    for (let dx = -6; dx <= 6; dx += 3) {
+      point(shape,'pointermove',null,dx);
+      await new Promise(resolve => setTimeout(resolve, 32));
+    }
+    point(shape,'pointerout',lane,9);
+    return [fading, label.isConnected, label.textContent, window.dockHovers ?? []];
   })()`);
+  assert.deepEqual(crossing, [false, true, 'App 4', []]);
   await move(gx,gy);
   await move(gx+2,gy);
   await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'Resize dock'");
