@@ -20,10 +20,10 @@ impl ListRow {
 
     pub(super) fn frame_override(&self) -> Option<Rect> {
         self.lift_box
-            .or_else(|| self.trailing_wrapped().then(|| self.outer()))
+            .or_else(|| self.has_parts().then(|| self.outer()))
     }
 
-    /// The frame the row paints, including a list's lift or a wrapped control.
+    /// The frame the row paints, including a list's lift, wrapped controls and content below.
     /// The list owns keyboard focus even when the row owns selection.
     pub(crate) fn selection_frame(&self) -> Rect {
         self.frame_override().unwrap_or_else(|| self.text_band())

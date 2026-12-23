@@ -168,6 +168,58 @@ fn a_view_row_is_a_certified_action_a_click_and_an_agent_both_reach() {
 }
 
 #[test]
+fn an_attachment_shares_its_rows_selection_and_swipe() {
+    use tilo_process_services::time::testing::with_monotonic_time;
+    use tilo_ui_base::num::usize_of_f64;
+
+    for reduced in [false, true] {
+        let row = ListRow::new("lease", "Lease renewal")
+            .avatar("Mill Lane", "office@example.org")
+            .below(Box::new(Text::new("Agreement.pdf")))
+            .selected(true)
+            .swipe_action(Icon::Trash, "Delete", true, || panic!("cancelled swipe"));
+        let mut driver = Driver::for_root(
+            tilo_ui_app::State::new(),
+            row,
+            (320, 100),
+            Theme::dark().with_reduce_motion(reduced),
+        );
+        let band = driver.root::<ListRow>().text_band_for_tests();
+        let top = usize_of_f64(band.y1);
+        let rest = driver.render_rgba();
+        let sample = |y: usize| 4 * (y * 320 + 220);
+        let title = sample(usize_of_f64(band.center().y));
+        let file = sample(top + 8);
+        assert_eq!(&rest[title..title + 4], &rest[file..file + 4]);
+
+        // Read the leading edge of the file name, away from the revealed action.
+        let ink = |pixels: &[u8]| {
+            (0..180)
+                .find(|x| (top..100).any(|y| pixels[4 * (320 * y + x)] > 160))
+                .expect("attachment text")
+        };
+        let y = band.center().y;
+        driver.touch(1, TouchPhase::Started, 200., y);
+        driver.touch(1, TouchPhase::Moved, 176., y);
+        assert_eq!(ink(&driver.render_rgba()) + 24, ink(&rest));
+        let start = Instant::now();
+        with_monotonic_time(start, || driver.touch(1, TouchPhase::Cancelled, 176., y));
+        for ms in [40, 600] {
+            with_monotonic_time(start + Duration::from_millis(ms), || {
+                driver.poll_frame().unwrap();
+                let current = ink(&driver.render_rgba());
+                if reduced || ms == 600 {
+                    assert_eq!(current, ink(&rest));
+                    assert!(!driver.root::<ListRow>().needs_animation_frame());
+                } else {
+                    assert!(current < ink(&rest) && current + 24 > ink(&rest));
+                }
+            });
+        }
+    }
+}
+
+#[test]
 fn delete_runs_the_destructive_action_the_row_swipes_to() {
     let removed = Rc::new(Cell::new(0));
     let removed_too = Rc::clone(&removed);

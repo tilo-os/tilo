@@ -1175,6 +1175,19 @@ impl OwnedSwipe {
 
 const SWIPE_COMMIT: f64 = 0.4;
 
+#[derive(Clone, Copy)]
+enum SwipeMotion {
+    Drag {
+        id: u64,
+        start: f64,
+        held: f64,
+    },
+    Return {
+        at: tilo_ui_base::time::Instant,
+        from: f64,
+    },
+}
+
 impl ListRow {
     /// A title allowed a second line can share a narrower band with a
     /// trailing action. Use the same threshold when a wrapped control
@@ -1284,7 +1297,7 @@ pub struct ListRow {
     pressed_part: tilo_ui_controls::pointer_replay::HeldPress<RowPart>,
     shortcuts: Vec<(tilo_ui_base::platform::Shortcut, std::rc::Rc<dyn Fn()>)>,
     swipe: Option<OwnedSwipe>,
-    swipe_origin: Option<(u64, f64)>,
+    swipe_motion: Option<SwipeMotion>,
     swipe_offset: f64,
     trailing: Option<Trailing>,
     below: Option<Below>,
@@ -1423,7 +1436,7 @@ impl ListRow {
             pressed_part: tilo_ui_controls::pointer_replay::HeldPress::default(),
             shortcuts: Vec::new(),
             swipe: None,
-            swipe_origin: None,
+            swipe_motion: None,
             swipe_offset: 0.0,
             trailing: None,
             below: None,
@@ -2843,6 +2856,22 @@ impl ListRow {
         false
     }
 
+    fn follow_swipe(&mut self, theme: &Theme) {
+        if let Some(SwipeMotion::Return { at, from }) = self.swipe_motion {
+            use tilo_ui_base::motion::{Direction, Snap, frame_now};
+            let progress = Snap::SPEC.progress_after(
+                Direction::Exit,
+                self.feel.over(theme.motion()),
+                tilo_ui_base::tokens::MotionSource::Gesture,
+                frame_now().saturating_duration_since(at),
+            );
+            self.swipe_offset = from * (1.0 - progress);
+            if progress >= 1.0 {
+                self.swipe_motion = None;
+            }
+        }
+    }
+
     fn handle_swipe(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
         use winit::event::TouchPhase;
         let WindowEvent::Touch(touch) = event else {
@@ -2852,13 +2881,17 @@ impl ListRow {
         let y = touch.location.y / ctx.scale_factor;
         match touch.phase {
             TouchPhase::Started if self.outer().contains(Point::new(x, y)) => {
-                self.swipe_origin = Some((touch.id, x));
+                self.swipe_motion = Some(SwipeMotion::Drag {
+                    id: touch.id,
+                    start: x,
+                    held: self.swipe_offset,
+                });
             }
             TouchPhase::Moved => {
-                if let Some((id, start)) = self.swipe_origin
+                if let Some(SwipeMotion::Drag { id, start, held }) = self.swipe_motion
                     && id == touch.id
                 {
-                    let offset = (start - x).clamp(0.0, self.outer().width());
+                    let offset = (held + start - x).clamp(0.0, self.outer().width());
                     if (offset - self.swipe_offset).abs() > f64::EPSILON {
                         self.swipe_offset = offset;
                         self.dirty = true;
@@ -2867,19 +2900,28 @@ impl ListRow {
                 }
             }
             TouchPhase::Ended | TouchPhase::Cancelled => {
-                if let Some((id, _)) = self.swipe_origin
+                if let Some(SwipeMotion::Drag { id, start, held }) = self.swipe_motion
                     && id == touch.id
                 {
                     let committed = touch.phase == TouchPhase::Ended
-                        && self.swipe_offset >= self.outer().width() * SWIPE_COMMIT;
+                        && self.swipe_offset >= self.outer().width() * SWIPE_COMMIT
+                        // Catching an interrupted return must not count as a new swipe.
+                        && (held == 0.0 || start - x >= self.outer().width() * SWIPE_COMMIT);
                     if committed && let Some(swipe) = &mut self.swipe {
                         swipe.run();
                     }
                     if self.swipe_offset > 0.0 {
                         *ctx.handled = true;
                     }
-                    self.swipe_origin = None;
-                    self.swipe_offset = 0.0;
+                    self.swipe_motion = if !committed && self.swipe_offset > 0.0 {
+                        Some(SwipeMotion::Return {
+                            at: tilo_ui_base::motion::frame_now(),
+                            from: self.swipe_offset,
+                        })
+                    } else {
+                        self.swipe_offset = 0.0;
+                        None
+                    };
                     self.dirty = true;
                 }
             }
@@ -3328,6 +3370,7 @@ impl Widget for ListRow {
             reason = "a draw binds only the parts it uses"
         )]
         let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
+        self.follow_swipe(theme);
         if env.should_cull(self.outer()) {
             self.card_lift = None;
             self.painted_selection = None;
@@ -3366,6 +3409,18 @@ impl Widget for ListRow {
             lift = Some(Box::new(super::card::CardLift::at_selection(previous)));
         }
         self.painted_selection = self.card.then_some(self.selected);
+        // The face reveals the swipe action and shifts its own text. Clip
+        // the moving row at its original edge, including any child views.
+        let offset = self.swipe_offset.min(band.width());
+        if offset > 0.0 {
+            scene.push_layer(
+                vello::peniko::Fill::NonZero,
+                vello::peniko::BlendMode::default(),
+                1.0,
+                transform,
+                &self.selection_frame(),
+            );
+        }
         self.title_elided = self.with_face(|face| {
             let state = face.interaction;
             let fill = if face.card && (state.hovered || state.pressed || lift.is_some()) {
@@ -3391,6 +3446,11 @@ impl Widget for ListRow {
             )
         });
         self.card_lift = lift;
+        let transform = if offset > 0.0 {
+            transform * vello::kurbo::Affine::translate((-offset, 0.0))
+        } else {
+            transform
+        };
         tilo_ui_base::widget::draw_over(
             self,
             &mut tilo_ui_base::draw::DrawCtx::new(
@@ -3416,6 +3476,9 @@ impl Widget for ListRow {
             below
                 .element
                 .draw_child(scene, transform, text_renderer, theme, &env);
+        }
+        if offset > 0.0 {
+            scene.pop_layer();
         }
     }
 
@@ -3687,6 +3750,7 @@ impl Widget for ListRow {
         // where the check comes to rest is past its motion, and still paints the last pose.
         let now = tilo_ui_base::motion::frame_now();
         self.dirty
+            || matches!(self.swipe_motion, Some(SwipeMotion::Return { .. }))
             || self.card_lift.as_ref().is_some_and(|lift| lift.pending)
             || self.check.is_moving(now)
             || self
@@ -3708,7 +3772,8 @@ impl Widget for ListRow {
 
     /// Animate the surface and the leading checkbox independently.
     fn needs_animation_frame(&self) -> bool {
-        self.card_lift.as_ref().is_some_and(|lift| lift.pending)
+        matches!(self.swipe_motion, Some(SwipeMotion::Return { .. }))
+            || self.card_lift.as_ref().is_some_and(|lift| lift.pending)
             || self.check.is_moving(tilo_ui_base::motion::frame_now())
             || tilo_ui_base::widget::defaults::needs_animation_frame(&|visit| {
                 self.for_each_child(visit)
@@ -3806,7 +3871,7 @@ impl Widget for ListRow {
     }
 
     fn wants_pointer_capture(&self) -> bool {
-        self.swipe_origin.is_some()
+        matches!(self.swipe_motion, Some(SwipeMotion::Drag { .. }))
             || self
                 .trailing
                 .as_ref()
