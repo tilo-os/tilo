@@ -206,7 +206,7 @@ impl Invoker for Signing {
         let Invocation::Action { args, .. } = invocation else {
             return Invoked::Done(Value::Unit);
         };
-        if name == "begin_sign_in" {
+        if name == "begin_sign_in" || name == "review" {
             *self.last_account.borrow_mut() = args
                 .iter()
                 .find(|(key, _)| key == "account")
@@ -546,7 +546,7 @@ fn signing_in_again_waits_where_the_person_sees_it() {
     );
 }
 
-fn browser_import() -> (Host, Signing, ViewInstance) {
+fn migration_page(scenario: &str) -> (Host, Signing, ViewInstance) {
     use crate::common::ada;
     use crate::fixtures::{compiled_package, fleet_published};
     use tilolang_runtime::InvokeOutcome;
@@ -562,14 +562,14 @@ fn browser_import() -> (Host, Signing, ViewInstance) {
         .meta
         .scenarios
         .iter()
-        .find(|s| s.name == "browsers signed in to accounts")
+        .find(|s| s.name == scenario)
         .unwrap();
     let InvokeOutcome::Done(source) = host
         .runtime()
         .invoke_action(&ada(), (scenario.action.as_str(), vec![]))
         .unwrap()
     else {
-        panic!("the browser import completes")
+        panic!("the migration scenario completes")
     };
     let page = app
         .meta
@@ -587,11 +587,74 @@ fn browser_import() -> (Host, Signing, ViewInstance) {
     (host, service, view)
 }
 
+#[test]
+fn migration_reviews_only_the_drive_the_person_picks() {
+    let (host, service, mut view) = migration_page("a cloud drive");
+    assert!(view.tree().of_kind("ui.TextInput").is_empty());
+    control(&view, "ui.Button", "label", "Continue in browser");
+    let drive = |name: &str, provider: &str, paused: bool| {
+        json!({
+            "id": name, "kind": "cloud", "name": name, "address": "", "username": "",
+            "provider": provider, "status": "connected", "words": "", "devices": [],
+            "enabled": true, "incoming": "", "outgoing": "", "identities": [], "calendars": [],
+            "services": {"mail": false, "calendar": false, "files": true},
+            "filesMode": "sync", "paused": paused, "service": "", "scope": "",
+        })
+    };
+    publish_accounts(
+        &host,
+        &json!([
+            drive("Other provider", "onedrive", false),
+            drive("Paused", "google-drive", true),
+            drive("Personal", "google-drive", false),
+            drive("Work", "google-drive", false),
+        ]),
+    );
+    view.poll_patches().unwrap();
+    assert_eq!(view.tree().of_kind("ui.ListRow").len(), 2);
+    control(&view, "ui.ListRow", "title", "Personal");
+    let row = control(&view, "ui.ListRow", "title", "Work");
+    assert!(service.calls().is_empty());
+    view.fire(&row, "activate").unwrap();
+    view.poll_patches().unwrap();
+    assert_eq!(service.calls(), ["review"]);
+    assert_eq!(
+        *service.last_account.borrow(),
+        Some(Value::Opt(Some(Box::new(Value::text("Work")))))
+    );
+}
+
+#[test]
+fn migration_still_accepts_credentials_for_an_imap_server() {
+    let (_host, service, view) = migration_page("a mail account not looked at yet");
+    control(
+        &view,
+        "ui.TextInput",
+        "placeholder",
+        "imaps://mail.example.com",
+    );
+    control(
+        &view,
+        "ui.TextInput",
+        "placeholder",
+        "Enter password or API key",
+    );
+    assert!(service.calls().is_empty());
+}
+
+#[test]
+fn migration_requests_browser_approval_but_does_not_start_a_copy() {
+    let (_host, service, mut view) = migration_page("a cloud drive");
+    assert!(service.calls().is_empty());
+    press(&mut view, "Continue in browser");
+    assert_eq!(service.calls(), ["connect"]);
+}
+
 /// A browser profile suggests several services. Reviewing it starts no sign-in, and
 /// connecting one mailbox never gives permission to start the next.
 #[test]
 fn migration_signs_in_only_the_mailbox_chosen() {
-    let (_host, service, mut view) = browser_import();
+    let (_host, service, mut view) = migration_page("browsers signed in to accounts");
     // A provider with no mailbox hint must not inherit the other provider's address.
     let microsoft = control(&view, "ui.ListRow", "title", "Add Microsoft mail");
     view.fire(&microsoft, "activate").unwrap();
@@ -658,7 +721,7 @@ fn migration_signs_in_only_the_mailbox_chosen() {
 
 #[test]
 fn migration_reconnects_only_the_reviewed_mailbox_and_follows_its_status() {
-    let (host, service, mut view) = browser_import();
+    let (host, service, mut view) = migration_page("browsers signed in to accounts");
     let mut account = json!({
         "id": "work", "kind": "mail", "name": "Sam", "address": "Sam.Rivera@gmail.com",
         "username": "sam", "provider": "google", "status": "needs-reconnect", "words": "",
