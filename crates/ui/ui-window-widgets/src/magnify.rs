@@ -452,6 +452,17 @@ fn falloff(distance: f64) -> f64 {
     t * t * t * (10.0 + t * (6.0 * t - 15.0))
 }
 
+// Follow the hand immediately on small steps. When the face itself
+// moves under a still pointer, carry only the change in aim. Reapplying
+// the entire remaining distance would speed up the motion on fast displays.
+fn direct_step(step: f64, remaining: f64, range: f64) -> f64 {
+    if step * remaining <= 0.0 {
+        return 0.0;
+    }
+    let direct = falloff((step.abs() / range - 0.16) / 0.34);
+    step.signum() * step.abs().min(remaining.abs()) * direct
+}
+
 /// The direction a run of magnified items lies in: an item grows while the pointer is on the
 /// run's band, and never because it merely stands near it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -522,7 +533,9 @@ pub struct Magnify {
     // the run. The live window preview must stay registered to its well.
     lift: MotionValue<f64>,
     painted_lift: f64,
-    light_at: (f64, f64),
+    light: MotionValue<f64>,
+    painted_light: f64,
+    tracking_light: bool,
     compression: MotionValue<f64>,
     painted_compression: f64,
     /// What the child was last laid at, so a frame that moved it is laid out again.
@@ -574,7 +587,9 @@ impl Magnify {
             release: tilo_ui_base::motion::Attention::default(),
             lift: MotionValue::new(0.0),
             painted_lift: 0.0,
-            light_at: (0.32, 0.0),
+            light: MotionValue::new(0.0).with_tolerance(0.003),
+            painted_light: 0.0,
+            tracking_light: false,
             compression: MotionValue::new(0.0),
             painted_compression: 0.0,
             applied: 0.0,
@@ -647,28 +662,56 @@ impl Magnify {
     // Follow the light only while the tile is a target. During the return
     // its last highlight fades in place, even if the pointer crosses the
     // workspace or keyboard focus jumps to the other end of the shelf.
-    fn shoulder(&self) -> (f64, f64) {
+    fn light_target(&self) -> Option<f64> {
         if self.tile.is_none()
             || self.motion.reduced()
             || (self.applied == 0.0 && self.painted_lift == 0.0)
             || (self.extra.target() == 0.0 && self.lift.target() == 0.0)
             || self.rect.is_zero_area()
         {
-            return self.light_at;
+            return None;
         }
-        let Some(p) = self.anchor() else {
-            return self.light_at;
+        let p = self.anchor()?;
+        let center = self.rect.center();
+        let offset = match self.axis {
+            MagnifyAxis::Horizontal => (p.x - center.x) / self.rect.width(),
+            MagnifyAxis::Vertical => (p.y - center.y) / self.rect.height(),
         };
-        let along = |delta: f64, extent: f64| (delta / extent).clamp(-0.5, 0.5);
+        Some(offset.clamp(-0.5, 0.5))
+    }
+
+    fn shoulder(&mut self, theme: &Theme, now: tilo_clock::time::Instant) -> (f64, f64) {
+        let target = self.light_target();
+        if let Some(goal) = target
+            && !theme.reduce_transparency
+            && !theme.colors_are_forced()
+            && !theme.tokens.colors.palette.high_contrast
+        {
+            // A newly lit face catches the pointer immediately. Track slow
+            // movement directly, blending into the wave's spring for a jump
+            // across the artwork. Never restart it on a stationary frame.
+            if !self.tracking_light {
+                self.light.snap(goal);
+            } else if (self.light.target() - goal).abs() > f64::EPSILON {
+                let step = goal - self.light.target();
+                let shift = direct_step(step, goal - self.light.get(now), 1.0);
+                self.light.shift_by(shift);
+                self.light.follow_hover(
+                    self.painted_light,
+                    goal,
+                    ControlChange::magnify(theme.motion()),
+                    now,
+                );
+            }
+            self.tracking_light = true;
+            self.painted_light = self.light.get(now);
+        } else if self.tracking_light {
+            self.tracking_light = false;
+            self.light.snap(self.painted_light);
+        }
         match self.axis {
-            MagnifyAxis::Horizontal => (
-                0.5 + 0.68 * along(p.x - self.rect.center().x, self.rect.width()),
-                0.0,
-            ),
-            MagnifyAxis::Vertical => (
-                0.16,
-                0.38 + 0.56 * along(p.y - self.rect.center().y, self.rect.height()),
-            ),
+            MagnifyAxis::Horizontal => (0.5 + 0.68 * self.painted_light, 0.0),
+            MagnifyAxis::Vertical => (0.16, 0.38 + 0.56 * self.painted_light),
         }
     }
 
@@ -929,14 +972,7 @@ impl Magnify {
             // the full animation.
             let step = target - previous;
             let remaining = target - self.extra.get(now);
-            if step * remaining > 0.0 {
-                // Track ordinary sweeps directly (about a sixth of a tile
-                // per frame at the steepest part of the curve). Blend back
-                // to spring motion for jumps approaching half the zoom range.
-                let direct = falloff((step.abs() / self.zoom - 0.16) / 0.34);
-                self.extra
-                    .shift_by(step.signum() * step.abs().min(remaining.abs()) * direct);
-            }
+            self.extra.shift_by(direct_step(step, remaining, self.zoom));
         }
         self.extra.follow_hover(self.applied, target, timing, now);
         let scale = self.extra.get(now);
@@ -1225,6 +1261,7 @@ impl Widget for Magnify {
             now,
         );
         self.painted_lift = self.lift.get(now);
+        let light_at = self.shoulder(theme, now);
         self.paint_plate(scene, transform, theme, now);
         self.compression
             .set(if held { 0.09 } else { 0.0 }, timing, now);
@@ -1279,7 +1316,6 @@ impl Widget for Magnify {
                 None,
                 &face,
             );
-            self.light_at = self.shoulder();
             tilo_ui_base::icons::tile::lit_background(
                 scene,
                 badge,
@@ -1287,7 +1323,7 @@ impl Widget for Magnify {
                 theme,
                 identity,
                 self.applied.max(f64::from(hover)),
-                self.light_at,
+                light_at,
             );
             self.child.draw_child(scene, badge, text, theme, &env);
             return;
@@ -1341,15 +1377,8 @@ impl Widget for Magnify {
             let lift = outward * -(offset + launch);
             ink *= vello::kurbo::Affine::translate(lift)
                 * vello::kurbo::Affine::scale_about(1.0 - 0.12 * rise, self.rect.center());
-            self.light_at = self.shoulder();
             tilo_ui_base::icons::tile::lit_background(
-                scene,
-                ink,
-                self.rect,
-                theme,
-                identity,
-                depth,
-                self.light_at,
+                scene, ink, self.rect, theme, identity, depth, light_at,
             );
             if theme.colors_are_forced() || theme.tokens.colors.palette.high_contrast {
                 let face = tilo_ui_base::icons::tile::surface(self.rect);
@@ -1432,6 +1461,8 @@ impl Widget for Magnify {
         let now = frame_now();
         self.retarget
             || self.selection_pending
+            || self.light.is_moving(now)
+            || (self.painted_light - self.light.target()).abs() > f64::EPSILON
             || self.release.is_moving(now)
             || self.lift.is_moving(now)
             || (self.painted_lift - self.lift_target()).abs() > f64::EPSILON
@@ -1446,7 +1477,10 @@ impl Widget for Magnify {
     fn needs_redraw(&self) -> bool {
         self.dirty
             || self.needs_animation_frame()
-            || self.shoulder() != self.light_at
+            || (self.tracking_light
+                && self
+                    .light_target()
+                    .is_none_or(|goal| (self.light.target() - goal).abs() > f64::EPSILON))
             || self.child.needs_redraw()
     }
 

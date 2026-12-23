@@ -6143,6 +6143,11 @@ function dockMotion(surface, followDock) {
       const t = Math.max(0, Math.min(1, 1 - distance));
       return t ** 3 * (10 + t * (6 * t - 15));
     }
+    function directStep(step, left, range) {
+      if (step * left <= 0) return 0;
+      const direct = falloff((Math.abs(step) / range - .16) / .34);
+      return Math.sign(step) * Math.min(Math.abs(step), Math.abs(left)) * direct;
+    }
     function liftAt(item, axis, support, skew = 0) {
       if (!item.extent) return 0;
       let delta = axis - item.center;
@@ -6201,6 +6206,8 @@ function dockMotion(surface, followDock) {
             old = byLayer.get(item.layer);
           }
           item.weight = old?.weight ?? 0;
+          item.light = old?.light;
+          item.aim = old?.aim;
           // A title update or parent scroll can remeasure a stationary
           // slot mid-sweep. Keep its pointer sample so the next frame
           // tracks the hand just as closely as an uninterrupted sweep.
@@ -6307,7 +6314,8 @@ function dockMotion(surface, followDock) {
     }
     // A shell patch replaces inline styles. Reapply a held wave without
     // advancing it or remeasuring the handle under the pointer.
-    function applyWave(restore) {
+    function applyWave(restore, tracking) {
+      let lighting = false;
       const {body, size, scale, vertical, items, wave:{room,offset,extraSpace,pack}} = geometry;
       if (body) {
         for (const {grip, gap} of geometry.grips) {
@@ -6359,39 +6367,60 @@ function dockMotion(surface, followDock) {
           else layer.style.setProperty('--dock-lift', lift.toFixed(4));
           item.lastLift = lift;
         }
-        if (trackLight && lift > 0) {
-          light(layer, vertical, (axis - center - shift) / (extent * (1 + lift)));
+        if (restore) {
+          if (item.light != null) light(layer, vertical, item.light);
+        } else if (trackLight && lift > 0) {
+          const delta = (axis - center - shift) / (extent * (1 + lift));
+          if (trackShoulder(item, layer, vertical, delta, tracking)) lighting = true;
+        } else if (item.light != null) {
+          item.light = item.aim = undefined;
         }
       }
       fadeLimit('--dock-start-limit', reversed ? far : near);
       fadeLimit('--dock-end-limit', reversed ? near : far);
+      return lighting;
     }
     function fadeLimit(key, limit) {
       if (limit < 24) run.style.setProperty(key, limit.toFixed(1) + 'px');
       else run.style.removeProperty(key);
     }
-    function light(layer, vertical, delta) {
-      const position = Math.max(-.5, Math.min(.5, delta));
+    // Move small steps directly with the hand. For a fast crossing,
+    // spend the remaining distance on the same clock as the wave.
+    function trackShoulder(slot, layer, vertical, delta, tracking) {
+      const goal = Math.max(-.5, Math.min(.5, delta));
+      let offset = (slot.light ?? goal) - goal;
+      if (goal !== slot.aim) {
+        // A moving face changes the aim even under a still pointer.
+        // Carry just that step without accelerating an earlier jump.
+        offset += directStep(goal - (slot.aim ?? goal), -offset, 1);
+        slot.aim = goal;
+      }
+      offset *= tracking;
+      const next = Math.abs(offset) < .003 ? goal : goal + offset;
+      if (next !== slot.light) light(layer, vertical, next);
+      slot.light = next;
+      return next !== goal;
+    }
+    function light(layer, vertical, position) {
       layer.style.setProperty('--dock-light', vertical
         ? '16% ' + (38 + 56 * position).toFixed(1) + '%'
         : (50 + 68 * position).toFixed(1) + '% 0%');
     }
     // Fixed taskbars only need the slot under the pointer. Keep the last
     // highlight in place as the face settles, just like a returning wave.
-    function lightFixed() {
+    function lightFixed(dt) {
       const tile = raised;
       if (!pointer || !tile || !run.contains(tile)) return;
       if (fixedSlot?.tile !== tile) {
-        fixedSlot = {tile, rect:tile.getBoundingClientRect(), vertical:tile.classList.contains('vertical')};
+        fixedSlot = {tile, rect:tile.getBoundingClientRect(), vertical:tile.classList.contains('vertical'), duration:fadeDuration(run)};
       }
       const {rect, vertical} = fixedSlot;
       const extent = vertical ? rect.height : rect.width;
       if (!extent) return;
       const along = vertical ? pointer.y - rect.top : pointer.x - rect.left;
       const delta = pointer.layer ? 0 : along / extent - .5;
-      if (fixedSlot.delta === delta) return;
-      fixedSlot.delta = delta;
-      light(tile.parentElement, vertical, delta);
+      const tracking = fixedSlot.duration ? Math.exp(-dt * 9 / fixedSlot.duration) : 0;
+      return trackShoulder(fixedSlot, tile.parentElement, vertical, delta, tracking);
     }
     function borrow({first,end,space}, extra) {
       const share = extra / space;
@@ -6400,7 +6429,13 @@ function dockMotion(surface, followDock) {
     function paint(now) {
       frame = null;
       if (!surface.contains(run) || reduced.matches) return stop();
-      if (fixed) return lightFixed();
+      if (fixed) {
+        const dt = Math.max(1, now - lastTime);
+        lastTime = Math.max(lastTime, now);
+        if (lightFixed(dt)) schedule();
+        else lastTime = null;
+        return;
+      }
       if (!geometry || geometry.stale) {
         geometry = measure();
         raise(raised);
@@ -6466,10 +6501,7 @@ function dockMotion(surface, followDock) {
         if (!pointer?.jumping && wanted > 0 && item.wanted > 0 && wanted !== item.wanted) {
           const step = wanted - item.wanted;
           const left = wanted - weight;
-          if (step * left > 0) {
-            const direct = falloff((Math.abs(step) / item.grow - .16) / .34);
-            weight += Math.sign(step) * Math.min(Math.abs(step), Math.abs(left)) * direct;
-          }
+          weight += directStep(step, left, item.grow);
         }
         item.wanted = wanted;
         const remaining = (weight - wanted) * tracking;
@@ -6575,7 +6607,7 @@ function dockMotion(surface, followDock) {
         renderHint(tracked, offset);
       } else if (active === wave && hint.isConnected && !hintFrame) placeHint(tracked, offset);
       geometry.wave = {room, offset, extraSpace, pack: strength * squeeze};
-      applyWave(false);
+      if (applyWave(false, tracking)) moving = true;
       followDock(run);
       if (strength !== goal || moving) schedule();
       else {

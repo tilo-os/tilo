@@ -2190,14 +2190,32 @@ fn check_stationary_hover(destination: Option<&str>) {
         assert!(settle(&mut driver, &mut Vec::new()));
         let rest = driver.targets()["tile"];
         let idle = driver.render_rgba();
-        let mut over = |fraction: f64| {
-            driver.hover_at(rest.x0 + rest.width() * fraction, rest.center().y);
-            assert!(settle(&mut driver, &mut Vec::new()));
-            assert_eq!(driver.targets()["tile"], rest);
-            driver.render_rgba()
+        let x = |fraction: f64| rest.x0 + rest.width() * fraction;
+        driver.hover_at(x(0.2), rest.center().y);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        let left = driver.render_rgba();
+        // A fast traverse should carry the highlight across the face,
+        // without displacing the button or the live preview.
+        let start = Instant::now();
+        let mut frame = |ms| {
+            tilo_process_services::time::testing::with_monotonic_time(
+                start + Duration::from_millis(ms),
+                || {
+                    if ms == 0 {
+                        driver.hover_at(x(0.8), rest.center().y);
+                    }
+                    driver.poll_frame().unwrap();
+                    assert_eq!(driver.targets()["tile"], rest);
+                    driver.render_rgba()
+                },
+            )
         };
-        let left = over(0.2);
-        let right = over(0.8);
+        let first = frame(0);
+        let midway = frame(24);
+        let right = frame(500);
+        assert!(left == first, "light jumped across the tile on input");
+        assert_eq!(midway == first, reduced);
+        assert_eq!(midway == right, reduced);
         assert!(left != idle, "hover must remain visible");
         if destination.is_some() {
             // A live preview may cover the well. Feedback must reach the

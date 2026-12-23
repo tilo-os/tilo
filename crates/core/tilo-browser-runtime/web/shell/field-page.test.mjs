@@ -5383,6 +5383,50 @@ test('jumping to the outer edge of a raised dock shortcut puts the peak on the a
   await tab.evaluate('pane.dispose()');
 });
 
+test('fixed dock light crosses the tile smoothly and settles without another input', async t => {
+  const tab = await dockFixture(t);
+  const point = await tab.evaluate(`(() => {
+    for (const tile of document.querySelectorAll('.w-magnify')) {
+      tile.dataset.fixed = '';
+      tile.style.setProperty('--grow', 0);
+    }
+    window.slot = document.querySelector('.w-drag-run').children[2];
+    const r = slot.getBoundingClientRect();
+    return {x:r.x+r.width*.2, y:r.y+r.height/2};
+  })()`);
+  await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+  await tab.waitFor('!!slot.style.getPropertyValue("--dock-light")', {timeout:3000});
+  await settledDock(tab, false);
+  const samples = await tab.evaluate(`(() => {
+    const request = window.requestAnimationFrame, cancel = window.cancelAnimationFrame;
+    const frames = new Map();
+    let id = 0, now = performance.now();
+    window.requestAnimationFrame = fn => { frames.set(++id,fn); return id; };
+    window.cancelAnimationFrame = key => frames.delete(key);
+    const light = () => parseFloat(slot.style.getPropertyValue('--dock-light'));
+    const tick = ms => {
+      now += ms;
+      const batch = [...frames.values()];
+      frames.clear();
+      for (const fn of batch) fn(now);
+      return light();
+    };
+    try {
+      const r = slot.getBoundingClientRect(), start = light();
+      slot.querySelector('button').dispatchEvent(new PointerEvent('pointermove', {
+        bubbles:true, pointerType:'mouse', clientX:r.x+r.width*.8, clientY:r.y+r.height/2,
+      }));
+      return [start, tick(8), tick(8), tick(500), frames.size];
+    } finally {
+      window.requestAnimationFrame = request;
+      window.cancelAnimationFrame = cancel;
+    }
+  })()`);
+  const [start, first, next, end, pending] = samples;
+  assert.ok(start < first && first < next && next < end, JSON.stringify(samples));
+  assert.equal(pending, 0);
+});
+
 test('a jump across the dock transfers lift directly and reverses without a flash in the middle', async t => {
   const tab = await dockFixture(t);
   for (const vertical of [false, true]) {
