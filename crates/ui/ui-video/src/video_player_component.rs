@@ -139,7 +139,8 @@ pub struct DeclaredVideo {
     player: VideoPlayer,
     playing: bool,
     set_playing: Event,
-    seek: Event,
+    set_volume: Event,
+    volume_bits: u32,
     fail: Event,
     set_rate: Event,
     select_quality: Event,
@@ -211,6 +212,14 @@ struct Applied {
     seek_to_seq: Option<i64>,
 }
 
+fn bind_seek(player: &mut VideoPlayer, seek: Event) {
+    player.on_seek = if seek.is_none() {
+        None
+    } else {
+        Some(Box::new(move |share| seek.fire(Some(Value::Float(share)))))
+    };
+}
+
 impl DeclaredVideo {
     /// The player the props describe.
     #[must_use]
@@ -253,7 +262,6 @@ impl DeclaredVideo {
             chapter_times,
             engine,
         } = props;
-        let _ = set_volume;
         let mut player = VideoPlayer::new();
         player.set_live(live);
         if let Some(rate) = rate {
@@ -303,7 +311,9 @@ impl DeclaredVideo {
                 url: poster,
             }));
         }
-        if let Some(volume) = volume {
+        if let Some(volume) = volume
+            && (!muted || volume > 0.0)
+        {
             player.set_volume(tilo_ui_base::num::f32_of_f64(volume));
         }
         if muted {
@@ -319,17 +329,13 @@ impl DeclaredVideo {
         {
             player.seek_to_ms(seconds_to_ms(position));
         }
-        let reporting = seek.clone();
-        if !seek.is_none() {
-            player = player.on_seek(move |share: f64| {
-                reporting.fire(Some(Value::Float(share)));
-            });
-        }
+        bind_seek(&mut player, seek);
         let mut video = Self {
+            volume_bits: player.effective_volume().to_bits(),
+            set_volume,
             player,
             playing,
             set_playing,
-            seek,
             fail,
             set_rate,
             select_quality,
@@ -495,6 +501,11 @@ impl DeclaredVideo {
                     Value::Float(position),
                 ])));
             }
+        }
+        let volume = self.player.effective_volume();
+        if self.volume_bits != volume.to_bits() {
+            self.volume_bits = volume.to_bits();
+            self.set_volume.fire(Some(Value::Float(f64::from(volume))));
         }
         let playing = self.player.is_playing();
         if playing != self.playing {
@@ -919,7 +930,9 @@ impl Described for DeclaredVideo {
             repeat,
             audio_track,
             subtitle_track,
-            muted: _,
+            muted,
+            set_playing,
+            set_volume,
             seek,
             fail,
             set_rate,
@@ -930,10 +943,13 @@ impl Described for DeclaredVideo {
             audio_tracks,
             subtitle_tracks,
             chapters,
+            chapter_times,
             ..
         } = props;
         self.fail = fail;
-        self.seek = seek;
+        self.set_playing = set_playing;
+        self.set_volume = set_volume;
+        bind_seek(&mut self.player, seek);
         self.set_rate = set_rate;
         self.select_quality = select_quality;
         self.select_captions = select_captions;
@@ -942,6 +958,7 @@ impl Described for DeclaredVideo {
         self.audio_tracks = audio_tracks;
         self.subtitle_tracks = subtitle_tracks;
         self.chapters = chapters;
+        self.chapter_times = chapter_times;
         self.repeat = repeat;
         self.wanted = Applied {
             rate,
@@ -956,10 +973,19 @@ impl Described for DeclaredVideo {
         } else {
             self.player.pause();
         }
-        if let Some(volume) = volume {
-            self.player
-                .set_volume(tilo_ui_base::num::f32_of_f64(volume));
+        // A view can echo mute as zero. Keep the level to restore on unmute.
+        if let Some(volume) = volume
+            && (!muted || volume > 0.0)
+        {
+            let level = tilo_ui_base::num::f32_of_f64(volume);
+            if level.to_bits() != self.player.volume().to_bits() {
+                self.player.set_volume(level);
+            }
         }
+        if self.player.muted != muted {
+            self.player.toggle_mute();
+        }
+        self.volume_bits = self.player.effective_volume().to_bits();
         if let Some(rate) = rate {
             self.player.set_rate(tilo_ui_base::num::f32_of_f64(rate));
         }
@@ -996,6 +1022,8 @@ impl Described for DeclaredVideo {
                 }
             }
             self.source = source;
+            self.reported = Reported::default();
+            self.applied = Applied::default();
         } else if let Some(position) = position {
             // A view that declares the place it was just told is not moved back to it.
             let at = seconds_to_ms(position);
@@ -1037,6 +1065,39 @@ fn _playing(_: PlaybackState) {}
 mod tests {
     use super::*;
     use crate::PlayerSettingControl;
+
+    #[test]
+    fn controls_follow_the_new_binding_and_unmute_restores_the_level() {
+        use tilo_ui_base::component::Intent;
+        let queue = tilo_ui_base::Intents::default();
+        let props = |key, muted| VideoPlayerProps {
+            volume: Some(if muted { 0.0 } else { 0.5 }),
+            muted,
+            seek: Event::View(Intent::new(&queue, key, "seek")),
+            set_volume: Event::View(Intent::new(&queue, key, "volume")),
+            set_playing: Event::View(Intent::new(&queue, key, "play")),
+            chapter_times: Event::View(Intent::new(&queue, key, "times")),
+            ..VideoPlayerProps::default()
+        };
+        let mut video = DeclaredVideo::new(props("first", false));
+        video.set_props(props("second", false));
+        video.player.set_duration_ms(10000);
+        video.player.seek_to_ms(5000);
+        video.player.toggle_mute();
+        video.player.play();
+        video.report();
+        let events = queue.take();
+        assert!(events.iter().all(|event| event.key == "second"));
+        for name in ["seek", "volume", "play", "times"] {
+            assert!(events.iter().any(|event| event.event == name), "{events:?}");
+        }
+        video.set_props(props("second", true));
+        video.report();
+        assert!(queue.take().is_empty());
+        video.player.toggle_mute();
+        video.report();
+        assert_eq!(queue.take()[0].value, Some(Value::Float(0.5)));
+    }
 
     /// Every view's player offers picture-in-picture as one of its own controls, so an app never
     /// builds the control itself.
