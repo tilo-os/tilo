@@ -8726,6 +8726,8 @@ dialog.w-emoji-pane {
       position: absolute;
       pointer-events: none;
       display: none;
+      /* Above the glass, behind every face that rises through the rim. */
+      z-index: -1;
       --length: max(12px, 100% * var(--dock-visible, 1));
       border-radius: 2px;
       background: linear-gradient(var(--tilo-text) 0 0) no-repeat color-mix(in srgb, var(--tilo-text) 18%, transparent);

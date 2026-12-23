@@ -2448,6 +2448,16 @@ impl Widget for Scrollable {
             transform: tilo_ui_base::scroll_copy::on_screen(transform),
             overlays: self.copy_overlays(clip),
         });
+        // A magnified shortcut crosses the thin position marker. Keep the
+        // marker behind it until the person reaches for the bar itself.
+        let behind_strip = self.strip
+            && self.overlay
+            && self.bar_margin == 0.0
+            && self.strip_lift > 1e-4
+            && !self.bar_pinned();
+        if behind_strip {
+            self.draw_scrollbars(scene, transform, theme);
+        }
         scene.push_layer(
             vello::peniko::Fill::NonZero,
             BlendMode::default(),
@@ -2503,7 +2513,9 @@ impl Widget for Scrollable {
         if !self.strip {
             self.draw_edge_fades(scene, transform, theme);
         }
-        self.draw_scrollbars(scene, transform, theme);
+        if !behind_strip {
+            self.draw_scrollbars(scene, transform, theme);
+        }
     }
 
     #[allow(

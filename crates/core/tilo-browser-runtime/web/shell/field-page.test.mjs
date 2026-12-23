@@ -7791,6 +7791,16 @@ test('crowded docks keep both ends reachable when magnified on every edge', asyn
     await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved',x:start.x,y:start.y});
     await tab.waitFor("strip.querySelector('.w-magnify') && [...strip.querySelectorAll('button')].some(b=>b.getBoundingClientRect().width>46)");
     assert.equal(await tab.evaluate('range()'), start.range, edge);
+    // Widen the marker's hit area for the probe. A marker painted over
+    // the moving artwork would intercept the same point on the button.
+    assert.ok(await tab.evaluate(`(() => {
+      const style = document.head.appendChild(document.createElement('style'));
+      style.textContent = '.w-scroll.strip::after { display:block !important; pointer-events:auto !important; inset:0 !important; width:100% !important; height:100% !important }';
+      try {
+        const i = [...strip.querySelectorAll('button')].findIndex(b => b.getBoundingClientRect().width > 46);
+        return i >= 0 && hit(i);
+      } finally { style.remove(); }
+    })()`), edge + ': position marker crosses the icon');
     // Focus an app, then spin the wheel without moving the pointer. The
     // label must leave that app even though it keeps keyboard focus.
     await tab.evaluate("strip.querySelector('button').focus()");
