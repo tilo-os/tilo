@@ -810,13 +810,23 @@ template view library_panel(
                             fill,
                         ) {
                             on activate: {
-                                set(sheet, false)
                                 if b.clip == c {
-                                    set(jump, b.at)
-                                    set(jump_seq, jump_seq + 1)
                                     jump_to_bookmark(lib, b)
+                                        .then(
+                                            set(jump, b.at),
+                                        )
+                                        .then(
+                                            set(jump_seq, jump_seq + 1),
+                                        )
+                                        .then(
+                                            set(sheet, false),
+                                        )
                                 } else {
-                                    jump_to_bookmark(lib, b).then(open(b.clip))
+                                    jump_to_bookmark(lib, b)
+                                        .then(
+                                            set(sheet, false),
+                                        )
+                                        .then(open(b.clip))
                                 }
                             }
                         }

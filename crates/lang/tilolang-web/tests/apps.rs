@@ -235,6 +235,20 @@ fn video_reserves_the_player_frame_before_media_loads() {
         .expect("shared inspector");
     assert!(inspector.contains("Harbour approach"));
     assert!(inspector.contains("1:08"));
+    let row = inspector
+        .split_once(r#"class="w-list-row interactive""#)
+        .expect("bookmark row")
+        .1
+        .split_once('>')
+        .expect("row attributes")
+        .0;
+    let jumped = fire(h, row);
+    let page = jumped["body"].as_str().expect("bookmark selected");
+    assert!(!page.contains("w-nav-inspector"));
+    assert!(page.contains("w-video-el"));
+    let reopened = fire(h, button_with_label(page, ">Library<"));
+    let page = reopened["body"].as_str().expect("library reopened");
+    assert!(page.contains("w-nav-inspector"));
     let closed = fire(h, button_with_label(page, ">Library<"));
     let page = closed["body"].as_str().expect("library closed");
     assert!(!page.contains("w-nav-inspector"));
