@@ -973,7 +973,7 @@ installer-account-pin = Your startup PIN
 installer-account-pin-note = Use at least 6 digits. Your computer limits wrong guesses. Keep the recovery key for hardware changes.
 installer-account-pin-confirm = Type your startup PIN again
 installer-storage-no-drives = No drives are available yet. Check that the drive is connected, then choose Refresh disks. Nothing has been changed.
-installer-storage-erase-warning = After you confirm, Tilo will erase all files and operating systems on the selected disk. Back up anything you want to keep.
+installer-storage-erase-warning = Confirming the installation erases all files and operating systems on this disk. Back up anything you want to keep.
 installer-storage-keep-guidance = Keep your system and files. Tilo needs { $minimum } or more in unallocated space or empty partitions. It won’t move or shrink existing partitions.
 
 installer-media-title = Play more video and audio formats
