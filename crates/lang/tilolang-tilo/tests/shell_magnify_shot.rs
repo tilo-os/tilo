@@ -1541,6 +1541,40 @@ fn a_compact_taskbar_keeps_the_last_app_beside_the_clock_menu() {
     assert!(shell.shows("Notifications"), "{:?}", shell.said());
 }
 
+#[test]
+fn a_fitting_phone_dock_leaves_the_running_marks_clear() {
+    use tilo_ui_base::widget::ScrollAxis;
+    use ui::widget::Scrollable;
+
+    fn lane_at(widget: &dyn tilo_ui_base::Widget, point: Point) -> Option<bool> {
+        if let Some(lane) = widget.as_any().and_then(|a| a.downcast_ref::<Scrollable>())
+            && lane.is_strip()
+            && widget.get_rect().contains(point)
+        {
+            return Some(lane.thumb_rect(ScrollAxis::Horizontal).is_some());
+        }
+        let mut found = None;
+        widget.for_each_child(&mut |child| {
+            found = found.or_else(|| lane_at(child, point));
+        });
+        found
+    }
+
+    // Six fractional widths round independently at this size. A real
+    // overflow still needs a marker, even when the pointer is away.
+    for (scenario, overflow) in [("the macos preset", false), ("a full dock", true)] {
+        let mut shell = StagedWindow::staged(scenario, (390, 800), tilo_ui_base::Theme::dark());
+        shell.harness.hover_at(4., 4.);
+        settle(&mut shell);
+        let at = Point::new(195., 770.);
+        assert_eq!(
+            lane_at(shell.harness.root_widget(), at),
+            Some(overflow),
+            "{scenario}"
+        );
+    }
+}
+
 /// A pointer on a phone-sized display can magnify Mail without scrolling
 /// the launcher or the last running app out of reach.
 #[test]

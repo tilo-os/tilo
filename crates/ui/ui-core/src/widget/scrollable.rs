@@ -2332,11 +2332,18 @@ impl Widget for Scrollable {
         // The last child can extend past the flex wrapper. Remember the
         // measured extent so the next hover uses the same scroll range.
         if self.strip && self.strip_lift <= 1e-4 {
-            self.strip_rest = if self.horizontal_strip() {
-                self.content_w
+            let (extent, room) = if self.horizontal_strip() {
+                (&mut self.content_w, self.viewport_w)
             } else {
-                self.content_h
+                (&mut self.content_h, self.viewport_h)
             };
+            // The lane and its final tile round independently. A one-pixel
+            // overhang would put a permanent thumb across the running marks
+            // and let a wheel nudge the whole dock by that pixel.
+            if *extent <= room + 1.0 {
+                *extent = extent.min(room);
+            }
+            self.strip_rest = *extent;
         }
         // A selected tile can move out of reach as the shelf narrows or
         // its resting buttons grow (for example when switching to touch).
