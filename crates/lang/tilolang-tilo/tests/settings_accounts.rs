@@ -588,6 +588,36 @@ fn migration_page(scenario: &str) -> (Host, Signing, ViewInstance) {
 }
 
 #[test]
+fn migration_browser_choices_request_only_the_category_the_person_changed() {
+    let (host, _, mut view) = migration_page("Choose browser data");
+    let sent = Sent::new();
+    host.runtime().set_foreign_invoker(sent.clone());
+    assert_eq!(view.tree().of_kind("ui.Checkbox").len(), 4);
+    for (label, category, leave_out) in [
+        ("Bookmarks", "bookmarks", true),
+        ("Pages visited", "history", false),
+        ("Passwords", "passwords", false),
+        ("Website sign-ins", "sign-ins", false),
+    ] {
+        let key = control(&view, "ui.Checkbox", "label", label);
+        view.fire(&key, "check").unwrap();
+        view.poll_patches().unwrap();
+        assert_eq!(sent.called().1, "choose");
+        let supplied = |value| Value::Opt(Some(Box::new(value)));
+        let item = Value::text(format!("firefox/default-release/{category}"));
+        assert_eq!(sent.argument("items"), supplied(Value::List(vec![item])));
+        assert!(
+            tilolang_runtime::value::same_value(
+                &sent.argument("leave_out"),
+                &supplied(Value::Bool(leave_out))
+            ),
+            "{label}"
+        );
+        assert_eq!(sent.take().len(), 1);
+    }
+}
+
+#[test]
 fn migration_reviews_only_the_drive_the_person_picks() {
     let (host, service, mut view) = migration_page("a cloud drive");
     assert!(view.tree().of_kind("ui.TextInput").is_empty());
