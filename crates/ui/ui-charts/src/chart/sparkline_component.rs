@@ -76,7 +76,9 @@ impl Described for Sparkline {
             return false;
         }
         self.set_data(props.samples.iter().map(|sample| *sample as f32).collect());
-        self.max = props.max.map(|max| max as f32);
+        let max = props.max.map(|max| max as f32);
+        self.trace.changed |= self.max != max;
+        self.max = max;
         self.set_look(
             props.filled.unwrap_or(true),
             props.smooth,

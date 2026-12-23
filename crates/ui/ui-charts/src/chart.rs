@@ -3,7 +3,10 @@
 
 use std::collections::HashMap;
 use taffy::{NodeId, Size, Style, TaffyTree};
+use tilo_clock::time::Instant;
+use tilo_ui_base::motion::{ReadingValue, frame_now};
 use tilo_ui_base::num::f64_of_usize;
+use tilo_ui_base::tokens::EffectiveMotion;
 use vello::Scene;
 use vello::kurbo::{Affine, BezPath, Circle, Line, Point, Rect, Stroke};
 use vello::peniko::{Brush, Color, Fill, Gradient};
@@ -884,7 +887,82 @@ impl ChartStyle {
 /// the point, since a line this small cannot hold one.
 const SPARK_READOUT_REACH: f64 = 600.0;
 
+/// One clock for the whole trace. Keep the points for inspection and reuse
+/// their storage across frames, including while a change is reversed.
+struct Trace {
+    points: Vec<Point>,
+    bounds: Rect,
+    start: Vec<f64>,
+    progress: ReadingValue,
+    changed: bool,
+}
+
+impl Trace {
+    fn new() -> Self {
+        Self {
+            points: Vec::new(),
+            bounds: Rect::ZERO,
+            start: Vec::new(),
+            progress: ReadingValue::new(1.0),
+            changed: true,
+        }
+    }
+
+    fn draw_points(
+        &mut self,
+        bounds: Rect,
+        data: &[f32],
+        max: Option<f32>,
+        motion: EffectiveMotion,
+        now: Instant,
+    ) {
+        if !self.changed && self.bounds == bounds && self.start.is_empty() {
+            return;
+        }
+        if self.changed || motion.reduced() {
+            self.start.clear();
+            self.progress.snap(1.0);
+            if motion.moves()
+                && self.bounds.height() > 0.0
+                && self.points.len() == data.len()
+                && data.len() > 1
+            {
+                // Each series has its own units and scale. Interpolate screen
+                // heights, so switching from degrees to percentages makes sense
+                // even while the panel is being resized.
+                self.start.extend(
+                    self.points
+                        .iter()
+                        .map(|p| (self.bounds.y1 - p.y) / self.bounds.height()),
+                );
+                self.progress.snap(0.0);
+                self.progress.take(1.0, Some(motion), now);
+            }
+            self.changed = false;
+        }
+        let t = self.progress.get(now).clamp(0.0, 1.0);
+        if !self.progress.is_moving(now) {
+            self.start.clear();
+        }
+        let range = TrendRange::samples(data, max.map(f64::from));
+        self.points.clear();
+        self.bounds = bounds;
+        self.points
+            .extend(data.iter().enumerate().map(|(i, &value)| {
+                let mut point = map_point(bounds, i, data.len(), f64::from(value), range);
+                if t < 1.0
+                    && let Some(start) = self.start.get(i)
+                {
+                    let y = bounds.y1 - start * bounds.height();
+                    point.y = y + (point.y - y) * t;
+                }
+                point
+            }));
+    }
+}
+
 pub struct Sparkline {
+    trace: Trace,
     data: Vec<f32>,
     color: Option<Color>,
     pub(crate) max: Option<f32>,
@@ -921,6 +999,7 @@ impl Sparkline {
         Self {
             dirty: true,
             data,
+            trace: Trace::new(),
             color: None,
             max: None,
             expanded: false,
@@ -953,6 +1032,7 @@ impl Sparkline {
 
     #[must_use]
     pub fn with_max(mut self, max: f32) -> Self {
+        self.trace.changed |= self.max != Some(max);
         self.max = Some(max);
         self
     }
@@ -988,9 +1068,17 @@ impl Sparkline {
 
     /// Where the sample `at` stands, as the line is drawn.
     fn point_at(&self, at: usize) -> Option<Point> {
-        Sparkline::points(self.rect, &self.data, self.range())
-            .get(at)
-            .copied()
+        let value = *self.data.get(at)?;
+        if self.trace.bounds == self.rect && self.trace.points.len() == self.data.len() {
+            return self.trace.points.get(at).copied();
+        }
+        Some(map_point(
+            self.rect,
+            at,
+            self.data.len(),
+            f64::from(value),
+            self.range(),
+        ))
     }
 
     fn range(&self) -> TrendRange {
@@ -1033,8 +1121,11 @@ impl Sparkline {
     }
 
     pub fn set_data(&mut self, data: Vec<f32>) {
-        self.dirty = true;
-        self.data = data;
+        if self.data != data {
+            self.dirty = true;
+            self.trace.changed = true;
+            self.data = data;
+        }
     }
 
     #[must_use]
@@ -1120,12 +1211,13 @@ impl Widget for Sparkline {
         )]
         let (scene, transform, tr, theme, mut env) = ctx.parts();
         tilo_ui_base::scene_parts::picture();
-        Sparkline::paint(
+        self.trace
+            .draw_points(self.rect, &self.data, self.max, theme.motion(), frame_now());
+        paint_trend(
             scene,
             transform,
             self.rect,
-            &self.data,
-            self.range(),
+            &self.trace.points,
             self.painted_colour(theme),
             &self.style,
         );
@@ -1141,6 +1233,10 @@ impl Widget for Sparkline {
     ) {
         self.dirty = true;
         handle_chart_event(self, event, ctx);
+    }
+
+    fn needs_animation_frame(&self) -> bool {
+        self.trace.progress.is_moving(frame_now())
     }
 
     fn needs_redraw(&self) -> bool {
@@ -1196,6 +1292,57 @@ pub use chart_component::{ChartLine, ChartProps, series_description};
 #[cfg(test)]
 mod sparkline_tests {
     use super::*;
+
+    #[test]
+    fn changing_units_moves_the_trace_and_its_inspection_together() {
+        use super::sparkline_component::SparklineProps;
+        use tilo_clock::time::Duration;
+        use tilo_ui_base::component::Described;
+        let temperature = || SparklineProps {
+            expanded: true,
+            samples: vec![-8., -2., -5.],
+            ..Default::default()
+        };
+        let rain = || SparklineProps {
+            expanded: true,
+            samples: vec![60., 10., 30.],
+            max: Some(100.),
+            ..Default::default()
+        };
+        let mut line = Sparkline::from_props("forecast", temperature());
+        line.rect = Rect::new(0., 0., 300., 48.);
+        let start = frame_now();
+        let middle = start + Duration::from_millis(40);
+        let rest = start + Duration::from_secs(1);
+        let paint = |line: &mut Sparkline, now, motion| {
+            line.trace
+                .draw_points(line.rect, &line.data, line.max, motion, now);
+            let anchor = line.anchor(&1).unwrap();
+            assert_eq!(line.nearest(anchor.x), Some(1));
+            anchor
+        };
+        let motion = Theme::light().motion();
+        assert_eq!(paint(&mut line, start, motion), Point::new(150., 0.));
+        assert!(!line.needs_animation_frame());
+        assert!(line.set_props(rain()));
+        assert_eq!(paint(&mut line, start, motion).y, 0.);
+        assert!(line.trace.progress.is_moving(start));
+        let between = paint(&mut line, middle, motion);
+        assert!(between.y > 0. && between.y < 43.2, "{between:?}");
+        assert!(line.set_props(temperature()));
+        assert!((paint(&mut line, middle, motion).y - between.y).abs() < 1e-6);
+        assert_eq!(paint(&mut line, rest, motion), Point::new(150., 0.));
+        assert!(!line.trace.progress.is_moving(rest));
+        assert!(line.set_props(rain()));
+        line.rect = Rect::new(0., 0., 420., 100.);
+        paint(&mut line, rest, motion);
+        let reduced = Theme::dark().with_reduce_motion(true).motion();
+        assert_eq!(paint(&mut line, rest, reduced), Point::new(210., 90.));
+        assert!(!line.trace.progress.is_moving(rest));
+        line.set_data(vec![0., 50.]);
+        assert_eq!(paint(&mut line, rest, motion), Point::new(420., 50.));
+        assert!(!line.trace.progress.is_moving(rest));
+    }
 
     #[test]
     fn a_freezing_forecast_and_its_fahrenheit_equivalent_draw_the_same_trend() {
