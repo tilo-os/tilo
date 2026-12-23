@@ -681,6 +681,8 @@ view source_start(g: Migration) {
 /// what could not be read, and the runs that brought things in.
 view migration_body(g: Migration) {
     state details: Bool = false
+    // Rows share the window's form. Only the item that opened it owns the draft and sign-in.
+    state editing: Option<Item> = .none
     stack(gap: .group) {
         if g.state == .complete {
             stack(gap: .related) {
@@ -707,62 +709,64 @@ view migration_body(g: Migration) {
                         on press: set(details, not details)
                     }
                 }
-                // A drive can hold both files and browser profiles. Link each
-                // result to the app that received it, even on a partial import.
-                stack(gap: .tight) {
-                    let open_browser = session.open_app(app: "so.tilo.browser")
-                    for c in g.brought {
-                        if c.kind == "files" {
-                            ui.ListRow(
-                                "Files",
-                                icon: .folder,
-                                meta: "{c.count}",
-                                mark: .arrow_up_right,
-                            ) {
-                                on activate: session.open_app(app: "so.tilo.file-explorer")
+                if details or not g.items.any(x -> editing == .some(x)) {
+                    // A drive can hold both files and browser profiles. Link each
+                    // result to the app that received it, even on a partial import.
+                    stack(gap: .tight) {
+                        let open_browser = session.open_app(app: "so.tilo.browser")
+                        for c in g.brought {
+                            if c.kind == "files" {
+                                ui.ListRow(
+                                    "Files",
+                                    icon: .folder,
+                                    meta: "{c.count}",
+                                    mark: .arrow_up_right,
+                                ) {
+                                    on activate: session.open_app(app: "so.tilo.file-explorer")
+                                }
+                            } else if c.kind == "bookmarks" {
+                                ui.ListRow(
+                                    "Bookmarks",
+                                    icon: .bookmark,
+                                    meta: "{c.count}",
+                                    mark: .arrow_up_right,
+                                ) {
+                                    on activate: open_browser
+                                }
+                            } else if c.kind == "pages of history" {
+                                ui.ListRow(
+                                    "Pages visited",
+                                    icon: .history,
+                                    meta: "{c.count}",
+                                    mark: .arrow_up_right,
+                                ) {
+                                    on activate: open_browser
+                                }
+                            } else if c.kind == "sign-ins" {
+                                ui.ListRow(
+                                    "Website sign-ins",
+                                    icon: .globe,
+                                    meta: "{c.count}",
+                                    mark: .arrow_up_right,
+                                ) {
+                                    on activate: open_browser
+                                }
+                            } else if c.kind == "passwords" {
+                                ui.ListRow(
+                                    "Passwords",
+                                    icon: .key,
+                                    meta: "{c.count}",
+                                    mark: .arrow_up_right,
+                                ) {
+                                    on activate: session.open_app(app: "so.tilo.passwords")
+                                }
+                            } else {
+                                text("{c.count} {c.kind}", secondary: true)
                             }
-                        } else if c.kind == "bookmarks" {
-                            ui.ListRow(
-                                "Bookmarks",
-                                icon: .bookmark,
-                                meta: "{c.count}",
-                                mark: .arrow_up_right,
-                            ) {
-                                on activate: open_browser
-                            }
-                        } else if c.kind == "pages of history" {
-                            ui.ListRow(
-                                "Pages visited",
-                                icon: .history,
-                                meta: "{c.count}",
-                                mark: .arrow_up_right,
-                            ) {
-                                on activate: open_browser
-                            }
-                        } else if c.kind == "sign-ins" {
-                            ui.ListRow(
-                                "Website sign-ins",
-                                icon: .globe,
-                                meta: "{c.count}",
-                                mark: .arrow_up_right,
-                            ) {
-                                on activate: open_browser
-                            }
-                        } else if c.kind == "passwords" {
-                            ui.ListRow(
-                                "Passwords",
-                                icon: .key,
-                                meta: "{c.count}",
-                                mark: .arrow_up_right,
-                            ) {
-                                on activate: session.open_app(app: "so.tilo.passwords")
-                            }
-                        } else {
-                            text("{c.count} {c.kind}", secondary: true)
                         }
-                    }
-                    if g.already_there > 0 {
-                        text("{g.already_there} already here", secondary: true)
+                        if g.already_there > 0 {
+                            text("{g.already_there} already here", secondary: true)
+                        }
                     }
                 }
                 if details {
@@ -831,16 +835,16 @@ view migration_body(g: Migration) {
             }
         }
         if g.state == .complete and g.items.any(x -> x.kind == "account-to-connect") {
-            accounts_to_connect(g)
+            accounts_to_connect(g, editing)
         }
     }
 }
 
 /// Browser sign-ins are suggestions. Only a person's explicit choice starts a provider flow.
-view accounts_to_connect(g: Migration) {
+view accounts_to_connect(g: Migration, editing: State<Option<Item>>) {
     section("Continue in Tilo") {
         for x in g.items.filter(x -> x.kind == "account-to-connect") {
-            account_to_connect(x)
+            account_to_connect(x, editing)
         }
         ui.ListRow("Calendars and cloud storage", icon: .cloud, mark: .arrow_up_right) {
             on activate: session.open_settings(link: "settings://accounts")
@@ -850,9 +854,7 @@ view accounts_to_connect(g: Migration) {
 
 /// The browser can identify a provider without knowing the mailbox. An account with the
 /// same provider alone cannot tell us whether this is already the workspace's mail.
-view account_to_connect(x: Item) {
-    // Rows share the window's form. Only the item that opened it owns the draft and sign-in.
-    state editing: Option<Item> = .none
+view account_to_connect(x: Item, editing: State<Option<Item>>) {
     state pending: Text = ""
     state open: Text = ""
     state code: Text = ""
@@ -870,13 +872,25 @@ view account_to_connect(x: Item) {
         "google"
     } else if x.key.ends_with("/microsoft") { "microsoft" } else { "" }
     let address = if active { typed.trim() } else { x.note.trim() }
-    let added = provider != ""
-        and address != ""
-        and accounts.accounts.accounts.any(
-            a -> a.kind == .mail
-                and a.provider == provider
-                and a.address.lower() == address.lower(),
-        )
+    let mailbox = accounts.accounts.accounts.find(
+        a -> provider != ""
+            and address != ""
+            and a.kind == .mail
+            and a.provider == provider
+            and a.address.lower() == address.lower(),
+    )
+    // A mail-only approval must never change the services of a wider account.
+    let reconnect = if let a = mailbox {
+        if a.status == .needs-reconnect
+            and a.enabled
+            and not a.paused
+            and a.services.mail
+            and not a.services.calendar
+            and not a.services.files {
+            a.id
+        } else { "" }
+    } else { "" }
+    let can_sign_in = mailbox == .none or reconnect != ""
     stack(gap: .related) {
         if x.key.ends_with("/spotify") {
             ui.ListRow(x.title, secondary: "Open Music", icon: .music, mark: .arrow_up_right) {
@@ -886,14 +900,43 @@ view account_to_connect(x: Item) {
             ui.ListRow(x.title, secondary: "Open Discord", icon: .discord, mark: .arrow_up_right) {
                 on activate: session.open_app(app: "so.tilo.discord")
             }
-        } else if added {
-            ui.ListRow(address, icon: .circle_check) {
-                trailing: {
-                    ui.Link("settings://accounts", label: "Manage mail")
+        } else if not can_sign_in {
+            if let a = mailbox {
+                let ready = a.enabled
+                    and not a.paused
+                    and (a.status == .connected or a.status == .syncing)
+                ui.ListRow(
+                    if not a.enabled {
+                        "Mail is turned off"
+                    } else if a.paused {
+                        "Mail sync paused"
+                    } else if ready {
+                        "Open Mail"
+                    } else if a.status == .needs-reconnect {
+                        "Sign in again in Settings"
+                    } else if a.status == .error {
+                        "Mail couldn’t sync"
+                    } else if a.status == .waiting {
+                        "Waiting for a connection"
+                    } else { "Manage mail" },
+                    secondary: a.address,
+                    icon: if ready { .mail } else { .settings },
+                    mark: .arrow_up_right,
+                ) {
+                    on activate: if ready {
+                        session.open_app(app: "so.tilo.mail")
+                    } else {
+                        session.open_settings(link: "settings://accounts")
+                    }
                 }
             }
         } else if provider != "" and not active {
-            ui.ListRow("Add {x.title} mail", secondary: x.note, icon: .mail, mark: .chevron_right) {
+            ui.ListRow(
+                if reconnect != "" { "Reconnect {x.title} mail" } else { "Add {x.title} mail" },
+                secondary: x.note,
+                icon: .mail,
+                mark: .chevron_right,
+            ) {
                 on activate: close.then(set(typed, x.note)).then(set(editing, .some(x)))
             }
         } else if active {
@@ -901,7 +944,7 @@ view account_to_connect(x: Item) {
         }
         if active and pending == "" {
             ui.TextInput(bind: typed, placeholder: "Email address")
-            if added {
+            if not can_sign_in {
                 text("This mailbox is already in the workspace.", secondary: true)
             } else {
                 let destination = if let gov = workspace.access.governance { gov.name } else { "" }
@@ -916,7 +959,7 @@ view account_to_connect(x: Item) {
                 ui.Link("settings://workspace", label: "People and access")
             }
             row(gap: .related, wrap: true) {
-                if not added {
+                if can_sign_in {
                     ui.Button(
                         "Sign in with {x.title}",
                         icon: .log_in,
@@ -929,6 +972,7 @@ view account_to_connect(x: Item) {
                             let step = accounts.begin_sign_in(
                                 provider: provider,
                                 address: address,
+                                account: reconnect,
                                 mail: true,
                             )
                             set(pending, step.id)
@@ -941,7 +985,7 @@ view account_to_connect(x: Item) {
                     on press: close
                 }
             }
-        } else if active and pending != "" and not added {
+        } else if active and pending != "" and can_sign_in {
             if open != "" {
                 ui.Link(open, label: "Sign in on {x.title}'s page")
             }
@@ -950,6 +994,10 @@ view account_to_connect(x: Item) {
             }
             ui.Button("Cancel sign-in", role: .plain) {
                 on press: close
+            }
+        } else if active {
+            ui.Button("Done", role: .plain) {
+                on press: clear
             }
         }
     }

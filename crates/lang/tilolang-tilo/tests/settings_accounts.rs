@@ -171,6 +171,7 @@ fn an_add_the_service_takes_closes_the_form() {
 /// recorded by name.
 #[derive(Clone)]
 struct Signing {
+    last_account: Rc<RefCell<Option<Value>>>,
     called: Rc<RefCell<Vec<String>>>,
     callees: Rc<Callees>,
     /// The service refuses every cancel, as one it cannot be reached for is.
@@ -182,6 +183,7 @@ impl Default for Signing {
         let accounts = tilolang_tilo::platform::platform_package("tilo.accounts")
             .expect("the accounts package");
         Self {
+            last_account: Rc::default(),
             called: Rc::default(),
             callees: Rc::new(Callees {
                 apps: [("tilo.accounts".to_owned(), accounts)]
@@ -204,6 +206,12 @@ impl Invoker for Signing {
         let Invocation::Action { args, .. } = invocation else {
             return Invoked::Done(Value::Unit);
         };
+        if name == "begin_sign_in" {
+            *self.last_account.borrow_mut() = args
+                .iter()
+                .find(|(key, _)| key == "account")
+                .map(|(_, value)| value.clone());
+        }
         // A cancel is recorded with the sign-in it names.
         let named = args.iter().find(|(arg, _)| arg == "signIn").map_or(
             String::new(),
@@ -538,10 +546,7 @@ fn signing_in_again_waits_where_the_person_sees_it() {
     );
 }
 
-/// A browser profile suggests several services. Reviewing it starts no sign-in, and
-/// connecting one mailbox never gives permission to start the next.
-#[test]
-fn migration_signs_in_only_the_mailbox_chosen() {
+fn browser_import() -> (Host, Signing, ViewInstance) {
     use crate::common::ada;
     use crate::fixtures::{compiled_package, fleet_published};
     use tilolang_runtime::InvokeOutcome;
@@ -579,6 +584,14 @@ fn migration_signs_in_only_the_mailbox_chosen() {
     view.set_lazy_rows(false).unwrap();
     view.poll_patches().unwrap();
 
+    (host, service, view)
+}
+
+/// A browser profile suggests several services. Reviewing it starts no sign-in, and
+/// connecting one mailbox never gives permission to start the next.
+#[test]
+fn migration_signs_in_only_the_mailbox_chosen() {
+    let (_host, service, mut view) = browser_import();
     // A provider with no mailbox hint must not inherit the other provider's address.
     let microsoft = control(&view, "ui.ListRow", "title", "Add Microsoft mail");
     view.fire(&microsoft, "activate").unwrap();
@@ -628,4 +641,58 @@ fn migration_signs_in_only_the_mailbox_chosen() {
     );
     control(&view, "ui.ListRow", "title", "Add Microsoft mail");
     control(&view, "ui.ListRow", "title", "Add Google mail");
+}
+
+#[test]
+fn migration_reconnects_only_the_reviewed_mailbox_and_follows_its_status() {
+    let (host, service, mut view) = browser_import();
+    let mut account = json!({
+        "id": "work", "kind": "mail", "name": "Sam", "address": "Sam.Rivera@gmail.com",
+        "username": "sam", "provider": "google", "status": "needs-reconnect", "words": "",
+        "devices": [], "enabled": true, "incoming": "", "outgoing": "", "identities": [],
+        "calendars": [], "services": {"mail": true, "calendar": false, "files": false},
+        "filesMode": "", "paused": false, "service": "imap", "scope": "",
+    });
+    let show = |view: &mut ViewInstance, account: &serde_json::Value, title: &str| {
+        publish_accounts(&host, &json!([account]));
+        view.poll_patches().unwrap();
+        control(view, "ui.ListRow", "title", title)
+    };
+    account["services"]["calendar"] = json!(true);
+    show(&mut view, &account, "Sign in again in Settings");
+    account["services"]["calendar"] = json!(false);
+    account["paused"] = json!(true);
+    show(&mut view, &account, "Mail sync paused");
+    account["paused"] = json!(false);
+    let reconnect = show(&mut view, &account, "Reconnect Google mail");
+    view.fire(&reconnect, "activate").unwrap();
+    view.poll_patches().unwrap();
+    control(&view, "ui.Link", "label", "People and access");
+    assert!(
+        view.tree()
+            .of_kind("ui.ListRow")
+            .iter()
+            .all(|row| row.props.get("title") != Some(&Value::text("Bookmarks")))
+    );
+    assert!(service.calls().is_empty());
+    press(&mut view, "Sign in with Google");
+    assert_eq!(service.calls(), ["begin_sign_in"]);
+    assert_eq!(
+        *service.last_account.borrow(),
+        Some(Value::Opt(Some(Box::new(Value::text("work")))))
+    );
+    control(&view, "ui.Link", "label", "Sign in on Google's page");
+    account["status"] = json!("connected");
+    show(&mut view, &account, "Open Mail");
+    assert!(
+        view.tree()
+            .of_kind("ui.Link")
+            .iter()
+            .all(|link| link.props.get("label") != Some(&Value::text("Sign in on Google's page")))
+    );
+    press(&mut view, "Done");
+    control(&view, "ui.ListRow", "title", "Bookmarks");
+    account["status"] = json!("error");
+    show(&mut view, &account, "Mail couldn’t sync");
+    assert_eq!(service.calls(), ["begin_sign_in"]);
 }
