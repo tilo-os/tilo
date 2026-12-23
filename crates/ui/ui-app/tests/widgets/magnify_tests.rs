@@ -91,6 +91,62 @@ fn settle(driver: &mut Driver, along: &mut Vec<f64>) -> bool {
 }
 
 #[test]
+fn a_short_control_names_itself_above_the_raised_dock() {
+    use tilo_ui_app::widget::arrange::{Align, Distribute, Row as Shelf};
+
+    let tile = |name: &str| {
+        Box::new(Magnify::from_props(
+            name,
+            MagnifyProps {
+                scale: Some(1.5),
+                zoom: 0.65,
+                tile: Some(name.to_owned()),
+                body: Some(Box::new(Button::icon_only(name, Icon::Folder, name))),
+                ..Default::default()
+            },
+        ))
+    };
+    let row = Shelf::row()
+        .gap(Rhythm::Tight)
+        .align(Align::End)
+        .push(tile("files"))
+        .push(Box::new(Button::icon_only("grip", Icon::X, "Resize dock")))
+        .push(tile("tasks"));
+    let strip = Scrollable::from_props(
+        "strip",
+        ScrollProps {
+            across: true,
+            strip: true,
+            content: Some(Box::new(row)),
+            ..Default::default()
+        },
+    );
+    let mut driver = Driver::for_root(
+        tilo_ui_app::State::new(),
+        Shelf::row()
+            .fill_width()
+            .distribute(Distribute::Center)
+            .align(Align::End)
+            .push(Box::new(bottom_shelf(Box::new(strip)))),
+        (600, 230),
+        Theme::light().with_reduce_motion(false),
+    );
+    driver.relayout();
+    let rest = driver.targets();
+    let grip = rest["grip"];
+    driver.hover_at(grip.center().x, grip.center().y);
+    assert!(settle(&mut driver, &mut Vec::new()));
+    let tiles = driver.targets();
+    let (name, chip) = driver.drawn_tooltip().expect("resize caption");
+    assert_eq!(name, "Resize dock");
+    for key in ["files", "tasks"] {
+        assert!(tiles[key].height() > rest[key].height());
+        assert!(chip.y1 <= tiles[key].y0, "{chip:?} over {:?}", tiles[key]);
+    }
+    assert!(tiles["grip"].x0 <= chip.center().x && chip.center().x <= tiles["grip"].x1);
+}
+
+#[test]
 fn a_sweep_between_shortcuts_keeps_the_shelf_length_steady() {
     use tilo_ui_app::widget::arrange::{Align, Distribute, Row as Shelf};
 

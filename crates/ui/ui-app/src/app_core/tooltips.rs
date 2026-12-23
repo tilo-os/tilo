@@ -16,31 +16,55 @@ const DOCK_DWELL: Duration = Duration::from_millis(190);
 /// Let the pointer cross the padding between adjacent controls in one sweep.
 const GAP: Duration = Duration::from_millis(90);
 
+pub(super) fn is_strip(widget: &dyn Widget) -> bool {
+    widget
+        .as_any()
+        .and_then(|any| any.downcast_ref::<crate::widget::Scrollable>())
+        .is_some_and(crate::widget::Scrollable::is_strip)
+}
+
+/// The divider stays short while its neighbours rise. Keep its caption
+/// clear of the strip without shifting the tip along the dock.
+pub(super) fn clear_strip(anchor: &mut Rect, side: TooltipSide, strip: Rect) {
+    match side {
+        TooltipSide::DockAbove => anchor.y0 = anchor.y0.min(strip.y0),
+        TooltipSide::DockBelow => anchor.y1 = anchor.y1.max(strip.y1),
+        TooltipSide::DockLeft => anchor.x0 = anchor.x0.min(strip.x0),
+        TooltipSide::DockRight => anchor.x1 = anchor.x1.max(strip.x1),
+        _ => {}
+    }
+}
+
 /// Every tooltip `widget` and the shown widgets under `point` within it offer there.
 pub(super) fn targets_under(
     widget: &dyn Widget,
     point: Point,
     out: &mut Vec<(Rect, String, TooltipSide)>,
+    dock: Option<TooltipSide>,
 ) {
     let Ok(_entry) = tilo_ui_base::widget::bound_nodes::enter_widget(widget) else {
         return;
     };
     out.extend(crate::widget::tooltip::placed_target_at(widget, point));
-    if widget
-        .child_clip_rect()
-        .is_some_and(|clip| !clip.contains(point))
-    {
+    let clip = widget.child_clip_rect();
+    if clip.is_some_and(|clip| !clip.contains(point)) {
         return;
     }
+    let placement = widget.tooltip_side();
+    let dock = placement.is_dock().then_some(placement).or(dock);
     let first = out.len();
     for child in widget.children() {
         let rect = child.get_rect();
         if rect.contains(point) || rect.area() <= 0.0 {
-            targets_under(child, point, out);
+            targets_under(child, point, out, dock);
         }
     }
-    let placement = widget.tooltip_side();
-    for (_, _, side) in &mut out[first..] {
+    for (anchor, _, side) in &mut out[first..] {
+        if let (Some(dock), Some(strip)) = (dock, clip)
+            && is_strip(widget)
+        {
+            clear_strip(anchor, dock, strip);
+        }
         *side = side.within(placement);
     }
 }

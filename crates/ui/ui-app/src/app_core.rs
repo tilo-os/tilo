@@ -219,12 +219,12 @@ impl AppTree<'_> {
         self.node_map
             .keys()
             .filter_map(|&node| {
-                let (rect, label, side) = self
+                let (mut rect, label, side) = self
                     .inspect_node(node, |widget| {
                         crate::widget::tooltip::placed_target_at(widget, point)
                     })
                     .ok()??;
-                let (side, clipped) = self.tooltip_placement(node, point, side);
+                let (side, clipped) = self.tooltip_placement(node, point, side, &mut rect);
                 (!clipped).then_some((rect, label, side))
             })
             .collect()
@@ -237,17 +237,31 @@ impl AppTree<'_> {
         node: NodeId,
         point: vello::kurbo::Point,
         mut side: tilo_ui_base::widget::TooltipSide,
+        anchor: &mut vello::kurbo::Rect,
     ) -> (tilo_ui_base::widget::TooltipSide, bool) {
+        let mut strip = None;
         let mut clipped = false;
         let mut parent = self.taffy.parent(node);
         while let Some(id) = parent {
             if self.node_map.contains_key(&id)
-                && let Ok((clip, placement)) = self.inspect_node(id, |widget| {
-                    (widget.child_clip_rect(), widget.tooltip_side())
+                && let Ok((clip, placement, is_strip)) = self.inspect_node(id, |widget| {
+                    let clip = widget.child_clip_rect();
+                    (
+                        clip,
+                        widget.tooltip_side(),
+                        clip.is_some() && tooltips::is_strip(widget),
+                    )
                 })
             {
                 if clip.is_some_and(|clip| !clip.contains(point)) {
                     clipped = true;
+                }
+                if placement.is_dock() {
+                    if let Some(bounds) = strip.take() {
+                        tooltips::clear_strip(anchor, placement, bounds);
+                    }
+                } else if is_strip {
+                    strip = clip;
                 }
                 side = side.within(placement);
             }
@@ -267,12 +281,12 @@ impl AppTree<'_> {
         bool,
     )> {
         let node = self.focused?;
-        let (rect, label, side) = self
+        let (mut rect, label, side) = self
             .inspect_node(node, |widget| {
                 crate::widget::tooltip::placed_target_at(widget, widget.get_rect().center())
             })
             .ok()??;
-        let (side, clipped) = self.tooltip_placement(node, rect.center(), side);
+        let (side, clipped) = self.tooltip_placement(node, rect.center(), side, &mut rect);
         side.is_dock().then_some((rect, label, side, clipped))
     }
 
@@ -495,7 +509,7 @@ impl crate::app::App {
         }
         let mut targets = self.tree().tooltips_at(point);
         for root in self.presentation_roots() {
-            tooltips::targets_under(root, point, &mut targets);
+            tooltips::targets_under(root, point, &mut targets, None);
         }
         crate::widget::tooltip::smallest_target(targets)
     }
