@@ -875,6 +875,7 @@ impl ListRowFace<'_> {
                     theme,
                     icon,
                     theme.text_primary,
+                    (0, None),
                 );
             }
             RowLeading::Icon(icon) => {

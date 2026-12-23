@@ -509,7 +509,16 @@ fn check_grip_press(
 
 #[test]
 fn the_calendar_turns_the_page_without_moving_its_dock_target() {
-    let mut shell = StagedWindow::staged("a full dock", (1280, 800), tilo_ui_base::Theme::light());
+    check_time_tiles("a full dock", false);
+}
+
+#[test]
+fn shortcut_previews_follow_midnight_without_moving_their_targets() {
+    check_time_tiles("previewing live dock tiles", true);
+}
+
+fn check_time_tiles(scenario: &str, picker: bool) {
+    let mut shell = StagedWindow::staged(scenario, (1280, 800), tilo_ui_base::Theme::light());
     let host = shell.instance.host().expect("desktop");
     let at =
         tilolang_runtime::ResourceRef::parse_id("session:time", "so.tilo.device#Time").unwrap();
@@ -526,16 +535,23 @@ fn the_calendar_turns_the_page_without_moving_its_dock_target() {
             .into_iter()
             .filter(|node| node.name.as_deref() == Some(name))
             .filter_map(|node| node.bounds)
-            .find(|r| r.y0 > 700.)
-            .expect("time tile on the shelf");
-        let x = usize_of_f64(tile.x0) * 4;
+            .find(|r| {
+                if picker {
+                    r.y1 < 700. && r.y1 - r.y0 > 48.
+                } else {
+                    r.y0 > 700.
+                }
+            })
+            .expect("time tile");
+        let x = usize_of_f64(tile.x0).checked_mul(4).unwrap();
+        let end = usize_of_f64(tile.x1).checked_mul(4).unwrap();
         let pixels = shell
             .harness
             .render_rgba()
             .chunks_exact(1280 * 4)
             .skip(usize_of_f64(tile.y0))
             .take(usize_of_f64(tile.y1 - tile.y0))
-            .flat_map(|row| row[x..usize_of_f64(tile.x1) * 4].iter().copied())
+            .flat_map(|row| row[x..end].iter().copied())
             .collect::<Vec<_>>();
         (tile, pixels)
     };

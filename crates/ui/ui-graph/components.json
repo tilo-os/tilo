@@ -1659,6 +1659,18 @@
           "type": "bool"
         },
         {
+          "name": "calendar_day",
+          "doc": "Local day on a Calendar tile. Zero shows the undated grid.",
+          "type": "int"
+        },
+        {
+          "name": "clock_minute",
+          "doc": "Local minutes since midnight on a Clocks tile. Omit for a static face.",
+          "type": {
+            "option": "int"
+          }
+        },
+        {
           "name": "file_name",
           "doc": "For a file, show its kind from the name. The supplied glyph is the fallback.",
           "type": {

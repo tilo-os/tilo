@@ -995,16 +995,8 @@ view dock_tile(
                 name,
                 icon: item.icon,
                 icon_only: true,
-                clock_minute: if look == .tiles
-                    and item.key == "so.tilo.clocks"
-                    and item.icon == "clock" {
-                    device.time.minute_of_day
-                } else { .none },
-                calendar_day: if look == .tiles
-                    and item.key == "so.tilo.calendar"
-                    and item.icon == "calendar" {
-                    device.time.day
-                } else { 0 },
+                clock_minute: dock_clock_minute(look, item.key, item.icon),
+                calendar_day: dock_calendar_day(look, item.key, item.icon),
                 role: if look == .tiles { .tile } else { .plain },
                 toggled: focused and look != .tiles,
                 description: if taskbar_toggle(s, windows, front) {
@@ -1215,4 +1207,17 @@ fn join_side_docks(s: Shell, width: Float) -> Bool {
         and s.dock_fit == .floating
         and s.editing == ""
         and fold_side_docks(s, width)
+}
+
+// Only the system apps own the live faces. Other apps may use the same glyphs.
+fn dock_clock_minute(look: DockLook, key: Text, icon: Text) -> Option<Int> {
+    if look == .tiles and key == "so.tilo.clocks" and icon == "clock" {
+        device.time.minute_of_day
+    } else { .none }
+}
+
+fn dock_calendar_day(look: DockLook, key: Text, icon: Text) -> Int {
+    if look == .tiles and key == "so.tilo.calendar" and icon == "calendar" {
+        device.time.day
+    } else { 0 }
 }

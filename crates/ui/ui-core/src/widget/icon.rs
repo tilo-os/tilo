@@ -22,10 +22,11 @@ pub(crate) fn paint_app_tile(
     theme: &Theme,
     icon: Icon,
     ink: Color,
+    (day, minute): (i64, Option<i64>),
 ) {
     use tilo_ui_base::icons::tile;
     tile::background(scene, transform, rect, theme, icon.name(), 0.0);
-    if !tile::paint(scene, transform, rect, icon) {
+    if !tile::paint_with_time(scene, transform, rect, icon, day, minute) {
         icon.draw(scene, transform, rect.inset(-rect.width() * 0.24), ink);
     }
 }
@@ -257,7 +258,15 @@ impl Widget for IconWidget {
             && !theme.colors_are_forced()
             && !theme.tokens.colors.palette.high_contrast
         {
-            paint_app_tile(scene, transform, self.rect, theme, self.props.icon, color);
+            paint_app_tile(
+                scene,
+                transform,
+                self.rect,
+                theme,
+                self.props.icon,
+                color,
+                (self.props.calendar_day, self.props.clock_minute),
+            );
             return;
         }
         let preview = matches!(

@@ -5914,6 +5914,42 @@ fn settings_accent_names_follow_the_painted_choices() {
 }
 
 #[test]
+fn desktop_editor_previews_the_same_artwork_as_the_dock() {
+    fn artwork(element: &str) -> &str {
+        element
+            .split_once(r#"<svg class="tile-mark""#)
+            .expect("tile")
+            .1
+            .split_once("</svg>")
+            .expect("tile end")
+            .0
+    }
+    let page = open(
+        &files_json(&app_files()),
+        "apps/tl/shell",
+        r#"{"scenario":"previewing live dock tiles","width":1280,"height":800}"#,
+    );
+    let shell = handle(&page);
+    let body = page["body"].as_str().expect("desktop");
+    for name in ["Calendar", "Clocks", "Files"] {
+        let dock = body
+            .split("<button ")
+            .filter_map(|tag| tag.split_once("</button>"))
+            .map(|(button, _)| button)
+            .find(|button| button.contains(&format!(r#"aria-label="{name}""#)))
+            .expect("dock button");
+        let picker = body
+            .split(r#"<section class="w-card"#)
+            .filter_map(|tag| tag.split_once("</section>"))
+            .map(|(card, _)| card)
+            .find(|card| card.contains(&format!(r#"aria-label="{name}""#)))
+            .expect("shortcut card");
+        assert_eq!(artwork(picker), artwork(dock), "{name}");
+    }
+    assert!(tilolang_web::app_close(shell));
+}
+
+#[test]
 fn desktop_editor_toggles_several_shortcuts_without_leaving_the_picker() {
     let mut page = open(
         &files_json(&app_files()),

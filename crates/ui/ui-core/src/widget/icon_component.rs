@@ -27,6 +27,12 @@ pub struct IconProps {
     /// Present an app using the same artwork and surface as its dock tile.
     #[builders(no_builder, no_set)]
     pub tile: bool,
+    /// Local day on a Calendar tile. Zero shows the undated grid.
+    #[builders(no_builder, no_set)]
+    pub calendar_day: i64,
+    /// Local minutes since midnight on a Clocks tile. Omit for a static face.
+    #[builders(no_builder, no_set)]
+    pub clock_minute: Option<i64>,
     /// For a file, show its kind from the name. The supplied glyph is the fallback.
     #[builders(no_builder, no_set)]
     pub file_name: Option<String>,
@@ -53,6 +59,8 @@ impl Default for IconProps {
         Self {
             icon: Icon::Info,
             tile: false,
+            calendar_day: 0,
+            clock_minute: None,
             file_name: None,
             size: None,
             secondary: false,
@@ -86,6 +94,8 @@ impl Described for IconWidget {
         let IconProps {
             icon: _,
             tile,
+            calendar_day,
+            clock_minute,
             file_name,
             size,
             secondary,
@@ -95,6 +105,8 @@ impl Described for IconWidget {
         } = props;
         let mut widget = Self::new(icon).sized(size.unwrap_or_default());
         widget.props.tile = tile;
+        widget.props.calendar_day = calendar_day;
+        widget.props.clock_minute = clock_minute;
         widget.props.file_name = file_name;
         let widget = match (tone, accent, secondary) {
             (Some(tone), _, _) => widget.tone(tone),
@@ -115,7 +127,12 @@ impl Described for IconWidget {
             (None, false, true) => super::Tint::Dim,
             (None, false, false) => super::Tint::Primary,
         };
-        if self.props.tile != props.tile {
+        if self.props.tile != props.tile
+            || self.props.calendar_day != props.calendar_day
+            || self.props.clock_minute != props.clock_minute
+        {
+            self.props.calendar_day = props.calendar_day;
+            self.props.clock_minute = props.clock_minute;
             self.props.tile = props.tile;
             self.dirty = true;
         }

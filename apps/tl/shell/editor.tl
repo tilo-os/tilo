@@ -432,6 +432,23 @@ view sample_shelf(items: List<DockItem>, look: DockLook, side: Bool, finish: Fin
     }
 }
 
+view shortcut_icon(
+    item: DockItem,
+    look: DockLook,
+    enlarged: Bool = false,
+    magnified: Bool = false,
+) {
+    ui.Icon(
+        if item.icon == "" { .app_window } else { item.icon },
+        size: if enlarged or look == .tiles and not magnified {
+            .large
+        } else if look == .compact { .small } else { .regular },
+        tile: look == .tiles,
+        clock_minute: dock_clock_minute(look, item.key, item.icon),
+        calendar_day: dock_calendar_day(look, item.key, item.icon),
+    )
+}
+
 view sample_icons(items: List<DockItem>, look: DockLook) {
     if items.is_empty() {
         ui.Icon(
@@ -441,13 +458,7 @@ view sample_icons(items: List<DockItem>, look: DockLook) {
         )
     }
     for item in items {
-        ui.Icon(
-            if item.icon == "" { .app_window } else { item.icon },
-            size: if look == .compact {
-                .small
-            } else if look == .tiles { .large } else { .regular },
-            tile: look == .tiles,
-        )
+        shortcut_icon(item, look)
     }
 }
 
@@ -593,6 +604,8 @@ view shortcut_picker(s: Shell, extra: Option<ExtraDock>, columns: Int, query: Te
                                 if entry.icon == "" { .app_window } else { entry.icon },
                                 size: .large,
                                 tile: look == .tiles,
+                                clock_minute: dock_clock_minute(look, entry.key, entry.icon),
+                                calendar_day: dock_calendar_day(look, entry.key, entry.icon),
                             )
                             ui.Text(entry.name, role: .label, lines: 2, truncate, fill)
                             ui.Icon(
@@ -611,8 +624,10 @@ view shortcut_picker(s: Shell, extra: Option<ExtraDock>, columns: Int, query: Te
                             ) {
                                 ui.Icon(
                                     if entry.icon == "" { .app_window } else { entry.icon },
-                                    size: if look == .compact { .large } else { .preview },
+                                    size: if look == .tiles { .preview } else { .large },
                                     tile: look == .tiles,
+                                    clock_minute: dock_clock_minute(look, entry.key, entry.icon),
+                                    calendar_day: dock_calendar_day(look, entry.key, entry.icon),
                                 )
                                 ui.Text(entry.name, role: .label, lines: 2, truncate)
                             }
@@ -676,11 +691,7 @@ view magnification_sample(s: Shell, extra: Option<ExtraDock>, width: Float) {
                             ) {
                                 ui.Magnify(scale: scale * (1.0 + rise), zoom: 0.0) {
                                     if let item = items.at(slot) {
-                                        ui.Icon(
-                                            if item.icon == "" { .app_window } else { item.icon },
-                                            size: if look == .compact { .small } else { .regular },
-                                            tile: look == .tiles,
-                                        )
+                                        shortcut_icon(item, look, magnified: true)
                                     } else {
                                         ui.Icon(.app_window, tile: look == .tiles)
                                     }
@@ -778,13 +789,7 @@ view shortcut_row(s: Shell, item: DockItem, extra: Option<ExtraDock>) {
             shortcut: item.key,
         )
         row(align: .center, gap: .related, padding: .tight) {
-            ui.Icon(
-                if item.icon == "" { .app_window } else { item.icon },
-                size: if look == .tiles {
-                    .large
-                } else if look == .compact { .small } else { .regular },
-                tile: look == .tiles,
-            )
+            shortcut_icon(item, look)
             ui.Text(title, lines: 1, truncate, fill)
             if extra != .none or item.key != "launcher" {
                 ui.Button("Remove", icon: .x, icon_only: true, role: .plain) {
@@ -880,11 +885,7 @@ view shortcut_tools(
         // At larger text sizes the selected tile is already visible
         // beside the panel. Give its name the space between both buttons.
         if not compact or width >= 128.0 + 6.0 * space.rem {
-            ui.Icon(
-                if item.icon == "" { .app_window } else { item.icon },
-                size: .large,
-                tile: look == .tiles,
-            )
+            shortcut_icon(item, look, enlarged: true)
         }
         ui.Text(dock_item_name(item), role: .heading, fill, lines: 2, truncate)
         if compact and at >= 0 {

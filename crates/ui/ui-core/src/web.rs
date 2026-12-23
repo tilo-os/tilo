@@ -1513,7 +1513,12 @@ impl WebRender for IconWidget {
         }
         out.push('>');
         if props.tile {
-            tilo_ui_base::icons::tile::write_svg(out, icon);
+            tilo_ui_base::icons::tile::write_svg_with_time(
+                out,
+                icon,
+                props.calendar_day,
+                props.clock_minute,
+            );
         } else if preview {
             tilo_ui_base::icons::tile::preview::write_svg(out, icon);
         }
