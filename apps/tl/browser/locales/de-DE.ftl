@@ -2327,6 +2327,12 @@ d-6okdctp2 = Reguläre Bibliothek
     .w-this-window-stays-separate-from-your = Dein Verlauf, deine Lesezeichen und deine Erweiterungen bleiben von diesem Fenster getrennt.
     .w-open-a-regular-window = Normales Fenster öffnen
 
+d-om3gate3 = Gespeicherte Lesezeichen
+    .w-bookmarks = Lesezeichen
+
+d-j3nozwyy = Browserverlauf
+    .w-history = Verlauf
+
 d-jlg4rve3 = Bibliothek
     .w-read-the-installed-extensions = Installierte Erweiterungen lesen
     .w-on = Ein ({ $version })

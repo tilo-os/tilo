@@ -5206,6 +5206,28 @@ view ordinary_library(p: Page) {
     }
 }
 
+// Open saved data directly from another app without creating a web page,
+// changing the current library filter or touching a private window.
+view saved_bookmarks(b: Browser) {
+    state query: Text = ""
+    ui.NavShell(content_kind: .list, title: "Bookmarks") {
+        on search(q: Text): set(query, q)
+        content: {
+            bookmarks_list(b, query)
+        }
+    }
+}
+
+view browsing_history(b: Browser) {
+    state query: Text = ""
+    ui.NavShell(content_kind: .list, title: "History") {
+        on search(q: Text): set(query, q)
+        content: {
+            history_list(b, query)
+        }
+    }
+}
+
 /// Download and extension actions belong to the page that opened this library.
 view library(p: Page) {
     state store_link: Text = "" kept

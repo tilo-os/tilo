@@ -6,6 +6,7 @@ app so.tilo.migrate "Migrations" (
 )
 
 use so.tilo.migrate.engine as engine
+use so.tilo.browser as web
 use so.tilo.device as device
 use so.tilo.session as session
 use tilo.accounts as accounts
@@ -840,7 +841,6 @@ view migration_body(g: Migration) {
                 // A drive can hold both files and browser profiles. Link each
                 // result to the app that received it, even on a partial import.
                 stack(gap: .tight) {
-                    let open_browser = session.open_app(app: "so.tilo.browser")
                     for c in g.brought {
                         if c.kind == "files" {
                             ui.ListRow(
@@ -858,7 +858,7 @@ view migration_body(g: Migration) {
                                 meta: "{c.count}",
                                 mark: .arrow_up_right,
                             ) {
-                                on activate: open_browser
+                                on activate: open(web.browser, view: web.saved_bookmarks)
                             }
                         } else if c.kind == "pages of history" {
                             ui.ListRow(
@@ -867,7 +867,7 @@ view migration_body(g: Migration) {
                                 meta: "{c.count}",
                                 mark: .arrow_up_right,
                             ) {
-                                on activate: open_browser
+                                on activate: open(web.browser, view: web.browsing_history)
                             }
                         } else if c.kind == "sign-ins" {
                             ui.ListRow(
@@ -876,7 +876,7 @@ view migration_body(g: Migration) {
                                 meta: "{c.count}",
                                 mark: .arrow_up_right,
                             ) {
-                                on activate: open_browser
+                                on activate: session.open_app(app: "so.tilo.browser")
                             }
                         } else if c.kind == "passwords" {
                             ui.ListRow(
