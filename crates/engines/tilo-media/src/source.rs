@@ -8,6 +8,20 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+type ContentReader = fn(&str) -> Option<Vec<u8>>;
+static CONTENT_READER: std::sync::OnceLock<ContentReader> = std::sync::OnceLock::new();
+
+/// The window process is bound once to one app in one workspace. Read its
+/// content on the decoder thread only when opening a new medium.
+pub fn install_content_reader(reader: ContentReader) {
+    CONTENT_READER.get_or_init(|| reader);
+}
+
+#[cfg(gst_decode)]
+pub(crate) fn read_content(hash: &str) -> Option<Vec<u8>> {
+    CONTENT_READER.get()?(hash)
+}
+
 pub const WORKSPACE_ROOT: &str = "/var/workspace";
 
 /// A reference to playable media. Unified across the local disk, the P2P FUSE

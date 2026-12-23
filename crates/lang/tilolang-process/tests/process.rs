@@ -3531,17 +3531,15 @@ fn a_window_opened_with_a_tube_link_shows_the_video_it_names() {
     }
 }
 
-/// The Video app's window opened with a clip file, its session player installed as it is on a
-/// device: the file's action calls the player at its own api, and the answer comes back through
-/// the dispatch. The host, the window, and what its connection sent and was handed.
-fn video_opened_with_a_clip() -> (TilolangProcess, Window, Sent, Inbox) {
+/// Open Video with a real file handoff on a device that has Playback installed.
+fn video_opened_with_a_clip() -> (TilolangProcess, Window, Sent) {
     let _ = tracing_subscriber::fmt().with_test_writer().try_init();
     let (app, video) = shipped(&shipped_dir().join("video"));
     assert_eq!(app, "so.tilo.video");
     let route = RouteSpec::app(&app, uuid::Uuid::new_v4());
     let bus: Rc<Bus> = Rc::default();
     let broker = Broker::on(&bus, route.clone(), "ada");
-    let (sent, inbox) = (broker.sent(), broker.inbox());
+    let sent = broker.sent();
     let mut manager = CollaborationManager::with_peer_transport(broker);
     assert!(manager.send(CollabRequest::Hello {
         app_id: route.app_id.clone(),
@@ -3588,58 +3586,15 @@ fn video_opened_with_a_clip() -> (TilolangProcess, Window, Sent, Inbox) {
     });
     host.add(hosted, Some(watched));
     let window = Window::over(ChannelTransport::new(theirs).unwrap());
-    (host, window, sent, inbox)
+    (host, window, sent)
 }
 
-/// Answer each call `sent` made and `answered` has not, as the dispatch does, and settle: the
-/// open's calls of the player wait on the dispatch, and each answer runs it on.
-fn answer_waiting_calls(
-    host: &mut TilolangProcess,
-    window: &mut Window,
-    sent: &Sent,
-    inbox: &Inbox,
-    answered: &mut Vec<tilo_actions::InvocationId>,
-) {
-    let waiting: Vec<tilo_actions::InvocationId> = sent
-        .borrow()
-        .iter()
-        .filter_map(|request| match request {
-            CollabRequest::RemoteAction {
-                message: tilo_actions::remote::RemoteActionMessage::Invoke(request),
-                ..
-            } => Some(request.invocation),
-            _ => None,
-        })
-        .collect();
-    for invocation in waiting {
-        if answered.contains(&invocation) {
-            continue;
-        }
-        inbox.borrow_mut().push_back(CollabEvent::RemoteAction {
-            message: tilo_actions::remote::RemoteActionMessage::Receipt(
-                tilo_actions::remote::InvocationReceipt {
-                    invocation,
-                    status: tilo_actions::remote::ReceiptStatus::Completed {
-                        output: tilo_actions::ActionOutput::default(),
-                    },
-                },
-            ),
-        });
-        answered.push(invocation);
-    }
-    settle(host, window);
-}
-
-/// A window of the Video app opened with a clip plays it: the file's action makes the library's
-/// clip, and once its call of the player is answered, its page opens in the window.
+/// Playback operates on the library's session. No other app can answer for that item.
 #[test]
 fn a_window_of_video_opened_with_a_clip_makes_and_shows_its_clip() {
-    let (mut host, mut window, sent, inbox) = video_opened_with_a_clip();
+    let (mut host, mut window, sent) = video_opened_with_a_clip();
     settle(&mut host, &mut window);
-    let mut answered = Vec::new();
-    for _ in 0..8 {
-        answer_waiting_calls(&mut host, &mut window, &sent, &inbox, &mut answered);
-    }
+    assert!(child_sent(&sent).is_none(), "the session is local to Video");
     let instance = sole_hosted(&host).instance();
     let live = instance.host().expect("the instance's host");
     let root = live.root_of("so.tilo.video").expect("the library");
@@ -3664,7 +3619,20 @@ fn a_window_of_video_opened_with_a_clip_makes_and_shows_its_clip() {
         Value::Text(title) => assert_eq!(title, "walk.mp4", "the window shows the file's clip"),
         other => panic!("the shown clip's title reads as {other:?}"),
     }
-    drop(sent);
+    let Value::Opt(Some(playing)) = live.runtime().read(&root, "playing").unwrap() else {
+        panic!("the library has a playback session");
+    };
+    let Value::Ref(session) = *playing else {
+        panic!("the session is a resource");
+    };
+    assert!(matches!(
+        live.runtime().read(&session.target, "queue").unwrap(),
+        Value::List(items) if items.len() == 1
+    ));
+    assert!(matches!(
+        live.runtime().read(&session.target, "track").unwrap(),
+        Value::Text(track) if track.as_str() == clip.target.id_string()
+    ));
 }
 
 /// A package whose action opens the file its window was opened with, in the app that opens its

@@ -17,6 +17,21 @@ pub use tilo_content_types::{HEAD_BYTES, Landing, Takes, landing, opened_extensi
 pub mod manifest {
     pub use fs_content::{is_manifest, whole};
 
+    /// Read a whole file or the chunks of a workspace manifest through the
+    /// same capability, bounded by what the store accepts as a single item.
+    #[must_use]
+    pub fn read(store: &super::ContentStore, hash: &str) -> Option<Vec<u8>> {
+        use std::fmt::Write as _;
+        let max = u64::try_from(store.max_item_bytes()).unwrap_or(u64::MAX);
+        whole(store.read(hash)?, max, |chunk| {
+            let mut address = String::with_capacity(64);
+            for byte in chunk {
+                write!(address, "{byte:02x}").ok()?;
+            }
+            store.read(&address)
+        })
+    }
+
     /// Keep `bytes` in `store` as a workspace file's content: each chunk under its own hash,
     /// then the manifest that lists them, so a device that reads the file by its manifest's
     /// hash (the workspace's service, a computer that mounts the folder) asks for the chunks
@@ -72,6 +87,12 @@ static WINDOW_STORE: std::sync::OnceLock<Option<ContentStore>> = std::sync::Once
 
 pub fn bind_window_store(store: Option<ContentStore>) {
     assert!(WINDOW_STORE.set(store).is_ok(), "window already bound");
+}
+
+/// Read a file through this window's binding. A missing grant stays missing.
+#[must_use]
+pub fn window_file(hash: &str) -> Option<Vec<u8>> {
+    manifest::read(&window_store()?, hash)
 }
 
 pub(crate) fn window_store() -> Option<ContentStore> {

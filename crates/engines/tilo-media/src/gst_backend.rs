@@ -22,6 +22,51 @@ use crate::hw::{DecoderEntry, DecoderKind, HwPolicy, HwReport, effective_rank};
 use crate::source::Source;
 use crate::{MediaChapter, MediaTrack};
 
+/// Let demuxers read the index and seek in a file without a writable
+/// filesystem. Each source gets its own cursor, including on replay.
+fn feed_file(src: &gst_app::AppSrc, bytes: gst::Buffer) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let cursor = Arc::new(AtomicUsize::new(0));
+    let seek = Arc::clone(&cursor);
+    let size = bytes.size();
+    src.set_size(i64::try_from(size).unwrap_or(i64::MAX));
+    src.set_stream_type(gst_app::AppStreamType::RandomAccess);
+    src.set_callbacks(
+        gst_app::AppSrcCallbacks::builder()
+            .seek_data(move |_, offset| {
+                let Ok(pos) = usize::try_from(offset) else {
+                    return false;
+                };
+                if pos > size {
+                    return false;
+                }
+                seek.store(pos, Ordering::Release);
+                true
+            })
+            .need_data(move |src, requested| {
+                let start = cursor.load(Ordering::Acquire);
+                let end = start.saturating_add(requested as usize).min(size);
+                if start >= end {
+                    let _ = src.end_of_stream();
+                    return;
+                }
+                // Share the immutable backing memory across decoder requests.
+                let Ok(mut buffer) = bytes.copy_region(gst::BufferCopyFlags::MEMORY, start..end)
+                else {
+                    let _ = src.end_of_stream();
+                    return;
+                };
+                if let Some(data) = buffer.get_mut() {
+                    data.set_offset(start as u64);
+                    data.set_offset_end(end as u64);
+                }
+                cursor.store(end, Ordering::Release);
+                let _ = src.push_buffer(buffer);
+            })
+            .build(),
+    );
+}
+
 /// Raise every decoder in the registry to the rank [`HwPolicy`] assigns it. Once
 /// per process, right after `gst::init`: a build whose `va*` elements ship at rank
 /// `NONE` never autoplugs them otherwise.
@@ -364,6 +409,7 @@ pub struct GstState {
     // The URI open now, so a refused hardware decoder can be retried past on the same
     // source.
     uri: Option<String>,
+    content_setup: Option<gst::glib::SignalHandlerId>,
     refused: BTreeSet<String>,
     resume: Option<(u64, bool)>,
     // Why the source is not in hardware: the refused decoder's reason and its media
@@ -541,6 +587,7 @@ impl GstState {
             frames_at_seek: 0,
             chapters: Vec::new(),
             uri: None,
+            content_setup: None,
             refused: BTreeSet::new(),
             resume: None,
             refusal: None,
@@ -616,7 +663,26 @@ impl GstState {
         crate::extensions::refresh_registry();
         apply_decoder_ranks(self.policy, &self.refused);
         self.set_drop_policy(false);
-        self.playbin.set_property("uri", &uri);
+        if let Some(handler) = self.content_setup.take() {
+            self.playbin.disconnect(handler);
+        }
+        if let Some(hash) = uri.strip_prefix("tilo-blob://") {
+            let Some(bytes) = crate::source::read_content(hash) else {
+                self.pending.push_back(MediaEvent::Error(
+                    "The file is unavailable on this device.".into(),
+                ));
+                return;
+            };
+            let bytes = gst::Buffer::from_slice(bytes);
+            self.content_setup = Some(self.playbin.connect("source-setup", false, move |values| {
+                let element = values.get(1)?.get::<gst::Element>().ok()?;
+                feed_file(element.downcast_ref::<gst_app::AppSrc>()?, bytes.clone());
+                None
+            }));
+            self.playbin.set_property("uri", "appsrc://");
+        } else {
+            self.playbin.set_property("uri", &uri);
+        }
         self.uri = Some(uri);
         self.volume = volume.clamp(0.0, 1.0);
         self.apply_gain();

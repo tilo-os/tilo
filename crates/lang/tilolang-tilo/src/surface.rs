@@ -24,6 +24,10 @@ use tilolang_runtime::meta::{ActionMeta, Meta, ParamMeta, TypeMeta};
 
 use crate::meta::{MetaExt as _, action_kind};
 
+/// Playback runs as part of its importer. Its session and queue are nested
+/// records in the importing app's own library.
+pub const PLAYBACK_APP: &str = "so.tilo.playback";
+
 /// The kind of the host's own resource.
 pub const HOST_KIND: &str = "tl.host";
 
@@ -1225,8 +1229,15 @@ pub fn surface_bytes_reading(
         resources.extend(package_surfaces(meta, words));
         resources.extend(kept_for_workspace(&meta.app));
     }
+    // The host runs the bundled player locally. Declare its actual types
+    // and verbs on the signed surface that owns the session, so a receiver
+    // can validate its writes without a separately running player.
+    for meta in reads.iter().filter(|meta| meta.app == PLAYBACK_APP) {
+        resources.extend(package_surfaces(meta, words));
+    }
     let reads = reads
         .iter()
+        .filter(|meta| meta.app != PLAYBACK_APP)
         .flat_map(|meta| {
             package_surfaces(meta, words)
                 .into_iter()

@@ -27,7 +27,6 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::fmt::Write as _;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -82,9 +81,7 @@ use crate::call::Calls;
 use crate::daemon_line::call_media_ask;
 use crate::invocations::Invocations;
 use crate::shell_page::ShellPage;
-/// The package whose `Playback` an app's session keeps: the one a window's playback outputs come
-/// from.
-const PLAYBACK_APP: &str = "so.tilo.playback";
+use tilolang_tilo::surface::PLAYBACK_APP;
 
 use crate::phrases::Phrases;
 use crate::presence::Presence;
@@ -1007,7 +1004,10 @@ impl Platform for HostPlatform {
             *self.refused.borrow_mut() = Some(refused);
             return 0;
         }
-        let installed = |app: &str| self.installed.contains_key(app);
+        // Playback is a bundled library. Its sessions are items in the calling
+        // app's document, even on devices that also install the package.
+        // Run its actions under the caller's authority on those same items.
+        let installed = |app: &str| app != PLAYBACK_APP && self.installed.contains_key(app);
         if let Some(update) = self.builds().and_then(|builds| builds.latest()) {
             match host.load_bundle_using(&update.bundle, installed) {
                 Ok(_) => {
@@ -4439,19 +4439,7 @@ impl Hosted {
                 .failed(crate::files::NO_CONTENT_STORE.to_owned());
             return;
         };
-        // As large as the store keeps one item: a workspace file's chunks joined are the file
-        // the person opened, and its size is the store's to hold, never a value's bound.
-        let max = u64::try_from(content.max_item_bytes()).unwrap_or(u64::MAX);
-        let bytes = content.read(&file.hash).and_then(|read| {
-            ui_core::content::manifest::whole(read, max, |chunk| {
-                let mut address = String::with_capacity(64);
-                for byte in chunk {
-                    let _ = write!(address, "{byte:02x}");
-                }
-                content.read(&address)
-            })
-        });
-        let Some(bytes) = bytes else {
+        let Some(bytes) = ui_core::content::manifest::read(content, &file.hash) else {
             self.instance.failed(format!("{opening} could not be read"));
             return;
         };
@@ -5744,6 +5732,8 @@ impl Hosted {
                         failed(invocation, Refused::new("action_failed", error.to_string()))
                     };
                     self.answer_served(served, update);
+                } else if opened.is_some_and(|mark| !self.instance.moved_on_since(mark)) {
+                    self.instance.failed(error.to_string());
                 }
             }
         }

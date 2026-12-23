@@ -100,6 +100,25 @@ fn a_declared_player_decodes_the_clip_it_names() {
     let source = media::Source::for_path(&clip)
         .to_uri()
         .expect("the clip's address");
+    decode_clip(source);
+    let _ = std::fs::remove_file(&clip);
+}
+
+#[test]
+fn a_bound_window_decodes_a_workspace_clip_without_staging_a_file() {
+    let clip = std::env::temp_dir().join(format!("tilo-window-{}.mp4", std::process::id()));
+    make_clip(&clip).expect("generate clip");
+    let store = tilo_content::ContentStore::memory();
+    let hash = ui_core::content::manifest::keep(&store, &std::fs::read(&clip).unwrap()).unwrap();
+    std::fs::remove_file(clip).unwrap();
+    ui_core::content::bind_window_store(Some(store));
+    decode_clip(tilo_app_window::media_source::playable(
+        &format!("tilo-blob://{hash}"),
+        Some("walk.mp4"),
+    ));
+}
+
+fn decode_clip(source: String) {
     let mut video = DeclaredVideo::new(VideoPlayerProps {
         title: Some("generated clip".to_owned()),
         source: Some(source),
@@ -120,7 +139,6 @@ fn a_declared_player_decodes_the_clip_it_names() {
         );
         std::thread::sleep(Duration::from_millis(25));
     }
-    let _ = std::fs::remove_file(&clip);
 }
 
 /// An HLS stream in `dir`, returning its playlist: segments and a playlist made at test time
