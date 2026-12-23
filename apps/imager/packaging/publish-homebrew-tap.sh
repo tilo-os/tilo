@@ -128,11 +128,21 @@ if grep -REn '@[A-Z0-9_]+@' "$work/tap/Formula" "$work/tap/Casks"; then
   exit 1
 fi
 if [ ! -f "$work/tap/README.md" ]; then
-  printf '# Tilo Homebrew tap\n\n```sh\nbrew tap %s %s/%s.git\nbrew install tilo-imager\n```\n' \
-    "$tap_name" "$release_server" "$tap_repository" > "$work/tap/README.md"
-  if [ "$macos_enabled" = 1 ]; then
-    printf '\nmacOS GUI:\n```sh\nbrew install --cask tilo-imager\n```\n' >> "$work/tap/README.md"
-  fi
+  {
+    printf '# Tilo Homebrew tap\n\n```sh\nbrew tap %s %s/%s.git\n```\n' \
+      "$tap_name" "$release_server" "$tap_repository"
+    for kind in formula cask; do
+      if [ "$kind" = formula ]; then
+        printf '\nLinux\n'
+      elif [ "$macos_enabled" = 1 ]; then
+        printf '\nmacOS\n'
+      else
+        continue
+      fi
+      printf '\n```sh\nbrew trust --%s %s/tilo-imager\nbrew install --%s %s/tilo-imager\n```\n' \
+        "$kind" "$tap_name" "$kind" "$tap_name"
+    done
+  } > "$work/tap/README.md"
 fi
 git -C "$work/tap" config user.name "Tilo release automation"
 git -C "$work/tap" config user.email "release-bot@tilo.so"

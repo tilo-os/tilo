@@ -114,7 +114,8 @@ assert homebrew["cask"]["name"] == cask_name
 assert homebrew["formula"]["host"] == "Linux" and homebrew["cask"]["host"] == "macOS"
 for host_key, flags in (("formula", ""), ("cask", "--cask ")):
     command = homebrew[host_key]
-    assert command["install"] == f"brew install {flags}{command['name']}"
+    for action in ("trust", "install"):
+        assert command[action] == f"brew {action} --{host_key} {homebrew_tap_name}/{command['name']}"
     assert command["upgrade"] == f"brew upgrade {flags}{command['name']}"
     assert command["uninstall"] == f"brew uninstall {flags}{command['name']}"
 
@@ -135,12 +136,13 @@ assert '.imager.homebrew.tap.repository' in site_publisher
 assert '.imager.homebrew.tap.name' in site_publisher
 assert 'landing page Homebrew tap does not match the release tap' in site_publisher
 assert "grep -R -h -o -- 'brew tap" in site_publisher
-assert "'brew install --cask tilo-imager' 'brew install tilo-imager'" in site_publisher
 
-# The install tests run the same tap people get told to run.
-t_text = (ROOT / "t.toml").read_text()
-assert 'brew tap "$TILO_HOMEBREW_TAP_NAME"' in t_text
-assert "brew tap tilo/" not in t_text
+# Compare the actual destinations of both install jobs and the tap publisher.
+for name in ("publish-homebrew-tap", "homebrew-formula-{arch}", "homebrew-cask-{arch}"):
+    env = t_checks[name]["env"]
+    assert env["TILO_HOMEBREW_TAP_NAME"] == homebrew_tap_name, name
+    assert env["TILO_HOMEBREW_TAP_REPOSITORY"] == homebrew_tap_repository, name
+    assert env["TILO_RELEASE_SERVER"] == release_server, name
 
 # Every host/architecture the install contract declares is one a package check
 # builds and the release check requires, and every download it declares is a

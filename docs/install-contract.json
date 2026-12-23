@@ -43,14 +43,16 @@
       "formula": {
         "host": "Linux",
         "name": "tilo-imager",
-        "install": "brew install tilo-imager",
+        "trust": "brew trust --formula tilo/tilo/tilo-imager",
+        "install": "brew install --formula tilo/tilo/tilo-imager",
         "upgrade": "brew upgrade tilo-imager",
         "uninstall": "brew uninstall tilo-imager"
       },
       "cask": {
         "host": "macOS",
         "name": "tilo-imager",
-        "install": "brew install --cask tilo-imager",
+        "trust": "brew trust --cask tilo/tilo/tilo-imager",
+        "install": "brew install --cask tilo/tilo/tilo-imager",
         "upgrade": "brew upgrade --cask tilo-imager",
         "uninstall": "brew uninstall --cask tilo-imager"
       }
