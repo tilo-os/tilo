@@ -500,6 +500,10 @@ fn a_host_discloses_its_route_and_refuses_what_it_cannot_install() {
                 app.effect(&InstallerPreviewEffect::ContinuePreview)
                     .is_err()
             );
+            app.settle();
+            app.view(|preview| {
+                assert!(control(preview, "installer.error").is_none());
+            });
             paint_app(
                 &mut app,
                 "installer-guided-host-unavailable",

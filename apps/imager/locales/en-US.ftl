@@ -943,7 +943,7 @@ installer-storage-check-capacity = Check available space…
 
 installer-storage-btrfs-resize = Your current system will keep { $after } of its { $before }. We keep at least { $reserve } above the filesystem’s required space. Your files stay in place.
 
-installer-guided-host-unavailable = Prepare Tilo from a Linux computer. Installation setup isn’t available on this computer yet.
+installer-guided-host-unavailable = To install Tilo OS, prepare the installer on a supported Linux computer.
 
 installer-preview-current-title = Use this computer’s identity
 
