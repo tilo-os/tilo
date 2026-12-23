@@ -853,7 +853,7 @@ impl Button {
 
     #[must_use]
     pub fn is_primary(&self) -> bool {
-        self.role == ButtonRole::Primary
+        self.role.is_primary()
     }
 
     #[must_use]
@@ -1134,9 +1134,21 @@ pub enum ButtonRole {
     WindowLight,
     Key,
     Bar,
+    /// An operation on the input, distinct from the keys that enter it.
+    OperatorKey,
+    /// Commit a keypad entry with the same geometry and motion as the other keys.
+    PrimaryKey,
 }
 
 impl ButtonRole {
+    const fn is_key(self) -> bool {
+        matches!(self, Self::Key | Self::OperatorKey | Self::PrimaryKey)
+    }
+
+    const fn is_primary(self) -> bool {
+        matches!(self, Self::Primary | Self::PrimaryKey)
+    }
+
     const fn flush(self) -> bool {
         matches!(self, Self::Plain)
     }
@@ -1151,6 +1163,8 @@ tilo_ui_base::choice!(ButtonRole, "ButtonRole", {
     WindowLight => "window_light",
     Key => "key",
     Bar => "bar",
+    OperatorKey => "operator_key",
+    PrimaryKey => "primary_key",
 });
 
 /// Glyphs authored as one closed outline, so a toggle that is on draws them
@@ -1216,7 +1230,7 @@ pub fn face_colors(theme: &Theme, role: ButtonRole, interact: Interaction) -> Fa
             (Color::TRANSPARENT, None, dim)
         } else if matches!(role, ButtonRole::WindowLight | ButtonRole::Tile) {
             (Color::TRANSPARENT, None, ink)
-        } else if role == ButtonRole::Key {
+        } else if role.is_key() {
             (colors.lift_on(colors.surfaces.content, 0.5), None, ink)
         } else {
             let rest = colors.surfaces.raised;
@@ -1225,7 +1239,7 @@ pub fn face_colors(theme: &Theme, role: ButtonRole, interact: Interaction) -> Fa
     }
 
     match role {
-        ButtonRole::Primary => {
+        ButtonRole::Primary | ButtonRole::PrimaryKey => {
             let (rest, hover, pressed) = (
                 intent.accent,
                 intent.accent_hover,
@@ -1306,13 +1320,17 @@ pub fn face_colors(theme: &Theme, role: ButtonRole, interact: Interaction) -> Fa
             };
             (fill, edge, ink)
         }
-        ButtonRole::Key => {
-            let ([rest, hover, pressed], ink) = lifts_under_label(
-                colors,
-                colors.surfaces.content,
-                colors.text_primary,
-                [0.5, 1.0, 1.5],
-            );
+        ButtonRole::Key | ButtonRole::OperatorKey => {
+            let ([rest, hover, pressed], ink) = if role == ButtonRole::OperatorKey {
+                tilo_ui_base::page_css::operator_key_colors(colors)
+            } else {
+                lifts_under_label(
+                    colors,
+                    colors.surfaces.content,
+                    colors.text_primary,
+                    [0.5, 1.0, 1.5],
+                )
+            };
             let fill = if interact.pressed {
                 pressed
             } else if interact.hovered {
@@ -1453,7 +1471,7 @@ impl FaceMetrics {
 
     fn of_role(size: ControlSize, role: ButtonRole, theme: &Theme) -> Self {
         let mut metrics = Self::of(size, theme);
-        if role == ButtonRole::Key {
+        if role.is_key() {
             use tilo_ui_base::tokens::TextRole;
             metrics.label_style = theme.text(match size {
                 ControlSize::Small => TextRole::Label,
@@ -1732,7 +1750,7 @@ impl FaceContent<'_> {
         let (rect, metrics, role) = (face.rect, face.metrics, face.role);
         // The app's primary action says its whole words: a box the row planned narrower than
         // them clips nothing of what it does.
-        let whole = role == ButtonRole::Primary;
+        let whole = role.is_primary();
         let ink = self.tone.map_or(ink, |tone| tone.colour(ctx.theme));
         let icon_px = metrics.icon.min(rect.height());
         if self.label.is_empty() {
@@ -1930,11 +1948,12 @@ fn hint_ink(
     fill: vello::peniko::Color,
 ) -> vello::peniko::Color {
     match role {
-        ButtonRole::Primary => ink,
+        ButtonRole::Primary | ButtonRole::PrimaryKey => ink,
         ButtonRole::Secondary
         | ButtonRole::Destructive
         | ButtonRole::Plain
         | ButtonRole::Key
+        | ButtonRole::OperatorKey
         | ButtonRole::Tile
         | ButtonRole::Bar
         | ButtonRole::WindowLight => {
@@ -2178,7 +2197,7 @@ impl FacePaint<'_> {
     /// A key's legend follows the fill's release. Its face, hit area and
     /// focus outline keep their bounds, with no extra layout or clock.
     fn legend_transform(&self, theme: &Theme, transform: Affine) -> Affine {
-        if (!self.composer_action && self.role != ButtonRole::Key)
+        if (!self.composer_action && !self.role.is_key())
             || self.interact.disabled
             || theme.motion().reduced()
             || theme.colors_are_forced()
@@ -2192,15 +2211,12 @@ impl FacePaint<'_> {
             let pose = |state: States| {
                 let down = state.contains(States::PRESSED);
                 let send = self.content.icon == Some(tilo_ui_base::icons::Icon::Send);
-                let lift = if send
-                    && !down
-                    && self.role == ButtonRole::Primary
-                    && state.contains(States::HOVERED)
-                {
-                    1.0
-                } else {
-                    0.0
-                };
+                let lift =
+                    if send && !down && self.role.is_primary() && state.contains(States::HOVERED) {
+                        1.0
+                    } else {
+                        0.0
+                    };
                 let scale = if send { 1.0 } else { 0.8 };
                 (lift, if down { scale * 0.82 } else { scale })
             };
@@ -3400,7 +3416,7 @@ impl Widget for Button {
         // but not the key hint beside them, the hint gives way rather than the words it stands
         // beside.
         let hint = hint.filter(|hint| {
-            if self.role != ButtonRole::Primary {
+            if !self.role.is_primary() {
                 return true;
             }
             let flush = self.flush_face(&label);

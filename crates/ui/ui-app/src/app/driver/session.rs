@@ -628,14 +628,16 @@ impl<'a> Walk<'a> {
         }
         // A glyph is a vector: a host that draws no pictures still has the shape to show.
         let button_role_str = |role: tilo_ui_controls::widget::ButtonRole| match role {
-            tilo_ui_controls::widget::ButtonRole::Primary => Some("primary"),
+            tilo_ui_controls::widget::ButtonRole::Primary
+            | tilo_ui_controls::widget::ButtonRole::PrimaryKey => Some("primary"),
             tilo_ui_controls::widget::ButtonRole::Secondary => Some("secondary"),
             tilo_ui_controls::widget::ButtonRole::Plain
             | tilo_ui_controls::widget::ButtonRole::Tile => Some("plain"),
             tilo_ui_controls::widget::ButtonRole::Destructive => Some("destructive"),
             tilo_ui_controls::widget::ButtonRole::Bar
             | tilo_ui_controls::widget::ButtonRole::WindowLight => Some("bar"),
-            tilo_ui_controls::widget::ButtonRole::Key => None,
+            tilo_ui_controls::widget::ButtonRole::Key
+            | tilo_ui_controls::widget::ButtonRole::OperatorKey => None,
         };
         let surface_level_str = |level: crate::widget::SurfaceLevel| match level {
             crate::widget::SurfaceLevel::Ground => "ground",

@@ -3073,6 +3073,15 @@ fn desktop_and_calculator_keep_their_specialized_controls_on_the_page() {
     let narrow = resize(320);
     assert!(narrow.contains("--pane-min:340px"));
     assert!(narrow.contains("Functions") && !narrow.contains(">sin<"));
+    for pad in [body, narrow.as_str()] {
+        assert!(button_with_label(pad, ">7<").contains("w-btn key large"));
+        for op in ["÷", "×", "−", "+"] {
+            assert!(
+                button_with_label(pad, &format!(">{op}<")).contains("w-btn key operator large")
+            );
+        }
+        assert!(button_with_label(pad, ">=<").contains("w-btn key primary large"));
+    }
     let wide = resize(1280);
     assert!(wide.contains(">sin<") && !wide.contains("Functions"));
     assert!(tilolang_web::app_close(handle(&calculator)));
@@ -5953,6 +5962,7 @@ fn calculator_key_states(h: u32, key: &str, receiver: &str, act: impl Fn(Json) -
     let cleared = fire(h, button_with_label(calculator_body(&added), ">MC<"));
     for (page, empty) in [(&number, true), (&added, false), (&cleared, true)] {
         assert!(calculator_calls(page).is_empty());
+        assert_eq!(calculator_body(page).contains(">M 7<"), !empty);
         for label in [">MR<", ">MC<"] {
             let tag = button_with_label(calculator_body(page), label);
             assert_eq!(tag.contains(" disabled"), empty, "{tag}");

@@ -526,25 +526,59 @@ fn composer_send_has_a_rest_face_and_keeps_its_corner_target() {
 }
 
 #[test]
+fn keypad_actions_keep_the_digit_size_and_a_readable_legend() {
+    for theme in [Theme::dark(), Theme::light(), Theme::high_contrast()] {
+        let metrics = |role| FaceMetrics::of_role(ControlSize::Large, role, &theme);
+        let digit = metrics(ButtonRole::Key);
+        for role in [ButtonRole::OperatorKey, ButtonRole::PrimaryKey] {
+            assert_eq!(metrics(role).height, digit.height);
+            assert_eq!(metrics(role).label_style, digit.label_style);
+            let (rest, _, ink) = face_colors(&theme, role, Interaction::default());
+            for pressed in [false, true] {
+                let (fill, _, legend) = face_colors(
+                    &theme,
+                    role,
+                    Interaction {
+                        hovered: true,
+                        pressed,
+                        ..Interaction::default()
+                    },
+                );
+                assert_eq!(legend, ink);
+                for ground in [fill, rest] {
+                    assert!(
+                        tilo_ui_base::a11y::contrast_ratio(ink, ground) >= ON_FILL_MIN_CONTRAST
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_pressed_key_keeps_its_edges_and_respects_reduced_motion() {
     let mut text = TextRenderer::new();
     let mut theme = Theme::light();
     let rect = Rect::new(10.0, 10.0, 90.0, 58.0);
-    let mut legend = |theme: &Theme, pressed| {
-        let face = ButtonFace::new(rect, "7")
-            .role(ButtonRole::Key)
-            .pressed(pressed);
+    let mut legend = |theme: &Theme, role, label: &'static str, pressed| {
+        let face = ButtonFace::new(rect, label).role(role).pressed(pressed);
         assert!(face.contains(theme, Point::new(11.0, 34.0)));
         let mut scene = Scene::new();
         Button::paint(&mut scene, Affine::IDENTITY, &mut text, theme, &face);
         let runs = &scene.encoding().resources.glyph_runs;
         runs.first().expect("the digit is drawn").transform.matrix[0]
     };
-    theme.reduce_motion = false;
-    let rest = legend(&theme, false);
-    assert!(legend(&theme, true) < rest);
-    theme.reduce_motion = true;
-    assert_eq!(legend(&theme, true), rest);
+    for (role, label) in [
+        (ButtonRole::Key, "7"),
+        (ButtonRole::OperatorKey, "×"),
+        (ButtonRole::PrimaryKey, "="),
+    ] {
+        theme.reduce_motion = false;
+        let rest = legend(&theme, role, label, false);
+        assert!(legend(&theme, role, label, true) < rest);
+        theme.reduce_motion = true;
+        assert_eq!(legend(&theme, role, label, true), rest);
+    }
 }
 
 #[test]

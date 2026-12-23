@@ -47,6 +47,16 @@
   src: url("/tilolang-web/fonts/NotoSansMono.ttf") format("truetype");
 }
 
+/* The same fallback as the native font catalogue, only for math a
+   device cannot draw. Floor and ceiling brackets share the emoji block. */
+@font-face {
+  font-family: "Tilo Math";
+  font-display: swap;
+  src: local("Noto Sans Math"), local("Cambria Math"), local("STIX Two Math"),
+    url("/tilolang-web/fonts/NotoSansMath-Regular.ttf") format("truetype");
+  unicode-range: U+2070-209F, U+2200-22FF, U+2308-230B, U+27C0-27EF, U+2980-2AFF;
+}
+
 /* Only fetch the product fallback for symbols missing from the device.
    Keep letters, digits and punctuation out of the emoji face. */
 @font-face {
@@ -66,7 +76,7 @@ html, body {
   height: 100%;
   background: var(--tilo-ground);
   color: var(--tilo-text);
-  font-family: var(--tilo-faces, "Tilo Sans", system-ui, -apple-system, "Segoe UI", sans-serif), "Tilo Emoji";
+  font-family: var(--tilo-faces, "Tilo Sans", system-ui, -apple-system, "Segoe UI", sans-serif), "Tilo Math", "Tilo Emoji";
   font-size: var(--tilo-body-size, 14px);
   line-height: var(--tilo-body-leading, 1.45);
   -webkit-font-smoothing: antialiased;
@@ -8227,12 +8237,24 @@ dialog.w-emoji-pane {
 
 /* A key keeps its full hit area throughout the press. Only the legend moves. */
 .w-btn:is(.key,.role-key) {
+  /* The shortcut remains in the title. Keep the legend centred in its cell. */
+  & > .w-kbd { display: none; }
   flex: 1 1 0; min-width: 0; padding-inline: 4px; font-weight: 600;
-  background: var(--tilo-raised);
-  @media (hover: hover) {
-    &:enabled:hover { background: var(--tilo-secondary-hover, var(--tilo-hover)); }
+  &:where(:not(.primary)) {
+    background: var(--tilo-raised);
+    @media (hover: hover) {
+      &:enabled:hover { background: var(--tilo-secondary-hover, var(--tilo-hover)); }
+    }
+    &:enabled:active { background: var(--tilo-secondary-press, var(--tilo-press)); }
   }
-  &:enabled:active { background: var(--tilo-secondary-press, var(--tilo-press)); }
+  &.operator:enabled {
+    background: var(--tilo-operator);
+    color: var(--tilo-operator-ink);
+    @media (hover: hover) {
+      &:hover { background: var(--tilo-operator-hover); }
+    }
+    &:active { background: var(--tilo-operator-press); }
+  }
   @media (prefers-reduced-motion: no-preference) {
     & > :is(span,.tilo-glyph) { transition: scale var(--tilo-move, 160ms) var(--tilo-settle, ease-out); }
     &:enabled:active > :is(span,.tilo-glyph) { scale: .9; transition-duration: 55ms; }

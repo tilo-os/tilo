@@ -109,6 +109,7 @@ PY
 # CSS loads these only when a device lacks a suitable local face.
 cp "$fonts/NotoSansMono[wght].ttf" "$out/fonts/NotoSansMono.ttf"
 cp crates/ui/ui-core/assets/fonts/LICENSES/{Noto-Latin-Greek-Cyrillic-OFL,FONT-COPYRIGHT-NOTICES}.txt "$out/fonts/"
+cp "$fonts/NotoSansMath-Regular.ttf" crates/ui/ui-core/assets/fonts/LICENSES/Noto-Sans-Math-OFL.txt "$out/fonts/"
 cp "$fonts/Noto-COLRv1.ttf" crates/ui/ui-core/assets/fonts/LICENSES/Noto-Color-Emoji-OFL.txt "$out/fonts/"
 web="$(python3 -I tools/font-catalog.py root crates/ui/ui-core/assets/fonts --scope web)"
 cp "$web"/*.woff2 "$out/fonts/"

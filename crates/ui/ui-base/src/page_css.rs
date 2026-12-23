@@ -250,6 +250,16 @@ pub fn lifts_under_label<const N: usize>(
     }
 }
 
+/// A tinted key between a digit and the solid primary action. Resolve
+/// one legend against all three faces so it stays steady through a press.
+#[must_use]
+pub fn operator_key_colors(colors: &Colors) -> ([Color; 3], Color) {
+    let faces =
+        [0.5, 1.0, 1.5].map(|step| colors.lift_tinted_on(colors.surfaces.content, step, 0.12));
+    let ink = colors.ink_on_any(&faces, colors.intent.accent_ink, ON_FILL_MIN_CONTRAST);
+    (faces, ink)
+}
+
 /// Secondary button face colors `(fill, edge, ink)` for `theme` in the rest/hovered/pressed state:
 /// shared between the native secondary button face and [`theme_css`].
 #[must_use]
@@ -500,8 +510,16 @@ pub fn theme_css(theme: &Theme) -> String {
     } else {
         "--tilo-tok-kw:#6d28d9;--tilo-tok-str:#047857;--tilo-tok-com:#64748b;--tilo-tok-num:#b45309;--tilo-tok-ty:#0f766e;--tilo-tok-fn:#1d4ed8;--tilo-tok-attr:#9333ea;"
     };
+    let ([operator, over, down], legend) = operator_key_colors(colors);
+    let keys = format!(
+        "--tilo-operator:{};--tilo-operator-hover:{};--tilo-operator-press:{};--tilo-operator-ink:{};",
+        rgba(operator),
+        rgba(over),
+        rgba(down),
+        rgba(legend),
+    );
     let menu_props = format!(
-        "{floating}{media}{tok_props}--tilo-face-edge:{};--tilo-field-edge:{};--tilo-held:{};--tilo-secondary-hover:{};--tilo-secondary-press:{};--tilo-menu-row:{}px;--tilo-menu-inset:{inset}px;--tilo-menu-pad:{}px;--tilo-menu-icon:{}px;--tilo-menu-gap:{}px;--tilo-floating-edge:{};{semantic_props}{presence_props}",
+        "{floating}{media}{tok_props}{keys}--tilo-face-edge:{};--tilo-field-edge:{};--tilo-held:{};--tilo-secondary-hover:{};--tilo-secondary-press:{};--tilo-menu-row:{}px;--tilo-menu-inset:{inset}px;--tilo-menu-pad:{}px;--tilo-menu-icon:{}px;--tilo-menu-gap:{}px;--tilo-floating-edge:{};{semantic_props}{presence_props}",
         face_edge.map_or_else(|| "transparent".to_owned(), rgba),
         rgba(field_edge),
         rgba(held),

@@ -44,12 +44,14 @@ fn fill_weight(ctx: &WebRenderCtx<'_>) -> Option<f64> {
 /// The shared web class for a button, menu or popover trigger.
 pub fn button_role_class(role: Option<ButtonRole>, icon_only: bool) -> &'static str {
     match role {
-        Some(ButtonRole::Primary) => "primary",
+        Some(ButtonRole::Primary | ButtonRole::PrimaryKey) => "primary",
         Some(ButtonRole::Destructive) => "destructive",
         Some(ButtonRole::Plain | ButtonRole::Bar | ButtonRole::WindowLight) => "plain",
         Some(ButtonRole::Tile) => "plain tile",
         None if icon_only => "plain",
-        Some(ButtonRole::Secondary | ButtonRole::Key) | None => "secondary",
+        Some(ButtonRole::Secondary | ButtonRole::Key | ButtonRole::OperatorKey) | None => {
+            "secondary"
+        }
     }
 }
 
@@ -123,10 +125,11 @@ fn button_badge(props: &ButtonProps, out: &mut String) {
 
 impl WebRender for Button {
     fn render_web(props: ButtonProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
-        let role = if props.role == Some(ButtonRole::Key) {
-            "key"
-        } else {
-            button_role_class(props.role, props.icon_only || !props.faces.is_empty())
+        let role = match props.role {
+            Some(ButtonRole::Key) => "key",
+            Some(ButtonRole::OperatorKey) => "key operator",
+            Some(ButtonRole::PrimaryKey) => "key primary",
+            role => button_role_class(role, props.icon_only || !props.faces.is_empty()),
         };
         let size = size_class(props.size);
         let light = if props.role == Some(ButtonRole::WindowLight) && props.icon_only {

@@ -3629,7 +3629,8 @@ test('a keypad press leaves its edge clickable and respects reduced motion', asy
     const style = document.createElement('style');
     style.textContent = ${JSON.stringify(css)};
     document.head.append(style);
-    document.body.style.cssText = '--tilo-raised:white;--tilo-secondary-hover:silver;--tilo-secondary-press:gray';
+    document.body.style.cssText = '--tilo-raised:white;--tilo-secondary-hover:silver;--tilo-secondary-press:gray;' +
+      '--tilo-operator-press:blue;--tilo-accent-pressed:navy';
     document.body.innerHTML = '<button class="w-btn key large" style="width:120px"><span>7</span></button>';
     window.keypad = document.querySelector('button');
     window.presses = 0;
@@ -3637,11 +3638,19 @@ test('a keypad press leaves its edge clickable and respects reduced motion', asy
     const box = keypad.getBoundingClientRect();
     return {x:box.left + 1, y:box.top + box.height / 2};
   })()`);
-  for (const value of ['no-preference', 'reduce']) {
+  for (const [role, color, value] of [
+    ['', '128, 128, 128', 'no-preference'],
+    ['operator', '0, 0, 255', 'no-preference'],
+    ['primary', '0, 0, 128', 'no-preference'],
+    ['primary', '0, 0, 128', 'reduce'],
+    ['operator', '0, 0, 255', 'reduce'],
+    ['', '128, 128, 128', 'reduce'],
+  ]) {
+    await tab.evaluate(`keypad.className = 'w-btn key large ${role}'`);
     await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion', value}]});
     const mouse = type => tab.send('Input.dispatchMouseEvent', {type, ...point, button:'left', clickCount:1});
     await mouse('mousePressed');
-    await tab.waitFor('getComputedStyle(keypad).backgroundColor === "rgb(128, 128, 128)"');
+    await tab.waitFor(`getComputedStyle(keypad).backgroundColor === "rgb(${color})"`);
     const scale = await tab.evaluate(`(async () => {
       const legend = keypad.firstChild;
       await Promise.all(legend.getAnimations().map(a => a.finished));
@@ -3651,7 +3660,7 @@ test('a keypad press leaves its edge clickable and respects reduced motion', asy
     else assert.ok(Number(scale) < 1);
     await mouse('mouseReleased');
   }
-  assert.equal(await tab.evaluate('presses'), 2);
+  assert.equal(await tab.evaluate('presses'), 6);
 });
 
 test('a scrolling chart stays over its readings and a preview glyph fills its box', async t => {

@@ -517,12 +517,14 @@ view keys(
             }
             stack(fill: 1.0, gap: .related) {
                 memory_row(expr, memory, fresh, value, valid)
-                if memory != 0.0 {
-                    ui.Text("M {said(memory)}", role: .caption, secondary: true, numeric: true)
-                }
                 keypad(expr, fresh, valid, commit)
             }
         }
+    }
+    // Memory belongs to both pads. Keep its readout below the keys so
+    // storing or clearing a number never moves the next key to press.
+    if memory != 0.0 {
+        ui.Text("M {said(memory)}", role: .caption, secondary: true, numeric: true)
     }
 }
 
@@ -711,7 +713,7 @@ template view keypad(expr: State<Text>, fresh: State<Bool>, valid: Bool, commit:
         ui.Button("%", role: .key, size: .large, fill: 1.0) {
             on press: set(expr, expr + "%").then(set(fresh, false))
         }
-        ui.Button("÷", role: .key, size: .large, fill: 1.0) {
+        ui.Button("÷", role: .operator_key, size: .large, fill: 1.0) {
             on press: set(expr, expr + "/").then(set(fresh, false))
         }
     }
@@ -725,7 +727,7 @@ template view keypad(expr: State<Text>, fresh: State<Bool>, valid: Bool, commit:
         ui.Button("9", role: .key, size: .large, fill: 1.0) {
             on press: set(expr, begun(expr, "9", fresh)).then(set(fresh, false))
         }
-        ui.Button("×", role: .key, size: .large, fill: 1.0) {
+        ui.Button("×", role: .operator_key, size: .large, fill: 1.0) {
             on press: set(expr, expr + "*").then(set(fresh, false))
         }
     }
@@ -739,7 +741,7 @@ template view keypad(expr: State<Text>, fresh: State<Bool>, valid: Bool, commit:
         ui.Button("6", role: .key, size: .large, fill: 1.0) {
             on press: set(expr, begun(expr, "6", fresh)).then(set(fresh, false))
         }
-        ui.Button("−", role: .key, size: .large, fill: 1.0) {
+        ui.Button("−", role: .operator_key, size: .large, fill: 1.0) {
             on press: set(expr, expr + "-").then(set(fresh, false))
         }
     }
@@ -753,7 +755,7 @@ template view keypad(expr: State<Text>, fresh: State<Bool>, valid: Bool, commit:
         ui.Button("3", role: .key, size: .large, fill: 1.0) {
             on press: set(expr, begun(expr, "3", fresh)).then(set(fresh, false))
         }
-        ui.Button("+", role: .key, size: .large, fill: 1.0) {
+        ui.Button("+", role: .operator_key, size: .large, fill: 1.0) {
             on press: set(expr, expr + "+").then(set(fresh, false))
         }
     }
@@ -769,7 +771,7 @@ template view keypad(expr: State<Text>, fresh: State<Bool>, valid: Bool, commit:
         }
         ui.Button(
             "=",
-            role: .primary,
+            role: .primary_key,
             size: .large,
             enabled: valid,
             description: if valid { "" } else { "The expression is no number yet" },

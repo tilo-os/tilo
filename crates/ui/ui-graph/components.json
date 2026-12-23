@@ -3455,7 +3455,9 @@
                   "tile",
                   "window_light",
                   "key",
-                  "bar"
+                  "bar",
+                  "operator_key",
+                  "primary_key"
                 ]
               }
             }
@@ -5467,7 +5469,9 @@
                   "tile",
                   "window_light",
                   "key",
-                  "bar"
+                  "bar",
+                  "operator_key",
+                  "primary_key"
                 ]
               }
             }
@@ -5885,7 +5889,9 @@
                   "tile",
                   "window_light",
                   "key",
-                  "bar"
+                  "bar",
+                  "operator_key",
+                  "primary_key"
                 ]
               }
             }
