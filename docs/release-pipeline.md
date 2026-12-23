@@ -367,6 +367,38 @@ cache kept in the directory it is given. It is the only definition of these step
 
 ## OS releases
 
+### How one source tree becomes several systems
+
+Start with the CPU architecture. The x86-64 and ARM64 builds each use a
+pinned base, a frozen RPM snapshot and a matching toolchain. Each produces
+system programs and a separate app payload. The payload includes the apps,
+their runtimes and language packs. Its cache key follows the files it packs,
+so relinking a system program alone can reuse the packed apps.
+
+Then choose the hardware. Read [the layer list](../os/image/layers.toml)
+from the bottom of the stack up. For example, the LCD and OLED versions of
+the ThinkPad T14s Gen 6 share the first three layers.
+
+| Layer | What goes into it | What determines the choice |
+| --- | --- | --- |
+| `packages` | Base system packages | CPU architecture and package snapshot |
+| `kernel` | Linux kernel, modules and packaged firmware | Platform, such as Snapdragon |
+| `system` | Services, policy and system files | Platform |
+| `trust` | Public verification keys and registry policy | Board and release channel |
+| `image` | Tilo programs, apps, board firmware, update origin and boot files | Exact hardware profile, including the device tree |
+
+The panel matters at boot. A different device tree tells Linux which
+display to drive, even when both machines run identical ARM64 programs.
+Check [the hardware profiles](../os/hardware/README.md) before choosing
+media. Macs and single-board computers also have their own boot requirements.
+
+The result is an OCI image. An installer turns that filesystem into a
+bootable disk. The generic release index pairs the two CPU architectures
+under one generation. It does not select a laptop panel, prepare a Mac's
+boot chain or put a board's bootloader at the right location on an SD card.
+
+### Qualify and publish a release
+
 For an OS-only release, tag the reviewed release branch with a new protected
 tag such as `vos-2026.12.21.2`. The last number identifies the attempt.
 The build reads the signed registry history to choose one generation for both architectures.
