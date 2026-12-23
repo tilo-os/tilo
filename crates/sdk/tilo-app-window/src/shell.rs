@@ -729,6 +729,20 @@ fn at_window(root: &UiNode, detail: Option<&UiNode>) -> UiNode {
             }
         }
     }
+    // A detail with its own inspector owns that column while it is in front.
+    // Otherwise keep the root's inspector, as for a selection in Files.
+    if let Some(inspector) = detail.children.iter().find(|node| {
+        node.kind == PART
+            && matches!(node.props.get("name"), Some(Value::Text(name)) if name == "inspector")
+    }) {
+        shell = with_part(shell, "inspector", inspector.children.clone());
+        for name in ["inspector_open", "inspector_collapse"] {
+            shell.props.remove(name);
+            if let Some(value) = detail.props.get(name) {
+                shell.props.insert(name.to_owned(), value.clone());
+            }
+        }
+    }
     // A player can omit its track while the content presents the cover and
     // title. The band stays mounted when we replace that content, so it must
     // identify what is playing again, even on an unrelated detail page.
@@ -944,6 +958,41 @@ mod tests {
         let mut stack = UiNode::empty("stack", key);
         stack.children = children;
         stack
+    }
+
+    #[test]
+    fn the_open_clip_can_show_its_queue_beside_the_player_and_give_the_column_back() {
+        let library = shell(
+            "library",
+            vec![
+                ("content", vec![node("ListRow", "clip", &[])]),
+                ("inspector", vec![node("Button", "sort", &[])]),
+            ],
+            &[
+                ("inspector_open", Value::Bool(false)),
+                ("inspector_collapse", Value::text("drawer")),
+            ],
+        );
+        let clip = shell(
+            "clip",
+            vec![
+                ("content", vec![node("VideoPlayer", "player", &[])]),
+                ("inspector", vec![node("Button", "queue", &[])]),
+            ],
+            &[("inspector_open", Value::Bool(true))],
+        );
+        let playing = compose(&library, Some(&prefixed(&clip, DETAIL)));
+        assert!(holds_key(&playing, &format!("{DETAIL}queue")));
+        assert!(holds_key(&playing, &format!("{DETAIL}player")));
+        assert!(!holds_key(&playing, "sort"));
+        assert_eq!(
+            playing.props.get("inspector_open"),
+            Some(&Value::Bool(true))
+        );
+        assert!(!playing.props.contains_key("inspector_collapse"));
+        let back = compose(&library, None);
+        assert!(holds_key(&back, "sort"));
+        assert_eq!(back.props.get("inspector_open"), Some(&Value::Bool(false)));
     }
 
     #[test]
