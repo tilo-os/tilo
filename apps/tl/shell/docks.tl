@@ -300,9 +300,9 @@ template view dock_groups(edge: Edge, single: Bool, tight: Bool, tiles: Bool, co
         row(
             fill: 0,
             gap: if single or tight { .none } else if tiles { .tight } else { .sibling },
-            align: if single or tight or edge == .top { .start } else { .end },
+            align: if single or edge == .top { .start } else { .end },
         ) {
-            // A single run or a tight phone shelf needs the scrollbar gutter below it.
+            // A single run needs the scrollbar gutter below it.
             // With multiple groups, keep their outer edges together as tiles grow.
             content
         }

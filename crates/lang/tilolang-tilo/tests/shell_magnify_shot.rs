@@ -2847,3 +2847,41 @@ fn shortcut_picker_filters_the_installed_apps_without_losing_the_live_selection(
     );
     assert_eq!(compact_faces(&shell.harness.targets()).len(), before + 1);
 }
+
+#[test]
+fn a_clipped_running_app_rises_from_the_same_edge_as_the_pins() {
+    let mut shell = StagedWindow::staged(
+        "the macos preset",
+        (248, 720),
+        tilo_ui_base::Theme::dark().with_reduce_motion(false),
+    );
+    shell.harness.hover_at(3.0, 3.0);
+    settle(&mut shell);
+    let rest = tiles(&shell.harness.targets(), true);
+    let tasks = rest.last().expect("running shortcut");
+    assert!(tasks.x1 > 248.0, "expected a clipped shortcut: {rest:?}");
+    let at = Point::new(tasks.x0 + 6.0, tasks.center().y);
+    shell.harness.hover_at(at.x, at.y);
+    assert!(shell.harness.wait_until(
+        tilo_process_services::time::Duration::from_secs(3),
+        |driver| {
+            driver
+                .drawn_tooltip()
+                .is_some_and(|(name, _)| name == "Tasks")
+                && tiles(&driver.targets(), true)
+                    .last()
+                    .is_some_and(|tile| tile.x1 <= 248.0)
+        },
+    ));
+    settle(&mut shell);
+    let raised = tiles(&shell.harness.targets(), true);
+    let shown = raised.last().expect("revealed shortcut");
+    assert!(
+        shown.contains(at) && shown.width() > tasks.width(),
+        "{raised:?}"
+    );
+    assert!(
+        raised.iter().all(|tile| (tile.y1 - tasks.y1).abs() <= 1.0),
+        "{rest:?} -> {raised:?}"
+    );
+}
