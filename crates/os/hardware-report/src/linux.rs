@@ -141,14 +141,16 @@ fn identify_platform(identity: &mut RawIdentity, compatible: &[u8]) {
     }
     let snapdragon = entries.any(|entry| matches!(entry, b"qcom,x1e80100" | b"qcom,x1e78100"));
     let (vendor, model) = if snapdragon {
-        // Keep the SMBIOS product (in particular Lenovo 83ED) and board name.
         identity.variant = Some("Snapdragon X".into());
-        if identity.manufacturer.is_some() && identity.model.is_some() {
-            return;
-        }
         let Some(model) = super::architecture::snapdragon_x_board(board) else {
             return;
         };
+        // Keep the firmware product and board name. When SMBIOS omits the
+        // board, a known tree still lets Imager detect conflicting boot files.
+        if identity.manufacturer.is_some() && identity.model.is_some() {
+            identity.board.get_or_insert_with(|| board.into());
+            return;
+        }
         model
     } else {
         // Board-specific SD media takes precedence over generic UEFI product fields.
