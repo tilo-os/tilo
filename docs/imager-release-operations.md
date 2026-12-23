@@ -328,10 +328,11 @@ Keep the configuration out of CI and the checkout. The report names missing
 [credentials](#credentials), checks the installer tag and repository scope,
 and looks for a worker that meets all the job’s signing labels at once.
 It cannot validate certificate contents, remote service permissions or the
-tools installed on each worker. The Mac build and signing jobs require Apple
-silicon. The Homebrew cask checks currently require both Intel and Apple
-silicon workers. Running an Intel app under Rosetta alone doesn’t test
-Homebrew’s Intel download selection.
+tools installed on each worker. On Linux, jobs with stored secrets need a
+worker that can run a VM. Nested install tests need user namespaces and
+access to `/dev/kvm`. The Mac jobs use Apple silicon with Rosetta. The Intel
+cask job runs Homebrew itself under Rosetta and checks that it installed
+the x86-64 binary for the tagged version.
 
 Run `t test release-catalog/imager` to verify both media and the embedded
 USB-free manifests before tagging. Unsigned jobs read the version from the
