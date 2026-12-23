@@ -6216,6 +6216,27 @@ test('a shortcut at either scroll boundary rises into view without moving the do
   await tab.evaluate('app.dispose()');
 });
 
+test('a coasting dock labels the shortcut where the pointer lands during the scroll', async t => {
+  const {tab, resize} = await floatingDock(t, 31, [1]);
+  await resize(520);
+  const {from, to, deltaY} = await tab.evaluate(`(() => {
+    const buttons = lane.querySelectorAll('button');
+    const point = i => {
+      const r = buttons[i].getBoundingClientRect();
+      return {x:r.left+r.width/2, y:r.top+r.height/2};
+    };
+    return {from:point(1), to:point(6), deltaY:point(18).x-point(6).x};
+  })()`);
+  await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...from});
+  await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 1'", {timeout:3000});
+  await tab.send('Input.dispatchMouseEvent', {type:'mouseWheel', ...from, deltaX:0, deltaY});
+  await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...to});
+  await tab.waitFor(`Math.abs(lane.scrollLeft - ${deltaY}) < 1`, {timeout:4000});
+  assert.equal(await tab.evaluate(`document.elementFromPoint(${to.x}, ${to.y})?.closest('button')?.ariaLabel`), 'App 18');
+  await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 18'", {timeout:3000});
+  await tab.evaluate('app.dispose()');
+});
+
 test('a full shelf scrolls past a filling row to the last shortcut by wheel, key and touch', async t => {
   const {tab, resize} = await floatingDock(t, 31, [1]);
   await resize(390);

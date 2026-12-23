@@ -5707,7 +5707,7 @@ function dockMotion(surface, followDock) {
     }
     hideHint();
     if (active?.pointer?.layer) move(event);
-    rolling = {lane, smooth, to, x:event.clientX, y:event.clientY};
+    rolling = {lane, smooth, to};
     // Even in reduced motion a wheel step must land immediately. Native
     // vertical wheel scrolling can animate independently of the preference.
     if (horizontal || (vertical && !detent)) return;
@@ -5716,10 +5716,12 @@ function dockMotion(surface, followDock) {
   }
   surface.addEventListener('scrollend', event => {
     if (rolling?.lane !== event.target) return;
-    const {lane, x, y} = rolling;
+    const {lane} = rolling;
     rolling = null;
-    const hit = surface.ownerDocument.elementFromPoint(x, y);
-    if (hit && lane.contains(hit) && hit.matches(':hover')) offerHint({target:hit});
+    // The pointer can cross several shortcuts while a wheel step coasts.
+    // Use the current hover in this lane, including when a badge is under it.
+    const hit = lane.querySelector(`:hover:is(${shortcut}, ${dockGrip})`);
+    if (hit) offerHint({target:hit});
   }, true);
   win.addEventListener('blur', interrupt);
   surface.addEventListener('pointerdown', interrupt, true);
