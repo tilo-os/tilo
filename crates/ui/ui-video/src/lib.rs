@@ -343,6 +343,8 @@ pub struct VideoPlayer {
     state: PlaybackState,
     position_ms: u64,
     duration_ms: u64,
+    // The scrubber has a provisional range until the view or decoder supplies a length.
+    duration_known: bool,
     /// Whether what plays is a live stream: no length to scrub, and a jump goes to its live edge
     /// rather than to a place in a recording.
     live: bool,
@@ -465,6 +467,7 @@ impl VideoPlayer {
             state: PlaybackState::Paused,
             position_ms: 0,
             duration_ms: PUSH_MODE_DEFAULT_DURATION_MS,
+            duration_known: false,
             live: false,
             buffering: 100,
             volume: 0.8,
@@ -723,6 +726,7 @@ impl VideoPlayer {
 
     pub fn open(&mut self, source: media::Source) {
         if let Some(engine) = &mut self.engine {
+            self.duration_known = false;
             engine.open(source);
             self.last_frame_pts = None;
             self.dirty = true;
@@ -853,6 +857,7 @@ impl VideoPlayer {
     /// share a seek reports stand on the declared length until the engine knows the real one.
     pub fn set_duration_ms(&mut self, ms: u64) {
         if ms > 0 {
+            self.duration_known = true;
             self.duration_ms = ms;
             self.dirty = true;
         }
@@ -1270,8 +1275,9 @@ impl VideoPlayer {
         }
         if let Some(d) = dur
             && d > 0
-            && self.duration_ms != d
+            && (!self.duration_known || self.duration_ms != d)
         {
+            self.duration_known = true;
             self.duration_ms = d;
             self.dirty = true;
             changed = true;

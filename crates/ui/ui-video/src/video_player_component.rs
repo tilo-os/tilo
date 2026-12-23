@@ -196,11 +196,13 @@ struct Reported {
     /// Where the view was last told playback stands, in milliseconds: a share is reported again
     /// only when a five-second step passed, or when playback stopped.
     progress_ms: Option<u64>,
-    duration_ms: Option<u64>,
-    audio: Option<Vec<String>>,
-    subtitles: Option<Vec<String>>,
-    chapters: Option<Vec<String>>,
-    chapter_times: Option<Vec<f64>>,
+    // A player waiting for its decoder knows neither the length nor the tracks.
+    // Its first empty frame must not overwrite metadata saved by another view.
+    duration_ms: u64,
+    audio: Vec<String>,
+    subtitles: Vec<String>,
+    chapters: Vec<String>,
+    chapter_times: Vec<f64>,
 }
 
 /// The engine controls last applied from the view's props.
@@ -513,15 +515,17 @@ impl DeclaredVideo {
             self.set_playing.fire(Some(Value::Bool(playing)));
         }
         let duration_ms = self.player.duration_ms();
-        if self.reported.duration_ms != Some(duration_ms) {
-            self.reported.duration_ms = Some(duration_ms);
+        if self.player.duration_known && self.reported.duration_ms != duration_ms {
+            self.reported.duration_ms = duration_ms;
             self.length.fire(Some(Value::Float(
                 tilo_ui_base::num::f64_of_u64(duration_ms) / 1000.0,
             )));
         }
         // After the length went to the view, so the share it reads names a place in a video it
         // knows the length of.
-        self.report_progress(playing);
+        if self.player.duration_known {
+            self.report_progress(playing);
+        }
         let audio: Vec<String> = self
             .player
             .engine()
@@ -533,8 +537,8 @@ impl DeclaredVideo {
                     .collect()
             })
             .unwrap_or_default();
-        if self.reported.audio.as_ref() != Some(&audio) {
-            self.reported.audio = Some(audio.clone());
+        if self.reported.audio != audio {
+            self.reported.audio.clone_from(&audio);
             self.audio_tracks.fire(Some(labels(audio)));
         }
         let subtitles: Vec<String> = self
@@ -548,8 +552,8 @@ impl DeclaredVideo {
                     .collect()
             })
             .unwrap_or_default();
-        if self.reported.subtitles.as_ref() != Some(&subtitles) {
-            self.reported.subtitles = Some(subtitles.clone());
+        if self.reported.subtitles != subtitles {
+            self.reported.subtitles.clone_from(&subtitles);
             self.subtitle_tracks.fire(Some(labels(subtitles)));
         }
         let (chapters, chapter_times) = self
@@ -557,16 +561,7 @@ impl DeclaredVideo {
             .engine()
             .map(|engine| chapters_and_times(engine.chapters()))
             .unwrap_or_default();
-        if self.reported.chapters.as_ref() != Some(&chapters) {
-            self.reported.chapters = Some(chapters.clone());
-            self.chapters.fire(Some(labels(chapters)));
-        }
-        if self.reported.chapter_times.as_ref() != Some(&chapter_times) {
-            self.reported.chapter_times = Some(chapter_times.clone());
-            self.chapter_times.fire(Some(Value::List(
-                chapter_times.into_iter().map(Value::Float).collect(),
-            )));
-        }
+        self.report_chapters(chapters, chapter_times);
         if let Some((seconds, seq)) = self.jump
             && self.applied.seek_to_seq != Some(seq)
         {
@@ -606,6 +601,7 @@ impl DeclaredVideo {
         }
         if self.repeat
             && self.player.is_playing()
+            && self.player.duration_known
             && duration_ms > 0
             && self.player.position_ms().saturating_add(250) >= duration_ms
         {
@@ -615,6 +611,19 @@ impl DeclaredVideo {
 }
 
 impl DeclaredVideo {
+    fn report_chapters(&mut self, chapters: Vec<String>, chapter_times: Vec<f64>) {
+        if self.reported.chapters != chapters {
+            self.reported.chapters.clone_from(&chapters);
+            self.chapters.fire(Some(labels(chapters)));
+        }
+        if self.reported.chapter_times != chapter_times {
+            self.reported.chapter_times.clone_from(&chapter_times);
+            self.chapter_times.fire(Some(Value::List(
+                chapter_times.into_iter().map(Value::Float).collect(),
+            )));
+        }
+    }
+
     /// Report where playback got to, as the share of the video's length the view keeps: once on
     /// the first frame it plays, then every five-second step, and once when it stops or ends. A
     /// player that has not started is not reported at zero, which reads as a video watched whole.
@@ -997,10 +1006,19 @@ impl Described for DeclaredVideo {
             self.player.set_markers(markers.as_deref());
             self.markers_text = markers;
         }
-        if let Some(duration) = duration {
-            self.player.set_duration_ms(seconds_to_ms(duration));
-        }
-        if source != self.source {
+        if source == self.source {
+            if let Some(duration) = duration {
+                self.player.set_duration_ms(seconds_to_ms(duration));
+            }
+            if let Some(position) = position {
+                // A view that declares the place it was just told is not moved back to it.
+                let at = seconds_to_ms(position);
+                let standing = self.player.position_ms();
+                if at.abs_diff(standing) > SEEK_TOLERANCE_MS {
+                    self.player.seek_to_ms(at);
+                }
+            }
+        } else {
             // Another quality of the same video opens where the playhead is; a first source opens
             // at the place the view says the person left off. A view that answers with another
             // address after a failure plays what it now names.
@@ -1012,6 +1030,9 @@ impl Described for DeclaredVideo {
                     });
                 }
                 self.player.open(Source::for_uri(address));
+                if let Some(duration) = duration {
+                    self.player.set_duration_ms(seconds_to_ms(duration));
+                }
                 if self.playing {
                     self.player.play();
                 }
@@ -1024,13 +1045,6 @@ impl Described for DeclaredVideo {
             self.source = source;
             self.reported = Reported::default();
             self.applied = Applied::default();
-        } else if let Some(position) = position {
-            // A view that declares the place it was just told is not moved back to it.
-            let at = seconds_to_ms(position);
-            let standing = self.player.position_ms();
-            if at.abs_diff(standing) > SEEK_TOLERANCE_MS {
-                self.player.seek_to_ms(at);
-            }
         }
         self.refresh_settings(
             rate.unwrap_or(f64::from(self.player.rate())),
@@ -1067,6 +1081,28 @@ mod tests {
     use crate::PlayerSettingControl;
 
     #[test]
+    fn waiting_for_the_first_frame_preserves_saved_metadata() {
+        use tilo_ui_base::component::Intent;
+        let queue = tilo_ui_base::Intents::default();
+        let listen = |name| Event::View(Intent::new(&queue, "clip", name));
+        let mut video = DeclaredVideo::new(VideoPlayerProps {
+            length: listen("length"),
+            audio_tracks: listen("audio"),
+            subtitle_tracks: listen("subtitles"),
+            chapters: listen("chapters"),
+            chapter_times: listen("times"),
+            ..VideoPlayerProps::default()
+        });
+        video.report();
+        assert!(queue.take().is_empty());
+        video.player.set_duration_ms(60_000);
+        video.report();
+        assert_eq!(queue.take()[0].value, Some(Value::Float(60.0)));
+        video.report();
+        assert!(queue.take().is_empty());
+    }
+
+    #[test]
     fn controls_follow_the_new_binding_and_unmute_restores_the_level() {
         use tilo_ui_base::component::Intent;
         let queue = tilo_ui_base::Intents::default();
@@ -1086,12 +1122,15 @@ mod tests {
         video.player.toggle_mute();
         video.player.play();
         video.report();
+        video.report_chapters(vec!["Pier".into()], vec![0.0]);
         let events = queue.take();
         assert!(events.iter().all(|event| event.key == "second"));
         for name in ["seek", "volume", "play", "times"] {
             assert!(events.iter().any(|event| event.event == name), "{events:?}");
         }
         video.set_props(props("second", true));
+        video.report_chapters(Vec::new(), Vec::new());
+        assert_eq!(queue.take()[0].value, Some(Value::List(Vec::new())));
         video.report();
         assert!(queue.take().is_empty());
         video.player.toggle_mute();
