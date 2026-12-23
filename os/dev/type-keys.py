@@ -52,9 +52,10 @@ def main():
             execute(stream, "qmp_capabilities")
             for keys in strokes:
                 # The guest keyboard needs distinct press and release reports.
-                # Allow the software-rendered greeter time to process each.
+                # Match vm.sh cmd_keys. QMP acknowledges enqueueing the key,
+                # not its delivery to the focused guest app.
                 execute(stream, "send-key", keys=keys, **{"hold-time": 20})
-                time.sleep(0.08)
+                time.sleep(0.12)
 
 
 if __name__ == "__main__":
