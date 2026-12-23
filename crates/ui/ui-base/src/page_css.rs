@@ -534,7 +534,8 @@ pub fn theme_css(theme: &Theme) -> String {
 pub const PAGE_CSS: &str = concat!(
     include_str!("slider.css"),
     include_str!("page.css"),
-    include_str!("switch.css")
+    include_str!("switch.css"),
+    include_str!("code_header.css")
 );
 
 /// Stylesheet for the unified semantic web component renderers (`impl WebRender for W` across
@@ -542,5 +543,6 @@ pub const PAGE_CSS: &str = concat!(
 pub const WEB_COMPONENTS_CSS: &str = concat!(
     include_str!("slider.css"),
     include_str!("web_components.css"),
-    include_str!("switch.css")
+    include_str!("switch.css"),
+    include_str!("code_header.css")
 );

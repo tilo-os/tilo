@@ -1,0 +1,25 @@
+.w-code-head { container: code-head / inline-size; }
+
+/* Keep the live confirmation in the accessibility tree when only the glyph fits. */
+@container code-head (width < 300px) {
+  .w-code-head .w-code-copy:has(> svg) {
+    width: 32px;
+    min-width: 0;
+    padding-inline: 0;
+    @media (pointer: coarse) { width: 44px; }
+    & > [role="status"] {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      clip-path: inset(50%);
+      overflow: hidden;
+      white-space: nowrap;
+    }
+  }
+  .w-code-head .w-code-lang {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+}

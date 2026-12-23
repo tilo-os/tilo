@@ -9491,6 +9491,7 @@ test('drawing grip captures beyond its bounds and discards a cancelled resize', 
   await tab.evaluate('window.pane.dispose()');
 });
 
+const codeHeaderCss = readFileSync(new URL('../../../../ui/ui-base/src/code_header.css', import.meta.url), 'utf8');
 const switchCss = readFileSync(new URL('../../../../ui/ui-base/src/switch.css', import.meta.url), 'utf8');
 const sliderCss = readFileSync(new URL('../../../../ui/ui-base/src/slider.css', import.meta.url), 'utf8');
 
@@ -10882,7 +10883,7 @@ async function hostedConversationFixture(t, options = {}) {
   const tab = await fixture(t, null, {}, options);
   const script = ['./reply-motion.mjs', './reading-copy.mjs', './pane-divider.mjs', './visible-viewport.mjs', './slider.mjs', '../../../tilo-runtime/src/device/keep/web/page/page.mjs']
     .map(path => readFileSync(new URL(path, import.meta.url), 'utf8')).join('\n');
-  const css = sliderCss + readFileSync(new URL('../../../../ui/ui-base/src/page.css', import.meta.url), 'utf8') + switchCss;
+  const css = sliderCss + readFileSync(new URL('../../../../ui/ui-base/src/page.css', import.meta.url), 'utf8') + switchCss + codeHeaderCss;
   await tab.evaluate(`(() => {
     window.hostedURL = URL.createObjectURL(new Blob([${JSON.stringify(script)}], {type:'text/javascript'}));
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
@@ -11415,7 +11416,7 @@ test('a selection keeps its controls in reach through scrolling, paging and chan
 });
 
 async function assistantReadingFixture(t, browserOptions) {
-  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8') + codeHeaderCss;
   const tab = await fixture(t, `
     export default function init() {}
     export function web_open_app() { return JSON.stringify({ok:true, handle:1, body:'<div></div>'}); }
@@ -11739,6 +11740,24 @@ test('a long reply keeps Copy with its sample and scrolls only genuinely wide ta
   assert.deepEqual(result,[true,true,true,'right',true,true,true,true,true,true,true]);
 });
 
+// A narrow split can coexist with a wide viewport. Exercise both on the same button.
+function codeHeaderFits(button) {
+  const head = button.parentElement;
+  const language = head.querySelector('.w-code-lang');
+  const status = button.querySelector('[role=status]');
+  const original = language.textContent;
+  language.textContent = 'JavaScript (React)';
+  head.style.width = '236px';
+  const compact = button.offsetWidth >= 44 && status.offsetWidth < 2 &&
+    language.clientWidth >= language.scrollWidth && language.clientHeight >= language.scrollHeight &&
+    head.scrollWidth <= head.clientWidth;
+  head.style.width = '420px';
+  const expanded = status.offsetWidth > 20 && language.clientWidth >= language.scrollWidth;
+  head.style.removeProperty('width');
+  language.textContent = original;
+  return compact && expanded;
+}
+
 test('a streaming reply copies its visible code once and only confirms successful writes', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
@@ -11787,7 +11806,8 @@ test('a streaming reply copies its visible code once and only confirms successfu
     const restored = pre.scrollLeft === 120 && wrap.getAttribute('aria-pressed') === 'false';
     show(source);
     const box = button.getBoundingClientRect();
-    const fits = box.height >= 44 && box.right <= innerWidth && box.left >= 0;
+    const fits = box.height >= 44 && box.right <= innerWidth && box.left >= 0 &&
+      (${codeHeaderFits})(button);
     button.focus();
     button.querySelector('svg').dispatchEvent(new MouseEvent('click', {bubbles:true}));
     const pending = button.textContent === 'Kopieren';
@@ -17825,7 +17845,7 @@ test('hosted code scrolls as one sample and copies only the current fence', asyn
     const rect = button.getBoundingClientRect();
     body.scrollLeft = 68;
     const fits = body.scrollLeft > 0 && button.getBoundingClientRect().x === rect.x &&
-      rect.right <= 320 && rect.height >= 44 && page.scrollWidth <= 320;
+      rect.right <= 320 && rect.height >= 44 && page.scrollWidth <= 320 && (${codeHeaderFits})(button);
     const writes = [], errors = [];
     let finish;
     Object.defineProperty(navigator, 'clipboard', {value:{writeText(value) {
