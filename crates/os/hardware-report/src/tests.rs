@@ -305,6 +305,8 @@ tilo_test_env::scenario! {
             ("armsom,sige7", "rk3588", "ArmSoM Sige7"),
             ("radxa,rock-5a", "rk3588s", "Radxa ROCK 5A"),
             ("radxa,rock-5b", "rk3588", "Radxa ROCK 5B"),
+            ("radxa,rock-5b-plus", "rk3588", "Radxa ROCK 5B+"),
+            ("radxa,rock-5t", "rk3588", "Radxa ROCK 5T"),
             ("radxa,rock-5c", "rk3588s", "Radxa ROCK 5C"),
             ("radxa,rock-5-itx", "rk3588", "Radxa ROCK 5 ITX"),
             ("friendlyarm,cm3588-nas", "rk3588", "FriendlyELEC CM3588 NAS"),

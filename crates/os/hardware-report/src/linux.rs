@@ -178,6 +178,8 @@ fn identify_platform(identity: &mut RawIdentity, compatible: &[u8]) {
             "armsom,sige7" => ("ArmSoM", "Sige7"),
             "radxa,rock-5a" => ("Radxa", "ROCK 5A"),
             "radxa,rock-5b" => ("Radxa", "ROCK 5B"),
+            "radxa,rock-5b-plus" => ("Radxa", "ROCK 5B+"),
+            "radxa,rock-5t" => ("Radxa", "ROCK 5T"),
             "radxa,rock-5c" => ("Radxa", "ROCK 5C"),
             "radxa,rock-5-itx" => ("Radxa", "ROCK 5 ITX"),
             "friendlyarm,cm3588-nas" => ("FriendlyELEC", "CM3588 NAS"),

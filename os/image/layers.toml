@@ -38,6 +38,8 @@ development_boards = [
   { name = "armsom-sige7", medium = "sd" },
   { name = "rock-5a", medium = "sd" },
   { name = "rock-5b", medium = "sd" },
+  { name = "rock-5b-plus", medium = "sd" },
+  { name = "rock-5t", medium = "sd" },
   { name = "rock-5c", medium = "sd" },
   { name = "rock-5-itx", medium = "sd" },
   { name = "cm3588-nas", medium = "sd" },

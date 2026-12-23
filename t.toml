@@ -8745,6 +8745,8 @@ board = [
   { board = "armsom-sige7", boot = "rockchip" },
   { board = "rock-5a", boot = "rockchip" },
   { board = "rock-5b", boot = "rockchip" },
+  { board = "rock-5b-plus", boot = "rock5b" },
+  { board = "rock-5t", boot = "rock5b" },
   { board = "rock-5c", boot = "rockchip" },
   { board = "rock-5-itx", boot = "rockchip" },
   { board = "cm3588-nas", boot = "rockchip" },
@@ -8761,6 +8763,12 @@ board = [
 when = { boot = "rockchip" }
 needs = ["image-rpms-aarch64", "rpm-snapshot-aarch64", "os-board-base-aarch64", "os-assets-boards", "signing-tools", "os-rockchip-loader-{board}"]
 env = { TILO_ROCKCHIP_LOADER = "/target/os/aarch64/loaders/{board}" }
+
+# SPL detects the 5B, 5B+ and 5T. Build their common loader once.
+[[check.matrix.set]]
+when = { boot = "rock5b" }
+needs = ["image-rpms-aarch64", "rpm-snapshot-aarch64", "os-board-base-aarch64", "os-assets-boards", "signing-tools", "os-rockchip-loader-rock-5b"]
+env = { TILO_ROCKCHIP_LOADER = "/target/os/aarch64/loaders/rock-5b" }
 
 # External development media for a Mac with a paired bootloader. These
 # need their own 16 KiB base and use the same board publisher as the SBCs.
@@ -8921,7 +8929,7 @@ outputs = ["/target/publish/os-board-sd/{board}/**"]
 timeout_secs = 1800
 default = false
 [check.matrix]
-board = ["orangepi-3b-v1-1", "orangepi-3b-v2-1", "orangepi-5", "orangepi-5-plus", "orangepi-5-max", "orangepi-5-ultra", "nanopi-r6c", "nanopi-r6s", "nanopc-t6", "nanopc-t6-lts", "odroid-m2", "armsom-sige7", "rock-5a", "rock-5b", "rock-5c", "rock-5-itx", "cm3588-nas", "coolpi-4b", "indiedroid-nova", "raspberry-pi-4b", "raspberry-pi-400", "raspberry-pi-cm4-io", "raspberry-pi-5", "raspberry-pi-5-d0"]
+board = ["orangepi-3b-v1-1", "orangepi-3b-v2-1", "orangepi-5", "orangepi-5-plus", "orangepi-5-max", "orangepi-5-ultra", "nanopi-r6c", "nanopi-r6s", "nanopc-t6", "nanopc-t6-lts", "odroid-m2", "armsom-sige7", "rock-5a", "rock-5b", "rock-5b-plus", "rock-5t", "rock-5c", "rock-5-itx", "cm3588-nas", "coolpi-4b", "indiedroid-nova", "raspberry-pi-4b", "raspberry-pi-400", "raspberry-pi-cm4-io", "raspberry-pi-5", "raspberry-pi-5-d0"]
 
 [[check]]
 name = "sign-dev-os-board-{board}"

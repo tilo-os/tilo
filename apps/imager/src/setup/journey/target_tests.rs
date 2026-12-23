@@ -658,6 +658,8 @@ tilo_test_env::scenario! {
             "armsom,sige7",
             "radxa,rock-5a",
             "radxa,rock-5b",
+            "radxa,rock-5b-plus",
+            "radxa,rock-5t",
             "radxa,rock-5c",
             "radxa,rock-5-itx",
             "friendlyarm,cm3588-nas",

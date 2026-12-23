@@ -30,6 +30,8 @@ suffix changes which boot files you need.
 | ArmSoM Sige7 | `t outputs os-board-sd-armsom-sige7 --to ./armsom-sige7` |
 | Radxa ROCK 5A | `t outputs os-board-sd-rock-5a --to ./rock-5a` |
 | Radxa ROCK 5B | `t outputs os-board-sd-rock-5b --to ./rock-5b` |
+| Radxa ROCK 5B+ | `t outputs os-board-sd-rock-5b-plus --to ./rock-5b-plus` |
+| Radxa ROCK 5T | `t outputs os-board-sd-rock-5t --to ./rock-5t` |
 | Radxa ROCK 5C | `t outputs os-board-sd-rock-5c --to ./rock-5c` |
 | Radxa ROCK 5 ITX | `t outputs os-board-sd-rock-5-itx --to ./rock-5-itx` |
 | FriendlyELEC CM3588 NAS | `t outputs os-board-sd-cm3588-nas --to ./cm3588-nas` |

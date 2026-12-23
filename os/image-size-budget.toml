@@ -100,6 +100,12 @@ usr_bytes = 8_800_000_000
 [flavour.board-rock-5b]
 usr_bytes = 8_800_000_000
 
+[flavour.board-rock-5b-plus]
+usr_bytes = 8_800_000_000
+
+[flavour.board-rock-5t]
+usr_bytes = 8_800_000_000
+
 [flavour.board-rock-5c]
 usr_bytes = 8_800_000_000
 
