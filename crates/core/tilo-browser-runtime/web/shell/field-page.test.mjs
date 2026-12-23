@@ -5228,7 +5228,7 @@ test('first dock lift reads each resting slot once and follows a real resize', a
   await tab.evaluate('pane.dispose()');
 });
 
-test('dock lift and return ease into motion equally at 60 and 120 Hz', async t => {
+test('dock lift and return ease into motion equally at 60, 120 and 240 Hz', async t => {
   const tab = await dockFixture(t);
   const samples = await tab.evaluate(`(() => {
     const lane = document.querySelector('.w-drag-run');
@@ -5262,7 +5262,7 @@ test('dock lift and return ease into motion equally at 60 and 120 Hz', async t =
       return widths;
     };
     try {
-      return [60,120].map(hz => [false,true].flatMap(late =>
+      return [60,120,240].map(hz => [false,true].flatMap(late =>
         [sample('pointerover',hz,late), sample('pointerout',hz,late)]));
     } finally {
       delete performance.now;
@@ -5279,7 +5279,10 @@ test('dock lift and return ease into motion equally at 60 and 120 Hz', async t =
     assert.ok(progress[3] > .7 && progress[8] > .98, 'settles promptly');
     for (let i = 1; i < widths.length; i++) {
       assert.ok(progress[i] >= progress[i-1], 'no overshoot');
-      assert.ok(Math.abs(widths[i] - samples[1][index][i]) < .1, 'same position at equal time');
+      for (const rate of samples.slice(1)) {
+        assert.ok(Math.abs(widths[i] - rate[index][i]) < .1, 'same position at equal time');
+        if (i === widths.length - 1) assert.equal(rate[index][i], widths[i], 'same settled width');
+      }
     }
   }
 });

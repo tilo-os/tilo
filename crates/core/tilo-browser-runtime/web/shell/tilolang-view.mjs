@@ -6514,7 +6514,12 @@ function dockMotion(surface, followDock) {
     }
     // A shell patch replaces inline styles. Reapply a held wave without
     // advancing it or remeasuring the handle under the pointer.
-    function applyWave(restore, tracking) {
+    function applyWave(restore, tracking, moving = false) {
+      // Compare with the last paint, never with the previous spring sample.
+      // Tiny changes accumulate until visible. Always land exactly at rest.
+      const tolerance = moving ? .09 / win.devicePixelRatio : 0;
+      const changed = (last, next, span) => restore || (last !== next &&
+        (!last || !next || Math.abs(next - last) * span >= tolerance));
       let lighting = false;
       const {body, size, scale, vertical, items, wave:{room,offset,extraSpace,pack}} = geometry;
       if (body) {
@@ -6554,7 +6559,7 @@ function dockMotion(surface, followDock) {
           else layer.style.removeProperty('--dock-pack');
           item.lastPack = item.pack;
         }
-        if (restore || item.lastShift !== shift) {
+        if (changed(item.lastShift, shift, 1)) {
           if (geometry.local && !shift) layer.style.removeProperty('--dock-shift');
           else {
             const percent = extent ? shift / extent * 100 : 0;
@@ -6562,7 +6567,7 @@ function dockMotion(surface, followDock) {
           }
           item.lastShift = shift;
         }
-        if (restore || item.lastLift !== lift) {
+        if (changed(item.lastLift, lift, extent)) {
           if (geometry.local && !lift) layer.style.removeProperty('--dock-lift');
           else layer.style.setProperty('--dock-lift', lift.toFixed(4));
           item.lastLift = lift;
@@ -6819,7 +6824,7 @@ function dockMotion(surface, followDock) {
         renderHint(tracked, offset);
       } else if (active === wave && hint.isConnected && !hintFrame) placeHint(tracked, offset);
       geometry.wave = {room, offset, extraSpace, pack: strength * squeeze};
-      if (applyWave(false, tracking)) moving = true;
+      if (applyWave(false, tracking, moving || strength !== goal)) moving = true;
       followDock(run);
       if (strength !== goal || moving) schedule();
       else {
@@ -6883,7 +6888,7 @@ function dockMotion(surface, followDock) {
       const delta = at - item.center - shift;
       // A raised slot also receives events in its transparent gutter.
       // Only catch the visible face, so crossing the gap remains fluid.
-      const face = (item.extent - item.inset) * (1 + item.lift);
+      const face = (item.extent - item.inset) * (1 + item.lastLift);
       if (delta * shift <= 0 || Math.abs(delta) > face / 2) return;
       const overhang = Math.max(0, Math.abs(at - item.center) - item.extent / 2);
       next.bias = item.center - at;
