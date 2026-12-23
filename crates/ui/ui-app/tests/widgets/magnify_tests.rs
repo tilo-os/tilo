@@ -181,28 +181,80 @@ fn a_short_control_names_itself_above_the_raised_dock() {
     assert!(tiles["grip"].x0 <= chip.center().x && chip.center().x <= tiles["grip"].x1);
 }
 
-#[test]
-fn a_sweep_between_shortcuts_keeps_the_shelf_length_steady() {
+fn centered_shelf(zoom: f64) -> Driver {
     use tilo_ui_app::widget::arrange::{Align, Distribute, Row as Shelf};
 
-    for zoom in [0.65, 0.95, 1.5] {
-        let row = scaled_dock(zoom, 6, Some(1.4))
-            .no_wrap()
-            .with_align_items(taffy::AlignItems::FlexEnd);
-        let root = Shelf::row()
-            .fill_width()
-            .distribute(Distribute::Center)
-            .align(Align::End)
-            .push(Box::new(bottom_shelf(Box::new(row))));
-        let mut driver = Driver::for_root(
-            tilo_ui_app::State::new(),
-            root,
-            (760, 240),
-            Theme::dark().with_reduce_motion(false),
-        );
-        driver.relayout();
-        driver.hover_at(4.0, 4.0);
+    let row = scaled_dock(zoom, 6, Some(1.4))
+        .no_wrap()
+        .with_align_items(taffy::AlignItems::FlexEnd);
+    let root = Shelf::row()
+        .fill_width()
+        .distribute(Distribute::Center)
+        .align(Align::End)
+        .push(Box::new(bottom_shelf(Box::new(row))));
+    let mut driver = Driver::for_root(
+        tilo_ui_app::State::new(),
+        root,
+        (760, 240),
+        Theme::dark().with_reduce_motion(false),
+    );
+    driver.relayout();
+    driver.hover_at(4.0, 4.0);
+    assert!(settle(&mut driver, &mut Vec::new()));
+    driver
+}
+
+#[test]
+fn a_moving_wave_hands_off_the_lift_on_the_same_frame() {
+    use tilo_process_services::time::testing::with_monotonic_time;
+
+    for hz in [60, 120] {
+        let mut driver = centered_shelf(1.5);
+        let rest = driver.targets();
+        let start = rest["t1"].center();
+        let end = rest["t4"].center();
+        driver.hover_at(start.x, start.y);
         assert!(settle(&mut driver, &mut Vec::new()));
+        let now = Instant::now();
+        let steps = hz * 3 / 10;
+        let mut outward = Vec::new();
+        for (frame, step) in (0..=steps).chain((0..steps).rev()).enumerate() {
+            let point = start.lerp(end, f64::from(step) / f64::from(steps));
+            let elapsed = Duration::from_secs_f64(frame as f64 / f64::from(hz));
+            let tiles = with_monotonic_time(now + elapsed, || {
+                driver.hover_at(point.x, point.y);
+                driver.poll_frame().unwrap();
+                driver.targets()
+            });
+            let span = tiles["t5"].x1 - tiles["t0"].x0;
+            let sizes = ["t1", "t2", "t3", "t4"].map(|key| tiles[key].width());
+            if frame == 0 {
+                assert!(sizes[0] > 2.0 * rest["t1"].width());
+            } else {
+                let (first, _): &(f64, [f64; 4]) = &outward[0];
+                assert!(
+                    (span - first).abs() <= 2.0,
+                    "{hz} Hz frame {frame}: {span} vs {first}"
+                );
+            }
+            if step as usize == frame {
+                outward.push((span, sizes));
+            } else {
+                for (size, earlier) in sizes.into_iter().zip(outward[step as usize].1) {
+                    assert!(
+                        (size - earlier).abs() <= 2.0,
+                        "{hz} Hz frame {frame}: {size} vs {earlier}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_sweep_between_shortcuts_keeps_the_shelf_length_steady() {
+    for zoom in [0.65, 0.95, 1.5] {
+        let mut driver = centered_shelf(zoom);
         let rest = driver.targets();
         let start = rest["t2"].center();
         let end = rest["t3"].center();

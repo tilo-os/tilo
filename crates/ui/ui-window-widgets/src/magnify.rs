@@ -34,6 +34,8 @@ pub(crate) struct RunLayout {
     pub focus: Option<Point>,
     /// Signed displacement of the wave on either side of the pointed tile.
     pub skew: f64,
+    /// Pointer travel within the band, shared by all the tiles on this frame.
+    pub travel: f64,
 }
 
 thread_local! {
@@ -49,6 +51,7 @@ thread_local! {
         held: false,
         focus: None,
         skew: 0.0,
+        travel: 0.0,
     }) };
 }
 
@@ -458,6 +461,7 @@ impl RunLayout {
         margin: Rect,
         edge: ChromeEdge,
     ) -> Self {
+        let mut travel = 0.0;
         let focus = if reserve && tilo_ui_base::focus_visible::navigating() {
             // Forget the old correction but keep the parked pointer. A
             // small nudge resumes its wave. A jump picks the face the
@@ -471,7 +475,23 @@ impl RunLayout {
             };
             focus
         } else if reserve {
-            pointer.aim(shelf, edge, margin)
+            let previous = pointer.last;
+            let aim = pointer.aim(shelf, edge, margin);
+            if let Some((from, to)) = previous.zip(pointer.last)
+                && from != to
+                && shelf.get_rect().contains(from)
+                && shelf.get_rect().contains(to)
+            {
+                let delta = to - from;
+                let (along, across) = match edge {
+                    ChromeEdge::Top | ChromeEdge::Bottom => (delta.x, delta.y),
+                    ChromeEdge::Leading | ChromeEdge::Trailing => (delta.y, delta.x),
+                };
+                if along.abs() > across.abs() {
+                    travel = along.abs();
+                }
+            }
+            aim
         } else {
             None
         };
@@ -479,6 +499,7 @@ impl RunLayout {
             held: reserve && shelf.has_held_press(),
             focus,
             skew: pointer.skew,
+            travel,
             ..RUN.get()
         }
     }
@@ -503,11 +524,11 @@ fn falloff(distance: f64) -> f64 {
 // Follow the hand immediately on small steps. When the face itself
 // moves under a still pointer, carry only the change in aim. Reapplying
 // the entire remaining distance would speed up the motion on fast displays.
-fn direct_step(step: f64, remaining: f64, range: f64) -> f64 {
+fn direct_step(step: f64, remaining: f64, fraction: f64) -> f64 {
     if step * remaining <= 0.0 {
         return 0.0;
     }
-    let direct = falloff((step.abs() / range - 0.16) / 0.34);
+    let direct = falloff((fraction - 0.16) / 0.34);
     step.signum() * step.abs().min(remaining.abs()) * direct
 }
 
@@ -745,7 +766,7 @@ impl Magnify {
                 self.light.snap(goal);
             } else if (self.light.target() - goal).abs() > f64::EPSILON {
                 let step = goal - self.light.target();
-                let shift = direct_step(step, goal - self.light.get(now), 1.0);
+                let shift = direct_step(step, goal - self.light.get(now), step.abs());
                 self.light.shift_by(shift);
                 self.light.follow_hover(
                     self.painted_light,
@@ -1031,7 +1052,13 @@ impl Magnify {
         if jumping && previous == 0.0 && self.applied > 0.0 {
             self.extra.snap(self.applied);
         }
-        if !jumping && target > 0.0 && previous > 0.0 && !timing.is_instant() {
+        // When the wave reaches a new tile, its first increment and the
+        // outgoing tile's last decrement belong to the same input frame.
+        // Waiting for a spring on just one side makes the tray breathe.
+        let travel = RUN.get().travel;
+        let pitch = self.rest_extent() + self.slot_gap;
+        let sweeping = self.run_growth > 0.0 && travel > 0.0 && travel < pitch * 0.5;
+        if !jumping && (sweeping || (target > 0.0 && previous > 0.0)) && !timing.is_instant() {
             // A spring alone still shows the previous pointer position on
             // the frame that retargets it. Carry nearby movement into this
             // frame, leaving the remaining travel and reversals to the
@@ -1039,7 +1066,15 @@ impl Magnify {
             // the full animation.
             let step = target - previous;
             let remaining = target - self.extra.get(now);
-            self.extra.shift_by(direct_step(step, remaining, self.zoom));
+            // Use the same fraction of a slot for both sides of a handoff.
+            // At high zoom the steep side of the curve can change twice
+            // as fast as the hand, even during a steady sweep.
+            let fraction = if sweeping {
+                travel / pitch
+            } else {
+                step.abs() / self.zoom
+            };
+            self.extra.shift_by(direct_step(step, remaining, fraction));
         }
         self.extra.follow_hover(self.applied, target, timing, now);
         let scale = self.extra.get(now);
