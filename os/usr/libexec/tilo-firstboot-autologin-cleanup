@@ -41,17 +41,25 @@ install -m 0644 "$BASE_CONFIG" "$tmp"
 # The target config was labelled before first boot, so use it as the SELinux
 # reference instead of inheriting a temporary-file context from /etc/greetd.
 chcon --reference="$CONFIG" "$tmp"
-pid=$(timeout 2s systemctl show --property=MainPID --value greetd.service) || pid=
-if [[ $pid =~ ^[1-9][0-9]*$ ]]; then
-  socket="/run/greetd-$pid.sock"
-  deadline=$((SECONDS + 10))
-  while [[ ! -S $socket && -d /proc/$pid && $SECONDS -lt $deadline ]]; do
-    sleep 0.05
+
+# /run is fresh on every boot. Even if greetd has already restarted, a
+# socket there means an instance read this boot's config. The unit denies
+# network-io, including the Unix socket systemctl needs to query MainPID.
+greetd_ready() {
+  local socket
+  for socket in /run/greetd-[0-9]*.sock; do
+    [[ -S $socket ]] && return 0
   done
-fi
-if [[ ! -S ${socket:-} ]]; then
-  echo "tilo-firstboot-autologin-cleanup: greetd did not signal readiness, expiring the handoff" >&2
-fi
+  return 1
+}
+
+deadline=$((SECONDS + 10))
+until greetd_ready; do
+  if (( SECONDS >= deadline )) || ! sleep 0.05; then
+    echo "tilo-firstboot-autologin-cleanup: greetd did not signal readiness, expiring the handoff" >&2
+    break
+  fi
+done
 mv -f -- "$tmp" "$CONFIG"
 trap - EXIT
 sync -f "$CONFIG" 2>/dev/null || sync
