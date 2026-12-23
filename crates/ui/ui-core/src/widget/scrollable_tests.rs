@@ -1309,6 +1309,42 @@ fn a_scroll_keeps_the_named_descendant_in_view() {
 }
 
 #[test]
+fn the_compact_strip_rail_drags_from_the_first_shortcut_to_the_last_on_both_axes() {
+    for axis in [ScrollAxis::Horizontal, ScrollAxis::Vertical] {
+        let mut strip = Scrollable::new(axis);
+        strip.strip = true;
+        strip.bar_margin = 0.0;
+        strip.rect = Rect::new(0.0, 0.0, 360.0, 360.0);
+        strip.set_viewport_size(360.0, 360.0);
+        strip.set_content_size(1440.0, 1440.0);
+        let horizontal = matches!(axis, ScrollAxis::Horizontal);
+        let start = strip.thumb_rect(axis).expect("overflow marker").center();
+        let move_to = |along| {
+            if horizontal {
+                cursor_moved(along, start.y)
+            } else {
+                cursor_moved(start.x, along)
+            }
+        };
+        let first = if horizontal { start.x } else { start.y };
+        assert!(
+            first > 72.0 && first < 180.0,
+            "marker clear of the outer shortcuts"
+        );
+        dispatch(&mut strip, &cursor_moved(start.x, start.y));
+        assert!(dispatch(&mut strip, &mouse(ElementState::Pressed)));
+        dispatch(&mut strip, &move_to(180.0));
+        assert!((strip.offset_along_axis() - 540.0).abs() < 1.0);
+        dispatch(&mut strip, &move_to(360.0 - first));
+        dispatch(&mut strip, &mouse(ElementState::Released));
+        assert!((strip.offset_along_axis() - 1080.0).abs() < 1.0);
+        strip.overlay = false;
+        let end = strip.thumb_rect(axis).expect("persistent thumb").center();
+        assert!(if horizontal { end.x } else { end.y } > 288.0);
+    }
+}
+
+#[test]
 fn a_shorter_strip_reveals_the_selected_shortcut_then_allows_manual_scrolling() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut row = tilo_ui_controls::widget::Row::new().no_wrap();

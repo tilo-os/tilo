@@ -1523,6 +1523,16 @@ fn a_crowded_dock_opens_around_the_hovered_tile_without_scrolling() {
         driver.relayout();
         driver.hover_at(4.0, 4.0);
         assert!(settle(&mut driver, &mut Vec::new()));
+        let axis = if side {
+            ScrollAxis::Vertical
+        } else {
+            ScrollAxis::Horizontal
+        };
+        let marker = driver
+            .widget_mut::<Scrollable>()
+            .unwrap()
+            .thumb_rect(axis)
+            .expect("overflow marker");
         let rest = driver.targets()["t2"];
         let point = rest.center();
         driver.hover_at(point.x, point.y);
@@ -1555,6 +1565,11 @@ fn a_crowded_dock_opens_around_the_hovered_tile_without_scrolling() {
             assert!(chip.y1 <= grown.y0, "label over the shelf: {chip:?}");
         }
         let lane = driver.widget_mut::<Scrollable>().unwrap();
+        let raised = lane.thumb_rect(axis).expect("overflow marker during hover");
+        assert!(
+            (along(raised) - along(marker)).abs() < 0.5,
+            "the indicator moved without scrolling: {marker:?} -> {raised:?}"
+        );
         assert_eq!((lane.offset_x(), lane.offset_y()), (0.0, 0.0));
         if side {
             assert!(lane.content_viewport_rect().y1 <= 300.0);

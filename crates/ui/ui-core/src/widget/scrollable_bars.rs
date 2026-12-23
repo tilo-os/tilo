@@ -7,6 +7,7 @@ use super::{
     ScrollAxis, Scrollable, deadline_after, f32_of_f64,
 };
 use crate::color_compat::ColorCompat;
+use tilo_ui_base::scroll::scrollbar;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::ScrollMetrics;
 use vello::Scene;
@@ -17,13 +18,51 @@ impl Scrollable {
         self.show_scrollbar
             && self.axis_has_vertical()
             && self.effective_viewport_h() > 0.0
-            && self.content_h > self.effective_viewport_h() + FIT_EPS
+            && self.bar_span(true) > self.effective_viewport_h() + FIT_EPS
     }
     pub(super) fn hbar_active(&self) -> bool {
         self.show_scrollbar
             && self.axis_has_horizontal()
             && self.viewport_w > 0.0
-            && self.content_w > self.viewport_w + FIT_EPS
+            && self.bar_span(false) > self.viewport_w + FIT_EPS
+    }
+
+    // Magnification adds visual overhang, not scrollable shortcuts. The
+    // thumb and its drag mapping follow the resting run throughout the wave.
+    fn bar_span(&self, vertical: bool) -> f32 {
+        if self.strip && self.strip_rest > 0.0 && vertical != self.horizontal_strip() {
+            self.strip_rest
+        } else if vertical {
+            self.content_h
+        } else {
+            self.content_w
+        }
+    }
+
+    fn compact_track(&self) -> bool {
+        self.strip && self.overlay && self.bar_margin == 0.0
+    }
+
+    // Centre a short position rail under a strip, as on the web. Leave
+    // enough travel to drag even the minimum thumb on a narrow surface.
+    // Use the same bounds for painting, hover, paging and pointer capture.
+    fn track_bounds(&self, track: Rect, vertical: bool) -> Rect {
+        let track = self.corners.clear(track, vertical);
+        if !self.compact_track() {
+            return track;
+        }
+        let span = if vertical {
+            track.height()
+        } else {
+            track.width()
+        };
+        let length = (span * 0.45).clamp(3.0 * MIN_THUMB_LEN, 180.0);
+        let inset = ((span - length) * 0.5).max(0.0);
+        if vertical {
+            Rect::new(track.x0, track.y0 + inset, track.x1, track.y1 - inset)
+        } else {
+            Rect::new(track.x0 + inset, track.y0, track.x1 - inset, track.y1)
+        }
     }
 
     pub(super) fn vertical_track(&self) -> Option<Rect> {
@@ -38,7 +77,7 @@ impl Scrollable {
         if self.hbar_active() {
             y1 -= thickness + margin;
         }
-        let track = self.corners.clear(Rect::new(x0, y0, x1, y1), true);
+        let track = self.track_bounds(Rect::new(x0, y0, x1, y1), true);
         if track.height() <= MIN_THUMB_LEN.min(1.0) {
             return None;
         }
@@ -57,7 +96,7 @@ impl Scrollable {
         if self.vbar_active() {
             x1 -= thickness + margin;
         }
-        let track = self.corners.clear(Rect::new(x0, y0, x1, y1), false);
+        let track = self.track_bounds(Rect::new(x0, y0, x1, y1), false);
         if track.width() <= MIN_THUMB_LEN.min(1.0) {
             return None;
         }
@@ -66,14 +105,14 @@ impl Scrollable {
 
     pub(super) fn v_metrics(&self) -> ScrollMetrics {
         ScrollMetrics::new(
-            f64::from(self.content_h),
+            f64::from(self.bar_span(true)),
             f64::from(self.effective_viewport_h()),
             f64::from(self.offset_y),
         )
     }
     pub(super) fn h_metrics(&self) -> ScrollMetrics {
         ScrollMetrics::new(
-            f64::from(self.content_w),
+            f64::from(self.bar_span(false)),
             f64::from(self.viewport_w),
             f64::from(self.offset_x),
         )
@@ -359,9 +398,15 @@ impl Scrollable {
                 || self.pointer_near_bar[index]
                 || self.hold.is_some_and(|hold| hold.vertical == vertical);
             let progress = reveal.progress(theme, near);
-            if progress > 0.0 {
-                let track_color = tilo_ui_base::scroll::scrollbar::track_color(theme)
-                    .with_alpha_factor(opacity * f32_of_f64(progress));
+            let compact = self.compact_track();
+            if compact || progress > 0.0 {
+                let (track, strength) = if compact {
+                    // Even at rest the rail shows how far the strip continues.
+                    (scrollbar::strip_thumb_face(track, vertical, progress), 1.0)
+                } else {
+                    (track, opacity * f32_of_f64(progress))
+                };
+                let track_color = scrollbar::track_color(theme).with_alpha_factor(strength);
                 scene.fill(
                     vello::peniko::Fill::NonZero,
                     transform,
@@ -370,14 +415,14 @@ impl Scrollable {
                     &RoundedRect::from_rect(track, self.bar_thickness / 2.0),
                 );
             }
-            let thumb = if self.strip && self.overlay {
-                tilo_ui_base::scroll::scrollbar::strip_thumb_face(thumb, vertical, progress)
+            let thumb = if compact {
+                scrollbar::strip_thumb_face(thumb, vertical, progress)
             } else {
-                tilo_ui_base::scroll::scrollbar::thumb_face(thumb, vertical, progress)
+                scrollbar::thumb_face(thumb, vertical, progress)
             };
             let radius = thumb.width().min(thumb.height()) / 2.0;
-            let color = tilo_ui_base::scroll::scrollbar::thumb_color(theme, active || self.focused)
-                .with_alpha_factor(opacity);
+            let color =
+                scrollbar::thumb_color(theme, active || self.focused).with_alpha_factor(opacity);
             scene.fill(
                 vello::peniko::Fill::NonZero,
                 transform,

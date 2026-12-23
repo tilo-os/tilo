@@ -786,7 +786,6 @@ impl Scrollable {
         };
         self.strip_lift = (self.magnification() - 1.0).max(0.0);
         if self.strip_lift <= 1e-4 {
-            self.strip_rest = length;
             self.strip_balance = 0.5;
             return;
         }
@@ -2287,12 +2286,6 @@ impl Widget for Scrollable {
         let previous_offset = (self.offset_x, self.offset_y);
         let placing_again = tilo_ui_base::widget::placing_again(taffy);
         self.balance_strip();
-        // A selected tile can move out of reach as the shelf narrows or
-        // its resting buttons grow (for example when switching to touch).
-        // Ignore hover magnification and leave manual scrolling alone.
-        if self.strip && (narrower || self.strip_rest > previous_rest + FIT_EPS) {
-            self.kept = None;
-        }
         self.strip_span = self.magnified_span(taffy);
         // Content placed below knows what this view shows of it
         // (`widget::layout_clip`), so a long collection lays out only that.
@@ -2333,6 +2326,21 @@ impl Widget for Scrollable {
                     self.content_w = self.walked_w;
                 }
             }
+        }
+        // The last child can extend past the flex wrapper. Remember the
+        // measured extent so the next hover uses the same scroll range.
+        if self.strip && self.strip_lift <= 1e-4 {
+            self.strip_rest = if self.horizontal_strip() {
+                self.content_w
+            } else {
+                self.content_h
+            };
+        }
+        // A selected tile can move out of reach as the shelf narrows or
+        // its resting buttons grow (for example when switching to touch).
+        // Ignore hover magnification and leave manual scrolling alone.
+        if self.strip && (narrower || self.strip_rest > previous_rest + FIT_EPS) {
+            self.kept = None;
         }
         if at_end {
             self.offset_y = self.max_offset_y();
