@@ -29,9 +29,9 @@ use ui::vello::kurbo::Rect;
 
 use crate::shell_staged::{SHELL, StagedWindow, ada};
 
-/// The scenario staged here: a window of three notes, the first in front.
+/// The scenario staged here: a window of three searches, the first in front.
 const SCENARIO: &str = "a window of several searches";
-/// The strip that window is, as the scenario names it: the row's strip named "Notes".
+/// The strip that window is, as the scenario names it: the row's strip named "Searches".
 const STRIP: &str = "s-r-Main-Searches";
 
 const WINDOW: (u32, u32) = (1280, 800);
@@ -851,16 +851,22 @@ fn the_midpoint_of_a_tab_swap_in_both_themes() {
         );
         let first = shown_pixels(&window, &mut canvas);
         let bar_old = bar_tabs(&window);
-        window
-            .harness
-            .render_png(&out.join(format!("{name}-old.png")));
+        let save = |stage: &str, pixels: &[u8]| {
+            image::save_buffer(
+                out.join(format!("{name}-{stage}.png")),
+                pixels,
+                WINDOW.0,
+                WINDOW.1,
+                image::ColorType::Rgba8,
+            )
+            .expect("save the sampled tab frame");
+        };
+        save("old", &first);
         choose(&mut window, start, "p-1");
         settle(&mut window);
         let second = shown_pixels(&window, &mut canvas);
         let bar_new = bar_tabs(&window);
-        window
-            .harness
-            .render_png(&out.join(format!("{name}-new.png")));
+        save("new", &second);
         let content = changed_content(&first, &second, body);
         assert!(
             content.len() > 1_000,
@@ -927,7 +933,6 @@ fn the_midpoint_of_a_tab_swap_in_both_themes() {
             .take_view_failures();
         assert!(failed.is_empty(), "a view failed: {failed:?}");
         let strength = |frame: &[u8]| old_strength(frame, &second, &first, &content);
-        let path = out.join(format!("{name}-mid.png"));
         let mut best: Option<(f64, Vec<u8>)> = None;
         let mut best_row: Option<f64> = None;
         let mut seen = Vec::new();
@@ -956,8 +961,6 @@ fn the_midpoint_of_a_tab_swap_in_both_themes() {
                 .as_ref()
                 .is_none_or(|(closest, _)| (incoming - 0.5).abs() < (closest - 0.5).abs())
             {
-                // The frame this draw left is the scene, so it is the capture.
-                window.harness.render_png(&path);
                 best_row = row_progress(&window, back + MIDDLE * step);
                 best = Some((incoming, frame));
             }
@@ -966,6 +969,9 @@ fn the_midpoint_of_a_tab_swap_in_both_themes() {
             }
         }
         let (there, capture) = best.expect("frames of the way back");
+        // Save exactly the pixels checked below. Rendering every candidate again
+        // would start a fresh GPU renderer at each half-millisecond step.
+        save("mid", &capture);
         assert!(
             (0.2..=0.8).contains(&there),
             "the capture stands mid-fade, the page coming in about half drawn: {there:.2}, of \
@@ -1005,13 +1011,29 @@ fn the_midpoint_of_a_tab_swap_in_both_themes() {
             None
         };
         let lerp = |was: f64, now: f64, t: f64| was + (now - was) * t;
+        // Skip the magnifier so its edge cannot stand in for moving title ink.
+        let title_inset = 30.0;
         let ink_old: Vec<Option<f64>> = bar_old
             .iter()
-            .map(|r| ink_in(&first, (r.x0 + 8.0) as u32, (r.x1 - 8.0) as u32, ground))
+            .map(|r| {
+                ink_in(
+                    &first,
+                    (r.x0 + title_inset) as u32,
+                    (r.x1 - 8.0) as u32,
+                    ground,
+                )
+            })
             .collect();
         let ink_new: Vec<Option<f64>> = bar_new
             .iter()
-            .map(|r| ink_in(&second, (r.x0 + 8.0) as u32, (r.x1 - 8.0) as u32, ground))
+            .map(|r| {
+                ink_in(
+                    &second,
+                    (r.x0 + title_inset) as u32,
+                    (r.x1 - 8.0) as u32,
+                    ground,
+                )
+            })
             .collect();
         // Read the motion clock independently from the pixels, then check the
         // leading ink of each moving title against the same eased path.
@@ -1208,6 +1230,30 @@ fn reduced_motion_swaps_the_tabs_in_one_frame() {
             at + 7,
             content.len()
         );
+    }
+}
+
+#[test]
+fn a_late_clock_reading_leaves_the_search_tabs_in_place_and_the_desktop_idle() {
+    let mut window = staged(true);
+    come_to_rest(&mut window);
+    let tabs = bar_tabs(&window);
+    assert_eq!(tabs.len(), 3);
+    let host = window.instance.host().unwrap();
+    for clock in ["9:59 AM", "10:00 AM", "", "10:01 AM"] {
+        crate::fixtures::set_reading(
+            &host,
+            "session:time",
+            &serde_json::json!({"clock": clock, "clock_widest": "12:58 PM"}),
+        );
+        window.exchange();
+        come_to_rest(&mut window);
+        assert_eq!(bar_tabs(&window), tabs);
+        if clock.is_empty() {
+            assert!(!window.shows("10:00 AM"));
+        } else {
+            assert!(window.shows(clock), "the new minute is visible");
+        }
     }
 }
 

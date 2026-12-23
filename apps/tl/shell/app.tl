@@ -172,14 +172,16 @@ fn shown_style() -> Text {
 /// shell's live pill shows with what it reads now. Its room is the widest minute in the person's
 /// style and language, so the bar beside it never moves as the clock ticks.
 view clock(compact: Bool) {
-    // A compact bar has the fewest pixels to spend, and its time reads at the size its parts do.
-    ui.Text(
-        device.time.clock,
-        role: if compact { .label } else { .subheading },
-        numeric: true,
-        lines: 1,
-        reserve: device.time.clock_widest,
-    )
+    // Until the first minute arrives there is no label to measure or paint.
+    if device.time.clock != "" {
+        ui.Text(
+            device.time.clock,
+            role: if compact { .label } else { .subheading },
+            numeric: true,
+            lines: 1,
+            reserve: device.time.clock_widest,
+        )
+    }
 }
 
 /// The top bar: the parts the person put on it, in their order, each a view of its own, so a change

@@ -913,7 +913,12 @@ view strip_tabs(a: Layout, s: LayoutStrip, in_front: Bool, placed: List<LayoutPl
                 }
             } else if let q = a.queries.find(q -> q.key == p.key and q.text != "") {
                 // A narrow pill must distinguish searches before it runs out of room.
-                ui.TabItem(the_place(p.key), title: q.text, name: place_own_title(p))
+                ui.TabItem(
+                    the_place(p.key),
+                    title: q.text,
+                    name: place_own_title(p),
+                    icon: if not space.compact { .search },
+                )
             } else {
                 ui.TabItem(the_place(p.key), title: place_own_title(p))
             }
