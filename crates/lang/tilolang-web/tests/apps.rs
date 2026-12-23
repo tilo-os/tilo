@@ -1172,8 +1172,15 @@ fn document_toolbar_menus_reach_their_choices() {
             .expect("document with menu")
             .split("<button ")
             .filter_map(|part| part.split_once("</button>").map(|(button, _)| button))
-            .find(|tag| tag.contains(r#"role="menuitem""#) && tag.contains(&format!(">{choice}<")))
+            .find(|tag| tag.contains(&format!(">{choice}<")))
             .expect("toolbar menu option");
+        if app == "word-processor" {
+            assert!(item.contains(r#"role="menuitemcheckbox""#));
+            assert!(item.contains(r#"aria-checked="false""#));
+        } else {
+            assert!(item.contains(r#"role="menuitem""#));
+            assert!(!item.contains("aria-checked"));
+        }
         let result = fire(h, item);
         let changed = result["body"].as_str().expect("document after selection");
         assert!(!changed.contains(&format!(r#"data-menu-for="{key}""#)));
