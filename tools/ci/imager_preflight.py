@@ -87,15 +87,20 @@ def requirements(job):
         required.add("arch=aarch64")
     if not any(item.startswith("os=") for item in required):
         required.add("os=linux")
-    if job.get("isolation") in ("vm", "nested"):
+    # t puts stored Linux secrets in a guest even when the job does not
+    # request one. An identity token alone keeps the declared isolation.
+    if job.get("isolation") == "vm" or ("os=linux" in required and job.get("secrets")):
         required.add("vm")
+    elif job.get("isolation") == "nested":
+        required.add("user_namespaces")
     return required
 
 
 def eligible(caps, required, labels):
     provided = {f'os={caps["os"]}', f'arch={caps["arch"]}', *caps["devices"], *caps["labels"]}
-    if caps["vm"]:
-        provided.add("vm")
+    for feature in ("vm", "user_namespaces"):
+        if caps.get(feature):
+            provided.add(feature)
     return required <= provided and labels.issubset(caps["labels"])
 
 

@@ -77,7 +77,8 @@ class InstallerPreflight(unittest.TestCase):
         self.assertIn("release/windows-x86_64-install", jobs)
         self.assertNotIn("publish-target-policy-aarch64", jobs)
         nodes = [{"health": "healthy", "caps": {"os": host, "arch": arch,
-                  "devices": ["/dev/kvm"], "labels": ["disk-100g"], "vm": host == "linux"}}
+                  "devices": ["/dev/kvm"], "labels": ["disk-100g"],
+                  "user_namespaces": host == "linux", "vm": host == "linux"}}
                  for host in ("linux", "macos") for arch in ARCHES
                  if host == "linux" or arch == "aarch64"]
         self.assertFalse(blockers(jobs, nodes, ref, None))
@@ -89,11 +90,28 @@ class InstallerPreflight(unittest.TestCase):
         self.assertIn("homebrew-cask-x86_64", stopped)
         self.assertNotIn("homebrew-formula-x86_64", stopped)
 
+    def test_nested_installs_and_secret_jobs_need_different_capabilities(self):
+        ref = "tag:imager-v0.1.1"
+        jobs = release_jobs(checks(), ref)
+        cycle = "medium/cycle-erase-x86_64"
+        sign = "sign/medium-x86_64"
+        selected = {name: jobs[name] for name in (cycle, sign)}
+        caps = {"os": "linux", "arch": "x86_64", "devices": ["/dev/kvm"], "labels": ["disk-100g"]}
+        nodes = [{"health": "healthy", "caps": caps}]
+
+        def stopped():
+            return set().union(*blockers(selected, nodes, ref, None).values())
+
+        caps.update(vm=True, user_namespaces=False)
+        self.assertEqual(stopped(), {cycle})
+        caps.update(vm=False, user_namespaces=True)
+        self.assertEqual(stopped(), {sign})
+
     def test_an_installer_tag_needs_grants_on_the_same_worker(self):
         ref = "tag:imager-v0.1.1"
         jobs = {"sign": {"secrets": ["KEY", "CERT"], "id_token": ["signer"]}}
         nodes = [{"health": "healthy", "caps": {"os": "linux", "arch": "aarch64",
-                  "devices": [], "labels": [label], "vm": False}} for label in ("release", "trusted")]
+                  "devices": [], "labels": [label], "vm": True}} for label in ("release", "trusted")]
         key = {"name": "KEY", "value": "private marker", "refs": ["tag:v*"]}
         cert = {"name": "CERT", "repos": ["other"], "refs": ["tag:imager-v*"]}
         config = {"secret": [key, cert]}
