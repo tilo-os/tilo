@@ -857,18 +857,11 @@ impl ImagerApp {
             control,
         }) = &self.preparation
         {
-            let detail = if control.is_cancelled() {
-                CATALOG.t("imager-unpack-stopping")
-            } else {
-                self.preparation_progress()
-                    .as_ref()
-                    .map_or_else(|| CATALOG.t("imager-unpacking"), Self::download_status)
-            };
             return body.push(Box::new(
                 ListRow::new("imager.unpack", name)
                     .two_line_title()
                     .icon(Icon::Disc3)
-                    .secondary(detail)
+                    .secondary(self.preparation_status())
                     .action(
                         Icon::X,
                         CATALOG.t("installer-preview-cancel"),
@@ -978,33 +971,7 @@ impl ImagerApp {
         };
         let downloading = self.downloading_release() == Some(index);
         let secondary = if downloading {
-            let progress = self.preparation_progress();
-            let stage = progress.as_ref().map_or_else(
-                || crate::setup::strings::t("imager-stage-preparing"),
-                |progress| {
-                    if progress.phase.as_str() == "verifying" {
-                        crate::setup::strings::t("imager-stage-verifying")
-                    } else {
-                        crate::setup::strings::t("imager-stage-downloading")
-                    }
-                },
-            );
-            match self
-                .preparation_progress()
-                .and_then(|progress| progress.completed.zip(progress.total))
-            {
-                Some((done, total)) if total > 0 => CATALOG.t_args(
-                    "imager-release-progress",
-                    &[
-                        ("stage", tilo_ui_base::i18n::ArgValue::Text(stage)),
-                        (
-                            "percent",
-                            tilo_ui_base::i18n::ArgValue::Number((done * 100 / total) as f64),
-                        ),
-                    ],
-                ),
-                _ => stage,
-            }
+            self.preparation_status()
         } else {
             let message = if release.local_path.is_empty() {
                 "imager-release-channel-downloads-first"
@@ -1034,7 +1001,9 @@ impl ImagerApp {
             .meta(fmt_size(release.size))
             .selected(self.release_selected(index))
             .checked(self.release_selected(index))
-            .with_enabled(self.preparation.is_none() || downloading);
+            .with_enabled(
+                self.preparation.is_none() || (downloading && !self.stopping_preparation()),
+            );
         row = if downloading {
             row.on_activate(self.presses(ImagerEffect::CancelDownload))
                 .action(
@@ -1667,7 +1636,7 @@ impl ImagerApp {
                         progress.report("verifying", None, None);
                     }
                     crate::release::DownloadEvent::Expanding { written, total } => {
-                        progress.report("preparing image", Some(written), Some(total));
+                        progress.report("unpacking", Some(written), Some(total));
                     }
                 })
             },
@@ -1693,29 +1662,59 @@ impl ImagerApp {
     fn preparation_progress(&self) -> Option<JobProgress> {
         self.port.job(IMAGE_PREPARATION)
     }
-    fn download_status(progress: &JobProgress) -> String {
-        match progress.phase.as_str() {
-            "downloading" => {
-                let percent = progress
-                    .completed
-                    .zip(progress.total)
-                    .and_then(|(done, total)| done.saturating_mul(100).checked_div(total))
-                    .unwrap_or(0);
-                crate::setup::strings::t_args(
-                    "imager-status-download-progress",
-                    &[("percent", tilo_ui_base::i18n::ArgValue::from(percent))],
-                )
-            }
-            "unpacking" => CATALOG.t_args(
-                "imager-unpacked",
-                &[(
-                    "size",
-                    ArgValue::Text(fmt_size(progress.completed.unwrap_or(0))),
-                )],
-            ),
-            "verifying" => crate::setup::strings::t("imager-status-download-verifying"),
-            _ => crate::setup::strings::t("imager-status-download-preparing"),
+    fn stopping_preparation(&self) -> bool {
+        self.preparation
+            .as_ref()
+            .is_some_and(|job| job.control.is_cancelled())
+    }
+    fn preparation_status(&self) -> String {
+        if self.stopping_preparation() {
+            return CATALOG.t("imager-unpack-stopping");
         }
+        match self.preparation_progress() {
+            Some(progress) => Self::download_status(&progress),
+            None if matches!(
+                self.preparation.as_ref().map(|job| &job.source),
+                Some(Preparing::Archive(_))
+            ) =>
+            {
+                CATALOG.t("imager-unpacking")
+            }
+            None => CATALOG.t("imager-stage-preparing"),
+        }
+    }
+    fn download_status(progress: &JobProgress) -> String {
+        let stage = match progress.phase.as_str() {
+            "downloading" => "imager-stage-downloading",
+            // Local archives have no signed expanded size. Show bytes, never
+            // a percentage based on the compressed file's much smaller size.
+            "unpacking" if progress.total.is_none() => {
+                return CATALOG.t_args(
+                    "imager-unpacked",
+                    &[(
+                        "size",
+                        ArgValue::Text(fmt_size(progress.completed.unwrap_or(0))),
+                    )],
+                );
+            }
+            "unpacking" => "imager-stage-unpacking",
+            "verifying" => return CATALOG.t("imager-stage-verifying"),
+            _ => return CATALOG.t("imager-stage-preparing"),
+        };
+        let Some(percent) = progress
+            .completed
+            .zip(progress.total)
+            .and_then(|(done, total)| done.saturating_mul(100).checked_div(total))
+        else {
+            return CATALOG.t(stage);
+        };
+        CATALOG.t_args(
+            "imager-release-progress",
+            &[
+                ("stage", ArgValue::Text(CATALOG.t(stage))),
+                ("percent", ArgValue::from(percent)),
+            ],
+        )
     }
     fn finish_release_download(&mut self, result: Result<Source, String>) {
         self.preparation = None;
@@ -2589,10 +2588,7 @@ impl ImagerApp {
                 ),
                 Preparing::Archive(name) => ("imager-row-unpack", name.clone()),
             };
-            let detail = self.preparation_progress().map_or_else(
-                || crate::setup::strings::t("imager-stage-preparing"),
-                |progress| Self::download_status(&progress),
-            );
+            let detail = self.preparation_status();
             rows.push(
                 LiveRow::typed::<InstallerDownload>(
                     "imager.download",
@@ -2858,7 +2854,9 @@ impl Widget for ImagerApp {
             self.seeded = true;
         }
 
-        if let Some(progress) = self.preparation_progress() {
+        if !self.stopping_preparation()
+            && let Some(progress) = self.preparation_progress()
+        {
             self.status = Self::download_status(&progress);
         }
         self.drain_job();

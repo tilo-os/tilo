@@ -1040,7 +1040,15 @@ fn release_download_is_local_visible_and_cancellable() {
             completed: Some(25),
             total: Some(100),
         };
-        assert!(ImagerApp::download_status(&progress).contains("25%"));
+        let status = ImagerApp::download_status(&progress);
+        assert!(status.contains("Downloading") && status.contains("25%"));
+        let mut progress = progress;
+        progress.phase = "unpacking".into();
+        let status = ImagerApp::download_status(&progress);
+        assert!(status.contains("Unpacking") && status.contains("25%"));
+        progress.total = None;
+        let status = ImagerApp::download_status(&progress);
+        assert!(status.contains("Unpacked") && !status.contains('%'));
 
         app.preparation = Some(ImagePreparation {
             source: Preparing::Release(0),
