@@ -295,9 +295,10 @@ const INK: [u8; 4] = [37, 61, 125, 210];
 const SKY: [u8; 4] = [60, 137, 246, 255];
 
 const LAUNCHER: &[Layer] = &[
+    (SHADE, "M2 6Q2 3 5 3H8Q11 3 11 6V12H5Q2 12 2 9Z"),
     (
         SHADE,
-        "M2 6Q2 3 5 3H8Q11 3 11 6V12H5Q2 12 2 9ZM13 15Q13 14 14 14H19Q22 14 22 17V20Q22 23 19 23H16Q13 23 13 20Z",
+        "M13 14H19Q22 14 22 17V20Q22 23 19 23H16Q13 23 13 20Z",
     ),
     (PAPER, "M2 5Q2 2 5 2H8Q11 2 11 5V11H5Q2 11 2 8Z"),
     (FOLD, "M13 5Q13 2 16 2H19Q22 2 22 5V8Q22 11 19 11H13Z"),
@@ -920,11 +921,13 @@ enum Face {
     Plain,
     Calendar(u8),
     Clock(u16),
+    Launcher(f64),
 }
 
 impl Face {
     fn for_tile(icon: Icon, day: i64, minute: Option<i64>) -> Self {
         match icon {
+            Icon::LayoutGrid => Self::Launcher(0.0),
             Icon::Calendar => u8::try_from(day)
                 .ok()
                 .filter(|day| (1..=31).contains(day))
@@ -938,6 +941,19 @@ impl Face {
                 Self::Clock(minute % 720)
             }
             _ => Self::Plain,
+        }
+    }
+
+    // One unit on the 24-unit face leaves a full pixel inside the tile
+    // even at compact sizes. Both cast shadows travel with their panes.
+    fn launcher_offset(self, layer: usize) -> Option<(f64, f64)> {
+        let Self::Launcher(_) = self else { return None };
+        match layer {
+            0 | 2 => Some((-1., -1.)),
+            1 | 5 => Some((1., 1.)),
+            3 => Some((1., -1.)),
+            4 => Some((-1., 1.)),
+            _ => None,
         }
     }
 
@@ -962,6 +978,20 @@ pub fn paint_with_time(
     day: i64,
     minute: Option<i64>,
 ) -> bool {
+    paint_interactive(scene, transform, rect, icon, day, minute, 0.)
+}
+
+/// Draw a live tile with its current control feedback. The paths stay
+/// cached through motion. Only the four launcher panes move apart.
+pub fn paint_interactive(
+    scene: &mut Scene,
+    transform: Affine,
+    rect: Rect,
+    icon: Icon,
+    day: i64,
+    minute: Option<i64>,
+    opening: f64,
+) -> bool {
     let mark = layers(icon.name());
     if mark.is_empty() {
         return false;
@@ -972,7 +1002,10 @@ pub fn paint_with_time(
         rect,
         icon,
         mark.iter(),
-        Artwork::Tile(Face::for_tile(icon, day, minute)),
+        Artwork::Tile(match Face::for_tile(icon, day, minute) {
+            Face::Launcher(_) => Face::Launcher(opening.clamp(0., 1.)),
+            face => face,
+        }),
     );
     true
 }
@@ -1018,6 +1051,14 @@ fn paint_layers(
         let at = face.rotation(i).map_or(local, |degrees| {
             local * Affine::rotate_about(degrees.to_radians(), (12., 12.))
         });
+        let at = if let Face::Launcher(open) = face
+            && open > 0.
+            && let Some((x, y)) = face.launcher_offset(i)
+        {
+            at.pre_translate((x * open, y * open).into())
+        } else {
+            at
+        };
         scene.fill(Fill::NonZero, at, *color, None, path);
     }
     if let Face::Calendar(day) = face {
@@ -1058,6 +1099,9 @@ fn write_layers(out: &mut String, mark: impl Iterator<Item = &'static Layer>, fa
     out.push_str(r#"<svg class="tile-mark" viewBox="0 0 24 24" aria-hidden="true">"#);
     for (i, ([r, g, b, a], d)) in mark.enumerate() {
         out.push_str("<path ");
+        if let Some((x, y)) = face.launcher_offset(i) {
+            let _ = write!(out, r#"data-pane style="--pane-shift:{x}px {y}px" "#);
+        }
         if let Some(degrees) = face.rotation(i) {
             let _ = write!(out, r#"transform="rotate({degrees} 12 12)" "#);
         }

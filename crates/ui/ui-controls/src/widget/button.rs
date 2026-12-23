@@ -168,7 +168,8 @@ pub struct Button {
     /// The fill actually shown, so reversing mid-fade starts on that frame.
     shown_fill: vello::peniko::Color,
     /// Also keeps the last, settled repaint pending until it reaches the cache.
-    fade_from: Option<vello::peniko::Color>,
+    fade_from: Option<(vello::peniko::Color, f32)>,
+    shown_opening: f32,
     painted_hit: Option<vello::kurbo::BezPath>,
 }
 
@@ -181,6 +182,7 @@ type ThemeKey = (
     vello::peniko::Color,
     u32,
     u64,
+    bool,
 );
 
 fn theme_key(theme: &Theme) -> ThemeKey {
@@ -196,6 +198,7 @@ fn theme_key(theme: &Theme) -> ThemeKey {
         theme
             .painter(tilo_ui_base::tokens::SurfaceRole::Control)
             .id(),
+        theme.motion().reduced(),
     )
 }
 
@@ -289,6 +292,7 @@ impl Button {
             feedback_at: None,
             activation_at: None,
             fade_from: None,
+            shown_opening: 0.,
             painted_hit: None,
         }
     }
@@ -1790,13 +1794,14 @@ impl FaceContent<'_> {
                 if role == ButtonRole::Tile
                     && !ctx.theme.colors_are_forced()
                     && !ctx.theme.tokens.colors.palette.high_contrast
-                    && tilo_ui_base::icons::tile::paint_with_time(
+                    && tilo_ui_base::icons::tile::paint_interactive(
                         ctx.scene,
                         ctx.transform,
                         rect,
                         icon,
                         self.calendar_day,
                         self.clock_minute,
+                        f64::from(face.opening),
                     )
                 {
                     return;
@@ -1993,6 +1998,7 @@ struct FacePaint<'a> {
     content: FaceContent<'a>,
     metrics: &'a FaceMetrics,
     moment: tilo_ui_base::part_paint::Moment,
+    opening: f32,
     palette: Option<FaceColors>,
 }
 
@@ -2622,6 +2628,7 @@ impl<'a> ButtonFace<'a> {
 
     fn painter<'b>(&'b self, metrics: &'b FaceMetrics, label: &'b str) -> FacePaint<'b> {
         FacePaint {
+            opening: 0.,
             supports_hover: false,
             light_reveal: None,
             palette: None,
@@ -2714,6 +2721,20 @@ impl Button {
         painter.paint(&mut PaintCtx::new(scene, transform, text_renderer, theme));
     }
 
+    fn is_launcher_tile(&self) -> bool {
+        self.role == ButtonRole::Tile && self.icon == Some(tilo_ui_base::icons::Icon::LayoutGrid)
+    }
+
+    // A stationary pointer can still be over the launcher after an arrow
+    // key moves the wave. A pointer move can leave the keyboard ring on.
+    fn face_hovered(&self) -> bool {
+        if self.is_launcher_tile() && tilo_ui_base::focus_visible::navigating() {
+            self.focus_visible()
+        } else {
+            self.is_hovered() && self.interaction.supports_hover()
+        }
+    }
+
     fn face_paint<'b>(
         &'b self,
         metrics: &'b FaceMetrics,
@@ -2724,7 +2745,7 @@ impl Button {
         let interact = super::shown::interaction(Interaction {
             // A hover face is the pointer's answer, so a surface with none never paints one —
             // however the hover was recorded (a pointer replayed where a control was rebuilt).
-            hovered: self.is_hovered() && self.interaction.supports_hover(),
+            hovered: self.face_hovered(),
             pressed: self.shows_held(),
             focused: self.focus_visible(),
             disabled: !self.effectively_enabled(),
@@ -2740,6 +2761,7 @@ impl Button {
                 Some(tilo_ui_base::icons::Icon::Send | tilo_ui_base::icons::Icon::Square)
             );
         FacePaint {
+            opening: 0.,
             supports_hover: self.interaction.supports_hover(),
             light_reveal: self.light_reveal,
             palette: None,
@@ -3248,7 +3270,7 @@ impl Widget for Button {
         let (out_scene, out_transform, text_renderer, theme, mut env) = ctx.parts();
         self.observe_i18n_revision();
         let current_state = (
-            self.is_hovered(),
+            self.face_hovered(),
             self.shows_held(),
             self.focus_visible(),
             self.effectively_enabled(),
@@ -3266,7 +3288,7 @@ impl Widget for Button {
         let interact = super::shown::interaction(Interaction {
             // A hover face is the pointer's answer, so a surface with none never paints one —
             // however the hover was recorded (a pointer replayed where a control was rebuilt).
-            hovered: self.is_hovered() && self.interaction.supports_hover(),
+            hovered: self.face_hovered(),
             pressed: self.shows_held(),
             focused: self.focus_visible(),
             disabled: !self.effectively_enabled(),
@@ -3313,12 +3335,19 @@ impl Widget for Button {
         } else if previous != states {
             // Press, focus, disabled and selection feedback must be immediate.
             // Only ease the surface coming under the pointer or being released.
+            // The launcher opens on keyboard focus too. Its focus ring
+            // still paints immediately, independently of the moving panes.
+            let before = if self.is_launcher_tile() {
+                previous.with(States::FOCUSED, interact.focused)
+            } else {
+                previous
+            };
             let fade = !interact.pressed
                 && !interact.disabled
                 && !self.primary_on_hover
                 && self.transport.is_none()
                 && !theme.tokens.colors.palette.high_contrast
-                && previous
+                && before
                     .with(States::HOVERED, interact.hovered)
                     .with(States::PRESSED, false)
                     == states;
@@ -3343,7 +3372,7 @@ impl Widget for Button {
         if moment.settled {
             self.fade_from = None;
         } else if previous != states {
-            self.fade_from = Some(self.shown_fill);
+            self.fade_from = Some((self.shown_fill, self.shown_opening));
         }
         let separate = env.tile_counter.is_some()
             && self.role == ButtonRole::Tile
@@ -3448,7 +3477,13 @@ impl Widget for Button {
         let mut cached = std::mem::take(&mut self.face);
         let mut face = self.face_paint(&metrics, &label, hint, moment);
         let (target, edge, ink) = face.colors(theme);
-        let shown = self.fade_from.map_or(target, |from| {
+        if self.is_launcher_tile() && !theme.motion().reduced() && !interact.disabled {
+            let end = f32::from(interact.hovered && !interact.pressed);
+            face.opening = self.fade_from.map_or(end, |(_, start)| {
+                start + (end - start) * moment.progress.clamp(0., 1.)
+            });
+        }
+        let shown = self.fade_from.map_or(target, |(from, _)| {
             if moment.progress <= 0.0 {
                 from
             } else {
@@ -3462,6 +3497,7 @@ impl Widget for Button {
             text_renderer,
             theme,
         ));
+        self.shown_opening = face.opening;
         self.shown_fill = shown;
         self.face = cached;
         if let (Some(count), Some(rect)) = (&self.count, self.count_rect()) {
@@ -3514,7 +3550,7 @@ impl Widget for Button {
             || self.resize.is_moving(tilo_ui_base::motion::frame_now())
             || self.i18n_revision != tilo_ui_base::i18n::I18nManager::revision()
             || (
-                self.is_hovered(),
+                self.face_hovered(),
                 self.shows_held(),
                 self.focus_visible(),
                 self.effectively_enabled(),

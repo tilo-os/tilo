@@ -6181,6 +6181,8 @@ function dockMotion(surface, followDock) {
           fadingLights.set(fixedSlot.tile, {light:fixedSlot.light, until:win.performance.now() + fixedSlot.duration});
           fixedSlot = null;
         }
+        raised?.removeAttribute('data-aimed');
+        tile?.setAttribute('data-aimed', '');
         raised?.removeAttribute('data-raised');
         raised?.style.removeProperty('--dock-cue');
         raised = tile;

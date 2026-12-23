@@ -5972,6 +5972,35 @@ test('a dock that runs out of room trades hover light for lift on resize under a
   await tab.waitFor("getComputedStyle(centerTile).boxShadow === 'none'");
 });
 
+test('the launcher opens under the pointer or keyboard and closes on reduced motion', async t => {
+  const tab = await dockFixture(t, undefined, {
+    args:['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'],
+  });
+  const point = await tab.evaluate(`(() => {
+    window.launcher = document.querySelector('.w-magnify button');
+    launcher.innerHTML = '<svg class="tile-mark" viewBox="0 0 24 24"><path data-pane style="--pane-shift:-1px -1px" d="M2 2H11V11H2Z"/></svg>';
+    window.pane = launcher.querySelector('path');
+    window.opening = async () => {
+      await new Promise(requestAnimationFrame);
+      await Promise.all(pane.getAnimations().map(a => a.finished));
+      return pane.ownerSVGElement.getScreenCTM().inverse().multiply(pane.getScreenCTM()).e;
+    };
+    const r = launcher.getBoundingClientRect();
+    return {x:r.x+r.width/2, y:r.y+r.height/2};
+  })()`);
+  const rest = await tab.evaluate('opening()');
+  await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+  assert.ok(await tab.evaluate('opening()') < rest - .5);
+  await tab.evaluate('launcher.focus()');
+  const key = (key, code) => tab.send('Input.dispatchKeyEvent', {type:'keyDown', key, code:key, windowsVirtualKeyCode:code});
+  await key('End', 35);
+  assert.ok(Math.abs(await tab.evaluate('opening()') - rest) < .01, 'a stationary mouse lets the keyboard take over');
+  await key('Home', 36);
+  assert.ok(await tab.evaluate('opening()') < rest - .5);
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:'reduce'}]});
+  assert.ok(Math.abs(await tab.evaluate('opening()') - rest) < .01);
+});
+
 test('fixed dock hands one lift between keyboard and mouse without moving focus', async t => {
   const tab = await dockFixture(t, undefined, {
     args: ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'],

@@ -1339,6 +1339,66 @@ fn an_enabled_icon_only_glyph_reads_on_its_face() {
 }
 
 #[test]
+fn launcher_panes_reverse_with_the_pointer_and_settle_when_motion_is_reduced() {
+    use crate::testing::dispatch;
+    use tilo_process_services::time::{now, testing::with_monotonic_time};
+    use tilo_ui_base::synthetic_input::{cursor_moved, key_event, keyboard_input};
+    let mut theme = Theme::light().with_reduce_motion(false);
+    let mut button = Button::icon_only("apps", tilo_ui_base::icons::Icon::LayoutGrid, "Launcher")
+        .role(ButtonRole::Tile)
+        .on_click(|| {});
+    let bounds = Rect::new(0., 0., 56., 56.);
+    button.apply_layout_external(bounds);
+    let mut text = TextRenderer::new();
+    let mut paint = |button: &mut Button, theme: &Theme| {
+        button.draw(&mut tilo_ui_base::draw::DrawCtx::new(
+            &mut Scene::new(),
+            Affine::IDENTITY,
+            &mut text,
+            theme,
+            tilo_ui_base::presence::PresenceCtx::empty().draw_env(),
+        ));
+        button.mark_drawn();
+        assert_eq!(button.rect, bounds);
+        button.shown_opening
+    };
+    let start = now();
+    let duration = theme.motion().fast();
+    with_monotonic_time(start, || {
+        tilo_ui_base::focus_visible::note(&cursor_moved(9., 9.));
+        assert_eq!(paint(&mut button, &theme), 0.);
+        dispatch(&mut button, &cursor_moved(24., 17.));
+        assert_eq!(paint(&mut button, &theme), 0.);
+        assert!(button.needs_animation_frame());
+    });
+    with_monotonic_time(start + duration / 2, || {
+        let opening = paint(&mut button, &theme);
+        assert!(opening > 0. && opening < 1.);
+        dispatch(&mut button, &cursor_moved(180., 17.));
+        assert_eq!(paint(&mut button, &theme), opening);
+    });
+    with_monotonic_time(start + duration * 2, || {
+        assert_eq!(paint(&mut button, &theme), 0.);
+        tilo_ui_base::focus_visible::note(&keyboard_input(key_event(
+            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Tab),
+            None,
+            winit::event::ElementState::Pressed,
+        )));
+        button.set_focus(true);
+        assert_eq!(paint(&mut button, &theme), 0.);
+        assert!(button.needs_animation_frame());
+    });
+    with_monotonic_time(start + duration * 4, || {
+        assert_eq!(paint(&mut button, &theme), 1.);
+        assert!(!button.needs_animation_frame());
+        theme.reduce_motion = true;
+        assert_eq!(paint(&mut button, &theme), 0.);
+        assert!(!button.needs_animation_frame());
+        tilo_ui_base::focus_visible::note(&cursor_moved(0., 0.));
+    });
+}
+
+#[test]
 fn pointer_feedback_reverses_from_the_drawn_frame_and_repaints_its_landing() {
     use crate::testing::dispatch;
     use tilo_process_services::time::{now, testing::with_monotonic_time};
