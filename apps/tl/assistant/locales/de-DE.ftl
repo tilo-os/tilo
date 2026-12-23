@@ -313,6 +313,7 @@ d-yepoa7rt = Modell-Untertitel
     .w-vision = Bildverständnis
     .w-reasoning = Denktiefe
 
+d-pyzmpf2s = Hilf mir, Tilo einzurichten
 d-7l6dljrc = Hauptchat
 
 d-t7yt7tok = Unterassistenten

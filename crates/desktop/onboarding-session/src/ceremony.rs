@@ -300,6 +300,8 @@ pub enum Destination {
     App(&'static str),
     /// Show the accounts page in Settings.
     Accounts,
+    /// Open Assistant at the editable setup question.
+    AssistantSetup,
 }
 
 #[allow(

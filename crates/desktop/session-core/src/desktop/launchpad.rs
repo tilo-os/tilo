@@ -79,6 +79,18 @@ impl LaunchpadAppAction {
         }
     }
 
+    /// Open setup help in Assistant, including when the workspace already has a chat.
+    #[must_use]
+    pub fn assistant_setup() -> Self {
+        Self {
+            app_id: tilo_app_id::apps::ASSISTANT.to_owned(),
+            display_name: "Assistant".to_owned(),
+            resource: tilo_app_id::assistant::ROOT.to_owned(),
+            action: tilo_app_id::assistant::SETUP_HELP.to_owned(),
+            arguments: Vec::new(),
+        }
+    }
+
     /// The app action that shows how an agent connects: Console's own Connect place, with the
     /// commands that add Tilo to a client and the agents already let in.
     #[must_use]

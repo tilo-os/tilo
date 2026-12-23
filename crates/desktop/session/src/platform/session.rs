@@ -3353,6 +3353,9 @@ impl Session {
         };
         match destination {
             Some(Destination::App(app)) => self.shared.open_app(app),
+            Some(Destination::AssistantSetup) => self.shared.invoke_app_action(
+                tilo_session_core::desktop::launchpad::LaunchpadAppAction::assistant_setup(),
+            ),
             Some(Destination::Accounts) => self
                 .shared
                 .handle

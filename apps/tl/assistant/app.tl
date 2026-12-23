@@ -384,6 +384,13 @@ view window(a: Assistant) {
     state place: Text = "/chat"
     state selected_skill: Option<chat.Skill> = .none
     state renaming_thread: Option<chat.Thread> = .none
+    // First login can open an existing workspace with skills or past chats.
+    // Offer the question directly, leaving an unfinished conversation alone.
+    on show setup_help "Help me set up Tilo" (icon: .list_checks): if main_draft.is_empty() {
+        set(place, "/chat").then(set(main_draft, RichText(setup_question())))
+    } else {
+        set(place, if place.starts_with("/thread/") { place } else { "/chat" })
+    }
     on show work "Assigned work": set(place, "/work")
     on show main_chat "Main chat": set(place, "/chat")
     on show sub_agents "Sub-agents": set(place, "/sub-agents")
