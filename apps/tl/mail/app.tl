@@ -3605,44 +3605,47 @@ template view formatting_tools(
     link_open: State<Bool>,
     link_target: State<Text>,
 ) {
-    // The formatting the shared editor applies, asked of it by these controls: what a person
-    // presses reaches the words as formatting, which the message carries to its recipients
-    // as its formatted alternative beside the words themselves. A message written as plain
-    // text keeps its words alone: its formatting controls stand away until it is formatted
-    // again.
-    row(gap: .tight, align: .center, wrap: true) {
-        ui.Button("Plain text", icon: .file_text, role: .plain, size: .small, toggled: d.plain) {
-            on press: plain_text(d)
-        }
+    ui.Toolbar {
         if not d.plain {
-            ui.Button("Bold", icon: .bold, icon_only: true) {
+            ui.ToolbarButton("Bold", icon: .bold, priority: 20) {
                 on press: set(formats, formats + 1).then(set(format_ask, "bold:{formats}"))
             }
-            ui.Button("Italic", icon: .italic, icon_only: true) {
+            ui.ToolbarButton("Italic", icon: .italic, priority: 19) {
                 on press: set(formats, formats + 1).then(set(format_ask, "italic:{formats}"))
             }
-            ui.Button("Underline", icon: .underline, icon_only: true) {
+            ui.ToolbarButton("Underline", icon: .underline, priority: 18) {
                 on press: set(formats, formats + 1).then(set(format_ask, "underline:{formats}"))
             }
-            ui.Button("Bulleted list", icon: .list, icon_only: true) {
-                on press: set(formats, formats + 1).then(set(format_ask, "bullets:{formats}"))
-            }
-            ui.Button("Numbered list", icon: .list_ordered, icon_only: true) {
-                on press: set(formats, formats + 1).then(set(format_ask, "numbers:{formats}"))
-            }
-            ui.Button("Heading", icon: .heading_2, icon_only: true) {
-                on press: set(formats, formats + 1).then(set(format_ask, "heading:2:{formats}"))
-            }
-            ui.Button("Quote", icon: .quote, icon_only: true) {
-                on press: set(formats, formats + 1).then(set(format_ask, "style:quote:{formats}"))
-            }
-            ui.Button("Link", icon: .link, icon_only: true) {
+            ui.ToolbarSeparator()
+            ui.ToolbarButton("Link", icon: .link, priority: 21) {
                 on press: set(link_open, not link_open)
             }
+            ui.ToolbarSeparator()
+            ui.ToolbarButton("Bulleted list", icon: .list, priority: 14) {
+                on press: set(formats, formats + 1).then(set(format_ask, "bullets:{formats}"))
+            }
+            ui.ToolbarButton("Numbered list", icon: .list_ordered, priority: 13) {
+                on press: set(formats, formats + 1).then(set(format_ask, "numbers:{formats}"))
+            }
+            ui.ToolbarButton("Heading", icon: .heading_2, priority: 12) {
+                on press: set(formats, formats + 1).then(set(format_ask, "heading:2:{formats}"))
+            }
+            ui.ToolbarButton("Quote", icon: .quote, priority: 11) {
+                on press: set(formats, formats + 1).then(set(format_ask, "style:quote:{formats}"))
+            }
+            ui.ToolbarSeparator()
         }
-        spacer()
+        ui.ToolbarButton(
+            "Plain text",
+            icon: .file_text,
+            labelled: d.plain,
+            toggled: d.plain,
+            priority: 1,
+        ) {
+            on press: plain_text(d)
+        }
     }
-    if link_open {
+    if link_open and not d.plain {
         row(gap: .tight) {
             ui.TextInput(bind: link_target, placeholder: "https://example.org", fill) {
                 on submit: set(formats, formats + 1)
@@ -3697,47 +3700,40 @@ view compose_form(d: Draft) {
             on act: undo_send(d)
         }
     }
-    let mail = root Mail
     let sender = mail.accounts.find(a -> a.key == d.from)
-    field("From") {
-        // One account a draft goes from is said; with more, or none of them chosen yet, each
-        // is offered. With no account at all, nothing can send it: the person is told so and
-        // offered the way to where an account is added. An account that sends as more than
-        // one name or address offers each under it: the one it hears back from is the one the
-        // person chose.
-        if mail.accounts.is_empty() {
-            stack(gap: .tight) {
-                text("No mail account to send from")
-                ui.Link("settings://external_accounts", label: "Add an account in Settings")
-            }
-        } else if mail.accounts.len() == 1 and sender != .none {
-            if identities_of(sender).is_empty() {
-                text(sender?.address ?? "")
-            } else {
-                row(gap: .tight, wrap: true) {
-                    ui.Chip(sender?.address ?? "", selected: d.from_address == "") {
-                        on press: send_as(d, "")
-                    }
-                    for identity in identities_of(sender) {
-                        ui.Chip(identity, selected: d.from_address == identity) {
-                            on press: send_as(d, identity)
+    // The pinned action explains how to send a local draft. Keep the
+    // address fields for identities the person can actually use.
+    if not mail.accounts.is_empty() {
+        field("From") {
+            if mail.accounts.len() == 1 and sender != .none {
+                if identities_of(sender).is_empty() {
+                    text(sender?.address ?? "")
+                } else {
+                    row(gap: .tight, wrap: true) {
+                        ui.Chip(sender?.address ?? "", selected: d.from_address == "") {
+                            on press: send_as(d, "")
+                        }
+                        for identity in identities_of(sender) {
+                            ui.Chip(identity, selected: d.from_address == identity) {
+                                on press: send_as(d, identity)
+                            }
                         }
                     }
                 }
-            }
-        } else {
-            row(gap: .tight, wrap: true) {
-                for a in mail.accounts {
-                    ui.Chip(a.address, selected: a.key == d.from) {
-                        on press: send_from(d, a)
+            } else {
+                row(gap: .tight, wrap: true) {
+                    for a in mail.accounts {
+                        ui.Chip(a.address, selected: a.key == d.from) {
+                            on press: send_from(d, a)
+                        }
                     }
                 }
-            }
-            if not identities_of(sender).is_empty() {
-                row(gap: .tight, wrap: true) {
-                    for identity in identities_of(sender) {
-                        ui.Chip(identity, selected: d.from_address == identity) {
-                            on press: send_as(d, identity)
+                if not identities_of(sender).is_empty() {
+                    row(gap: .tight, wrap: true) {
+                        for identity in identities_of(sender) {
+                            ui.Chip(identity, selected: d.from_address == identity) {
+                                on press: send_as(d, identity)
+                            }
                         }
                     }
                 }
@@ -3896,15 +3892,16 @@ template view send_row(mail: Mail, d: Draft) {
         ui.Button("Attach", icon: .paperclip, icon_only: space.compact) {
             on press: file.choose(attach(d))
         }
-        if space.width >= 40.0 {
+        if space.width >= 40.0 or mail.accounts.is_empty() {
             spacer()
         }
         if mail.accounts.is_empty() {
-            ui.Link(
-                "settings://external_accounts",
-                label: if space.compact { "Add an account" } else { "Add an account to send" },
-                role: .label,
-            )
+            ui.Button(
+                if space.compact { "Add an account" } else { "Add an account to send" },
+                role: .primary,
+            ) {
+                on press: open_account_settings()
+            }
         } else {
             ui.Button("Save in Drafts", icon: .cloud, icon_only: space.compact) {
                 on press: save_to_drafts(mail, d)

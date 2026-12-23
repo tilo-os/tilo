@@ -45,9 +45,32 @@ fn part(element: Element, fit: Fit) -> Part {
 
 /// The readable column `node` holds its content in, at any depth: a page bounds what it
 /// holds to a measure, and a list that reads its rows at one keeps it too.
-fn column_of(node: &dyn Widget) -> Option<Length> {
-    node.readable_column()
+#[derive(Default)]
+struct Column {
+    measure: Option<Length>,
+    fixed_gutter: bool,
+}
+
+fn column_of(node: &dyn Widget) -> Option<Column> {
+    let measure = node.readable_column();
+    if node.name() == "Page" {
+        return Some(Column {
+            measure,
+            fixed_gutter: true,
+        });
+    }
+    measure
+        .map(|_| Column {
+            measure,
+            fixed_gutter: false,
+        })
         .or_else(|| node.children().into_iter().find_map(column_of))
+}
+
+fn bar(foot: Element, column: Column) -> Part {
+    let mut page = Page::full();
+    page.set_foot_column(column.measure, column.fixed_gutter);
+    part(Box::new(page.push_part(Part::new(foot))), Fit::hug())
 }
 
 impl Described for Docked {
@@ -67,7 +90,7 @@ impl Described for Docked {
         let content = content.unwrap_or_else(empty);
         // The bar stands in the column the content is read at: what follows those words in their
         // own column rather than across the window.
-        let measure = column_of(content.as_ref());
+        let column = column_of(content.as_ref()).unwrap_or_default();
         let mut stack = Stack::stack()
             .fill_width()
             .fill_height()
@@ -76,12 +99,7 @@ impl Described for Docked {
         // A dock with nothing at its foot draws no bar: an empty page would paint its band over
         // the content for no words at all.
         if let Some(foot) = foot {
-            let page = Page::full().foot();
-            let page = match measure {
-                Some(measure) => page.measure(measure),
-                None => page,
-            };
-            stack = stack.push_part(part(Box::new(page.push_part(Part::new(foot))), Fit::hug()));
+            stack = stack.push_part(bar(foot, column));
         }
         Self { stack, editing: 0 }
     }
@@ -183,22 +201,17 @@ impl Docked {
             let _ = self.stack.replace(0, view);
             // The content is what says the column: a bar that adds to it stands where it is read,
             // whether the content came with the column or the host put it in after it was built.
-            let measure = self.column();
+            let column = self.column();
             if let Some(page) = self.foot_page() {
-                page.set_readable_measure(measure);
+                page.set_foot_column(column.measure, column.fixed_gutter);
             }
         } else if let Some(page) = self.foot_page() {
             let _ = page.replace(0, view);
         } else {
             // The dock stood with nothing at its foot and is given something: the bar stands at
             // the column's foot, where the content is read.
-            let measure = self.column();
-            let page = Page::full().foot();
-            let page = match measure {
-                Some(measure) => page.measure(measure),
-                None => page,
-            };
-            let bar = part(Box::new(page.push_part(Part::new(view))), Fit::hug());
+            let column = self.column();
+            let bar = bar(view, column);
             let stack = std::mem::replace(&mut self.stack, Stack::stack());
             self.stack = stack.push_part(bar);
         }
@@ -212,7 +225,7 @@ impl Docked {
 
     /// The column the content is read in, as it stands now.
     #[must_use]
-    fn column(&self) -> Option<Length> {
-        self.content().and_then(column_of)
+    fn column(&self) -> Column {
+        self.content().and_then(column_of).unwrap_or_default()
     }
 }

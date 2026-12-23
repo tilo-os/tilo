@@ -25,7 +25,7 @@ pub struct PageLayout {
 #[derive(Clone, Copy, Debug)]
 enum RowSpacing {
     After(tilo_ui_base::tokens::Rhythm),
-    Foot,
+    Foot { fixed_gutter: bool },
 }
 
 /// The normal page gutter, also used for vertical spacing at every width.
@@ -57,7 +57,10 @@ impl Layout for PageLayout {
     }
 
     fn settle(&mut self, allocated: Size<f32>, resolved: &Resolved) -> bool {
-        if self.row.is_none() {
+        if matches!(
+            self.row,
+            None | Some(RowSpacing::Foot { fixed_gutter: true })
+        ) {
             return false;
         }
         // Below the minimum page width, spend the side gutters before
@@ -77,7 +80,7 @@ impl Layout for PageLayout {
         let side = length(self.side(resolved) + lead);
         let (top, bottom) = match self.row {
             Some(RowSpacing::After(gap)) => (length(resolved.gap(gap)), length(0.0_f32)),
-            Some(RowSpacing::Foot) => (
+            Some(RowSpacing::Foot { .. }) => (
                 length(resolved.gap(tilo_ui_base::tokens::Rhythm::Section)),
                 gutter,
             ),
@@ -117,7 +120,7 @@ impl Layout for PageLayout {
         // A pinned navigation section supplies its own row insets, just
         // like the scrolling section above it. Let its selection and
         // keyboard focus extend across the full sidebar.
-        if matches!(self.row, Some(RowSpacing::Foot))
+        if matches!(self.row, Some(RowSpacing::Foot { .. }))
             && part
                 .element
                 .as_any()
@@ -180,7 +183,9 @@ impl Arranged<PageLayout> {
     /// it follows.
     #[must_use]
     pub const fn foot(mut self) -> Self {
-        self.layout.row = Some(RowSpacing::Foot);
+        self.layout.row = Some(RowSpacing::Foot {
+            fixed_gutter: false,
+        });
         self
     }
 
@@ -188,6 +193,16 @@ impl Arranged<PageLayout> {
     pub const fn measure(mut self, measure: Length) -> Self {
         self.layout.measure = Some(measure);
         self
+    }
+
+    /// A document keeps its full page gutter even on a phone. A bar
+    /// following it uses that same gutter, including after a view switch.
+    pub fn set_foot_column(&mut self, measure: Option<Length>, fixed_gutter: bool) {
+        self.layout.measure = measure;
+        self.layout.row = Some(RowSpacing::Foot { fixed_gutter });
+        if fixed_gutter {
+            self.layout.reduction = 0.0;
+        }
     }
 
     pub const fn set_readable_measure(&mut self, measure: Option<Length>) {

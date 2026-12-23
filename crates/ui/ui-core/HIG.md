@@ -729,7 +729,7 @@ painted layout reads the rhythm by relationship instead of picking a step:
 In panes narrower than `metrics.page_min_width`, transcript rows and docked
 controls reduce their side gutters evenly down to `rhythm.sibling`. This
 keeps the conversation aligned with its composer while leaving room for
-the scrollbar. Ordinary pages keep their full gutter.
+the scrollbar. Ordinary pages and the bars docked below them keep their full gutter.
 
 One rhythm per panel or screen: the same relationship always gets the same
 step. A section gap of 30 px beside one of 18 px for the same relationship is

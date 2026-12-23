@@ -5521,7 +5521,7 @@ button.w-stat-tile:active { background: var(--tilo-press); }
 .w-empty.inline { padding: 16px; }
 .w-empty-icon .tilo-glyph { width: 36px; height: 36px; opacity: 0.78; }
 .w-empty-title { text-wrap: balance; font-size: 20px; font-weight: 650; letter-spacing: -0.015em; color: var(--tilo-text); }
-.w-empty-msg, .w-empty-hint { text-wrap: pretty; font-size: 13px; color: var(--tilo-text-dim); max-width: 380px; line-height: 1.5; }
+.w-empty-msg, .w-empty-hint { text-wrap: balance; font-size: 13px; color: var(--tilo-text-dim); max-width: 380px; line-height: 1.5; }
 .w-card .w-text.code {
   font-family: var(--tilo-font-mono);
   font-size: 26px;

@@ -1703,6 +1703,7 @@ struct ShapedText {
 
 struct PreparedBuffer {
     buffer: Buffer,
+    offset_x: f32,
     hyphen_width: f32,
 }
 
@@ -3049,16 +3050,24 @@ impl TextRenderer {
             TextWrapMode::Wrap | TextWrapMode::Balance | TextWrapMode::Indented => Wrap::Word,
         });
         buffer.shape_until_scroll(&mut self.font_system, false);
-        if style.wrap_mode == TextWrapMode::Balance && max_width.is_some() {
-            balance_buffer(
-                &mut buffer,
-                &mut self.font_system,
-                layout_width.unwrap_or(0.0),
-            );
+        // Balance changes the line-breaking width. Align the resulting
+        // column inside the original frame, including any drawn hyphen.
+        let mut offset_x = 0.0;
+        if style.wrap_mode == TextWrapMode::Balance
+            && let Some(width) = layout_width
+        {
+            balance_buffer(&mut buffer, &mut self.font_system, width);
+            let remaining = width - buffer.size().0.unwrap_or(width);
+            offset_x = match style.align {
+                ParagraphAlign::Center => remaining / 2.0,
+                ParagraphAlign::End => remaining,
+                ParagraphAlign::Start | ParagraphAlign::Justified => 0.0,
+            };
         }
         self.note_browser_font_demands(&buffer);
         PreparedBuffer {
             buffer,
+            offset_x,
             hyphen_width,
         }
     }
@@ -3154,7 +3163,12 @@ impl TextRenderer {
         self.browser_font_assets.contains("Noto-COLRv1.ttf")
     }
 
-    fn flatten_glyph_runs(&mut self, buffer: &Buffer, style: &TextStyle) -> Vec<GlyphRun> {
+    fn flatten_glyph_runs(
+        &mut self,
+        prepared: &PreparedBuffer,
+        style: &TextStyle,
+    ) -> Vec<GlyphRun> {
+        let buffer = &prepared.buffer;
         let variations = style.resolved_variations();
         let mut runs = Vec::new();
         for run in buffer.layout_runs() {
@@ -3204,7 +3218,7 @@ impl TextRenderer {
                 );
                 glyphs.push(vello::Glyph {
                     id: u32::from(g.glyph_id),
-                    x,
+                    x: x + prepared.offset_x,
                     y,
                 });
             }
@@ -3230,7 +3244,7 @@ impl TextRenderer {
                     size: hyphen.font_size,
                     glyphs: vec![vello::Glyph {
                         id: u32::from(hyphen.glyph_id),
-                        x: hyphen.x,
+                        x: hyphen.x + prepared.offset_x,
                         y: run.line_y + hyphen.y,
                     }],
                     line_y: run.line_y,
@@ -3256,7 +3270,7 @@ impl TextRenderer {
         if self.shape_cache.contains_key(&key) || key.uncached_shape().is_some() {
             return;
         }
-        let runs = Arc::new(self.flatten_glyph_runs(&prepared.buffer, style));
+        let runs = Arc::new(self.flatten_glyph_runs(prepared, style));
         self.shape_misses = self.shape_misses.saturating_add(1);
         let bytes = glyph_run_bytes(&runs);
         if !self.shape_cache.insert(
@@ -3295,7 +3309,7 @@ impl TextRenderer {
         let t0 = crate::time::now();
         let prepared = self.shape_buffer(text, max_width, style);
         let size = Self::buffer_metrics(&prepared, style.line_height_px());
-        let runs = Arc::new(self.flatten_glyph_runs(&prepared.buffer, style));
+        let runs = Arc::new(self.flatten_glyph_runs(&prepared, style));
         self.shape_ns = self.shape_ns.saturating_add(t0.elapsed().as_nanos());
 
         self.shape_cache.insert(
@@ -4061,6 +4075,30 @@ mod tests {
                 crate::text_break::graphemes(text).any(browser_grapheme_demands_emoji),
                 "{text:?}"
             );
+        }
+    }
+
+    #[test]
+    fn balanced_lines_stay_aligned_to_the_original_column() {
+        let mut renderer = crate::font_catalog::fixture_renderer();
+        let line = "Write a new message";
+        let text = format!("{line} {line}");
+        let style = TextStyle::new(16.0).with_wrap_mode(TextWrapMode::Balance);
+        let width = renderer.measure_style(line, None, &style).0;
+        let column = width * 1.7;
+        for (align, inset) in [
+            (ParagraphAlign::Center, (column - width) / 2.0),
+            (ParagraphAlign::End, column - width),
+        ] {
+            let face = style.clone().with_align(align);
+            let runs = renderer.shaped_runs(&text, Some(column), &face);
+            let start = runs
+                .iter()
+                .flat_map(|run| &run.glyphs)
+                .map(|g| g.x)
+                .fold(f32::INFINITY, f32::min);
+            assert!((start - inset).abs() < 2.0, "{align:?}: {start} vs {inset}");
+            assert!(runs.first().unwrap().line_y < runs.last().unwrap().line_y);
         }
     }
 

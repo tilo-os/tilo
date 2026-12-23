@@ -810,42 +810,31 @@ fn paint_empty_state(
     }
 
     let text_x = rect.center().x - f64::from(metrics.inner_width) / 2.0;
-    // A short introduction can leave its last word alone on a phone.
-    // Keep the original text for accessibility and the measured line count
-    // for layout. Never reflow a deliberate break or a long diagnostic.
-    let balanced = if placement == Placement::Introduction
-        && metrics.title_h > f64::from(style.title.size) * 1.6
-        && content.title.len() <= 256
-        && !content.title.contains('\n')
-    {
-        ctx.text
-            .balanced_lines(content.title, &style.title, metrics.inner_width)
-            .map(|lines| lines.join("\n"))
-            .filter(|title| {
-                let (_, height) =
-                    ctx.text
-                        .measure_style(title, Some(metrics.inner_width), &style.title);
-                f64::from(height) <= metrics.title_h
-            })
-    } else {
-        None
-    };
-    ctx.text(
-        balanced.as_deref().unwrap_or(content.title),
-        &style.title,
-        theme.text_primary,
-        Point::new(text_x, title_y),
-        Some(metrics.inner_width),
-    );
-
-    if let (Some(msg), Some(y)) = (content.message, message_y) {
+    // A balanced column keeps the measured height and the original
+    // accessible text. Preserve deliberate breaks and long diagnostics.
+    let mut paint_line = |text: &str, style: &TextStyle, height: f64, ink, y| {
+        let mut face = style.clone();
+        if height > f64::from(style.size) * 1.6 && text.len() <= 256 && !text.contains(['\n', '\r'])
+        {
+            face.wrap_mode = TextWrapMode::Balance;
+        }
         ctx.text(
-            msg,
-            &style.message,
-            theme.text_dim,
+            text,
+            &face,
+            ink,
             Point::new(text_x, y),
             Some(metrics.inner_width),
         );
+    };
+    paint_line(
+        content.title,
+        &style.title,
+        metrics.title_h,
+        theme.text_primary,
+        title_y,
+    );
+    if let (Some(msg), Some(y)) = (content.message, message_y) {
+        paint_line(msg, &style.message, metrics.msg_h, theme.text_dim, y);
     }
 
     if let Some((said, rect)) = &quote {
