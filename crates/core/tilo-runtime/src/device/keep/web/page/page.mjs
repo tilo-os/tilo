@@ -739,6 +739,9 @@ export function resourceLinks(root, workspace) {
   }
 }
 
+// A visible link chosen by the reader takes precedence over the
+// transcript's automatic reading position for this layout.
+const referenceWidth = new WeakMap();
 const conversationPane = list => list.closest('[data-w="Docked"] > :first-child') ?? list;
 
 // A result is a second hosted view, with its own stream and the same access
@@ -776,6 +779,7 @@ export function conversationResults(page, address) {
     change();
     const delta = opener.getBoundingClientRect().top - before.top;
     if (Math.abs(delta) > 0.5) pane.scrollTop += delta;
+    referenceWidth.set(pane, pane.clientWidth);
   };
   const divider = document.createElement('div');
   divider.className = 'tilo-result-divider';
@@ -1136,7 +1140,11 @@ export function followConversations(page) {
     const {position} = state;
     const width = pane.clientWidth, height = pane.clientHeight;
     const same = state.width === width && state.height === height;
-    if (!position.pinned && !state.awaitingLayout && width && state.width !== width) state.move.restoreLine();
+    if (!position.pinned && !state.awaitingLayout && width && state.width !== width) {
+      if (referenceWidth.get(pane) === width) state.move.rememberLine(true);
+      else state.move.restoreLine();
+    }
+    referenceWidth.delete(pane);
     state.width = width;
     state.height = height;
     updateJump(pane, state);

@@ -76,8 +76,8 @@ export function replyMotion(pane, motion, interrupted) {
   // Browser anchoring normally keeps a block in view. A single answer
   // paragraph can span several screens, though. Keep the text at the
   // first full line when a side pane or window changes the measure.
-  function rememberLine() {
-    if (markedTop === pane.scrollTop && mark && pane.contains(mark.node)) return;
+  function rememberLine(force = false) {
+    if (!force && markedTop === pane.scrollTop && mark && pane.contains(mark.node)) return;
     mark = markedTop = null;
     const doc = pane.ownerDocument;
     const box = pane.getBoundingClientRect();
