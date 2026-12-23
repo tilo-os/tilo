@@ -9352,8 +9352,8 @@ export function mountTilolangApp({
   // The catalogue owns its scroll. Moving through models must leave the
   // document and the draft where they are, including in a zoomed window.
   function revealChoice(choice, center = false) {
-    const list = choice.closest('.w-popover-body > .w-col > .w-scroll');
-    if (!list) return;
+    const list = choice.closest('.w-popover-body > .w-col > .w-scroll, .w-popover-body');
+    if (!list || list.scrollHeight <= list.clientHeight) return;
     const clip = list.getBoundingClientRect();
     const scale = clip.height / list.offsetHeight;
     if (!scale) return;
@@ -9383,7 +9383,8 @@ export function mountTilolangApp({
     const wrap = ev.target.closest('.w-docked-foot .w-menu-wrap.open');
     const popup = wrap?.querySelector(':scope > .w-popover-body');
     if (!popup) return;
-    const arrows = ['ArrowDown','ArrowUp','Home','End'].includes(ev.key);
+    const across = ev.key === 'ArrowLeft' || ev.key === 'ArrowRight';
+    const arrows = across || ['ArrowDown','ArrowUp','Home','End'].includes(ev.key);
     if (arrows ? ev.shiftKey : ev.key.length !== 1 || !ev.key.trim()) return;
     const choices = [...popup.querySelectorAll('.w-list-row[data-ev=activate][tabindex="0"]')];
     if (!choices.length) return;
@@ -9391,10 +9392,23 @@ export function mountTilolangApp({
     let choice;
     if (arrows) {
       choicePrefixes.delete(popup);
-      const step = ev.key === 'ArrowDown' ? 1 : -1;
-      choice = ev.key === 'Home' ? choices[0] : ev.key === 'End' ? choices.at(-1)
-        : at >= 0 ? choices[(at + step + choices.length) % choices.length]
-        : choices.find(item => item.classList.contains('selected')) ?? choices.at(step > 0 ? 0 : -1);
+      // In a short touch pane four choices can share two rows. Follow
+      // their visible positions, including when the text runs right to left.
+      const group = choices[0].parentElement;
+      const paired = choices.length === 4 && group.parentElement === popup &&
+        doc.defaultView.getComputedStyle(group).display === 'grid';
+      if (across && (!paired || at < 0)) return;
+      const down = ev.key === 'ArrowDown';
+      const step = (down ? 1 : -1) * (paired ? 2 : 1);
+      if (across) {
+        const rtl = group.matches(':dir(rtl)');
+        const column = (ev.key === 'ArrowRight') !== rtl ? 1 : 0;
+        choice = choices[at - at % 2 + column];
+      } else {
+        choice = ev.key === 'Home' ? choices[0] : ev.key === 'End' ? choices.at(-1)
+          : at >= 0 ? choices[(at + step + choices.length) % choices.length]
+          : choices.find(item => item.classList.contains('selected')) ?? choices.at(down ? 0 : -1);
+      }
     } else {
       const last = choicePrefixes.get(popup);
       const letter = ev.key.toLocaleLowerCase();
@@ -9424,7 +9438,7 @@ export function mountTilolangApp({
       choicePrefixes.set(popup, {text, time:ev.timeStamp});
     }
     ev.preventDefault();
-    choice.focus({preventScroll:!!choice.closest('.w-popover-body > .w-col > .w-scroll')});
+    choice.focus({preventScroll:true});
     revealChoice(choice);
   }
 
@@ -9498,20 +9512,23 @@ export function mountTilolangApp({
           } else popover.removeAttribute('data-catalogue-tools');
           const height = list.clientHeight;
           list.toggleAttribute('data-pin-headings', height >= (compact ? 79 : 96));
-          // Follow the initial choice through a keyboard resize only while the
-          // reader has left the catalogue where we put it. A focused choice
-          // takes precedence, but a live patch alone must never scroll it.
-          if (height !== listHeight) {
-            const focused = list.contains(doc.activeElement);
-            const untouched = listHeight == null || list.scrollTop === chosenScroll;
-            if (focused) revealChoice(doc.activeElement);
-            else if (untouched) {
-              const selected = list.querySelector('.w-list-row.selected');
-              if (selected) revealChoice(selected, true);
-            }
-            chosenScroll = untouched && !focused ? list.scrollTop : null;
-            listHeight = height;
+        }
+        // Flat choices scroll in the panel itself. Model catalogues own
+        // a separate viewport so the actions below them stay put.
+        const choices = list ?? (popover.querySelector(':scope > .w-col > .w-list-row') ? popover : null);
+        // Follow the initial choice through a keyboard resize only while the
+        // reader has left the catalogue where we put it. A focused choice
+        // takes precedence, but a live patch alone must never scroll it.
+        if (choices && choices.clientHeight !== listHeight) {
+          const focused = choices.contains(doc.activeElement);
+          const untouched = listHeight == null || choices.scrollTop === chosenScroll;
+          if (focused) revealChoice(doc.activeElement);
+          else if (untouched) {
+            const selected = choices.querySelector('.w-list-row.selected');
+            if (selected) revealChoice(selected, true);
           }
+          chosenScroll = untouched && !focused ? choices.scrollTop : null;
+          listHeight = choices.clientHeight;
         }
       } else {
         // Avoid changing layout on every pixel of scroll when the panel fits.

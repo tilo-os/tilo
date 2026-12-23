@@ -443,6 +443,7 @@ html, body {
     left: clamp(0px, anchor(center) - min(160px, 50%), 100% - 320px);
     max-height: min(var(--draft-room, 360px), 360px, 65dvh, max(96px, 100cqh - 88px));
     overflow-wrap: anywhere;
+    overscroll-behavior: contain;
     /* A short list of choices needs no section spacing between rows.
        Keep descriptions readable, including when translated onto two lines. */
     & > .w-col:has(> .w-list-row):not(:has(> :not(.w-list-row))) {
@@ -454,6 +455,39 @@ html, body {
         line-height: 1.25;
         @media (any-pointer: coarse) { min-height: 44px; }
         & .w-row-sub { white-space: normal; overflow-wrap: anywhere; }
+      }
+    }
+    /* In short desktop panes, let brief choices share a line with their
+       descriptions. Longer translations wrap below the name. */
+    @container draft-pane (height < 410px) {
+      @media (pointer: fine) and (not (any-pointer: coarse)) {
+        padding-block: 5px;
+        & > .w-col:has(> .w-list-row):not(:has(> :not(.w-list-row))) {
+          gap: 1px !important;
+          & > .w-list-row {
+            min-height: 28px;
+            padding-block: 3px;
+            & > .w-row-main:has(> .w-row-title-line + .w-row-sub:last-child) {
+              flex-flow: row wrap;
+              align-items: baseline;
+              gap: 2px 10px;
+              & > .w-row-title-line { flex: 0 0 auto; max-width: 100%; }
+              & .w-row-title { white-space: normal; }
+              & > .w-row-sub { margin-inline-start: auto; }
+            }
+          }
+        }
+      }
+      /* Four stacked touch targets would obscure the draft. Keep the
+         choices in reading order with room for wrapping on each side. */
+      @media (any-pointer: coarse) {
+        & > .w-col:has(> .w-list-row:nth-child(4):last-child):has(.w-row-sub):not(:has(> :not(.w-list-row))) {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          flex: none;
+          & > .w-list-row { padding: 3px 8px; }
+          & .w-row-title { white-space: normal; }
+        }
       }
     }
     /* Follow the rounded panel edge. Keep the committed checkmark distinct
@@ -500,6 +534,20 @@ html, body {
         flex: 1 1 auto; min-width: 0; height: auto; min-height: 32px;
         gap: 4px; padding: 6px 4px; white-space: normal;
         @media (any-pointer: coarse) { min-height: 44px; }
+      }
+    }
+    /* Keep one model, its heading and both actions clear of a short draft. */
+    @container draft-pane (height < 410px) {
+      &:not([data-catalogue-tools]) > .w-col:has(> .w-scroll) {
+        gap: 2px !important;
+        & > .w-scroll > .w-col > .w-col:has(> .w-list-row) {
+          gap: 1px !important;
+          & > .w-row:first-child { min-height: 24px; }
+          & > .w-list-row { padding-block: 4px; }
+        }
+        @media (pointer: fine) and (not (any-pointer: coarse)) {
+          & > .w-rule + .w-row > .w-btn { min-height: 28px; padding-block: 4px; }
+        }
       }
     }
     /* When a keyboard leaves room for only one choice, put the two

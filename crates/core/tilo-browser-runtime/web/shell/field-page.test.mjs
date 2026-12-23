@@ -14978,6 +14978,66 @@ test('draft choices clear the field and open from its edge as the available spac
   await tab.evaluate('app.dispose()');
 });
 
+for (const touch of [false, true]) {
+  test('short draft choices keep their descriptions and follow the keyboard on ' + (touch ? 'touch' : 'desktop'), async t => {
+    const {css, tab} = await assistantReadingFixture(t, {
+      args:['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=' + (touch ? 6 : 4)],
+    });
+    await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+    const result = await tab.evaluate(`(async () => {
+      const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+      document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+      let app;
+      await new Promise(onReady => app = mountTilolangApp({container:document.body,
+        appDir:'apps/tl/assistant', appId:'so.tilo.assistant', client:{onChanges(){}}, onReady}));
+      const options = ['Default','Low','Medium','High'].map((label,i) =>
+        '<div class="w-list-row interactive' + (i===3?' selected':'') + '" tabindex="0" data-ev="activate">' +
+        '<div class="w-row-main"><div class="w-row-title-line"><span class="w-row-title">' + label +
+        '</span></div><div class="w-row-sub">' +
+        ['Provider default','Quick reasoning','Balanced depth and speed','Deep multi-step reasoning'][i] +
+        '</div></div></div>').join('');
+      app.setReading('thread','<main class="w-nav-main" style="width:420px;height:290px;flex:none">' +
+        '<div class="w-docked"><div class="w-docked-content">Reply</div>' +
+        '<div class="w-docked-foot"><div class="w-col"><div class="w-row">' +
+        '<textarea class="w-input w-rich-input" rows="1">My draft</textarea></div><div class="w-row">' +
+        '<div class="w-menu-wrap open"><button class="w-btn" data-a="menu_toggle">Effort</button>' +
+        '<div class="w-popover-body" data-side="above"><div class="w-col">' + options +
+        '</div></div></div></div></div></div></div></main>');
+      const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await frame();
+      const pane = app.surface.querySelector('main'), popup = pane.querySelector('.w-popover-body');
+      const choices = [...popup.querySelectorAll('.w-list-row')];
+      const box = el => el.getBoundingClientRect();
+      const visible = el => box(el).top >= box(popup).top && box(el).bottom <= box(popup).bottom;
+      const fits = choices.every(row => visible(row) && row.offsetHeight >= ${touch ? 44 : 28} &&
+        row.querySelector('.w-row-sub').scrollWidth <= row.querySelector('.w-row-sub').clientWidth) &&
+        box(popup).bottom <= box(pane.querySelector('textarea')).top;
+      const key = key => document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+      pane.querySelector('button').focus();
+      key('Home');
+      key('ArrowDown');
+      const down = choices.indexOf(document.activeElement);
+      if (${touch}) {
+        key('ArrowRight');
+        pane.dir = 'rtl';
+        key('ArrowRight');
+        if (document.activeElement !== choices[2]) throw Error('Lost the row in RTL');
+        key('ArrowLeft');
+      } else key('End');
+      const end = choices.indexOf(document.activeElement);
+      pane.style.height = '180px';
+      await frame();
+      const kept = visible(choices[3]);
+      key('Home');
+      const first = visible(choices[0]) && choices[0] === document.activeElement;
+      const preserved = choices[3].classList.contains('selected') && pane.querySelector('textarea').value === 'My draft';
+      app.dispose();
+      return {fits, down, end, kept, first, preserved};
+    })()`);
+    assert.deepEqual(result, {fits:true, down:touch?2:1, end:3, kept:true, first:true, preserved:true});
+  });
+}
+
 test('a long draft picker keeps the provider and keyboard choice visible above the phone keyboard', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await phoneKeyboard(tab);
