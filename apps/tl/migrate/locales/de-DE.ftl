@@ -264,6 +264,7 @@ d-mc6o2yv4 = Erneut nachsehen
     .did = hat eine Quelle erneut durchgesehen
 
 d-z7l36mcv = Starten
+    .w-choose-what-to-bring-in-first = Wähle zuerst aus, was du übernehmen möchtest.
     .doc = Übernimmt das Ausgewählte aus der Quelle von `g`: das Gerät mit den Daten führt es als einen Lauf aus, und der Umzug folgt ihm dort, mit `begun`, `landed` und `ended`. Die Aktion dauert so lange wie der Lauf, und sie anzuhalten hält den Lauf an.
     .did = hat die Übernahme begonnen
 
@@ -281,6 +282,8 @@ d-rzpx6bzh = Beenden
 
 d-e575um2p = Verbinden
 
+d-cb3b5axq = Starten
+
 d-vzbtgrfk = Umzüge
     .w-nothing-is-being-brought-in-choose = Es wird nichts übernommen. Wähle „Etwas übernehmen“, um zu sehen, was dieser Computer übernehmen kann.
 
@@ -288,6 +291,7 @@ d-gd45slyw = Umzugszeile
     .w-not-here = Nicht hier
 
 d-m6xdvzmk = Umzugsseite
+    .w-choose-browser-data = Browserdaten auswählen
     .w-this-workspace = Dieser Arbeitsbereich
     .w-workspace = Arbeitsbereich: { $destination }
     .w-people-and-access = Personen und Zugriff
@@ -363,6 +367,8 @@ d-zezhz2t3 = Umzugsinhalt
     .w-runs = Läufe
 
 d-zwcqzi7i = Stand des Laufs
+    .w-passwords-go-into-the-workspace-vault = Passwörter kommen in den Tresor des Arbeitsbereichs.
+    .w-website-sign-ins-let-people-with = Wer Zugriff hat, kann mit deinen Website-Anmeldungen Seiten unter deinem Namen öffnen.
     .w-bringing-in = Wird übernommen
     .w-stop = Anhalten
     .w-resume = Fortsetzen
@@ -373,6 +379,10 @@ d-zwcqzi7i = Stand des Laufs
     .w-already-here = { $already_there } schon hier
 
 d-toxseay6 = Eintragszeile
+    .w-bookmarks = Lesezeichen
+    .w-pages-visited = Besuchte Seiten
+    .w-passwords = Passwörter
+    .w-website-sign-ins = Website-Anmeldungen
 
 d-htm3bmqz = Laufzeile
     .w-items = { $len } Einträge
