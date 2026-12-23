@@ -281,6 +281,48 @@ fn storage_at_compact_widths() {
 
 #[cfg(unix)]
 #[test]
+fn storage_at_compact_widths_shows_the_full_resize_before_opening_details() {
+    use super::super::internal_install_flow::RUNTIME_ALLOW_VAR;
+    use super::super::staging::probe::HostFacts;
+    use crate::backend::plan::tests::windows_basis;
+
+    let viewport = (320, 568);
+    let mut app = Walk::launched_with(&[(RUNTIME_ALLOW_VAR, "1")]);
+    app.harness().resize(viewport).unwrap();
+    app.edit(|preview| {
+        preview.journey.destination = Some(Destination::Computer);
+        preview.journey.page = Page::Storage;
+        preview.media = None;
+        preview.storage.accept(HostFacts {
+            basis: Some(windows_basis(512, 500, 100, false)),
+            bitlocker_protected: false,
+            blockers: Vec::new(),
+        });
+    });
+    app.act([InstallerPreviewEffect::SetStorageSize { gib: 120 }]);
+    for (tag, theme) in themes() {
+        app.harness().set_theme(theme.with_reduce_motion(true));
+        paint_app(
+            &mut app,
+            "installer-storage-resize",
+            STORAGE_CONTROLS,
+            viewport,
+            tag,
+        );
+        app.view(|preview| {
+            let says = |id, gib| {
+                let node = control(preview, id).unwrap().accessibility().unwrap();
+                assert!(node.name.unwrap().contains(&sized(gib, Units::Gibibytes)));
+            };
+            says("installer.storage.impact", 162 << 30);
+            says("installer.storage.temporary", 42 << 30);
+            assert!(control(preview, "installer.storage.capacity").is_none());
+        });
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn storage_at_compact_widths_when_the_minimum_does_not_fit() {
     use super::super::internal_install_flow::RUNTIME_ALLOW_VAR;
     use crate::setup::staging::probe::{Blocker, HostFacts};

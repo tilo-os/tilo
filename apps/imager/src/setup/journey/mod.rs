@@ -538,16 +538,7 @@ impl InstallerPreview {
                 }
                 content = content.push(Box::new(picker));
             }
-            let total = Text::new(&direct::space_needed(plan))
-                .with_id("installer.storage.impact")
-                .with_role(TextRole::Subheading);
-            let reclaim =
-                Text::new(&t("installer-storage-reclaim")).with_id("installer.storage.temporary");
-            content = content.push(Box::new(
-                layout::related()
-                    .push(Box::new(total))
-                    .push(Box::new(reclaim)),
-            ));
+            content = content.push(Box::new(direct::drive_preview(plan, self.storage.details)));
 
             let details = self
                 .button(
@@ -570,10 +561,7 @@ impl InstallerPreview {
                 let disk = &plan.basis.disk;
                 let summary = ListRow::new(
                     "installer.storage.capacity",
-                    t_args(
-                        "installer-preview-storage-capacity",
-                        &[("capacity", sized(disk.size_bytes, Units::Binary).into())],
-                    ),
+                    direct::disk_capacity(disk.size_bytes),
                 )
                 .icon(Icon::HardDrive)
                 .secondary(t_args(
@@ -581,9 +569,7 @@ impl InstallerPreview {
                     &[("drive", disk.id.clone().into())],
                 ))
                 .secondary_lines(3);
-                content = content
-                    .push(Box::new(summary))
-                    .push(Box::new(direct::drive_preview(plan)));
+                content = content.push(Box::new(summary));
                 if let (Some(volume), Some(shrink)) = (&plan.basis.linux_btrfs_volume, &plan.shrink)
                 {
                     content = content.push(Box::new(

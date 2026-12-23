@@ -860,7 +860,7 @@ installer-storage-drive = Disk { $drive }
 installer-storage-before = Allocated now
 installer-storage-after = During setup
 installer-storage-allocation = Up to { $total } for Tilo
-installer-storage-reclaim = After you sign in, the space used for setup becomes part of your Tilo storage.
+installer-storage-reclaim = That includes up to { $temporary } for setup. After you sign in, Tilo can use that space for your files.
 installer-storage-total = Up to { $total } total, including { $temporary } for setup.
 
 installer-storage-shortfall-heading = Not enough space

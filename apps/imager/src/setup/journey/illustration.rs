@@ -110,7 +110,7 @@ impl Widget for SetupArt {
                 segment(partition, with_alpha_scaled(base, 0.46));
             }
             if let Some(span) = tilo {
-                segment(span, palette.intent.accent_ink);
+                segment(span, palette.semantic.info);
             }
             return;
         }
