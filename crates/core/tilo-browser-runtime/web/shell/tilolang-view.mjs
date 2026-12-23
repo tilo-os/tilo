@@ -4061,6 +4061,48 @@ function edgeGestures(surface, send) {
 const dockGrip = '.w-chrome-body:has(.w-magnify) .w-drawing[data-drag-start][data-hover][aria-label]';
 const gripDwell = 110;
 
+// Resolve local content by the live control that presents it. A long
+// folder can have thousands of cached previews. Only copy bytes across
+// the WASM boundary for pictures near a visible part of the page.
+function localPictures(surface, read) {
+  const pending = new Set();
+  const observer = new IntersectionObserver(entries => {
+    for (const {target, isIntersecting} of entries) {
+      if (!isIntersecting || !pending.delete(target)) continue;
+      observer.unobserve(target);
+      if (!surface.contains(target)) continue;
+      const key = target.closest('[data-k]')?.dataset.k;
+      if (!key) continue;
+      const bytes = read(key);
+      if (!bytes?.length) continue;
+      const url = URL.createObjectURL(new Blob([bytes]));
+      target.src = url;
+      const release = () => URL.revokeObjectURL(url);
+      // A pane may detach during a swap. Complete the reveal on the
+      // image itself, and leave the fallback visible on decode failure.
+      target.decode().then(() => {
+        if (target.src === url && target.naturalWidth) target.dataset.ready = '';
+        release();
+      }, release);
+    }
+  }, {rootMargin:'160px'});
+  return {
+    refresh() {
+      for (const img of pending) {
+        if (surface.contains(img)) continue;
+        observer.unobserve(img);
+        pending.delete(img);
+      }
+      for (const img of surface.querySelectorAll('img.w-portrait[data-portrait]:not([src])')) {
+        if (pending.has(img)) continue;
+        pending.add(img);
+        observer.observe(img);
+      }
+    },
+    dispose() { observer.disconnect(); pending.clear(); },
+  };
+}
+
 // A list or scroll that handles `in_view` is told what is on screen as it
 // changes, once a frame at most, as the native widgets tell it: a list the
 // first and last row by the key `reveal` takes, a scroll the part of its
@@ -8319,7 +8361,7 @@ export function mountTilolangApp({
   surface.addEventListener('pointerdown', noteSwapInput, true);
   surface.addEventListener('keydown', noteSwapInput, true);
   surface.addEventListener('click', noteSwapInput, true);
-  let pictures;
+  let pictures, localImages;
   const sources = new Map();
   function pictureSource(key) {
     const entry = sources.get(key);
@@ -11293,19 +11335,11 @@ export function mountTilolangApp({
       edges = null;
     }
     if (features.has('data-portrait') && engine?.mod.web_media) {
-      for (const img of surface.querySelectorAll('img.w-portrait[data-portrait]:not([src])')) {
-        const bytes = engine.mod.web_media(handle, img.parentElement.dataset.k);
-        if (!bytes?.length) continue;
-        const url = URL.createObjectURL(new Blob([bytes]));
-        img.src = url;
-        const release = () => URL.revokeObjectURL(url);
-        // A pane may detach during a swap, before a load event can
-        // reach the surface. Complete the reveal on the image itself.
-        img.decode().then(() => {
-          if (img.src === url && img.naturalWidth) img.dataset.ready = '';
-          release();
-        }, release);
-      }
+      localImages ??= localPictures(surface, key => engine.mod.web_media(handle, key));
+      localImages.refresh();
+    } else if (localImages) {
+      localImages.dispose();
+      localImages = null;
     }
     if (!audio && features.has('data-medium') && engine?.mod.web_media) {
       audio = packageAudio(surface, key => engine.mod.web_media(handle, key), sendWebCmd, onToast);
@@ -13435,6 +13469,7 @@ export function mountTilolangApp({
       emojiPicker?.close();
       flights?.dispose();
       pictures?.dispose();
+      localImages?.dispose();
       sources.clear();
       dock?.dispose();
       canvases?.dispose();

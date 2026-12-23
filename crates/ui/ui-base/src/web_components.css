@@ -1502,9 +1502,8 @@ html, body {
 }
 .w-media-art img { position: absolute; inset: 0; }
 .w-media-art.portrait img { object-fit: contain; background: var(--tilo-raised); }
-/* Keep the printed jacket through loading or a failed image. The host
-   marks a portrait ready only once the decoder has actual pixels. */
-.ts-tl-host .w-media-art > img.w-portrait {
+/* Keep the jacket or file artwork until the decoder has actual pixels. */
+.ts-tl-host :is(.w-media-art, .w-kept-image, .w-row-icon.file-preview) > img.w-portrait {
   opacity: 0;
   &[data-ready] { opacity: 1; }
   @media (prefers-reduced-motion: no-preference) {
@@ -3179,7 +3178,7 @@ button.w-change-mark {
    between the corner controls and keep its layout fixed on hover. */
 .w-grid > .w-card.interactive:has(> .w-hover-toolbar) {
   container: selectable-card / inline-size;
-  & .w-icon.file-preview {
+  & :is(.w-icon.file-preview, .w-kept-image) {
     max-width: max(28px, 100cqi - 72px);
     &[data-icon-size="preview"] { --tile-size: clamp(48px, 26cqi, 62px); }
     justify-content: center;
@@ -3199,10 +3198,10 @@ button.w-change-mark {
     }
   }
   @media (prefers-reduced-motion: no-preference) {
-    & .w-icon.file-preview { transition: translate var(--tilo-move) var(--tilo-settle); }
-    &:focus-visible .w-icon.file-preview { translate: 0 -3px; }
+    & :is(.w-icon.file-preview, .w-kept-image) { transition: translate var(--tilo-move) var(--tilo-settle); }
+    &:focus-visible :is(.w-icon.file-preview, .w-kept-image) { translate: 0 -3px; }
     @media (hover: hover) {
-      &:hover:not(:active, :has(> .w-hover-toolbar:hover)) .w-icon.file-preview { translate: 0 -3px; }
+      &:hover:not(:active, :has(> .w-hover-toolbar:hover)) :is(.w-icon.file-preview, .w-kept-image) { translate: 0 -3px; }
     }
   }
 }
@@ -4393,6 +4392,9 @@ button.w-change-mark {
   display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto;
   max-width: 55%; min-width: 0; flex: none;
 }
+/* The suffix gets at most half of the final line. A short name like
+   Phone.png needs the available line width too, not its intrinsic width. */
+.w-row-title:has(> :is(.w-path-lines, .w-path)) { flex: 1 1 auto; min-width: 0; }
 .w-row-title.multiline ~ .w-row-facts { align-self: flex-start; min-height: 1lh; }
 .w-row-icon.status-dot {
   width: 16px; height: 16px; align-items: center; justify-content: center;
@@ -6631,6 +6633,38 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-step.active { color: var(--tilo-accent-ink, var(--tilo-accent)); font-weight: 600; }
 .w-step.done { color: var(--tilo-text); }
 .w-image { max-width: 100%; border-radius: var(--tilo-radius, 8px); display: block; }
+/* A local preview shares the file artwork's slot throughout decode.
+   Keep the fallback for missing content and never let a large bitmap
+   change row height or the position of a neighbouring file name. */
+.w-kept-image, .w-row-icon.file-preview:has(> img) {
+  position: relative;
+  & > img {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    border-radius: var(--tilo-detail-radius, 4px); pointer-events: none;
+    opacity: 0;
+  }
+  &:has(> img[data-ready]) > svg { visibility: hidden; }
+}
+.w-kept-image {
+  display: grid; place-items: center; width: 100%; height: 100%; aspect-ratio: 3 / 2;
+  min-width: 0; min-height: 0;
+  & > img { object-fit: contain; }
+  &[data-fit="fill"] > img { object-fit: fill; }
+  &[data-fit="cover"] > img { object-fit: cover; }
+  &[data-fit="actual"] > img { object-fit: none; }
+  & > .tile-mark { width: 48px; height: 48px; max-width: 100%; max-height: 100%; }
+  & > .tile-mark + .tilo-glyph { display: none; }
+  @media (forced-colors: active), (prefers-contrast: more) {
+    & > .tile-mark { display: none; }
+    & > .tile-mark + .tilo-glyph { display: block; }
+  }
+}
+.w-row-icon.file-preview > img {
+  object-fit: cover;
+  outline: 1px solid color-mix(in srgb, var(--tilo-text) 14%, transparent);
+  outline-offset: -1px;
+}
+.w-row-icon.file-preview:not(.large) > img { inset: -16.666%; width: 133.333%; height: 133.333%; }
 .w-image-placeholder { display: flex; align-items: center; justify-content: center; min-height: 80px; border-radius: var(--tilo-radius, 8px); background: var(--tilo-raised); border: 1px dashed var(--tilo-border); color: var(--tilo-text-dim); font-size: 12.5px; }
 .w-canvas { width: 100%; min-height: 200px; border-radius: var(--tilo-radius, 8px); background: var(--tilo-base); border: 1px solid var(--tilo-border); display: block; }
 

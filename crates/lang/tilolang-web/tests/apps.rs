@@ -4479,6 +4479,73 @@ fn files_view_command(page: u32, state: &Json, command: &str) -> Json {
 }
 
 #[test]
+fn files_reads_the_same_kept_preview_in_rows_and_cards_only_while_presented() {
+    use base64::Engine as _;
+    let mut files = app_files();
+    let scenario = files
+        .get_mut("apps/tl/files/0008-large-file-rows.scenario.tl")
+        .unwrap();
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9X8AAAAASUVORK5CYII=";
+    *scenario = scenario.replace(
+        "zoom_in(f)",
+        &format!(
+            r#"
+        for e in listing.entries {{
+            if e.name == "Reeds.jpg" {{
+                let photo = File.of_bytes("thumbnail.png", Bytes.from_base64("{png}"))
+                s.previews.insert(Preview(path: e.path, modified: e.modified, file: photo))
+            }}
+            if e.name == "Estuary report.pdf" {{
+                let text = File.of_text("wrong.png", "No image here")
+                s.previews.insert(Preview(path: e.path, modified: e.modified, file: text))
+            }}
+        }}
+        zoom_in(f)"#
+        ),
+    );
+    let rows = open(
+        &files_json(&files),
+        "apps/tl/files",
+        r#"{"scenario":"large file rows","width":390,"height":844}"#,
+    );
+    assert_eq!(rows["ok"], true, "{}", rows["message"]);
+    let page = handle(&rows);
+    let check = |answer: &Json| {
+        let body = answer["body"].as_str().unwrap();
+        assert!(!body.contains(png));
+        let mut keys = Vec::new();
+        for (before, _) in body.match_indices("data-portrait=\"") {
+            let key = body[..before]
+                .rsplit_once("data-k=\"")
+                .unwrap()
+                .1
+                .split('"')
+                .next()
+                .unwrap();
+            let address = body[before..].split('"').nth(1).unwrap();
+            assert!(tilolang_web::web_media(page, address).is_empty());
+            keys.push(key.to_owned());
+        }
+        assert_eq!(keys.len(), 2);
+        assert!(tilolang_web::web_media(page, &keys[0]).is_empty());
+        assert_eq!(
+            tilolang_web::web_media(page, &keys[1]),
+            base64::engine::general_purpose::STANDARD
+                .decode(png)
+                .unwrap()
+        );
+        keys.pop().unwrap()
+    };
+    let row = check(&rows);
+    let cards = files_view_command(page, &rows, "Grid");
+    assert!(cards["body"].as_str().unwrap().contains("w-kept-image"));
+    let card = check(&cards);
+    assert!(tilolang_web::web_media(page, &row).is_empty());
+    assert!(tilolang_web::app_close(page));
+    assert!(tilolang_web::web_media(page, &card).is_empty());
+}
+
+#[test]
 fn files_list_zoom_keeps_selection_and_folder_artwork_at_every_size() {
     let mut state = open(
         &files_json(&app_files()),

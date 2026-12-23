@@ -3975,6 +3975,62 @@ test('a short touch pane keeps the empty action and the focused entry in reach',
   assert.deepEqual(results, [[true,true,true],[false,true,true],[true,true,true]]);
 });
 
+test('Files decodes visible thumbnails once and keeps the fallback and name in place', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() { return JSON.stringify({ok:true, handle:1, body:'<div></div>', css:${JSON.stringify(css)}}); }
+    export function web_set_reading(handle, key, body) { return JSON.stringify({ok:true, body}); }
+    export function web_media(handle, key) {
+      window.reads.push(key);
+      if (key === 'bad') return new Uint8Array([0,1,2]);
+      return Uint8Array.from(atob('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='), c => c.charCodeAt(0));
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    window.reads = [];
+    await new Promise(onReady => window.files = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/files',appId:'so.tilo.files',onReady}));
+    const picture = id => '<svg class="tile-mark"></svg><svg class="tilo-glyph"></svg>' +
+      '<img class="w-portrait" alt="" data-portrait="'+id+'">';
+    window.show = (id, title) => files.setReading('folder',
+      '<div style="overflow:auto;height:128px;flex:none"><div class="w-list-row" data-k="row">' +
+      '<span class="w-row-icon file-preview large">'+picture(id)+'</span>' +
+      '<div class="w-row-main"><div class="w-row-title-line"><span class="name w-row-title multiline">' +
+      '<span class="w-path-lines"><span>'+title+'</span><span class="w-path"><span>e</span>' +
+      '<span class="suffix">.png</span></span></span></span></div></div></div>' +
+      '<div class="w-list-row" data-k="bad"><span class="w-row-icon file-preview">'+picture('bad')+'</span></div>' +
+      '<div style="height:2200px"></div><div style="height:80px"><span class="w-image w-kept-image" data-k="card">'+
+      picture('card')+'</span></div></div>');
+    show('first','Phon');
+    window.find = selector => files.surface.querySelector(selector);
+    window.first = find('img');
+    window.left = find('.name').getBoundingClientRect().left;
+  })()`);
+  await tab.waitFor("first.hasAttribute('data-ready') && find('[data-portrait=bad]').src && find('[data-portrait=bad]').complete", {timeout:5000});
+  assert.deepEqual(await tab.evaluate(`(() => {
+    first.getAnimations().forEach(a=>a.finish());
+    const bad = find('[data-k=bad] .tile-mark');
+    show('first','Not');
+    return [reads.slice().sort(),first === find('img'),getComputedStyle(first).opacity,
+      first.offsetWidth,find('.name').getBoundingClientRect().left === left,
+      find('.suffix').scrollWidth <= find('.suffix').clientWidth,getComputedStyle(bad).visibility,
+      getComputedStyle(find('[data-portrait=bad]')).opacity];
+  })()`), [['bad','row'],true,'1',40,true,true,'visible','0']);
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  assert.equal(await tab.evaluate(`(() => {
+    show('second','Sunris');
+    return !first.isConnected && getComputedStyle(find('.tile-mark')).visibility === 'visible';
+  })()`), true);
+  await tab.waitFor("find('[data-portrait=second]').hasAttribute('data-ready')", {timeout:5000});
+  await tab.evaluate("find('[data-k=card]').scrollIntoView()");
+  await tab.waitFor("find('[data-portrait=card]').hasAttribute('data-ready')", {timeout:5000});
+  assert.deepEqual(await tab.evaluate(`[reads.slice().sort(),find('[data-portrait=card]').getAnimations().length,
+    getComputedStyle(find('[data-portrait=card]')).objectFit]`), [['bad','card','row','row'],0,'contain']);
+});
+
 test('a portrait stays through status changes and clears immediately on a failed replacement', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const body = '<span class="w-avatar" data-k="member" data-call data-status="online">' +

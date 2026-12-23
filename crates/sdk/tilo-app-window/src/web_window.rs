@@ -641,6 +641,12 @@ impl WebWindow {
         std::mem::take(&mut self.dirty_lists).into_iter().collect()
     }
 
+    /// Forget the controls of lists removed by a patch. Their keys no
+    /// longer address a row or its media, even if the page stays open.
+    pub fn retain_active_rows(&mut self, active: &BTreeSet<(Level, String)>) {
+        self.rows.retain(|key, _| active.contains(key));
+    }
+
     /// Clear cached virtual list rows before an authoritative store refresh/forget re-fetches them.
     pub fn clear_rows(&mut self) {
         self.rows.clear();

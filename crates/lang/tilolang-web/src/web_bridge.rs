@@ -620,18 +620,26 @@ impl WebUiPage {
 
     pub(crate) fn media_for(&self, key: &str) -> Option<Vec<u8>> {
         let (_, node) = self.window.find_node(key)?;
-        if node.kind == "ui.Avatar" {
+        let image = match node.kind.as_str() {
+            "ui.Avatar" | "ui.ListRow" => Some("picture"),
+            "ui.Image" => Some("src"),
+            _ => None,
+        };
+        if let Some(field) = image {
             use tilolang_runtime::blob::{SCHEME, media_of_file};
             use tilolang_tilo::instance::Platform as _;
             const LIMIT: u64 = 8 * 1024 * 1024;
-            let picture = node.props.get("picture")?;
-            let WireVal::Text(address) = (match picture {
+            let picture = node.props.get(field)?;
+            let source = match picture {
                 WireVal::Opt(inner) => inner.as_deref()?,
                 value => value,
-            }) else {
-                return None;
             };
-            // A contact can name a file of any size. Bound the read before
+            let address = match source {
+                WireVal::Text(address) => address,
+                WireVal::Picture(picture) => &picture.src,
+                _ => return None,
+            };
+            // A view can name a file of any size. Bound the read before
             // copying it into the page, and never return non-image content.
             let bytes =
                 self.packages
@@ -705,6 +713,7 @@ impl WebUiPage {
                 .iter()
                 .map(|(lvl, k, _)| (*lvl, k.clone()))
                 .collect();
+            self.window.retain_active_rows(&active_set);
             self.list_windows.retain(|k, _| active_set.contains(k));
             self.history_start.retain(|k, _| active_set.contains(k));
             self.delivery.held.retain(|k, _| active_set.contains(k));

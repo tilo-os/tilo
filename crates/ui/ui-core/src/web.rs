@@ -540,6 +540,9 @@ impl WebRender for ListRow {
                 out.push('>');
             }
             out.push_str(&ctx.icon_svg(icon));
+            if props.file_icon {
+                local_picture(out, props.picture.as_ref().map(|p| p.src.as_str()));
+            }
             out.push_str("</span>");
         } else if let Some(person) = props.avatar.as_ref() {
             let av_name = person
@@ -1362,6 +1365,24 @@ impl WebRender for Banner {
     }
 }
 
+// Local pictures share one decode and fallback path in the browser. The
+// address identifies a change to the image, never a request to fetch a URL.
+fn local_picture(out: &mut String, src: Option<&str>) {
+    if let Some(src) = src.filter(|src| src.starts_with("data:image/")) {
+        let _ = write!(
+            out,
+            r#"<img class="w-portrait" alt="" decoding="async" loading="lazy" src="{}">"#,
+            escape(src)
+        );
+    } else if let Some(hash) = src.and_then(|src| src.strip_prefix("tilo-blob://")) {
+        let _ = write!(
+            out,
+            r#"<img class="w-portrait" alt="" decoding="async" data-portrait="{}">"#,
+            escape(hash)
+        );
+    }
+}
+
 impl WebRender for Avatar {
     fn render_web(props: AvatarProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         use crate::widget::color_swatch::swatch_css_color;
@@ -1434,25 +1455,7 @@ impl WebRender for Avatar {
         out.push('>');
         // Imported contact cards can name tracking URLs. Only decode embedded
         // pictures here. The page resolves local content by control key.
-        if let Some(src) = props
-            .portrait()
-            .filter(|src| src.starts_with("data:image/"))
-        {
-            let _ = write!(
-                out,
-                r#"<img class="w-portrait" alt="" decoding="async" loading="lazy" src="{}">"#,
-                escape(src)
-            );
-        } else if let Some(hash) = props
-            .portrait()
-            .and_then(|src| src.strip_prefix("tilo-blob://"))
-        {
-            let _ = write!(
-                out,
-                r#"<img class="w-portrait" alt="" decoding="async" data-portrait="{}">"#,
-                escape(hash)
-            );
-        }
+        local_picture(out, props.portrait());
         if let Some(icon) = props.glyph {
             out.push_str(&ctx.icon_svg(icon));
         } else {
@@ -1548,6 +1551,27 @@ impl WebRender for Image {
             );
             ctx.write_key_attr(out);
             out.push('>');
+        } else if src.starts_with("tilo-blob://") {
+            use crate::widget::ImageFit;
+            out.push_str(r#"<span class="w-image w-kept-image""#);
+            ctx.write_key_attr(out);
+            match props.fit.unwrap_or(ImageFit::Contain) {
+                ImageFit::Fill => out.push_str(r#" data-fit="fill""#),
+                ImageFit::Cover => out.push_str(r#" data-fit="cover""#),
+                ImageFit::Actual => out.push_str(r#" data-fit="actual""#),
+                ImageFit::Contain => {}
+            }
+            if alt.is_empty() {
+                out.push_str(r#" aria-hidden="true""#);
+            } else {
+                let _ = write!(out, r#" role="img" aria-label="{}""#, escape(alt));
+            }
+            out.push('>');
+            let icon = tilo_ui_base::icons::icon_for_path(std::path::Path::new(alt), false);
+            tilo_ui_base::icons::tile::preview::write_svg(out, icon);
+            out.push_str(&ctx.icon_svg(icon));
+            local_picture(out, Some(src));
+            out.push_str("</span>");
         } else {
             out.push_str("<div class=\"w-image-placeholder\" role=\"img\"");
             ctx.write_key_attr(out);
