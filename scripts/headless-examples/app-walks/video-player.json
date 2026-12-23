@@ -33,7 +33,8 @@
       "ops": [
         {
           "clip": {
-            "name": "Sunset Timelapse.mp4"
+            "name": "Sunset Timelapse.mp4",
+            "seconds": 12
           }
         },
         {
@@ -179,7 +180,9 @@
       "ops": [
         {
           "clip": {
-            "name": "Cutaway Market.mp4"
+            "name": "Cutaway Market.mp4",
+            "alternate": true,
+            "seconds": 12
           }
         },
         {
@@ -250,9 +253,20 @@
           ]
         },
         {
+          "point": [
+            640,
+            340
+          ]
+        },
+        {
           "wait_for": {
             "shown": "Pause"
           }
+        },
+        {
+          "press_any": [
+            "Library"
+          ]
         },
         {
           "click_any": [
@@ -320,6 +334,11 @@
       "said": "A bookmark is kept for the video and opens it at that moment",
       "ops": [
         {
+          "press_any": [
+            "Library"
+          ]
+        },
+        {
           "click_any": [
             {
               "prefix": "Bookmark this moment"
@@ -327,10 +346,20 @@
           ]
         },
         {
+          "press_any": [
+            "Library"
+          ]
+        },
+        {
           "click_any": [
             {
               "prefix": "Shared"
             }
+          ]
+        },
+        {
+          "press_any": [
+            "New playlist"
           ]
         },
         {
@@ -342,8 +371,14 @@
         {
           "click_any": [
             {
-              "prefix": "Cutaway Market"
+              "prefix": "Sunset Timelapse"
             }
+          ]
+        },
+        {
+          "point": [
+            640,
+            340
           ]
         },
         {
@@ -359,10 +394,13 @@
       "said": "The player's own switches for starting on open and repeating are on its page",
       "ops": [
         {
-          "click_any": [
-            {
-              "prefix": "Library"
-            }
+          "scroll": {
+            "dy": -400
+          }
+        },
+        {
+          "press_any": [
+            "Playback"
           ]
         },
         {
@@ -423,6 +461,16 @@
           "wait_for": {
             "shown": "Pause"
           }
+        },
+        {
+          "scroll": {
+            "dy": -400
+          }
+        },
+        {
+          "press_any": [
+            "Playback"
+          ]
         },
         {
           "scroll": {

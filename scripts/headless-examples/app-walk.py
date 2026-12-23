@@ -6289,19 +6289,24 @@ class Walk:
                     "title=%s" % chapter,
                 ]
             metadata.write_text("\n".join(lines) + "\n")
+        # A second name alone is still the same content-addressed clip.
+        seconds = int(value.get("seconds", 2))
+        alternate = value.get("alternate", False)
+        pattern = "smpte" if alternate else "ball"
+        source = "testsrc2" if alternate else "testsrc"
         gst = [
             "gst-launch-1.0", "-e", "-q",
             "mp4mux", "name=mux", "!", "filesink", f"location={made_path}",
-            "videotestsrc", "num-buffers=50", "pattern=ball", "!",
+            "videotestsrc", f"num-buffers={25 * seconds}", f"pattern={pattern}", "!",
             "video/x-raw,width=160,height=120,framerate=25/1", "!",
             "videoconvert", "!", "vp9enc", "!", "queue", "!", "mux.video_0",
-            "audiotestsrc", "num-buffers=94", "samplesperbuffer=1024", "wave=silence", "!",
+            "audiotestsrc", f"num-buffers={(48000 * seconds + 1023) // 1024}", "samplesperbuffer=1024", "wave=silence", "!",
             "audio/x-raw,rate=48000,channels=1", "!", "audioconvert", "!",
             "avenc_aac", "!", "aacparse", "!", "queue", "!", "mux.audio_0",
         ]
         ffmpeg = [
             "ffmpeg", "-y", "-loglevel", "error",
-            "-f", "lavfi", "-i", "testsrc=size=160x120:rate=25:duration=2",
+            "-f", "lavfi", "-i", f"{source}=size=160x120:rate=25:duration={seconds}",
             "-f", "lavfi", "-i", "anullsrc=channel_layout=mono:sample_rate=48000",
         ]
         if cues is not None:
