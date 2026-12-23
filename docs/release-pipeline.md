@@ -271,8 +271,12 @@ The greeter inside the initial RAM filesystem has its own dependency set
 and uses full link-time optimization to keep it small. On t,
 `os-compile-boot-release-{arch}` builds it alongside the main compile.
 `os-compiled-image-release-{arch}` combines it with the system programs.
-The independent rebuild compiles both in sequence without the compiler cache.
-It must still produce the same image digest.
+The independent rebuild also compiles the greeter and desktop in parallel.
+A third job, `os-release-recompile-chromium-{arch}`, uses the pinned CEF
+archive to rebuild the browser host and its Rust blocker in a fresh sandbox.
+All three bypass compiler caches. The browser joins the second set of apps
+at packaging time. The greeter joins the system programs at image assembly.
+The resulting image must match the first image’s digest.
 
 [The layer builder](../os/image/build-layer.sh) records the files each stage
 adds or changes. Packages supply system libraries and utilities. The kernel
@@ -419,8 +423,8 @@ The checks run `tools/ci/publish/os-release.sh` in stages:
   the same absolute paths. Both bypass compiler caches because the compiler
   wrapper affects Rust metadata. Unchanged checks can reuse complete outputs.
   The initramfs greeter builds in parallel with the desktop. Its own cold
-  build joins the independent image at assembly, so app packaging can start
-  as soon as both desktop builds finish.
+  build joins the independent image at assembly. App packaging can start
+  once both desktop and browser builds are ready.
   Each build stages its own app binaries, manifests and language packs.
   Catalogue discovery walks the source tree in those short staging jobs.
   Packaging depends on the files they produce, so an unrelated guide edit
