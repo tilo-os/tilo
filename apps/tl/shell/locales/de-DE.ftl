@@ -3311,6 +3311,7 @@ d-pwwi4esx = Leiste bearbeiten
     .w-bar-size = Größe der Leiste
 
 d-5pfbudvb = Vergrößerungsvorschau
+    .w-magnification-preview = Vergrößerungsvorschau
     .w-magnification = Vergrößerung
 
 d-b6r7cfr6 = Weitere Optionen

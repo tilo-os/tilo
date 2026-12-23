@@ -548,24 +548,86 @@ view shortcut_picker(s: Shell, extra: Option<ExtraDock>, columns: Int, query: Te
     }
 }
 
-/// Compare the resting artwork to the peak while the pointer is on
-/// the slider. A fixed slot keeps the controls still through the full
-/// range and shows the same comparison on a touch-only display.
+/// Show the same wave as the preset cards while the slider has the
+/// pointer. Each lane stays in place as the artwork underneath it grows.
 view magnification_sample(s: Shell, extra: Option<ExtraDock>, width: Float) {
+    state hovered: Option<Int> = .none
+    state picked_key: Text = ""
+    let room = (width - 32.0) / space.rem
+    let limit = if room >= 20.0 { 5 } else if room >= 9.5 { 3 } else if room >= 6.3 { 2 } else { 1 }
     let items = saved_shortcuts(s, extra)
-        .filter(i -> (extra != .none or i.pinned or s.dock_running) and i.icon != "")
-    let item = items.at(1) ?? items.first()
+        .filter(i -> extra != .none or i.pinned or s.dock_running)
+        .take(limit)
     let look = extra?.look ?? s.dock_look
     let zoom = extra?.zoom ?? if s.dock_zoom { s.dock_zoom_amount } else { 0.0 }
-    let sample = if let shortcut = item { [shortcut] } else { [] }
-    row(align: .center, gap: .tight) {
+    let count = items.len().max(1)
+    let slots = [0, 1, 2, 3, 4].take(count)
+    let middle = if count >= 4 { 2 } else if count > 1 { 1 } else { 0 }
+    // A tap keeps that shortcut raised while the person adjusts the
+    // slider. Follow its key through reordering, never a stale position.
+    let picked = items.map(i -> i.key).index_of(picked_key) ?? middle
+    let active = if let slot = hovered { if slot < count { slot } else { picked } } else { picked }
+    // Centre each icon on its own hit lane even at minimum zoom. At
+    // 150% the peak and its neighbour need just over three rem between
+    // centres. Scale the five-item sample together to keep that clearance.
+    let pitch = if count == 5 { 2.6 } else { 3.15 }
+    let span = pitch * count.to_float()
+    let scale = if count == 5 { 0.82 } else { 1.0 }
+    row(align: .center, gap: .tight, wrap: true) {
         ui.Text("Magnification", role: .label, fill)
-        if width >= 32.0 + 14.0 * space.rem {
-            sample_icons(sample, look)
-            ui.Icon(.arrow_right, secondary: true, size: .small)
-            row(min: 4.5rem, max: 4.5rem, height: 4.5rem, align: .center, distribute: .center) {
-                ui.Magnify(scale: 1.0 + zoom, zoom: 0.0) {
-                    sample_icons(sample, look)
+        layers {
+            row(
+                min: span * 1rem,
+                max: span * 1rem,
+                height: 4.5rem,
+                align: .center,
+                distribute: .center,
+            ) {
+                ui.Swapped(shown: "{active}", motion: .brisk) {
+                    row(align: .end, gap: .none, distribute: .center) {
+                        for slot in slots {
+                            let rise = preview_rise(slot, active, zoom)
+                            row(
+                                min: pitch * 1rem,
+                                max: pitch * 1rem,
+                                align: .end,
+                                distribute: .center,
+                            ) {
+                                ui.Magnify(scale: scale * (1.0 + rise), zoom: 0.0) {
+                                    if let item = items.at(slot) {
+                                        ui.Icon(
+                                            if item.icon == "" { .app_window } else { item.icon },
+                                            size: if look == .compact { .small } else { .regular },
+                                            tile: look == .tiles,
+                                        )
+                                    } else {
+                                        ui.Icon(.app_window, tile: look == .tiles)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if count > 1 {
+                ui.Drawing(
+                    slots.map(
+                        i -> ui.Shape.rect(
+                            x: i.to_float() / count.to_float(),
+                            y: 0.0,
+                            w: 1.0 / count.to_float(),
+                            h: 1.0,
+                            fill: .none,
+                            stroke: .none,
+                        ),
+                    ),
+                    meaning: .picture,
+                    label: .some("Magnification preview"),
+                    width: .some(span * space.rem),
+                    height: .some(4.5 * space.rem),
+                ) {
+                    on hover(at): set(hovered, at)
+                    on press(at: Int): set(picked_key, items.at(at)?.key ?? "")
                 }
             }
         }

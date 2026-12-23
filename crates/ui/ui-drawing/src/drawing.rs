@@ -1332,7 +1332,25 @@ impl Widget for Drawing {
         self.layout_dirty = false;
     }
 
-    tilo_ui_base::rect_geometry!();
+    fn apply_layout(&mut self, tree: &TaffyTree<()>, node: NodeId, origin: Point) {
+        let rect = tilo_ui_base::widget::layout_rect(tree, node, origin);
+        // Switching between touch and pointer input can reflow the view
+        // after the move was delivered to the previous bounds. Withdraw
+        // a stranded highlight without synthesizing entry into another
+        // shape or interrupting a captured drag.
+        if self.hovered.is_some()
+            && self.drag.held.is_none()
+            && self.rect != rect
+            && !rect.contains(self.drag.cursor)
+        {
+            self.hover(None);
+        }
+        self.rect = rect;
+    }
+
+    fn get_rect(&self) -> Rect {
+        self.rect
+    }
 
     fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
         #[allow(

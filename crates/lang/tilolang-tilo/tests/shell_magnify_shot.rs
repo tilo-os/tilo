@@ -2678,6 +2678,72 @@ fn preview_returns_to_the_moved_shortcut_on_its_own_dock() {
 }
 
 #[test]
+fn the_size_panel_previews_neighbours_and_keeps_the_tapped_app_raised() {
+    use tilo_ui_base::a11y::Role;
+
+    let mut shell = StagedWindow::staged(
+        "editing the desktop",
+        (1280, 800),
+        tilo_ui_base::Theme::light().with_reduce_motion(false),
+    );
+    settle(&mut shell);
+    shell.press("Size");
+    settle(&mut shell);
+    let original = dock(&shell);
+    let bounds = |shell: &StagedWindow, role, name: &str| {
+        let snapshot = shell.harness.inspection();
+        let [x, y, w, h] = snapshot
+            .root
+            .nodes()
+            .into_iter()
+            .find(|node| {
+                node.semantics
+                    .as_ref()
+                    .is_some_and(|a| a.role == role && a.name.as_deref() == Some(name))
+            })
+            .unwrap_or_else(|| panic!("missing {name}: {:?}", shell.said()))
+            .rect;
+        Rect::new(x, y, x + w, y + h)
+    };
+    let lane = bounds(&shell, Role::Image, "Magnification preview");
+    let slider = bounds(&shell, Role::Slider, "Magnification");
+    let check = |shell: &StagedWindow, peak: usize| {
+        let mut faces: Vec<_> = shell
+            .harness
+            .targets()
+            .into_iter()
+            .filter(|(path, rect)| {
+                path.contains("/Magnify[")
+                    && path.contains("/IconWidget[")
+                    && lane.contains(rect.center())
+            })
+            .map(|(_, rect)| rect)
+            .collect();
+        faces.sort_by(|a, b| a.x0.total_cmp(&b.x0));
+        assert_eq!(faces.len(), original.len(), "{faces:?}");
+        assert!(faces.windows(2).all(|pair| pair[0].x1 <= pair[1].x0));
+        let neighbour = if peak == 0 { 1 } else { peak - 1 };
+        let distant = if peak == 0 { 4 } else { 0 };
+        assert!(faces[peak].width() > faces[neighbour].width());
+        assert!(faces[neighbour].width() > faces[distant].width());
+        assert_eq!(bounds(shell, Role::Slider, "Magnification"), slider);
+        assert_eq!(dock(shell), original);
+        faces
+    };
+    let first = check(&shell, 2)[0].center();
+    shell.harness.hover_at(first.x, first.y);
+    shell.exchange();
+    settle(&mut shell);
+    let last = check(&shell, 0)[4].center();
+    shell.harness.tap_at(last.x, last.y);
+    shell.exchange();
+    shell.harness.hover_at(slider.center().x, slider.center().y);
+    shell.exchange();
+    settle(&mut shell);
+    check(&shell, 4);
+}
+
+#[test]
 fn the_dock_inspector_switches_pages_and_edits_the_live_run() {
     let mut shell = StagedWindow::staged(
         "editing the desktop",
