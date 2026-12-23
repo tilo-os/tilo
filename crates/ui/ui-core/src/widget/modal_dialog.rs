@@ -1658,12 +1658,14 @@ impl ModalDialog<dyn Widget> {
             width: taffy::AvailableSpace::Definite(tilo_ui_base::num::f32_of_f64(body_w)),
             height: taffy::AvailableSpace::MaxContent,
         };
-        let content = floating_surface::DetachedContent::lay_out(
-            &mut self.content,
-            theme,
-            available,
-            text_renderer,
-        );
+        let content = within_dialog_body(|| {
+            floating_surface::DetachedContent::lay_out(
+                &mut self.content,
+                theme,
+                available,
+                text_renderer,
+            )
+        });
         self.content_size = content.size();
         self.header_size = (0.0, 0.0);
         if let Some(header) = self.header.as_mut() {
@@ -2025,7 +2027,7 @@ impl Widget for ModalDialog<dyn Widget> {
         self.layout_theme = theme.clone();
         self.structure_dirty = false;
         self.detached = None;
-        let content_node = self.content.build_layout(taffy, theme, node_map);
+        let content_node = within_dialog_body(|| self.content.build_layout(taffy, theme, node_map));
         // The body is measured as wide as the sheet holds, not as wide as the window: what it
         // wraps or scrolls is laid out at the width it stands in, and a piece of its own that
         // asks for a smaller width still keeps the smaller one.
@@ -3058,6 +3060,27 @@ impl<C: Widget + 'static> Widget for ModalDialog<C> {
     fn synthetic_accessibility_rect(&self, path: &[usize]) -> Option<Rect> {
         self.as_dyn().synthetic_accessibility_rect(path)
     }
+}
+
+thread_local! {
+    static DIALOG_BODY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While building a dialog, shortcut hints are a reference to read in
+/// full. A strip beside a control elsewhere can still omit trailing hints.
+pub(super) fn in_dialog_body() -> bool {
+    DIALOG_BODY.get()
+}
+
+fn within_dialog_body<R>(build: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            DIALOG_BODY.set(self.0);
+        }
+    }
+    let _restore = Restore(DIALOG_BODY.replace(true));
+    build()
 }
 
 thread_local! {

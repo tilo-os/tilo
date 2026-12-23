@@ -1684,11 +1684,12 @@ mod tests {
         Box::new(stack)
     }
 
-    /// How far a declared sheet's body scrolls under the wheel in a 1280 by 800 window: it opens
-    /// holding `first` rows in a list of its body, comes to hold `then` (the list a reading fills
-    /// once it arrives), and is wheeled down until it stops. What it holds, where its scroll ends
-    /// and where the wheel left it, each from the body's top.
-    fn wheeled_to_the_end(first: usize, then: usize) -> (f32, f32, f32) {
+    /// The bottom of the content and where the wheel reaches, both from the top.
+    fn wheeled_to_the_end(
+        first: Element,
+        replacement: Option<Element>,
+        window: (f32, f32),
+    ) -> (f32, f32) {
         use tilo_ui_base::synthetic_input::{cursor_moved, mouse_wheel};
         let _settled = tilo_ui_base::motion::testing::settled();
         let mut modal = DeclaredModal::new(ModalProps {
@@ -1696,7 +1697,7 @@ mod tests {
             open: true,
             primary: Some("Next".into()),
             secondary: Some("Cancel".into()),
-            body: vec![rows(first)],
+            body: vec![first],
             ..ModalProps::default()
         });
         let theme = tilo_ui_base::theme::Theme::dark();
@@ -1705,37 +1706,23 @@ mod tests {
         let mut nodes = std::collections::HashMap::new();
         let mut node = modal.build_layout(&mut tree, &theme, &mut nodes);
         for _ in 0..3 {
-            solve_in(
-                &mut modal,
-                &mut tree,
-                node,
-                &nodes,
-                &mut text,
-                (1280.0, 800.0),
-            );
+            solve_in(&mut modal, &mut tree, node, &nodes, &mut text, window);
         }
-        if then != first {
+        if let Some(next) = replacement {
             <DeclaredModal as Described>::part_views(&mut modal, "body")
                 .expect("the body's views")
-                .replace(0, rows(then));
+                .replace(0, next);
             // A changed structure is built again in a new tree, as the host builds it.
             tree = taffy::TaffyTree::new();
             nodes.clear();
             node = modal.build_layout(&mut tree, &theme, &mut nodes);
             for _ in 0..3 {
-                solve_in(
-                    &mut modal,
-                    &mut tree,
-                    node,
-                    &nodes,
-                    &mut text,
-                    (1280.0, 800.0),
-                );
+                solve_in(&mut modal, &mut tree, node, &nodes, &mut text, window);
             }
         }
         let body = modal.dialog().content().content_viewport_rect();
         assert!(
-            body.height() > 0.0 && body.height() < 800.0,
+            body.height() > 0.0 && body.height() < f64::from(window.1),
             "the body is capped inside the window: {body:?}"
         );
         let send = |modal: &mut DeclaredModal, tree: &taffy::TaffyTree<()>, event| {
@@ -1750,23 +1737,12 @@ mod tests {
         );
         for _ in 0..400 {
             send(&mut modal, &tree, mouse_wheel(0.0, -3.0));
-            solve_in(
-                &mut modal,
-                &mut tree,
-                node,
-                &nodes,
-                &mut text,
-                (1280.0, 800.0),
-            );
+            solve_in(&mut modal, &mut tree, node, &nodes, &mut text, window);
         }
         let scroll = modal.dialog().content();
         #[expect(clippy::cast_possible_truncation, reason = "a test window's height")]
         let shown = body.height() as f32;
-        (
-            ROW * then as f32,
-            scroll.max_offset_y() + shown,
-            scroll.offset_y() + shown,
-        )
+        (scroll.max_offset_y() + shown, scroll.offset_y() + shown)
     }
 
     /// A declared sheet holding more rows than its room shows scrolls to its last row: its body
@@ -1776,7 +1752,12 @@ mod tests {
     #[test]
     fn a_capped_modal_with_more_rows_than_fit_scrolls_to_its_last_row() {
         for (first, then) in [(80, 80), (10, 80)] {
-            let (held, ends, reached) = wheeled_to_the_end(first, then);
+            let held = ROW * then as f32;
+            let (ends, reached) = wheeled_to_the_end(
+                rows(first),
+                (then != first).then(|| rows(then)),
+                (1280.0, 800.0),
+            );
             assert!(
                 ends >= held - 0.5,
                 "opened with {first} rows, holding {then}: the scroll ends at {ends} of {held}"
@@ -1786,6 +1767,25 @@ mod tests {
                 "opened with {first} rows, holding {then}: the wheel stops at {reached} of {ends}"
             );
         }
+    }
+
+    #[test]
+    fn a_shortcut_guide_reaches_the_last_command_in_a_short_sheet() {
+        use crate::widget::{InputHint, KeyHint, KeyHints};
+        let hints = (1..=13)
+            .map(|day| KeyHint::new(["Ctrl", "Shift", "Right"], format!("Move to day {day}")))
+            .collect();
+        let (end, reached) =
+            wheeled_to_the_end(Box::new(KeyHints::new(hints)), None, (320.0, 300.0));
+        let cap = InputHint::keycap_height(&tilo_ui_base::theme::Theme::dark());
+        assert!(
+            f64::from(end) >= 13.0 * cap,
+            "all thirteen chords need room"
+        );
+        assert!(
+            (reached - end).abs() < 0.5,
+            "the wheel stops at {reached} of {end}"
+        );
     }
 
     #[test]

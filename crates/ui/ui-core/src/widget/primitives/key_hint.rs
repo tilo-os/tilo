@@ -1,7 +1,8 @@
 //! `KeyHint`: drawn keycaps and what they do ("Enter Save", "Esc Cancel"), never a sentence
 //! with a separator glyph (`docs/design-language.md`, "Primitives").
 
-use vello::kurbo::{Point, Rect};
+use tilo_ui_base::num::f32_of_f64;
+use vello::kurbo::{Affine, Point, Rect};
 
 use crate::widget::InputHint;
 use tilo_ui_base::paint::PaintCtx;
@@ -136,6 +137,126 @@ impl<'a> KeyHintsFace<'a> {
     }
 }
 
+/// The same measured columns drive the scroll extent and the ink. If a
+/// chord would squeeze the command, give it its own line below the text.
+struct GuideRow {
+    top: f64,
+    label_y: f64,
+    label_width: f32,
+    keys: Point,
+    scale: f64,
+}
+
+#[derive(Default)]
+struct Guide {
+    width: f32,
+    height: f32,
+    rows: Vec<GuideRow>,
+}
+
+impl Guide {
+    fn layout(&mut self, hints: &[KeyHint], width: f32, text: &mut TextRenderer, theme: &Theme) {
+        let width = width.max(1.0).floor();
+        if self.width.to_bits() == width.to_bits() {
+            return;
+        }
+        self.width = width;
+        self.rows.clear();
+        let rhythm = theme.tokens.spacing.rhythm;
+        let gap = f64::from(rhythm.related);
+        let tight = f64::from(rhythm.tight);
+        // These are labels, so their spacing follows the ink even on a
+        // touch display where the interactive controls grow to 48 px.
+        let spacing = if width < theme.tokens.metrics.panel_width_utility {
+            tight * 1.5
+        } else {
+            gap
+        };
+        let style = theme.text(TextRole::Body);
+        let cap = InputHint::keycap_height(theme);
+        let mut y = 0.0;
+        for hint in hints {
+            let keys = InputHint::measure_keycap_labels(&hint.keys, text, theme);
+            let room = f64::from(width);
+            let scale = (room / keys.max(1.0)).min(1.0);
+            let x = room - keys * scale;
+            let stacked = !hint.label.is_empty() && x - gap < room * 0.45;
+            let label_width = if stacked {
+                width
+            } else {
+                f32_of_f64((x - gap).max(1.0))
+            };
+            let label = f64::from(text.measure_style(&hint.label, Some(label_width), &style).1);
+            let ink = if stacked {
+                label + tight + cap
+            } else {
+                label.max(cap)
+            };
+            let height = (ink + spacing).ceil();
+            let start = y + (height - ink) / 2.0;
+            self.rows.push(GuideRow {
+                top: y,
+                label_y: if stacked {
+                    start
+                } else {
+                    y + (height - label) / 2.0
+                },
+                label_width,
+                keys: Point::new(
+                    x,
+                    if stacked {
+                        start + label + tight
+                    } else {
+                        y + (height - cap * scale) / 2.0
+                    },
+                ),
+                scale,
+            });
+            y += height;
+        }
+        self.height = f32_of_f64(y);
+    }
+
+    fn paint(&self, hints: &[KeyHint], ctx: &mut PaintCtx<'_>, rect: Rect, viewport: Option<Rect>) {
+        let colors = &ctx.theme.tokens.colors;
+        let visible = viewport.map_or(rect, |view| {
+            ctx.transform.inverse().transform_rect_bbox(view)
+        });
+        let first = self
+            .rows
+            .partition_point(|row| rect.y0 + row.top < visible.y0)
+            .saturating_sub(1);
+        for (hint, row) in hints[first..].iter().zip(&self.rows[first..]) {
+            if rect.y0 + row.top >= visible.y1 {
+                break;
+            }
+            if row.top > 0.0 {
+                let y = rect.y0 + row.top;
+                ctx.fill_rect(
+                    Rect::new(rect.x0, y, rect.x1, y + 1.0),
+                    colors.overlay_border_subtle,
+                );
+            }
+            ctx.text_role(
+                &hint.label,
+                TextRole::Body,
+                colors.text_primary,
+                Point::new(rect.x0, rect.y0 + row.label_y),
+                Some(row.label_width),
+            );
+            let origin = rect.origin().to_vec2() + row.keys.to_vec2();
+            InputHint::paint_keycap_labels_at(
+                ctx.scene,
+                ctx.transform * Affine::translate(origin) * Affine::scale(row.scale),
+                Point::ZERO,
+                &hint.keys,
+                ctx.text,
+                ctx.theme,
+            );
+        }
+    }
+}
+
 /// A retained strip of key hints: a chord's drawn keycaps on a row's trailing edge (a shortcut
 /// that cannot be changed), or several chords side by side, a `sibling` gap apart.
 pub struct KeyHints {
@@ -143,7 +264,8 @@ pub struct KeyHints {
     rect: Rect,
     dirty: bool,
     layout_dirty: bool,
-    theme: Option<Theme>,
+    theme: Theme,
+    guide: Option<Guide>,
 }
 
 impl KeyHints {
@@ -158,6 +280,9 @@ impl KeyHints {
             return;
         }
         self.hints = hints;
+        if let Some(guide) = &mut self.guide {
+            guide.width = 0.0;
+        }
         self.dirty = true;
         self.layout_dirty = true;
     }
@@ -169,7 +294,8 @@ impl KeyHints {
             rect: Rect::ZERO,
             dirty: true,
             layout_dirty: true,
-            theme: None,
+            theme: Theme::dark(),
+            guide: None,
         }
     }
 }
@@ -187,11 +313,25 @@ impl tilo_ui_base::widget::Widget for KeyHints {
         >,
     ) -> taffy::NodeId {
         use tilo_ui_base::widget::TaffyTreeExt as _;
-        if self.theme.as_ref() != Some(theme) {
-            self.theme = Some(theme.clone());
+        if &self.theme != theme {
+            self.theme = theme.clone();
+            self.guide = None;
             self.dirty = true;
             self.layout_dirty = true;
         }
+        if crate::widget::modal_dialog::in_dialog_body() {
+            self.guide.get_or_insert_with(Guide::default);
+            let style = taffy::Style {
+                flex_shrink: 0.0,
+                size: taffy::Size {
+                    width: taffy::Dimension::percent(1.0),
+                    height: taffy::Dimension::auto(),
+                },
+                ..Default::default()
+            };
+            return taffy.widget_leaf(style, node_map, self);
+        }
+        self.guide = None;
         let width = tilo_ui_base::text_render::with_layout_renderer(theme, |text| {
             KeyHintsFace::new(&self.hints).width(text, theme)
         });
@@ -216,6 +356,30 @@ impl tilo_ui_base::widget::Widget for KeyHints {
         taffy.widget_leaf(style, node_map, self)
     }
 
+    fn measure(
+        &mut self,
+        known: taffy::Size<Option<f32>>,
+        available: taffy::Size<taffy::AvailableSpace>,
+        text: &mut TextRenderer,
+    ) -> taffy::Size<f32> {
+        let theme = &self.theme;
+        let Some(guide) = &mut self.guide else {
+            return taffy::Size {
+                width: f32_of_f64(KeyHintsFace::new(&self.hints).width(text, theme)),
+                height: f32_of_f64(KeyHintsFace::height(theme)),
+            };
+        };
+        let width = known.width.unwrap_or(match available.width {
+            taffy::AvailableSpace::Definite(w) => w,
+            _ => theme.tokens.metrics.panel_width_sheet,
+        });
+        guide.layout(&self.hints, width, text, theme);
+        taffy::Size {
+            width,
+            height: guide.height,
+        }
+    }
+
     tilo_ui_base::rect_geometry!(measured);
 
     fn needs_redraw(&self) -> bool {
@@ -227,12 +391,22 @@ impl tilo_ui_base::widget::Widget for KeyHints {
     }
 
     fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
-        #[allow(
-            unused_variables,
-            unused_mut,
-            reason = "a draw binds only the parts it uses"
-        )]
-        let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
+        let (scene, transform, text_renderer, theme, env) = ctx.parts();
+        if let Some(guide) = &mut self.guide {
+            guide.layout(
+                &self.hints,
+                f32_of_f64(self.rect.width()),
+                text_renderer,
+                theme,
+            );
+            guide.paint(
+                &self.hints,
+                &mut PaintCtx::new(scene, transform, text_renderer, theme),
+                self.rect,
+                env.viewport,
+            );
+            return;
+        }
         // A little width past the measure so rounding never drops
         // the last hint.
         let rect = self.rect.inflate(1.0, 0.0);
