@@ -44,7 +44,7 @@ use tilo_ui_base::widget::DrawChild;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Command {
     PickFile,
-    Dropped(PathBuf),
+    Dropped(Vec<PathBuf>),
     Recent(usize),
     Back,
     Station(usize),
@@ -359,7 +359,7 @@ impl ImagerApp {
     }
 
     pub(crate) fn adopt_resource_state(&mut self, state: &Imager) {
-        self.source.clone_from(&state.source);
+        self.review_source(state.source.as_ref());
         self.recent = state.recent_sources();
         self.profile = state.profile.clone();
 
@@ -384,7 +384,7 @@ impl ImagerApp {
             // A recent chooser reference still goes through restore().
             Opened::Live {
                 image: Some(path), ..
-            } if self.live => self.apply_command(Command::Dropped(path.to_owned())),
+            } if self.live => self.apply_command(Command::Dropped(vec![path.to_owned()])),
             Opened::Live { .. } => {}
         }
         self.dirty = true;
@@ -773,7 +773,7 @@ impl ImagerApp {
                 }
                 self.button(
                     "imager.start-over",
-                    if self.progress.phase == JobPhase::Failed {
+                    if self.can_retry_write() {
                         "imager-review-and-retry"
                     } else {
                         "imager-start-over"
@@ -929,9 +929,7 @@ impl ImagerApp {
                 .message(crate::setup::strings::t("imager-drop-message"))
                 .icon(Icon::Download)
                 .on_files(move |files| {
-                    if let Some(file) = files.into_iter().next() {
-                        sink.borrow_mut().push(Command::Dropped(file));
-                    }
+                    sink.borrow_mut().push(Command::Dropped(files));
                 }),
         ));
         if self.offers_report() {
@@ -1480,19 +1478,32 @@ impl ImagerApp {
             self.fail(&reason);
         }
     }
-    fn select_source(&mut self, src: &Source) {
-        if self
-            .source_file
-            .as_ref()
-            .is_some_and(|(id, _)| *id != src.id())
+    // A drive choice belongs to one reviewed image, whether the image
+    // changed here or through the shared resource.
+    fn review_source(&mut self, source: Option<&Source>) {
+        if self.source.as_ref() == source {
+            return;
+        }
+        if self.source.is_some()
+            && matches!(self.step, Step::Drive | Step::Customize | Step::Confirm)
+        {
+            self.goto(Step::Source);
+        }
+        self.selected = None;
+        self.source = source.cloned();
+        if let Some((id, _)) = &self.source_file
+            && source.is_none_or(|src| *id != src.id())
         {
             self.source_file = None;
         }
+    }
+    fn select_source(&mut self, src: &Source) {
         if !self.source_is_official(src) {
             self.action = Action::Flash;
         }
         self.submit(Imager::SELECT_SOURCE.with(src.clone()));
-        self.source = Some(src.clone());
+        self.review_source(Some(src));
+        self.status_is_error = false;
         self.set_status(&crate::setup::strings::t_args(
             "imager-status-selected",
             &[
@@ -1543,9 +1554,7 @@ impl ImagerApp {
     }
     fn clear_image_review(&mut self) {
         self.submit(Imager::CLEAR_SOURCE.invoke());
-        self.source = None;
-        self.source_file = None;
-        self.selected = None;
+        self.review_source(None);
         self.dirty = true;
     }
     fn open_image(&mut self, file: std::fs::File, path: PathBuf) -> Result<(), String> {
@@ -2217,8 +2226,11 @@ impl ImagerApp {
         status["capacity"] = serde_json::json!({"state":if self.required_capacity().is_some(){"ready"}else{"checking"},"required":self.required_capacity(),"available":self.target().map(|drive|drive.size),"estimated":true});
         status
     }
+    fn can_retry_write(&self) -> bool {
+        self.progress.phase == JobPhase::Failed && self.image_fits()
+    }
     fn write_another(&mut self) {
-        if self.progress.phase == JobPhase::Failed {
+        if self.can_retry_write() {
             self.progress = Progress::default();
             self.goto(Step::Confirm);
             self.set_status(&crate::setup::strings::t(
@@ -2228,6 +2240,7 @@ impl ImagerApp {
         }
         self.progress = Progress::default();
         self.ejected = false;
+        self.selected = None;
         self.goto(Step::Source);
         self.set_status("");
     }
@@ -2721,11 +2734,21 @@ impl ImagerApp {
             Command::PickFile => {
                 self.port.presses().press(ImagerEffect::ChooseImage);
             }
-            Command::Dropped(path) => {
-                let result = crate::backend::probe::open_image(&path)
-                    .ok_or_else(|| CATALOG.t("imager-image-unreadable"))
-                    .and_then(|file| self.open_image(file, path));
-                if let Err(message) = result {
+            Command::Dropped(files) => {
+                if self.preparation.is_some() || files.is_empty() {
+                    return;
+                }
+                let [path] = files.as_slice() else {
+                    self.clear_image_review();
+                    self.fail(&CATALOG.t("imager-drop-one"));
+                    return;
+                };
+                let Some(file) = crate::backend::probe::open_image(path) else {
+                    self.clear_image_review();
+                    self.fail(&CATALOG.t("imager-image-unreadable"));
+                    return;
+                };
+                if let Err(message) = self.open_image(file, path.clone()) {
                     self.fail(&message);
                 }
             }

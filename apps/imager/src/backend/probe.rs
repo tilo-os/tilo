@@ -410,9 +410,6 @@ pub fn inspect_source_file(file: &mut std::fs::File, path: &Path) -> Option<Sour
     // check as the built-in decoder, on the descriptor the chooser granted.
     // Optical images can carry hybrid partition maps for USB boot.
     if ext != "iso" {
-        if source.size == 0 {
-            return None;
-        }
         check_image_gpt(file, source.size).ok()?;
     }
     Some(source)
@@ -509,6 +506,9 @@ pub(crate) fn inspect_expanded_file(file: &mut std::fs::File, path: &Path) -> Op
         return None;
     }
     let size = meta.len();
+    if size == 0 {
+        return None;
+    }
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -704,9 +704,7 @@ mod tests {
 
         {
             let f = tempfile::Builder::new().suffix(".iso").tempfile().unwrap();
-            let src = inspect_source(f.path()).expect("inspect");
-            assert_eq!(src.kind, SourceKind::IsoFile);
-            assert!(!src.installable);
+            assert!(inspect_source(f.path()).is_none(), "empty ISO");
         }
 
         {
