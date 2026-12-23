@@ -2099,7 +2099,7 @@ fn a_quick_copy_never_flashes_a_transfer_row_but_a_failed_one_says_why() {
 }
 
 #[test]
-fn canvas_preview_cycles_through_the_choice_without_changing_it() {
+fn inspector_and_canvas_cycle_together_without_changing_the_choice() {
     let app = Files::new();
     let home = &app.disk.home;
     write(home, "Field/a.txt", "Low tide");
@@ -2118,6 +2118,8 @@ fn canvas_preview_cycles_through_the_choice_without_changing_it() {
     );
     let mut canvas = files_view(&app, "selection_preview");
     let mut list = files_view(&app, "folder_contents");
+    let mut window = app.window();
+    assert!(has(&mut window, "Slack water"));
     assert!(has(&mut canvas, "Slack water"));
     let control = |view: &mut ViewInstance, label: &str| {
         nodes_of(view, "ui.Button")
@@ -2132,12 +2134,20 @@ fn canvas_preview_cycles_through_the_choice_without_changing_it() {
         ("Previous item", "Low tide", "a.txt"),
         ("Previous item", "Slack water", "d.txt"),
     ] {
-        let key = control(&mut canvas, label);
-        canvas
+        let source = if label == "Next item" {
+            &mut window
+        } else {
+            &mut canvas
+        };
+        let key = control(source, label);
+        source
             .fire_answering(&app.host, &me(), &key, "press")
             .unwrap();
         canvas.poll_patches().unwrap();
         list.poll_patches().unwrap();
+        window.poll_patches().unwrap();
+        assert!(has(&mut window, body), "{:?}", shown(&mut window));
+        assert_eq!(chosen_in(&mut window), paths);
         assert!(has(&mut canvas, body), "{:?}", shown(&mut canvas));
         assert_eq!(chosen_in(&mut list), paths);
         let active: Vec<_> = nodes_of(&mut list, "ui.ListRow")
@@ -2160,6 +2170,16 @@ fn canvas_preview_cycles_through_the_choice_without_changing_it() {
     canvas.poll_patches().unwrap();
     assert!(has(&mut canvas, "Select an item"));
     assert!(!has(&mut canvas, "Next item"));
+    window.poll_patches().unwrap();
+    assert!(!has(&mut window, "Slack water"));
+    app.call(
+        "choose",
+        vec![app.root_value(), Value::List(vec![Files::text(paths[1])])],
+    );
+    app.call("select_all", vec![app.root_value()]);
+    window.poll_patches().unwrap();
+    assert_eq!(chosen_in(&mut window).len(), 4);
+    assert!(has(&mut window, "High tide"));
 }
 
 #[test]

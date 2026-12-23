@@ -1928,11 +1928,16 @@ action select_all(f: Files) uses files {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     if workspace_place(s.here) {
         s.chosen = visible_entries(s).map(e -> e.path)
-        s.selected = s.chosen.last() ?? ""
     } else if let l = place_listing(s) {
         s.chosen = l.entries.filter(e -> not e.hidden or s.hidden).map(e -> e.path)
-        s.selected = s.chosen.last() ?? ""
+    } else {
+        return
     }
+    // Keep the file being read in view as the selection expands.
+    if not s.chosen.contains(s.selected) {
+        s.selected = s.chosen.first() ?? ""
+    }
+    if s.selected != "" { inspect(f, s.selected) }
 }
 
 /// Chooses nothing.
@@ -3457,41 +3462,7 @@ view selection_preview(f: Files) {
                         }
                     }
                 }
-                if chosen.len() > 1 {
-                    let index = paths.index_of(active) ?? 0
-                    let count = chosen.len()
-                    let before = if index == 0 { count - 1 } else { index - 1 }
-                    let after = if index + 1 == count { 0 } else { index + 1 }
-                    row(align: .center, distribute: .center, gap: .related) {
-                        ui.Button(
-                            "Previous item",
-                            icon: .chevron_left,
-                            icon_only: true,
-                            role: .plain,
-                            description: chosen.at(before)?.name ?? "",
-                        ) {
-                            on press: preview_choice(f, paths.at(before) ?? "")
-                        }
-                        row(max: 6rem, distribute: .center, fill) {
-                            ui.Text(
-                                "{index + 1} of {count}",
-                                role: .caption,
-                                secondary: true,
-                                lines: 1,
-                                truncate,
-                            )
-                        }
-                        ui.Button(
-                            "Next item",
-                            icon: .chevron_right,
-                            icon_only: true,
-                            role: .plain,
-                            description: chosen.at(after)?.name ?? "",
-                        ) {
-                            on press: preview_choice(f, paths.at(after) ?? "")
-                        }
-                    }
-                }
+                preview_controls(f, chosen, paths, active)
             }
         } else {
             ui.EmptyState(
@@ -3503,6 +3474,46 @@ view selection_preview(f: Files) {
         }
     } else {
         ui.EmptyState("Files is starting…", icon: .folder)
+    }
+}
+
+// Keep the controls outside the changing excerpt so the next press
+// lands in the same place, even when a picture follows a short text.
+view preview_controls(f: Files, chosen: List<Entry>, paths: List<Text>, active: Text) {
+    if chosen.len() > 1 {
+        let index = paths.index_of(active) ?? 0
+        let count = chosen.len()
+        let before = if index == 0 { count - 1 } else { index - 1 }
+        let after = if index + 1 == count { 0 } else { index + 1 }
+        row(align: .center, distribute: .center, gap: .related) {
+            ui.Button(
+                "Previous item",
+                icon: .chevron_left,
+                icon_only: true,
+                role: .plain,
+                description: chosen.at(before)?.name ?? "",
+            ) {
+                on press: preview_choice(f, paths.at(before) ?? "")
+            }
+            row(max: 6rem, distribute: .center, fill) {
+                ui.Text(
+                    "{index + 1} of {count}",
+                    role: .caption,
+                    secondary: true,
+                    lines: 1,
+                    truncate,
+                )
+            }
+            ui.Button(
+                "Next item",
+                icon: .chevron_right,
+                icon_only: true,
+                role: .plain,
+                description: chosen.at(after)?.name ?? "",
+            ) {
+                on press: preview_choice(f, paths.at(after) ?? "")
+            }
+        }
     }
 }
 
@@ -4589,7 +4600,9 @@ view entry_list(
         selected_rows(s, entries).map(e -> e.path)
     } else { s.chosen }
     // Follow the adjacent preview without moving focus or changing the selection.
-    let preview = if canvas and chosen.len() > 1 { active_path(s, chosen) } else { "" }
+    let preview = if chosen.len() > 1 and (canvas or not s.columns and not space.compact) {
+        active_path(s, chosen)
+    } else { "" }
     // A move can leave the list tracking a destination in another folder.
     // That path has no row here and never joins a drag or selection command.
     let tracked = if workspace_place(s.here) and chosen.is_empty() {
@@ -5543,8 +5556,58 @@ view shared_files(f: Files, s: Session) {
     }
 }
 
+view inspected_excerpt(s: Session, e: Entry) {
+    ui.Swapped(shown: e.path) {
+        stack(gap: .sibling) {
+            row(gap: .related, align: .center) {
+                ui.Icon(
+                    if e.folder { .folder } else { .file },
+                    file_name: if not e.folder { e.name },
+                    size: .large,
+                    accent: true,
+                )
+                ui.Text(e.name, path: true, role: .title, fill, lines: 4)
+            }
+            // Leave space for Open, the file properties and access.
+            file_excerpt(s, e, .beside_list, (space.height - 30.0).clamp(20.0, 29.0))
+        }
+    }
+}
+
+view file_properties(s: Session, e: Entry) {
+    ui.PropertyList {
+        ui.Property("Type", kind_of(e))
+        if not e.folder {
+            ui.Property("Size", std.size(e.size, .si))
+        }
+        let facts = if s.previewed == e.path { s.facts } else { .none }
+        if let x = facts {
+            if x.width > 0 {
+                ui.Property("Dimensions", "{x.width} × {x.height} px")
+            }
+            if x.duration > 0 {
+                ui.Property("Duration", playing_time(x.duration))
+            }
+            if x.pages > 0 {
+                ui.Property("Pages", "{x.pages}")
+            }
+            if x.codec != "" {
+                ui.Property("Codec", x.codec)
+            }
+            if x.container != "" and x.container != x.codec {
+                ui.Property("Container", x.container)
+            }
+        }
+        ui.Property("Modified", e.modified)
+        ui.Property("Location", parent_of(e.path), copyable: true)
+        if e.original != "" {
+            ui.Property("Came from", e.original, copyable: true)
+        }
+    }
+}
+
 /// What is chosen: its kind, its size, when it changed and where it stands, and the picture or
-/// the first words a file holds. Small selections show each name alongside their combined size.
+/// the first words a file holds. A selection keeps its totals while the person browses it.
 view inspected(
     f: Files,
     s: Session,
@@ -5557,7 +5620,9 @@ view inspected(
         let total_size = chosen_entries.map(e -> e.size).sum()
         let folder_count = chosen_entries.filter(e -> e.folder).len()
         let file_count = chosen_entries.len() - folder_count
-        stack(gap: .group) {
+        let paths = chosen_entries.map(e -> e.path)
+        let active = active_path(s, paths)
+        stack(gap: .section) {
             text("{chosen_entries.len()} items selected", role: .title)
             ui.PropertyList {
                 ui.Property("Total size", std.size(total_size, .si))
@@ -5568,38 +5633,16 @@ view inspected(
                     ui.Property("Files", "{file_count}")
                 }
             }
-            // Keep small selections identifiable even after scrolling away from the files.
-            if chosen_entries.len() <= 8 {
-                stack(gap: .sibling) {
-                    for entry in chosen_entries {
-                        row(gap: .related, align: .center) {
-                            ui.Icon(
-                                if entry.folder { .folder } else { .file },
-                                file_name: if not entry.folder { entry.name },
-                            )
-                            ui.Text(entry.name, path: true, fill, lines: 2, truncate)
-                        }
-                    }
-                }
+            if let e = chosen_entries.find(entry -> entry.path == active) {
+                divider()
+                preview_controls(f, chosen_entries, paths, active)
+                inspected_excerpt(s, e)
+                file_properties(s, e)
             }
         }
     } else if let e = picked {
         stack(gap: .group) {
-            ui.Swapped(shown: e.path) {
-                stack(gap: .sibling) {
-                    row(gap: .related, align: .center) {
-                        ui.Icon(
-                            if e.folder { .folder } else { .file },
-                            file_name: if not e.folder { e.name },
-                            size: .large,
-                            accent: true,
-                        )
-                        ui.Text(e.name, path: true, role: .title, fill, lines: 4)
-                    }
-                    // Leave space for Open, the file properties and access.
-                    file_excerpt(s, e, .beside_list, (space.height - 30.0).clamp(20.0, 29.0))
-                }
-            }
+            inspected_excerpt(s, e)
             row(gap: .tight, align: .center, wrap: true) {
                 if s.here == "trash" {
                     ui.Button("Restore", icon: .arrow_up_from_line, size: .small, role: .primary) {
@@ -5635,34 +5678,7 @@ view inspected(
                     }
                 }
             }
-            ui.PropertyList {
-                ui.Property("Type", kind_of(e))
-                if not e.folder {
-                    ui.Property("Size", std.size(e.size, .si))
-                }
-                if let x = s.facts {
-                    if x.width > 0 {
-                        ui.Property("Dimensions", "{x.width} × {x.height} px")
-                    }
-                    if x.duration > 0 {
-                        ui.Property("Duration", playing_time(x.duration))
-                    }
-                    if x.pages > 0 {
-                        ui.Property("Pages", "{x.pages}")
-                    }
-                    if x.codec != "" {
-                        ui.Property("Codec", x.codec)
-                    }
-                    if x.container != "" and x.container != x.codec {
-                        ui.Property("Container", x.container)
-                    }
-                }
-                ui.Property("Modified", e.modified)
-                ui.Property("Location", parent_of(e.path), copyable: true)
-                if e.original != "" {
-                    ui.Property("Came from", e.original, copyable: true)
-                }
-            }
+            file_properties(s, e)
             ui.Section("Access") {
                 access_list(
                     entries: access_reaching(e.path),
