@@ -77,6 +77,7 @@ pub(crate) struct TooltipLayer {
     pointer: Point,
     left_at: Option<Instant>,
     redraw: bool,
+    animating: bool,
     keyboard: bool,
     drawn: Option<(String, Rect)>,
 }
@@ -173,6 +174,9 @@ impl TooltipLayer {
         let painted = self
             .host
             .paint_shown(current, text, theme, scene, transform, viewport);
+        // Hold the next frame until we actually paint the end of a fade
+        // or a glide, even if its deadline passes between frames.
+        self.animating = painted.is_some() && self.host.is_moving();
         // Only what this frame put on screen.
         if let Some((text, chip, _, true)) = painted.as_ref() {
             self.drawn = Some((text.clone(), *chip));
@@ -199,6 +203,10 @@ impl TooltipLayer {
 
     pub(crate) fn visible(&self) -> Option<(&str, Rect)> {
         self.host.visible()
+    }
+
+    pub(crate) fn animating(&self) -> bool {
+        self.animating
     }
 
     #[cfg(feature = "native")]

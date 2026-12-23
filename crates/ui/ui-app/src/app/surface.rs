@@ -1305,6 +1305,7 @@ impl App {
     /// [`Self::surface_moving`], asked as this app.
     fn surface_moving_own(&self, now: tilo_process_services::time::Instant) -> bool {
         self.root_widget.needs_animation_frame()
+            || self.input.tooltips.animating()
             || tilo_ui_base::motion::frames_wanted(now)
             || self
                 .presence_ctx

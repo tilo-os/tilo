@@ -1470,6 +1470,17 @@ fn home_and_end_reveal_the_outer_tiles_of_a_crowded_dock() {
 }
 
 #[test]
+fn a_caption_finishes_revealing_after_the_shortcut_comes_to_rest() {
+    let mut driver = crowded_shelf();
+    let mouse = driver.targets()["t2"].center();
+    driver.hover_at(mouse.x, mouse.y);
+    assert!(driver.wait_until(Duration::from_secs(3), |d| d.drawn_tooltip().is_some()));
+    assert!(driver.settle_for_capture(Duration::from_secs(3)));
+    assert!(driver.next_frame().is_none(), "caption still animating");
+    assert_eq!(driver.drawn_tooltip().unwrap().0, "Tile 2");
+}
+
+#[test]
 fn dock_captions_follow_the_last_input_and_escape_dismisses_them() {
     let mut driver = crowded_shelf();
     let name = |d: &Driver| d.drawn_tooltip().map(|(name, _)| name.to_owned());

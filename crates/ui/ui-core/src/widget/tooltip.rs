@@ -7,6 +7,7 @@ use vello::Scene;
 use vello::kurbo::{Affine, BezPath, Point, Rect, Stroke, Vec2};
 use winit::event::WindowEvent;
 
+use tilo_ui_base::text_render::ParagraphAlign;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::widget::TooltipSide;
@@ -353,6 +354,10 @@ fn draw_chip_marked(
     // and its pointer stay exactly anchored to the current face.
     let transform = dock.map_or(transform, |(_, offset)| transform.pre_translate(offset));
     let content_width = f32_of_f64(content.width());
+    let (label, detail) = match (dock, label.split_once('\n')) {
+        (Some(_), Some((title, destination))) => (title, Some(destination)),
+        _ => (label, None),
+    };
     let (_, label_h) = text_renderer.measure_style(label, Some(content_width), &text_style);
     scene.push_layer(
         vello::peniko::Fill::NonZero,
@@ -361,7 +366,25 @@ fn draw_chip_marked(
         transform,
         &content,
     );
-    let text_y = rect.y0 + (rect.height() - f64::from(label_h)) / 2.0;
+    let (text_style, text_y) = if let Some(detail) = detail {
+        let y = content.y0 + f64::from(label_h) + f64::from(theme.tokens.spacing.s1);
+        text_renderer.draw_style(
+            scene,
+            detail,
+            on_panel.text_dim,
+            transform.pre_translate((content.x0, y).into()),
+            Some(content_width),
+            &theme
+                .text(TextRole::Caption)
+                .with_align(ParagraphAlign::Center),
+        );
+        (text_style.with_align(ParagraphAlign::Center), content.y0)
+    } else {
+        (
+            text_style,
+            rect.y0 + (rect.height() - f64::from(label_h)) / 2.0,
+        )
+    };
     text_renderer.draw_style(
         scene,
         label,
@@ -495,7 +518,22 @@ pub fn hover_chip_rect_on(
         } else {
             spare.width()
         };
-        chip_size_with_width(label, text_renderer, theme, width.clamp(0.0, m.max_w), m)
+        let width = width.clamp(0.0, m.max_w);
+        if let Some((title, detail)) = label.split_once('\n') {
+            let (tw, th) = chip_size_with_width(title, text_renderer, theme, width, m);
+            let caption = ChipMetrics {
+                role: TextRole::Caption,
+                pad_y: 0.,
+                ..m
+            };
+            let (dw, dh) = chip_size_with_width(detail, text_renderer, theme, width, caption);
+            (
+                tw.max(dw).ceil().min(width),
+                th + dh + f64::from(theme.tokens.spacing.s1),
+            )
+        } else {
+            chip_size_with_width(label, text_renderer, theme, width, m)
+        }
     } else {
         chip_size_in_viewport(label, text_renderer, theme, viewport)
     };

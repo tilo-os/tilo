@@ -3573,6 +3573,18 @@ impl Widget for Button {
                 shortcut_text(key)
             )));
         }
+        // A tile can name an app and describe the specific window it
+        // will open. Keep both when the destination changes under hover.
+        if self.role == ButtonRole::Tile
+            && let (Some(name), Some(detail)) = (&self.accessible_name, &self.description)
+            && self.tooltip.as_ref() == Some(detail)
+            && !name.is_empty()
+            // A restore button already names its window. In that case
+            // the title alone remains the most useful hint.
+            && !name.contains(detail.as_str())
+        {
+            return Some(std::borrow::Cow::Owned(format!("{name}\n{detail}")));
+        }
         self.tooltip.as_deref().map(std::borrow::Cow::Borrowed)
     }
 

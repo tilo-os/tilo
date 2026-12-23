@@ -2434,6 +2434,7 @@ fn repeated_dock_presses_visit_each_local_window_once() {
     ] {
         let mut tab = sample.clone();
         tab["key"] = json!(key);
+        tab["title"] = json!(format!("Draft {key}"));
         tab["group_key"] = json!(group);
         tab["tab_index"] = json!(i32::from(key == "w2"));
         tab["elsewhere"] = json!(key == "w3");
@@ -2458,6 +2459,21 @@ fn repeated_dock_presses_visit_each_local_window_once() {
             .filter_map(|n| n.bounds)
             .find(|b| b.y0 > 700.0)
             .expect("Notes in the dock");
+        shell.harness.hover_at(
+            f64::midpoint(tile.x0, tile.x1),
+            f64::midpoint(tile.y0, tile.y1),
+        );
+        let expected = format!("Notes\nSwitch to Draft {to}");
+        assert!(
+            shell.harness.wait_until(
+                tilo_process_services::time::Duration::from_secs(3),
+                |driver| driver
+                    .drawn_tooltip()
+                    .is_some_and(|(name, _)| name == expected),
+            ),
+            "expected {expected:?}, saw {:?}",
+            shell.harness.drawn_tooltip(),
+        );
         let before = shell.called.calls().len();
         shell.harness.click_at(
             f64::midpoint(tile.x0, tile.x1),
@@ -2469,6 +2485,7 @@ fn repeated_dock_presses_visit_each_local_window_once() {
         let target =
             ResourceRef::parse_id(&format!("desktop:tab:{to}"), "so.tilo.session#Window").unwrap();
         shell.called.last_args_acting_on("focus", &target);
+        shell.harness.hover_at(3., 3.);
     }
 }
 

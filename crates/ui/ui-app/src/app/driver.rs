@@ -1051,6 +1051,11 @@ impl Driver {
     }
 
     fn capture_is_ready(&self) -> bool {
+        // The tooltip layer paints outside the widget tree. Its dwell is
+        // idle, but a reveal already on screen must finish before capture.
+        if self.app.input.tooltips.animating() {
+            return false;
+        }
         let now = tilo_process_services::time::now();
         let shown = self.shown_rect();
         if self.any_within(shown, |widget| {
