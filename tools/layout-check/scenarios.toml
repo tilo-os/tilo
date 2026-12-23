@@ -705,6 +705,12 @@ file = "apps/tl/migrate/0007-only-saved-passwords.scenario.tl"
 title = "Only saved passwords"
 
 [[scenario]]
+name = "migrate/a-cloud-drive"
+app = "migrate"
+file = "apps/tl/migrate/0008-a-cloud-drive.scenario.tl"
+title = "a cloud drive"
+
+[[scenario]]
 name = "monitor/a-busy-machine"
 app = "monitor"
 file = "apps/tl/monitor/0001-a-busy-machine.scenario.tl"

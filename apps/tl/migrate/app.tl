@@ -140,9 +140,9 @@ action reviewed(m: Migrations, source: Text, title: Text, device: Text, handle: 
 ) {
     let found = m.migrations.filter(x -> x.source == source and x.device == device).first()
     if let g = found {
-        if g.source == "disk" and g.handle != handle {
-            // Different homes can have the same browser and settings keys. Start
-            // with the new home's choices, keeping prior runs available for undo.
+        if (g.source == "disk" or drive_provider(g.source) != "") and g.handle != handle {
+            // Different homes and drives can use the same item keys. Keep
+            // prior runs available for undo without inheriting their choices.
             g.items.remove_where(i -> true)
             g.state = .reviewed
             g.failure = ""
@@ -548,6 +548,30 @@ view migration_row(g: Migration) {
     )
 }
 
+fn drive_provider(source: Text) -> Text {
+    if source == "gdrive" {
+        "google-drive"
+    } else if source == "icloud" {
+        "icloud-drive"
+    } else if source == "onedrive"
+        or source == "dropbox"
+        or source == "webdav"
+        or source == "nextcloud" {
+        source
+    } else { "" }
+}
+
+fn source_label(g: Migration) -> Text {
+    let provider = drive_provider(g.source)
+    if provider == "" {
+        g.handle
+    } else if let a = accounts.accounts.accounts.find(
+            a -> a.id == g.handle and a.provider == provider,
+        ) {
+        a.name
+    } else { "" }
+}
+
 /// A migration's page: where its run stands, what the source holds to choose from, what could
 /// not be read, and the runs that brought things in.
 view migration_page(g: Migration) {
@@ -604,10 +628,13 @@ view migration_page(g: Migration) {
                 ui.Banner("Couldn’t open this profile", message: g.refused, kind: .warning)
             }
         } else {
-            if g.state != .complete {
+            let picking_drive = (g.state == .offered or switching)
+                and drive_provider(g.source) != ""
+                and g.unavailable == ""
+            if not picking_drive and g.state != .complete {
                 text(g.title, role: .title)
             }
-            if g.unavailable == "" and g.state != .complete {
+            if not picking_drive and g.unavailable == "" and g.state != .complete {
                 let destination = if let gov = workspace.access.governance { gov.name } else { "" }
                 row(gap: .related, align: .center, wrap: true) {
                     text(
@@ -618,10 +645,15 @@ view migration_page(g: Migration) {
                     ui.Link("settings://workspace", label: "People and access")
                 }
             }
-            if g.state == .offered {
-                source_start(g)
+            if g.state == .offered or switching {
+                source_start(g, switching)
             } else if not connecting {
                 migration_body(g)
+                if drive_provider(g.source) != "" and g.state != .running {
+                    ui.Button("Choose another drive", icon: .cloud, role: .plain) {
+                        on press: set(switching, true)
+                    }
+                }
             }
             if not suggestions.is_empty() {
                 accounts_to_connect(suggestions, editing)
@@ -637,18 +669,77 @@ view migration_page(g: Migration) {
 
 /// A source nobody looked at yet: why the device cannot read it, the account to connect first,
 /// or looking at what it holds.
-view source_start(g: Migration) {
+view source_start(g: Migration, switching: State<Bool>) {
     state url: Text = ""
     state login: Text = ""
     state secret: Text = ""
+    let provider = drive_provider(g.source)
+    let browser = g.source == "gdrive" or g.source == "onedrive" or g.source == "dropbox"
+    let drives = accounts.accounts.accounts.filter(
+        a -> provider != ""
+            and a.kind == .cloud
+            and a.provider == provider
+            and a.enabled
+            and not a.paused
+            and (a.status == .connected or a.status == .syncing),
+    )
     stack(gap: .related) {
         if g.unavailable != "" {
             ui.Banner("This computer cannot bring this in", message: g.unavailable, kind: .info)
-        } else if g.connects {
+        } else if provider != "" {
+            let destination = if let gov = workspace.access.governance { gov.name } else { "" }
+            row(gap: .related, align: .center) {
+                ui.Icon(.cloud, size: .large, accent: true)
+                stack(fill) {
+                    text("Copy from {g.title}", role: .title)
+                }
+            }
             text(
-                "Connect the account first. Nothing is brought in until you choose what.",
+                if destination == "" {
+                    "People in this workspace can see the file names you review."
+                } else {
+                    "People in {destination} can see the file names you review."
+                },
                 secondary: true,
             )
+            ui.Link("settings://workspace", label: "People and access")
+            if drives.is_empty() {
+                text("Choose what to copy after signing in.")
+            } else {
+                text("Choose a drive to review", role: .heading)
+            }
+            for drive in drives {
+                ui.ListRow(
+                    drive.name,
+                    secondary: drive.address,
+                    icon: .cloud,
+                    mark: .chevron_right,
+                ) {
+                    on activate: engine
+                        .review(source: g.source, account: drive.id)
+                        .then(set(switching, false))
+                }
+            }
+            if browser {
+                ui.Button(
+                    if drives.is_empty() { "Continue in browser" } else { "Use another account" },
+                    icon: .arrow_up_right,
+                    role: if drives.is_empty() { .primary } else { .plain },
+                ) {
+                    on press: connect(g).then(set(switching, false))
+                }
+            }
+            ui.Link("settings://accounts", label: "Manage accounts")
+        }
+        if g.unavailable == "" and g.connects and not browser {
+            if provider == "" {
+                text(
+                    "Connect the account first. Nothing is brought in until you choose what.",
+                    secondary: true,
+                )
+            } else if not drives.is_empty() {
+                text("Use another account", role: .heading)
+            }
             form {
                 if g.asks_url != "" {
                     field("Server") {
@@ -671,12 +762,19 @@ view source_start(g: Migration) {
                 }
             }
             ui.Button("Connect", icon: .link) {
-                on press: connect(g, url, login, secret).then(set(secret, ""))
+                on press: connect(g, url, login, secret)
+                    .then(set(secret, ""))
+                    .then(set(switching, false))
             }
-        } else {
+        } else if g.unavailable == "" and not g.connects and provider == "" {
             text("See what it holds, then choose what to bring in.", secondary: true)
             ui.Button("Look at what it holds", icon: .search) {
                 on press: review(g)
+            }
+        }
+        if switching {
+            ui.Button("Cancel", role: .plain) {
+                on press: set(switching, false)
             }
         }
         if g.refused != "" {
@@ -775,8 +873,9 @@ view migration_body(g: Migration) {
                 }
                 if details {
                     text(g.title)
-                    if g.handle != "" {
-                        text(g.handle, role: .caption, secondary: true)
+                    let label = source_label(g)
+                    if label != "" {
+                        text(label, role: .caption, secondary: true)
                     }
                     ui.Button("Look again", icon: .refresh) {
                         on press: review(g)
@@ -1032,8 +1131,9 @@ view run_status(g: Migration) {
                 text(g.run_title, secondary: true)
             }
         }
-        if g.handle != "" {
-            text(g.handle, role: .caption, secondary: true)
+        let label = source_label(g)
+        if label != "" {
+            text(label, role: .caption, secondary: true)
         }
         if g.state == .running {
             ui.ProgressBar(label: "Bringing in")
@@ -1086,7 +1186,13 @@ view item_row(g: Migration, x: Item) {
                 text(x.note, role: .caption, secondary: true)
             }
         }
-        if x.count > 0 {
+        if drive_provider(g.source) != "" {
+            if x.kind == "folder" {
+                ui.Icon(.folder)
+            } else if x.counts != "" {
+                text(x.counts, role: .caption, secondary: true, numeric: true)
+            }
+        } else if x.count > 0 {
             text("{x.count} {x.counts}", role: .caption, secondary: true, numeric: true)
         }
     }
