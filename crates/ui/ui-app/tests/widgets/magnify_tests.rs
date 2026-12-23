@@ -2232,7 +2232,7 @@ fn check_stationary_hover(destination: Option<&str>) {
             let exit = start + Duration::from_millis(600);
             tilo_process_services::time::testing::with_monotonic_time(exit, || {
                 driver.hover_at(210., 90.);
-                driver.render_rgba();
+                assert!(driver.render_rgba() != idle, "light vanished on exit");
             });
             let back = exit + Duration::from_millis(16);
             tilo_process_services::time::testing::with_monotonic_time(back, || {
