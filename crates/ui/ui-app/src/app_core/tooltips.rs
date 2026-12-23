@@ -93,7 +93,7 @@ impl TooltipLayer {
         viewport: Rect,
     ) -> Option<(String, Rect, Rect, bool)> {
         self.redraw = false;
-        self.drawn = None;
+        let was_drawn = self.drawn.take().is_some();
         // A moving gap can pass under a stationary pointer. Apply the
         // same short grace period as for a pointer crossing a still gap.
         if self.side.is_dock()
@@ -101,7 +101,7 @@ impl TooltipLayer {
         {
             if current.is_some() {
                 self.left_at = None;
-            } else if self.in_strip(anchor) {
+            } else if was_drawn && self.in_strip(anchor) {
                 self.left_at
                     .get_or_insert_with(tilo_process_services::time::now);
                 current = Some((anchor, label.to_owned(), self.side));
@@ -147,6 +147,18 @@ impl TooltipLayer {
         self.left_at
             .map(|left| left + GAP)
             .or_else(|| self.host.reveal_at())
+    }
+
+    /// A wheel moves the shortcuts beneath a resting pointer. Wait for
+    /// the last wheel sample before naming the shortcut that arrives.
+    pub(crate) fn on_wheel(&mut self) -> bool {
+        if !self.side.is_dock() || self.host.anchor().is_none() {
+            return self.dismiss();
+        }
+        self.left_at = None;
+        self.host.restart_dwell(tilo_process_services::time::now());
+        self.redraw = true;
+        true
     }
 
     /// Hide the shown tooltip, if any.

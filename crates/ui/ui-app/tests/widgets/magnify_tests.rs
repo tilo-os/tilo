@@ -1667,6 +1667,32 @@ fn a_wheel_moves_the_dock_under_a_stationary_pointer() {
 }
 
 #[test]
+fn a_resting_pointer_names_the_arriving_shortcut_after_a_wheel_scroll() {
+    for reduced in [false, true] {
+        let mut driver = crowded_shelf_with(Theme::dark().with_reduce_motion(reduced));
+        let rest = driver.targets();
+        let point = rest["t2"].center();
+        let travel = rest["t6"].center().x - point.x;
+        driver.hover_at(point.x, point.y);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        assert_eq!(driver.drawn_tooltip().unwrap().0, "Tile 2");
+        // Finish on a face, not in the gutter between two shortcuts.
+        driver.scroll(0.0, -travel / f64::from(Metrics::BASE.wheel_line));
+        assert!(settle(&mut driver, &mut Vec::new()));
+        let tile = driver.targets()["t6"];
+        assert!(tile.contains(point), "{tile:?} should cover {point:?}");
+        let (label, chip) = driver.drawn_tooltip().expect("the new tile is named");
+        assert_eq!(label, "Tile 6");
+        // The short test window may flip the chip below a raised face.
+        assert!(
+            chip.y1 <= tile.y0 || chip.y0 >= tile.y1,
+            "{chip:?} overlaps {tile:?}"
+        );
+        assert!((chip.center().x - tile.center().x).abs() <= 1.0);
+    }
+}
+
+#[test]
 fn trackpad_drift_does_not_reverse_a_crowded_shelf() {
     let mut driver = crowded_shelf();
     let point = driver.targets()["t2"].center();

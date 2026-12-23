@@ -972,6 +972,16 @@ impl TooltipHost {
         }
     }
 
+    /// Hide the chip during a wheel gesture. When the dwell expires the
+    /// host probes the pointer again, as the shelf may have moved beneath it.
+    pub fn restart_dwell(&mut self, now: Instant) {
+        self.crossing = None;
+        if let Some(target) = &mut self.target {
+            target.since = now;
+        }
+        self.hide();
+    }
+
     pub fn dismiss(&mut self) -> bool {
         self.crossing = None;
         let had = self.target.is_some() || self.departing.is_some();

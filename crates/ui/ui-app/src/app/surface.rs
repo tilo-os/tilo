@@ -403,7 +403,12 @@ impl App {
         // A tooltip goes when the person acts, or when the pointer or the
         // keyboard leaves the window, whatever then takes the event: History's
         // controls and the close dialog take some before the widgets do.
-        if crate::widget::TooltipHost::dismissed_by(&event) && self.input.tooltips.dismiss() {
+        let tooltip_changed = match &event {
+            WindowEvent::MouseWheel { .. } => self.input.tooltips.on_wheel(),
+            _ if crate::widget::TooltipHost::dismissed_by(&event) => self.input.tooltips.dismiss(),
+            _ => false,
+        };
+        if tooltip_changed {
             window.request_redraw();
         }
         if matches!(
