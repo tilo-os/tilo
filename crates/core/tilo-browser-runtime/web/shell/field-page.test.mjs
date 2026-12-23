@@ -12951,7 +12951,7 @@ test('Assistant uses the full draft width and keeps Send beside the tools throug
       appDir:'apps/tl/assistant',appId:'so.tilo.assistant',client:{onChanges(){}},onReady}));
     const tool = label => '<div class="w-menu-wrap"><button class="w-btn plain"><svg class="tilo-glyph"></svg><span>' +
       label + '</span></button></div>';
-    const show = (width, height, sent, usage = false) => app.setReading('thread',
+    const show = (width, height, sent, usage = false, skills = usage) => app.setReading('thread',
       '<main class="w-nav-main" style="flex:none;width:'+width+'px;height:'+height+'px">' +
       '<div class="w-docked"' + (sent ? '' : ' data-centre') + '><div class="w-docked-content">' +
       (sent ? '<div class="w-vlist" data-follow-end><div class="w-msg">Answer</div></div><div class="w-history-jump"></div>' :
@@ -12961,12 +12961,30 @@ test('Assistant uses the full draft width and keeps Send beside the tools throug
       '<textarea class="w-input w-rich-input" data-submit data-k="question" rows="1">First question</textarea>' +
       '<button class="w-btn icon-only" data-icon="send">Send</button></div>' +
       '<div class="w-row" style="gap:6px;flex-wrap:wrap"><button class="w-btn icon-only">+</button>' +
-      tool('Claude Sonnet 4') + tool('Effort: Default') + (usage ? tool('Skills') : '') +
+      tool('Claude Sonnet 4') + tool('Effort: Default') + (skills ? tool('Skills') : '') +
       '<div class="w-spacer"></div>' + (usage ? '<div class="w-row"><span>22k tokens</span><span>$3.96</span></div>' : '') +
       '</div></div></div></div></main>');
     const rect = node => node.getBoundingClientRect();
     const buttons = () => [...app.surface.querySelectorAll('.w-docked-foot button')];
     const finish = () => app.surface.getAnimations({subtree:true}).forEach(a => a.finish());
+    // Three pickers compete with Attach and Send on the smallest phone.
+    // The model needs its whole name even with a filled provider mark.
+    for (const usage of [false,true]) {
+      show(320,568,true,usage,true);
+      finish();
+      const model = buttons()[2];
+      model.querySelector('svg').setAttribute('fill','currentColor');
+      const label = model.querySelector('span');
+      if (label.clientWidth < 50 || label.scrollWidth > label.clientWidth + 1) {
+        throw Error('Truncated model beside Skills: '+[label.clientWidth,label.scrollWidth]);
+      }
+      for (const button of buttons()) {
+        const r = rect(button);
+        if (r.width < 44 || r.height < 44 || !button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))) {
+          throw Error('Lost touch target beside Skills: '+button.textContent);
+        }
+      }
+    }
     for (const [width,height] of [[320,270],[390,580],[539,320],[540,320],[540,520],[610,340],[700,340],[730,625]]) {
       show(width,height,false);
       finish();

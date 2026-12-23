@@ -41,5 +41,6 @@ scenario "a connected assistant" -> Assistant {
             ],
         ),
     )
+    chat.new_skill(chat.conversations, "Release Notes")
     root Assistant
 }

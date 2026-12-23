@@ -2512,7 +2512,8 @@ view composer_bar(
                         ready: if let d = draft { not d.files.is_empty() } else { false },
                     )
                 }
-                row(gap: .tight, align: .center, wrap: true) {
+                let crowded = not skills.is_empty() and space.width < 34.0
+                row(gap: if crowded { .none } else { .tight }, align: .center, wrap: true) {
                     ui.Button(
                         "Attach files",
                         icon: .paperclip,
@@ -2530,7 +2531,13 @@ view composer_bar(
                     }
                     model_controls(ag, place)
                     if not skills.is_empty() {
-                        ui.PopoverButton("Skills", icon: .book_open, role: .bar, side: .above) {
+                        ui.PopoverButton(
+                            "Skills",
+                            icon: .book_open,
+                            icon_only: crowded,
+                            role: .bar,
+                            side: .above,
+                        ) {
                             stack(gap: .tight) {
                                 ui.Scroll(max: 16rem) {
                                     stack(gap: .tight) {
@@ -3296,7 +3303,7 @@ view welcome(
             inline: not roomy,
             introduction: roomy,
         )
-        stack(gap: .related, align: .stretch, max: 28rem) {
+        stack(gap: .related, align: .stretch, max: 1rem * (space.width - 2.0).min(28.0)) {
             let decisions = live_jobs.filter(s -> s.sub?.stands == .some(.needs_person)).take(2)
             for s in decisions {
                 if let sub = s.sub {
@@ -3335,10 +3342,7 @@ view welcome(
                 }
             }
             if can_send {
-                if thread == .none and decisions.is_empty() and reviews.is_empty() {
-                    setup_starter(typed)
-                }
-                ideas(a, thread, sent)
+                ideas(a, thread, sent, typed, decisions.is_empty() and reviews.is_empty())
             }
         }
     }
@@ -3356,7 +3360,7 @@ view suggestion(
     kind: SuggestionKind,
     sent: Action,
 ) {
-    ui.Button(prompt, icon: kind.icon(), size: .large, role: .plain, fill) {
+    ui.Button("Send “{prompt}”", icon: kind.icon(), size: .large, role: .plain, fill) {
         on press: if let t = thread {
             ask_in_thread(a, t, RichText(prompt)).then(sent)
         } else { ask(a, RichText(prompt)).then(sent) }
@@ -3364,11 +3368,21 @@ view suggestion(
 }
 
 /// Offer only work already present in this workspace.
-view ideas(a: Assistant, thread: Option<chat.Thread>, sent: Action) {
+view ideas(
+    a: Assistant,
+    thread: Option<chat.Thread>,
+    sent: Action,
+    typed: State<RichText>,
+    idle: Bool,
+) {
     let brief = if let summary = history.history.summary {
         summary.briefs.find(b -> b.title.trim() != "")
     } else { .none }
     let skill = chat.conversations.skills.find(s -> s.name.trim() != "")
+    // Keep the editable setup prompt separate from one-click sends.
+    if idle and thread == .none and brief == .none and skill == .none {
+        setup_starter(typed)
+    }
     if let b = brief {
         suggestion(a, thread, std.say("Catch me up on {b.title}"), .recent, sent)
     }

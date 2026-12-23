@@ -818,6 +818,27 @@ html, body {
   }
 }
 
+/* A third picker costs a full touch target. Reclaim the gutters before
+   truncating the model. Restore the outer margin as the pane widens. */
+@container draft-pane (320px <= width < 360px) {
+  .w-nav-main .w-docked-foot:has(.w-row > .w-menu-wrap ~ .w-menu-wrap ~ .w-menu-wrap) {
+    padding-inline: clamp(4px, 50cqw - 156px, 12px);
+    & .w-col:has(> .w-row > textarea.w-rich-input[data-submit]:first-child + .w-btn.icon-only:last-child:is([data-icon="send"],[data-icon="square"])) {
+      --submit-inset: 4px;
+      padding-inline: 4px;
+      padding-block-end: 4px;
+      & > .w-row + .w-row {
+        gap: 0 !important;
+        padding-inline-end: var(--submit-size);
+        & > .w-menu-wrap > .w-btn:not(.icon-only) {
+          padding-inline: 4px;
+          gap: 3px;
+        }
+      }
+    }
+  }
+}
+
 /* Keep one complete model name before spending space on a second
    label. The icon retains its accessible name and full touch target. */
 @container draft-pane (320px <= width < 370px) or ((height < 410px) and (610px <= width < 700px)) {
