@@ -196,14 +196,13 @@
           }
         },
         {
-          "point": [
-            640,
-            340
-          ]
+          "wait_for": {
+            "title": "Cutaway Market.mp4"
+          }
         },
         {
           "wait_for": {
-            "shown": "Pause"
+            "shown": "Bookmark this moment"
           }
         }
       ],
