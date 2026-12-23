@@ -478,6 +478,12 @@ impl Disk {
         exactly_one(self.guided_alongside_plans().into_iter())
     }
 
+    /// A drive can be selected before choosing how to install on it.
+    /// The selected method still needs its own layout and preflight checks.
+    pub(crate) fn selectable(&self) -> bool {
+        !self.blocks_install() && !self.read_only && !self.too_small() && self.identity_ready()
+    }
+
     /// A verified staged installation is the one exception.
     pub fn blocks_install(&self) -> bool {
         self.is_system && self.internal_plan.is_none()

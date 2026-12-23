@@ -401,6 +401,12 @@ tilo_test_env::scenario! {
             )
             .is_some()
         );
+        assert!(!has_test_id(&app, "install_method"));
+        app.refresh_disks_with(sample());
+        let _ = build(&mut app);
+        assert!(!has_test_id(&app, "install_method"));
+        activate(&mut app, &mut AutoCommit::new(), "/dev/nvme0n1");
+        let _ = build(&mut app);
         assert!(
             find_accessible(
                 &app,
@@ -422,6 +428,16 @@ tilo_test_env::scenario! {
 
     phase disk_step_allows_next_only_on_a_usable_selection;
     {
+        {
+            let mut disks = sample();
+            disks[0].major_minor.clear();
+            let mut app = InstallerApp::with_disks(disks);
+            app.step = Step::Disk;
+            run(&mut app, &AutoCommit::new(), DestinationEffect::SelectDisk {
+                device: "/dev/sda".into(),
+            });
+            assert!(app.selected_disk.is_none());
+        }
         {
             let mut app = InstallerApp::with_disks(sample());
             app.step = Step::Disk;
@@ -2096,6 +2112,38 @@ fn review_distinguishes_prepared_partitions_from_free_space() {
                 assert!(find_accessible(app, &CATALOG.t("installer-property-keyboard")).is_some());
             })
             .expect("expanded settings");
+        }
+    }
+}
+
+#[test]
+fn choose_a_destination_beside_the_live_installer() {
+    use crate::hosting::{Store, testing::TestHost};
+    for (name, theme) in [("dark", Theme::dark()), ("light", Theme::light())] {
+        for width in [320, 1280] {
+            let mut disks = sample();
+            disks[0].is_system = true;
+            let mut app = InstallerApp::with_disks(disks);
+            app.step = Step::Disk;
+            let mut host = TestHost::run(Store::in_memory(), Box::new(app), (width, 800));
+            host.harness()
+                .set_theme(theme.clone().with_reduce_motion(true));
+            let capture = |host: &mut TestHost, stage: &str| {
+                host.settle();
+                if let Some(directory) = std::env::var_os("TILO_UI_SCREENSHOT_DIR") {
+                    host.harness().render_png(
+                        &std::path::PathBuf::from(directory)
+                            .join(format!("{stage}-disk-{width}-{name}.png")),
+                    );
+                }
+            };
+            capture(&mut host, "choose");
+            host.harness().click_named("/dev/nvme0n1").unwrap();
+            capture(&mut host, "selected");
+            host.with_widget::<InstallerApp, _>(|app| {
+                assert_eq!(app.selected_disk_ref().unwrap().name, "/dev/nvme0n1");
+            })
+            .expect("live installer");
         }
     }
 }

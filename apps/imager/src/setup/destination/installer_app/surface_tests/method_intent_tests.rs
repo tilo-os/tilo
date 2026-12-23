@@ -235,12 +235,20 @@ tilo_test_env::scenario! {
     phase missing_hardware_identity_never_remembers_erase;
     {
         let (mut app, mut doc, _) = fixture("ext4");
+        let verified = app.disks.clone();
         app.disks[0].serial.clear();
         app.disks[0].wwn.clear();
-        select(&mut app, &mut doc, "/dev/sda");
+        let reply = invoke(
+            &mut app,
+            &mut doc,
+            "select-disk@installer.disk:/dev/sda",
+            &json!({}),
+        );
+        assert!(refused(&reply).is_some(), "{reply}");
+        assert!(app.selected_disk.is_none());
         method(&mut app, &mut doc, "erase");
         assert!(app.disk_method_choices.is_empty());
-        app.refresh_disks_with(app.disks.clone());
+        app.refresh_disks_with(verified);
         select(&mut app, &mut doc, "/dev/sda");
         assert_eq!(app.install_method, InstallMethod::Alongside);
     }
