@@ -14,6 +14,7 @@ use super::{PieChart, PieSlice, PieStyle};
 pub struct PiePart {
     pub label: String,
     pub value: f64,
+    pub display: String,
 }
 
 impl PropType for PiePart {
@@ -31,6 +32,7 @@ impl PropType for PiePart {
             return Err(format!("a pie's part is a `slice`, not `{case}`"));
         }
         Ok(Self {
+            display: case_field(fields, "display")?.unwrap_or_default(),
             label: case_field(fields, "label")?.ok_or("`slice` needs `label`, what it is of")?,
             value: case_field(fields, "value")?.ok_or("`slice` needs `value`, a number")?,
         })
@@ -55,6 +57,12 @@ pub fn slice_description() -> EnumDescription {
                     None,
                     "How much of it there is; nothing below zero is drawn.",
                 ),
+                case_field_description(
+                    "display",
+                    Type::Text,
+                    Some(Value::Text(String::new())),
+                    "The formatted value with its own unit, such as 1.2 GB.",
+                ),
             ],
         }],
     }
@@ -75,6 +83,8 @@ pub struct PieChartProps {
     pub empty: Option<String>,
     /// A ring rather than a full pie, with `total` read at its centre.
     pub ring: bool,
+    /// Omit the built-in legend when the same entries are shown as interactive rows.
+    pub hide_legend: bool,
     /// What a ring reads at its centre: the whole, as it reads ("128 issues").
     pub total: Option<String>,
     /// What a part's value counts, written after it where a person pointing at it reads it
@@ -95,6 +105,7 @@ fn slices(parts: &[PiePart]) -> Vec<PieSlice> {
                 part.label.clone()
             };
             PieSlice::from_palette(id, part.label.clone(), part.value, at)
+                .with_legend_detail(part.display.clone())
         })
         .collect()
 }
@@ -107,6 +118,7 @@ impl PieChart {
         } else {
             0.0
         };
+        self.marks.legend = !props.hide_legend;
         self.marks.frame.title = props.title.unwrap_or_default();
         self.marks.frame.empty = props.empty.unwrap_or_default();
         self.marks.unit = props.unit.unwrap_or_default();
@@ -120,7 +132,7 @@ impl Described for PieChart {
 
     /// The first slices stand at once: nothing was there for them to move from.
     fn from_props(_key: &str, props: PieChartProps) -> Self {
-        let mut chart = Self::new(Vec::new()).with_legend();
+        let mut chart = Self::new(Vec::new());
         chart.set_slices_immediate(slices(&props.slices));
         chart.wear(props);
         chart
@@ -223,6 +235,28 @@ mod tests {
         assert!(chart.marks.style.inner_radius > 0.0, "a ring");
         assert_eq!(chart.marks.center_title, "9 issues");
         assert_eq!(chart.marks.frame.title, "Issues");
+    }
+
+    #[test]
+    fn a_pie_with_an_external_legend_reads_a_formatted_size_and_a_numeric_share() {
+        let mut data = props(&[("Projects", 84_200_000_000.), ("Other", 126_300_000_000.)]);
+        data.hide_legend = true;
+        data.slices.first_mut().unwrap().display = "84.2 GB".into();
+        let mut chart = PieChart::from_props("k", data);
+        assert!(!chart.marks.legend);
+        assert!(chart.inspect("Projects"));
+        let selected = chart.hovered().expect("selected folder");
+        assert_eq!(
+            chart.marks.tooltip_detail(selected, chart.marks.total()),
+            "84.2 GB (40%)"
+        );
+        chart.set_props(props(&[("Inbox", 12.), ("Archive", 12.)]));
+        assert!(chart.marks.legend);
+        let first = chart.marks.slices.first().unwrap();
+        assert_eq!(
+            chart.marks.tooltip_detail(first, chart.marks.total()),
+            "12 (50%)"
+        );
     }
 
     #[test]

@@ -108,9 +108,12 @@ impl ListRowFace<'_> {
                 let side = RowMetrics::avatar(theme, true);
                 (side, side)
             }
-            Some(RowLeading::Icon(_) | RowLeading::Swatch(_) | RowLeading::Signal(_)) => {
-                (m.icon, m.icon)
-            }
+            Some(
+                RowLeading::Icon(_)
+                | RowLeading::Series(_)
+                | RowLeading::Swatch(_)
+                | RowLeading::Signal(_),
+            ) => (m.icon, m.icon),
             // A face holds one size down a column, whether its row runs to a second line or not:
             // the names after the faces then start at one edge, and a person's face is the same
             // whether the row beside it says one thing or three.

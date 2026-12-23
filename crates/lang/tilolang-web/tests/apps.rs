@@ -3009,6 +3009,29 @@ fn unified_web_renderer_opens_real_apps_through_ui_registry() {
 }
 
 #[test]
+fn disk_usage_uses_the_folder_actions_as_the_chart_legend() {
+    let app = open(
+        &files_json(&app_files()),
+        "apps/tl/disk-usage",
+        r#"{"scenario":"a home folder measured","width":390,"height":844}"#,
+    );
+    let body = app["body"].as_str().expect("measured folder");
+    assert!(body.contains(r#"aria-label="208.9 GB""#));
+    assert!(body.contains("<title>Projects 84.2 GB (40%)</title>"));
+    assert!(!body.contains("w-chart-legend"));
+    let mut rows = body.split(r#"<div class="w-list-row"#).skip(1);
+    let projects = rows.next().expect("largest folder");
+    assert!(projects.contains(">Projects<") && projects.contains(">40%<"));
+    assert!(projects.contains("var(--tilo-series-0)"));
+    let files = rows
+        .find(|row| row.contains(">Files in this folder<"))
+        .expect("loose files");
+    assert!(!files.contains("w-row-chevron"));
+    let tag = projects.split_once('>').expect("folder button").0;
+    assert_eq!(fire(handle(&app), tag)["pressed"][0]["action"], "drill");
+}
+
+#[test]
 fn desktop_and_calculator_keep_their_specialized_controls_on_the_page() {
     let files = files_json(&app_files());
     let desktop = open(

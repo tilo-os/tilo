@@ -521,6 +521,12 @@ impl WebRender for ListRow {
                 tilo_ui_base::widget::MediaAspect::Portrait,
                 None,
             );
+        } else if let Some(index) = props.chart_index.and_then(|i| usize::try_from(i).ok()) {
+            let _ = write!(
+                out,
+                r#"<span class="w-row-icon" aria-hidden="true"><span class="w-legend-swatch" style="background:{}"></span></span>"#,
+                ctx.chart_color(index)
+            );
         } else if let Some(icon) = props.glyph() {
             if props.file_icon {
                 out.push_str(if props.tile {

@@ -72,6 +72,7 @@ impl ListRowFace<'_> {
                     | RowLeading::Badge(_)
                     | RowLeading::Checkbox { .. }
                     | RowLeading::Swatch(_)
+                    | RowLeading::Series(_)
                     | RowLeading::Signal(_),
                 ) => RowLeadingShape::Mark,
                 Some(RowLeading::Avatar(face)) if face.is_square() => RowLeadingShape::Tile,

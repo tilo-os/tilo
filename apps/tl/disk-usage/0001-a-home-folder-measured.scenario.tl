@@ -4,8 +4,8 @@ scenario "a home folder measured" {
     a.folder = "/home/you"
     a.label = "you"
     a.root = "/home/you"
-    a.total = 210300000000
-    a.files = 92127
+    let total = 0
+    let files = 0
     a.unreadable = 3
     for m in [
         Scanned(name: "Projects", path: "/home/you/Projects", bytes: 84200000000, files: 48310),
@@ -19,8 +19,12 @@ scenario "a home folder measured" {
         Scanned(name: "Desktop", path: "/home/you/Desktop", bytes: 2600000000, files: 214),
         Scanned(name: "Files in this folder", path: "/home/you/.", bytes: 1200000000, files: 156),
     ] {
+        total += m.bytes
+        files += m.files
         a.entries.insert(Measure(name: m.name, path: m.path, bytes: m.bytes, files: m.files))
     }
+    a.total = total
+    a.files = files
     a.recents.insert(Recent(path: "/home/you", label: "Home", seen: now))
     a.recents.insert(Recent(path: "/home/you/Projects/tilo", label: "tilo", seen: now))
 }

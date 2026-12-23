@@ -955,6 +955,12 @@ impl ListRowFace<'_> {
                 }
                 tilo_ui_controls::widget::Checkbox::paint(ctx.scene, ctx.transform, theme, &face);
             }
+            RowLeading::Series(index) => {
+                let colour = theme.tokens.colors.presence.series(index);
+                let dot = Circle::new(slot.center(), m.icon * 0.32);
+                ctx.scene
+                    .fill(Fill::NonZero, ctx.transform, colour, None, &dot);
+            }
             RowLeading::Swatch(colour) => {
                 let r = Rect::from_center_size(slot.center(), (m.icon, m.icon));
                 let circle = Circle::new(r.center(), r.width() / 2.0);

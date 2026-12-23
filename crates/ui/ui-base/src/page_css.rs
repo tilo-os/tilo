@@ -420,6 +420,11 @@ pub fn theme_css(theme: &Theme) -> String {
     let mut presence_props = String::new();
     for (i, color) in colors.presence.colors.iter().enumerate() {
         let _ = write!(presence_props, "--tilo-presence-{i}:{};", rgba(*color));
+        let _ = write!(
+            presence_props,
+            "--tilo-series-{i}:{};",
+            rgba(colors.presence.series(i))
+        );
     }
     let lift = shadows(&crate::surface::floating_lift(theme));
     let window = shadows(&[tokens.elevation.window]);

@@ -5474,6 +5474,24 @@ button.w-stat-tile:active { background: var(--tilo-press); }
 .w-chart-empty { font-size: 13px; color: var(--tilo-text-dim); padding: 16px 0; text-align: center; }
 .w-chart-svg { width: 100%; height: auto; max-height: 240px; display: block; }
 .w-pie-body { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+.w-pie-chart:has(.w-pie-svg:only-child) {
+  background: none; border: 0; padding: 0;
+  & .w-pie-svg { width: min(100%, 264px); height: auto; margin-inline: auto; }
+  & .w-pie-svg text { font-size: 15px; }
+}
+/* Inspect one part without pushing its neighbours or the total. */
+@media (hover: hover) {
+  .w-pie-svg:has(g:hover) g:not(:hover) { opacity: .65; }
+  @media (prefers-reduced-motion: no-preference) {
+    .w-pie-svg g {
+      transform-origin: center;
+      transition: scale var(--tilo-move, 160ms) var(--tilo-settle, ease-out),
+                  opacity var(--tilo-fade, 130ms) ease-out;
+    }
+    .w-pie-svg g:hover { scale: 1.045; }
+  }
+}
+.w-row-icon > .w-legend-swatch { border-radius: 50%; }
 .w-chart-legend { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
 .w-chart-legend.inline { flex-direction: row; flex-wrap: wrap; gap: 12px; }
 .w-legend-row { display: flex; align-items: center; gap: 8px; }

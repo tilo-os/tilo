@@ -28,9 +28,19 @@ use crate::{
 };
 
 fn chart_wrap_open(cls: &str, title: Option<&str>, ctx: &WebRenderCtx<'_>, out: &mut String) {
+    chart_wrap_with_label(cls, title, None, ctx, out);
+}
+
+fn chart_wrap_with_label(
+    cls: &str,
+    title: Option<&str>,
+    fallback: Option<&str>,
+    ctx: &WebRenderCtx<'_>,
+    out: &mut String,
+) {
     let _ = write!(out, "<div class=\"w-chart {cls}\" role=\"img\"");
     ctx.write_key_attr(out);
-    if let Some(t) = title.filter(|s| !s.is_empty()) {
+    if let Some(t) = title.filter(|s| !s.is_empty()).or(fallback) {
         let _ = write!(out, " aria-label=\"{}\"", escape(t));
     }
     out.push('>');
@@ -247,9 +257,20 @@ impl WebRender for StatGroup {
 
 impl WebRender for PieChart {
     fn render_web(props: PieChartProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
-        chart_wrap_open("w-pie-chart", props.title.as_deref(), ctx, out);
-        let positive: Vec<_> = props.slices.iter().filter(|s| s.value > 0.0).collect();
-        let sum: f64 = positive.iter().map(|s| s.value).sum();
+        chart_wrap_with_label(
+            "w-pie-chart",
+            props.title.as_deref(),
+            props.total.as_deref(),
+            ctx,
+            out,
+        );
+        let positive: Vec<_> = props
+            .slices
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.value.is_finite() && s.value > 0.0)
+            .collect();
+        let sum: f64 = positive.iter().map(|(_, s)| s.value).sum();
         if positive.is_empty() || sum <= 0.0 {
             chart_empty(props.empty.as_deref(), out);
             return;
@@ -263,9 +284,30 @@ impl WebRender for PieChart {
         let r_out = 76.0_f64;
         let r_in = if props.ring { 48.0 } else { 0.0 };
         let mut angle = -std::f64::consts::FRAC_PI_2;
-        for (i, slice) in positive.iter().enumerate() {
+        let value = |slice: &crate::pie_chart::PiePart| {
+            let size = if slice.display.is_empty() {
+                format!(
+                    "{}{}",
+                    fmt_num(slice.value),
+                    props.unit.as_deref().unwrap_or("")
+                )
+            } else {
+                slice.display.clone()
+            };
+            escape(&format!(
+                "{size} ({})",
+                crate::pie_chart::share_text(slice.value, sum)
+            ))
+        };
+        for &(i, slice) in &positive {
             let sweep = (slice.value / sum) * std::f64::consts::TAU;
             let color = ctx.chart_color(i);
+            let _ = write!(
+                out,
+                "<g><title>{} {}</title>",
+                escape(&slice.label),
+                value(slice)
+            );
             if positive.len() == 1 {
                 let _ = write!(
                     out,
@@ -302,6 +344,7 @@ impl WebRender for PieChart {
                     );
                 }
             }
+            out.push_str("</g>");
             angle += sweep;
         }
         if props.ring
@@ -315,18 +358,19 @@ impl WebRender for PieChart {
             );
         }
         out.push_str("</svg>");
+        if props.hide_legend {
+            out.push_str("</div></div>");
+            return;
+        }
         out.push_str("<div class=\"w-chart-legend\">");
-        let unit = props.unit.as_deref().unwrap_or("");
-        for (i, slice) in positive.iter().enumerate() {
-            let pct = (slice.value / sum) * 100.0;
+        for (i, slice) in positive {
             let color = ctx.chart_color(i);
             let _ = write!(
                 out,
                 "<div class=\"w-legend-row\"><span class=\"w-legend-swatch\" style=\"background:{color}\"></span>\
-                 <span class=\"w-legend-label\">{}</span><span class=\"w-legend-val\">{}{} ({pct:.0}%)</span></div>",
+                 <span class=\"w-legend-label\">{}</span><span class=\"w-legend-val\">{}</span></div>",
                 escape(&slice.label),
-                fmt_num(slice.value),
-                escape(unit)
+                value(slice)
             );
         }
         out.push_str("</div></div></div>");
@@ -933,6 +977,7 @@ impl WebRender for SunburstChart {
             .map(|p| crate::pie_chart::PiePart {
                 label: p.label,
                 value: p.value,
+                display: String::new(),
             })
             .collect();
         PieChart::render_web(
@@ -942,7 +987,7 @@ impl WebRender for SunburstChart {
                 empty: props.empty,
                 ring: true,
                 total: props.total,
-                unit: None,
+                ..PieChartProps::default()
             },
             ctx,
             out,

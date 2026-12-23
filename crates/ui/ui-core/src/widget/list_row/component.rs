@@ -87,6 +87,8 @@ pub struct ListRowProps {
     /// the icon when the colour is valid.
     #[component(data)]
     pub swatch: Option<String>,
+    /// Zero-based series of a companion chart. The row is its legend entry.
+    pub chart_index: Option<i64>,
     /// A preview of the item in the leading column, where its picture's bytes are: a photo's
     /// thumbnail, a document's cover. A row given one leads with the picture; without one it
     /// leads with its kind's glyph.
@@ -193,6 +195,7 @@ impl ListRowProps {
             file_icon: self.file_icon,
             tile: self.tile,
             swatch: self.swatch.clone(),
+            chart_index: self.chart_index,
             picture: self.picture.clone(),
             aspect: self.aspect,
             selected: self.selected,
@@ -260,7 +263,7 @@ fn leading_kind(leading: Option<&Leading>) -> Kind {
     match leading {
         None => Kind::None,
         Some(Leading::Icon(_)) => Kind::Icon,
-        Some(Leading::Swatch(_)) => Kind::Swatch,
+        Some(Leading::Swatch(_) | Leading::Series(_)) => Kind::Swatch,
         Some(Leading::Badge(_)) => Kind::Badge,
         Some(Leading::Checkbox { .. }) => Kind::Checkbox,
         Some(Leading::Face { .. } | Leading::Avatar { .. }) => Kind::Face,
@@ -287,11 +290,12 @@ fn props_kind(props: &ListRowProps) -> Kind {
         .is_some_and(|badge| !badge.is_empty())
     {
         Kind::Badge
-    } else if props
-        .swatch
-        .as_deref()
-        .and_then(crate::color::parse_hex)
-        .is_some()
+    } else if props.chart_index.is_some_and(|i| i >= 0)
+        || props
+            .swatch
+            .as_deref()
+            .and_then(crate::color::parse_hex)
+            .is_some()
     {
         Kind::Swatch
     } else if props.icon.is_some() || props.file_icon {
@@ -339,6 +343,7 @@ impl ListRow {
             file_icon,
             tile,
             swatch,
+            chart_index,
             picture,
             aspect,
             selected,
@@ -505,6 +510,8 @@ impl ListRow {
             })
         } else if let Some(badge) = badge {
             Some(Leading::Badge(badge))
+        } else if let Some(index) = chart_index.and_then(|i| usize::try_from(i).ok()) {
+            Some(Leading::Series(index))
         } else {
             swatch
                 .as_deref()

@@ -37,7 +37,7 @@ pub struct PieSlice {
     /// colour then follows the theme the slice is drawn with.
     pub palette: Option<usize>,
     pub detail: String,
-    /// A column after the legend's label and share: the slice's size
+    /// Formatted size in the tooltip and after the legend’s label and share
     /// ("12.4 GB"). Empty for none.
     pub legend_detail: String,
     pub interactive: bool,
@@ -587,7 +587,11 @@ impl PieMarks {
     /// A slice's value as the readout says it: the value in its unit, then its share of the
     /// whole.
     fn tooltip_detail(&self, slice: &PieSlice, total: f64) -> String {
-        let value = crate::chart_readout::number(slice.value, &self.unit);
+        let value = if slice.legend_detail.is_empty() {
+            crate::chart_readout::number(slice.value, &self.unit)
+        } else {
+            slice.legend_detail.clone()
+        };
         if self.style.tooltip_show_percent {
             format!("{value} ({})", share_text(Self::value(slice), total))
         } else {
@@ -845,7 +849,7 @@ impl PlotMarks for PieMarks {
 
 /// A share as the legend and the tooltip both state it: whole percent, and
 /// "<1%" for a sliver rather than a misleading "0%".
-fn share_text(value: f64, total: f64) -> String {
+pub(crate) fn share_text(value: f64, total: f64) -> String {
     if total <= 0.0 {
         return "0%".to_owned();
     }
@@ -971,7 +975,7 @@ mod tests {
             let tooltip = chart
                 .marks
                 .tooltip_detail(&chart.marks.slices[0].clone(), 100.0);
-            assert_eq!(tooltip, "42.4 (42%)");
+            assert_eq!(tooltip, "42.4 GB (42%)");
             assert!(!tooltip.contains('\u{b7}'), "no dot chains");
             let rect = Rect::new(0.0, 0.0, 640.0, 300.0);
             chart.marks.frame.rect = rect;

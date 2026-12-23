@@ -334,15 +334,19 @@ impl<'a> WebRenderCtx<'a> {
     /// Chart palette CSS color for series index `i` (cycles cleanly across the theme's palette).
     #[must_use]
     pub fn chart_color(&self, index: usize) -> &'static str {
-        const PALETTE: [&str; 8] = [
-            "var(--tilo-accent)",
-            "#22c55e",
-            "#f59e0b",
-            "#a855f7",
-            "#ec4899",
-            "#06b6d4",
-            "#ef4444",
-            "#84cc16",
+        const PALETTE: [&str; crate::tokens::colors::PRESENCE_LEN] = [
+            "var(--tilo-series-0)",
+            "var(--tilo-series-1)",
+            "var(--tilo-series-2)",
+            "var(--tilo-series-3)",
+            "var(--tilo-series-4)",
+            "var(--tilo-series-5)",
+            "var(--tilo-series-6)",
+            "var(--tilo-series-7)",
+            "var(--tilo-series-8)",
+            "var(--tilo-series-9)",
+            "var(--tilo-series-10)",
+            "var(--tilo-series-11)",
         ];
         PALETTE[index % PALETTE.len()]
     }

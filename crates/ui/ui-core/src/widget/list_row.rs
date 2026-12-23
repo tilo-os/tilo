@@ -74,6 +74,7 @@ pub enum RowLeading<'a> {
     Media(MediaArt<'a>, MediaAspect),
     Checkbox { checked: bool, icon: Option<Icon> },
     Swatch(Color),
+    Series(usize),
     Signal(crate::widget::SignalLevel),
     Face(tilo_ui_base::presence::Face<'a>),
     Paint(&'a dyn Fn(&mut PaintCtx<'_>, Rect)),
@@ -92,6 +93,7 @@ impl std::fmt::Debug for RowLeading<'_> {
                 .field("checked", checked)
                 .field("icon", icon)
                 .finish(),
+            Self::Series(index) => f.debug_tuple("Series").field(index).finish(),
             Self::Swatch(colour) => f.debug_tuple("Swatch").field(colour).finish(),
             Self::Signal(level) => f.debug_tuple("Signal").field(level).finish(),
             Self::Face(face) => f.debug_tuple("Face").field(face).finish(),
@@ -1058,6 +1060,7 @@ enum Leading {
         icon: Option<Icon>,
     },
     Swatch(Color),
+    Series(usize),
     Signal(crate::widget::SignalLevel),
     /// A person's face in the leading column, as every surface draws them: a ring in their colour
     /// and the ground between it and the face, so a list's people line up under each other.
@@ -2641,6 +2644,7 @@ impl ListRow {
                     checked: *checked,
                     icon: *icon,
                 },
+                Leading::Series(index) => RowLeading::Series(*index),
                 Leading::Swatch(colour) => RowLeading::Swatch(*colour),
                 Leading::Signal(level) => RowLeading::Signal(*level),
             });

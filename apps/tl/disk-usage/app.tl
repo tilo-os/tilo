@@ -169,6 +169,16 @@ action measure_choice(a: Analyzer, path: Text) uses files, time {
             let files = entries.filter(e -> not e.folder)
             a.total = files.map(e -> e.size).sum()
             a.files = files.len()
+            if not files.is_empty() {
+                a.entries.insert(
+                    Measure(
+                        name: "Files in this folder",
+                        path: path + "/.",
+                        bytes: a.total,
+                        files: a.files,
+                    ),
+                )
+            }
             a.seen_bytes = a.total
             a.seen_files = a.files
             a.walking = true
@@ -447,8 +457,27 @@ fn a_place(path: Text) -> Bool {
 
 /// What the chart shows: every folder measured, the rest of them as one part, so the donut is
 /// the whole folder.
-fn shares(a: Analyzer) -> List<ui.Slice> {
-    largest(a).map(m -> ui.Slice.slice(label: m.name, value: m.bytes.to_float()))
+fn shares(shown: List<Measure>) -> List<ui.Slice> {
+    let leading = shown.take(11)
+    let parts = leading.map(
+        m -> ui.Slice.slice(
+            label: m.name,
+            value: m.bytes.to_float(),
+            display: std.size(m.bytes, .si),
+        ),
+    )
+    if shown.len() <= 11 {
+        return parts
+    }
+    let rest = shown.map(m -> m.bytes).sum() - leading.map(m -> m.bytes).sum()
+    parts
+        + [
+            ui.Slice.slice(
+                label: "Other items",
+                value: rest.to_float(),
+                display: std.size(rest, .si),
+            ),
+        ]
 }
 
 /// What the folders of `scanned` from the `at`th on hold together.
@@ -579,77 +608,102 @@ view trouble_page(a: Analyzer) {
     }
 }
 
-/// The folder measured: the donut of its folders, the folders themselves, and what could not be
-/// read.
+/// The folder rows double as the chart's legend. Keep the scan's limits
+/// with its total, even if the list extends beyond the screen.
 view measured_page(a: Analyzer) {
     let shown = largest(a)
-    std.page(a) {
-        content: {
-            row(gap: .tight, align: .center, wrap: true) {
-                ui.Button("Back", icon: .arrow_left) {
-                    on press: back(a)
-                }
-                ui.Button("Choose a folder", icon: .folder_open) {
-                    on press: file.choose_folder(measure_choice(a))
-                }
-                ui.Button("Open Disks", icon: .hard_drive) {
-                    on press: open_disks()
-                }
+    let leading = shown.take(11)
+    std.page(a, canvas: true) {
+        header: {
+            ui.Button("Back", icon: .arrow_left, icon_only: true, role: .plain) {
+                on press: back(a)
             }
-            ui.Section(title: "Breakdown") {
-                stack(gap: .group) {
-                    ui.PieChart(
-                        shares(a),
-                        title: .none,
-                        ring: true,
-                        total: .some(std.size(a.total, .si)),
-                        unit: .some(files_text(a.files)),
-                    )
+            ui.Button(
+                "Choose a folder",
+                icon: .folder_open,
+                icon_only: space.compact,
+                role: .plain,
+            ) {
+                on press: file.choose_folder(measure_choice(a))
+            }
+            ui.Button("Open Disks", icon: .hard_drive, icon_only: true, role: .plain) {
+                on press: open_disks()
+            }
+        }
+        split(side: .leading, ratio: 0.4, collapse: .stack) {
+            primary(min: 260dp) {
+                stack(gap: .related, max: 400dp) {
+                    ui.Text(a.folder, role: .heading, lines: 2, truncate)
+                    if a.total > 0 and not shown.is_empty() {
+                        ui.PieChart(
+                            shares(shown),
+                            title: .none,
+                            ring: true,
+                            total: .some(std.size(a.total, .si)),
+                            hide_legend: true,
+                        )
+                    } else {
+                        ui.Text(std.size(a.total, .si), role: .title, numeric: true)
+                    }
+                    ui.Text(files_text(a.files), secondary: true, numeric: true)
+                    if a.unreadable > 0 {
+                        ui.Text(unreadable_text(a.unreadable), role: .caption, numeric: true)
+                    }
                     if not a.notice.is_empty() {
                         ui.Text(a.notice, role: .caption, secondary: true)
                     }
                 }
             }
-            ui.Section(title: "Folders") {
-                for m in shown {
-                    measure_row(a, m)
+            secondary(min: 340dp) {
+                stack(gap: .related, max: 560dp) {
+                    if not shown.is_empty() {
+                        ui.Section(title: "Folders") {
+                            for m in shown {
+                                measure_row(a, m, leading.index_of(m) ?? 11)
+                            }
+                        }
+                    } else if a.total == 0 and a.unreadable == 0 {
+                        ui.EmptyState(
+                            "This folder is empty",
+                            message: "It holds no files and no folders.",
+                            icon: .folder,
+                        )
+                    }
                 }
-            }
-            if a.unreadable > 0 {
-                ui.Text(
-                    unreadable_text(a.unreadable),
-                    role: .caption,
-                    secondary: true,
-                    numeric: true,
-                )
-            }
-            if a.total == 0 and shown.is_empty() {
-                ui.EmptyState(
-                    "This folder is empty",
-                    message: "It holds no files and no folders.",
-                    icon: .folder,
-                )
             }
         }
     }
 }
 
-/// One folder measured: pressed to measure it in turn, unless it is the files loose in this
-/// folder, which are not a folder.
-view measure_row(a: Analyzer, m: Measure) {
+/// Give small nonzero folders a share even below the rounding threshold.
+fn share(bytes: Int, total: Int) -> Text {
+    if total <= 0 or bytes == 0 {
+        return "0%"
+    }
+    let percent = bytes.to_float() / total.to_float() * 100.0
+    if percent < 0.5 { "<1%" } else { std.say("{percent.round()}%") }
+}
+
+/// Only a real folder can be measured in turn.
+view measure_row(a: Analyzer, m: Measure, index: Int) {
     if m.path == "" or m.path.ends_with("/.") {
         ui.ListRow(
             m.name,
             secondary: files_text(m.files),
-            meta: std.size(m.bytes, .si),
-            icon: .chart_pie,
+            meta: share(m.bytes, a.total),
+            value: std.size(m.bytes, .si),
+            value_digits: 9,
+            chart_index: .some(index),
         )
     } else {
         ui.ListRow(
             m.name,
             secondary: files_text(m.files),
-            meta: std.size(m.bytes, .si),
-            icon: .folder,
+            meta: share(m.bytes, a.total),
+            value: std.size(m.bytes, .si),
+            value_digits: 9,
+            chart_index: .some(index),
+            disclosure: true,
         ) {
             on activate: drill(a, m)
         }

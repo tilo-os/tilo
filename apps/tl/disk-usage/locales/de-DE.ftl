@@ -253,7 +253,6 @@ d-j7nmhek2 = Messseite
     .w-back = Zurück
     .w-choose-a-folder = Ordner wählen
     .w-open-disks = Laufwerke öffnen
-    .w-breakdown = Aufteilung
 
 d-egkyccty = Messzeile
 

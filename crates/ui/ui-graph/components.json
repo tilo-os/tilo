@@ -2103,6 +2103,13 @@
           "data": true
         },
         {
+          "name": "chart_index",
+          "doc": "Zero-based series of a companion chart. The row is its legend entry.",
+          "type": {
+            "option": "int"
+          }
+        },
+        {
           "name": "picture",
           "doc": "A preview of the item in the leading column, where its picture's bytes are: a photo's thumbnail, a document's cover. A row given one leads with the picture; without one it leads with its kind's glyph.",
           "type": {
@@ -8569,6 +8576,11 @@
         {
           "name": "ring",
           "doc": "A ring rather than a full pie, with `total` read at its centre.",
+          "type": "bool"
+        },
+        {
+          "name": "hide_legend",
+          "doc": "Omit the built-in legend when the same entries are shown as interactive rows.",
           "type": "bool"
         },
         {
@@ -15766,6 +15778,14 @@
               "name": "value",
               "ty": "float",
               "doc": "How much of it there is; nothing below zero is drawn."
+            },
+            {
+              "name": "display",
+              "ty": "text",
+              "default": {
+                "text": ""
+              },
+              "doc": "The formatted value with its own unit, such as 1.2 GB."
             }
           ]
         }
