@@ -6,7 +6,7 @@ import sys
 import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "dev"))
-from hardware_profile import APPLE_USB_MODELS  # noqa: E402
+from hardware_profile import APPLE_USB_MODELS, load_definition  # noqa: E402
 
 
 def check_tree(tree: Path, board: str, soc: str) -> None:
@@ -23,21 +23,54 @@ def check_tree(tree: Path, board: str, soc: str) -> None:
     if status != "okay" or compatible.split()[:2] != [f"apple,{board}", f"apple,{soc}"]:
         raise SystemExit(f"{tree}: wrong model or SoC")
 
-    # Ultra machines have a bus per die. Count only enabled controllers
-    # and PHYs on the same bus, including the common fallback bindings.
+    def cells(path, key):
+        return subprocess.check_output(
+            ["fdtget", "-t", "u", "-d", "", tree, path, key], text=True
+        ).split()
+
+    def power_endpoints(bus, nodes):
+        drivers = load_definition(f"apple-{board}")["boot_modules"]
+        transport, binding = ("spmi", "apple,sn201202x") if "sn201202x" in drivers else ("i2c", "apple,cd321x")
+        for node in nodes:
+            controller = f"/{bus}/{node}"
+            if not node.startswith(transport + "@") or properties(controller)[1] != "okay":
+                continue
+            for child in children(controller):
+                if not child.startswith("usb-pd@"):
+                    continue
+                pd = f"{controller}/{child}"
+                compatible, status = properties(pd)
+                if status == "okay" and binding in compatible.split() and "connector" in children(pd):
+                    yield from cells(f"{pd}/connector/ports/port@0/endpoint", "phandle")
+
+    # An enabled PHY on a different port cannot bring up the boot drive.
+    # Apple DWC3 uses one argument per PHY handle (USB2 or USB3).
+    uses_t8122_phy = soc in {"t8122", "t8132", "t6030", "t6031", "t6034"}
+    phy = "apple,t8122-atcphy" if uses_t8122_phy else "apple,t8103-atcphy"
     for bus in children("/"):
         if bus.split("@")[0] != "soc" or properties(f"/{bus}")[1] != "okay":
             continue
-        bindings = set()
-        for node in children(f"/{bus}"):
+        enabled = set()
+        connected = set()
+        nodes = children(f"/{bus}")
+        powered = set(power_endpoints(bus, nodes)) if uses_t8122_phy else set()
+        for node in nodes:
             if node.split("@")[0] not in ("usb", "phy"):
                 continue
-            compatible, status = properties(f"/{bus}/{node}")
-            if status == "okay":
-                bindings.update(compatible.split())
-        if {"apple,t8103-dwc3", "apple,t8103-atcphy"} <= bindings:
+            path = f"/{bus}/{node}"
+            compatible, status = properties(path)
+            if status != "okay":
+                continue
+            if phy in compatible.split():
+                enabled.update(cells(path, "phandle"))
+            elif "apple,t8103-dwc3" in compatible.split():
+                # The high-speed endpoint links each port to its own PD controller.
+                if uses_t8122_phy and not powered.intersection(cells(f"{path}/ports/port@0/endpoint", "remote-endpoint")):
+                    continue
+                connected.update(cells(path, "phys")[::2])
+        if enabled & connected:
             return
-    raise SystemExit(f"{tree}: missing an enabled Apple USB controller or PHY")
+    raise SystemExit(f"{tree}: no usable USB port with matching controller, PHY and power delivery")
 
 
 if __name__ == "__main__":

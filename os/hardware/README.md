@@ -103,8 +103,51 @@ for the identifier and SoC mapping.
 | Mac Studio | M2 Ultra | [Mac14,14](https://tilo.so/docs/install/#disk=apple-j475d) | t6022 | j475d |
 | Mac Pro | M2 Ultra | [Mac14,8](https://tilo.so/docs/install/#disk=apple-j180d) | t6022 | j180d |
 
-The 7.2.10 Apple kernel package has no M4 board trees. Its M3 trees lack
-the USB controller and PHY used here. Do not substitute an M1 or M2 profile.
+### M3 development profiles
+
+The iMac and base M3 MacBook Pro use I²C for USB power delivery. The other
+laptops use SPMI and need the SN201202x driver in early boot. The development kernel
+adds the [Asahi M3 reference trees](https://github.com/AsahiLinux/linux/tree/6ba0637d1ed9a2e3639dd3fc9eca6cd0483a6434/arch/arm64/boot/dts/apple)
+and [Type-C PHY driver](https://github.com/AsahiLinux/linux/blob/6ba0637d1ed9a2e3639dd3fc9eca6cd0483a6434/drivers/phy/apple/atc.c)
+to the same 16 KiB build. The paired boot environment must supply a device
+tree with working USB ports. A profile alone does not establish physical
+boot or recovery.
+
+| Model | Chip | Model Identifier | SoC | Board ID |
+| --- | --- | --- | --- | --- |
+| iMac 24″, two ports | M3 | [Mac15,4](https://tilo.so/docs/install/#disk=apple-j433) | t8122 | j433 |
+| iMac 24″, four ports | M3 | [Mac15,5](https://tilo.so/docs/install/#disk=apple-j434) | t8122 | j434 |
+| MacBook Pro 14″ | M3 | [Mac15,3](https://tilo.so/docs/install/#disk=apple-j504) | t8122 | j504 |
+| MacBook Air 13″ | M3 | [Mac15,12](https://tilo.so/docs/install/#disk=apple-j613) | t8122 | j613 |
+| MacBook Air 15″ | M3 | [Mac15,13](https://tilo.so/docs/install/#disk=apple-j615) | t8122 | j615 |
+| MacBook Pro 14″ | M3 Pro | [Mac15,6](https://tilo.so/docs/install/#disk=apple-j514s) | t6030 | j514s |
+| MacBook Pro 16″ | M3 Pro | [Mac15,7](https://tilo.so/docs/install/#disk=apple-j516s) | t6030 | j516s |
+| MacBook Pro 14″ | M3 Max | [Mac15,8](https://tilo.so/docs/install/#disk=apple-j514c) | t6031 | j514c |
+| MacBook Pro 16″ | M3 Max | [Mac15,9](https://tilo.so/docs/install/#disk=apple-j516c) | t6031 | j516c |
+| MacBook Pro 14″ | M3 Max | [Mac15,10](https://tilo.so/docs/install/#disk=apple-j514m) | t6034 | j514m |
+| MacBook Pro 16″ | M3 Max | [Mac15,11](https://tilo.so/docs/install/#disk=apple-j516m) | t6034 | j516m |
+
+The two M3 Max variants of each size require different disks. Check the
+[exact Model Identifier](https://asahilinux.org/docs/hw/devices/device-list/).
+The pinned M3 Ultra tree lacks USB power delivery.
+
+### Base M4 development profiles
+
+These six profiles use the [Asahi 7.3.10-1 reference trees](https://github.com/AsahiLinux/linux/tree/bd1986180244329d2041ba4b4c46e7bed4fe2c06/arch/arm64/boot/dts/apple)
+to check the connections between the USB controller, PHY and SPMI power
+controller. The paired bootloader still needs to provide those connections
+on the actual Mac. The VM cannot test them or prove the internal keyboard,
+display or recovery works. There is no profile for M4 Pro or M4 Max.
+Do not substitute a profile for another Mac.
+
+| Mac | Model Identifier | SoC | Board |
+| --- | --- | --- | --- |
+| MacBook Pro 14″ | [Mac16,1](https://tilo.so/docs/install/#disk=apple-j604) | t8132 | j604 |
+| iMac 24″, two ports | [Mac16,2](https://tilo.so/docs/install/#disk=apple-j623) | t8132 | j623 |
+| iMac 24″, four ports | [Mac16,3](https://tilo.so/docs/install/#disk=apple-j624) | t8132 | j624 |
+| Mac mini | [Mac16,10](https://tilo.so/docs/install/#disk=apple-j773g) | t8132 | j773g |
+| MacBook Air 13″ | [Mac16,12](https://tilo.so/docs/install/#disk=apple-j713) | t8132 | j713 |
+| MacBook Air 15″ | [Mac16,13](https://tilo.so/docs/install/#disk=apple-j715) | t8132 | j715 |
 
 The output
 `target/kernel-apple-16k/image.oci.tar` contains an RPM repository.
@@ -155,7 +198,7 @@ small disk fixtures without compiling the OS.
 Bring a USB keyboard and mouse. The [Apple-only driver source](../kernel/apple-input/source.sh)
 uses the SPI and DockChannel input drivers from [Asahi Linux](https://github.com/AsahiLinux/linux/tree/6ba0637d1ed9a2e3639dd3fc9eca6cd0483a6434/drivers/hid).
 The M1 MacBook profiles request the SPI transport at early boot. The M2
-MacBooks request DockChannel and its RTKit helper. The installed bootloader
+and M3 MacBooks above request DockChannel and its RTKit helper. The installed bootloader
 must supply a device tree describing the input hardware. A trackpad may
 also need firmware from the paired installation.
 

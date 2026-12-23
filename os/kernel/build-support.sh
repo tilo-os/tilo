@@ -182,6 +182,8 @@ case "$command" in
         if [ "${4:-standard}" = apple-16k ]; then
             cp /work/apple-input/asahi.patch "$wanted/apple-input.patch"
             cp /work/apple-input/integration.patch "$wanted/apple-integration.patch"
+            cp /work/apple-input/m3-usb.patch "$wanted/apple-m3-usb.patch"
+            cp /work/apple-input/m4-trees.patch "$wanted/apple-m4-trees.patch"
         fi
         if [ -d "$applied" ] && diff -r "$applied" "$wanted" >/dev/null 2>&1; then
             echo "kernel patches unchanged since the last prepare"
