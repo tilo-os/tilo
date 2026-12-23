@@ -487,8 +487,14 @@ t log layout-check/shell/an-afternoon-of-work    # one check's log
 For a quick visual review, use the same scenario name without the
 `layout-check/` prefix. The preview uses the x86-64 renderer alone, so it can
 finish while the ARM worker builds images. It saves light and dark captures
-at 320×568 by default. Use `size`, `press`, `locale` or `text_scale` to change
-the preview. For example, inspect the editable question before sending it.
+at 320×568 by default. It renders one size and follows only the actions you
+request. To reproduce a report from a specific window, pass its logical size
+and text scale, for example `--input size=1050x760 --input text_scale=1.25`.
+Widths up to 768 logical pixels use touch input. Add `--input locale=de-DE`
+to check German text. Use the full scenario check for the standard matrix
+and automatic interaction checks.
+
+To inspect the editable setup question before sending it, run
 
 ```bash
 run=$(t test --detach layout-preview --input scene=assistant/an-assistant-window \
