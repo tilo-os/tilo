@@ -1026,6 +1026,9 @@ mod cases {
                 "the review is said on the package's page, never as what the sources' read came to"
             );
             m.call_root("install_reviewed");
+            let changing = dump(m.page(&m.app("so.tilo.local")).tree());
+            assert!(!changing.contains("Install reviewed package"), "{changing}");
+            assert!(changing.contains("Stop"), "{changing}");
             let asked: serde_json::Value =
                 serde_json::from_str(&m.engine.input_of("install")).unwrap();
             assert_eq!(asked["kind"], "local");
@@ -1111,9 +1114,13 @@ mod cases {
             assert_eq!(m.text(&local, "digest"), "");
             m.call("read_details", vec![Value::resource(&local)]);
             let page = dump(m.page(&local).tree());
-            assert!(page.contains("Unverified publisher"), "{page}");
-            assert!(page.contains("ab12 cd34 ef56 7890"), "{page}");
-            assert!(page.contains("Install reviewed package"), "{page}");
+            let warning = page.find("Unverified publisher").expect("package warning");
+            let access = page.find("What it can do").expect("package permissions");
+            let install = page.find("Install reviewed package").expect("review action");
+            assert!(warning < access && access < install, "{page}");
+            assert_eq!(page.matches("ab12 cd34 ef56 7890").count(), 1, "{page}");
+            assert!(page[..install].contains("ab12 cd34 ef56 7890"), "{page}");
+            assert!(page[install..].contains("Block app"), "{page}");
             assert!(!page.contains("Package verified"), "{page}");
             assert_eq!(m.engine.ops(), ["call:review"], "the file supplies its own details");
 
@@ -1221,6 +1228,7 @@ mod cases {
                 "the catalogue is a window: {}",
                 dump(tree)
             );
+            assert_eq!(of_kind(tree, "ui.SearchButton").len(), 1, "{}", dump(tree));
             let titles = rows(tree);
             assert!(titles.contains(&"Notes".to_owned()), "{titles:?}");
             assert!(titles.contains(&"Glade".to_owned()), "a Flathub app is listed: {titles:?}");

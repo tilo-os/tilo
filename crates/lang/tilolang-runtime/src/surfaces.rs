@@ -158,7 +158,7 @@ impl Core {
         // through `std.page` or `std.list` keeps its shell one boundary down. What the view
         // placed in its bar is read here, before the tree is sent: it is the host's, not the
         // shell's.
-        let shell = self.find_shell(root)?;
+        let shell = self.find_kind(root, SHELL)?;
         let placed = match shell {
             Some(shell) => self.take_placement(shell)?,
             None => None,
@@ -469,13 +469,13 @@ impl Core {
         Ok(())
     }
 
-    /// The window's shell in the tree: the first one met, a view's own frame included.
-    fn find_shell(&self, at: usize) -> Result<Option<usize>, RuntimeError> {
-        if self.kind(at)? == SHELL {
+    /// The first matching node under a view, including controls in composed views.
+    fn find_kind(&self, at: usize, kind: &str) -> Result<Option<usize>, RuntimeError> {
+        if self.kind(at)? == kind {
             return Ok(Some(at));
         }
         for child in self.children(at)? {
-            if let Some(found) = self.find_shell(child)? {
+            if let Some(found) = self.find_kind(child, kind)? {
                 return Ok(Some(found));
             }
         }
@@ -958,11 +958,19 @@ impl Core {
             }
         }
         if listed || part == OVERVIEW_ACTIONS {
-            self.put_in_part(
-                shell,
-                part,
-                empty("ui.SearchButton", &format!("{key}~{part}~search")),
-            )?;
+            // Keep a search control the view placed in this bar. A control
+            // in another pane may be hidden when the window narrows.
+            let search = match self.part(shell, part)? {
+                Some(bar) => self.find_kind(bar, "ui.SearchButton")?,
+                None => None,
+            };
+            if search.is_none() {
+                self.put_in_part(
+                    shell,
+                    part,
+                    empty("ui.SearchButton", &format!("{key}~{part}~search")),
+                )?;
+            }
         }
         // Commands from both passes share a single fallback section after named groups.
         let mut fallback = Vec::new();

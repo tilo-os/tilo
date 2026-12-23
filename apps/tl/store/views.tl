@@ -344,9 +344,12 @@ view app_row(a: App) {
     let s = root Store
     let verb = verb_of(a, s.flatpak)
     let why = refusal(a, s.flatpak)
+    let reviewing = s.reviewed_app != "" and s.reviewed_app == a.identity
     ui.ListRow(
         a.name,
-        secondary: if verb == "update" {
+        secondary: if reviewing and a.available != "" {
+            "{origin_short(a)} · {a.available}"
+        } else if verb == "update" {
             "{action_label(a, s.flatpak)} · {a.installed} → {a.available}"
         } else if verb != "" and verb != "open" {
             "{action_label(a, s.flatpak)} · {device_words(a)}"
@@ -355,7 +358,7 @@ view app_row(a: App) {
             why
         } else if change_failure(a) != "" {
             "Could not finish"
-        } else if change_runs(a) { "Working…" } else { origin_short(a) },
+        } else if change_runs(a) { "Working…" } else if reviewing { "" } else { origin_short(a) },
         meta_tone: if why != "" or change_failure(a) != "" {
             .warning
         } else if change_runs(a) { .info } else { .neutral },
@@ -364,7 +367,9 @@ view app_row(a: App) {
         } else if a.origin == "flathub" {
             .box
         } else if a.origin == "remote" { .server } else { .file_archive },
-        mark: if a.bot {
+        mark: if reviewing and a.trust == "unverified" {
+            .triangle_alert
+        } else if a.bot {
             .bot
         } else if a.installed != "" and a.pinned {
             .pin
@@ -377,26 +382,109 @@ view app_row(a: App) {
 /// An app's page: what it is, what a person can do with it here, what its source says about it,
 /// and the reports people made of it.
 view app_page(a: App) {
-    state technical: Bool = false
     let s = root Store
     let ready = flatpak_entry(a) != .none
     let flatpak = s.flatpak or device.apps.flatpak_available
     let verb = if ready { "open" } else { verb_of(a, flatpak) }
     let why = refusal(a, flatpak)
+    let reviewing = s.reviewed_app != "" and s.reviewed_app == a.identity
+    let verified = a.trust == "attestor" or a.trust == "publisher_signed"
+    let reviewed_trust = reviewing and (verified or a.trust == "unverified")
+    let is_blocked = blocked(s, a)
     let report = s.reports.find(r -> r.identity == a.identity)
     ui.Scroll(fill_height: true) {
         stack(padding: .group, gap: .section) {
-            ui.ObjectHeader(
-                a.name,
-                caption: origin_words(a),
-                icon: if a.origin == "tilo" {
-                    .package
-                } else if a.origin == "flathub" {
-                    .box
-                } else if a.origin == "remote" { .server } else { .file_archive },
-            )
+            stack(gap: .tight) {
+                ui.ObjectHeader(
+                    a.name,
+                    caption: if reviewing and a.available != "" {
+                        "{origin_words(a)} · {a.available}"
+                    } else { origin_words(a) },
+                    icon: if a.origin == "tilo" {
+                        .package
+                    } else if a.origin == "flathub" {
+                        .box
+                    } else if a.origin == "remote" { .server } else { .file_archive },
+                )
+                if not reviewing or a.size > 0 or a.awaiting_developer or not a.runnable {
+                    ui.Facts {
+                        if a.origin != "local" and not ready {
+                            ui.Fact(device_words(a), icon: .circle_check)
+                        }
+                        if a.available != "" and not reviewing {
+                            ui.Fact("Latest: version {a.available}", icon: .package)
+                        }
+                        if a.size > 0 {
+                            ui.Fact(std.size(a.size, .si), icon: .download)
+                        }
+                        if a.awaiting_developer {
+                            ui.Fact(
+                                "Waiting for an update from the developer",
+                                icon: .hourglass,
+                                priority: 1,
+                            )
+                        }
+                        if not a.runnable {
+                            ui.Fact(
+                                "Only built for {a.processors}",
+                                icon: .triangle_alert,
+                                priority: 1,
+                            )
+                        }
+                        if not reviewed_trust and trust_short(a) != "" {
+                            ui.Fact(
+                                trust_short(a),
+                                icon: if a.trust == "unverified" {
+                                    .triangle_alert
+                                } else { .shield_check },
+                            )
+                        }
+                    }
+                }
+                if reviewed_trust {
+                    if verified {
+                        ui.Banner(
+                            "Package verified",
+                            message: trust_words(a),
+                            kind: .success,
+                            in_place: true,
+                        )
+                    } else {
+                        ui.Banner(
+                            "Unverified publisher",
+                            message: "Signed with key {a.key}. Install it only if you know who made it.",
+                            kind: .warning,
+                            in_place: true,
+                        )
+                    }
+                }
+            }
+            if reviewing {
+                permissions_section(a)
+            }
+            if why != "" {
+                ui.Banner("Cannot change this app", message: why, kind: .warning)
+            }
+            if change_failure(a) != "" {
+                ui.Banner(
+                    "Could not finish",
+                    message: refusal_words(change_failure(a)),
+                    kind: .error,
+                )
+            }
+            if a.notice != "" {
+                ui.Text(a.notice, role: .caption, secondary: true)
+            }
+            if change_runs(a) {
+                ui.ProgressBar(label: if a.progress != "" { a.progress } else { "Working…" })
+            }
             row(gap: .tight, wrap: true) {
-                if why == "" and verb != "" {
+                if reviewing and not change_runs(a) and not is_blocked {
+                    ui.Button("Install reviewed package", icon: .download, role: .primary) {
+                        on press: install_reviewed(s)
+                    }
+                }
+                if not is_blocked and why == "" and verb != "" {
                     ui.Button(
                         if ready { "Open" } else { action_label(a, flatpak) },
                         icon: if verb == "open" {
@@ -404,7 +492,7 @@ view app_page(a: App) {
                         } else if verb == "update" {
                             .arrow_down
                         } else if verb == "add-bot" { .bot } else { .download },
-                        role: .primary,
+                        role: if reviewing { .plain } else { .primary },
                     ) {
                         on press: apply_action(a, verb)
                     }
@@ -430,80 +518,10 @@ view app_page(a: App) {
                         on press: cancel_change(a)
                     }
                 }
-                if s.blocks.any(b -> b.identity == a.identity) {
+                if is_blocked {
                     ui.Button("Unblock", icon: .circle_check) {
                         on press: unblock_app(s, a)
                     }
-                } else {
-                    ui.Button("Block app", icon: .ban) {
-                        on press: block_app(s, a)
-                    }
-                }
-                ui.Button("Technical details", icon: .info, toggled: technical) {
-                    on press: set(technical, not technical)
-                }
-            }
-            if why != "" {
-                ui.Banner("Cannot change this app", message: why, kind: .warning)
-            }
-            if change_failure(a) != "" {
-                ui.Banner(
-                    "Could not finish",
-                    message: refusal_words(change_failure(a)),
-                    kind: .error,
-                )
-            }
-            if a.notice != "" {
-                ui.Text(a.notice, role: .caption, secondary: true)
-            }
-            if change_runs(a) {
-                ui.ProgressBar(label: if a.progress != "" { a.progress } else { "Working…" })
-            }
-            if s.reviewed_app == a.identity {
-                if a.trust == "unverified" {
-                    ui.Banner(
-                        "Unverified publisher",
-                        message: "Signed with key {a.key}. Install it only if you know who made it.",
-                        kind: .warning,
-                    )
-                } else if a.trust == "attestor" or a.trust == "publisher_signed" {
-                    ui.Banner(
-                        "Package verified",
-                        message: "Review its details before installing it.",
-                        kind: .success,
-                    )
-                }
-                if not change_runs(a) and not blocked(s, a) {
-                    ui.Button("Install reviewed package", icon: .download, role: .primary) {
-                        on press: install_reviewed(s)
-                    }
-                }
-            }
-            ui.Facts {
-                if a.origin != "local" and not ready {
-                    ui.Fact(device_words(a), icon: .circle_check)
-                }
-                if a.available != "" {
-                    ui.Fact("Latest: version {a.available}", icon: .package)
-                }
-                if a.size > 0 {
-                    ui.Fact(std.size(a.size, .si), icon: .download)
-                }
-                if a.awaiting_developer {
-                    ui.Fact(
-                        "Waiting for an update from the developer",
-                        icon: .hourglass,
-                        priority: 1,
-                    )
-                }
-                if not a.runnable {
-                    ui.Fact("Only built for {a.processors}", icon: .triangle_alert, priority: 1)
-                }
-                if trust_short(a) != "" {
-                    ui.Fact(
-                        trust_short(a),
-                        icon: if a.trust == "unverified" { .triangle_alert } else { .shield_check },
-                    )
                 }
             }
             if a.summary != "" and a.description == "" {
@@ -537,15 +555,24 @@ view app_page(a: App) {
                     }
                 }
             }
-            permissions_section(a)
-            ui.Section("Trust") {
-                text(trust_words(a), role: .body)
+            if not reviewing {
+                permissions_section(a)
             }
-            facts_section(a, technical)
+            if not reviewed_trust and trust_words(a) != "" {
+                ui.Section("Trust") {
+                    text(trust_words(a), role: .body)
+                }
+            }
+            facts_section(a, reviewing)
             if a.bot {
                 bot_section(a)
             }
             report_section(s, a, report)
+            if not is_blocked {
+                ui.Button("Block app", icon: .ban, role: .plain) {
+                    on press: block_app(s, a)
+                }
+            }
         }
     }
 }
@@ -604,45 +631,62 @@ view permissions_section(a: App) {
 }
 
 /// An app's facts: where it comes from, its version, its licence and where to read more.
-view facts_section(a: App, technical: Bool) {
-    ui.Section("Facts") {
-        ui.PropertyList {
-            ui.Property("Source", origin_words(a))
-            ui.Property("Version", if a.available != "" { a.available } else { a.installed })
-            if a.size > 0 {
-                ui.Property("Download size", std.size(a.size, .si))
-            }
-            if a.installed_size > 0 {
-                ui.Property("Installed size", std.size(a.installed_size, .si))
-            }
-            if a.developer != "" {
-                ui.Property("Developer", a.developer)
-            }
-            if a.license != "" {
-                ui.Property("Licence", a.license)
-            }
-            if a.updated != "" {
-                ui.Property("Updated", a.updated)
-            }
-            if not a.categories.is_empty() {
-                ui.Property("Categories", a.categories.sort_by(x -> x).join(", "))
-            }
-            if not a.languages.is_empty() {
-                ui.Property("Supported languages", a.languages.sort_by(x -> x).join(", "))
-            }
-            if technical {
-                ui.Property("App ID", a.identity, copyable: true)
-                if a.publisher != "" {
-                    ui.Property("Publisher key", a.publisher, copyable: true)
+view facts_section(a: App, reviewing: Bool) {
+    if not reviewing
+        or a.installed_size > 0
+        or a.developer != ""
+        or a.license != ""
+        or a.updated != ""
+        or not a.categories.is_empty()
+        or not a.languages.is_empty() {
+        ui.Section("Facts") {
+            ui.PropertyList {
+                if not reviewing {
+                    ui.Property("Source", origin_words(a))
+                    ui.Property(
+                        "Version",
+                        if a.available != "" { a.available } else { a.installed },
+                    )
+                    if a.size > 0 {
+                        ui.Property("Download size", std.size(a.size, .si))
+                    }
                 }
-                if a.digest != "" {
-                    ui.Property("Package digest", a.digest, copyable: true)
+                if a.installed_size > 0 {
+                    ui.Property("Installed size", std.size(a.installed_size, .si))
                 }
-                if a.runtime != "" {
-                    ui.Property("Required runtime", a.runtime)
+                if a.developer != "" {
+                    ui.Property("Developer", a.developer)
+                }
+                if a.license != "" {
+                    ui.Property("Licence", a.license)
+                }
+                if a.updated != "" {
+                    ui.Property("Updated", a.updated)
+                }
+                if not a.categories.is_empty() {
+                    ui.Property("Categories", a.categories.sort_by(x -> x).join(", "))
+                }
+                if not a.languages.is_empty() {
+                    ui.Property("Supported languages", a.languages.sort_by(x -> x).join(", "))
                 }
             }
         }
+    }
+    ui.DisclosureRow("Technical details", icon: .info) {
+        ui.PropertyList {
+            ui.Property("App ID", a.identity, copyable: true)
+            if a.publisher != "" {
+                ui.Property("Publisher key", a.publisher, copyable: true)
+            }
+            if a.digest != "" {
+                ui.Property("Package digest", a.digest, copyable: true)
+            }
+            if a.runtime != "" {
+                ui.Property("Required runtime", a.runtime)
+            }
+        }
+    }
+    if a.homepage != "" or a.source_code != "" {
         row(gap: .tight, wrap: true) {
             if a.homepage != "" {
                 ui.Link(a.homepage, label: "Open website")
@@ -687,7 +731,7 @@ view bot_section(a: App) {
 view report_section(s: Store, a: App, report: Option<Report>) {
     ui.Section("Report a problem") {
         text(
-            "Reports are signed with your workspace identity and stay drafts your workspace shares until you submit them.",
+            "Reports are signed with your workspace identity when submitted. Your workspace can see the draft.",
             role: .body,
         )
         if let r = report {
