@@ -6332,12 +6332,20 @@ function dockMotion(surface, followDock) {
       // The divider occupies physical space, but is not another shortcut.
       // Cross it in one pitch. Keep the real centres for light, hit testing
       // and grip travel, and leave the slope unchanged at both centres.
-      if (item.bridge && delta * item.bridge.span > 0) {
-        const {span, extra} = item.bridge;
-        delta -= extra * falloff(1 - delta / span);
+      if (item.bridge) {
+        const {start, span, extra} = item.bridge;
+        delta -= extra * falloff(1 - (axis - start.center) / span);
       }
       // Skew the neighbours while keeping full lift on the shortcut hit.
       if (skew) delta += skew * falloff(1 - Math.abs(delta) / (1.5 * item.extent));
+      if (item.shoulder != null) {
+        // Match native Magnify. At whole pitches the two neighbours
+        // trade equal amounts of lift. Blend those curves instead of
+        // stretching one, so icons do not swell together at the seam.
+        const distance = Math.abs(delta) / item.step;
+        const narrow = falloff(distance);
+        return item.grow * (narrow + item.shoulder * (falloff(distance / 2) - narrow));
+      }
       return item.grow * falloff(Math.abs(delta) / (support * item.extent));
     }
     function measure() {
@@ -6441,8 +6449,15 @@ function dockMotion(surface, followDock) {
         // Keep the mapping monotonic even with an oversized editor handle.
         const extra = Math.min(span - pitch, span / 2);
         if (extra > 0) {
-          left.bridge = {span, extra};
-          right.bridge = {span:-span, extra:-extra};
+          // The second neighbour also contributes while the pointer
+          // crosses the divider. Map both shoulders to the same axis.
+          const before = {start:left, span, extra};
+          const after = {start:right, span:-span, extra:-extra};
+          left.step = right.step = pitch;
+          left.bridge = before;
+          right.bridge = after;
+          if (items[split - 2]) items[split - 2].bridge = before;
+          if (items[split + 1]) items[split + 1].bridge = after;
         }
       }
       // A scrolling shelf cannot stretch outside its clip. Let each
@@ -6473,6 +6488,19 @@ function dockMotion(surface, followDock) {
       // tile on each side so crossing a gap still lifts both neighbours.
       const focus = packed ? Math.min(1, peakZoom / 1.5) : 0;
       const support = 1.125 * (1 + (1 - focus) ** 2);
+      if (packed) {
+        for (const item of items) {
+          const i = item.index;
+          const neighbour = items[i - 1] ?? items[i + 1];
+          if (!neighbour) continue;
+          const step = item.step ?? Math.abs(item.center - neighbour.center);
+          if (!step || !item.extent || step * 2 < support * item.extent) continue;
+          // Keep the original peak and the neighbouring lift at rest
+          // centres. The two-pitch curve has weight 1/2 one slot away.
+          item.step = step;
+          item.shoulder = 2 * falloff(step / (support * item.extent));
+        }
+      }
       // A divider appearing or disappearing changes the neighbours' lift.
       // The slide already interpolates from the last painted pose. Solve
       // its destination with the new radius immediately, otherwise the old

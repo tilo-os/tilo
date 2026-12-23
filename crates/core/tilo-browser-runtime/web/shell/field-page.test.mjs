@@ -6991,14 +6991,16 @@ test('a moving dock wave retraces the same sizes on the return trip', async t =>
   }
 });
 
-test('a high zoom sweep carries the lift across the dock divider on both axes', async t => {
+// At medium magnification the wave still has room to expand between
+// shortcuts. At high magnification the lane caps the available lift.
+for (const zoom of [.5, 1.25]) test(`a ${zoom * 100}% sweep carries the lift across the dock divider on both axes`, async t => {
   const tab = await dockFixture(t);
   for (const vertical of [false, true]) {
     const [from, to] = await tab.evaluate(`(() => {
       const lane = document.querySelectorAll('.w-drag-run')[+${vertical}];
       const grip = lane.querySelector('[data-drag-start]');
       lane.children[3].before(grip);
-      for (const tile of lane.querySelectorAll('.w-magnify')) tile.style.setProperty('--grow', 1.25);
+      for (const tile of lane.querySelectorAll('.w-magnify')) tile.style.setProperty('--grow', ${zoom});
       return [2, 3].map(i => {
         const r = lane.querySelectorAll('button')[i].getBoundingClientRect();
         return {x:r.x+r.width/2, y:r.y+r.height/2};
@@ -7018,7 +7020,7 @@ test('a high zoom sweep carries the lift across the dock divider on both axes', 
         assert.ok(await tab.evaluate(`document.elementFromPoint(${x},${y}).matches('[data-drag-start]')`));
       }
     }
-    assert.ok(Math.max(...totals) - Math.min(...totals) < 1, JSON.stringify(totals));
+    assert.ok(Math.max(...totals) - Math.min(...totals) < .15, JSON.stringify(totals));
   }
 });
 
