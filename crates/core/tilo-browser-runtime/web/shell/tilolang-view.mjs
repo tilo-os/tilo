@@ -3193,12 +3193,18 @@ function runGestures(surface, send, restDock) {
   const reduced = win.matchMedia('(prefers-reduced-motion: reduce)');
   // The same resource can appear in the editor and the dock. Settle
   // surviving views from their visible positions after one synchronous edit.
+  let dropping = false;
   function finish(run, item, slot) {
     const before = reduced.matches ? [] : Array.from(surface.querySelectorAll(itemSelector),
       node => [node,node.getBoundingClientRect()]);
     reset();
     if (item !== slot) {
-      send({kind:'fire', event:'drop', key:run.dataset.k, source:item.dataset.k, slot:slot.dataset.k});
+      dropping = true;
+      try {
+        send({kind:'fire', event:'drop', key:run.dataset.k, source:item.dataset.k, slot:slot.dataset.k});
+      } finally {
+        dropping = false;
+      }
     }
     const moves = [];
     for (const [node,box] of before) {
@@ -3395,7 +3401,7 @@ function runGestures(surface, send, restDock) {
     finish(run,item,items[index]);
     rows(run)[index]?.querySelector('.w-run-grip,.w-magnify > button')?.focus();
   });
-  return {reset,dispose() { reset(); controller.abort(); }};
+  return {reset, get dropping() { return dropping; }, dispose() { reset(); controller.abort(); }};
 }
 
 // Panes mounted by the same workspace client share one drag. Only an opaque
@@ -4901,11 +4907,20 @@ const settlingSlots = new WeakMap();
 function paintedSlot(item) {
   const slide = settlingSlots.get(item.layer);
   if (!slide) return item;
-  const {box, prior, scale, motion} = slide;
-  const left = 1 - (motion.effect.getComputedTiming().progress ?? 1);
+  const {box, prior, scale, motion, path} = slide;
+  const progress = motion.effect.getComputedTiming().progress ?? 1;
+  const left = 1 - progress;
   const zoom = 1 + (scale - 1) * left;
-  const dx = (prior.x - box.x + (prior.width - box.width) / 2) * left;
-  const dy = (prior.y - box.y + (prior.height - box.height) / 2) * left;
+  let dx = (prior.x - box.x + (prior.width - box.width) / 2) * left;
+  let dy = (prior.y - box.y + (prior.height - box.height) / 2) * left;
+  if (path) {
+    // Sample the compositor's segments without forcing layout for a caption.
+    const i = path.findIndex(point => point.offset >= progress);
+    const a = path[Math.max(0, i-1)], b = path[i];
+    const t = i ? (progress - a.offset) / (b.offset - a.offset) : 0;
+    dx = a.x + t * (b.x - a.x);
+    dy = a.y + t * (b.y - a.y);
+  }
   const rect = new DOMRect(box.x + dx + box.width * (1 - zoom) / 2,
     box.y + dy + box.height * (1 - zoom) / 2, box.width * zoom, box.height * zoom);
   return {rect, zoom, center:item.center + (item.vertical ? dy : dx)};
@@ -4961,14 +4976,19 @@ function windowFlights(surface, send) {
     for (const lane of slidingLanes.keys()) delete lane.dataset.sliding;
     slidingLanes.clear();
   }
-  function rememberShelf(tiles, next) {
+  function rememberShelf(tiles, next, dropping) {
     slots.clear();
     const incoming = next.querySelectorAll('[data-landing]');
     // An unpinned app opening or closing shifts the whole shelf too. Keep
     // badge updates and focus changes on the path without layout reads.
     if (tiles.length === incoming.length &&
-        [...tiles].every((tile, i) => tile.dataset.landing === incoming[i].dataset.landing) &&
-        surface.querySelectorAll('.w-magnify').length === next.querySelectorAll('.w-magnify').length) return;
+        [...tiles].every((tile, i) => tile.dataset.landing === incoming[i].dataset.landing)) {
+      // Local drops settle both the editor and shelf in runGestures.
+      // Another view can reorder the same pins without a local gesture.
+      const before = surface.querySelectorAll('.w-magnify'), after = next.querySelectorAll('.w-magnify');
+      const pin = tile => tile.parentElement?.parentElement?.dataset.runItem;
+      if (before.length === after.length && (dropping || [...before].every((tile,i) => pin(tile) === pin(after[i])))) return;
+    }
     for (const lane of surface.querySelectorAll('.w-chrome-body.rounded .w-scroll.strip')) {
       // A scrolling lane has its own reveal motion. Don't compete with it.
       const span = lane.classList.contains('across') ? 'offsetWidth' : 'offsetHeight';
@@ -4988,6 +5008,21 @@ function windowFlights(surface, send) {
     }
     // A second launch redirects the slide without restarting a face's fade.
     clearSlides(true);
+  }
+  // Lift clear of the unread counters before crossing. A reversal can
+  // already be above the shelf, so interpolate to a fixed clearance.
+  function pinPath(prior, box, across, edge) {
+    const dx = prior.x - box.x + (prior.width - box.width) / 2;
+    const dy = prior.y - box.y + (prior.height - box.height) / 2;
+    const sign = edge === 'top' || edge === 'leading' ? 1 : -1;
+    const peak = sign * (across ? box.height : box.width) * 1.04;
+    const start = across ? dy : dx;
+    return [[0,0,0], [.14,.015,.79], [.25,.09,.97], [.5,.5,1],
+      [.75,.91,.97], [.86,.985,.79], [1,1,0]].map(([offset, travel, lift]) => {
+      const along = (across ? dx : dy) * (1 - travel);
+      const cross = (offset < .5 ? start * (1 - lift) : 0) + peak * lift;
+      return {offset, x:across ? along : cross, y:across ? cross : along};
+    });
   }
   function settleShelf() {
     const landing = new Set([...active.values()].map(flight => flight.to));
@@ -5012,10 +5047,21 @@ function windowFlights(surface, send) {
       }
       if (!moves.length) continue;
       const bounds = body.getBoundingClientRect();
-      const timing = {duration:210, easing:'cubic-bezier(.2,.75,.22,1)', composite:'add'};
+      // When pins trade places, take the travelling shortcut over its
+      // neighbours. A normal recenter moves every pin the same way.
+      const across = span === 'offsetWidth';
+      const axis = across ? 'x' : 'y';
+      const pins = moves.filter(m => m.box && m.layer.parentElement.hasAttribute('data-run-item'));
+      const crossing = pins.some((m,i) => i &&
+        (m.prior[axis] - pins[i-1].prior[axis]) * (m.box[axis] - pins[i-1].box[axis]) < 0);
+      const distance = m => Math.hypot(m.prior.x - m.box.x, m.prior.y - m.box.y);
+      const traveller = crossing && pins.reduce((a,b) => distance(a) > distance(b) ? a : b);
+      const timing = crossing ? {duration:260, easing:'cubic-bezier(.35,0,.25,1)', composite:'add'}
+        : {duration:210, easing:'cubic-bezier(.2,.75,.22,1)', composite:'add'};
       const group = {rim};
       const moving = [];
-      if (bounds.width && bounds.height && rim.width && rim.height) {
+      const rimMoved = ['x','y','width','height'].some(k => Math.abs(bounds[k] - rim[k]) > .5);
+      if (rimMoved && bounds.width && bounds.height && rim.width && rim.height) {
         // Resize the painted rim without scaling the hit targets or the
         // backdrop blur. The pointer wave keeps its own transform.
         group.motion = body.animate([{transform:pose(bounds, rim)}, {transform:'none'}],
@@ -5034,10 +5080,19 @@ function windowFlights(surface, send) {
         // Packed rows spend horizontal padding. Scale by the cross axis
         // so the square face never stretches as the gaps close.
         const scale = box && (span === 'offsetWidth' ? prior.height / box.height : prior.width / box.width);
+        let path;
+        let frames = box && [{transform:pose(box, prior, scale)}, {transform:'none'}];
+        if (layer === traveller?.layer) {
+          path = pinPath(prior, box, across, body.dataset.edge);
+          frames = path.map(({offset,x,y}) => ({
+            offset, transform:pose(box, {x:box.x+x, y:box.y+y, width:box.width, height:box.height},
+              scale + (1 - scale) * offset),
+          }));
+        }
         const motion = box
-          ? layer.animate([{transform:pose(box, prior, scale)}, {transform:'none'}], timing)
+          ? layer.animate(frames, timing)
           : layer.animate([{opacity:0}, {opacity:0, offset:.32}, {opacity:1}], {duration:230});
-        if (box) settlingSlots.set(layer, {box, prior, scale, motion});
+        if (box) settlingSlots.set(layer, {box, prior, scale, motion, path});
         moving.push(motion);
       }
       let remaining = moving.length;
@@ -5064,7 +5119,7 @@ function windowFlights(surface, send) {
   }
   // Read the departing tile before the keyed update removes it. If a gesture
   // reverses an unfinished animation, start at the exact pose on screen.
-  function before(next) {
+  function before(next, dropping) {
     starts.clear();
     if (reduced.matches || doc.hidden) return;
     const tiles = surface.querySelectorAll('[data-landing]');
@@ -5078,7 +5133,7 @@ function windowFlights(surface, send) {
         if (flight.animation && restored.has(flight.to)) starts.set(flight.to, sample(frame));
       }
     }
-    rememberShelf(tiles, next);
+    rememberShelf(tiles, next, dropping);
     // The compact shell replaces the front frame and can resize the
     // workspace when the dock overflows. Preserve its actual first pose,
     // including a restore reversed before it finished.
@@ -10656,7 +10711,7 @@ export function mountTilolangApp({
             && next.dataset.k === active.dataset.k) refreshParagraphs(active, next.value);
       }
       panelDrag?.before(incoming);
-      flights?.before(incoming);
+      flights?.before(incoming, runs?.dropping);
       // Removing a focused field can itself fire focusout while the engine
       // already addresses a different record. Never submit during that swap.
       const editing = dateEdit;

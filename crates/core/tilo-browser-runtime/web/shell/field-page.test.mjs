@@ -10037,6 +10037,56 @@ test('a focused dock caption follows the painted icon through a slide and revers
   }
 });
 
+test('a synced pin changes places above its neighbours and reverses from the painted position', async t => {
+  const {tab, css} = await assistantReadingFixture(t);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    await new Promise(onReady => window.app = mountTilolangApp({
+      container:document.body, appDir:'apps/tl/shell', appId:'so.tilo.shell', onReady,
+    }));
+    window.show = (order, label='Notes') => app.setReading('desktop',
+      '<div class="w-chrome-body rounded" data-edge="bottom" style="position:absolute;left:80px;top:180px;width:max-content">' +
+      '<div class="w-scroll strip across"><div class="w-drag-run" data-reorder data-k="pins">' +
+      [...order].map(id => '<div class="w-part" data-run-item="'+id+'" data-k="'+id+'">' +
+        '<div class="w-layer"><div class="w-magnify tiled"><button class="w-btn tile large icon-only" aria-label="' +
+        (id==='N'?label:id)+'"></button></div></div></div>').join('') + '</div></div></div>');
+    show('NMCF');
+    window.notes = document.querySelector('[aria-label=Notes]');
+    window.layer = notes.closest('.w-layer');
+    window.motion = () => layer.getAnimations()[0];
+    window.at = ms => {
+      for (const node of document.querySelectorAll('.w-layer')) {
+        for (const animation of node.getAnimations()) {
+          animation.pause();
+          animation.currentTime = ms;
+        }
+      }
+      const r = notes.getBoundingClientRect();
+      const x = r.left + r.width/2, y = r.top + r.height/2;
+      return {x,y,hit:notes.contains(document.elementFromPoint(x,y)),bottom:r.bottom};
+    };
+  })()`);
+  const result = await tab.evaluate(`(() => {
+    const start = at(0);
+    show('MCFN');
+    const first = motion(), began = at(0), middle = at(100);
+    const clear = middle.bottom < document.querySelector('[aria-label=C]').getBoundingClientRect().top;
+    show('MCFN','Notes, 2 new');
+    const stable = first === motion();
+    show('NMCF');
+    const back = at(0);
+    const same = (a,b) => Math.hypot(a.x-b.x,a.y-b.y) < .1;
+    return {start:same(start,began), moved:middle.x>start.x+40, clear, hit:middle.hit, stable,
+      reversed:same(middle,back) && back.hit};
+  })()`);
+  assert.deepEqual(result, {start:true, moved:true, clear:true, hit:true, stable:true, reversed:true});
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await tab.waitFor('!motion()');
+  assert.ok(await tab.evaluate("show('MCFN'); !motion() && at(0).hit && at(0).x > 200"));
+  await tab.evaluate('app.dispose()');
+});
+
 test('opening and closing running apps slides the live dock without a minimize or a restart', async t => {
   const tab = await runningDock(t);
   const result = await tab.evaluate(`(() => {
