@@ -2142,14 +2142,17 @@ fn primary_labels(meta: &tilolang::PackageMeta) -> Vec<&str> {
     labels
 }
 
-/// The test id of the first control under `node` named `label` that a person can press: a button,
-/// or a row of a list or a tree, which a press opens where it stands.
+/// The first pressable control with its own test id. A checkbox can be a widget
+/// here or a semantic child painted by its row (see `checked_control_named`).
 fn button_named(node: &ui::headless::InspectionNode, label: &str) -> Option<String> {
     let pressable = node.semantics.as_ref().is_some_and(|access| {
         matches!(
             access.role,
             tilo_ui_base::a11y::Role::Button
                 | tilo_ui_base::a11y::Role::ToggleButton
+                | tilo_ui_base::a11y::Role::Checkbox
+                | tilo_ui_base::a11y::Role::Switch
+                | tilo_ui_base::a11y::Role::RadioButton
                 | tilo_ui_base::a11y::Role::ListItem
                 | tilo_ui_base::a11y::Role::TreeItem
         ) && !access.state.disabled
