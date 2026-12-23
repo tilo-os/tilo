@@ -6594,7 +6594,10 @@ function dockMotion(surface, followDock) {
     function crossingDivider(event, grip) {
       // Let a sweep through the gap transfer lift between neighbours.
       // A jump onto the handle is aiming to resize: keep its hit box still.
-      if (!pointer || pointer.layer || !geometry?.wave?.room || geometry.stale) return false;
+      // A scrolling shelf pays for lift with neighbouring padding. It has
+      // no room to stretch, but the wave still moves across its divider.
+      if (!pointer || pointer.layer || !geometry?.wave || geometry.stale) return false;
+      if (!geometry.wave.room && !geometry.local) return false;
       const {vertical, items, grips, split} = geometry;
       if (!split || !grips.some(g => g.grip === grip && g.gap === split)) return false;
       const step = vertical ? event.clientY - pointer.y : event.clientX - pointer.x;

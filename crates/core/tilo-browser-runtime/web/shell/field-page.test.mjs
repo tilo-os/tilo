@@ -6646,13 +6646,21 @@ test('a moving dock keeps the outgoing name on its icon until the divider earns 
   }
 });
 
-test('dock lift crosses a resize divider in both directions and holds on press', async t => {
+for (const packed of [false, true]) test((packed ? 'scrolling ' : '') +
+  'dock lift crosses a resize divider in both directions and holds on press', async t => {
   const tab = await dockFixture(t);
   for (const vertical of [false, true]) {
     const center = await tab.evaluate(`(() => {
       const lane = document.querySelectorAll('.w-drag-run')[+${vertical}];
       const grip = lane.querySelector('[data-drag-start]');
       lane.children[3].before(grip);
+      if (${packed}) {
+        const strip = lane.closest('.w-scroll');
+        const span = ${vertical} ? 'height' : 'width';
+        strip.style[span] = (lane.getBoundingClientRect()[span] - 40) + 'px';
+        if (strip.getBoundingClientRect()[span] >= lane.getBoundingClientRect()[span])
+          throw Error('Expected a scrolling shelf');
+      }
       const r = grip.getBoundingClientRect();
       return {x:r.x + r.width / 2, y:r.y + r.height / 2};
     })()`);
