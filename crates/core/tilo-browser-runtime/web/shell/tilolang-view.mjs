@@ -6165,9 +6165,9 @@ function dockMotion(surface, followDock) {
       const t = Math.max(0, Math.min(1, 1 - distance));
       return t ** 3 * (10 + t * (6 * t - 15));
     }
-    function directStep(step, left, range) {
+    function directStep(step, left, fraction) {
       if (step * left <= 0) return 0;
-      const direct = falloff((Math.abs(step) / range - .16) / .34);
+      const direct = falloff((fraction - .16) / .34);
       return Math.sign(step) * Math.min(Math.abs(step), Math.abs(left)) * direct;
     }
     function liftAt(item, axis, support, skew = 0) {
@@ -6439,7 +6439,8 @@ function dockMotion(surface, followDock) {
       if (goal !== slot.aim) {
         // A moving face changes the aim even under a still pointer.
         // Carry just that step without accelerating an earlier jump.
-        offset += directStep(goal - (slot.aim ?? goal), -offset, 1);
+        const step = goal - (slot.aim ?? goal);
+        offset += directStep(step, -offset, Math.abs(step));
         slot.aim = goal;
       }
       offset *= tracking;
@@ -6508,6 +6509,8 @@ function dockMotion(surface, followDock) {
       // An End key or a fast reversal must never lift all the apps in between.
       // Sample once per frame irrespective of the number of tiles.
       const tracking = duration ? Math.exp(-dt * 9 / duration) : 0;
+      const travel = axis != null && pointer && !pointer.layer && strength > 0
+        ? Math.abs(aim - axis) : 0;
       axis = aim;
       // Keep the light and caption at the real pointer. Only the wave
       // uses the correction captured on entry to a displaced face.
@@ -6548,10 +6551,13 @@ function dockMotion(surface, followDock) {
         // frame even when the event arrived just before paint. Ease large
         // jumps and never spend motion left over from an earlier jump.
         let weight = item.weight ?? wanted;
-        if (!pointer?.jumping && wanted > 0 && item.wanted > 0 && wanted !== item.wanted) {
+        // Both sides of a handoff follow the same pointer distance,
+        // including the first and last step through zero lift.
+        const sweeping = travel > 0 && travel < item.extent / 2 && item.wanted != null;
+        if (!pointer?.jumping && wanted !== item.wanted && (sweeping || (wanted > 0 && item.wanted > 0))) {
           const step = wanted - item.wanted;
           const left = wanted - weight;
-          weight += directStep(step, left, item.grow);
+          weight += directStep(step, left, sweeping ? travel / item.extent : Math.abs(step) / item.grow);
         }
         item.wanted = wanted;
         const remaining = (weight - wanted) * tracking;

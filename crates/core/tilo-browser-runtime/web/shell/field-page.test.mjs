@@ -6844,6 +6844,42 @@ for (const packed of [false, true]) test((packed ? 'scrolling ' : '') +
   }
 });
 
+test('a moving dock wave retraces the same sizes on the return trip', async t => {
+  const tab = await dockFixture(t);
+  const [from, to] = await tab.evaluate(`(() => {
+    const lane = document.querySelector('.w-drag-run');
+    for (const tile of lane.querySelectorAll('.w-magnify')) tile.style.setProperty('--grow', 1.5);
+    return [1, 3].map(i => {
+      const r = lane.querySelectorAll('button')[i].getBoundingClientRect();
+      return {x:r.x+r.width/2, y:r.y+r.height/2};
+    });
+  })()`);
+  // Keep the physical mouse off the lane. A stationary mouse can send
+  // its own pointerover when a moving button crosses underneath it.
+  await tab.evaluate(`document.elementFromPoint(${from.x}, ${from.y}).dispatchEvent(
+    new PointerEvent('pointerover', {pointerType:'mouse', clientX:${from.x}, clientY:${from.y}, bubbles:true}))`);
+  await settledDock(tab, false);
+  const frames = await tab.evaluate(`(async () => {
+    const buttons = [...document.querySelector('.w-drag-run').querySelectorAll('button')];
+    const frames = [];
+    for (let i = 0; i <= 24; i++) {
+      const x = ${from.x} + ${to.x - from.x} * (1 - Math.abs(i - 12) / 12), y = ${from.y};
+      document.elementFromPoint(x,y).dispatchEvent(new PointerEvent('pointermove', {
+        pointerType:'mouse', clientX:x, clientY:y, bubbles:true, composed:true,
+      }));
+      await new Promise(requestAnimationFrame);
+      frames.push(buttons.map(b => b.getBoundingClientRect().width));
+    }
+    return frames;
+  })()`);
+  assert.ok(frames[0][1] > frames[0][3] + 10 && frames[12][3] > frames[12][1] + 10);
+  for (let i = 0; i < 12; i++) {
+    const back = frames[24 - i];
+    assert.ok(frames[i].every((width, j) => Math.abs(width - back[j]) < 1),
+      `frame ${i}: ${frames[i]} vs ${back}`);
+  }
+});
+
 test('a high zoom sweep carries the lift across the dock divider on both axes', async t => {
   const tab = await dockFixture(t);
   for (const vertical of [false, true]) {
