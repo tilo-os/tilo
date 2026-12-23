@@ -4594,6 +4594,34 @@ default = false
 [check.matrix]
 arch = ["x86_64", "aarch64"]
 
+# A single preview only waits for one native renderer. The scenario checks
+# below can use either architecture and still feed the merged report.
+[[check]]
+name = "layout-preview"
+on = ["dispatch"]
+default = false
+requires = ["arch=x86_64"]
+needs = ["layout-check-tool-x86_64", "font-seed"]
+dispatch_inputs = { scene = "", size = "320x568", press = "", locale = "", text_scale = "" }
+env = { TILO_LAYOUT_CHECK_BUILT = "1", T_INPUT_SHOTS = "true", T_INPUT_NAME = "preview", TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
+run = '''
+python3 -I - <<'PY'
+import os, tomllib
+with open("tools/layout-check/scenarios.toml", "rb") as source:
+    scenes = tomllib.load(source)["scenario"]
+name = os.environ.get("T_INPUT_SCENE")
+scene = next((s for s in scenes if s["name"] == name), None)
+if scene is None:
+    raise SystemExit(f"Unknown scene {name!r}. Use --input scene=APP/SCENARIO from tools/layout-check/scenarios.toml")
+os.environ["T_INPUT_APP"] = "apps/tl/" + scene["app"]
+os.environ["T_INPUT_SCENARIO_FILE"] = scene["file"]
+os.execlp("bash", "bash", "tools/ci/layout-check.sh")
+PY
+'''
+outputs = ["/target/layout-check/preview/**"]
+evidence = ["/target/layout-check/preview/**"]
+timeout_secs = 1800
+
 # The tilolang apps laid out headlessly at the standard window sizes: 320x568 and 390x844, a
 # phone's, and 1280x800, a laptop's. What `tilo-layout-check` finds is the verdict (a finding the
 # allow-list does not name, a line it names that no longer shows, a view no scenario reaches), and
