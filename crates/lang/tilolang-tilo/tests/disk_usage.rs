@@ -558,14 +558,17 @@ mod cases {
                     (name, read("bytes").0, read("files").0)
                 })
                 .collect();
+            assert_eq!(by_name.iter().map(|row| row.1).sum::<i64>(), t.int("total"));
+            assert_eq!(by_name.iter().map(|row| row.2).sum::<i64>(), t.int("files"));
             by_name.sort();
             assert_eq!(
                 by_name,
                 [
+                    ("Files in this folder".to_owned(), 10, 1),
                     ("alpha".to_owned(), 1_100, 2),
                     ("beta".to_owned(), 5, 1)
                 ],
-                "each folder the picked one holds says all its tree takes"
+                "the breakdown includes loose files once alongside each subtree"
             );
             assert!(
                 !by_name.iter().any(|(name, ..)| name == ".secret"),
