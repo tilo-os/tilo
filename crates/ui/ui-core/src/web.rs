@@ -523,7 +523,11 @@ impl WebRender for ListRow {
             );
         } else if let Some(icon) = props.glyph() {
             if props.file_icon {
-                out.push_str(r#"<span class="w-row-icon file-preview">"#);
+                out.push_str(if props.tile {
+                    r#"<span class="w-row-icon file-preview large">"#
+                } else {
+                    r#"<span class="w-row-icon file-preview">"#
+                });
                 tilo_ui_base::icons::tile::preview::write_svg(out, icon);
             } else if props.tile && props.checkbox.is_none() {
                 out.push_str(r#"<span class="w-icon app-tile w-row-icon" style=""#);

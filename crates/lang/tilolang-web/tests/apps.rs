@@ -4459,6 +4459,67 @@ fn channel_creation_belongs_in_the_group_menu() {
     assert!(tilolang_web::app_close(handle(&chat)));
 }
 
+fn files_view_command(page: u32, state: &Json, command: &str) -> Json {
+    let trigger = button_with_label(
+        state["body"].as_str().unwrap(),
+        r#"aria-label="View options""#,
+    );
+    let key = trigger
+        .split_once(r#"data-k=""#)
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    let cmd = serde_json::json!({"kind":"menu_open","key":key});
+    let opened: Json =
+        serde_json::from_str(&tilolang_web::web_act(page, &cmd.to_string())).unwrap();
+    let menu = opened["body"].as_str().unwrap();
+    fire(page, button_with_label(menu, &format!(">{command}<")))
+}
+
+#[test]
+fn files_list_zoom_keeps_selection_and_folder_artwork_at_every_size() {
+    let mut state = open(
+        &files_json(&app_files()),
+        "apps/tl/files",
+        r#"{"scenario":"large file rows","width":390,"height":844}"#,
+    );
+    let page = handle(&state);
+    for (command, large) in [
+        ("Actual size", false),
+        ("Smaller", false),
+        ("Larger", false),
+        ("Larger", true),
+    ] {
+        state = files_view_command(page, &state, command);
+        let body = state["body"].as_str().unwrap();
+        assert!(body.contains(r#"data-list-value="~/Survey/Field notes.md" aria-current="true""#));
+        for file in ["Originals.2026", "Estuary report.pdf", "Field notes.md"] {
+            let row = body
+                .split_once(&format!(r#"data-list-value="~/Survey/{file}""#))
+                .expect("file")
+                .1
+                .split("data-list-value=")
+                .next()
+                .unwrap();
+            assert!(
+                row.contains("tile-mark") && row.contains("tilo-glyph"),
+                "{file}"
+            );
+            assert_eq!(
+                row.contains("file-preview large"),
+                large,
+                "{command} on {file}"
+            );
+            if file == "Estuary report.pdf" {
+                assert_eq!(row.contains(">PDF<"), large);
+            }
+        }
+    }
+    assert!(tilolang_web::app_close(page));
+}
+
 #[test]
 fn files_grid_zoom_resizes_the_artwork_and_preserves_selection() {
     let initial = open(
@@ -4476,22 +4537,7 @@ fn files_grid_zoom_resizes_the_artwork_and_preserves_selection() {
         ("Actual size", "preview"),
         ("Smaller", "large"),
     ] {
-        let trigger = button_with_label(
-            state["body"].as_str().unwrap(),
-            r#"aria-label="View options""#,
-        );
-        let key = trigger
-            .split_once(r#"data-k=""#)
-            .unwrap()
-            .1
-            .split('"')
-            .next()
-            .unwrap();
-        let cmd = serde_json::json!({"kind":"menu_open","key":key});
-        let opened: Json =
-            serde_json::from_str(&tilolang_web::web_act(page, &cmd.to_string())).unwrap();
-        let menu = opened["body"].as_str().unwrap();
-        state = fire(page, button_with_label(menu, &format!(">{command}<")));
+        state = files_view_command(page, &state, command);
         let body = state["body"].as_str().unwrap();
         for name in ["Originals", "Draft.pdf"] {
             let file = body

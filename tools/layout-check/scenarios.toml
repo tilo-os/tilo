@@ -423,6 +423,12 @@ file = "apps/tl/files/0007-a-folder-with-only-hidden-items.scenario.tl"
 title = "a folder with only hidden items"
 
 [[scenario]]
+name = "files/large-file-rows"
+app = "files"
+file = "apps/tl/files/0008-large-file-rows.scenario.tl"
+title = "large file rows"
+
+[[scenario]]
 name = "firewall/an-active-firewall-with-zones"
 app = "firewall"
 file = ""

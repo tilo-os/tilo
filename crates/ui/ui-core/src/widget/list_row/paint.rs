@@ -847,7 +847,11 @@ impl ListRowFace<'_> {
             && tilo_ui_base::icons::tile::preview::paint(
                 ctx.scene,
                 ctx.transform,
-                rect.inset(rect.width() / 6.0),
+                if self.tile {
+                    rect
+                } else {
+                    rect.inset(rect.width() / 6.0)
+                },
                 icon,
             )
         {
@@ -864,6 +868,7 @@ impl ListRowFace<'_> {
         match leading {
             RowLeading::Icon(icon)
                 if self.tile
+                    && !self.file_name
                     && !theme.colors_are_forced()
                     && !theme.tokens.colors.palette.high_contrast =>
             {
@@ -879,7 +884,12 @@ impl ListRowFace<'_> {
                 );
             }
             RowLeading::Icon(icon) => {
-                let r = Rect::from_center_size(slot.center(), (m.icon, m.icon));
+                let side = if self.tile {
+                    slot.width().min(slot.height())
+                } else {
+                    m.icon
+                };
+                let r = Rect::from_center_size(slot.center(), (side, side));
                 // Filled marks have small counters. Use the row's spare
                 // inset for detail without moving the text column.
                 if icon.is_brand() {

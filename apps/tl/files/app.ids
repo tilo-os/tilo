@@ -398,6 +398,7 @@ scenario "a mixed selection" = 6rzkrtea
 scenario "a source preview" = qn4abigs
 scenario "a table preview" = hacbubhf
 scenario "an empty destination" = 6hms2qwe
+scenario "large file rows" = few5q3ti
 select_all@Files = looqx3t6
 selected_entries@Files = tsxso6sh
 selected_file = rvw5eitk

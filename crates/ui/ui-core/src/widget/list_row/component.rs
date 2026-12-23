@@ -81,7 +81,7 @@ pub struct ListRowProps {
     pub icon: Option<Icon>,
     /// Use the file kind of the title when no explicit icon is given.
     pub file_icon: bool,
-    /// Show the leading icon as app artwork, using the dock's tile and a full row avatar slot.
+    /// Use the full artwork column for a file preview with `file_icon`, or a dock tile for an app.
     pub tile: bool,
     /// A hex colour in the leading column, spoken by name. Takes the place of
     /// the icon when the colour is valid.
@@ -227,7 +227,7 @@ impl Described for ListRow {
     fn set_props(&mut self, props: ListRowProps) -> bool {
         if props.trailing.is_some()
             || self.trailing.is_some()
-            || self.tile != (props.tile && !props.file_icon)
+            || self.tile != props.tile
             || props.below.is_some()
             || self.below.is_some()
             || leading_kind(self.leading.as_ref()) != props_kind(&props)
@@ -370,7 +370,7 @@ impl ListRow {
         self.edits = written.map(|at| at.action);
         self.wrap_title = wrap_title;
         self.file_name = file_icon;
-        self.tile = tile && !file_icon;
+        self.tile = tile;
         self.emphasized = emphasized;
         self.count = usize::try_from(count).ok().filter(|n| *n > 0);
         self.prefix = shown(prefix);
@@ -584,6 +584,35 @@ mod tests {
         assert_eq!(extent(&row), artwork);
         let plain = ListRow::from_props("notes", app(false, None));
         assert!(artwork.0 > extent(&plain).0);
+    }
+
+    #[test]
+    fn large_file_rows_keep_the_name_aligned_when_the_thumbnail_arrives() {
+        use tilo_ui_base::{a11y::Role, theme::Theme, widget::Widget};
+
+        let file = |tile, picture| ListRowProps {
+            title: "North inlet.png".into(),
+            secondary: Some("Image".into()),
+            file_icon: true,
+            tile,
+            picture,
+            ..ListRowProps::default()
+        };
+        let theme = Theme::light();
+        let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+        let mut extent = |row: &ListRow| {
+            row.with_face(|face| face.leading_extent(&face.metrics(&theme), &mut text, &theme))
+        };
+        let small = ListRow::from_props("inlet", file(false, None));
+        let large =
+            ListRow::from_props("inlet", file(true, None).reusable().unwrap()).on_activate(|| {});
+        assert_eq!(large.accessibility().unwrap().role, Role::ListItem);
+        assert!(extent(&large).0 > extent(&small).0);
+        let picture = crate::widget::PictureSource {
+            src: crate::pictures::FIXTURE_PICTURE.into(),
+        };
+        let loaded = ListRow::from_props("inlet", file(true, Some(picture)));
+        assert_eq!(extent(&large), extent(&loaded));
     }
 
     #[test]

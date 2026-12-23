@@ -3248,17 +3248,14 @@ fn place_listing(s: Session) -> Option<Listing> {
 
 /// Name source and table formats by their extension, as the grid does.
 fn kind_of(e: Entry) -> Text {
+    let ext = extension(e.name)
     if e.folder {
         "Folder"
     } else if is_picture(e.name) {
         "Image"
-    } else if extension(e.name) == "txt" {
+    } else if ext == "txt" {
         "Text"
-    } else if extension(e.name) == "md" {
-        "Markdown"
-    } else if is_text(e.name) {
-        extension(e.name).upper()
-    } else if extension(e.name) == "" { "File" } else { extension(e.name).upper() + " file" }
+    } else if ext == "md" { "Markdown" } else if ext == "" { "File" } else { ext.upper() }
 }
 
 /// The same filtered folder in the Files window and its canvas list.
@@ -3528,7 +3525,7 @@ view selected_file(f: Files, e: Entry) {
     row(gap: .related, align: .center) {
         ui.Icon(
             if e.folder { .folder } else { .file },
-            file_name: if not e.folder { e.name },
+            file_name: e.name,
             size: .large,
             accent: true,
         )
@@ -3776,7 +3773,8 @@ view files(f: Files) {
                         }
                         // Keep the list's four-row minimum and top inset stable
                         // when a preview arrives. Reserve 16rem for bars and gutters.
-                        let available = space.height - 16.0 - 4.0 * visible.len().max(4).to_float()
+                        let row_height = if s.zoom == 2 { 5.0 } else { 4.0 }
+                        let available = space.height - 16.0 - row_height * visible.len().max(4).to_float()
                         if space.width_class == .compact
                             and available >= 8.0
                             and not s.grid
@@ -4630,10 +4628,10 @@ view entry_list(
                             // Held over the row, the folder opens under the hand carrying the
                             // file, so it can be let go among what is inside.
                             on hover: go(f, e.path, carrying: true)
-                            entry_row(f, s, e, s.zoom == 0, preview == e.path)
+                            entry_row(f, s, e, preview == e.path)
                         }
                     } else {
-                        entry_row(f, s, e, s.zoom == 0, preview == e.path)
+                        entry_row(f, s, e, preview == e.path)
                     }
                 }
                 menu: {
@@ -5025,7 +5023,7 @@ view cloud_panel(f: Files, s: Session, c: Cloud) {
                 ui.ListRow(
                     title: item.name,
                     icon: if item.folder { .folder },
-                    file_icon: not item.folder,
+                    file_icon: true,
                     secondary: if item.folder { "Folder" } else { std.size(item.size, .si) },
                     mark: .check,
                 ) {
@@ -5037,7 +5035,7 @@ view cloud_panel(f: Files, s: Session, c: Cloud) {
                 ui.ListRow(
                     title: item.name,
                     icon: if item.folder { .folder },
-                    file_icon: not item.folder,
+                    file_icon: true,
                     secondary: if item.folder { "Folder" } else { std.size(item.size, .si) },
                 ) {
                     on activate: if item.folder {
@@ -5064,22 +5062,26 @@ view cloud_panel(f: Files, s: Session, c: Cloud) {
 }
 
 /// One entry's row: what it is called, what it holds and when it changed, opening it when pressed.
-/// `smaller` draws it as one quiet line, as the smaller zoom step does.
-view entry_row(f: Files, s: Session, e: Entry, smaller: Bool, previewed: Bool) {
+/// Large rows give previews and file artwork the same space, so a thumbnail
+/// arriving from the device leaves the name in place.
+view entry_row(f: Files, s: Session, e: Entry, previewed: Bool) {
+    let large = s.zoom == 2
     ui.ListRow(
         title: e.name,
+        secondary: if large { kind_of(e) },
         emphasized: previewed,
         mark: if previewed { .eye },
         mark_label: if previewed { "Preview" },
         tone: if previewed { .info } else { .neutral },
         icon: if e.folder { .folder },
-        file_icon: not e.folder,
-        picture: if smaller { "" } else { picture_url(s, e) },
+        file_icon: true,
+        tile: large,
+        picture: if s.zoom == 0 { "" } else { picture_url(s, e) },
         meta: if not previewed and not space.compact and not s.columns { e.modified },
         value_digits: if not space.compact and not s.columns { 9 } else { 0 },
-        wrap_title: space.compact or s.columns,
+        wrap_title: large or space.compact or s.columns,
         value: if e.folder { "" } else { std.size(e.size, .si) },
-        dense: smaller,
+        dense: s.zoom == 0,
     ) {
         // A preview of what it is, where the device made one from the entry as it stands: the row
         // leads with it, so a folder of photographs reads as photographs, as the grid does. The
@@ -5416,7 +5418,7 @@ view entry_columns(
                                 ui.ListRow(
                                     title: pe.name,
                                     icon: if pe.folder { .folder },
-                                    file_icon: not pe.folder,
+                                    file_icon: true,
                                     mark: .chevron_right,
                                     dense: true,
                                 ) {
@@ -5428,7 +5430,7 @@ view entry_columns(
                                 ui.ListRow(
                                     title: pe.name,
                                     icon: if pe.folder { .folder },
-                                    file_icon: not pe.folder,
+                                    file_icon: true,
                                     dense: true,
                                 ) {
                                     on activate: if pe.folder {
@@ -5469,7 +5471,7 @@ view entry_columns(
                                     ui.ListRow(
                                         title: ce.name,
                                         icon: if ce.folder { .folder },
-                                        file_icon: not ce.folder,
+                                        file_icon: true,
                                         value: if ce.folder {
                                             ""
                                         } else { std.size(ce.size, .si) },
@@ -5562,7 +5564,7 @@ view inspected_excerpt(s: Session, e: Entry) {
             row(gap: .related, align: .center) {
                 ui.Icon(
                     if e.folder { .folder } else { .file },
-                    file_name: if not e.folder { e.name },
+                    file_name: e.name,
                     size: .large,
                     accent: true,
                 )

@@ -3921,6 +3921,7 @@ impl Widget for ListRow {
             node.state.focusable = false;
             node.state.focused = false;
         } else if self.tile
+            && !self.file_name
             && self.checked.is_none()
             && self.item.is_none()
             && matches!(self.leading, Some(Leading::Icon(_)))

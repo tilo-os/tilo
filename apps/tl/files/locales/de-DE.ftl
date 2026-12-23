@@ -683,7 +683,6 @@ d-809samc3 = Art von
     .w-text = Text
     .w-markdown = Markdown
     .w-file = Datei
-    .w-file-2 =  Datei
 
 d-4dnpiqnl = Apps
     .w-no-apps-yet = Noch keine Apps

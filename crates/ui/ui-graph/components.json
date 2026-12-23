@@ -2091,7 +2091,7 @@
         },
         {
           "name": "tile",
-          "doc": "Show the leading icon as app artwork, using the dock's tile and a full row avatar slot.",
+          "doc": "Use the full artwork column for a file preview with `file_icon`, or a dock tile for an app.",
           "type": "bool"
         },
         {
