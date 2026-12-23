@@ -1888,8 +1888,7 @@ impl WebWindow {
                 if depth > 0 {
                     let _ = write!(
                         out,
-                        " data-depth=\"{depth}\" data-tree-depth=\"{depth}\" style=\"--tree-depth:{depth};padding-inline-start:min({}px, 30%)\"",
-                        depth.min(8).saturating_mul(18).saturating_add(10)
+                        " data-depth=\"{depth}\" data-tree-depth=\"{depth}\" style=\"--tree-depth:{depth}\""
                     );
                 }
                 write_node_drag_attrs(node, catalogue().get("TreeViewNode"), Some(label), out);

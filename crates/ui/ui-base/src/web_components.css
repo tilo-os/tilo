@@ -4461,6 +4461,16 @@ button.w-change-mark {
   user-select: none;
   transition: background var(--tilo-fade, 110ms) ease;
 }
+/* Keep the fold and action hit areas intact. In a drawer, spend less of
+   the line on indentation so the preview can still identify the item. */
+.w-tree-node[data-tree-depth] {
+  padding-inline-start: min(30%, 154px, 10px + var(--tree-depth) * var(--tree-step, 18px));
+}
+.w-nav-sidebar .w-tree:has(.w-tree-copy) > .w-tree-node {
+  --tree-step: 12px;
+  gap: 5px;
+  padding-inline-end: 4px;
+}
 .w-tree-node[hidden] { display: none; }
 .w-tree-node > .w-tree-fold {
   justify-content: center; width: 28px; height: 28px; margin: -4px -6px;
