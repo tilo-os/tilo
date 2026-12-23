@@ -1,6 +1,12 @@
 use super::*;
 
 impl InstallerPreview {
+    fn shows_host_requirement(&self) -> bool {
+        self.journey.page == Page::Destination
+            && !self.guided_host_available()
+            && !self.windows_setup()
+    }
+
     pub(super) fn body(&self, theme: &Theme) -> ui::widget::Column {
         let j = &self.journey;
         let key = if j.page == Page::Storage {
@@ -47,10 +53,7 @@ impl InstallerPreview {
             } else {
                 String::new()
             }
-        } else if j.page == Page::Destination
-            && !self.guided_host_available()
-            && !self.windows_setup()
-        {
+        } else if self.shows_host_requirement() {
             t("installer-guided-host-unavailable")
         } else if let Some((_, intro)) = migration {
             t(intro)
@@ -690,6 +693,8 @@ impl InstallerPreview {
         }
         if let Some(error) = self.error
             && self.password_validation().is_none()
+            // The destination introduction already explains this refusal.
+            && !(self.shows_host_requirement() && error == "installer-guided-host-unavailable")
         {
             content = content.push(Box::new(
                 ui::widget::Banner::error(t(error)).with_id("installer.error"),

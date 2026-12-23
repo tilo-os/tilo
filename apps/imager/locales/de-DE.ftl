@@ -676,7 +676,7 @@ installer-review-usb-choice-required = Wähle „Ein USB-Installationsmedium ers
 installer-review-installation-unavailable = Die Installation ist hier nicht verfügbar. Deine Einrichtungsauswahl bleibt erhalten.
 installer-storage-check-capacity = Verfügbaren Platz prüfen…
 installer-storage-btrfs-resize = Dein aktuelles System behält { $after } von seinen { $before }. Mindestens { $reserve } bleiben über dem Platz, den das Dateisystem braucht. Deine Dateien bleiben, wo sie sind.
-installer-guided-host-unavailable = Bereite Tilo auf einem Linux-Computer vor. Die Einrichtung der Installation ist auf diesem Computer noch nicht verfügbar.
+installer-guided-host-unavailable = Bereite die Installation von Tilo OS auf einem unterstützten Linux-Computer vor.
 installer-preview-current-title = Die Identität dieses Computers verwenden
 installer-preview-current-body = Fahre mit der Tilo-Identität fort, die auf diesem Computer bereits verwendet wird.
 
