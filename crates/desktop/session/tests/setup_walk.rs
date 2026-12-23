@@ -267,6 +267,10 @@ fn opens_from_setup(session: &mut Session, row: &str, app: &str) {
                 .iter()
                 .any(|place| place.shows == expected)
     });
+    // The shell exposes the active pane in the title of the separate Settings window.
+    if row == ACCOUNTS {
+        shows(session, "Accounts — Settings");
+    }
     assert!(
         session.shell_refusals().is_empty(),
         "{row}: {:?}",
