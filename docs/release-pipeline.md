@@ -375,6 +375,22 @@ public transparency records. It leaves registry tags untouched. For a
 rehearsal with disposable keys, use the two `os-release-rehearsal-{arch}`
 checks instead.
 
+When qualifying both generic images and all four Snapdragon targets, request
+the rehearsals and independent rebuilds together. From the candidate commit
+in Bash, run
+
+```bash
+t test --rev HEAD --detach \
+  os-release-{rehearsal,reproduce}-{x86_64,aarch64} \
+  os-release-{rehearsal,reproduce}-{lenovo-83ed,lenovo-21n1-lcd,lenovo-21n1-oled,dell-xps13-9345}
+```
+
+Use `t follow --phases RUN_ID` with the returned ID. One run shares the
+independent ARM64 browser build across the five ARM64 images. Separate
+runs repeat that uncached build. For one laptop, name just its two checks.
+The board rehearsals verify assembly and packaging. Boot, display and
+recovery still need testing on each physical model.
+
 To publish, substitute the reviewed tag for `TAG` in
 `t dispatch publish-os-release --repo tilo --ref tag:TAG --publish`.
 This includes signing and advances `latest` even for an OS-only release.
