@@ -3373,9 +3373,16 @@ async fn two_computers_logged_in_from_one_device_each_join_and_write() {
         )
         .await;
         // Settling lists this device with its person's: its row in the record of their devices.
-        super::first_workspace::hold_person(service.copies(), &login.cert)
-            .await
-            .expect("the computer is listed with its person's devices");
+        tilo_test_env::within(
+            "the computer takes in the device list and adds itself",
+            super::first_workspace::hold_person(service.copies(), &login.cert),
+        )
+        .await
+        .expect("the computer is listed with its person's devices");
+        assert!(
+            the_device_is_listed(&service, login.cert.device_public_key),
+            "settling lists the computer before its next write"
+        );
         // And it writes a change of its own to the record, as any device of theirs does.
         tilo_workspace_service::workspaces::person_workspace::devices::keep(
             service.copies(),

@@ -386,11 +386,22 @@ pub(super) async fn hold_person(
     // device list. Writing against an empty copy would found the list twice.
     // A returning member can use its existing copy even while offline.
     let own = own_workspace(&cert.user_public_key);
-    if copies.member_caught_up(own).is_some()
+    let member = copies.member_caught_up(own).is_some();
+    if member
         && !copies.caught_up_once(own)
         && !tilo_workspace_service::workspaces::person_workspace::when_held(copies).await
     {
         return Err(not_held());
+    }
+    // The link can be caught up while the device list still awaits its
+    // keys. Wait for that record before the first write. A device already
+    // listed here need not load the whole history again.
+    if member && !copies.blocked_keys().certified(&cert.device_public_key) {
+        let (app, record) = devices::DEVICES;
+        copies
+            .resource_document_waiting(&own.to_string(), app, record)
+            .await
+            .map_err(|error| format!("this device could not read its person's devices: {error}"))?;
     }
     devices::keep(copies, cert)
         .await
