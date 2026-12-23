@@ -6742,19 +6742,9 @@ secrets = ["WINGET_GITHUB_TOKEN", "WINGET_GITHUB_USER"]
 name = "publish-homebrew-tap"
 # Publishes with a stored token, to hosts no fixed list names.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = '''set -eu
-export GITHUB_REF_NAME="${T_REF#tag:}"
-assets=$TMPDIR/release-assets
-rm -rf "$assets" && mkdir -p "$assets"
-base="${TILO_RELEASE_SERVER%/}/${TILO_RELEASE_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
-for name in tilo-imager-linux-x86_64.tar.gz tilo-imager-linux-aarch64.tar.gz \
-            tilo-imager-macos-x86_64.dmg tilo-imager-macos-aarch64.dmg; do
-  curl --fail --location --retry 3 --output "$assets/$name" "$base/$name"
-done
-bash apps/imager/packaging/publish-homebrew-tap.sh "$assets"
-'''
+run = "bash tools/ci/imager-release/homebrew.sh publish"
 needs = ["publish-github-release"]
-image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
+isolation = "vm"
 env = { TILO_IMAGER_MACOS_ENABLED = "1", TILO_RELEASE_SERVER = "https://github.com", TILO_RELEASE_REPOSITORY = "tilo-os/releases", TILO_HOMEBREW_TAP_REPOSITORY = "tilo-os/homebrew-tilo", TILO_HOMEBREW_TAP_NAME = "tilo/tilo" }
 requires = ["os=linux", "arch=aarch64"]
 cache = false
@@ -6762,36 +6752,46 @@ timeout_secs = 3600
 on = ["tag:imager-v*"]
 secrets = ["HOMEBREW_TAP_TOKEN"]
 
-# The install tests are one script over the two package kinds on the two platforms: the formula
-# on Linux, the cask on macOS, each on both architectures. A job is the pair, so the axis
-# carries the platform with the package kind it installs.
 [[check]]
-name = "homebrew-{package_kind}-{arch}"
-# Fetches from mirrors, registries and release hosts no fixed list names.
+name = "homebrew-rehearsal-{arch}"
+# Fetches Homebrew and its dependencies from upstream mirrors.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = '''set -eu
-command -v brew >/dev/null
-export HOMEBREW_NO_AUTO_UPDATE=1
-brew tap "$TILO_HOMEBREW_TAP_NAME" "${TILO_RELEASE_SERVER%/}/$TILO_HOMEBREW_TAP_REPOSITORY.git"
-if [ "$PACKAGE_KIND" = formula ]; then
-  brew install tilo/tilo/tilo-imager
-  brew test tilo/tilo/tilo-imager
-  brew uninstall tilo-imager
-else
-  brew install --cask tilo/tilo/tilo-imager
-  brew list --cask tilo-imager >/dev/null
-  brew uninstall --cask tilo-imager
-fi
-'''
+run = "bash tools/ci/imager-release/homebrew.sh rehearsal {arch}"
+isolation = "vm"
+requires = ["os=linux", "arch={arch}"]
+cache = false
+timeout_secs = 5400
+on = ["dispatch"]
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
+[[check]]
+name = "homebrew-formula-{arch}"
+# Fetches Homebrew and its dependencies from upstream mirrors.
+egress = { to = ["0.0.0.0/0", "::/0"] }
+run = "bash tools/ci/imager-release/homebrew.sh formula {arch}"
 needs = ["publish-homebrew-tap"]
-image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
-env = { PACKAGE_KIND = "{package_kind}", TILO_RELEASE_SERVER = "https://github.com", TILO_RELEASE_REPOSITORY = "tilo-os/releases", TILO_HOMEBREW_TAP_REPOSITORY = "tilo-os/homebrew-tilo", TILO_HOMEBREW_TAP_NAME = "tilo/tilo" }
-requires = ["os={os}", "arch={arch}"]
+isolation = "vm"
+env = { TILO_RELEASE_SERVER = "https://github.com", TILO_RELEASE_REPOSITORY = "tilo-os/releases", TILO_HOMEBREW_TAP_REPOSITORY = "tilo-os/homebrew-tilo", TILO_HOMEBREW_TAP_NAME = "tilo/tilo" }
+requires = ["os=linux", "arch={arch}"]
 cache = false
 timeout_secs = 5400
 on = ["tag:imager-v*"]
 [check.matrix]
-package_kind = [{ package_kind = "formula", os = "linux" }, { package_kind = "cask", os = "macos" }]
+arch = ["x86_64", "aarch64"]
+
+[[check]]
+name = "homebrew-cask-{arch}"
+# Fetches Homebrew and its dependencies from upstream mirrors.
+egress = { to = ["0.0.0.0/0", "::/0"] }
+run = "bash tools/ci/imager-release/homebrew.sh cask {arch}"
+needs = ["publish-homebrew-tap"]
+env = { TILO_RELEASE_SERVER = "https://github.com", TILO_RELEASE_REPOSITORY = "tilo-os/releases", TILO_HOMEBREW_TAP_REPOSITORY = "tilo-os/homebrew-tilo", TILO_HOMEBREW_TAP_NAME = "tilo/tilo" }
+requires = ["os=macos", "arch=arm64"]
+cache = false
+timeout_secs = 5400
+on = ["tag:imager-v*"]
+[check.matrix]
 arch = ["x86_64", "aarch64"]
 
 [[check]]
@@ -7473,7 +7473,8 @@ name = "sign/medium-{arch}"
 run = "source tools/ci/imager-release/version.sh require-tag && bash tools/ci/linux-imager/sign-medium.sh {arch} /target/imager-medium/{arch} /target/imager-medium-signed/{arch} /target/imager-release/catalog"
 needs = ["release/medium-{arch}", "release-catalog/imager"]
 image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
-requires = ["arch={arch}"]
+# Both jobs sign data with the x86_64 ci-fast image.
+requires = ["arch=x86_64"]
 outputs = ["/target/imager-medium-signed/{arch}/*"]
 cache = false
 timeout_secs = 1800

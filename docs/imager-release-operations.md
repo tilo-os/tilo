@@ -575,8 +575,17 @@ Do not configure `COSIGN_PRIVATE_KEY` or `COSIGN_PASSWORD`.
 ## Package indexes
 
 `publish-homebrew-tap.sh` updates the pre-created `tilo-os/homebrew-tilo`, renders
-the formula and cask from release digests, audits them, and pushes `main`, with
-the `HOMEBREW_TAP_TOKEN` secret.
+the formula and cask from release digests and commits them locally. Homebrew
+clones that commit and audits both architectures. Only the audited commit can
+be pushed to `main` with `HOMEBREW_TAP_TOKEN`.
+
+Run `t test homebrew-rehearsal-aarch64 homebrew-rehearsal-x86_64` before
+tagging. These jobs run the pinned Homebrew version against a disposable Git
+tap and fixture assets without a publication token. They check the packaging
+and audit process. The tag jobs then install the published formula on each
+Linux architecture and both casks on Apple silicon (Rosetta required for
+Intel). Each job uses a fresh Homebrew checkout. The cask checks verify the
+installed executable's architecture and app version before uninstalling.
 
 WinGet's public consumer path is the Microsoft community index. A self-hosted
 source is a separate HTTPS REST service that every user must add as
@@ -593,10 +602,13 @@ site with a token of the website bot that may push the site repository: the
 server config gives the check it as `TILO_SITE_TOKEN`, and the check fails when
 it is missing.
 
-After first publication users install with:
+After publication, add the Tilo tap with
+`brew tap tilo/tilo https://github.com/tilo-os/homebrew-tilo.git`.
+Trust only the package you intend to install.
 
-```text
-brew tap tilo/tilo https://github.com/tilo-os/homebrew-tilo.git
-brew install tilo-imager
-winget install Tilo.Imager
-```
+| System | Trust the package | Install |
+| --- | --- | --- |
+| Linux | `brew trust --formula tilo/tilo/tilo-imager` | `brew install --formula tilo/tilo/tilo-imager` |
+| macOS 13 or later | `brew trust --cask tilo/tilo/tilo-imager` | `brew install --cask tilo/tilo/tilo-imager` |
+
+On Windows, run `winget install Tilo.Imager` after the community index lists it.
