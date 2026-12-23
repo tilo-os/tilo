@@ -6309,10 +6309,14 @@ class Walk:
             "-f", "lavfi", "-i", f"{source}=size=160x120:rate=25:duration={seconds}",
             "-f", "lavfi", "-i", "anullsrc=channel_layout=mono:sample_rate=48000",
         ]
+        if metadata is not None:
+            # Video and silence are inputs 0 and 1. Keep chapters at input 2
+            # even when the same clip also carries a subtitle stream.
+            ffmpeg += ["-i", str(metadata)]
         if cues is not None:
             ffmpeg += ["-i", str(cues), "-c:s", "srt"]
         if metadata is not None:
-            ffmpeg += ["-i", str(metadata), "-map_metadata", "1", "-map_chapters", "1"]
+            ffmpeg += ["-map_metadata", "2", "-map_chapters", "2"]
         ffmpeg += [
             "-shortest", "-c:v", "libvpx-vp9", "-b:v", "64k", "-c:a", "aac", str(made_path),
         ]
