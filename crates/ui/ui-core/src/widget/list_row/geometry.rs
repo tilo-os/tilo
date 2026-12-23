@@ -215,27 +215,22 @@ impl ListRowFace<'_> {
     }
 
     fn card_height(&self, text: &mut TextRenderer, m: &RowMetrics, theme: &Theme) -> f64 {
-        let (_, leading_h) = self.leading_extent(m, text, theme);
-        let facts = self.facts_height(text, m, theme);
-        let gap = if facts > 0.0 {
-            f64::from(theme.tokens.spacing.rhythm.tight)
-        } else {
-            0.0
-        };
-        (self.text_block(text, m) + gap + facts + 2.0 * m.pad_y)
-            .max(leading_h + 2.0 * m.pad_y)
+        (self.card_content_height(m, text, theme) + 2.0 * m.pad_y)
             .max(self.min_target)
             .ceil()
     }
 
-    fn has_facts(&self) -> bool {
+    fn has_other_facts(&self) -> bool {
         self.meta.is_some()
             || !self.meta_spans.is_empty()
             || self.avatar.is_some()
             || self.author.is_some()
             || self.count.is_some()
             || self.marks.iter().flatten().next().is_some()
-            || self.value.is_some()
+    }
+
+    fn has_facts(&self) -> bool {
+        self.value.is_some() || self.has_other_facts()
     }
 
     fn facts_height(&self, text: &mut TextRenderer, m: &RowMetrics, theme: &Theme) -> f64 {
@@ -298,13 +293,13 @@ impl ListRowFace<'_> {
     }
 
     /// How many lines the title wraps to in a card `width` wide, up to [`CARD_TITLE_LINES`]:
-    /// a card is as tall as its title needs, and never cuts a title that fits.
-    pub(super) fn card_title_lines(
+    /// and whether a lone reference fits beside the complete title.
+    pub(super) fn measure_card_title(
         &self,
         width: f64,
         text: &mut TextRenderer,
         theme: &Theme,
-    ) -> u8 {
+    ) -> (u8, bool) {
         let m = RowMetrics::card(theme);
         let left = m.bleed;
         let (lead_w, _) = self.leading_extent(&m, text, theme);
@@ -314,14 +309,29 @@ impl ListRowFace<'_> {
             &m,
         );
         let spare = (width - m.bleed - text_x).max(0.0);
+        let style = self.title_style(&m);
+        // Never shorten the title to pull a reference up from the facts row.
+        if matches!(self.value, Some((_, RowValue::Body)))
+            && !self.has_other_facts()
+            && self.actions.is_empty()
+            && self.tags.is_empty()
+            && self.prefix.is_none()
+            && !self.shown_title().contains('\n')
+            && f64::from(text.measure_style(&self.shown_title(), None, &style).0)
+                + m.column_gap
+                + self.value_width(&m, text)
+                <= spare
+        {
+            return (1, true);
+        }
         let lines = self.wrap_label(
             text,
-            &self.title_style(&m),
+            &style,
             tilo_ui_base::num::f32_of_f64(spare),
             usize::from(super::CARD_TITLE_LINES),
         );
         let lines = u8::try_from(lines.len()).unwrap_or(1);
-        lines.clamp(1, super::CARD_TITLE_LINES)
+        (lines.clamp(1, super::CARD_TITLE_LINES), false)
     }
 
     pub(super) fn shows_actions(&self) -> bool {
@@ -691,7 +701,12 @@ impl ListRowFace<'_> {
             0.0
         };
         let (_, lead_h) = self.leading_extent(m, text, theme);
-        (self.text_block(text, m) + gap + facts).max(lead_h)
+        let block = self.text_block(text, m);
+        if self.inline_card_value {
+            block.max(lead_h).max(facts)
+        } else {
+            (block + gap + facts).max(lead_h)
+        }
     }
 
     fn card_geometry(
@@ -724,6 +739,12 @@ impl ListRowFace<'_> {
         let block = self.text_block(text, m);
         let facts = self.facts_height(text, m, theme);
         if facts <= 0.0 {
+            return geo;
+        }
+        if self.inline_card_value {
+            geo.facts_cy = first_cy;
+            self.place_facts(&mut geo, right, m, text, theme);
+            geo.title_right = (geo.value_left - m.column_gap).max(geo.text_x);
             return geo;
         }
         if self.shows_actions() {

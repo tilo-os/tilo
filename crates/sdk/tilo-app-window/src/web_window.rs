@@ -1798,9 +1798,19 @@ impl WebWindow {
                 if node.events.contains_key("drop") {
                     out.push_str(" data-board-drop");
                 }
+                let part = |child: &Node, name: &str| {
+                    matches!(child.kind.as_str(), "part" | "slot")
+                        && child.props.get("name").and_then(wire_text) == Some(name)
+                };
+                out.push_str("><header class=\"w-board-col-head\">");
+                for leading in node.children.iter().filter(|child| part(child, "leading")) {
+                    for mark in &leading.children {
+                        self.render_node(level, mark, out);
+                    }
+                }
                 let _ = write!(
                     out,
-                    "><header class=\"w-board-col-head\"><span>{}</span>",
+                    r#"<span class="w-board-title">{}</span>"#,
                     escape(title)
                 );
                 if let Some(cnt) = count
@@ -1808,10 +1818,6 @@ impl WebWindow {
                 {
                     let _ = write!(out, "<span class=\"w-badge tone-neutral\">{cnt}</span>");
                 }
-                let part = |child: &Node, name: &str| {
-                    matches!(child.kind.as_str(), "part" | "slot")
-                        && child.props.get("name").and_then(wire_text) == Some(name)
-                };
                 for tools in node.children.iter().filter(|child| part(child, "tools")) {
                     for tool in &tools.children {
                         self.render_node(level, tool, out);
@@ -1820,7 +1826,7 @@ impl WebWindow {
                 out.push_str("</header><div class=\"w-board-col-body\">");
                 let mut foot_nodes = Vec::new();
                 for child in &node.children {
-                    if part(child, "tools") {
+                    if part(child, "tools") || part(child, "leading") {
                         continue;
                     }
                     if part(child, "foot") {

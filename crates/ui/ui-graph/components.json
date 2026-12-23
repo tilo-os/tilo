@@ -15293,6 +15293,11 @@
           "default": true
         },
         {
+          "name": "leading",
+          "doc": "Non-interactive identity before the title, such as the stage's icon.",
+          "accepts": "view"
+        },
+        {
           "name": "tools",
           "doc": "Controls kept beside the title while the cards scroll.",
           "accepts": "view"

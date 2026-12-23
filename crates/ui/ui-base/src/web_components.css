@@ -6122,7 +6122,7 @@ button.w-stat-tile:active { background: var(--tilo-press); }
 .w-board-col-head:focus-visible {
   outline: 2px solid var(--tilo-focus); outline-offset: -2px; border-radius: var(--tilo-item-radius, 7px);
 }
-.w-board-col-head > span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.w-board-col-head > .w-board-title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .w-board-col-head > :last-child:not(span) { margin-inline-start: auto; }
 .w-board-col-body {
   overflow-y: auto; display: flex; flex-direction: column; gap: 10px;

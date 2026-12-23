@@ -370,6 +370,7 @@ fn column_tools_answer_independently_of_the_cards() {
     let clicked = Rc::new(Cell::new(false));
     let seen = Rc::clone(&clicked);
     board.lists[0].title = Some("A long list of ideas to revisit after the release".into());
+    board.lists[0].leading = Some(Box::new(IconWidget::new(Icon::Layers)));
     board.lists[0].tools = Some(Box::new(
         Button::new("options", "Options").on_click(move || seen.set(true)),
     ));

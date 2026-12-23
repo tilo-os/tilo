@@ -861,6 +861,30 @@ fn a_press_on_a_rows_title_reaches_none_of_its_actions() {
 }
 
 #[test]
+fn card_reference_yields_to_the_title_and_returns_after_resize() {
+    let theme = Theme::light();
+    let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+    let title = "Measure the new bedroom";
+    let mut row = ListRow::new("measure", title)
+        .checkbox(false, |_| {})
+        .value("#172")
+        .card();
+    for (width, inline) in [(328, true), (176, false), (328, true)] {
+        row = laid_out(row, (width, 140), &theme);
+        row.with_face(|face| {
+            let frame = face.text_frame(row.text_band(), &face.metrics(&theme), &mut text, &theme);
+            assert_eq!(frame.lines.join(" "), title);
+            if inline {
+                assert_eq!(frame.title_cy, frame.facts_cy);
+                assert!(frame.geo.title_right < frame.geo.value_left);
+            } else {
+                assert!(frame.facts_cy > frame.title_cy + frame.title_line);
+            }
+        });
+    }
+}
+
+#[test]
 fn a_crowded_checklist_keeps_the_title_and_date_readable() {
     let face = ListRowFace::new("Ring the letting agent")
         .leading(RowLeading::Checkbox {

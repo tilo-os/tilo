@@ -232,6 +232,7 @@ pub struct ListRowFace<'a> {
     item: Option<&'a str>,
     prefix: Option<&'a str>,
     title_lines: u8,
+    inline_card_value: bool,
     file_name: bool,
     tile: bool,
     title_family: Option<&'a FontChoice>,
@@ -351,6 +352,7 @@ impl<'a> ListRowFace<'a> {
             item: None,
             prefix: None,
             title_lines: 1,
+            inline_card_value: false,
             file_name: false,
             tile: false,
             title_family: None,
@@ -414,8 +416,8 @@ impl<'a> ListRowFace<'a> {
     }
 
     /// Show the row as a card: a surface of its own, its title wrapped over up to
-    /// [`CARD_TITLE_LINES`] lines, and its facts on a line under the text instead of beside
-    /// it (a board's card).
+    /// [`CARD_TITLE_LINES`] lines. Facts go below the text. A lone reference can sit
+    /// beside the title when the measured row fits both.
     #[must_use]
     pub fn card(mut self) -> Self {
         self.card = true;
@@ -1333,6 +1335,7 @@ pub struct ListRow {
     card_lift: Option<Box<super::card::CardLift>>,
     painted_selection: Option<bool>,
     measured_title_lines: u8,
+    inline_card_value: bool,
     dense: bool,
     /// Stands as a row of an outline ([`Self::outline`]).
     outline: bool,
@@ -1464,6 +1467,7 @@ impl ListRow {
             card_lift: None,
             painted_selection: None,
             measured_title_lines: 1,
+            inline_card_value: false,
             dense: false,
             outline: false,
             row_height: None,
@@ -1514,8 +1518,8 @@ impl ListRow {
     }
 
     /// Show the row as a card: a surface of its own, its title wrapped over up to
-    /// [`CARD_TITLE_LINES`] lines, and its facts on a line under the text instead of beside
-    /// it (a board's card).
+    /// [`CARD_TITLE_LINES`] lines. Facts go below the text. A lone reference can sit
+    /// beside the title when the measured row fits both.
     #[must_use]
     pub fn card(mut self) -> Self {
         self.set_card();
@@ -2496,6 +2500,7 @@ impl ListRow {
         }
         if self.card {
             face = face.card().title_lines(self.measured_title_lines);
+            face.inline_card_value = self.inline_card_value;
         } else if self.two_line_title || self.measured_title_lines > 1 {
             face = face.two_line_title();
         }
@@ -3275,9 +3280,8 @@ impl Widget for ListRow {
             _ => 0.0,
         });
         if self.card {
-            let lines = self
-                .with_face(|face| face.card_title_lines(f64::from(width), text_renderer, &theme));
-            self.measured_title_lines = lines;
+            (self.measured_title_lines, self.inline_card_value) = self
+                .with_face(|face| face.measure_card_title(f64::from(width), text_renderer, &theme));
         } else {
             self.fit_row_title(f64::from(width), text_renderer);
         }

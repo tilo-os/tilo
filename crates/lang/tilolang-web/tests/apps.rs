@@ -5468,8 +5468,11 @@ fn compact_tasks_names_each_board_entry() {
             .skip(1);
         let mut names = std::collections::BTreeSet::new();
         for column in columns {
-            let title = column
-                .split_once(r#"class="w-board-col-head"><span>"#)
+            let (head, rest) = column.split_once("</header>").expect("column header");
+            assert_eq!(head.matches(r#"class="w-icon "#).count(), 1);
+            assert!(!rest.starts_with(r#"<div class="w-board-col-body"><span class="w-icon "#));
+            let title = head
+                .split_once(r#"class="w-board-title">"#)
                 .expect("column heading")
                 .1
                 .split_once("</span>")

@@ -46,6 +46,9 @@ pub struct BoardListProps {
     /// The cards, in order.
     #[component(part(default))]
     pub cards: Vec<BoardCardProps>,
+    /// Non-interactive identity before the title, such as the stage's icon.
+    #[component(part)]
+    pub leading: Option<Element>,
     /// Controls kept beside the title while the cards scroll.
     #[component(part)]
     pub tools: Option<Element>,
@@ -286,7 +289,7 @@ fn lists_of(lists: Vec<BoardListProps>) -> Lists {
     // row stands.
     let headed = lists
         .iter()
-        .any(|list| list.title.is_some() || list.tools.is_some());
+        .any(|list| list.title.is_some() || list.leading.is_some() || list.tools.is_some());
     let mut built = Lists {
         columns: Vec::with_capacity(lists.len()),
         items: HashMap::new(),
@@ -301,6 +304,7 @@ fn lists_of(lists: Vec<BoardListProps>) -> Lists {
             count,
             action,
             cards,
+            leading,
             tools,
             foot,
             act,
@@ -308,6 +312,10 @@ fn lists_of(lists: Vec<BoardListProps>) -> Lists {
         } = list;
         let heading = headed.then(|| {
             let heading = SectionHeader::group(title.unwrap_or_default());
+            let heading = match leading {
+                Some(mark) => heading.leading(mark),
+                None => heading,
+            };
             let heading = match count {
                 Some(count) => heading.count(usize::try_from(count).unwrap_or(0)),
                 None => heading,

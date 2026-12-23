@@ -32,7 +32,7 @@ enum Priority {
 /// to be done.
 enum Status {
     /// Backlog
-    backlog
+    backlog (icon: .layers)
     /// To do
     todo (icon: .circle)
     /// In progress
@@ -3361,6 +3361,9 @@ template view task_columns(
                     let name = s.label()
                     if not searching or not cards.is_empty() {
                         ui.BoardList(title: name, count: cards.counted()) {
+                            leading: {
+                                ui.Icon(s.icon(), size: .small, tone: s)
+                            }
                             on drop(moved: Task, at: Int): place_card(moved, s, at, visible)
                             foot: {
                                 if let p = project {
@@ -3412,7 +3415,7 @@ view task_card(t: Task, p: Option<Project>) {
         menu: {
             for s in cases(Status) {
                 if t.status != s {
-                    ui.MenuItem("Move to “{s.label()}”", icon: .arrow_right) {
+                    ui.MenuItem("Move to “{s.label()}”", icon: s.icon()) {
                         on choose: set_status(t, s, 0)
                     }
                 }
