@@ -456,15 +456,21 @@ view video(c: Clip) {
     } else { 0.0 }
     let marks = lib.bookmarks.filter(b -> b.clip == c)
     let saved = lib.watch_later.contains(c)
-    std.page(c, canvas: true) {
-        header: {
-            ui.Button("Open video", icon: .folder_open, key: "Ctrl+O") {
+    ui.NavShell(content_kind: .page, title: c.title, inspector_open: sheet) {
+        actions: {
+            ui.Button("Open video", icon: .folder_open, role: .bar, key: "Ctrl+O") {
                 on press: file.choose(open_video(lib), accept: video_kinds())
             }
-            ui.Button("Library", icon: .list_video, toggled: sheet, key: "l") {
+            ui.Button("Library", icon: .list_video, role: .bar, toggled: sheet, key: "l") {
                 on press: set(sheet, not sheet)
             }
-            ui.Button("Play from the beginning", icon: .rotate_ccw, key: "r") {
+            ui.Button(
+                "Play from the beginning",
+                icon: .rotate_ccw,
+                role: .bar,
+                icon_only: true,
+                key: "r",
+            ) {
                 on press: {
                     set(jump, 0.0)
                     set(jump_seq, jump_seq + 1)
@@ -472,142 +478,227 @@ view video(c: Clip) {
                 }
             }
         }
-        if sheet {
-            ui.FloatingPanel(width: 360.0) {
-                row(gap: .tight) {
-                    ui.Button("Queue", icon: .list_music, toggled: tab == "queue") {
-                        on press: set(tab, "queue")
-                    }
-                    ui.Button("Recent", icon: .history, toggled: tab == "recent") {
-                        on press: set(tab, "recent")
-                    }
-                    ui.Button("Shared", icon: .users, toggled: tab == "shared") {
-                        on press: set(tab, "shared")
+        inspector: {
+            if sheet {
+                ui.Scroll(fill_height: true, reveals_focus: true) {
+                    stack(gap: .group, padding: .group) {
+                        library_panel(c, lib, sheet, tab, jump, jump_seq)
                     }
                 }
-                if tab == "queue" {
-                    if let p = lib.playing {
-                        if p.queue.is_empty() {
-                            ui.EmptyState("Nothing queued", icon: .list_music, inline: true)
-                        } else {
-                            stack(gap: .tight) {
-                                for item in p.queue {
-                                    row(gap: .tight, align: .center) {
-                                        if let queued = lib.clips.find(clip -> clip.id == item.ref) {
-                                            ui.ListRow(title: item.title, icon: .film, fill) {
-                                                on activate: {
-                                                    set(sheet, false)
-                                                    play_queued(lib, item).then(open(queued))
-                                                }
-                                            }
-                                        } else {
-                                            ui.ListRow(title: item.title, icon: .film, fill) {
-                                                on activate: play_queued(lib, item)
-                                            }
-                                        }
-                                        ui.Button(
-                                            "Remove from queue",
-                                            icon: .x,
-                                            icon_only: true,
-                                            role: .destructive,
-                                        ) {
-                                            on press: remove_queued(lib, item)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        ui.EmptyState("Nothing queued", icon: .list_music, inline: true)
-                    }
-                } else if tab == "recent" {
-                    let r = recent
-                    if r.videos.is_empty() {
-                        ui.EmptyState("No recent videos", icon: .history, inline: true)
-                    } else {
-                        stack(gap: .tight) {
-                            for v in r.videos.sort_by(one -> one.watched, desc) {
-                                ui.ListRow(
-                                    title: v.clip.title,
-                                    secondary: "Stopped at {clock_text(v.at)}",
-                                    icon: .film,
-                                ) {
-                                    on activate: {
-                                        set(sheet, false)
-                                        play_clip(lib, v.clip).then(open(v.clip))
-                                    }
-                                }
-                            }
-                            ui.Button("Clear recent videos", icon: .trash, role: .destructive) {
-                                on press: clear_recent(r)
-                            }
-                        }
-                    }
-                } else {
-                    stack(gap: .related, padding: .section) {
-                        text("Playlists", role: .subheading)
-                        for pl in lib.playlists {
-                            row(gap: .tight, align: .center) {
-                                ui.ListRow(pl.name, icon: .list_music, fill) {
-                                    on activate: add_to_playlist(lib, pl, c)
-                                }
+            }
+        }
+        content: {
+            ui.Scroll(fill_height: true) {
+                page(full) {
+                    row(distribute: .center) {
+                        stack(fill, max: 960dp, gap: .sibling, padding: .related) {
+                            row(align: .center, gap: .tight) {
+                                ui.Text(c.title, role: .title, path: true, lines: 2, truncate, fill)
                                 ui.Button(
-                                    "Delete shared playlist",
-                                    icon: .trash,
+                                    "Bookmark this moment",
+                                    icon: .bookmark,
                                     icon_only: true,
-                                    role: .destructive,
+                                    role: .plain,
+                                    key: "b",
+                                    count: marks.len(),
                                 ) {
-                                    on press: delete_playlist(lib, pl)
+                                    on press: add_bookmark(lib, c, now_at)
                                 }
-                            }
-                        }
-                        ui.Button("New playlist", icon: .plus) {
-                            on press: create_playlist(lib, "New playlist")
-                        }
-                        text("Watch later", role: .subheading)
-                        if lib.watch_later.is_empty() {
-                            ui.EmptyState("Nothing kept for later", icon: .clock, inline: true)
-                        } else {
-                            for kept in lib.watch_later {
-                                ui.ListRow(title: kept.title, icon: .film) {
-                                    on activate: {
-                                        set(sheet, false)
-                                        play_clip(lib, kept).then(open(kept))
+                                if saved {
+                                    ui.Button(
+                                        "Remove from Watch later",
+                                        icon: .clock,
+                                        icon_only: true,
+                                        role: .plain,
+                                        toggled: true,
+                                    ) {
+                                        on press: remove_from_watch_later(lib, c)
+                                    }
+                                } else {
+                                    ui.Button(
+                                        "Watch later",
+                                        icon: .clock,
+                                        icon_only: true,
+                                        role: .plain,
+                                    ) {
+                                        on press: add_to_watch_later(lib, c)
                                     }
                                 }
                             }
-                        }
-                        text("Bookmarks", role: .subheading)
-                        if lib.bookmarks.is_empty() {
-                            ui.EmptyState("No bookmarks", icon: .bookmark, inline: true)
-                        } else {
-                            for b in lib.bookmarks {
-                                row(gap: .tight, align: .center) {
-                                    ui.ListRow(
-                                        title: if b.text == "" { b.clip.title } else { b.text },
-                                        secondary: if b.text == "" { "" } else { b.clip.title },
-                                        value: clock_text(b.at),
-                                        icon: .bookmark,
-                                        fill,
-                                    ) {
-                                        on activate: {
-                                            set(sheet, false)
-                                            if b.clip == c {
+                            if current {
+                                if let p = lib.playing {
+                                    layers(fill, aspect: 16.0 / 9.0) {
+                                        ui.VideoPlayer(
+                                            title: c.title,
+                                            source: c.source,
+                                            playing: p.state == .playing,
+                                            position: p.at,
+                                            seek_to: if jump_seq > 0 {
+                                                .some(jump)
+                                            } else { .none },
+                                            seek_to_seq: jump_seq,
+                                            volume: p.volume,
+                                            muted: p.volume <= 0.0,
+                                            rate: setup.rate,
+                                            repeat: setup.repeat_video,
+                                            audio_track: c.audio,
+                                            subtitle_track: c.subtitle,
+                                            fill,
+                                        ) {
+                                            on set_playing(now_playing: Bool): playback.set_playing(
+                                                p,
+                                                now_playing,
+                                            )
+                                            on set_volume(level: Float): playback.set_volume(
+                                                p,
+                                                level,
+                                            )
+                                            on set_rate(rate: Float): set_speed(setup, rate)
+                                            on progress(share: Float): record_progress(
+                                                lib,
+                                                c,
+                                                share,
+                                            )
+                                            on length(seconds: Float): playback.set_length(
+                                                p,
+                                                seconds,
+                                            )
+                                            on seek(place: Float): playback.seek(p, place)
+                                            on audio_tracks(labels: List<Text>): found_tracks(
+                                                c,
+                                                audio: labels,
+                                            )
+                                            on subtitle_tracks(labels: List<Text>): found_tracks(
+                                                c,
+                                                subtitles: labels,
+                                            )
+                                            on chapters(labels: List<Text>): found_tracks(
+                                                c,
+                                                chapters: labels,
+                                            )
+                                            on chapter_times(times: List<Float>): found_tracks(
+                                                c,
+                                                times: times,
+                                            )
+                                            on fail(what: Text, at: Float): set(
+                                                trouble,
+                                                "Stopped after {at.max(0.0).to_int()} seconds: {what}",
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                ui.Card(fill: true) {
+                                    row(align: .center, gap: .related) {
+                                        ui.Icon(.film, size: .large, accent: true)
+                                        ui.Text(
+                                            clock_text(now_at),
+                                            numeric: true,
+                                            secondary: true,
+                                            fill,
+                                        )
+                                        ui.Button("Play", icon: .play, role: .primary) {
+                                            on press: play_clip(lib, c)
+                                        }
+                                    }
+                                }
+                            }
+                            if trouble != "" {
+                                ui.EmptyState(
+                                    "Can't play this video yet",
+                                    message: trouble,
+                                    icon: .circle_alert,
+                                    error: true,
+                                    action: "Play more video and audio formats",
+                                    inline: true,
+                                ) {
+                                    on act: open_formats()
+                                }
+                            }
+                            if not c.chapters.is_empty() {
+                                text("Chapters", role: .subheading)
+                                stack(gap: .tight) {
+                                    for name in c.chapters {
+                                        ui.ListRow(
+                                            title: name,
+                                            value: clock_text(chapter_time(c, name)),
+                                            icon: .play,
+                                        ) {
+                                            on activate: {
+                                                set(jump, chapter_time(c, name))
+                                                set(jump_seq, jump_seq + 1)
+                                                play_chapter(c, name)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if not marks.is_empty() {
+                                text("Bookmarks", role: .subheading)
+                                for b in marks.sort_by(m -> m.at) {
+                                    row(gap: .tight, align: .center) {
+                                        ui.ListRow(
+                                            title: if b.text == "" {
+                                                clock_text(b.at)
+                                            } else { b.text },
+                                            value: if b.text == "" {
+                                                ""
+                                            } else { clock_text(b.at) },
+                                            icon: .bookmark,
+                                            fill,
+                                        ) {
+                                            on activate: {
                                                 set(jump, b.at)
                                                 set(jump_seq, jump_seq + 1)
                                                 jump_to_bookmark(lib, b)
-                                            } else {
-                                                jump_to_bookmark(lib, b).then(open(b.clip))
                                             }
                                         }
+                                        ui.Button(
+                                            "Delete timestamp annotation",
+                                            icon: .trash,
+                                            icon_only: true,
+                                            role: .plain,
+                                        ) {
+                                            on press: delete_bookmark(lib, b)
+                                        }
                                     }
-                                    ui.Button(
-                                        "Delete timestamp annotation",
-                                        icon: .trash,
-                                        icon_only: true,
-                                        role: .destructive,
+                                }
+                            }
+                            ui.DisclosureRow("Playback", icon: .settings, dense: true) {
+                                row(gap: .related, align: .center, wrap: true) {
+                                    ui.Toggle(
+                                        shown: setup.autoplay,
+                                        label: "Play a video when it opens",
                                     ) {
-                                        on press: delete_bookmark(lib, b)
+                                        on check(on): set_autoplay(setup, on)
+                                    }
+                                    ui.Toggle(
+                                        shown: setup.repeat_video,
+                                        label: "Repeat the video",
+                                    ) {
+                                        on check(on): set_repeat(setup, on)
+                                    }
+                                }
+                                if c.audio_tracks.len() > 1 {
+                                    ui.Dropdown(
+                                        value: c.audio_tracks.at(c.audio ?? 0) ?? "",
+                                        options: c.audio_tracks,
+                                        caption: "Audio track",
+                                    ) {
+                                        on change(name): choose_audio(c, name)
+                                    }
+                                }
+                                if not c.subtitle_tracks.is_empty() {
+                                    ui.Dropdown(
+                                        value: if c.subtitle < 0 {
+                                            "Off"
+                                        } else {
+                                            c.subtitle_tracks.at(c.subtitle) ?? "Off"
+                                        },
+                                        options: [["Off"], c.subtitle_tracks].flat_map(x -> x),
+                                        caption: "Subtitles",
+                                    ) {
+                                        on change(name): choose_subtitles(c, name)
                                     }
                                 }
                             }
@@ -616,174 +707,162 @@ view video(c: Clip) {
                 }
             }
         }
-        row(distribute: .center) {
-            stack(fill, max: 960dp, gap: .sibling, padding: .related) {
-                row(align: .center, gap: .tight) {
-                    ui.Text(c.title, role: .title, path: true, lines: 2, truncate, fill)
-                    ui.Button(
-                        "Bookmark this moment",
-                        icon: .bookmark,
-                        icon_only: true,
-                        role: .plain,
-                        key: "b",
-                        count: marks.len(),
-                    ) {
-                        on press: add_bookmark(lib, c, now_at)
-                    }
-                    if saved {
-                        ui.Button(
-                            "Remove from Watch later",
-                            icon: .clock,
-                            icon_only: true,
-                            role: .plain,
-                            toggled: true,
-                        ) {
-                            on press: remove_from_watch_later(lib, c)
-                        }
-                    } else {
-                        ui.Button("Watch later", icon: .clock, icon_only: true, role: .plain) {
-                            on press: add_to_watch_later(lib, c)
-                        }
-                    }
-                }
-                if current {
-                    if let p = lib.playing {
-                        layers(fill, aspect: 16.0 / 9.0) {
-                            ui.VideoPlayer(
-                                title: c.title,
-                                source: c.source,
-                                playing: p.state == .playing,
-                                position: p.at,
-                                seek_to: if jump_seq > 0 { .some(jump) } else { .none },
-                                seek_to_seq: jump_seq,
-                                volume: p.volume,
-                                muted: p.volume <= 0.0,
-                                rate: setup.rate,
-                                repeat: setup.repeat_video,
-                                audio_track: c.audio,
-                                subtitle_track: c.subtitle,
-                                fill,
-                            ) {
-                                on set_playing(now_playing: Bool): playback.set_playing(
-                                    p,
-                                    now_playing,
-                                )
-                                on set_volume(level: Float): playback.set_volume(p, level)
-                                on set_rate(rate: Float): set_speed(setup, rate)
-                                on progress(share: Float): record_progress(lib, c, share)
-                                on length(seconds: Float): playback.set_length(p, seconds)
-                                on seek(place: Float): playback.seek(p, place)
-                                on audio_tracks(labels: List<Text>): found_tracks(c, audio: labels)
-                                on subtitle_tracks(labels: List<Text>): found_tracks(
-                                    c,
-                                    subtitles: labels,
-                                )
-                                on chapters(labels: List<Text>): found_tracks(c, chapters: labels)
-                                on chapter_times(times: List<Float>): found_tracks(c, times: times)
-                                on fail(what: Text, at: Float): set(
-                                    trouble,
-                                    "Stopped after {at.max(0.0).to_int()} seconds: {what}",
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    ui.Card(fill: true) {
-                        row(align: .center, gap: .related) {
-                            ui.Icon(.film, size: .large, accent: true)
-                            ui.Text(clock_text(now_at), numeric: true, secondary: true, fill)
-                            ui.Button("Play", icon: .play, role: .primary) {
-                                on press: play_clip(lib, c)
-                            }
-                        }
-                    }
-                }
-                if trouble != "" {
-                    ui.EmptyState(
-                        "Can't play this video yet",
-                        message: trouble,
-                        icon: .circle_alert,
-                        error: true,
-                        action: "Play more video and audio formats",
-                        inline: true,
-                    ) {
-                        on act: open_formats()
-                    }
-                }
-                if not c.chapters.is_empty() {
-                    text("Chapters", role: .subheading)
-                    stack(gap: .tight) {
-                        for name in c.chapters {
-                            ui.ListRow(
-                                title: name,
-                                value: clock_text(chapter_time(c, name)),
-                                icon: .play,
-                            ) {
-                                on activate: {
-                                    set(jump, chapter_time(c, name))
-                                    set(jump_seq, jump_seq + 1)
-                                    play_chapter(c, name)
-                                }
-                            }
-                        }
-                    }
-                }
-                if not marks.is_empty() {
-                    text("Bookmarks", role: .subheading)
-                    for b in marks.sort_by(m -> m.at) {
+    }
+}
+
+/// Keep browsing the library independent of the clip's scroll position.
+template view library_panel(
+    c: Clip,
+    lib: Library,
+    sheet: State<Bool>,
+    tab: State<Text>,
+    jump: State<Float>,
+    jump_seq: State<Int>,
+) {
+    row {
+        ui.ToggleGroup(
+            label: "Library",
+            selected: if tab == "recent" { 1 } else if tab == "shared" { 2 } else { 0 },
+            fill: true,
+        ) {
+            ui.Segment("Queue") {
+                on press: set(tab, "queue")
+            }
+            ui.Segment("Recent") {
+                on press: set(tab, "recent")
+            }
+            ui.Segment("Shared") {
+                on press: set(tab, "shared")
+            }
+        }
+    }
+    if tab == "queue" {
+        if let p = lib.playing {
+            if p.queue.is_empty() {
+                ui.EmptyState("Nothing queued", icon: .list_music, inline: true)
+            } else {
+                stack(gap: .tight) {
+                    for item in p.queue {
                         row(gap: .tight, align: .center) {
-                            ui.ListRow(
-                                title: if b.text == "" { clock_text(b.at) } else { b.text },
-                                value: if b.text == "" { "" } else { clock_text(b.at) },
-                                icon: .bookmark,
-                                fill,
-                            ) {
-                                on activate: {
-                                    set(jump, b.at)
-                                    set(jump_seq, jump_seq + 1)
-                                    jump_to_bookmark(lib, b)
+                            if let queued = lib.clips.find(clip -> clip.id == item.ref) {
+                                ui.ListRow(title: item.title, icon: .film, fill) {
+                                    on activate: {
+                                        set(sheet, false)
+                                        play_queued(lib, item).then(open(queued))
+                                    }
+                                }
+                            } else {
+                                ui.ListRow(title: item.title, icon: .film, fill) {
+                                    on activate: play_queued(lib, item)
                                 }
                             }
                             ui.Button(
-                                "Delete timestamp annotation",
-                                icon: .trash,
+                                "Remove from queue",
+                                icon: .x,
                                 icon_only: true,
                                 role: .plain,
                             ) {
-                                on press: delete_bookmark(lib, b)
+                                on press: remove_queued(lib, item)
                             }
                         }
                     }
                 }
-                ui.DisclosureRow("Playback", icon: .settings, dense: true) {
-                    row(gap: .related, align: .center, wrap: true) {
-                        ui.Toggle(shown: setup.autoplay, label: "Play a video when it opens") {
-                            on check(on): set_autoplay(setup, on)
-                        }
-                        ui.Toggle(shown: setup.repeat_video, label: "Repeat the video") {
-                            on check(on): set_repeat(setup, on)
+            }
+        } else {
+            ui.EmptyState("Nothing queued", icon: .list_music, inline: true)
+        }
+    } else if tab == "recent" {
+        let r = recent
+        if r.videos.is_empty() {
+            ui.EmptyState("No recent videos", icon: .history, inline: true)
+        } else {
+            stack(gap: .tight) {
+                for v in r.videos.sort_by(one -> one.watched, desc) {
+                    ui.ListRow(
+                        title: v.clip.title,
+                        secondary: "Stopped at {clock_text(v.at)}",
+                        icon: .film,
+                    ) {
+                        on activate: {
+                            set(sheet, false)
+                            play_clip(lib, v.clip).then(open(v.clip))
                         }
                     }
-                    if c.audio_tracks.len() > 1 {
-                        ui.Dropdown(
-                            value: c.audio_tracks.at(c.audio ?? 0) ?? "",
-                            options: c.audio_tracks,
-                            caption: "Audio track",
+                }
+                ui.Button("Clear recent videos", icon: .trash, role: .destructive) {
+                    on press: clear_recent(r)
+                }
+            }
+        }
+    } else {
+        stack(gap: .related) {
+            text("Bookmarks", role: .subheading)
+            if lib.bookmarks.is_empty() {
+                ui.Text("No bookmarks", secondary: true)
+            } else {
+                for b in lib.bookmarks {
+                    row(gap: .tight, align: .center) {
+                        ui.ListRow(
+                            title: if b.text == "" { b.clip.title } else { b.text },
+                            secondary: if b.text == "" { "" } else { b.clip.title },
+                            value: clock_text(b.at),
+                            icon: .bookmark,
+                            fill,
                         ) {
-                            on change(name): choose_audio(c, name)
+                            on activate: {
+                                set(sheet, false)
+                                if b.clip == c {
+                                    set(jump, b.at)
+                                    set(jump_seq, jump_seq + 1)
+                                    jump_to_bookmark(lib, b)
+                                } else {
+                                    jump_to_bookmark(lib, b).then(open(b.clip))
+                                }
+                            }
+                        }
+                        ui.Button(
+                            "Delete timestamp annotation",
+                            icon: .trash,
+                            icon_only: true,
+                            role: .plain,
+                        ) {
+                            on press: delete_bookmark(lib, b)
                         }
                     }
-                    if not c.subtitle_tracks.is_empty() {
-                        ui.Dropdown(
-                            value: if c.subtitle < 0 {
-                                "Off"
-                            } else {
-                                c.subtitle_tracks.at(c.subtitle) ?? "Off"
-                            },
-                            options: [["Off"], c.subtitle_tracks].flat_map(x -> x),
-                            caption: "Subtitles",
-                        ) {
-                            on change(name): choose_subtitles(c, name)
+                }
+            }
+            divider()
+            row(align: .center) {
+                ui.Text("Playlists", role: .subheading, fill)
+                ui.Button("New playlist", icon: .plus, role: .plain) {
+                    on press: create_playlist(lib, "New playlist")
+                }
+            }
+            for pl in lib.playlists {
+                row(gap: .tight, align: .center) {
+                    ui.ListRow(pl.name, icon: .list_music, fill) {
+                        on activate: add_to_playlist(lib, pl, c)
+                    }
+                    ui.Button(
+                        "Delete shared playlist",
+                        icon: .trash,
+                        icon_only: true,
+                        role: .plain,
+                    ) {
+                        on press: delete_playlist(lib, pl)
+                    }
+                }
+            }
+            divider()
+            text("Watch later", role: .subheading)
+            if lib.watch_later.is_empty() {
+                ui.Text("Nothing kept for later", secondary: true)
+            } else {
+                for kept in lib.watch_later {
+                    ui.ListRow(title: kept.title, icon: .film) {
+                        on activate: {
+                            set(sheet, false)
+                            play_clip(lib, kept).then(open(kept))
                         }
                     }
                 }

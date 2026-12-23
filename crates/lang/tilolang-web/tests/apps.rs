@@ -204,7 +204,7 @@ fn video_reserves_the_player_frame_before_media_loads() {
     assert_eq!(body.matches(r#"class="w-overflow-menu""#).count(), 1);
     assert!(body.contains(r#"data-a="back""#));
     let library = button_with_label(body, ">Create playlist…<");
-    let clip = button_with_label(body, ">Play from the beginning<");
+    let clip = button_with_label(body, r#"aria-label="Play from the beginning""#);
     assert_ne!(target(library), target(clip));
     let (before, _) = body
         .split_once(r#"<video class="w-video-el""#)
@@ -222,6 +222,23 @@ fn video_reserves_the_player_frame_before_media_loads() {
         .parse::<f64>()
         .unwrap();
     assert!((ratio - 16.0 / 9.0).abs() < 0.001);
+    let h = handle(&answer);
+    let opened = fire(h, button_with_label(body, ">Library<"));
+    let page = opened["body"].as_str().expect("library open");
+    let (player, inspector) = page.split_once("w-nav-inspector").expect("clip inspector");
+    assert!(player.contains("w-video-el"));
+    assert!(inspector.contains("Remove from queue"));
+    let shared = fire(h, button_with_label(inspector, ">Shared<"));
+    let page = shared["body"].as_str().expect("shared library");
+    let (_, inspector) = page
+        .split_once("w-nav-inspector")
+        .expect("shared inspector");
+    assert!(inspector.contains("Harbour approach"));
+    assert!(inspector.contains("1:08"));
+    let closed = fire(h, button_with_label(page, ">Library<"));
+    let page = closed["body"].as_str().expect("library closed");
+    assert!(!page.contains("w-nav-inspector"));
+    assert!(page.contains("w-video-el"));
     tilolang_web::app_close(handle(&answer));
 }
 
