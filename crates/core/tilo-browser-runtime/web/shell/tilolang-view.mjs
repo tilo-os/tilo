@@ -660,6 +660,15 @@ function replaceViewBody(existing, next) {
   revealSwap(next, 160);
 }
 
+function animateSwap(node, frames, duration) {
+  const animation = node.animate(frames, {duration, easing:'cubic-bezier(.2,.75,.25,1)'});
+  swaps.set(node, animation);
+  animation.onfinish = animation.oncancel = () => {
+    if (swaps.get(node) === animation) swaps.delete(node);
+  };
+  return animation;
+}
+
 function revealSwap(node, duration) {
   swaps.get(node)?.cancel();
   swaps.delete(node);
@@ -669,12 +678,30 @@ function revealSwap(node, duration) {
   const win = node.ownerDocument.defaultView;
   if (!root || win.performance.now() - lastSwapInput.get(root) > 300 ||
       win.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const animation = node.animate([{opacity:0.48}, {opacity:1}],
-    {duration, easing:'cubic-bezier(.2,.75,.25,1)'});
-  swaps.set(node, animation);
-  animation.onfinish = animation.oncancel = () => {
-    if (swaps.get(node) === animation) swaps.delete(node);
-  };
+  const fade = animateSwap(node, [{opacity:0.48}, {opacity:1}], duration);
+  // Only measure a dialog on a step change, never while typing or polling.
+  // Use local CSS pixels even inside a scaled pane. A quick reversal starts
+  // from the height currently on screen, before cancelling the first move.
+  const body = node.closest('.w-modal-body');
+  const sheet = body?.closest('.w-modal');
+  if (!sheet) return;
+  const from = sheet.offsetHeight;
+  swaps.get(sheet)?.cancel();
+  swaps.get(body)?.cancel();
+  // Reconciliation installs the new controls and restores focus first.
+  // Resize the sheet itself so its contents never stretch or scale.
+  queueMicrotask(() => {
+    if (swaps.get(node) !== fade || !node.isConnected || !sheet.contains(node)) return;
+    const to = sheet.offsetHeight;
+    if (from && to && Math.abs(to - from) >= 2) {
+      // A temporary scrollbar would squeeze the row labels for just a
+      // few frames. Keep real overflow scrollable throughout the move.
+      if (to > from && body.scrollHeight <= body.clientHeight) {
+        animateSwap(body, [{scrollbarWidth:'none'}, {scrollbarWidth:'none'}], duration * 2);
+      }
+      animateSwap(sheet, [{height:from+'px'}, {height:to+'px'}], duration * 2);
+    }
+  });
 }
 
 function fadeDuration(node) {

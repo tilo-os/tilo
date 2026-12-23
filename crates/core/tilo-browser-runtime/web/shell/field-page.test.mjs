@@ -14658,7 +14658,7 @@ test('a dialog keeps key entry reachable above the keyboard and returns to the c
       return JSON.stringify({ok:true,handle:1,css:${JSON.stringify(css)},body:
         '<div class="w-modal-backdrop"><div class="w-modal" data-k="panel" role="dialog">' +
         '<h2 class="w-modal-title">Connect</h2><div class="w-modal-body">' +
-        '<div class="w-swapped" data-k="steps" data-swap="' + (editing ? 'key' : 'providers') + '">' +
+        '<div class="w-swapped" data-k="steps" data-swap-ms="91" data-swap="' + (editing ? 'key' : 'providers') + '">' +
         '<div class="w-col">' + (editing ? form : rows) + '</div></div></div>' +
         '<div class="w-modal-actions"><button class="w-btn secondary" data-a="fire" data-ev="act_secondary" data-k="panel">Close</button></div></div></div>'});
     }
@@ -14699,11 +14699,47 @@ test('a dialog keeps key entry reachable above the keyboard and returns to the c
   assert.equal(await tab.evaluate("document.querySelector('.w-modal-body').scrollTop"), 0);
 
   await tab.send('Emulation.setDeviceMetricsOverride',{width:390,height:600,deviceScaleFactor:1,mobile:false});
-  await tab.evaluate(`(()=>{
+  await tab.evaluate(`(async()=>{
     window.sheet = document.querySelector('.w-modal');
+    await Promise.all(sheet.getAnimations().map(a => a.finished));
     window.topEdge = () => sheet.getBoundingClientRect().top;
     window.start = topEdge();
   })()`);
+  // Turn back partway through opening a key form. Only the sheet changes
+  // size, and the restored provider should remain focused after it settles.
+  await tab.evaluate(`(async () => {
+    const motion = () => sheet.getAnimations().find(a => a.effect.getKeyframes().some(k => k.height));
+    const body = sheet.querySelector('.w-modal-body'), fullWidth = body.clientWidth;
+    openStep('Five');
+    await Promise.resolve();
+    const shrink = motion();
+    shrink.pause();
+    shrink.currentTime = 0;
+    if (Math.abs(topEdge()-start) > 1) throw Error('Sheet jumped before the step appeared');
+    const field = document.activeElement, height = field.getBoundingClientRect().height;
+    shrink.currentTime = shrink.effect.getTiming().duration / 3;
+    const mid = topEdge();
+    if (mid <= start || field.type !== 'password' || field.getBoundingClientRect().height !== height ||
+        !visible(field) || sheet.getBoundingClientRect().bottom !== innerHeight) throw Error('Key field moved off the sheet');
+    openStep('back');
+    await Promise.resolve();
+    const grow = motion();
+    if (!grow || grow === shrink || Math.abs(topEdge()-mid) > 1) throw Error('Reversal jumped');
+    if (body.clientWidth !== fullWidth) throw Error('Temporary scrollbar squeezed the choice');
+    await grow.finished;
+    if (topEdge() !== start || document.activeElement.dataset.k !== 'Five' || !visible(document.activeElement)) {
+      throw Error('Lost the previous choice');
+    }
+  })()`);
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  assert.equal(await tab.evaluate(`(async () => {
+    openStep('Five');
+    await Promise.resolve();
+    const still = !sheet.getAnimations({subtree:true}).length && visible(document.activeElement);
+    openStep('back');
+    return still;
+  })()`), true);
+  await tab.send('Emulation.setEmulatedMedia',{features:[]});
   const y = await tab.evaluate('start + 10');
   const touch = (type, distance) => tab.send('Input.dispatchTouchEvent',{type,
     touchPoints:distance == null ? [] : [{id:1,x:195,y:y+distance}]});

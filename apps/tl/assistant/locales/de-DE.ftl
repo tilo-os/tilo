@@ -424,6 +424,7 @@ d-6eljjfks = Modelle verwalten
     .w-open-sign-in-page = Anmeldeseite öffnen
     .w-use-this-key = Diesen Schlüssel verwenden
     .w-choose-another-way = Anders einrichten
+    .w-resume = Fortsetzen
     .w-chatgpt = ChatGPT
     .w-github-copilot = GitHub Copilot
     .w-sign-in = Anmelden

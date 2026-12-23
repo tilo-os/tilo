@@ -4236,7 +4236,7 @@ view setup(p: models.ModelProviders, sign_in: State<Text>, close: Option<Action>
                                         provider.icon
                                     } else { .key },
                                     secondary: provider.endpoint,
-                                    value: "API key",
+                                    value: "Resume",
                                     disclosure: true,
                                     wrap_title: true,
                                 ) {
