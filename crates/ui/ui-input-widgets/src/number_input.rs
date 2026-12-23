@@ -1087,6 +1087,28 @@ mod tests {
     tilo_test_env::scenario! {
         fn a_number_input_parses_steps_commits_and_announces_its_value;
 
+        phase moving_the_unit_outside_a_field_preserves_uncommitted_digits;
+        {
+            use tilo_ui_base::component::Described;
+            let props = NumberInputProps {
+                suffix: Some("min".into()),
+                compact: true,
+                ..NumberInputProps::default()
+            };
+            let mut n = NumberInput::from_props("duration", props);
+            assert!(n.format_value().contains("min"));
+            n.set_focus(true);
+            n.field.set_text("27");
+            assert!(n.set_props(NumberInputProps {
+                compact: true,
+                ..NumberInputProps::default()
+            }));
+            assert_eq!(n.field.value(), "27");
+            n.set_focus(false);
+            assert_eq!(n.value(), 27.0);
+            assert_eq!(n.format_value(), "27");
+        }
+
         phase small_numeric_edits_and_steps_are_not_discarded;
         {
             let state = tilo_ui_base::LocalState::new(0.0);

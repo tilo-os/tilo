@@ -92,7 +92,7 @@ impl Described for NumberInput {
         input
     }
 
-    /// Its value changes in place; another range, step or shape is built again.
+    /// Keep a pending edit when a resize moves the unit into a visible label.
     fn set_props(&mut self, props: NumberInputProps) -> bool {
         if self.is_compact() != props.compact
             || self.range()
@@ -104,7 +104,15 @@ impl Described for NumberInput {
             return false;
         }
         self.set_enabled(props.enabled);
-        self.set_value(props.value.state.get());
+        self.accessible_name = props.label;
+        self.step = props.step.unwrap_or(1.0);
+        self.decimals =
+            usize::try_from(props.precision.unwrap_or_default().max(0)).unwrap_or_default();
+        self.suffix = props.suffix.unwrap_or_default();
+        let value = props.value.state.get();
+        if !self.is_editing() || self.value.total_cmp(&value).is_ne() {
+            self.set_value(value);
+        }
         true
     }
 }

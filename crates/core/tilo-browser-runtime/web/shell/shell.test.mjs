@@ -1454,7 +1454,13 @@ test('live clocks wake at the next visible change and stop when the last timer e
   assert.equal(refreshTimeWidgets(surface, 'en', 90000), null);
   assert.equal(reading.textContent, '0:00');
   assert.equal(ring.classList.urgent, false);
-  assert.ok(Number(ring['stroke-dashoffset']) > 210);
+  assert.equal(Number(ring['stroke-dashoffset']), 100);
+  assert.equal(ring['stroke-opacity'], '0');
+  timer.dataset.at = '120';
+  assert.equal(refreshTimeWidgets(surface, 'en', 90000), 1000);
+  assert.equal(Number(ring['stroke-dashoffset']), 50);
+  assert.equal(ring['stroke-opacity'], '1');
+  timer.dataset.at = '90';
   clocks.push({dataset: {zone: 'UTC'}, querySelector: () => ({})});
   assert.equal(refreshTimeWidgets(surface, 'en', 90000), 30000);
   timer.dataset.total = '0';

@@ -217,7 +217,9 @@ impl ProgressRingSize {
         let growth = f64::from(theme.text_growth());
         match self {
             Self::Small => f64::from(metrics.icon_lg),
-            Self::Regular => f64::from(metrics.min_pointer_target) * 3.0 * growth,
+            // A readout has no hit target. Touch mode enlarges its controls
+            // without pushing the dial into a different row.
+            Self::Regular => f64::from(metrics.icon_lg) * 4.0 * growth,
             Self::Large => f64::from(metrics.min_pointer_target) * 5.0 * growth,
         }
     }
@@ -1382,6 +1384,8 @@ mod tests {
         phase progress_ring_sizes_readouts_and_semantics;
         {
             let theme = Theme::dark();
+            let touch = theme.clone().for_pointer(tilo_ui_base::interaction::InteractionEnvironment::TOUCH);
+            assert_eq!(ProgressRingSize::Regular.diameter(&theme), ProgressRingSize::Regular.diameter(&touch));
             assert!(
                 ProgressRingSize::Small.diameter(&theme) < ProgressRingSize::Regular.diameter(&theme)
             );

@@ -749,14 +749,22 @@ fn reading_attrs(out: &mut String, label: Option<&str>, readout: Option<&str>) {
     }
 }
 
+impl ProgressRingSize {
+    /// Diameter and stroke in CSS pixels. A countdown turns into a progress
+    /// ring when paused, so the two must occupy exactly the same circle.
+    pub fn web_dimensions(self) -> (f64, f64) {
+        match self {
+            Self::Small => (24.0, 3.0),
+            Self::Regular => (96.0, 6.0),
+            Self::Large => (112.0, 7.0),
+        }
+    }
+}
+
 impl WebRender for ProgressRing {
     fn render_web(props: ProgressRingProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let frac = props.value.clamp(0.0, 1.0);
-        let (dim, stroke) = match props.size.unwrap_or_default() {
-            ProgressRingSize::Small => (24.0_f64, 3.0_f64),
-            ProgressRingSize::Regular => (96.0, 6.0),
-            ProgressRingSize::Large => (112.0, 7.0),
-        };
+        let (dim, stroke) = props.size.unwrap_or_default().web_dimensions();
         let r = (dim - stroke) / 2.0;
         let circ = 2.0 * std::f64::consts::PI * r;
         let dash = circ * frac;

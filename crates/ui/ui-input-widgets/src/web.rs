@@ -5,7 +5,6 @@ use std::fmt::Write as _;
 
 use tilo_ui_base::component::{WebRender, WebRenderCtx};
 use tilo_ui_base::page_css::escape;
-use tilo_ui_controls::widget::ProgressRingSize;
 
 use crate::{
     ClockProps, ColorPicker, ColorPickerProps, Countdown, CountdownProps, EnumField,
@@ -107,12 +106,9 @@ impl WebRender for Countdown {
             tilo_process_services::time::unix_now_i64(),
         );
         let formatted = tilo_ui_base::format::timecode(reading.secs);
-        let dim = match props.size.unwrap_or_default() {
-            ProgressRingSize::Small => 24,
-            ProgressRingSize::Regular => 96,
-            ProgressRingSize::Large => 112,
-        };
-        let circ = 2.0 * std::f64::consts::PI * 34.0;
+        let (dim, stroke) = props.size.unwrap_or_default().web_dimensions();
+        let center = dim / 2.0;
+        let radius = (dim - stroke) / 2.0;
         let _ = write!(
             out,
             "<div class=\"w-countdown\" role=\"timer\" data-at=\"{}\" data-total=\"{total:.1}\"",
@@ -121,13 +117,14 @@ impl WebRender for Countdown {
         ctx.write_key_attr(out);
         out.push('>');
         if let Some(fraction) = reading.fraction {
-            let offset = circ * (1.0 - fraction);
+            let offset = 100.0 * (1.0 - fraction);
+            let opacity = u8::from(fraction > 0.0);
             let _ = write!(
                 out,
-                "<svg class=\"w-countdown-ring\" viewBox=\"0 0 80 80\" width=\"{dim}\" height=\"{dim}\" aria-hidden=\"true\">\
-                 <circle cx=\"40\" cy=\"40\" r=\"34\" fill=\"none\" stroke=\"var(--tilo-border)\" stroke-width=\"5\"/>\
-                 <circle cx=\"40\" cy=\"40\" r=\"34\" fill=\"none\" stroke=\"var(--tilo-accent)\" stroke-width=\"5\" \
-                  stroke-dasharray=\"{circ:.2}\" stroke-dashoffset=\"{offset:.2}\" stroke-linecap=\"round\" transform=\"rotate(-90 40 40)\"/>\
+                "<svg class=\"w-countdown-ring\" viewBox=\"0 0 {dim} {dim}\" width=\"{dim}\" height=\"{dim}\" aria-hidden=\"true\">\
+                 <circle cx=\"{center}\" cy=\"{center}\" r=\"{radius}\" fill=\"none\" stroke=\"var(--tilo-value-track)\" stroke-width=\"{stroke}\"/>\
+                 <circle cx=\"{center}\" cy=\"{center}\" r=\"{radius}\" fill=\"none\" stroke=\"var(--tilo-value-fill)\" stroke-width=\"{stroke}\" \
+                  pathLength=\"100\" stroke-opacity=\"{opacity}\" stroke-dasharray=\"100\" stroke-dashoffset=\"{offset:.2}\" stroke-linecap=\"round\" transform=\"rotate(-90 {center} {center})\"/>\
                  </svg>"
             );
         }

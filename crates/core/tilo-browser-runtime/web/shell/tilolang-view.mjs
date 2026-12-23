@@ -1398,7 +1398,8 @@ export function refreshTimeWidgets(surface, locale, nowMs = Date.now()) {
       const ring = el.querySelector('.w-countdown-ring circle:last-child');
       if (ring) {
         const fraction = Math.min(1, seconds / total);
-        ring.setAttribute('stroke-dashoffset', (2 * Math.PI * 34 * (1 - fraction)).toFixed(2));
+        ring.setAttribute('stroke-dashoffset', (100 * (1 - fraction)).toFixed(2));
+        ring.setAttribute('stroke-opacity', seconds ? '1' : '0');
         ring.classList.toggle('urgent', total <= 60 && seconds > 0 && seconds <= 5);
       }
       if (seconds === 0) continue;

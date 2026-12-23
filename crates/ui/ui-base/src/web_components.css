@@ -2585,6 +2585,10 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-field-msg.tone-danger { color: var(--tilo-danger); }
 .w-number-wrap { display: inline-flex; align-items: center; gap: 6px; }
 .w-number-wrap .w-input { width: 96px; }
+.w-number-field { display: inline-flex; align-items: center; gap: 6px; }
+/* Keep the spoken name on the input when the row supplies its label. */
+.w-row > .w-text.role-label + .w-number-wrap.compact > .w-number-label { display: none; }
+.w-number-wrap.compact .w-input { width: 5em; }
 .w-input-suffix { font-size: 12px; color: var(--tilo-text-dim); }
 
 .w-checkbox, .w-radio {
@@ -7880,9 +7884,12 @@ dialog.w-emoji-pane {
 .w-countdown { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; position: relative; }
 .w-countdown:has(.w-countdown-ring) { display: inline-grid; justify-items: center; }
 .w-countdown-ring, .w-countdown-ring + .w-countdown-value { grid-area: 1 / 1; }
-.w-countdown-ring + .w-countdown-value { font-size: 16px; }
+.w-countdown-ring + .w-countdown-value { font-size: 14px; font-weight: 700; }
+.w-countdown-ring[width="112"] + .w-countdown-value { font-size: 21px; }
 .w-countdown-ring[width="24"] + .w-countdown-value { grid-area: auto; font-size: 12px; }
-.w-countdown-ring circle:last-child { transition: stroke-dashoffset var(--tilo-move) var(--tilo-settle), stroke var(--tilo-fade) var(--tilo-settle); }
+@media (prefers-reduced-motion: no-preference) {
+  .w-countdown-ring circle:last-child { transition: stroke-dashoffset var(--tilo-move) var(--tilo-settle), stroke var(--tilo-fade) var(--tilo-settle); }
+}
 .w-countdown-ring circle.urgent { stroke: var(--tilo-danger); }
 .w-countdown-value { font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .w-clock { display: inline-flex; flex-direction: column; gap: 2px; }
