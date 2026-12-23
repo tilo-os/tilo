@@ -1661,6 +1661,7 @@ function composeHistory(root, assistant) {
     // or add a second live region to the navigation row.
     const list = jump.parentElement.querySelector(':scope > .w-vlist[data-follow-end]:has(+ .w-history-jump)');
     const latest = jump.querySelector('[data-jump="latest"]');
+    if (latest?.querySelector('.tilo-glyph') && !latest.title) latest.title = latest.textContent.trim();
     const {rowStart, rowCount, rowTotal} = list.dataset;
     if (latest && (!rowTotal || Number(rowStart) + Number(rowCount) >= Number(rowTotal))) {
       const reply = list.lastElementChild;

@@ -3412,7 +3412,13 @@ button.w-change-mark {
         }
       }
       &::before { top: 0; margin-bottom: -12px; z-index: 1; }
-      &::after { bottom: 0; margin-top: -12px; background: linear-gradient(transparent, var(--tilo-ground)); }
+      /* Give the last clipped line room to dissolve above navigation. */
+      &::after {
+        bottom: 0;
+        height: 20px;
+        margin-top: -20px;
+        background: linear-gradient(transparent, var(--tilo-ground) 85%);
+      }
       @container scroll-state(scrollable: top) {
         &::before { opacity: 1; }
       }
@@ -3440,6 +3446,7 @@ button.w-change-mark {
     overflow-anchor: none;
   }
   & > .w-history-jump {
+    container: history-actions / inline-size;
     position: static;
     height: auto;
     align-items: center;
@@ -3792,6 +3799,20 @@ button.w-change-mark {
       transition: background-color var(--tilo-fade) ease, scale var(--tilo-fade) ease;
       &:active { scale: .985; }
     }
+  }
+}
+/* When both directions are available, preserve the unread label and
+   keep the return arrow round. Leave running steps and reviews intact. */
+@container history-actions (width < 400px) {
+  .w-conversation > .w-history-jump[data-show="unread latest"]:not(:has(.w-current-step))
+    > .w-btn[data-jump="latest"]:has(> .tilo-glyph) {
+    flex: none;
+    width: var(--jump-size);
+    font-size: 0;
+    gap: 0;
+    padding: 0;
+    border-inline: 3px solid transparent;
+    @media (forced-colors: active) { border: 1px solid ButtonText; }
   }
 }
 .w-conversation > .w-history-jump[data-show~="latest"]:has(.w-current-step)

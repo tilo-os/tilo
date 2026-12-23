@@ -11300,6 +11300,13 @@ test('conversation history keeps the reading position and offers unread and late
       const paired = fits('rtl') && fits('ltr') && jump() === 'unread latest' && box(latest).height >= 44 &&
         box(unread).right <= box(latest).left && box(latest).right <= box(pane).right &&
         box(latest).top >= box(pane).bottom;
+      // The two German destinations should share one line in a phone pane.
+      if (box(unread).height !== 44 || box(latest).width !== 44 || latest.title !== 'Zur neuesten Nachricht' ||
+          box(latest.querySelector('svg')).width < 14) throw Error('Crowded return controls');
+      const dock = rail.closest('.w-docked');
+      dock.style.width = '620px';
+      if (!fits('ltr') || box(latest).width <= 100) throw Error('Wide pane lost the return label');
+      dock.style.width = '320px';
       latest.focus({preventScroll:true});
       latest.click();
       await wait();
@@ -12244,12 +12251,12 @@ test('Assistant shows the current step on the way back to the live reply', async
       const fitted = height >= 44 && height === bounds.height && bounds.right <= 320 &&
         bounds.bottom <= draft.getBoundingClientRect().top && jump.scrollWidth <= jump.clientWidth;
       const current = jump.querySelector('.w-parallel-count')?.textContent === '+1' &&
-        jump.textContent.includes(title) && jump.textContent.includes('Zum Ende') &&
+        jump.title.includes(title) && jump.textContent.includes(title) && jump.textContent.includes('Zum Ende') &&
         !jump.querySelector('[role=status]') && !jump.getAnimations({subtree:true}).length;
       jump.focus();
       show('');
       await frame();
-      const done = document.activeElement === jump && jump.textContent === 'Zum Ende' && !jump.title;
+      const done = document.activeElement === jump && jump.textContent === 'Zum Ende' && jump.title === 'Zum Ende';
       show('Old step', 12);
       const paged = !jump.textContent.includes('Old step');
       show('Sending the update', 2, '<div style="min-height:360px">Details</div>');
