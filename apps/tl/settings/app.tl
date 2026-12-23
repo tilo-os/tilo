@@ -643,7 +643,7 @@ fn shown_wallpaper(wallpaper: device.Wallpaper) -> Text {
 /// One miniature desk, split at the window for the automatic day/night choice.
 /// Both halves use the person's actual themes. The active fixed mode also
 /// follows live colour overrides.
-template view theme_preview(a: settings.Appearance, caption: Text, index: Int) {
+view theme_preview(a: settings.Appearance, caption: Text, index: Int) {
     let automatic = index == 0
     let chosen = mode_index(a.mode) == index
     ui.Card(accessible_name: caption, selected: chosen, compact: true, preview: true) {
@@ -675,7 +675,7 @@ template view theme_preview(a: settings.Appearance, caption: Text, index: Int) {
     }
 }
 
-template view theme_art(a: settings.Appearance, index: Int, chosen: Bool) {
+view theme_art(a: settings.Appearance, index: Int, chosen: Bool) {
     let automatic = index == 0
     let light = if a.light_theme == "" { "tilo-light" } else { a.light_theme }
     let dark = if a.dark_theme == "" { "tilo-dark" } else { a.dark_theme }

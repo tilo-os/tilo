@@ -704,6 +704,10 @@ d-j6hm37ag = Invoice status
     .w-void = Storniert
     .w-due = Fällig
 
+d-s45bwmu6 = Designvorschau
+
+d-d2z6ymh6 = Designillustration
+
 d-azovfqdu = Appearance pane
     .w-look = Erscheinungsbild
     .w-mode = Modus
