@@ -416,8 +416,15 @@ impl PresenceCtx {
         if left >= preferred_w {
             candidates.push((left, rect.x0 - gap - preferred_w, rect.y0));
         }
-        if rect.y1 + gap + preferred_h <= bounds.y1 {
-            candidates.push((bounds.width(), rect.x0, rect.y1 + gap));
+        // Adjacent actions may share the only free side of a row. Leave a
+        // line below each earlier tag for a different person's status.
+        let mut below = rect.y1 + gap;
+        for _ in 0..=self.caret_tags.borrow().len() {
+            if below + preferred_h > bounds.y1 {
+                break;
+            }
+            candidates.push((bounds.width(), rect.x0, below));
+            below += preferred_h + gap;
         }
         if right > 0.0 {
             candidates.push((right, rect.x1 + gap, rect.y0));
@@ -440,6 +447,26 @@ impl PresenceCtx {
             let x = x.min(bounds.x1 - w).max(bounds.x0);
             let y = y.min(bounds.y1 - h).max(bounds.y0);
             let chip = Rect::new(x, y, x + w, y + h);
+            let scene_chip = ctx.transform.transform_rect_bbox(chip);
+            let mut taken = false;
+            for tag in self.caret_tags.borrow().iter() {
+                if tag.user == *user
+                    && tag.label == fitted
+                    // Right alignment at the window edge can leave a gap
+                    // between two short captions under neighbouring controls.
+                    && (super::tags_crowd(tag.rect, scene_chip)
+                        || (tag.rect.y0 < scene_chip.y1
+                            && scene_chip.y0 < tag.rect.y1
+                            && super::tag_gap(tag.rect, scene_chip) < scene_chip.width()))
+                    && !covers(chip)
+                {
+                    return;
+                }
+                taken |= super::overlaps(tag.rect, scene_chip);
+            }
+            if taken {
+                continue;
+            }
             if first.is_none() {
                 first = Some((chip, fitted.clone()));
             }
@@ -1953,6 +1980,7 @@ mod tests {
                 Rect::new(400.0, 60.0, 460.0, 90.0),
                 Rect::new(100.0, 60.0, 400.0, 90.0),
             ] {
+                presence.clear_caret_tags();
                 let mut scene = Scene::new();
                 let mut text = TextRenderer::new();
                 presence.draw_action_label_within(

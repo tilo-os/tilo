@@ -59,3 +59,30 @@ fn an_action_label_stands_clear_of_the_words_a_frame_shows() {
     }
     assert!(painted > 100, "the action label must actually be painted");
 }
+
+#[test]
+fn adjacent_queue_actions_share_a_status_and_leave_other_people_legible() {
+    let presence = PresenceCtx::empty();
+    let theme = Theme::dark();
+    let mut scene = Scene::new();
+    let mut text = TextRenderer::new();
+    let mut paint = PaintCtx::new(&mut scene, Affine::translate((10., 42.)), &mut text, &theme);
+    let viewport = Rect::new(0., 0., 300., 220.);
+    let row = Rect::new(16., 80., 232., 116.);
+    let remove = Rect::new(236., 82., 268., 114.);
+    let ink = [Rect::new(0., 0., 300., 116.)];
+    for (name, control) in [("Sam", row), ("Sam", remove), ("Max", remove)] {
+        presence.draw_action_label_within(
+            &mut paint,
+            &MemberId::person(name),
+            &format!("{name} working in Video"),
+            control,
+            viewport,
+            &ink,
+        );
+    }
+    let tags = presence.caret_tags();
+    assert_eq!(tags.len(), 2);
+    assert_ne!(tags[0].user, tags[1].user);
+    assert!(!super::overlaps(tags[0].rect, tags[1].rect));
+}
