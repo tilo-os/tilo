@@ -264,14 +264,8 @@
           }
         },
         {
-          "point": [
-            640,
-            340
-          ]
-        },
-        {
           "wait_for": {
-            "shown": "Pause"
+            "shown": "Bookmark this moment"
           }
         },
         {
@@ -385,20 +379,7 @@
           ]
         },
         {
-          "window_frames": true
-        },
-        {
-          "hover": {
-            "doing": "jump_to_bookmark"
-          }
-        },
-        {
-          "window_frames": true
-        },
-        {
-          "click": {
-            "doing": "jump_to_bookmark"
-          }
+          "click": "Sunset Timelapse.mp4"
         },
         {
           "count": {
@@ -407,14 +388,13 @@
           }
         },
         {
-          "point": [
-            640,
-            340
-          ]
+          "wait_for": {
+            "shown": "Bookmark this moment"
+          }
         },
         {
           "wait_for": {
-            "shown": "Pause"
+            "title": "Sunset Timelapse.mp4"
           }
         }
       ],
@@ -430,9 +410,19 @@
           }
         },
         {
-          "press": {
-            "in_window": "Playback"
-          }
+          "window_frames": true
+        },
+        {
+          "point": [
+            580,
+            380
+          ]
+        },
+        {
+          "window_frames": true
+        },
+        {
+          "click": "Playback"
         },
         {
           "scroll": {
@@ -484,35 +474,19 @@
           }
         },
         {
-          "point": [
-            640,
-            340
-          ]
-        },
-        {
           "wait_for": {
-            "shown": "Pause"
+            "title": "Subtitled.mkv"
           }
-        },
-        {
-          "must": [
-            "Subtitles"
-          ]
         },
         {
           "scroll": {
-            "dy": -400
+            "dy": -400,
+            "to": "Subtitles",
+            "fully": true
           }
         },
         {
-          "hover": "Subtitles"
-        },
-        {
-          "click_any": [
-            {
-              "prefix": "Subtitles"
-            }
-          ]
+          "click": "Subtitles"
         },
         {
           "must": [
@@ -523,6 +497,11 @@
           "press_any": [
             "Off"
           ]
+        },
+        {
+          "scroll": {
+            "dy": 400
+          }
         }
       ]
     },
@@ -648,14 +627,8 @@
           }
         },
         {
-          "point": [
-            680,
-            360
-          ]
-        },
-        {
           "wait_for": {
-            "shown": "Pause"
+            "title": "Chaptered.mkv"
           }
         },
         {
@@ -666,7 +639,8 @@
         {
           "scroll": {
             "dy": -400,
-            "to": "The market"
+            "to": "The market",
+            "fully": true
           }
         },
         {

@@ -5641,7 +5641,8 @@ class Walk:
         `{"dy": -400}` turns the page down, as a wheel does, and `{"dy": 400, "at": "Appearance"}`
         turns it back up over that row. With `"to": "Add email"` it turns by `dy` a turn at a
         time until that control shows where a person can point at it, turning the other way at
-        the list's end. Without `"to"` it turns once, and `"from_out_of_view"` names a control
+        the list's end. "fully" waits for the whole height, including the input under a caption.
+        Without `"to"` it turns once, and `"from_out_of_view"` names a control
         that must be listed showing nothing after the turn, read once that window has drawn it."""
         app = value.get("app", self.v.get("id"))
 
@@ -5658,9 +5659,14 @@ class Walk:
         dy = float(value["dy"])
         at = value.get("at")
         to = value.get("to")
+
+        def visible(target):
+            return drawn(target) and (not value.get("fully")
+                                      or target["shown"][3] >= target["rect"][3] - 0.5)
+
         # A control already where a person points at it is not scrolled to: the list it stands in
         # may show it at either end, and the row the wheel turns over may then be off screen.
-        if to is not None and (found := control(self.session, to)) is not None and drawn(found):
+        if to is not None and (found := control(self.session, to)) is not None and visible(found):
             return {"scrolled_to": to, "turns": 0, "at": at, "rect": found["shown"]}
         over = until_shown(f"the control {at!r}", lambda: control(self.session, at)) if at else None
         shown = over.get("shown") if over is not None and drawn(over) else None
@@ -5702,9 +5708,9 @@ class Walk:
 
         for turns in range(40):
             found = control(self.session, to)
-            if found is not None and drawn(found):
+            if found is not None and visible(found):
                 stood = settled()
-                if stood is not None and drawn(stood):
+                if stood is not None and visible(stood):
                     return {"scrolled_to": to, "turns": turns, "at": at, "rect": stood["shown"]}
             frames = (window() or {}).get("frames", self.session.presented_frames())
             self.session.control({"op": "scroll", "x": x, "y": y, "dy": dy})
