@@ -126,8 +126,8 @@
       "ops": [
         {
           "point": [
-            640,
-            340
+            1040,
+            650
           ]
         },
         {
@@ -153,8 +153,8 @@
       "ops": [
         {
           "point": [
-            640,
-            340
+            940,
+            650
           ]
         },
         {
@@ -385,7 +385,20 @@
           ]
         },
         {
-          "click": "Sunset Timelapse.mp4"
+          "window_frames": true
+        },
+        {
+          "hover": {
+            "doing": "jump_to_bookmark"
+          }
+        },
+        {
+          "window_frames": true
+        },
+        {
+          "click": {
+            "doing": "jump_to_bookmark"
+          }
         },
         {
           "count": {
@@ -482,20 +495,17 @@
           }
         },
         {
+          "must": [
+            "Subtitles"
+          ]
+        },
+        {
           "scroll": {
             "dy": -400
           }
         },
         {
-          "press": {
-            "in_window": "Playback"
-          }
-        },
-        {
-          "scroll": {
-            "dy": -400,
-            "to": "Repeat the video"
-          }
+          "hover": "Subtitles"
         },
         {
           "click_any": [
@@ -522,8 +532,8 @@
       "ops": [
         {
           "point": [
-            640,
-            340
+            990,
+            420
           ]
         },
         {
@@ -586,8 +596,8 @@
       "ops": [
         {
           "point": [
-            640,
-            340
+            1010,
+            420
           ]
         },
         {
@@ -639,13 +649,18 @@
         },
         {
           "point": [
-            640,
-            340
+            680,
+            360
           ]
         },
         {
           "wait_for": {
             "shown": "Pause"
+          }
+        },
+        {
+          "scroll": {
+            "dy": -400
           }
         },
         {
