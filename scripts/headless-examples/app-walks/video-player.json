@@ -389,7 +389,7 @@
         },
         {
           "count": {
-            "see": "Delete timestamp annotation",
+            "see": "Shared",
             "is": 0
           }
         },
@@ -417,7 +417,9 @@
           }
         },
         {
-          "click": "Playback"
+          "press": {
+            "in_window": "Playback"
+          }
         },
         {
           "scroll": {
@@ -485,7 +487,9 @@
           }
         },
         {
-          "click": "Playback"
+          "press": {
+            "in_window": "Playback"
+          }
         },
         {
           "scroll": {
@@ -646,7 +650,8 @@
         },
         {
           "scroll": {
-            "dy": -400
+            "dy": -400,
+            "to": "The market"
           }
         },
         {

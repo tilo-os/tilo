@@ -272,12 +272,14 @@ destructive action clear_recent(r: Recents) (
 
 /// Remembers the audio tracks, subtitles and chapters the player found in `c`, so the person
 /// can choose among them and the scrubber marks where a chapter begins.
+/// Each event supplies one list. Read the other lists at action time, since the
+/// player can report several tracks before the view has drawn another frame.
 action found_tracks(
     c: Clip,
-    audio: List<Text>,
-    subtitles: List<Text>,
-    chapters: List<Text>,
-    times: List<Float>,
+    audio: List<Text> = c.audio_tracks,
+    subtitles: List<Text> = c.subtitle_tracks,
+    chapters: List<Text> = c.chapters,
+    times: List<Float> = c.chapter_times,
 ) (label: "Found the video's tracks") {
     c.audio_tracks = audio
     c.subtitle_tracks = subtitles
@@ -583,13 +585,20 @@ view video(c: Clip) {
                                 row(gap: .tight, align: .center) {
                                     ui.ListRow(
                                         title: if b.text == "" { b.clip.title } else { b.text },
-                                        secondary: "{b.clip.title} · {clock_text(b.at)}",
+                                        secondary: if b.text == "" { "" } else { b.clip.title },
+                                        value: clock_text(b.at),
                                         icon: .bookmark,
                                         fill,
                                     ) {
                                         on activate: {
                                             set(sheet, false)
-                                            jump_to_bookmark(lib, b).then(open(b.clip))
+                                            if b.clip == c {
+                                                set(jump, b.at)
+                                                set(jump_seq, jump_seq + 1)
+                                                jump_to_bookmark(lib, b)
+                                            } else {
+                                                jump_to_bookmark(lib, b).then(open(b.clip))
+                                            }
                                         }
                                     }
                                     ui.Button(
@@ -664,34 +673,13 @@ view video(c: Clip) {
                                 on progress(share: Float): record_progress(lib, c, share)
                                 on length(seconds: Float): playback.set_length(p, seconds)
                                 on seek(place: Float): playback.seek(p, place)
-                                on audio_tracks(labels: List<Text>): found_tracks(
-                                    c,
-                                    audio: labels,
-                                    subtitles: c.subtitle_tracks,
-                                    chapters: c.chapters,
-                                    times: c.chapter_times,
-                                )
+                                on audio_tracks(labels: List<Text>): found_tracks(c, audio: labels)
                                 on subtitle_tracks(labels: List<Text>): found_tracks(
                                     c,
-                                    audio: c.audio_tracks,
                                     subtitles: labels,
-                                    chapters: c.chapters,
-                                    times: c.chapter_times,
                                 )
-                                on chapters(labels: List<Text>): found_tracks(
-                                    c,
-                                    audio: c.audio_tracks,
-                                    subtitles: c.subtitle_tracks,
-                                    chapters: labels,
-                                    times: c.chapter_times,
-                                )
-                                on chapter_times(times: List<Float>): found_tracks(
-                                    c,
-                                    audio: c.audio_tracks,
-                                    subtitles: c.subtitle_tracks,
-                                    chapters: c.chapters,
-                                    times: times,
-                                )
+                                on chapters(labels: List<Text>): found_tracks(c, chapters: labels)
+                                on chapter_times(times: List<Float>): found_tracks(c, times: times)
                                 on fail(what: Text, at: Float): set(
                                     trouble,
                                     "Stopped after {at.max(0.0).to_int()} seconds: {what}",
