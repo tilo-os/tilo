@@ -1247,14 +1247,34 @@ fn local_archive_review_uses_the_expanded_file_and_never_offers_installation() {
     settle(&mut host);
     assert!(host.state().source.is_none());
 
+    // A compressed file can lose its suffix in transit. Never offer to
+    // write the packed bytes, even after one layer of a nested archive.
+    let path = dir.path().join("Tilo test.img");
+    let nested = compress_to_vec(archive.as_slice(), CompressionLevel::Fastest);
+    std::fs::write(&path, nested).unwrap();
+    host.with_widget::<ImagerApp, _>(|app| {
+        app.apply_command(Command::Dropped(vec![path.clone()]));
+    })
+    .unwrap();
+    settle(&mut host);
+    assert!(host.state().source.is_none());
+    assert!(host.surface_mut::<ImagerApp>().status_is_error);
+
+    std::fs::write(&path, &archive).unwrap();
+    assert!(crate::backend::probe::inspect_source(&path).is_none());
     host.with_widget::<ImagerApp, _>(|app| {
         app.take_chosen_image(Some(chosen_handle(&path))).unwrap();
+        assert!(!app.can_advance(Step::Source));
     })
     .unwrap();
     settle(&mut host);
     let source = host.state().source.unwrap();
     assert_eq!(source.size, disk.len() as u64);
-    assert_eq!(source.name, "Tilo test.img.zst");
+    assert_eq!(source.name, "Tilo test.img");
+    assert_eq!(source.kind, SourceKind::ZstdImage);
+    let mut restored = ImagerApp::new();
+    present(&mut restored, &document(&host.state()));
+    assert!(!restored.can_advance(Step::Source));
     assert!(!source.installable);
     assert!(source.expected_sha256.is_none());
     std::fs::write(&path, b"replaced").unwrap();

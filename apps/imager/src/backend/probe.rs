@@ -393,26 +393,56 @@ pub(crate) fn open_image(path: &Path) -> Option<std::fs::File> {
 /// descriptor is what the host handed it, so a sandboxed app reads the chosen image without a
 /// path its own kernel could resolve.
 pub fn inspect_source_file(file: &mut std::fs::File, path: &Path) -> Option<Source> {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
+    match inspect_local_image(file, path)? {
+        LocalImage::Disk(source) => Some(source),
+        LocalImage::Archive => None,
+    }
+}
 
-    // Local files have no release-catalog provenance, so even a Tilo-looking name is write-only.
-    let looks_like_image = matches!(ext.as_str(), "iso" | "img" | "raw" | "bin" | "dd");
-    if !looks_like_image {
+pub(crate) enum LocalImage {
+    Disk(Source),
+    Archive,
+}
+
+// Read only the granted descriptor. A download can lose its .zst suffix.
+// Skippable frames also belong to the decoder, never to the raw writer.
+pub(crate) fn starts_with_zstd(file: &mut std::fs::File) -> std::io::Result<bool> {
+    use std::io::{Read, Seek};
+
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.len() == 0 {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    file.rewind()?;
+    if meta.len() < 4 {
+        return Ok(false);
+    }
+    let mut header = [0; 4];
+    file.read_exact(&mut header)?;
+    file.rewind()?;
+    Ok(matches!(
+        u32::from_le_bytes(header),
+        0xfd2f_b528 | 0x184d_2a50..=0x184d_2a5f
+    ))
+}
+
+pub(crate) fn inspect_local_image(file: &mut std::fs::File, path: &Path) -> Option<LocalImage> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    let archive = crate::model::is_image_archive(path);
+    if !archive && !matches!(ext.as_str(), "iso" | "img" | "raw" | "bin" | "dd") {
         return None;
     }
-
-    let source = inspect_expanded_file(file, path)?;
+    if starts_with_zstd(file).ok()? || archive {
+        return Some(LocalImage::Archive);
+    }
+    let source = inspect_disk(file, path, SourceKind::IsoFile)?;
     // An external unpacker can leave a partial disk behind. Apply the same
     // check as the built-in decoder, on the descriptor the chooser granted.
     // Optical images can carry hybrid partition maps for USB boot.
     if ext != "iso" {
         check_image_gpt(file, source.size).ok()?;
     }
-    Some(source)
+    Some(LocalImage::Disk(source))
 }
 
 /// An archive can end between two valid zstd frames and still be missing
@@ -501,14 +531,14 @@ pub(crate) fn check_image_gpt(file: &mut std::fs::File, size: u64) -> std::io::R
 /// Inspect raw bytes, including a temporary file after decompression. The
 /// chooser reference may name an archive, so it is never opened here.
 pub(crate) fn inspect_expanded_file(file: &mut std::fs::File, path: &Path) -> Option<Source> {
-    let meta = file.metadata().ok()?;
-    if !meta.is_file() {
+    if starts_with_zstd(file).ok()? {
         return None;
     }
-    let size = meta.len();
-    if size == 0 {
-        return None;
-    }
+    inspect_disk(file, path, SourceKind::ZstdImage)
+}
+
+fn inspect_disk(file: &mut std::fs::File, path: &Path, kind: SourceKind) -> Option<Source> {
+    let size = file.metadata().ok()?.len();
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -524,7 +554,7 @@ pub(crate) fn inspect_expanded_file(file: &mut std::fs::File, path: &Path) -> Op
         });
 
     Some(Source {
-        kind: SourceKind::IsoFile,
+        kind,
         path: path.to_string_lossy().to_string(),
         name,
         size,

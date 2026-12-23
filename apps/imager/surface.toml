@@ -51,7 +51,7 @@ fields = [
 id = "select-source"
 kind = "undoable"
 params = [
-  { name = "source", type = { named = "Source" }, required = true, schema = { type = "object", additionalProperties = false, properties = { path = { type = "string" }, name = { type = "string" }, expected_sha256 = { type = ["string", "null"] }, identity = { type = ["object", "null"], additionalProperties = false, properties = { file = { type = "integer", minimum = 0 }, volume = { type = "integer", minimum = 0 } }, required = ["volume", "file"] }, installable = { type = "boolean" }, kind = { oneOf = [{ type = "string", const = "IsoFile" }, { type = "string", const = "TiloImage" }] }, label = { type = "string" }, size = { type = "integer", minimum = 0 } }, required = ["kind", "path", "name", "size", "label", "installable"] } },
+  { name = "source", type = { named = "Source" }, required = true, schema = { type = "object", additionalProperties = false, properties = { path = { type = "string" }, name = { type = "string" }, expected_sha256 = { type = ["string", "null"] }, identity = { type = ["object", "null"], additionalProperties = false, properties = { file = { type = "integer", minimum = 0 }, volume = { type = "integer", minimum = 0 } }, required = ["volume", "file"] }, installable = { type = "boolean" }, kind = { oneOf = [{ type = "string", const = "IsoFile" }, { type = "string", const = "TiloImage" }, { type = "string", const = "ZstdImage" }] }, label = { type = "string" }, size = { type = "integer", minimum = 0 } }, required = ["kind", "path", "name", "size", "label", "installable"] } },
 ]
 
 [[resources.verbs]]
@@ -133,6 +133,7 @@ name = "SourceKind"
 cases = [
   { name = "IsoFile" },
   { name = "TiloImage" },
+  { name = "ZstdImage" },
 ]
 
 [[resources.types]]

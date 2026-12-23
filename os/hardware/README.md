@@ -32,10 +32,14 @@ t build --locked --profile lounge-local -p imager --bin imager
 ./target/lounge-local/imager
 ```
 
-Choose **Browse** and open the `.img.zst` file. Imager unpacks a temporary
-copy on this computer before you choose a drive. Allow up to 16 GiB for a
-board image or 64 GiB for a laptop image. Cancelling here leaves the drive
-untouched. Check the expanded size, drive model and capacity before confirming.
+Choose **Browse** and open the `.img.zst` file. Select just the image, leaving
+`SHA256SUMS` out. Imager recognizes Zstandard even if the download lost
+its `.zst` suffix. It unpacks a temporary copy on this computer before
+you choose a drive. Allow up to 16 GiB for a board image or 64 GiB for a
+laptop image. Cancelling here leaves the drive untouched.
+
+Check the expanded size, drive model and capacity before confirming.
+If you change the image, choose the destination again.
 **Writing erases the entire destination.**
 
 Local images can only be written as supplied. Opening one does not enable
