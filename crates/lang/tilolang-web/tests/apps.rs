@@ -4004,6 +4004,52 @@ fn nav_item<'a>(answer: &'a Json, title: &str) -> &'a str {
 }
 
 #[test]
+fn mail_swipes_the_chosen_conversation_without_opening_it() {
+    let initial = open(
+        &files_json(&app_files()),
+        "apps/tl/mail",
+        r#"{"scenario":"a mailbox on its own","width":390,"height":800}"#,
+    );
+    let h = handle(&initial);
+    let check = |page: &Json, subject: &str, action: &str| {
+        let row = page["body"]
+            .as_str()
+            .expect("mail")
+            .split(r#"class="w-list-item""#)
+            .skip(1)
+            .find(|item| item.contains(subject))
+            .expect("conversation");
+        let resource = row
+            .split_once("data-resource=\"")
+            .expect("thread")
+            .1
+            .split('"')
+            .next()
+            .expect("id");
+        let cue = row
+            .split_once(r#"data-swipe="trailing""#)
+            .expect("swipe action")
+            .1
+            .split('>')
+            .next()
+            .expect("tag");
+        let result = fire(h, cue);
+        let pressed = result["pressed"].as_array().expect("call");
+        assert_eq!(pressed.len(), 1);
+        assert_eq!(pressed[0]["action"], action);
+        assert_eq!(
+            pressed[0]["resource"],
+            format!("tl:so.tilo.mail:{resource}")
+        );
+        assert_eq!(pressed[0]["opens"], false);
+    };
+    check(&initial, "Your lease renewal", "archive");
+    let archive = fire(h, nav_item(&initial, "Archive"));
+    check(&archive, "North Studio", "to_inbox");
+    assert!(tilolang_web::app_close(h));
+}
+
+#[test]
 fn mail_activates_only_a_thread_in_the_live_inbox() {
     let initial = open(
         &files_json(&app_files()),

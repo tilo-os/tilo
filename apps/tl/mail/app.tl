@@ -2865,6 +2865,7 @@ view thread_row(t: Thread) {
 /// A conversation's item in the list: its row, and the preview of its newest message, which
 /// shows what it says without opening the conversation, so reading it marks nothing read.
 view thread_item(t: Thread) {
+    let in_inbox = t.boxes.any(b -> b == "inbox")
     thread_row(t)
     // What a person does with the conversation without opening it: the everyday presses on hover,
     // and the whole set in its menu, as a row of a mail list offers them.
@@ -2877,8 +2878,14 @@ view thread_item(t: Thread) {
         ) {
             on press: flag(t, not t.flagged)
         }
-        ui.Button("Archive", icon: .archive, icon_only: true) {
-            on press: archive(t)
+        if in_inbox {
+            ui.Button("Archive", icon: .archive, icon_only: true) {
+                on press: archive(t)
+            }
+        } else {
+            ui.Button("Move to inbox", icon: .inbox, icon_only: true) {
+                on press: to_inbox(t)
+            }
         }
         ui.Button("Delete", icon: .trash, icon_only: true) {
             on press: delete(t)
@@ -2889,10 +2896,20 @@ view thread_item(t: Thread) {
             }
         }
     }
-    ui.Swipe {
-        trailing: {
-            ui.SwipeAction("Archive", icon: .archive) {
-                on swipe: archive(t)
+    if in_inbox {
+        ui.Swipe {
+            trailing: {
+                ui.SwipeAction("Archive", icon: .archive) {
+                    on swipe: archive(t)
+                }
+            }
+        }
+    } else {
+        ui.Swipe {
+            trailing: {
+                ui.SwipeAction("Move to inbox", icon: .inbox) {
+                    on swipe: to_inbox(t)
+                }
             }
         }
     }
@@ -2922,7 +2939,7 @@ view thread_item(t: Thread) {
         ui.MenuItem(if t.flagged { "Unflag" } else { "Flag" }, icon: .flag) {
             on choose: flag(t, not t.flagged)
         }
-        if t.boxes.any(b -> b == "inbox") {
+        if in_inbox {
             ui.MenuItem("Archive", icon: .archive) {
                 on choose: archive(t)
             }
