@@ -360,3 +360,76 @@ fn cancelling_before_lift_disarms_the_button_and_the_next_click_still_works() {
     host.click_at(at.x, at.y);
     assert_eq!(clicks.get(), 1);
 }
+
+#[test]
+fn the_lifted_shortcut_follows_the_grab_and_its_neighbours_return_on_escape() {
+    use tilo_ui_app::widget::arrange::Row as Shelf;
+    for (axis, reduced) in [
+        (RunAxis::Horizontal, false),
+        (RunAxis::Vertical, false),
+        (RunAxis::Horizontal, true),
+        (RunAxis::Vertical, true),
+    ] {
+        let mut host = Driver::for_root(
+            tilo_ui_app::State::new(),
+            run().axis(axis),
+            (420, 420),
+            Theme::light().with_reduce_motion(reduced),
+        );
+        let drawn = |driver: &mut Driver| {
+            driver
+                .widget_mut::<Shelf>()
+                .expect("shelf")
+                .drawn(frame_now())
+        };
+        let rest = drawn(&mut host);
+        let grab = rest[0].rect.center() + Vec2::new(7., 2.);
+        let end = rest[2].rect.center() + Vec2::new(12., 6.);
+        host.press_and_hold_at(grab.x, grab.y);
+        host.hover_at(end.x, end.y);
+        let crossing = drawn(&mut host);
+        assert_eq!(crossing[0].rect, rest[0].rect + (end - grab));
+        if reduced {
+            assert_eq!(crossing[1].rect, rest[0].rect);
+        }
+        assert!(host.wait_until(Duration::from_secs(2), |d| d.next_frame().is_none()));
+        let held = drawn(&mut host);
+        assert_eq!(held[0].rect, crossing[0].rect);
+        assert_eq!(held[1].rect, rest[0].rect);
+        assert_eq!(held[2].rect, rest[1].rect);
+        assert_eq!(held[3].rect, rest[3].rect);
+        host.key("Escape");
+        host.release_here();
+        assert!(host.wait_until(Duration::from_secs(2), |d| d.next_frame().is_none()));
+        assert_eq!(drawn(&mut host), rest);
+        assert!(host.root_mut::<DragRun>().take_drops().is_empty());
+    }
+}
+
+#[test]
+fn a_shortcut_under_a_drag_does_not_announce_itself() {
+    let button = |name| {
+        let mut pin = item(name, 48.);
+        pin.view = Box::new(Button::icon_only(name, Icon::Mail, name));
+        pin
+    };
+    let mut host = harness(
+        DragRun::new("dock")
+            .push(button("Notes"))
+            .push(button("Mail")),
+    );
+    let rects = host.root::<DragRun>().item_rects_for_tests();
+    let a = rects[0].center();
+    let b = rects[1].center();
+    host.hover_at(b.x, b.y);
+    assert!(host.wait_until(Duration::from_secs(2), |d| d.drawn_tooltip().is_some()));
+    host.press_and_hold_at(a.x, a.y);
+    host.hover_at(b.x, b.y);
+    assert!(host.wait_until(Duration::from_secs(2), |d| d.next_frame().is_none()));
+    assert!(host.drawn_tooltip().is_none());
+    host.send(&WindowEvent::Focused(false));
+    host.send(&WindowEvent::Focused(true));
+    assert!(!host.root::<DragRun>().is_lifting());
+    host.hover_at(a.x, a.y);
+    assert!(host.wait_until(Duration::from_secs(2), |d| d.drawn_tooltip().is_some()));
+}

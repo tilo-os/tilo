@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use taffy::{NodeId, Style, TaffyTree};
 use vello::Scene;
-use vello::kurbo::{Affine, Point, Rect, RoundedRect, Stroke};
+use vello::kurbo::{Affine, Point, Rect, RoundedRect, Stroke, Vec2};
 use vello::peniko::Fill;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
@@ -261,18 +261,53 @@ impl DragRun {
         self
     }
 
-    /// Take the items of a run whose keys stay, in place: what each item says about itself
-    /// changes where it stands, and its view changes where it stands, so the run keeps what
-    /// those views hold (a menu a person opened on the bar) rather than being built again.
-    /// `false` when these are other items: one key other, or another order.
+    /// Keep each shortcut's view, including its hover and press state, when
+    /// the app returns a new order. A different set or grouping needs a build.
     pub(crate) fn take_items(&mut self, items: Vec<RunItem>) -> bool {
-        if items.len() != self.keys.len()
-            || items
-                .iter()
-                .zip(&self.keys)
-                .any(|(item, keys)| item.key != keys.key)
-        {
+        if items.len() != self.keys.len() {
             return false;
+        }
+        if items
+            .iter()
+            .zip(&self.keys)
+            .any(|(item, keys)| item.key != keys.key || item.group != keys.group)
+        {
+            if self.nested
+                || self.is_list()
+                || self.lift.is_some()
+                || self.keys.iter().any(|k| k.group != RunGroup::Leading)
+                || items.iter().any(|k| k.group != RunGroup::Leading)
+            {
+                return false;
+            }
+            let mut order: Vec<_> = self.keys.iter().map(|k| k.key.as_str()).collect();
+            let mut moves = Vec::new();
+            for (to, item) in items.iter().enumerate() {
+                if order[to] == item.key {
+                    continue;
+                }
+                let Some(delta) = order[to..].iter().position(|key| *key == item.key) else {
+                    return false;
+                };
+                let from = to + delta;
+                let moved = order.remove(from);
+                order.insert(to, moved);
+                moves.push((from, to));
+            }
+            if let Some(held) = &mut self.items {
+                let Some(row) = held.as_any_mut().and_then(|w| w.downcast_mut::<FlexRow>()) else {
+                    return false;
+                };
+                for (from, to) in moves {
+                    row.move_part(from, to);
+                }
+            } else {
+                for (from, to) in moves {
+                    let view = self.views.remove(from);
+                    self.views.insert(to, view);
+                }
+            }
+            self.dirty = true;
         }
         // An item an update did not build a view for is no item whose body goes: the update read
         // the props in place, so the view kept from the build is the one it stands with. A run
@@ -705,10 +740,87 @@ impl DragRun {
             .reduce(|band, rect| band.union(rect))
     }
 
-    fn item_at(&self, point: Point) -> Option<usize> {
+    fn loose(&self) -> bool {
+        !self.nested && !self.is_list()
+    }
+
+    fn item_at(&self, point: Point) -> Option<(usize, Rect)> {
+        if self.loose()
+            && let Some(row) = self
+                .items
+                .as_ref()
+                .and_then(|w| w.as_any())
+                .and_then(|w| w.downcast_ref::<FlexRow>())
+        {
+            return row
+                .pressed_part(point)
+                .filter(|(index, _)| *index < self.keys.len());
+        }
         self.item_rects()
             .into_iter()
-            .position(|rect| rect.width() > 0.0 && rect.contains(point))
+            .enumerate()
+            .find(|(_, rect)| rect.width() > 0.0 && rect.contains(point))
+    }
+
+    fn loose_row_mut(&mut self) -> Option<&mut FlexRow> {
+        if !self.loose() {
+            return None;
+        }
+        self.items.as_mut()?.as_any_mut()?.downcast_mut::<FlexRow>()
+    }
+
+    fn preview(&mut self) {
+        if !self.loose() {
+            return;
+        }
+        let Some(lift) = self.lift.as_ref().filter(|lift| lift.active) else {
+            return;
+        };
+        let Some(from) = self.index_of(&lift.key) else {
+            return;
+        };
+        let rects = self.item_rects();
+        let Some(rect) = rects.get(from) else { return };
+        let to = self
+            .landing
+            .as_ref()
+            .and_then(|l| usize::try_from(l.at).ok())
+            .unwrap_or(from);
+        let mut shifts = vec![Vec2::ZERO; rects.len()];
+        shifts[from] = self.cursor - lift.grab - rect.origin().to_vec2();
+        // The space to borrow is the lifted view's pitch, not the
+        // neighbour's width. Preserve ragged shortcuts and the theme gap.
+        if to != from && to < rects.len() {
+            let next = if to > from { from + 1 } else { from - 1 };
+            let by = match self.axis {
+                RunAxis::Horizontal => {
+                    let dx = if rects[next].x0 > rect.x0 {
+                        rect.x0 - rects[next].x0
+                    } else {
+                        rect.x1 - rects[next].x1
+                    };
+                    Vec2::new(dx, 0.0)
+                }
+                RunAxis::Vertical => {
+                    let dy = if next > from {
+                        rect.y0 - rects[next].y0
+                    } else {
+                        rect.y1 - rects[next].y1
+                    };
+                    Vec2::new(0.0, dy)
+                }
+            };
+            shifts[next.min(to)..=next.max(to)].fill(by);
+        }
+        if let Some(row) = self.loose_row_mut() {
+            row.preview_move(from, &shifts);
+        }
+    }
+
+    fn end_preview(&mut self) {
+        if let Some(row) = self.loose_row_mut() {
+            row.end_preview();
+        }
     }
 
     /// The item a pointer at `point` lands before, or `None` when it is off
@@ -819,13 +931,10 @@ impl DragRun {
     }
 
     fn press(&mut self, point: Point) -> bool {
-        let Some(at) = self.item_at(point) else {
+        let Some((at, rect)) = self.item_at(point) else {
             return false;
         };
-        let (Some(keys), Some(rect)) = (self.keys.get(at), self.item_rects().get(at).copied())
-        else {
-            return false;
-        };
+        let keys = &self.keys[at];
         self.lift = Some(Lift {
             key: keys.key.clone(),
             rect,
@@ -855,6 +964,7 @@ impl DragRun {
             .find(|keys| keys.key == key)
             .map_or_else(String::new, |keys| keys.label.clone());
         self.landing = self.target_at(point, Some(&key));
+        self.preview();
         self.dirty = true;
         crate::widget::drag_bus::publish(crate::widget::drag_bus::InFlight {
             source: self.id.clone(),
@@ -866,6 +976,7 @@ impl DragRun {
     }
 
     fn cancel(&mut self) {
+        self.end_preview();
         if self.is_lifting() {
             crate::widget::drag_bus::end(None);
         }
@@ -880,6 +991,7 @@ impl DragRun {
         let Some(lift) = self.lift.take() else {
             return (None, false);
         };
+        self.end_preview();
         let landing = self.landing.take();
         self.dirty = true;
         if !lift.active {
@@ -924,6 +1036,9 @@ impl DragRun {
     }
 
     fn paint(&self, scene: &mut Scene, transform: Affine, _text: &mut TextRenderer, theme: &Theme) {
+        if self.loose() && self.is_lifting() {
+            return;
+        }
         let colors = &theme.tokens.colors.intent;
         let radius = f64::from(theme.tokens.radii.control);
         let line_px = f64::from(theme.tokens.metrics.drag_line_px).max(1.0);
@@ -1065,6 +1180,10 @@ impl Widget for DragRun {
     fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
         if let Some(items) = &mut self.items {
             Widget::apply_layout(&mut **items, taffy, node, origin);
+        }
+        // Magnification can settle while the pointer stands still.
+        if self.is_lifting() {
+            self.preview();
         }
     }
 

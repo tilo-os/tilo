@@ -111,7 +111,9 @@ impl App {
     }
 
     pub(crate) fn pointer_hovers(&self) -> bool {
-        self.input.interaction.supports_hover()
+        // Dragging across a stationary control must not bring its
+        // tooltip up over the item being carried.
+        self.input.pointer.buttons == 0 && self.input.interaction.supports_hover()
     }
 
     pub(crate) fn adopted_layout_mut(&mut self) -> &mut crate::retained_widgets::Adopted {

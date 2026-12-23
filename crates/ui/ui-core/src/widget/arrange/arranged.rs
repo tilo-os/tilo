@@ -380,6 +380,23 @@ impl<L: Layout> Arranged<L> {
         drawn
     }
 
+    pub(crate) fn preview_move(&mut self, held: usize, shifts: &[Vec2]) {
+        let Some(part) = self.parts.get(held) else {
+            return;
+        };
+        self.motions.preview(
+            part.key,
+            self.parts
+                .iter()
+                .zip(shifts)
+                .map(|(part, by)| (part.key, *by)),
+        );
+    }
+
+    pub(crate) fn end_preview(&mut self) {
+        self.motions.release();
+    }
+
     /// Where this container stands, as the offset its parts' places are kept from.
     fn origin(&self) -> Vec2 {
         self.rect.origin().to_vec2()
@@ -408,6 +425,13 @@ impl<L: Layout> Arranged<L> {
             let places = self.places();
             self.motions.before_change(places.into_iter());
         }
+    }
+
+    /// A drag starts in the same painted box that received the press.
+    pub(crate) fn pressed_part(&self, point: Point) -> Option<(usize, Rect)> {
+        let (part, local) = self.drawn_at(point, tilo_ui_base::motion::frame_now())?;
+        let index = self.parts.iter().position(|p| p.key == part.key)?;
+        Some((index, part.element.get_rect() + (point - local)))
     }
 
     // A new control can fade in beneath a sliding neighbour. Give the
@@ -1044,10 +1068,19 @@ impl<L: Layout + 'static> Widget for Arranged<L> {
             self.motions
                 .draw_leavers(origin, now, scene, transform, text, theme, &env);
         }
-        for (index, part) in self.parts.iter_mut().enumerate() {
+        // Draw the carried view once, above the neighbours making room.
+        let held = self
+            .motions
+            .held()
+            .and_then(|key| self.parts.iter().position(|part| part.key == key));
+        for index in (0..self.parts.len())
+            .filter(|i| Some(*i) != held)
+            .chain(held)
+        {
             if self.layout.hidden(index) {
                 continue;
             }
+            let part = &mut self.parts[index];
             let (by, opacity) = if moving {
                 self.motions.pose(part.key, now)
             } else {

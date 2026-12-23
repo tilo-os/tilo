@@ -174,7 +174,7 @@ impl Described for DragRun {
         run
     }
 
-    /// Take changed props in place: the items keep their keys and their order, so each item
+    /// Take changed props in place: the items keep their keys, so each item
     /// changes what it says and what it shows where it stands, and the run keeps what those
     /// views hold — a menu a person opened under a part of the bar stays open while the
     /// clock ticks or the shell switches the workspace the bar names.

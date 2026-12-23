@@ -859,6 +859,10 @@ impl PointerPlace {
     /// Follow which pointer buttons are down.
     pub(crate) fn track_buttons(&mut self, event: &winit::event::WindowEvent) {
         use winit::event::{ElementState, MouseButton, WindowEvent};
+        // A drag cancelled by losing focus can release in another window.
+        if matches!(event, WindowEvent::Focused(false)) {
+            self.buttons = 0;
+        }
         if let WindowEvent::MouseInput { state, button, .. } = event {
             let bit = match button {
                 MouseButton::Left => 1,

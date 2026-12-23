@@ -10,10 +10,10 @@ use vello::kurbo::{Affine, Rect, Vec2};
 use tilo_process_services::time::Instant;
 use tilo_ui_base::collection_transition::RowMotions;
 use tilo_ui_base::draw::DrawEnv;
-use tilo_ui_base::motion::Feel;
+use tilo_ui_base::motion::{Direction, Feel, ListChange, MotionValue};
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
-use tilo_ui_base::tokens::EffectiveMotion;
+use tilo_ui_base::tokens::{EffectiveMotion, MotionSource};
 use tilo_ui_base::{widget::Element, widget::Widget};
 
 /// A part taken out of the container, painted where it stood while it fades out: never hit-tested and
@@ -37,7 +37,15 @@ pub struct DrawnPart {
     pub leaving: bool,
 }
 
+// Allocated only while a pointer carries one of the parts. Keep its
+// neighbours on the same clock as a committed move.
+struct Preview {
+    held: u64,
+    offsets: std::collections::HashMap<u64, MotionValue<Vec2>>,
+}
+
 pub(super) struct PartMotions {
+    preview: Option<Box<Preview>>,
     feel: Feel,
     rows: RowMotions<u64, Vec2>,
     leavers: Vec<Leaver>,
@@ -54,6 +62,7 @@ pub(super) struct PartMotions {
 impl Default for PartMotions {
     fn default() -> Self {
         Self {
+            preview: None,
             feel: Feel::Standard,
             rows: RowMotions::default().fading_out_leavers(),
             leavers: Vec::new(),
@@ -79,8 +88,72 @@ impl PartMotions {
     pub(super) fn set_motion(&mut self, theme: EffectiveMotion) {
         self.motion = self.feel.over(theme);
         if self.motion.reduced() && !self.at_rest() {
-            self.clear();
+            self.rows.clear();
+            self.leavers.clear();
+            self.pending = false;
+            if let Some(preview) = &mut self.preview {
+                for offset in preview.offsets.values_mut() {
+                    offset.snap(offset.target());
+                }
+            }
         }
+    }
+
+    pub(super) fn held(&self) -> Option<u64> {
+        self.preview.as_ref().map(|p| p.held)
+    }
+
+    pub(super) fn preview(&mut self, held: u64, shifts: impl Iterator<Item = (u64, Vec2)>) {
+        let now = tilo_ui_base::motion::frame_now();
+        let timing = ListChange::MOVE.timing(Direction::Enter, self.motion, MotionSource::Gesture);
+        let preview = self.preview.get_or_insert_with(|| {
+            Box::new(Preview {
+                held,
+                offsets: std::collections::HashMap::new(),
+            })
+        });
+        for (key, shift) in shifts {
+            if key != held
+                && shift == Vec2::ZERO
+                && !preview.offsets.contains_key(&key)
+                && self.rows.get(&key).is_none()
+            {
+                continue;
+            }
+            let offset = preview
+                .offsets
+                .entry(key)
+                .or_insert_with(|| MotionValue::new(self.rows.pose(&key, now).0));
+            if key == held {
+                offset.snap(shift);
+            } else {
+                offset.set(shift, timing, now);
+            }
+        }
+        self.rows.clear();
+    }
+
+    // Rebase onto the existing row transition. If the app accepts the
+    // drop, the keyed move retargets this same motion on the next layout.
+    pub(super) fn release(&mut self) {
+        let Some(mut preview) = self.preview.take() else {
+            return;
+        };
+        let now = tilo_ui_base::motion::frame_now();
+        self.rows.capture(
+            preview.offsets.iter_mut().map(|(&key, offset)| {
+                let at = offset.get(now);
+                offset.snap(at);
+                (key, at)
+            }),
+            false,
+            Some(MotionSource::Gesture),
+        );
+        self.rows.start(
+            preview.offsets.keys().map(|&key| (key, Vec2::ZERO)),
+            self.motion,
+            now,
+        );
     }
 
     /// Before the parts change: note where each part (`key`, its place from the container's origin)
@@ -148,6 +221,7 @@ impl PartMotions {
 
     /// Forget every motion: the parts stand where they are laid out.
     pub(super) fn clear(&mut self) {
+        self.preview = None;
         self.rows.clear();
         self.leavers.clear();
         self.pending = false;
@@ -156,22 +230,33 @@ impl PartMotions {
     /// Whether anything is on its way at `now`.
     pub(super) fn is_moving(&self, now: Instant) -> bool {
         self.rows.is_moving(now)
+            || self
+                .preview
+                .as_ref()
+                .is_some_and(|p| p.offsets.values().any(|o| o.is_moving(now)))
     }
 
     /// Whether nothing moves or waits to, and the last frame drew nothing moving: the container
     /// draws as laid out.
     pub(super) fn at_rest(&self) -> bool {
-        self.painted.is_empty() && self.leavers.is_empty() && !self.pending && self.rows.is_empty()
+        self.preview.is_none()
+            && self.painted.is_empty()
+            && self.leavers.is_empty()
+            && !self.pending
+            && self.rows.is_empty()
     }
 
     /// Whether the next frame draws something other than the last: a part on its way, or one the last
     /// frame drew on its way that now rests.
     pub(super) fn needs_redraw(&self, now: Instant) -> bool {
-        !self.painted.is_empty() || self.is_moving(now)
+        (self.preview.is_none() && !self.painted.is_empty()) || self.is_moving(now)
     }
 
     /// How far from its laid-out place part `key` is drawn at `now`, and its opacity.
     pub(super) fn pose(&self, key: u64, now: Instant) -> (Vec2, f32) {
+        if let Some(offset) = self.preview.as_ref().and_then(|p| p.offsets.get(&key)) {
+            return (offset.get(now), 1.0);
+        }
         self.rows.pose(&key, now)
     }
 
