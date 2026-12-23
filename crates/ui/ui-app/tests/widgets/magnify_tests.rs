@@ -108,9 +108,11 @@ fn divided_shelf(zoom: f64) -> Driver {
     let row = Shelf::row()
         .gap(Rhythm::Tight)
         .align(Align::End)
+        .push(tile("music"))
         .push(tile("files"))
         .push(Box::new(Button::icon_only("grip", Icon::X, "Resize dock")))
-        .push(tile("tasks"));
+        .push(tile("tasks"))
+        .push(tile("notes"));
     let strip = Scrollable::from_props(
         "strip",
         ScrollProps {
@@ -132,6 +134,30 @@ fn divided_shelf(zoom: f64) -> Driver {
     );
     driver.relayout();
     driver
+}
+
+#[test]
+fn the_outer_shortcuts_hold_the_shelf_steady_across_the_grip() {
+    for zoom in [0.5, 0.65, 0.95] {
+        let mut driver = divided_shelf(zoom);
+        driver.hover_at(0.0, 0.0);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        let rest = driver.targets();
+        let start = rest["files"].center();
+        let end = rest["tasks"].center();
+        let widths = (0..=10)
+            .map(|step| {
+                let at = start.lerp(end, f64::from(step) / 10.0);
+                driver.hover_at(at.x, at.y);
+                assert!(settle(&mut driver, &mut Vec::new()));
+                let frame = driver.targets();
+                frame["notes"].x1 - frame["music"].x0
+            })
+            .collect::<Vec<_>>();
+        let low = widths.iter().copied().fold(f64::INFINITY, f64::min);
+        let high = widths.iter().copied().fold(0.0, f64::max);
+        assert!(high - low <= 2.0, "{zoom}: {widths:?}");
+    }
 }
 
 #[test]

@@ -279,22 +279,49 @@ fn slot_gap(row: &taffy::Style) -> f64 {
     }
 }
 
-/// A narrow divider separates groups of shortcuts without taking a turn
-/// at the peak. Record the actual distance just once at rest. On moving
-/// frames only the two neighbours need to adjust their falloff.
+/// A wave reaches at most two pitches. Each entry is zero for an
+/// ordinary gap, or the measured centre spacing across a divider.
+#[derive(Clone, Copy, Default)]
+struct Spans {
+    near: f64,
+    far: f64,
+}
+
+impl Spans {
+    fn distance(self, mut distance: f64, pitch: f64) -> f64 {
+        // Collapse the nearer divider first so the second interval
+        // always starts one logical pitch away.
+        if self.near > 0.0 {
+            distance -= (self.near - pitch) * falloff(1.0 - distance / self.near);
+        }
+        if self.far > 0.0 && distance > pitch {
+            distance -= (self.far - pitch) * falloff(1.0 - (distance - pitch) / self.far);
+        }
+        distance
+    }
+}
+
+/// Record both shoulders of the wave once at rest, in either layout direction.
 pub(crate) fn measure_dividers(shelf: &dyn Widget) {
-    fn visit<'a>(widget: &'a dyn Widget, previous: &mut Option<&'a Magnify>) {
+    #[derive(Default)]
+    struct Run<'a> {
+        previous: Option<&'a Magnify>,
+        outward: Option<&'a Cell<Spans>>,
+    }
+
+    fn visit<'a>(widget: &'a dyn Widget, run: &mut Run<'a>) {
         let Some(tile) = widget.as_any().and_then(|w| w.downcast_ref::<Magnify>()) else {
             for child in widget.children() {
-                visit(child, previous);
+                visit(child, run);
             }
             return;
         };
         if tile.tile.is_none() || tile.zoom <= 0.0 || tile.rest.is_zero_area() {
-            *previous = None;
+            *run = Run::default();
             return;
         }
-        let Some(other) = previous.replace(tile) else {
+        let outward = run.outward.take();
+        let Some(other) = run.previous.replace(tile) else {
             return;
         };
         if other.axis != tile.axis || other.clip != tile.clip {
@@ -310,20 +337,38 @@ pub(crate) fn measure_dividers(shelf: &dyn Widget) {
         // shortcut. Never bridge between different sized preview wells.
         if across.abs() > 1.0
             || (tile.rest_extent() - other.rest_extent()).abs() > 1.0
-            || along.abs() <= pitch.max(other.rest_extent() + other.slot_gap) + 1.0
+            || along.abs() < pitch - 1.0
             || along.abs() >= 2.0 * pitch
         {
             return;
         }
-        let (first, last) = if along > 0.0 {
-            (other, tile)
+        let (forward, back, inward) = if along > 0.0 {
+            (&other.after, &tile.before, &other.before)
         } else {
-            (tile, other)
+            (&other.before, &tile.after, &other.after)
         };
-        first.after.set(along.abs());
-        last.before.set(along.abs());
+        let span = if along.abs() > pitch.max(other.rest_extent() + other.slot_gap) + 1.0 {
+            along.abs()
+        } else {
+            0.0
+        };
+        forward.set(Spans {
+            near: span,
+            far: 0.0,
+        });
+        back.set(Spans {
+            near: span,
+            far: inward.get().near,
+        });
+        if let Some(outer) = outward {
+            outer.set(Spans {
+                far: span,
+                ..outer.get()
+            });
+        }
+        run.outward = Some(forward);
     }
-    visit(shelf, &mut None);
+    visit(shelf, &mut Run::default());
 }
 
 /// On long shelves spend the nearest gaps
@@ -615,8 +660,8 @@ pub struct Magnify {
     /// so its own growth never chases the pointer that caused it.
     rest: Rect,
     slot_gap: f64,
-    before: Cell<f64>,
-    after: Cell<f64>,
+    before: Cell<Spans>,
+    after: Cell<Spans>,
     focus: Option<Point>,
     skew: f64,
     /// Largest growth in this shelf at its last layout, zero at rest.
@@ -667,8 +712,8 @@ impl Magnify {
             device_scale: 1.0,
             rest: Rect::ZERO,
             slot_gap: 0.0,
-            before: Cell::new(0.0),
-            after: Cell::new(0.0),
+            before: Cell::default(),
+            after: Cell::default(),
             focus: None,
             skew: 0.0,
             run_growth: 0.0,
@@ -846,11 +891,6 @@ impl Magnify {
             MagnifyAxis::Horizontal => pointer.x - rest.center().x,
             MagnifyAxis::Vertical => pointer.y - rest.center().y,
         };
-        // The falloff spends roughly its support in tile widths across the peak
-        // and both shoulders. Do not introduce scrolling just by hovering.
-        let support = self.support(extent);
-        let radius = support * extent;
-        let zoom = self.available_zoom(radius);
         // Map the physical gap to one ordinary pitch. The easing leaves
         // the slope at both centres unchanged. The handle, pointer hits
         // and the highlight still use their actual positions.
@@ -859,12 +899,16 @@ impl Magnify {
         } else {
             self.after.get()
         };
-        let delta = if span > 0.0 {
-            let extra = span - (extent + self.slot_gap);
-            delta - extra.copysign(delta) * falloff(1.0 - delta.abs() / span)
-        } else {
-            delta
-        };
+        let pitch = extent + self.slot_gap;
+        if self.tile.is_some() && delta.abs() >= span.near.max(pitch) + span.far.max(pitch) {
+            return 0.0;
+        }
+        // The falloff spends roughly its support in tile widths across the peak
+        // and both shoulders. Do not introduce scrolling just by hovering.
+        let support = self.support(extent);
+        let radius = support * extent;
+        let zoom = self.available_zoom(radius);
+        let delta = span.distance(delta.abs(), pitch).copysign(delta);
         // Apply the shift outside the centre, tapering continuously as
         // the hand moves again. The pointed tile still reaches full size.
         let delta = if self.skew == 0.0 {
@@ -877,7 +921,7 @@ impl Magnify {
             // the two complementary halves sum to one, so the shelf ends
             // stay still. Blend whole pitches to keep that property even
             // when the zoom slider calls for narrower shoulders.
-            let distance = delta.abs() / (extent + self.slot_gap);
+            let distance = delta.abs() / pitch;
             let narrow = falloff(distance);
             narrow + (support - 1.0) * (falloff(distance * 0.5) - narrow)
         } else {
@@ -1325,8 +1369,8 @@ impl Widget for Magnify {
         if self.applied <= 1e-4 && (growth <= 1e-4 || first_layout) {
             self.rest = rect;
             // Clear both spans even if the last other shortcut disappeared.
-            self.before.set(0.0);
-            self.after.set(0.0);
+            self.before.set(Spans::default());
+            self.after.set(Spans::default());
             if self.tile.is_some() {
                 self.slot_gap = flex_slot(taffy, node)
                     .and_then(|(parent, _)| taffy.style(parent).ok())
