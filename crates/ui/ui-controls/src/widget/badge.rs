@@ -553,6 +553,83 @@ const ON_ICON_SHARE: f64 = 0.6;
 const ON_ICON_FILL_LIGHTNESS: f32 = 0.78;
 
 impl CountBadge {
+    /// Paint a non-interactive icon's activity mark without changing its
+    /// layout. Tile previews use the same metrics and keyline as buttons.
+    pub fn paint_icon(
+        ctx: &mut tilo_ui_base::draw::DrawCtx<'_>,
+        rect: Rect,
+        count: Option<i64>,
+        dot: bool,
+        alert: bool,
+        tile: bool,
+        scale: f32,
+    ) {
+        let Some(content) = count_content(count, dot) else {
+            return;
+        };
+        let (scene, transform, text, theme, _) = ctx.parts();
+        let side = rect.width().min(rect.height());
+        if side <= 0.0 {
+            return;
+        }
+        let mut badge = CountBadge {
+            content,
+            style: count_style(alert),
+            metrics: None,
+        };
+        let scale = if tile {
+            badge.tile_scale(f64::from(scale))
+        } else {
+            1.0
+        };
+        badge.metrics = Some(BadgeMetrics::of(theme).scaled(scale));
+        if tile {
+            let size = badge.size_on_tile(text, CountBadge::tile_count_width(side));
+            badge.paint_tile(
+                scene,
+                transform,
+                CountBadge::tile_rect(rect, size),
+                text,
+                theme,
+            );
+        } else {
+            let size = badge.size(text);
+            let corner = (rect.x1, rect.y0);
+            badge.paint(
+                scene,
+                transform,
+                Rect::from_center_size(corner, size),
+                text,
+                theme,
+            );
+        }
+    }
+
+    pub(super) fn tile_count_width(side: f64) -> f64 {
+        side - 2.0 * ((side * 0.05).min(3.0) + 2.0)
+    }
+
+    pub(super) fn tile_rect(rect: Rect, size: vello::kurbo::Size) -> Rect {
+        // Anchor the round end just inside the tile's curved corner.
+        // Leave room for the separator when the tile is small.
+        let side = rect.width().min(rect.height());
+        let inset = (0.12 * side - size.height / 2.0).max(2.0);
+        Rect::from_origin_size(
+            ((rect.x1 - inset - size.width).max(rect.x0), rect.y0 + inset),
+            size,
+        )
+    }
+
+    pub(super) fn tile_scale(&self, scale: f64) -> f64 {
+        // Keep the caption at a readable size on small tiles and let
+        // the artwork grow past it as the pointer lifts a large tile.
+        if matches!(self.content, crate::widget::BadgeContent::Count(_)) {
+            scale.clamp(1.0, 1.5) + 0.25
+        } else {
+            (scale * 1.25).min(1.5)
+        }
+    }
+
     fn height(metrics: &BadgeMetrics) -> f64 {
         (metrics.height * ON_ICON_SHARE).round()
     }

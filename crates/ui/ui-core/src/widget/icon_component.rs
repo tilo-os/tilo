@@ -27,6 +27,15 @@ pub struct IconProps {
     /// Present an app using the same artwork and surface as its dock tile.
     #[builders(no_builder, no_set)]
     pub tile: bool,
+    /// Unread count on the top trailing corner, capped at 99+ like a dock button.
+    #[builders(no_builder, no_set)]
+    pub count: Option<i64>,
+    /// Mark activity with a dot when there is no positive count.
+    #[builders(no_builder, no_set)]
+    pub dot: bool,
+    /// Give an activity badge the warning tone.
+    #[builders(no_builder, no_set)]
+    pub alert: bool,
     /// Local day on a Calendar tile. Zero shows the undated grid.
     #[builders(no_builder, no_set)]
     pub calendar_day: i64,
@@ -59,6 +68,9 @@ impl Default for IconProps {
         Self {
             icon: Icon::Info,
             tile: false,
+            count: None,
+            dot: false,
+            alert: false,
             calendar_day: 0,
             clock_minute: None,
             file_name: None,
@@ -94,6 +106,9 @@ impl Described for IconWidget {
         let IconProps {
             icon: _,
             tile,
+            count,
+            dot,
+            alert,
             calendar_day,
             clock_minute,
             file_name,
@@ -105,6 +120,9 @@ impl Described for IconWidget {
         } = props;
         let mut widget = Self::new(icon).sized(size.unwrap_or_default());
         widget.props.tile = tile;
+        widget.props.count = count;
+        widget.props.dot = dot;
+        widget.props.alert = alert;
         widget.props.calendar_day = calendar_day;
         widget.props.clock_minute = clock_minute;
         widget.props.file_name = file_name;
@@ -127,6 +145,15 @@ impl Described for IconWidget {
             (None, false, true) => super::Tint::Dim,
             (None, false, false) => super::Tint::Primary,
         };
+        if self.props.count != props.count
+            || self.props.dot != props.dot
+            || self.props.alert != props.alert
+        {
+            self.props.count = props.count;
+            self.props.dot = props.dot;
+            self.props.alert = props.alert;
+            self.dirty = true;
+        }
         if self.props.tile != props.tile
             || self.props.calendar_day != props.calendar_day
             || self.props.clock_minute != props.clock_minute

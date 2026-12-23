@@ -98,11 +98,12 @@ fn render_faces(faces: &[tilo_ui_base::component::Person], out: &mut String) {
 
 // ── Button ──────────────────────────────────────────────────────────────────
 
-fn button_badge(props: &ButtonProps, out: &mut String) {
-    if let Some(count) = props.count
+/// The same activity mark on an icon and on the button it previews.
+pub fn write_icon_badge(count: Option<i64>, dot: bool, alert: bool, out: &mut String) {
+    if let Some(count) = count
         && count > 0
     {
-        let badge_cls = if props.alert {
+        let badge_cls = if alert {
             "w-badge tone-warning"
         } else {
             "w-badge tone-accent"
@@ -113,8 +114,8 @@ fn button_badge(props: &ButtonProps, out: &mut String) {
             count.to_string()
         };
         let _ = write!(out, "<span class=\"{badge_cls}\">{display}</span>");
-    } else if props.dot {
-        let dot_cls = if props.alert {
+    } else if dot {
+        let dot_cls = if alert {
             "w-dot tone-warning"
         } else {
             "w-dot tone-accent"
@@ -238,7 +239,7 @@ impl WebRender for Button {
         if !props.icon_only && props.faces.is_empty() && !props.label.is_empty() {
             let _ = write!(out, "<span>{}</span>", escape(&props.label));
         }
-        button_badge(&props, out);
+        write_icon_badge(props.count, props.dot, props.alert, out);
         if !props.icon_only
             && let Some(shortcut) = shortcut
         {

@@ -2249,11 +2249,11 @@ html, body {
   position: absolute; inset-inline-end: -3px; top: -3px;
   box-shadow: 0 0 0 1.5px var(--tilo-raised);
 }
-.w-btn.tile .w-badge, .w-edge-cell .w-badge {
+.w-btn.tile .w-badge, .w-edge-cell .w-badge, .w-icon.app-tile > .w-badge {
   box-sizing: border-box; min-width: 16px; height: 16px; padding: 0 3px;
   font-size: 11px; line-height: 16px;
 }
-.w-btn.tile .w-dot, .w-edge-cell .w-dot { width: 10px; height: 10px; }
+.w-btn.tile .w-dot, .w-edge-cell .w-dot, .w-icon.app-tile > .w-dot { width: 10px; height: 10px; }
 /* Counts and dots follow the corner without growing into the artwork.
    Use the tile's zoom on every edge. Only floating desktop lanes
    declare a shared scale, and a full taskbar can reach 200% too. */
@@ -8557,6 +8557,18 @@ dialog.w-emoji-pane {
 .w-chrome-body[data-edge="trailing"] { --tile-inset: 4px 6px 4px 2px; }
 /* A dock count never participates in the shortcut's intrinsic width.
    The button, focus ring and running mark share the same centre. */
+.w-icon:has(> :is(.w-badge, .w-dot)) {
+  position: relative;
+  & > :is(.w-badge, .w-dot) {
+    position: absolute; pointer-events: none;
+    inset-block-start: 0; inset-inline-end: 0;
+    box-shadow: 0 0 0 1.5px var(--tilo-raised);
+  }
+  &:not(.app-tile) > :is(.w-badge, .w-dot) {
+    translate: 50% -50%;
+    &:dir(rtl) { translate: -50% -50%; }
+  }
+}
 .w-magnify:not(.tiled) > .w-btn.icon-only {
   position: relative;
   & > :is(.w-badge, .w-dot) {
@@ -8567,6 +8579,8 @@ dialog.w-emoji-pane {
     &:dir(rtl) { transform-origin: 25% 25%; }
     transform: scale(calc(min(1, 1.125 / var(--edge-zoom, 1)) / (1 + var(--dock-lift, 0))));
   }
+}
+.w-magnify:not(.tiled) > .w-btn.icon-only, .w-icon:not(.app-tile) {
   & > .w-dot { width: 8px; height: 8px; }
   & > .w-badge {
     min-width: 12px; height: 12px; padding-inline: 2.5px;

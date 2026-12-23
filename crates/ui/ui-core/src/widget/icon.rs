@@ -206,44 +206,7 @@ impl IconWidget {
             Tint::Fixed(c) => c,
         }
     }
-}
-
-impl Widget for IconWidget {
-    tilo_ui_base::described!();
-
-    // Magnify can carry a decorative icon as well as a target. Measure
-    // the scaled vector directly so the artwork and its bounds agree.
-    fn set_visual_scale(&mut self, scale: f64) {
-        let scale = if scale.is_finite() && scale > 0.0 {
-            tilo_ui_base::num::f32_of_f64(scale)
-        } else {
-            1.0
-        };
-        if (self.visual_scale - scale).abs() > f32::EPSILON {
-            self.visual_scale = scale;
-            self.layout_dirty = true;
-            self.dirty = true;
-        }
-    }
-
-    fn build_layout(
-        &mut self,
-        taffy: &mut TaffyTree<()>,
-        theme: &Theme,
-        node_map: &mut HashMap<NodeId, *mut dyn Widget>,
-    ) -> NodeId {
-        let edge = self.props.size.unwrap_or_default().px(theme) * self.visual_scale;
-        let style = Style {
-            size: Size::from_lengths(edge, edge),
-            flex_shrink: 0.0,
-            ..Default::default()
-        };
-        taffy.widget_leaf(style, node_map, self)
-    }
-
-    tilo_ui_base::rect_geometry!(measured);
-
-    fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
+    fn paint_glyph(&self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
         #[allow(
             unused_variables,
             unused_mut,
@@ -304,6 +267,55 @@ impl Widget for IconWidget {
                 .draw_with_stroke(scene, transform, self.rect, color, stroke);
         }
     }
+}
+
+impl Widget for IconWidget {
+    tilo_ui_base::described!();
+
+    // Magnify can carry a decorative icon as well as a target. Measure
+    // the scaled vector directly so the artwork and its bounds agree.
+    fn set_visual_scale(&mut self, scale: f64) {
+        let scale = if scale.is_finite() && scale > 0.0 {
+            tilo_ui_base::num::f32_of_f64(scale)
+        } else {
+            1.0
+        };
+        if (self.visual_scale - scale).abs() > f32::EPSILON {
+            self.visual_scale = scale;
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+    }
+
+    fn build_layout(
+        &mut self,
+        taffy: &mut TaffyTree<()>,
+        theme: &Theme,
+        node_map: &mut HashMap<NodeId, *mut dyn Widget>,
+    ) -> NodeId {
+        let edge = self.props.size.unwrap_or_default().px(theme) * self.visual_scale;
+        let style = Style {
+            size: Size::from_lengths(edge, edge),
+            flex_shrink: 0.0,
+            ..Default::default()
+        };
+        taffy.widget_leaf(style, node_map, self)
+    }
+
+    tilo_ui_base::rect_geometry!(measured);
+
+    fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
+        self.paint_glyph(ctx);
+        tilo_ui_controls::widget::badge::CountBadge::paint_icon(
+            ctx,
+            self.rect,
+            self.props.count,
+            self.props.dot,
+            self.props.alert,
+            self.props.tile,
+            self.visual_scale,
+        );
+    }
 
     fn name(&self) -> &'static str {
         "IconWidget"
@@ -354,6 +366,37 @@ mod tests {
             presence.draw_env(),
         ));
         scene
+    }
+
+    #[test]
+    fn a_tile_keeps_its_size_as_the_unread_count_changes_to_a_dot_and_clears() {
+        use tilo_ui_base::component::Described;
+        let props = |count, dot| IconProps {
+            icon: Icon::Mail,
+            tile: true,
+            size: Some(IconSize::Preview),
+            count,
+            dot,
+            ..Default::default()
+        };
+        let mut tile = IconWidget::from_props("mail", props(None, false));
+        let empty = paint(&mut tile);
+        let bounds = tile.rect;
+        assert!(tile.set_props(props(Some(128), true)));
+        let numbered = paint(&mut tile);
+        assert_eq!(tile.rect, bounds);
+        assert!(!numbered.encoding().resources.glyph_runs.is_empty());
+        assert!(tile.set_props(props(Some(0), true)));
+        let dot = paint(&mut tile);
+        assert!(dot.encoding().resources.glyph_runs.is_empty());
+        assert!(dot.encoding().draw_tags.len() > empty.encoding().draw_tags.len());
+        assert!(tile.set_props(props(None, false)));
+        let clear = paint(&mut tile);
+        assert_eq!(
+            clear.encoding().draw_tags.len(),
+            empty.encoding().draw_tags.len()
+        );
+        assert_eq!(tile.rect, bounds);
     }
 
     tilo_test_env::scenario! {

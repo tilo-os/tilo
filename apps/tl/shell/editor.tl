@@ -118,7 +118,7 @@ view editor_handle(s: Shell, element: Text, address: Text, title: Text) {
             // Only the first screenful can have artwork on a landing guide.
             for item in items.take(128) {
                 let windows = dock_windows(item.key)
-                let attention = dock_attention(item, windows)
+                let attention = dock_attention(item, windows, item.badge_style)
                 ui.DragMark(
                     count: dock_count(item),
                     dot: attention or dock_unread(item),
@@ -437,12 +437,19 @@ view shortcut_icon(
     look: DockLook,
     enlarged: Bool = false,
     magnified: Bool = false,
+    preview: Option<DockBadge> = .none,
+    alert: Bool = false,
 ) {
     ui.Icon(
         if item.icon == "" { .app_window } else { item.icon },
-        size: if enlarged or look == .tiles and not magnified {
+        size: if preview != .none and look == .tiles {
+            .preview
+        } else if enlarged or look == .tiles and not magnified {
             .large
         } else if look == .compact { .small } else { .regular },
+        count: if preview == .some(.number) { item.badge.max(1) },
+        dot: preview == .some(.dot),
+        alert: alert,
         tile: look == .tiles,
         clock_minute: dock_clock_minute(look, item.key, item.icon),
         calendar_day: dock_calendar_day(look, item.key, item.icon),
@@ -864,6 +871,7 @@ view shortcut_tools(
     extra: Option<ExtraDock>,
     keys: List<Text>,
     compact: Bool,
+    samples: Bool,
     width: Float,
 ) {
     let at = keys.index_of(item.key) ?? -1
@@ -884,7 +892,7 @@ view shortcut_tools(
         }
         // At larger text sizes the selected tile is already visible
         // beside the panel. Give its name the space between both buttons.
-        if not compact or width >= 128.0 + 6.0 * space.rem {
+        if not samples and (not compact or width >= 128.0 + 6.0 * space.rem) {
             shortcut_icon(item, look, enlarged: true)
         }
         ui.Text(dock_item_name(item), role: .heading, fill, lines: 2, truncate)
@@ -903,10 +911,45 @@ view shortcut_tools(
         } else { place_item(s, item, at + 1) }
         item_position(at, keys.len(), side, narrow, earlier, later)
         if item.key != "launcher" {
-            ui.ToggleGroup(caption: "Badge", fill: true) {
-                for style in cases(DockBadge) {
-                    ui.Segment(style.label(), chosen: style == item.badge_style) {
-                        on press: set_shortcut_badge(item, style)
+            if samples {
+                // The count is a preview, including when this app has no
+                // unread activity. Never write sample data to the shortcut.
+                let windows = dock_windows(item.key)
+                stack(gap: .tight) {
+                    ui.Text("Badge preview", role: .caption, secondary: true)
+                    grid(columns: 3, gap: .tight) {
+                        for style in cases(DockBadge) {
+                            ui.Card(
+                                accessible_name: style.label(),
+                                selected: style == item.badge_style,
+                                compact: true,
+                                preview: true,
+                            ) {
+                                on activate: set_shortcut_badge(item, style)
+                                body: {
+                                    stack(align: .center, gap: .tight) {
+                                        row(height: 52dp, align: .center, distribute: .center) {
+                                            shortcut_icon(
+                                                item,
+                                                look,
+                                                enlarged: true,
+                                                preview: .some(style),
+                                                alert: dock_attention(item, windows, style),
+                                            )
+                                        }
+                                        ui.Text(style.label(), role: .caption, lines: 1, truncate)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                ui.ToggleGroup(caption: "Badge", fill: true) {
+                    for style in cases(DockBadge) {
+                        ui.Segment(style.label(), chosen: style == item.badge_style) {
+                            on press: set_shortcut_badge(item, style)
+                        }
                     }
                 }
             }
@@ -1264,6 +1307,17 @@ view edit_panel(
     let dense = compact or room < 16.0 * space.rem
     // Size the extra dock inspector for the longest of its three pages.
     // Keep the tabs still when switching, and scroll long shortcut lists.
+    let item_room = if compact {
+        if s.docks.is_empty() { 112.0 } else { 168.0 }
+    } else { 160.0 }
+    // Keep the transfer and remove actions reachable even on a short
+    // phone. At large type, give all available width to the labels.
+    let samples = picked != .none
+        and picked?.key != .some("launcher")
+        and picked?.pinned == .some(true)
+        and width >= 264.0
+        and space.rem <= 14.0
+        and room >= item_room + 120.0
     let page_height = if desktop {
         // Keep the tab buttons stationary when the page changes.
         let height = if compact { 368.0 } else { 404.0 }
@@ -1283,11 +1337,10 @@ view edit_panel(
         room.min(rows * pitch * (space.rem / 14.0).max(1.0))
     } else if picked != .none {
         // A single dock has no transfer action below the badge choices.
-        let height = if compact {
-            if s.docks.is_empty() { 112.0 } else { 168.0 }
-        } else { 160.0 }
-        let badge = if picked?.key != .some("launcher") { 72.0 } else { 0.0 }
-        room.min((height + badge) * (space.rem / 14.0).max(1.0))
+        let badge = if samples {
+            120.0
+        } else if picked?.key != .some("launcher") { 72.0 } else { 0.0 }
+        room.min((item_room + badge) * (space.rem / 14.0).max(1.0))
     } else if let d = selected {
         let row = if compact { 72.0 } else { 58.0 }
         let tools = if compact { 332.0 } else { 312.0 }
@@ -1535,7 +1588,15 @@ view edit_panel(
                                             bar_item_tools(s, part, bar_page)
                                         } else if let item = picked {
                                             let keys = saved_shortcuts(s, selected).map(i -> i.key)
-                                            shortcut_tools(s, item, selected, keys, compact, width)
+                                            shortcut_tools(
+                                                s,
+                                                item,
+                                                selected,
+                                                keys,
+                                                compact,
+                                                samples,
+                                                width,
+                                            )
                                         } else if s.editing == "layout" {
                                             workspace_gallery(viewing, panel_width: width)
                                         } else if s.editing == "windows" {

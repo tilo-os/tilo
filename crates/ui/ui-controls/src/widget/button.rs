@@ -638,27 +638,13 @@ impl Button {
         }
     }
 
-    fn tile_count_width(side: f64) -> f64 {
-        side - 2.0 * ((side * 0.05).min(3.0) + 2.0)
-    }
-
     fn count_rect(&self) -> Option<Rect> {
         let badge = self.count.as_ref()?;
         if !self.label.is_empty() || self.icon.is_none() || self.count_size.width <= 0.0 {
             return None;
         }
         if self.role == ButtonRole::Tile {
-            // Anchor the round end just inside the tile's curved corner.
-            // Leave room for the separator when the tile is small.
-            let side = self.rect.width().min(self.rect.height());
-            let inset = (0.12 * side - self.count_size.height / 2.0).max(2.0);
-            return Some(Rect::from_origin_size(
-                (
-                    (self.rect.x1 - inset - self.count_size.width).max(self.rect.x0),
-                    self.rect.y0 + inset,
-                ),
-                self.count_size,
-            ));
+            return Some(CountBadge::tile_rect(self.rect, self.count_size));
         }
         let icon = self.metrics_now().icon.min(self.rect.height());
         // On enlarged controls use the room around the glyph. The badge
@@ -2950,7 +2936,7 @@ impl Button {
         let width = ((tile || plain) && self.count.is_some()).then(|| {
             let side = self.face_height();
             if tile {
-                Self::tile_count_width(side)
+                CountBadge::tile_count_width(side)
             } else {
                 side
             }
@@ -2963,13 +2949,7 @@ impl Button {
         // Keep the same type size as 9 becomes 10. On a crowded shelf
         // stop shrinking the digits before the art reaches its minimum.
         let scale = if tile {
-            // Keep the caption at a readable size on small tiles and let
-            // the artwork grow past it as the pointer lifts a large tile.
-            if matches!(count.content, crate::widget::BadgeContent::Count(_)) {
-                scale.clamp(1.0, 1.5) + 0.25
-            } else {
-                (scale * 1.25).min(1.5)
-            }
+            count.tile_scale(scale)
         } else if plain {
             // At desktop sizes let the line icon rise around a readable
             // counter. A dot already has its full size at rest.

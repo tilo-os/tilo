@@ -1536,6 +1536,7 @@ impl WebRender for IconWidget {
             tilo_ui_base::icons::tile::preview::write_svg(out, icon);
         }
         out.push_str(&ctx.icon_svg(icon));
+        tilo_ui_controls::write_icon_badge(props.count, props.dot, props.alert, out);
         out.push_str("</span>");
     }
 }

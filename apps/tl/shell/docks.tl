@@ -874,8 +874,8 @@ fn dock_mark(side: Bool, offset: Float, span: Float, depth: Float, focused: Bool
 }
 
 /// The button and the edge preview respect the same per-shortcut badge settings.
-fn dock_attention(item: DockItem, windows: List<device.Window>) -> Bool {
-    item.badge_style != .off and (item.attention or windows.any(w -> w.attention))
+fn dock_attention(item: DockItem, windows: List<device.Window>, style: DockBadge) -> Bool {
+    style != .off and (item.attention or windows.any(w -> w.attention))
 }
 
 fn dock_count(item: DockItem) -> Int {
@@ -913,7 +913,7 @@ view dock_tile(
     } else { title }
     let peers = if s.editing == "" { dock_peers(windows, destination) } else { 0 }
     let is_running = landing == .none and (item.running or not windows.is_empty())
-    let attention = dock_attention(item, windows)
+    let attention = dock_attention(item, windows, item.badge_style)
     let count = dock_count(item)
     let unread = dock_unread(item)
     let focused = if s.editing != "" {

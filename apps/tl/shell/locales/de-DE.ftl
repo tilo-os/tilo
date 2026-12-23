@@ -3355,6 +3355,7 @@ d-zq6zjmwt-style = Stil
 
 d-7l4yteqc = Verknüpfung bearbeiten
     .w-badge = Abzeichen
+    .w-badge-preview = Vorschau des Abzeichens
     .w-move-to-dock = Dock wechseln
     .w-back-to-dock = Zurück zum Dock
     .w-remove-shortcut = Verknüpfung entfernen

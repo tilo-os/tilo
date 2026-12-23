@@ -1659,6 +1659,23 @@
           "type": "bool"
         },
         {
+          "name": "count",
+          "doc": "Unread count on the top trailing corner, capped at 99+ like a dock button.",
+          "type": {
+            "option": "int"
+          }
+        },
+        {
+          "name": "dot",
+          "doc": "Mark activity with a dot when there is no positive count.",
+          "type": "bool"
+        },
+        {
+          "name": "alert",
+          "doc": "Give an activity badge the warning tone.",
+          "type": "bool"
+        },
+        {
           "name": "calendar_day",
           "doc": "Local day on a Calendar tile. Zero shows the undated grid.",
           "type": "int"

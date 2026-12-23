@@ -3888,6 +3888,37 @@ fn desktop_editor_moves_the_selected_shortcut_and_badge_between_docks() {
     };
     let body = page["body"].as_str().unwrap();
     assert_eq!(mail_tiles(body), 1);
+    // The style samples are choices, not extra launch buttons. Switching
+    // them changes only the real shortcut, and keeps its unread count.
+    let choose = |page: &Json, name: &str| {
+        let label = format!(r#"aria-label="{name}""#);
+        let body = page["body"].as_str().expect("shortcut inspector");
+        let card = body
+            .split('<')
+            .find(|tag| tag.contains("w-card") && tag.contains(&label))
+            .expect("badge choice");
+        assert!(card.contains(r#"aria-pressed="false""#));
+        let next = fire(shell, card);
+        let after = next["body"].as_str().expect("updated inspector");
+        assert!(
+            after
+                .split('<')
+                .any(|tag| tag.contains(&label) && tag.contains(r#"aria-pressed="true""#))
+        );
+        assert_eq!(mail_tiles(after), 1);
+        next
+    };
+    let dotted = choose(&page, "Dot");
+    assert!(
+        button_with_label(dotted["body"].as_str().unwrap(), r#"data-icon="mail""#)
+            .contains("w-dot")
+    );
+    let hidden = choose(&dotted, "Off");
+    let mail = button_with_label(hidden["body"].as_str().unwrap(), r#"data-icon="mail""#);
+    assert!(!mail.contains("w-dot") && !mail.contains("w-badge"));
+    let counted = choose(&hidden, "Count");
+    let body = counted["body"].as_str().unwrap();
+    assert!(button_with_label(body, r#"data-icon="mail""#).contains(">12</span>"));
     let moved = fire(shell, button_with_label(body, ">To bottom dock</span>"));
     let body = moved["body"].as_str().unwrap();
     assert_eq!(mail_tiles(body), 1);
