@@ -1424,40 +1424,44 @@ view air_quality(air: Air) {
 }
 
 /// How far an update has got, over the forecast.
-view update_bar(w: Locations) {
+view update_bar(w: Locations, trouble: Text) {
     let job = readings.refresh
     if job.state == "running" {
-        stack(padding: .group, gap: .tight) {
-            ui.Text(
-                std.say("Updating {job.done} of {job.total} places"),
-                role: .caption,
-                secondary: true,
-            )
-            ui.ProgressBar(
-                value: if job.total == 0 {
-                    0.0
-                } else {
-                    job.done.to_float() / job.total.to_float()
-                },
-                label: "Updating the forecasts",
-            )
-            row {
-                spacer()
-                ui.Button("Stop", icon: .x) {
+        stack(gap: .related) {
+            row(gap: .related, align: .center) {
+                stack(fill) {
+                    ui.ProgressBar(
+                        value: if job.total == 0 {
+                            0.0
+                        } else {
+                            job.done.to_float() / job.total.to_float()
+                        },
+                        label: if job.total == 1 {
+                            "Updating the forecasts"
+                        } else {
+                            std.say("Updating {job.done} of {job.total} places")
+                        },
+                    )
+                }
+                ui.Button("Stop", icon: .x, role: .plain) {
                     on press: stop_refresh(w)
                 }
+            }
+            // Retrying starts another refresh, which cannot run until this one stops.
+            if trouble != "" {
+                ui.StatusLine(trouble, status: .warning)
             }
         }
     } else if job.note != "" {
         ui.Banner(job.note, kind: .error, icon: .triangle_alert)
-    } else if job.failed > 0 {
+    } else if job.failed > 1 or job.failed == 1 and trouble == "" {
         ui.Banner(
             if job.failed == 1 {
                 "1 place could not be updated"
             } else {
                 "{job.failed} places could not be updated"
             },
-            message: "What was read before still stands; try again later.",
+            message: if trouble != "" { trouble } else { "Try again later." },
             kind: .warning,
             icon: .triangle_alert,
             action: "Try again",
@@ -1498,8 +1502,10 @@ view place_page(place: Place) {
     ui.Scroll(fill_height: true) {
         page(full) {
             stack(gap: .group) {
-                update_bar(w)
-                if here.trouble != "" {
+                update_bar(w, here.trouble)
+                if here.trouble != ""
+                    and readings.refresh.state != "running"
+                    and readings.refresh.failed <= 1 {
                     ui.Banner(
                         "Couldn't update this forecast",
                         message: here.trouble,

@@ -335,7 +335,7 @@ d-jyf2fgwu = Aktualisierungsleiste
     .w-stop = Beenden
     .w-1-place-could-not-be-updated = 1 Ort konnte nicht aktualisiert werden
     .w-places-could-not-be-updated = { $failed } Orte konnten nicht aktualisiert werden
-    .w-what-was-read-before-still-stands = Was zuvor gelesen war, gilt weiter; versuche es später erneut.
+    .w-try-again-later = Versuche es später erneut.
     .w-try-again = Erneut versuchen
 
 d-dg52uuxd = Vorhersage

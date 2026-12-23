@@ -1017,15 +1017,11 @@ mod ported {
                 banners,
                 [
                     (
-                        "1 place could not be updated".to_owned(),
-                        "What was read before still stands; try again later.".to_owned()
-                    ),
-                    (
                         "Couldn't update this forecast".to_owned(),
                         "The weather service refused the request (HTTP 403)".to_owned()
                     )
                 ],
-                "the update and the place say why, over the reading that keeps standing"
+                "one explanation and one retry above the saved reading"
             );
             // The forecast that stood before still stands.
             assert!(
@@ -1035,6 +1031,33 @@ mod ported {
             );
             let failed = weather.rt.read(&weather.readings(), "refresh").unwrap();
             assert_eq!(weather.rt.project(&failed)["fields"]["failed"], json!(1));
+        }
+
+        phase a_failed_place_can_be_retried_once_the_batch_finishes;
+        {
+            let weather = Weather::new(false);
+            let first = weather.save("Berlin", 52.52, 13.405);
+            weather.save("Amsterdam", 52.374, 4.8897);
+            weather.services.serve_forecast(403, "forbidden");
+            weather.step("refresh");
+            let page = || weather.window("place_page", vec![Value::resource(&first)]);
+            let running = page();
+            assert_eq!(of_kind(running.tree(), "ui.ProgressBar").len(), 1);
+            assert_eq!(of_kind(running.tree(), "ui.StatusLine").len(), 1);
+            assert!(of_kind(running.tree(), "ui.Banner").is_empty());
+            weather.step("poll_weather");
+            let mut finished = page();
+            let banners = of_kind(finished.tree(), "ui.Banner");
+            assert_eq!(banners.len(), 1);
+            assert_eq!(text(banners[0], "title"), "2 places could not be updated");
+            assert!(text(banners[0], "message").contains("HTTP 403"));
+            let retry = banners[0].key.clone();
+            weather.services.serve_forecast(200, &forecast_body(30, 2, 20.0));
+            finished.fire(&retry, "act").unwrap();
+            finished.poll_patches().unwrap();
+            weather.step("poll_weather");
+            assert!(of_kind(page().tree(), "ui.Banner").is_empty());
+            assert_eq!(weather.inner(&weather.readings(), "refresh", "failed"), json!(0));
         }
 
         phase a_reading_older_than_two_hours_is_marked_out_of_date;
