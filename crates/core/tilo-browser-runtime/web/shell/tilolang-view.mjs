@@ -1595,24 +1595,16 @@ function distinguishPrompts(rail) {
     const text = promptText.get(button);
     let title = promptLabel(text);
     const end = shared.get(text);
-    // Leave space for the distinguishing word. A short suffix such as
-    // a version number leaves more room for context, especially in the
-    // two-line picker. Avoid an ellipsis that saves only a few letters.
-    const preview = budget => {
-      const suffix = text.slice(end + 1, end + 162);
-      const start = text.lastIndexOf(' ', Math.max(16, budget - suffix.length - 3));
-      if (start <= 0 || end - start < 12) return;
-      return promptLabel(text.slice(0, start) + ' … ' + suffix);
-    };
-    const margin = end && preview(32);
-    if (margin) {
-      if (text.length > 160) title = margin;
-      if (button.dataset.preview !== margin) button.dataset.preview = margin;
-      const compact = preview(52) ?? title;
-      if (button.dataset.pickerPreview !== compact) button.dataset.pickerPreview = compact;
+    // Both pickers can wrap. Keep more context for short
+    // suffixes and avoid an ellipsis that saves only a few letters.
+    const suffixLength = text.length - end - 1;
+    const start = end && text.lastIndexOf(' ', Math.max(16, 52 - suffixLength - 3));
+    if (start > 0 && end - start >= 12) {
+      const preview = promptLabel(text.slice(0, start) + ' … ' + text.slice(end + 1, end + 162));
+      if (text.length > 160) title = preview;
+      if (button.dataset.preview !== preview) button.dataset.preview = preview;
     } else {
       button.removeAttribute('data-preview');
-      button.removeAttribute('data-picker-preview');
     }
     if (button.getAttribute('aria-label') !== title) button.setAttribute('aria-label', title);
   }

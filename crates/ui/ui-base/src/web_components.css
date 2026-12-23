@@ -3679,6 +3679,7 @@ button.w-change-mark {
     display: flex;
     flex-direction: column;
     --strip: 32px;
+    --panel: 344px;
     --reveal: inset(-24px -24px -24px calc(100% - var(--strip)) round 14px);
     &:dir(rtl) { --reveal: inset(-24px calc(100% - var(--strip)) -24px -24px round 14px); }
     @media (pointer: coarse) { --strip: 52px; }
@@ -3691,7 +3692,11 @@ button.w-change-mark {
     overscroll-behavior: contain;
     & > button {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) calc(var(--strip) - 8px);
+      /* Measure the same lines even when reduced motion collapses the
+         panel to the marks. Keep the text outside that narrow hit area. */
+      grid-template-columns: calc(var(--panel) - var(--strip)) calc(var(--strip) - 8px);
+      justify-content: end;
+      overflow: hidden;
       flex: none;
       align-items: center;
       min-height: 32px;
@@ -3701,7 +3706,7 @@ button.w-change-mark {
       font-size: 13px;
       border: 0;
       border-radius: 9px;
-      padding: 0;
+      padding: 6px 0;
       cursor: pointer;
       &:focus-visible { outline-offset: -2px; }
       &::before {
@@ -3711,8 +3716,13 @@ button.w-change-mark {
         grid-column: 1;
         padding-inline: 10px 6px;
         overflow: hidden;
-        white-space: nowrap;
-        text-overflow: ellipsis;
+        line-height: 18px;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        display: -webkit-box;
+        text-wrap: balance;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
         text-align: start;
       }
       &[data-preview]::before { content: attr(data-preview); }
@@ -3733,11 +3743,11 @@ button.w-change-mark {
         color: var(--tilo-accent-ink, var(--tilo-accent));
         &::after { background: currentColor; transform: none; opacity: 1; }
       }
-      &[aria-current] { font-weight: 600; }
+      &[aria-current]::after { height: 4px; }
       @media (pointer: coarse) { min-height: 44px; }
     }
     &:is(:hover:not([data-dismissed]), :has(:focus-visible), [data-touch]) {
-      width: 300px;
+      width: var(--panel);
       background: var(--tilo-ground);
       box-shadow: 0 0 0 1px var(--tilo-border), 0 6px 24px #0002;
       & > button {
@@ -3748,7 +3758,7 @@ button.w-change-mark {
     @media (prefers-reduced-motion: no-preference) {
       /* Uncover a panel of fixed measure. Only the visible strip takes
          pointer input, and the marks stay centred throughout a reversal. */
-      width: 300px;
+      width: var(--panel);
       clip-path: var(--reveal);
       /* Keep an opaque surface between the two sets of words until the
          reveal has closed, including when the pointer changes direction. */
@@ -3845,11 +3855,13 @@ button.w-change-mark {
         content: attr(aria-label);
         overflow-wrap: anywhere;
         display: -webkit-box;
+        text-wrap: balance;
         -webkit-line-clamp: 2;
+        @container transcript (height >= 400px) { -webkit-line-clamp: 3; }
         -webkit-box-orient: vertical;
         overflow: hidden;
       }
-      &[data-picker-preview]::after { content: attr(data-picker-preview); }
+      &[data-preview]::after { content: attr(data-preview); }
       &[aria-description]:focus::after { content: attr(aria-description); }
       &[aria-current] {
         color: var(--tilo-accent-ink);

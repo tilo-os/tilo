@@ -12233,6 +12233,14 @@ test('the Assistant question index reveals distinct drafts without moving its ma
         first.blur();
         for (const a of rail.getAnimations()) a.finish();
       }
+      show(['Short', 'Compare the keyboard shortcuts on Windows and macOS with what shipped in the last preview.', 'x'.repeat(180)]);
+      const positions = () => [...rail.children].map(b=>b.getBoundingClientRect().top);
+      const closed = positions();
+      second.focus();
+      for (const a of rail.getAnimations()) a.finish();
+      cases.push(second.offsetHeight > first.offsetHeight && third.offsetHeight === second.offsetHeight &&
+        rail.scrollWidth <= rail.clientWidth && positions().every((y,i)=>y === closed[i]));
+      second.blur();
       const long = prefix.repeat(4);
       show([long+'installation',long+'shortcuts','Last']);
       cases.push(first.ariaLabel.endsWith('installation') && second.ariaLabel.endsWith('shortcuts') &&
@@ -12254,7 +12262,7 @@ test('the Assistant question index reveals distinct drafts without moving its ma
       return [...cases, !first.hasAttribute('data-preview') && first.ariaLabel === 'A different question'];
     } finally { app.dispose(); }
   })()`);
-  assert.deepEqual(result,[true,true,true,true,true,true,true]);
+  assert.deepEqual(result,[true,true,true,true,true,true,true,true]);
 });
 
 test('Assistant jumps between questions without following a streaming reply or losing the draft', async t => {
