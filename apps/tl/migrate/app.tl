@@ -1237,7 +1237,7 @@ view item_row(g: Migration, x: Item) {
             row(gap: .tight, align: .center) {
                 stack(fill) {
                     ui.Checkbox(bind: x.chosen, label: category) {
-                        on check: choose(g, x, x.chosen)
+                        on check: choose(g, x)
                     }
                 }
                 text("{x.count}", secondary: true, numeric: true)
@@ -1249,7 +1249,7 @@ view item_row(g: Migration, x: Item) {
     } else {
         row(gap: .tight, align: .center) {
             ui.Checkbox(bind: x.chosen) {
-                on check: choose(g, x, x.chosen)
+                on check: choose(g, x)
             }
             stack(fill) {
                 text(x.title)
