@@ -332,15 +332,18 @@ d-zezhz2t3 = Umzugsinhalt
     .w-what-to-bring-in = Was übernommen wird
     .w-the-review-found-nothing-to-bring = Die Durchsicht hat nichts zum Übernehmen gefunden
     .w-runs = Läufe
-
-d-eh7ap3fl = Zu verbindende Konten
     .w-continue-in-tilo = In Tilo weitermachen
     .w-calendars-and-cloud-storage = Kalender und Cloud-Speicher
-
-d-dqzhks7q = Zu verbindendes Konto
     .w-open-music = Musik öffnen
     .w-open-discord = Discord öffnen
+    .w-mail-is-turned-off = E-Mail ist deaktiviert
+    .w-mail-sync-paused = E-Mail-Synchronisierung pausiert
+    .w-open-mail = Mail öffnen
+    .w-sign-in-again-in-settings = In den Einstellungen erneut anmelden
+    .w-mail-couldn-t-sync = E-Mails konnten nicht synchronisiert werden
+    .w-waiting-for-a-connection = Warten auf Verbindung
     .w-manage-mail = E-Mail verwalten
+    .w-reconnect-mail = { $title }-Mail erneut verbinden
     .w-add-mail = { $title }-Mail hinzufügen
     .w-email-address = E-Mail-Adresse
     .w-this-mailbox-is-already-in-the = Dieses Postfach ist schon im Arbeitsbereich.
@@ -352,6 +355,7 @@ d-dqzhks7q = Zu verbindendes Konto
     .w-cancel = Abbrechen
     .w-sign-in-on-s-page = Auf der Seite von { $title } anmelden
     .w-cancel-sign-in = Anmeldung abbrechen
+    .w-done = Fertig
 
 d-zwcqzi7i = Stand des Laufs
     .w-bringing-in = Wird übernommen
