@@ -40,11 +40,7 @@ cat > "$tmp/bin/chcon" <<'EOF'
 #!/bin/bash
 exit 0
 EOF
-cat > "$tmp/bin/systemctl" <<'EOF'
-#!/bin/bash
-printf '%s\n' "$TEST_GREETD_PID"
-EOF
-chmod 0755 "$tmp/bin/stat" "$tmp/bin/chcon" "$tmp/bin/systemctl"
+chmod 0755 "$tmp/bin/stat" "$tmp/bin/chcon"
 
 test_helper="$tmp/tilo-firstboot-autologin-cleanup"
 sed \
@@ -64,19 +60,22 @@ cat > "$tmp/bin/sleep" <<'EOF'
 set -eu
 cd "$(dirname "$0")/.."
 cmp initial etc/greetd/config.toml
-python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "greetd-$TEST_GREETD_PID.sock"
+python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' greetd-123.sock
 EOF
 chmod 0755 "$tmp/bin/sleep"
-TEST_GREETD_PID=$$ PATH="$tmp/bin:$PATH" "$test_helper"
-[ -S "$tmp/greetd-$$.sock" ]
+PATH="$tmp/bin:$PATH" "$test_helper" 2>"$tmp/wait.log"
+[ ! -s "$tmp/wait.log" ]
+[ -S "$tmp/greetd-123.sock" ]
 cmp -s "$tmp/usr/share/tilo/greetd-config.toml" "$tmp/etc/greetd/config.toml"
 [ ! -e "$tmp/etc/tilo/firstboot-autologin-pending" ]
 
-# A failed service has no PID. Never leave autologin for the next boot.
+# If the wait is interrupted before a socket appears, still expire autologin.
+rm "$tmp/greetd-123.sock"
+printf '#!/bin/bash\nexit 1\n' > "$tmp/bin/sleep"
 cp "$tmp/initial" "$tmp/etc/greetd/config.toml"
 printf 'version=1\n' > "$tmp/etc/tilo/firstboot-autologin-pending"
 chmod 0600 "$tmp/etc/tilo/firstboot-autologin-pending"
-TEST_GREETD_PID=0 PATH="$tmp/bin:$PATH" "$test_helper"
+PATH="$tmp/bin:$PATH" "$test_helper"
 cmp -s "$tmp/usr/share/tilo/greetd-config.toml" "$tmp/etc/greetd/config.toml"
 [ ! -e "$tmp/etc/tilo/firstboot-autologin-pending" ]
 
