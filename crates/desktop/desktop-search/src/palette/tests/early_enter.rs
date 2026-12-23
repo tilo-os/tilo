@@ -75,7 +75,11 @@ tilo_test_env::scenario! {
         search.observe();
         // The shell's passes after the batch, up to the first that shows the rows of the desktop's
         // own sources for "notes": they answer at once, and the row a name is for is among them.
-        for _ in 0..50 {
+        // Allow the worker the same deadline as settled(), but stop on the first
+        // answer. An extra refresh here would hide a one-frame delay in closing.
+        let now = tilo_process_services::time::now();
+        let deadline = now.checked_add(crate::tests::SETTLE).unwrap_or(now);
+        loop {
             search.refresh();
             if !search.is_open()
                 || (search.shown_query.as_deref() == Some("notes")
@@ -84,6 +88,13 @@ tilo_test_env::scenario! {
             {
                 break;
             }
+            assert!(
+                tilo_process_services::time::now() < deadline,
+                "desktop sources did not present notes in time (shown {:?}, {} rows, own sources pending {})",
+                search.shown_query,
+                search.rows.len(),
+                search.own_sources_owe(),
+            );
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         // The pass that chose also leaves search: the shell reads that in the same pass, and a shell with
