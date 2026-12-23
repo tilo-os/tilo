@@ -1125,6 +1125,7 @@ export function followConversations(page) {
     state.move.stop();
     position.pinTop = pane.scrollTop;
     const pinned = pane.scrollHeight - pane.clientHeight - position.pinTop <= 2;
+    if (!pinned && state.width === pane.clientWidth) state.move.rememberLine();
     if (pinned === position.pinned) return;
     position.pinned = pinned;
     updateJump(pane, state);
@@ -1135,6 +1136,7 @@ export function followConversations(page) {
     const {position} = state;
     const width = pane.clientWidth, height = pane.clientHeight;
     const same = state.width === width && state.height === height;
+    if (!position.pinned && !state.awaitingLayout && width && state.width !== width) state.move.restoreLine();
     state.width = width;
     state.height = height;
     updateJump(pane, state);

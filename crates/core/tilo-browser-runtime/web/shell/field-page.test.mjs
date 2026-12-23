@@ -13008,6 +13008,63 @@ test('closing the keyboard releases the unread shortcut when the divider fits', 
   assert.deepEqual(result, [[true,false,true], [false,true,true], [true,false,true]]);
 });
 
+test('a reader keeps the same words through a pane resize in both Assistant views', async t => {
+  for (const hosted of [false, true]) {
+    const {tab, css} = hosted ? {tab:await hostedConversationFixture(t)} : await assistantReadingFixture(t);
+    const result = await tab.evaluate(`(async () => {
+      const paint = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+      const text = 'Watch the channel and keep the west landing clear. '.repeat(80);
+      const content = '<div data-follow-end="true" class="w-vlist"><div class="w-msg" data-agent="1">' +
+        '<p style="font:16px/24px monospace;margin:0">' + text + '</p></div></div>';
+      let app, pane;
+      if (${hosted}) {
+        const {followConversations} = await import(window.hostedURL);
+        document.body.innerHTML = '<div class="tilo-view" style="width:620px;height:350px">' +
+          '<section data-w="Docked"><main>' + content + '</main><footer></footer></section></div>';
+        followConversations(document.body)('/thread/survey');
+        pane = document.querySelector('main');
+      } else {
+        const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+        document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+        await new Promise(onReady => app = mountTilolangApp({container:document.body, appDir:'apps/tl/assistant',
+          appId:'so.tilo.assistant', client:{onChanges(){return () => {}; }}, onReady}));
+        app.setReading('thread', '<div class="w-docked" style="width:620px;height:350px;flex:none">' +
+          '<div class="w-docked-content">' + content + '</div></div>');
+        pane = app.surface.querySelector('.w-docked-content');
+      }
+      try {
+        const frame = pane.closest(".tilo-view, .w-docked");
+        await paint();
+        const end = () => pane.scrollHeight - pane.scrollTop - pane.clientHeight <= 1;
+        const checks = [end()];
+        const resize = async width => { frame.style.width = width + 'px'; await paint(); };
+        await resize(400);
+        checks.push(end());
+        await resize(620);
+        const line = document.createRange();
+        const pos = () => line.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+        const p = pane.querySelector('p').firstChild;
+        for (const offset of [1600, 800]) {
+          line.setStart(p, offset);
+          line.setEnd(p, offset + 1);
+          pane.scrollTop += pos() - 28;
+          await paint();
+          const before = pos();
+          getSelection().setBaseAndExtent(p, offset, p, offset + 8);
+          for (const width of [500, 350, 390, 310, 620]) {
+            await resize(width);
+            checks.push(Math.abs(pos() - before) <= (width === 620 ? 1 : 25),
+              getSelection().toString() === text.slice(offset, offset + 8));
+          }
+          getSelection().removeAllRanges();
+        }
+        return checks;
+      } finally { app?.dispose(); }
+    })()`);
+    assert.ok(result.every(Boolean), JSON.stringify({hosted,result}));
+  }
+});
+
 test('streamed Assistant lines settle together and yield to the reader', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});

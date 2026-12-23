@@ -10005,8 +10005,10 @@ export function mountTilolangApp({
             ? jump.offsetHeight : 0;
           state.pinned = !state.later &&
             (atPin || pane.scrollHeight - pane.clientHeight - pane.scrollTop <= released + 2);
-          if (!state.pinned) stopGlide();
-          else if (!atPin) {
+          if (!state.pinned) {
+            stopGlide();
+            if (pane.clientWidth === width) rememberLine();
+          } else if (!atPin) {
             state.pinTop = pane.scrollTop;
             // Reaching the end by hand wins over framing this request.
             if (request) followEnd = true;
@@ -10143,7 +10145,7 @@ export function mountTilolangApp({
         // each token. A new message, reflow or keyboard resize pins at once.
         const win = doc.defaultView;
         const motion = win.matchMedia('(prefers-reduced-motion: no-preference)');
-        const {follow, stop:stopGlide} = replyMotion(pane, motion, track);
+        const {follow, stop:stopGlide, rememberLine, restoreLine} = replyMotion(pane, motion, track);
         let previousReply, width, height;
         const pin = (returning = false) => {
           const reply = list.lastElementChild;
@@ -10162,6 +10164,7 @@ export function mountTilolangApp({
           // the middle of a line advance. Include that space in the glide.
           const unreadAppeared = height > h && jump?.dataset.show === 'unread' && height - h === jump.offsetHeight;
           const same = previousReply === reply && width === w && (height === h || unreadAppeared);
+          if (!state.pinned && w && width !== w && !activity) restoreLine();
           previousReply = reply;
           width = w;
           height = h;

@@ -10,7 +10,7 @@ export function selectedReply(pane) {
 // Follow small line advances without queuing a scroll for each token.
 export function replyMotion(pane, motion, interrupted) {
   const win = pane.ownerDocument.defaultView;
-  let glide;
+  let glide, mark, markedTop;
   function stop() {
     if (glide) win.cancelAnimationFrame(glide.frame);
     glide = null;
@@ -53,6 +53,7 @@ export function replyMotion(pane, motion, interrupted) {
     state.pinTop = pane.scrollTop;
   }
   function follow(state, to, animate, returning = false) {
+    mark = markedTop = null;
     const from = pane.scrollTop;
     if (to > from + 2 && reading(state)) return;
     const height = pane.clientHeight;
@@ -72,5 +73,36 @@ export function replyMotion(pane, motion, interrupted) {
     if (to !== from) pane.scrollTop = to;
     state.pinTop = pane.scrollTop;
   }
-  return {follow, stop};
+  // Browser anchoring normally keeps a block in view. A single answer
+  // paragraph can span several screens, though. Keep the text at the
+  // first full line when a side pane or window changes the measure.
+  function rememberLine() {
+    if (markedTop === pane.scrollTop && mark && pane.contains(mark.node)) return;
+    mark = markedTop = null;
+    const doc = pane.ownerDocument;
+    const box = pane.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    const y = box.top + Math.min(32, box.height / 2);
+    const caret = doc.caretPositionFromPoint?.(x, y);
+    const range = caret ? doc.createRange() : doc.caretRangeFromPoint?.(x, y);
+    if (!range) return;
+    if (caret) range.setStart(caret.offsetNode, caret.offset);
+    const node = range.startContainer;
+    if (node.nodeType !== 3 || !pane.contains(node)) return;
+    const rect = range.getBoundingClientRect();
+    if (!rect.height || rect.bottom < box.top || rect.top > box.bottom) return;
+    markedTop = pane.scrollTop;
+    mark = {node, offset:range.startOffset, inset:rect.top - box.top};
+  }
+  function restoreLine() {
+    if (!mark || !pane.contains(mark.node) || mark.node.length < mark.offset) return;
+    const range = pane.ownerDocument.createRange();
+    range.setStart(mark.node, mark.offset);
+    const rect = range.getBoundingClientRect();
+    if (!rect.height) return;
+    const delta = rect.top - pane.getBoundingClientRect().top - mark.inset;
+    if (Math.abs(delta) > 0.5) pane.scrollTop += delta;
+    markedTop = pane.scrollTop;
+  }
+  return {follow, stop, rememberLine, restoreLine};
 }
