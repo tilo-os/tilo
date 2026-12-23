@@ -9509,7 +9509,7 @@ export function mountTilolangApp({
     const composer = draft && row.matches('.w-row:has(> textarea.w-rich-input) + .w-row')
       ? row.parentElement : null;
     const viewport = doc.defaultView.visualViewport;
-    let listHeight, chosenScroll;
+    let listHeight, chosenScroll, placedBelow, settle;
     const place = () => {
       const area = pane.getBoundingClientRect();
       // In landscape the tools sit alongside the field. The whole composer
@@ -9597,6 +9597,20 @@ export function mountTilolangApp({
           chosenScroll = untouched && !focused ? choices.scrollTop : null;
           listHeight = choices.clientHeight;
         }
+        // A keyboard can move the picker to the other side of a draft.
+        // Settle from its new edge without crossing the text or replaying
+        // the opening animation on every resize or live model update.
+        if (placedBelow !== undefined && placedBelow !== flip) {
+          settle?.cancel();
+          if (doc.defaultView.matchMedia('(prefers-reduced-motion: no-preference)').matches &&
+              !popover.getAnimations().some(a => a.animationName === 'tilo-panel-enter')) {
+            settle = popover.animate([
+              {opacity:.65, translate:flip ? '0 -3px' : '0 3px'},
+              {opacity:1, translate:'0 0'},
+            ], {duration:fadeDuration(popover), easing:'cubic-bezier(.2,.75,.25,1)'});
+          }
+        }
+        placedBelow = flip;
       } else {
         // Avoid changing layout on every pixel of scroll when the panel fits.
         popover.style.maxHeight = room >= needed ? '' : room + 'px';
@@ -9612,6 +9626,7 @@ export function mountTilolangApp({
     viewport?.addEventListener('scroll', place);
     pane.addEventListener('scroll', place, {passive:true});
     return {pane, row, place, dispose() {
+      settle?.cancel();
       observer.disconnect();
       viewport?.removeEventListener('resize', place);
       viewport?.removeEventListener('scroll', place);

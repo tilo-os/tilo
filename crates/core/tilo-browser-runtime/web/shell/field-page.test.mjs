@@ -15068,9 +15068,20 @@ test('draft choices clear the field and open from its edge as the available spac
         pane.style.height = (${below} ? 515 : 740) + 'px';
         await new Promise(r => requestAnimationFrame(()=>requestAnimationFrame(r)));
         const switched = down ? box(panel).bottom < box(field).top : box(panel).top > box(field).bottom;
-        return {down, clear, fits, stable, switched, enters, animated:moves.length > 0};
+        const settle = panel.getAnimations();
+        for (const a of settle) { a.pause(); a.currentTime = 0; }
+        const landing = box(panel);
+        for (const a of settle) a.finish();
+        const stops = box(panel);
+        const follows = down ? landing.bottom > stops.bottom && landing.bottom < box(field).top :
+          landing.top < stops.top && landing.top > box(field).bottom;
+        pane.style.height = (${below} ? 514 : 741) + 'px';
+        await new Promise(r => requestAnimationFrame(()=>requestAnimationFrame(r)));
+        return {down, clear, fits, stable, switched, enters, animated:moves.length > 0,
+          follows, atRest:panel.getAnimations().length === 0};
       })()`);
-      assert.deepEqual(result, {down:below, clear:true, fits:true, stable:true, switched:true, enters:!reduced, animated:!reduced});
+      assert.deepEqual(result, {down:below, clear:true, fits:true, stable:true, switched:true, enters:!reduced, animated:!reduced,
+        follows:!reduced, atRest:true});
     }
   }
   await tab.evaluate('app.dispose()');
