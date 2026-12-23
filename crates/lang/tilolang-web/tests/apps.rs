@@ -1225,6 +1225,29 @@ fn nested_note_keeps_its_parent_as_a_link_above_the_heading() {
 }
 
 #[test]
+fn the_compact_notebook_previews_nested_notes_without_changing_the_open_document() {
+    let answer = open(
+        &files_json(&app_files()),
+        "apps/tl/notes",
+        r#"{"scenario":"a week of notes","width":390,"height":844}"#,
+    );
+    let page = handle(&answer);
+    let check = |body: &str, compact| {
+        assert!(body.contains("Ship the offline editor"));
+        assert!(body.contains("Monday") && body.contains("Tuesday"));
+        assert_eq!(body.contains("Ada is on the sync bug."), compact);
+        assert_eq!(body.contains("The importer handles tables now."), compact);
+    };
+    check(answer["body"].as_str().unwrap(), true);
+    for width in [1280, 320] {
+        let reply = tilolang_web::app_resize(page, width, 800);
+        let resized: Json = serde_json::from_str(&reply).expect("resize response");
+        check(resized["body"].as_str().unwrap(), width == 320);
+    }
+    tilolang_web::app_close(page);
+}
+
+#[test]
 fn the_notebook_can_switch_from_a_document_to_its_pinned_collection() {
     let files = files_json(&app_files());
     let answer = open(&files, "apps/tl/notes", r#"{"scenario":"a week of notes"}"#);

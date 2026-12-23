@@ -1679,9 +1679,13 @@ view add_child(n: Note) {
     }
 }
 
-/// A note's row in the tree: a pin when the person pinned it.
+/// When the notebook takes the page, show enough of each note to recognise
+/// it before opening it. Beside the editor, keep the outline compact.
 view note_node(n: Note) {
-    ui.TreeViewRow(icon: if n.pinned { .pin } else { .file_text })
+    ui.TreeViewRow(
+        icon: if n.pinned { .pin } else { .file_text },
+        secondary: if space.compact { n.body.excerpt },
+    )
 }
 
 /// The notes on their own, as a place shows them: each note a row, in the notebook's

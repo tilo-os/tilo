@@ -1888,7 +1888,7 @@ impl WebWindow {
                 if depth > 0 {
                     let _ = write!(
                         out,
-                        " data-depth=\"{depth}\" data-tree-depth=\"{depth}\" style=\"--tree-depth:{depth};padding-inline-start:{}px\"",
+                        " data-depth=\"{depth}\" data-tree-depth=\"{depth}\" style=\"--tree-depth:{depth};padding-inline-start:min({}px, 30%)\"",
                         depth.min(8).saturating_mul(18).saturating_add(10)
                     );
                 }
@@ -1954,20 +1954,22 @@ impl WebWindow {
                         out.push_str("</span>");
                     }
                 }
+                let secondary = row_node
+                    .and_then(|row| row.props.get("secondary"))
+                    .and_then(wire_text)
+                    .filter(|s| !s.trim().is_empty());
+                if secondary.is_some() {
+                    out.push_str(r#"<span class="w-tree-copy">"#);
+                }
                 let _ = write!(out, "<span class=\"w-tree-label\">{}</span>", escape(label));
+                if let Some(text) = secondary {
+                    let _ = write!(
+                        out,
+                        r#"<span class="w-tree-secondary">{}</span></span>"#,
+                        escape(text)
+                    );
+                }
                 if let Some(rn) = row_node {
-                    if let Some(sec) = rn
-                        .props
-                        .get("secondary")
-                        .and_then(wire_text)
-                        .filter(|s| !s.is_empty())
-                    {
-                        let _ = write!(
-                            out,
-                            "<span class=\"w-tree-secondary\">{}</span>",
-                            escape(sec)
-                        );
-                    }
                     if let Some(tr) = rn
                         .props
                         .get("trailing")

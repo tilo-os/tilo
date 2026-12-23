@@ -10818,17 +10818,49 @@ export function mountTilolangApp({
     const title = item.querySelector('.w-nav-item-label')?.textContent;
     if (title) toggle.setAttribute('aria-label', title);
   }
-  function showBranches(tree, closed) {
+  function outlineRows(tree, start, visibleOnly = false) {
+    const rows = doc.createTreeWalker(tree, NodeFilter.SHOW_ELEMENT, el =>
+      el.parentElement === tree && el.matches('.w-tree-node') && !(visibleOnly && el.hidden)
+        ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT);
+    if (start) rows.currentNode = start;
+    return rows;
+  }
+  // Live patches restore the entire outline. A local fold only touches
+  // descendants up to the next sibling, retaining their own fold choices.
+  const reveals = new WeakMap();
+  function showBranches(tree, closed, branch = null) {
+    const level = Number(branch?.dataset.depth || 0);
+    const duration = branch?.getAttribute('aria-expanded') === 'false' &&
+      doc.defaultView.matchMedia('(prefers-reduced-motion: no-preference)').matches
+      ? fadeDuration(tree) : 0;
     let hiddenBelow = Infinity;
-    for (const row of tree.children) {
-      if (!row.matches('.w-tree-node')) continue;
+    let animated = 0;
+    const rows = outlineRows(tree, branch);
+    for (let row = branch ?? rows.nextNode(); row; row = rows.nextNode()) {
       const depth = Number(row.dataset.depth || 0);
-      row.hidden = depth > hiddenBelow;
-      if (!row.hidden) hiddenBelow = Infinity;
+      if (branch && row !== branch && depth <= level) break;
+      const hidden = depth > hiddenBelow;
+      if (row.hidden !== hidden) {
+        reveals.get(row)?.cancel();
+        row.hidden = hidden;
+        // Bound work even for folders containing thousands of entries.
+        if (!hidden && duration > 0 && animated < 12) {
+          const reveal = row.animate([
+            {opacity:0, translate:'0 -4px'}, {opacity:1, translate:'0 0'},
+          ], {duration, easing:'ease-out'});
+          reveals.set(row, reveal);
+          reveal.onfinish = reveal.oncancel = () => {
+            if (reveals.get(row) === reveal) reveals.delete(row);
+          };
+          animated++;
+        }
+      }
+      if (!hidden) hiddenBelow = Infinity;
       if (!row.hasAttribute('aria-expanded')) continue;
       const folded = closed.has(row.dataset.resource || row.dataset.k);
-      row.setAttribute('aria-expanded', String(!folded));
-      if (folded && !row.hidden) hiddenBelow = depth;
+      const expanded = String(!folded);
+      if (row.getAttribute('aria-expanded') !== expanded) row.setAttribute('aria-expanded', expanded);
+      if (folded && !hidden) hiddenBelow = depth;
     }
   }
   function toggleBranch(row) {
@@ -10838,7 +10870,7 @@ export function mountTilolangApp({
     if (!closed.delete(id)) closed.add(id);
     if (closed.size) folds.set(tree, closed);
     else folds.delete(tree);
-    showBranches(tree, closed);
+    showBranches(tree, closed, row);
     row.focus({preventScroll:true});
   }
   function treeKey(ev) {
@@ -10857,12 +10889,16 @@ export function mountTilolangApp({
       toggleBranch(row);
       return;
     }
-    const rows = [...row.parentElement.querySelectorAll(':scope > .w-tree-node:not([hidden])')];
-    const index = rows.indexOf(row);
+    const rows = outlineRows(row.parentElement, row, true);
     if (ev.key === 'ArrowLeft') {
-      rows.slice(0, index).findLast(el => Number(el.ariaLevel) < Number(row.ariaLevel))?.focus();
+      for (let parent = rows.previousNode(); parent; parent = rows.previousNode()) {
+        if (Number(parent.ariaLevel) < Number(row.ariaLevel)) {
+          parent.focus();
+          break;
+        }
+      }
     } else if (ev.key !== 'ArrowRight' || expanded === 'true') {
-      rows[index + (ev.key === 'ArrowUp' ? -1 : 1)]?.focus();
+      (ev.key === 'ArrowUp' ? rows.previousNode() : rows.nextNode())?.focus();
     }
   }
 

@@ -17632,7 +17632,9 @@ test('wrapped headings commit a single line and outline folds survive a task upd
     <div class="w-tree" data-k="tree">
       <div class="w-tree-node" tabindex="0" data-k="a" aria-expanded="true" aria-level="1">
         <span class="w-tree-fold"></span>Outline</div>
-      <div class="w-tree-node" tabindex="0" data-k="b" data-depth="1" aria-level="2">Quotes</div>
+      <div class="w-tree-node" tabindex="0" data-k="b" data-depth="1" aria-level="2" aria-expanded="true">
+        <span class="w-tree-fold"></span>Quotes</div>
+      <div class="w-tree-node" tabindex="0" data-k="quote" data-depth="2" aria-level="3">Excerpt</div>
       <div class="w-tree-node" tabindex="0" data-k="c" aria-level="1">
         <input type="checkbox" class="w-row-check" data-a="fire" data-ev="check" data-k="c" data-stop-prop="true">Draft</div>
     </div></div>`;
@@ -17662,6 +17664,7 @@ test('wrapped headings commit a single line and outline folds survive a task upd
   assert.equal(await tab.evaluate('titleField.clientHeight > 50 && titleField.scrollWidth <= titleField.clientWidth'), true);
   await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'Enter',code:'Enter'});
   assert.equal(await tab.evaluate("document.activeElement.matches('.w-block-editor')"), true);
+  await tab.evaluate(`pane.surface.querySelector('[data-k=b] .w-tree-fold').click()`);
   await tab.evaluate(`pane.surface.querySelector('.w-tree-fold').click()`);
   await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'ArrowDown'});
   await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:' ',code:'Space'});
@@ -17670,6 +17673,14 @@ test('wrapped headings commit a single line and outline folds survive a task upd
   await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'ArrowUp'});
   await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'ArrowRight'});
   assert.equal(await tab.evaluate("pane.surface.querySelector('[data-k=b]').getClientRects().length"), 1);
+  assert.equal(await tab.evaluate("pane.surface.querySelector('[data-k=quote]').getClientRects().length"), 0);
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:'reduce'}]});
+  await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'ArrowDown'});
+  await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'ArrowRight'});
+  assert.deepEqual(await tab.evaluate(`(() => {
+    const quote = pane.surface.querySelector('[data-k=quote]');
+    return [quote.getClientRects().length, quote.getAnimations().length];
+  })()`), [1, 0]);
 });
 
 test('preview motion follows selection and leaves live updates and reduced motion alone', async t => {

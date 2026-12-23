@@ -1389,8 +1389,10 @@ pub fn row_of(
         if props.tone == Some(TreeTone::Secondary) {
             row = row.quiet();
         }
-        if let Some(text) = &props.secondary {
-            row = row.secondary(text.clone());
+        if let Some(text) = &props.secondary
+            && !text.trim().is_empty()
+        {
+            row = row.secondary(text.clone()).emphasized(true);
         }
         if let Some(text) = &props.trailing {
             row = row.value(text.clone());
