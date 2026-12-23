@@ -371,7 +371,8 @@ export function nextChange(withinMs) {
 /**
  * The page-side wait `waitFor` evaluates: `expression` read now and again on
  * each change the page tells (`globalThis.tiloChanges`), each change to its
- * document, and each step of its loading, until it is truthy (answered) or
+ * document, each loading step and visual changes such as scrolling or
+ * finishing a transition, until it is truthy (answered) or
  * `withinMs` passed (answered `undefined`). A read that throws counts as not
  * yet. An expression may answer a promise.
  */
@@ -408,6 +409,12 @@ export function untilTruthy(expression, withinMs) {
     for (const [target, event] of [[document, 'readystatechange'], [globalThis, 'load'], [globalThis, 'hashchange'], [globalThis, 'popstate']]) {
       target.addEventListener(event, look);
       stops.push(() => target.removeEventListener(event, look));
+    }
+    // Scrolling a nested list or finishing a CSS transition can change
+    // visible geometry without a DOM mutation. Scroll does not bubble.
+    for (const event of ['scroll', 'resize', 'transitionend', 'transitioncancel', 'animationend', 'animationcancel']) {
+      globalThis.addEventListener(event, look, true);
+      stops.push(() => globalThis.removeEventListener(event, look, true));
     }
     // The page's own changes, once its modules are in: a document still
     // loading them tells its loading steps above until they are.
@@ -712,8 +719,8 @@ export async function launch({args = [], media = false} = {}) {
     };
     // Waits in the page, reading `expression` again whenever the page says
     // something it shows changed (`globalThis.tiloChanges`, which the
-    // page's mounts and session tell on every status), its document changed,
-    // or it loaded further: never on a clock. A navigation ends the document
+    // page's mounts and session tell on every status), its document or
+    // visible layout changed, or it loaded further: never on a clock. A navigation ends the document
     // the wait ran in, and it carries on in the next one.
     const waitFor = async (expression, {timeout = 120000} = {}) => {
       // A timeout that is no number never runs out (its deadline is NaN), so
