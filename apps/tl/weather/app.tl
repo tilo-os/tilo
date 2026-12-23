@@ -534,16 +534,21 @@ fn read_air(body: Text) -> Option<Air> {
     } else { .none }
 }
 
+/// Readings arrive between the hour marks of the local forecast.
+fn same_hour(time: Text, at: Text) -> Bool {
+    time.len() >= 16 and at.len() >= 16 and time.slice(0, 13) == at.slice(0, 13)
+}
+
 /// The index at which the hours ahead begin: the first hour the place's own clock has reached.
 fn start_at(times: List<Text>, at: Text) -> Int {
     let index = 0
     for time in times {
-        if time >= at {
+        if time >= at or same_hour(time, at) {
             return index
         }
         index = index + 1
     }
-    0
+    index
 }
 
 /// The weekday a `YYYY-MM-DD` date falls on, counted from Monday as 0; 0 when the text is no
@@ -1163,24 +1168,22 @@ fn search_words(reader: Searching) -> Text {
 
 /// Use the actual reading for the hour marked Now, in both the strip and its trend.
 fn forecast_temperature(here: PlaceReading, hour: Hour) -> Float {
-    if hour.at == here.current.at { here.current.temperature } else { hour.temperature }
+    if same_hour(hour.at, here.current.at) { here.current.temperature } else { hour.temperature }
 }
 
 /// The tile of one hour: its clock, its sky, its temperature and how likely rain is.
 // ---------------------------------------------------------------- the window
-view hour_tile(hour: Hour, imperial: Bool, now_at: Text, temperature: Float) {
+view hour_tile(hour: Hour, imperial: Bool, here: PlaceReading) {
+    let now = same_hour(hour.at, here.current.at)
+    let code = if now { here.current.code } else { hour.code }
+    let day = if now { here.current.day } else { hour.day }
+    let temperature = forecast_temperature(here, hour)
     stack(gap: .tight, align: .center, min: 4.5rem, max: 4.5rem) {
-        ui.Text(
-            if hour.at == now_at { "Now" } else { hhmm(hour.at) },
-            role: .caption,
-            secondary: true,
-        )
+        ui.Text(if now { "Now" } else { hhmm(hour.at) }, role: .caption, secondary: true)
         ui.Icon(
-            hour.icon,
-            description: condition(hour.code),
-            tone: if hour.code <= 1 and hour.day {
-                .warning
-            } else if hour.code >= 51 { .info } else { .neutral },
+            if now { here.current.icon } else { hour.icon },
+            description: condition(code),
+            tone: if code <= 1 and day { .warning } else if code >= 51 { .info } else { .neutral },
         )
         ui.Text(degree_words(temperature, imperial), role: .body, numeric: true)
         if hour.chance > 0.0 {
@@ -1193,10 +1196,25 @@ view hour_tile(hour: Hour, imperial: Bool, now_at: Text, temperature: Float) {
 }
 
 /// The hours ahead as a strip that scrolls sideways, one column an hour.
-view hours_strip(here: PlaceReading, imperial: Bool, now_at: Text) {
+view hours_strip(here: PlaceReading, imperial: Bool) {
+    state precipitation: Bool = false
     if here.hours.is_empty() {
         ui.Text("No hour-by-hour forecast yet.", role: .caption, secondary: true)
     } else {
+        if here.hours.len() > 1 {
+            ui.ToggleGroup(
+                selected: if precipitation { 1 } else { 0 },
+                label: "Hourly trend",
+                fill: true,
+            ) {
+                ui.Segment("Temperature") {
+                    on press: set(precipitation, false)
+                }
+                ui.Segment("Precipitation") {
+                    on press: set(precipitation, true)
+                }
+            }
+        }
         // A sample sits over the centre of its hour. Scroll the line and
         // the readings together so a peak always names the same time.
         let span = (here.hours.len() - 1).to_float() * 4.5
@@ -1209,10 +1227,17 @@ view hours_strip(here: PlaceReading, imperial: Bool, now_at: Text) {
                         stack(min: 1rem * span, max: 1rem * span) {
                             ui.Sparkline(
                                 here.hours.map(
-                                    hour -> scaled(forecast_temperature(here, hour), imperial),
+                                    hour -> if precipitation {
+                                        hour.chance
+                                    } else {
+                                        scaled(forecast_temperature(here, hour), imperial)
+                                    },
                                 ),
-                                label: "Temperature over the next hours",
-                                unit: "°",
+                                label: if precipitation {
+                                    "Chance of precipitation"
+                                } else { "Temperature over the next hours" },
+                                unit: if precipitation { "%" } else { "°" },
+                                max: if precipitation { .some(100.0) } else { .none },
                                 smooth: true,
                                 filled: true,
                                 expanded: true,
@@ -1222,7 +1247,7 @@ view hours_strip(here: PlaceReading, imperial: Bool, now_at: Text) {
                 }
                 row(gap: .none, align: .start) {
                     for hour in here.hours {
-                        hour_tile(hour, imperial, now_at, forecast_temperature(here, hour))
+                        hour_tile(hour, imperial, here)
                     }
                 }
             }
@@ -1442,6 +1467,27 @@ view update_bar(w: Locations) {
     }
 }
 
+/// Keep the coming week alongside today's conditions when both can be read in full.
+template view outlook(current: View, week: View, details: View) {
+    if space.width >= 60.0 {
+        row(gap: .group, align: .start) {
+            stack(fill, gap: .group) {
+                current
+                details
+            }
+            stack(min: 24rem, max: 24rem) {
+                week
+            }
+        }
+    } else {
+        stack(gap: .group) {
+            current
+            week
+            details
+        }
+    }
+}
+
 /// One place's forecast: its hero, its readings, the hours, the week and the air, or what stands
 /// in their place while the device reads it. The place's own page — what the window shows for the
 /// place a person chose, and what opening the place on its own shows, wherever it was opened from.
@@ -1450,7 +1496,7 @@ view place_page(place: Place) {
     let imperial = settings.locale.measurement == .Imperial
     let here = reading_of(readings, place)
     ui.Scroll(fill_height: true) {
-        page {
+        page(full) {
             stack(gap: .group) {
                 update_bar(w)
                 if here.trouble != "" {
@@ -1465,102 +1511,123 @@ view place_page(place: Place) {
                     }
                 }
                 if here.read {
-                    hero(place, here, imperial)
-                    if let today = here.days.first() {
-                        if let fraction = daylight_fraction(here.current.at, today) {
-                            // Keep the marker on the same parabola as the daylight trace.
-                            let arc = [0.0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0]
-                                .flat_map(
-                                    x -> [0.05 + 0.9 * x, 0.2 + 2.4 * (x - 0.5) * (x - 0.5)],
-                                )
-                            let x = 0.05 + 0.9 * fraction
-                            let y = 0.2 + 2.4 * (fraction - 0.5) * (fraction - 0.5)
-                            row(gap: .related, align: .center, wrap: true) {
-                                ui.Text("Daylight", role: .body)
-                                spacer()
-                                row(gap: .related, align: .center) {
+                    outlook {
+                        current: {
+                            hero(place, here, imperial)
+                            if let today = here.days.first() {
+                                if let fraction = daylight_fraction(here.current.at, today) {
+                                    // Keep the marker on the same parabola as the daylight trace.
+                                    let arc = [
+                                        0.0,
+                                        0.125,
+                                        0.25,
+                                        0.375,
+                                        0.5,
+                                        0.625,
+                                        0.75,
+                                        0.875,
+                                        1.0,
+                                    ]
+                                        .flat_map(
+                                            x -> [
+                                                0.05 + 0.9 * x,
+                                                0.2 + 2.4 * (x - 0.5) * (x - 0.5),
+                                            ],
+                                        )
+                                    let x = 0.05 + 0.9 * fraction
+                                    let y = 0.2 + 2.4 * (fraction - 0.5) * (fraction - 0.5)
+                                    row(gap: .related, align: .center, wrap: true) {
+                                        ui.Text("Daylight", role: .body)
+                                        spacer()
+                                        row(gap: .related, align: .center) {
+                                            ui.Text(
+                                                hhmm(today.rise),
+                                                role: .caption,
+                                                numeric: true,
+                                                secondary: true,
+                                            )
+                                            ui.Drawing(
+                                                [
+                                                    .line(
+                                                        x1: 0.0,
+                                                        y1: 0.8,
+                                                        x2: 1.0,
+                                                        y2: 0.8,
+                                                        stroke: .track,
+                                                        weight: .hairline,
+                                                    ),
+                                                    .path(
+                                                        points: arc,
+                                                        smooth: true,
+                                                        stroke: .some(.warning),
+                                                    ),
+                                                    .ellipse(
+                                                        cx: x,
+                                                        cy: y,
+                                                        rx: 0.05,
+                                                        ry: 0.15,
+                                                        fill: if here.current.day {
+                                                            .some(.warning)
+                                                        } else { .none },
+                                                        stroke: if here.current.day {
+                                                            .some(.surface)
+                                                        } else { .none },
+                                                    ),
+                                                ],
+                                                width: 96.0,
+                                                height: 32.0,
+                                                meaning: .chart,
+                                                label: "Daylight",
+                                            )
+                                            ui.Text(
+                                                hhmm(today.set),
+                                                role: .caption,
+                                                numeric: true,
+                                                secondary: true,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            ui.Section("Next 24 hours") {
+                                hours_strip(here, imperial)
+                            }
+                        }
+                        week: {
+                            ui.Section("The week ahead") {
+                                let lows = here.days.map(d -> d.low).sort_by(x -> x)
+                                let highs = here.days.map(d -> d.high).sort_by(x -> x)
+                                let low = lows.first() ?? 0.0
+                                let high = highs.last() ?? 1.0
+                                stack(gap: .group) {
+                                    for day in here.days {
+                                        day_row(day, low, high, imperial, w.today, w.tomorrow)
+                                    }
+                                }
+                            }
+                        }
+                        details: {
+                            readings(here.current, imperial)
+                            if here.has_air {
+                                ui.Section("Air quality") {
+                                    air_quality(here.air)
+                                }
+                            } else if readings.refresh.state == "running" {
+                                // The air is a second reading, asked beside the forecast: while it is on
+                                // its way the section says so rather than claiming there is none.
+                                ui.Section("Air quality") {
+                                    ui.Skeleton(shape: .block)
+                                    ui.Text("Reading the air…", role: .caption, secondary: true)
+                                }
+                            } else if here.read {
+                                ui.Section("Air quality") {
                                     ui.Text(
-                                        hhmm(today.rise),
+                                        "No air-quality reading for this place.",
                                         role: .caption,
-                                        numeric: true,
-                                        secondary: true,
-                                    )
-                                    ui.Drawing(
-                                        [
-                                            .line(
-                                                x1: 0.0,
-                                                y1: 0.8,
-                                                x2: 1.0,
-                                                y2: 0.8,
-                                                stroke: .track,
-                                                weight: .hairline,
-                                            ),
-                                            .path(
-                                                points: arc,
-                                                smooth: true,
-                                                stroke: .some(.warning),
-                                            ),
-                                            .ellipse(
-                                                cx: x,
-                                                cy: y,
-                                                rx: 0.05,
-                                                ry: 0.15,
-                                                fill: if here.current.day {
-                                                    .some(.warning)
-                                                } else { .none },
-                                                stroke: if here.current.day {
-                                                    .some(.surface)
-                                                } else { .none },
-                                            ),
-                                        ],
-                                        width: 96.0,
-                                        height: 32.0,
-                                        meaning: .chart,
-                                        label: "Daylight",
-                                    )
-                                    ui.Text(
-                                        hhmm(today.set),
-                                        role: .caption,
-                                        numeric: true,
                                         secondary: true,
                                     )
                                 }
                             }
-                        }
-                    }
-                    ui.Section("Next 24 hours") {
-                        hours_strip(here, imperial, here.current.at)
-                    }
-                    ui.Section("The week ahead") {
-                        let lows = here.days.map(d -> d.low).sort_by(x -> x)
-                        let highs = here.days.map(d -> d.high).sort_by(x -> x)
-                        let low = lows.first() ?? 0.0
-                        let high = highs.last() ?? 1.0
-                        stack(gap: .group) {
-                            for day in here.days {
-                                day_row(day, low, high, imperial, w.today, w.tomorrow)
-                            }
-                        }
-                    }
-                    readings(here.current, imperial)
-                    if here.has_air {
-                        ui.Section("Air quality") {
-                            air_quality(here.air)
-                        }
-                    } else if readings.refresh.state == "running" {
-                        // The air is a second reading, asked beside the forecast: while it is on
-                        // its way the section says so rather than claiming there is none.
-                        ui.Section("Air quality") {
-                            ui.Skeleton(shape: .block)
-                            ui.Text("Reading the air…", role: .caption, secondary: true)
-                        }
-                    } else if here.read {
-                        ui.Section("Air quality") {
-                            ui.Text(
-                                "No air-quality reading for this place.",
-                                role: .caption,
-                                secondary: true,
-                            )
                         }
                     }
                 } else if here.trouble == "" {

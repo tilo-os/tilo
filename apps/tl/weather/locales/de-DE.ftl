@@ -290,6 +290,10 @@ d-46yntdob = Stundenkachel
     .w-now = Jetzt
 
 d-md7zkdhz = Stundenleiste
+    .w-hourly-trend = Stundenverlauf
+    .w-temperature = Temperatur
+    .w-precipitation = Niederschlag
+    .w-chance-of-precipitation = Niederschlagswahrscheinlichkeit
     .w-temperature-over-the-next-hours = Temperatur in den nächsten Stunden
     .w-no-hour-by-hour-forecast-yet = Noch keine Vorhersage Stunde für Stunde.
 

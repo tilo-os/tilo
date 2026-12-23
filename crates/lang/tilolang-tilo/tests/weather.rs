@@ -100,6 +100,7 @@ tilo_test_env::scenario! {
             .into_iter()
             // A declared action the view never placed stands behind the bar's own "…".
             .filter(|button| button.props.get("in_menu") != Some(&Value::Bool(true)))
+            .chain(part.of_kind("ui.MenuItem"))
             .filter_map(label)
             .collect();
         for once in ["Add place", "Refresh", "Show first", "Move to top", "Delete place"] {
@@ -674,7 +675,7 @@ mod ported {
             // The window's bar offers the rename beside its other commands.
             let mut window = weather.weather_window();
             window.poll_patches().unwrap();
-            let labels: Vec<String> = of_kind(window.tree(), "ui.Button")
+            let labels: Vec<String> = of_kind(&super::actions(&window), "ui.MenuItem")
                 .into_iter()
                 .map(|button| text(button, "label"))
                 .collect();
@@ -711,7 +712,7 @@ mod ported {
                 json!(20.0)
             );
             assert_eq!(weather.inner(&weather.here(&place), "current", "code"), json!(3));
-            assert_eq!(weather.inner(&weather.here(&place), "current", "icon"), json!("cloud_sun"));
+            assert_eq!(weather.inner(&weather.here(&place), "current", "icon"), json!("cloud"));
             assert_eq!(weather.listed(&weather.here(&place), "hours"), 24, "a day of hours from now");
             assert_eq!(weather.listed(&weather.here(&place), "days"), 2);
             assert_eq!(weather.inner(&weather.here(&place), "air", "european"), json!(32.0));
@@ -733,17 +734,19 @@ mod ported {
             assert!(texts.contains(&"Overcast".to_owned()), "{texts:?}");
             assert!(texts.contains(&"Tomorrow".to_owned()), "{texts:?}");
             assert!(
-                texts.contains(&"UV 5. Wind 20.".to_owned()),
+                texts.contains(&"UV 5".to_owned()) && texts.contains(&"Wind 12 mph".to_owned()),
                 "each day says its wind and UV: {texts:?}"
             );
             assert!(texts.contains(&"Now".to_owned()), "{texts:?}");
-            let sections: Vec<String> = of_kind(window.tree(), "ui.Section")
+            let mut sections: Vec<String> = of_kind(window.tree(), "ui.Section")
                 .into_iter()
                 .map(|section| text(section, "title"))
                 .collect();
+            // The week moves beside the readings in a wide window.
+            sections.sort();
             assert_eq!(
                 sections,
-                ["Next 24 hours", "The week ahead", "Air quality"],
+                ["Air quality", "Next 24 hours", "The week ahead"],
                 "{:?}",
                 dump(window.tree())
             );
@@ -1353,10 +1356,23 @@ mod ported {
         phase the_hours_are_drawn_as_one_trend;
         {
             let weather = Weather::new(false);
+            let mut body: Json = serde_json::from_str(&forecast_body(30, 2, 20.)).unwrap();
+            body["current"]["time"] = json!("2026-11-24T02:45");
+            weather.services.serve_forecast(200, &body.to_string());
             weather.save("Berlin", 52.52, 13.405);
             weather.refresh();
             let berlin = weather.place("Berlin");
-            let page = weather.window("place_page", vec![Value::resource(&berlin)]);
+            let mut page = weather.window("place_page", vec![Value::resource(&berlin)]);
+            assert!(drawn(&page).iter().any(|word| word == "Now"));
+            assert!(drawn(&page).iter().any(|word| word == "03:00"));
+            let skies: Vec<_> = of_kind(page.tree(), "ui.Icon")
+                .into_iter()
+                .filter_map(|icon| match icon.props.get("description")? {
+                    Value::Opt(Some(value)) => value.as_text(),
+                    value => value.as_text(),
+                })
+                .collect();
+            assert!(skies.starts_with(&["Overcast", "Overcast", "Slight rain"]), "{skies:?}");
             let trend = of_kind(page.tree(), "ui.Sparkline")
                 .into_iter()
                 .next()
@@ -1371,6 +1387,29 @@ mod ported {
             assert!(matches!(samples.get(1), Some(Value::Float(next)) if (*next - 5.).abs() < 0.01),
                 "subsequent hours use the forecast");
             assert_eq!(text(trend, "unit"), "°");
+
+            let switch = of_kind(page.tree(), "ui.Segment")
+                .into_iter()
+                .find(|segment| text(segment, "label") == "Precipitation")
+                .unwrap()
+                .key
+                .clone();
+            page.fire(&switch, "press").unwrap();
+            page.poll_patches().unwrap();
+            let chance = of_kind(page.tree(), "ui.Sparkline")[0];
+            assert_eq!(text(chance, "unit"), "%");
+            assert!(matches!(chance.props.get("samples"), Some(Value::List(values))
+                if values.len() == 24 && matches!(values.first(), Some(Value::Float(p)) if (*p - 10.).abs() < 0.01)));
+        }
+
+        phase expired_forecasts_do_not_repeat_past_hours;
+        {
+            let weather = Weather::new(false);
+            weather.services.serve_forecast(200, &forecast_body(2, 2, 20.));
+            let berlin = weather.save("Berlin", 52.52, 13.405);
+            weather.refresh();
+            let page = weather.window("place_page", vec![Value::resource(&berlin)]);
+            assert!(drawn(&page).iter().any(|word| word == "No hour-by-hour forecast yet."));
         }
 
         phase the_air_says_what_it_is_doing;
