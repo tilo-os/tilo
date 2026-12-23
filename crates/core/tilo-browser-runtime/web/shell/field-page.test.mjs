@@ -12610,17 +12610,25 @@ test('Assistant jumps directly across long threads and marks only the chosen que
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       const pane = app.surface.querySelector('.w-docked-content');
       const prompts = app.surface.querySelectorAll('.w-prompts button');
-      const at = i => Math.round(pane.querySelectorAll('[data-mine]')[i].getBoundingClientRect().top -
-        pane.getBoundingClientRect().top);
       const marked = () => [...pane.querySelectorAll('.w-reading')].filter(e=>e.getAnimations().length).map(e=>e.textContent);
       const before = pane.scrollTop;
-      prompts[1].click();
-      const first = [at(1), marked()];
-      prompts[16].click();
-      const second = [at(16), marked()];
+      // Canvas zoom changes between jumps without resizing the pane.
+      const frame = pane.closest('.w-docked');
+      frame.style.transformOrigin = '0 0';
+      const jump = (i, scale) => {
+        frame.style.transform = 'scale(' + scale + ')';
+        prompts[i].click();
+        const top = pane.querySelectorAll('[data-mine]')[i].getBoundingClientRect().top;
+        return [Math.abs((top - pane.getBoundingClientRect().top) / scale - 12) <= 1, marked()];
+      };
+      const first = jump(1, 1);
+      const second = jump(16, .6);
+      const third = jump(10, 1.35);
       const find = selector => app.surface.querySelector(selector);
+      frame.style.transform = 'scale(.75)';
       find('[data-jump=unread]').click();
-      const unread = Math.round(find('[data-unread]').getBoundingClientRect().top - pane.getBoundingClientRect().top);
+      const unread = (find('[data-unread]').getBoundingClientRect().top - pane.getBoundingClientRect().top) / .75;
+      frame.style.transform = 'none';
       const draft = find('textarea');
       draft.focus({preventScroll:true});
       draft.setSelectionRange(1,4);
@@ -12639,10 +12647,10 @@ test('Assistant jumps directly across long threads and marks only the chosen que
         following &&= selected() && gap() <= previous;
       }
       following &&= gap() <= 1 && selected();
-      return [before > 3000, first, second, unread >= 8 && unread <= 12, direct, following];
+      return [before > 3000, first, second, third, unread >= 7 && unread <= 13, direct, following];
     } finally { app.dispose(); }
   })()`);
-  assert.deepEqual(result,[true,[12,['Question 1']],[12,['Question 16']],true,true,true]);
+  assert.deepEqual(result,[true,[true,['Question 1']],[true,['Question 16']],[true,['Question 10']],true,true,true]);
 });
 
 test('Assistant shows the current step on the way back to the live reply', async t => {
@@ -12813,11 +12821,13 @@ test('Assistant keeps long activity accessible while reading earlier replies', a
         const pane = app.surface.querySelector('.w-docked-content');
         const group = pane.querySelector('details');
         const heading = group.firstElementChild;
-        const top = node => node.getBoundingClientRect().top;
+        const scale = ${reduced ? 0.65 : 1};
+        pane.closest('.w-docked').style.transform = 'scale(' + scale + ')';
+        const top = node => node.getBoundingClientRect().top / scale;
         const draft = app.surface.querySelector('textarea');
         draft.value = 'Review the fourth step';
         draft.setSelectionRange(11,17);
-        const bottom = node => node.getBoundingClientRect().bottom;
+        const bottom = node => node.getBoundingClientRect().bottom / scale;
         pane.scrollTop += bottom(heading) - bottom(pane) + 6;
         await frame();
         heading.click();
@@ -12856,11 +12866,11 @@ test('Assistant keeps long activity accessible while reading earlier replies', a
         pane.scrollTop += top(step) - top(pane) - 8;
         await frame();
         const rect = heading.getBoundingClientRect();
-        if (Math.abs(rect.top - top(pane)) > 1 || !heading.contains(document.elementFromPoint(rect.left + 20, rect.top + 10))) {
+        if (Math.abs(top(heading) - top(pane)) > 1 || !heading.contains(document.elementFromPoint(rect.left + 20, rect.top + 10))) {
           throw Error('Lost the collapse control ' + [rect.top, top(pane), top(group)]);
         }
         step.focus({preventScroll:true});
-        if (top(step) < heading.getBoundingClientRect().bottom) throw Error('Focused step hidden under heading');
+        if (top(step) < bottom(heading)) throw Error('Focused step hidden under heading');
         heading.click();
         await frame();
         group.getAnimations({subtree:true}).forEach(a => a.finish());
@@ -13396,9 +13406,13 @@ test('a reader keeps the same words through a pane resize in both Assistant view
         checks.push(end());
         await resize(620);
         const line = document.createRange();
-        const pos = () => line.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+        let scale = 1;
+        const pos = () => (line.getBoundingClientRect().top - pane.getBoundingClientRect().top) / scale;
         const p = pane.querySelector('p').firstChild;
         for (const offset of [1600, 800]) {
+          scale = offset === 1600 ? 1 : .7;
+          frame.style.transformOrigin = '0 0';
+          frame.style.transform = 'scale(' + scale + ')';
           line.setStart(p, offset);
           line.setEnd(p, offset + 1);
           pane.scrollTop += pos() - 28;

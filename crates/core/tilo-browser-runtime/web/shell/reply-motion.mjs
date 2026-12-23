@@ -11,6 +11,21 @@ export function selectedReply(pane) {
 export function replyMotion(pane, motion, interrupted) {
   const win = pane.ownerDocument.defaultView;
   let glide, mark, markedTop;
+  // A canvas scales the whole card. Text ranges and element bounds are
+  // in screen pixels, while scrollTop and the reading margins stay local.
+  // Measure once per operation, since zoom can change without a resize.
+  function viewport() {
+    const box = pane.getBoundingClientRect();
+    let height = pane.offsetHeight;
+    // A rounded height would accumulate several lines of drift on long
+    // jumps. Use the fractional border box when the two measures differ.
+    if (box.height !== height) {
+      const style = win.getComputedStyle(pane);
+      if (style.boxSizing === 'border-box') height = parseFloat(style.height) || height;
+    }
+    const scale = height && box.height ? box.height / height : 1;
+    return {box, scale, topOf:node => (node.getBoundingClientRect().top - box.top) / scale};
+  }
   function stop() {
     if (glide) win.cancelAnimationFrame(glide.frame);
     glide = null;
@@ -80,9 +95,9 @@ export function replyMotion(pane, motion, interrupted) {
     if (!force && markedTop === pane.scrollTop && mark && pane.contains(mark.node)) return;
     mark = markedTop = null;
     const doc = pane.ownerDocument;
-    const box = pane.getBoundingClientRect();
+    const {box, scale} = viewport();
     const x = box.left + box.width / 2;
-    const y = box.top + Math.min(32, box.height / 2);
+    const y = box.top + Math.min(32 * scale, box.height / 2);
     const caret = doc.caretPositionFromPoint?.(x, y);
     const range = caret ? doc.createRange() : doc.caretRangeFromPoint?.(x, y);
     if (!range) return;
@@ -92,7 +107,7 @@ export function replyMotion(pane, motion, interrupted) {
     const rect = range.getBoundingClientRect();
     if (!rect.height || rect.bottom < box.top || rect.top > box.bottom) return;
     markedTop = pane.scrollTop;
-    mark = {node, offset:range.startOffset, inset:rect.top - box.top};
+    mark = {node, offset:range.startOffset, inset:(rect.top - box.top) / scale};
   }
   function restoreLine() {
     if (!mark || !pane.contains(mark.node) || mark.node.length < mark.offset) return;
@@ -100,9 +115,10 @@ export function replyMotion(pane, motion, interrupted) {
     range.setStart(mark.node, mark.offset);
     const rect = range.getBoundingClientRect();
     if (!rect.height) return;
-    const delta = rect.top - pane.getBoundingClientRect().top - mark.inset;
+    const {box, scale} = viewport();
+    const delta = (rect.top - box.top) / scale - mark.inset;
     if (Math.abs(delta) > 0.5) pane.scrollTop += delta;
     markedTop = pane.scrollTop;
   }
-  return {follow, stop, rememberLine, restoreLine};
+  return {follow, stop, rememberLine, restoreLine, viewport};
 }

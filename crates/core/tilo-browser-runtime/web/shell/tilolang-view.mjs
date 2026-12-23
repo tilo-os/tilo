@@ -10117,10 +10117,10 @@ export function mountTilolangApp({
           let low = 0, high = buttons.length;
           if (state.pinned) low = high;
           else {
-            const line = pane.getBoundingClientRect().top + 56;
+            const {topOf} = viewport();
             while (low < high) {
               const mid = (low + high) >>> 1;
-              if (prompts[mid].getBoundingClientRect().top <= line) low = mid + 1;
+              if (topOf(prompts[mid]) <= 56) low = mid + 1;
               else high = mid;
             }
           }
@@ -10242,7 +10242,7 @@ export function mountTilolangApp({
           stopGlide();
           state.pinned = false;
           showJump();
-          const distance = message.getBoundingClientRect().top - pane.getBoundingClientRect().top - 12;
+          const distance = viewport().topOf(message) - 12;
           const glide = moveToTurn(pane.scrollTop + distance);
           const mark = 'inset 0 0 0 2px color-mix(in srgb, var(--tilo-focus, Highlight) 55%, transparent)';
           arrival = message.querySelector(':scope > .w-reading').animate(
@@ -10290,9 +10290,9 @@ export function mountTilolangApp({
               stopGlide();
               state.pinned = false;
               showJump();
-              const view = pane.getBoundingClientRect();
-              const room = header.getBoundingClientRect().top - view.top - 8;
-              const missing = editor.getBoundingClientRect().bottom - view.bottom + 8;
+              const {box:view, scale} = viewport();
+              const room = (header.getBoundingClientRect().top - view.top) / scale - 8;
+              const missing = (editor.getBoundingClientRect().bottom - view.bottom) / scale + 8;
               const distance = Math.min(room, missing);
               if (distance > 1) pane.scrollBy({top:distance, behavior:motion.matches ? 'smooth' : 'instant'});
               else track();
@@ -10311,7 +10311,7 @@ export function mountTilolangApp({
             // growing reply until the bottom really fits without it.
             let above = false;
             if (state.marker && pane.scrollTop > 0) {
-              const clipped = pane.getBoundingClientRect().top - state.marker.getBoundingClientRect().top;
+              const clipped = -viewport().topOf(state.marker);
               above = clipped > 0;
               if (above && state.pinned && jump.dataset.show && jump.parentElement === pane.parentElement) {
                 const remaining = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
@@ -10383,7 +10383,7 @@ export function mountTilolangApp({
             if (!card) return;
             cancelJump();
             card.focus({preventScroll:true});
-            const distance = card.getBoundingClientRect().top - pane.getBoundingClientRect().top - 12;
+            const distance = viewport().topOf(card) - 12;
             moveToTurn(pane.scrollTop + distance);
             return;
           }
@@ -10419,7 +10419,7 @@ export function mountTilolangApp({
             sendWebCmd({kind:'history', key:list.dataset.k, target:'unread'});
             if (!list.isConnected || !state.marker) return;
           }
-          const top = pane.scrollTop + state.marker.getBoundingClientRect().top - pane.getBoundingClientRect().top - 12;
+          const top = pane.scrollTop + viewport().topOf(state.marker) - 12;
           if (!moveToTurn(top, acrossPages)) {
             track();
             if (motion.matches) arrival = state.marker.animate(
@@ -10438,17 +10438,17 @@ export function mountTilolangApp({
             return;
           }
           const body = group.querySelector(':scope > .w-disclosure-body');
-          const view = pane.getBoundingClientRect();
+          const {box:view, scale} = viewport();
           const box = header.getBoundingClientRect();
-          const preview = Math.min(body?.getBoundingClientRect().height ?? 0, view.height * .45, 228);
+          const preview = Math.min(body?.getBoundingClientRect().height ?? 0, view.height * .45, 228 * scale);
           // The animated details box initially has no scroll range. Wait
           // until this portion exists, then issue a single native scroll.
-          if (group.getBoundingClientRect().height + 1 < box.height + preview) return;
+          if (group.getBoundingClientRect().height + scale < box.height + preview) return;
           activity = null;
           const parent = group.parentElement.closest('.w-disclosure[open]')?.querySelector(':scope > summary');
           const top = parent && win.getComputedStyle(parent).position === 'sticky'
             ? Math.max(view.top, parent.getBoundingClientRect().bottom) : view.top;
-          const distance = Math.min(box.top - top - 8, box.bottom + preview + 8 - view.bottom);
+          const distance = Math.min((box.top - top) / scale - 8, (box.bottom + preview - view.bottom) / scale + 8);
           if (distance > 1) pane.scrollBy({top:distance, behavior:motion.matches ? 'smooth' : 'instant'});
         };
         // Opening history is a request to read here. Leave the heading
@@ -10467,7 +10467,8 @@ export function mountTilolangApp({
           } else if (win.getComputedStyle(header).position === 'sticky') {
             // Closing a long trace from its pinned heading should leave
             // this reply here, even if many more replies follow it.
-            const offset = header.parentElement.getBoundingClientRect().top - header.getBoundingClientRect().top;
+            const {topOf} = viewport();
+            const offset = topOf(header.parentElement) - topOf(header);
             if (offset < -1) pane.scrollBy({top:offset, behavior:'instant'});
           }
         };
@@ -10478,7 +10479,7 @@ export function mountTilolangApp({
           const group = event.target.closest?.('.w-msg[data-agent] > .w-col > .w-disclosure[open]');
           const header = group?.querySelector(':scope > summary');
           if (!header || header.contains(event.target) || win.getComputedStyle(header).position !== 'sticky') return;
-          const overlap = header.getBoundingClientRect().bottom + 4 - event.target.getBoundingClientRect().top;
+          const overlap = (header.getBoundingClientRect().bottom - event.target.getBoundingClientRect().top) / viewport().scale + 4;
           if (overlap > 0) pane.scrollBy({top:-overlap, behavior:'instant'});
         };
         // The browser lays out streamed text one line at a time. Follow
@@ -10486,7 +10487,7 @@ export function mountTilolangApp({
         // each token. A new message, reflow or keyboard resize pins at once.
         const win = doc.defaultView;
         const motion = win.matchMedia('(prefers-reduced-motion: no-preference)');
-        const {follow, stop:stopGlide, rememberLine, restoreLine} = replyMotion(pane, motion, track);
+        const {follow, stop:stopGlide, rememberLine, restoreLine, viewport} = replyMotion(pane, motion, track);
         let previousReply, width, height;
         const pin = (returning = false) => {
           const reply = list.lastElementChild;
@@ -10521,7 +10522,7 @@ export function mountTilolangApp({
           // A short pane may only fit the buttons at the end of a decision.
           // Follow the reason instead, until the reader scrolls or it resolves.
           if (request && !followEnd) {
-            const top = from + request.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+            const top = from + viewport().topOf(request);
             to = Math.min(to, Math.max(0, top - 12));
           }
           // The reader can scroll up after the frame's scroll events but
