@@ -617,7 +617,18 @@ fn migration_signs_in_only_the_mailbox_chosen() {
     press(&mut view, "Sign in with Google");
     control(&view, "ui.Link", "label", "Sign in on Google's page");
     assert_eq!(service.calls(), ["begin_sign_in"]);
-    // Changing providers retires the first link and starts no new provider flow.
+    // The person can change provider, but cannot rescan the source underneath
+    // an outstanding authorization or open an unrelated account suggestion.
+    assert!(
+        view.tree()
+            .of_kind("ui.Button")
+            .iter()
+            .all(|button| { button.props.get("label") != Some(&Value::text("Import details")) })
+    );
+    assert!(view.tree().of_kind("ui.ListRow").iter().all(|row| {
+        row.props.get("title") != Some(&Value::text("Calendars and cloud storage"))
+    }));
+    let microsoft = control(&view, "ui.ListRow", "title", "Add Microsoft mail");
     view.fire(&microsoft, "activate").unwrap();
     view.poll_patches().unwrap();
     let address = control(&view, "ui.TextInput", "placeholder", "Email address");
@@ -639,6 +650,8 @@ fn migration_signs_in_only_the_mailbox_chosen() {
             "cancel_sign_in sign-in-2"
         ]
     );
+    control(&view, "ui.Button", "label", "Import details");
+    control(&view, "ui.ListRow", "title", "Bookmarks");
     control(&view, "ui.ListRow", "title", "Add Microsoft mail");
     control(&view, "ui.ListRow", "title", "Add Google mail");
 }
