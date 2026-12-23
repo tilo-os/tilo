@@ -238,6 +238,26 @@ the reviewed removable drive. It has no `/dev`, host-filesystem, or arbitrary
 host-command permission; writing and verification use the same engine as the
 native packages.
 
+### Keep your workspace
+
+If you see **Keep your workspace** in Imager, you can choose **Later** and
+set up your identity after installation. If this is your only signed-in
+device, save an identity backup before erasing it, even if you choose **Later**.
+
+- **Sign in** if you already use Tilo. On a signed-in device, open
+  **Settings → Devices and access → Add a device**. Enter the code on
+  **Add this computer**, then approve the request on the other device.
+  Keep that device available to sign in again after installation.
+- **New to Tilo** lets you start a workspace now. Enter the name others
+  will see and choose **Create my identity**. The new identity stays
+  on the current system. **Back it up before writing the drive.**
+
+Choose **Back up your identity**, then **Back up** in **Devices and access**.
+Save the encrypted file on a different drive you can reach after installation.
+Keep the passphrase separately and wait for Tilo to verify the file.
+The backup restores access to your workspaces. Make a separate copy of
+any files that exist only on this computer.
+
 ## Boot the installation medium
 
 Reboot and choose the USB drive in the firmware's one-time boot menu. Keep UEFI
@@ -435,23 +455,16 @@ Windows remains the default.
 
 ### Pick up where you left off
 
-If you created an identity in Imager, back it up **before restarting**.
-Choose **Back up your identity**. In **Devices and access**, choose **Back up**.
-Save the encrypted file somewhere the new system can reach, away from the
-drive you are about to write. Keep the passphrase separately. Wait for Tilo
-to verify the file. Opening Settings alone does not create a backup.
+If you created an identity in Imager, choose **Use my existing Tilo identity**
+and restore the [backup you saved](#keep-your-workspace) with its passphrase.
+Creating another identity would start a separate workspace.
 
-On first boot, choose **Use my existing Tilo identity** and restore that
-file with its passphrase. Creating another identity would start a separate
-workspace. The identity backup restores your access. Keep a separate copy of
-files that exist only on the original computer.
-
-If you've used Tilo on another device or at tilo.sh, choose **Use my existing
-Tilo identity**. Bring it over from a device you still use or restore an
-encrypted identity backup. Check that you see the workspace you expect before
+If you already use Tilo on another device or at tilo.sh, choose **Use my
+existing Tilo identity** and link the device or restore an encrypted backup.
+Check that you see the workspace you expect before
 you copy files into it. Each workspace has its own members and permissions.
 
-On your first device, choose **Create a new identity**. Save the encrypted
+If you don’t have an identity yet, choose **Create a new identity**. Save the encrypted
 backup somewhere you can reach if you lose this computer. If you skip this
 step, you can return to **Devices** later.
 
