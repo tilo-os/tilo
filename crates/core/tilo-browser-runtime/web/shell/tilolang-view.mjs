@@ -9540,15 +9540,23 @@ export function mountTilolangApp({
         list?.parentElement.querySelector(':scope > .w-scroll:first-child + .w-rule + .w-row:last-child');
       const compact = !!tools && tools.childElementCount <= 2 &&
         [...tools.children].every(button => button.matches('button:has(> .tilo-glyph)'));
-      const flip = compact ? below > above : draft ? below >= needed || (above < needed && below > above)
-        : above >= needed && below >= needed ? flipped : below > above;
-      const room = Math.max(0, (flip ? below : above) - (composer ? 4 : 0));
+      // A choice fits below only if it clears the whole composer and
+      // the pane edge. Testing against the tool row alone can leave a
+      // scrollbar on a single choice even when it fits above the draft.
+      const box = composer && base === row ? composer.getBoundingClientRect() : anchor;
+      const insetBelow = (box.bottom - anchor.bottom) / scale;
+      const insetAbove = (anchor.top - box.top) / scale;
+      const edge = composer ? 4 : 0;
+      const fitsBelow = below - edge - insetBelow >= needed;
+      const fitsAbove = above - edge - insetAbove >= needed;
+      const flip = compact ? below > above : draft ? fitsBelow || (!fitsAbove && below > above)
+        : fitsAbove && fitsBelow ? flipped : below > above;
+      const room = Math.max(0, (flip ? below : above) - edge);
       // Clear the entire draft whenever it fits. On a short screen allow
       // the catalogue to cover the field before hiding choices or actions.
       let clearance = 0;
       if (composer && base === row) {
-        const box = composer.getBoundingClientRect();
-        const inset = (flip ? box.bottom - anchor.bottom : anchor.top - box.top) / scale;
+        const inset = flip ? insetBelow : insetAbove;
         // A scrolling catalogue can give up extra rows to keep the draft
         // readable. Keep room for the heading, two choices and the footer.
         const minimum = list ? Math.min(needed, 220) : needed;

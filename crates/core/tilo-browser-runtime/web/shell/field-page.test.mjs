@@ -15255,6 +15255,25 @@ test('a shrinking model picker keeps the choice and both actions visible until t
     await resize(580);
     const labels = buttons.every(b => bounds(b.querySelector('span')).width > 10);
     const draft = pane.querySelector('textarea').value;
+    // In a new chat the draft sits near the middle. A short catalogue
+    // should change sides as the keyboard opens before it obscures the
+    // draft or starts scrolling its only choice.
+    list.querySelectorAll('.w-list-row:not(.selected)').forEach(el => el.remove());
+    pane.querySelector('.w-docked').setAttribute('data-centre','');
+    pane.querySelector('.w-docked-content').innerHTML = '<div class="w-col"><div class="w-col">' +
+      '<div class="w-empty inline"><div class="w-empty-title">New chat</div></div>' +
+      '<div class="w-col"></div></div></div>';
+    const sides = new Set();
+    for (let h = 600; h >= 440; h -= 5) {
+      await resize(h);
+      const box = bounds(pane.querySelector('textarea').parentElement.parentElement);
+      const panel = bounds(popup);
+      if (panel.bottom <= box.top - 5) sides.add('above');
+      else if (panel.top >= box.bottom + 5) sides.add('below');
+      else throw Error('Picker touches the composer at ' + h);
+      if (list.scrollHeight > list.clientHeight + 1) throw Error('Single model clipped at ' + h);
+    }
+    if (sides.size !== 2) throw Error('Picker did not follow the available space');
     app.dispose();
     return {browsing, labels, draft};
   })()`);
