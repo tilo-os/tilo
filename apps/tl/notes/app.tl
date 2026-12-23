@@ -1465,60 +1465,72 @@ view notebook(nb: Notebook) {
         // What the tree cannot hold: the open note's headings under it, the notebook's tags,
         // and the page beside it.
         below: {
-            let pinned_count = nb.notes.filter(n -> n.pinned and not n.archived).count()
-            let archived_count = nb.notes.filter(n -> n.archived).count()
-            stack(gap: .related) {
-                ui.SectionDivider()
-                if open_note != .none {
-                    note_outline(heading_lines, heading_levels, reveal)
-                }
-                if pinned_count > 0 or archived_count > 0 or filtered or not nb.tags.is_empty() {
-                    ui.NavList(selected: selected) {
-                        on select(key: Text): set(
-                                collection,
-                                if key == selected { "" } else { key },
-                            )
-                            .then(
-                                set(
-                                    open_note,
-                                    if key == selected {
-                                        nb.notes.filter(n -> not n.archived).first()
-                                    } else { .none },
-                                ),
-                            )
-                        if pinned_count > 0 or selected == "pinned" {
-                            ui.NavItem(
-                                "pinned",
-                                "Pinned",
-                                icon: .pin,
-                                count: if pinned_count > 0 { pinned_count },
-                            )
-                        }
-                        if archived_count > 0 or selected == "archived" {
-                            ui.NavItem(
-                                "archived",
-                                "Archived",
-                                icon: .archive,
-                                count: if archived_count > 0 { archived_count },
-                            )
-                        }
-                        if not nb.tags.is_empty() {
-                            ui.NavSection("Tags") {
-                                for t in nb.tags {
-                                    let total = tagged_count(nb, t)
-                                    ui.NavItem(
-                                        "tag:{t.id()}",
-                                        t.name,
-                                        icon: .tag,
-                                        item: t,
-                                        count: if total > 0 { total },
-                                    ) {
-                                        menu: {
-                                            ui.MenuItem("Rename", icon: .pencil) {
-                                                on choose: rename_tag(nb, t)
-                                            }
-                                            ui.MenuItem("Delete", icon: .trash, destructive: true) {
-                                                on choose: delete_tag(nb, t)
+            let pinned_count = collection_notes(nb, "pinned").count()
+            let archived_count = collection_notes(nb, "archived").count()
+            // Keep the tree reachable even when the open note has a long outline.
+            // The entry and the collection rows scroll together on short screens.
+            ui.Scroll(
+                max_height: (space.height * 0.32).min(19.0) * space.rem,
+                reveals_focus: true,
+                shows_bar: true,
+            ) {
+                stack(gap: .tight) {
+                    ui.SectionDivider()
+                    if open_note != .none {
+                        note_outline(heading_lines, heading_levels, reveal)
+                    }
+                    if pinned_count > 0 or archived_count > 0 or filtered or not nb.tags.is_empty() {
+                        ui.NavList(selected: selected) {
+                            on select(key: Text): set(
+                                    collection,
+                                    if key == selected { "" } else { key },
+                                )
+                                .then(
+                                    set(
+                                        open_note,
+                                        if key == selected {
+                                            nb.notes.filter(n -> not n.archived).first()
+                                        } else { .none },
+                                    ),
+                                )
+                            if pinned_count > 0 or selected == "pinned" {
+                                ui.NavItem(
+                                    "pinned",
+                                    "Pinned",
+                                    icon: .pin,
+                                    count: if pinned_count > 0 { pinned_count },
+                                )
+                            }
+                            if archived_count > 0 or selected == "archived" {
+                                ui.NavItem(
+                                    "archived",
+                                    "Archived",
+                                    icon: .archive,
+                                    count: if archived_count > 0 { archived_count },
+                                )
+                            }
+                            if not nb.tags.is_empty() {
+                                ui.NavSection("Tags", collapsible: true) {
+                                    for t in nb.tags {
+                                        let total = tagged_count(nb, t)
+                                        ui.NavItem(
+                                            "tag:{t.id()}",
+                                            t.name,
+                                            icon: .tag,
+                                            item: t,
+                                            count: if total > 0 { total },
+                                        ) {
+                                            menu: {
+                                                ui.MenuItem("Rename", icon: .pencil) {
+                                                    on choose: rename_tag(nb, t)
+                                                }
+                                                ui.MenuItem(
+                                                    "Delete",
+                                                    icon: .trash,
+                                                    destructive: true,
+                                                ) {
+                                                    on choose: delete_tag(nb, t)
+                                                }
                                             }
                                         }
                                     }
@@ -1526,8 +1538,8 @@ view notebook(nb: Notebook) {
                             }
                         }
                     }
+                    std.add_entry("New tag", new_tag(nb))
                 }
-                std.add_entry("New tag", new_tag(nb))
             }
         }
         doc: {
@@ -1547,13 +1559,19 @@ fn tagged_count(nb: Notebook, t: Tag) -> Int {
     nb.notes.filter(n -> n.tags.any(x -> x == t.name)).count()
 }
 
+/// A pin stays on the note through archiving, but the note returns to Pinned
+/// only once restored. Both the sidebar counts and places use this selection.
+fn collection_notes(nb: Notebook, mode: Text) -> List<Note> {
+    if mode == "archived" {
+        nb.notes.matching(Note.archived)
+    } else if mode == "pinned" {
+        nb.notes.matching(Note.pinned).filter(n -> not n.archived)
+    } else { nb.notes.filter(n -> not n.archived) }
+}
+
 /// Notes filtered by Pinned or Archived state.
 view filtered_notes(nb: Notebook, mode: Text) {
-    let held = if mode == "archived" {
-        nb.notes.filter(n -> n.archived)
-    } else {
-        nb.notes.filter(n -> n.pinned and not n.archived)
-    }
+    let held = collection_notes(nb, mode)
     stack(gap: .group) {
         text(if mode == "archived" { "Archived notes" } else { "Pinned notes" }, role: .title)
         if held.is_empty() {
@@ -1661,26 +1679,43 @@ view note_node(n: Note) {
 /// order, opening beside the list. None of the window's tree, editor or bar is around them.
 view notes(nb: Notebook) {
     state narrowed: Text = ""
-    let entries = if narrowed == "" {
-        nb.notes.filter(n -> not n.archived)
-    } else { nb.notes.matching(narrowed) }
+    let entries = collection_notes(nb, narrowed)
     stack(fill, gap: .none) {
-        row(wrap: true, gap: .tight, padding: .related) {
-            ui.Chip("All notes", selected: narrowed == "") {
-                on press: set(narrowed, "")
-            }
-            for f in filters(Note) {
-                if f.toggle and f.query != "" {
-                    ui.Chip(f.label, selected: narrowed == f.query) {
-                        on press: set(narrowed, if narrowed == f.query { "" } else { f.query })
+        if not nb.notes.is_empty() {
+            row(padding: .related) {
+                ui.ToggleGroup(
+                    label: meta(nb).title,
+                    selected: if narrowed == "pinned" {
+                        1
+                    } else if narrowed == "archived" { 2 } else { 0 },
+                    fill: true,
+                    max: 26rem,
+                ) {
+                    ui.Segment("All notes") {
+                        on press: set(narrowed, "")
+                    }
+                    ui.Segment(Note.pinned.label) {
+                        on press: set(narrowed, "pinned")
+                    }
+                    ui.Segment(Note.archived.label) {
+                        on press: set(narrowed, "archived")
                     }
                 }
             }
         }
-        if not nb.notes.is_empty() and entries.is_empty() {
-            ui.EmptyState("No matching notes", icon: .file_text)
-        } else if nb.notes.is_empty() {
-            ui.EmptyState("No notes yet", icon: .file_text)
+        if nb.notes.is_empty() {
+            ui.EmptyState("No notes yet", icon: .file_text, action: "New note") {
+                on act: new_note(nb)
+            }
+        } else if entries.is_empty() {
+            ui.EmptyState(
+                if narrowed == "pinned" {
+                    "No pinned notes"
+                } else if narrowed == "archived" {
+                    "No archived notes"
+                } else { "No matching notes" },
+                icon: if narrowed == "pinned" { .pin } else { .archive },
+            )
         } else {
             ui.VirtualList(selection_follows_focus: true, in_column: true) {
                 on select(x: Note): open(x, front: false)

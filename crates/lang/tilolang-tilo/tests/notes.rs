@@ -3062,6 +3062,46 @@ mod ported {
         marks
     }
 
+    #[test]
+    fn archived_pins_return_to_the_selected_collection_on_restore() {
+        let notes = Notes::new();
+        let pinned = notes.titled("Launch");
+        notes.titled("Shopping");
+        notes.call("pin", vec![Value::resource(&pinned)]);
+        let mut place = notes
+            .rt
+            .open_view(
+                &me(),
+                &notes.app.view("notes"),
+                vec![Value::resource(&notes.nb)],
+            )
+            .unwrap();
+        place.set_lazy_rows(false).unwrap();
+        let titles = |view: &ViewInstance| {
+            of_kind(view.tree(), "ui.ListRow")
+                .iter()
+                .map(|row| text_prop(row, "title"))
+                .collect::<Vec<_>>()
+        };
+        let select = |view: &mut ViewInstance, index: usize| {
+            let key = of_kind(view.tree(), "ui.Segment")[index].key.clone();
+            view.fire(&key, "press").unwrap();
+            view.poll_patches().unwrap();
+        };
+        assert_eq!(titles(&place), ["Launch", "Shopping"]);
+        select(&mut place, 1);
+        assert_eq!(titles(&place), ["Launch"]);
+        notes.call("archive", vec![Value::resource(&pinned)]);
+        place.poll_patches().unwrap();
+        assert!(titles(&place).is_empty());
+        select(&mut place, 2);
+        assert_eq!(titles(&place), ["Launch"]);
+        select(&mut place, 1);
+        notes.call("archive", vec![Value::resource(&pinned)]);
+        place.poll_patches().unwrap();
+        assert_eq!(titles(&place), ["Launch"]);
+    }
+
     tilo_test_env::scenario! {
         fn e2e_notes_2;
 

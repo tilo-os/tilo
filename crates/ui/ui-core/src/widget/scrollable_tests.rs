@@ -1838,6 +1838,57 @@ fn a_hugging_scroll_that_fits_shows_no_bar_over_its_rows() {
 }
 
 #[test]
+fn a_limited_footer_hugs_short_content_and_scrolls_after_a_resize() {
+    use tilo_ui_base::component::Described;
+    let mut scroll = Scrollable::from_props(
+        "places",
+        ScrollProps {
+            max_height: 240.0,
+            content: Some(Box::new(TestLeaf::sized(260.0, 180.0))),
+            ..ScrollProps::default()
+        },
+    );
+    let mut tree = TaffyTree::new();
+    let mut nodes = HashMap::new();
+    let mut text = TextRenderer::new();
+    let node = scroll.build_layout(&mut tree, &Theme::dark(), &mut nodes);
+    let parent = tree.parent_node(
+        Style {
+            flex_direction: taffy::FlexDirection::Column,
+            size: Size::from_lengths(320.0, 480.0),
+            ..Default::default()
+        },
+        &[node],
+    );
+    let mut lay_out = |view: &mut Scrollable| {
+        tilo_ui_base::widget::layout::solve_built(
+            view,
+            &mut tree,
+            (parent, node),
+            &nodes,
+            Size {
+                width: taffy::AvailableSpace::Definite(320.0),
+                height: taffy::AvailableSpace::Definite(480.0),
+            },
+            &mut text,
+        )
+        .unwrap();
+        view.apply_layout(&tree, node, Point::ZERO);
+    };
+    lay_out(&mut scroll);
+    assert!((scroll.rect.height() - 180.0).abs() < 0.5);
+    assert!(!scroll.vertical_overflows());
+    assert!(scroll.set_props(ScrollProps {
+        max_height: 108.0,
+        ..ScrollProps::default()
+    }));
+    lay_out(&mut scroll);
+    assert!((scroll.rect.height() - 108.0).abs() < 0.5);
+    scroll.set_offset_y(f32::MAX);
+    assert!((scroll.offset_y() - 72.0).abs() < 0.5);
+}
+
+#[test]
 fn a_control_strip_respects_touch_keyboard_and_the_end_of_the_run() {
     use tilo_ui_base::component::Described;
     use winit::keyboard::Key;

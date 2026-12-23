@@ -200,7 +200,10 @@ html, body {
   border-top: 1px solid var(--tilo-border);
 }
 /* A sidebar section can bring its own divider above the controls. */
-.w-nav-sidebar .w-docked-foot:has(> .w-col:first-child > .w-section-divider:first-child) {
+.w-nav-sidebar .w-docked-foot:has(
+  > .w-col:first-child > .w-section-divider:first-child,
+  > .w-scroll:first-child > .w-col:first-child > .w-section-divider:first-child
+) {
   border-top: 0;
   padding-top: 0;
 }

@@ -3736,6 +3736,11 @@
           "type": "bool"
         },
         {
+          "name": "max_height",
+          "doc": "Limit a content-sized viewport to this many logical pixels. Zero leaves it uncapped. A column that fills its parent uses that height.",
+          "type": "float"
+        },
+        {
           "name": "centre",
           "doc": "Stand the content in the middle of the room when it fits in it, and at its top when it is taller and scrolls: a prompt, whose few lines sit centred, or an empty state.",
           "type": "bool"

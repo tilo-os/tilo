@@ -28,6 +28,9 @@ pub struct ScrollProps {
     /// Fill the height of the room it is given rather than standing as tall as its content: a page
     /// whose scroller takes the window, where a row of cards stands as tall as its cards.
     pub fill_height: bool,
+    /// Limit a content-sized viewport to this many logical pixels. Zero
+    /// leaves it uncapped. A column that fills its parent uses that height.
+    pub max_height: f64,
     /// Stand the content in the middle of the room when it fits in it, and at its top when it is
     /// taller and scrolls: a prompt, whose few lines sit centred, or an empty state.
     pub centre: bool,
@@ -62,6 +65,13 @@ pub struct ScrollProps {
     pub content: Option<Element>,
 }
 
+impl ScrollProps {
+    pub(crate) fn height_limit(&self) -> Option<f32> {
+        let px = self.max_height as f32;
+        (!self.fill_height && px.is_finite() && px > 0.0).then_some(px)
+    }
+}
+
 /// Have `scroll` tell `in_view` the part of its content on screen as it moves.
 fn wire_in_view(scroll: &mut Scrollable, in_view: Event) {
     if in_view.is_none() {
@@ -81,6 +91,7 @@ impl Described for Scrollable {
     type Props = ScrollProps;
 
     fn from_props(_key: &str, props: ScrollProps) -> Self {
+        let limit = props.height_limit();
         let ScrollProps {
             follow_end,
             across,
@@ -88,6 +99,7 @@ impl Described for Scrollable {
             both,
             shows_bar,
             fill_height,
+            max_height: _,
             centre,
             label,
             reveals_focus,
@@ -121,6 +133,8 @@ impl Described for Scrollable {
             // that comes and goes with the overflow makes the width, the content's height and the
             // overflow chase each other, and the frame never rests.
             scroll = scroll.with_stable_vertical_gutter();
+        } else if let Some(px) = limit {
+            scroll = scroll.with_max_height(px);
         } else {
             // The rule every box follows: it stands as tall as what it holds unless it is asked to
             // fill the room. A scroller that fills is the exception, not the first shape.
@@ -149,12 +163,16 @@ impl Described for Scrollable {
     fn set_props(&mut self, props: ScrollProps) -> bool {
         // How tall the scroller stands is part of how the view is built, not something one already
         // standing changes: a view that changes it is built again.
-        let content_sized = !props.fill_height;
+        let limit = props.height_limit();
         if (props.strip && !props.both) != self.strip
-            || content_sized != (self.max_height == Some(f32::INFINITY))
+            || props.fill_height != self.max_height.is_none()
+            || limit.is_some() != self.max_height.is_some_and(f32::is_finite)
             || props.centre != self.centre
         {
             return false;
+        }
+        if let Some(px) = limit {
+            self.set_max_height(px);
         }
         let same_axis = if props.both {
             matches!(self.axis, super::ScrollAxis::Both)
