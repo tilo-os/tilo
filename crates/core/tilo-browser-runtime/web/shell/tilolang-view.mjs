@@ -5437,7 +5437,7 @@ function dockMotion(surface, followDock) {
     for (const motion of glides) motion.cancel();
     glides.clear();
   }
-  let resumeHover = false;
+  let resumeHover = false, lostFocus = false;
   const discover = 190;
   const gutterGrace = 90;
   function releaseTarget() {
@@ -5771,7 +5771,7 @@ function dockMotion(surface, followDock) {
       crossing = {lane, due, until:win.performance.now() + gutterGrace};
     } else if (hint.isConnected && lane && lane.contains(event.relatedTarget)) {
       crossGutter(lane);
-    } else if (hint.isConnected && event.type === 'pointerout' && event.relatedTarget && !reduced.matches) {
+    } else if (hint.isConnected && event.type === 'pointerout' && !reduced.matches) {
       // Keep following the receding face. A quick return reverses the
       // same transition, without a second discovery delay or a stale copy.
       win.clearTimeout(delay);
@@ -5782,7 +5782,7 @@ function dockMotion(surface, followDock) {
   // Transforming a tile can generate pointer boundary events even though the
   // mouse hasn't moved. Only real input takes over from keyboard navigation.
   surface.addEventListener('pointerover', event => {
-    if (active?.pressed == null && !(keyboard && target) && !active?.pointer?.layer) offerHint(event);
+    if (!lostFocus && active?.pressed == null && !(keyboard && target) && !active?.pointer?.layer) offerHint(event);
   });
   function focusShortcut(button, relatedTarget) {
     const tile = button.parentElement;
@@ -5856,7 +5856,6 @@ function dockMotion(surface, followDock) {
     const hit = lane.querySelector(`:hover:is(${shortcut}, ${dockGrip})`);
     if (hit) offerHint({target:hit});
   }, true);
-  win.addEventListener('blur', interrupt);
   surface.addEventListener('pointerdown', interrupt, true);
   surface.addEventListener('keydown', interrupt, true);
   reduced.addEventListener('change', interrupt);
@@ -5938,7 +5937,6 @@ function dockMotion(surface, followDock) {
     // Home at the first icon after a wheel scroll won't fire focusin.
     if (next === event.target) focusShortcut(next, next);
   });
-  win.addEventListener('blur', hideHint);
   // A split or a viewport resize can move a focused shortcut without
   // another focus event. Keep the same label and recompute its clamping.
   function repositionHint() {
@@ -6056,6 +6054,12 @@ function dockMotion(surface, followDock) {
       if (leaving === next) return;
       leaving = next;
       if (frame) lastTime = win.performance.now();
+    }
+    function loseFocus() {
+      // Pointerup can go to the other window. Release the held frame
+      // without dispatching a click or jumping to the resting pose.
+      pressed = null;
+      leave();
     }
     function leave() {
       if (!strength) return stop();
@@ -6636,7 +6640,7 @@ function dockMotion(surface, followDock) {
       else move(event);
     }
     const wave = {
-      run, track, leave, stop, refreshLane, scroll, hold, release,
+      run, track, leave, loseFocus, stop, refreshLane, scroll, hold, release,
       get geometry() { return geometry; },
       get pointer() { return pointer; },
       get fixed() { return fixed; },
@@ -6781,26 +6785,40 @@ function dockMotion(surface, followDock) {
     };
   });
   surface.addEventListener('pointerover', event => {
-    if (active?.pressed == null && !active?.pointer?.layer) move(event);
+    if (!lostFocus && active?.pressed == null && !active?.pointer?.layer) move(event);
   });
-  // Blur and reduced motion reset the wave without necessarily moving
-  // the cursor off the button. Resume on actual input, even when there
-  // is no new pointerover. A preference event can follow that input.
   function suspend(event) {
-    stopGlide();
-    if (event.type === 'blur' || reduced.matches) stop();
-    if (event.type === 'change') {
-      // The resting face has a different edge. Restore a keyboard lift
-      // only while its label is still owned by the focused shortcut.
-      if (!reduced.matches && keyboard && !sizing && target && target === surface.ownerDocument.activeElement) {
-        move({type:'focusin', target});
-      }
-      repositionHint();
+    // Hidden tabs may never receive a final animation frame. A visible
+    // window losing focus can still settle from the last painted frame.
+    if (event.type === 'visibilitychange' && !win.document.hidden) return;
+    lostFocus = resumeHover = true;
+    interrupt();
+    if (win.document.hidden || reduced.matches) {
+      hideHint();
+      stop();
+      cancelLaunches();
+    } else {
+      if (!target || sizing || keyboard) hideHint();
+      else exitHint({type:'pointerout', relatedTarget:null});
+      active?.loseFocus();
     }
+  }
+  function motionChanged() {
+    stopGlide();
+    if (reduced.matches) stop();
+    // The resting face has a different edge. Restore a keyboard lift
+    // only while its label is still owned by the focused shortcut.
+    else if (keyboard && !sizing && target && target === surface.ownerDocument.activeElement) {
+      move({type:'focusin', target});
+    }
+    repositionHint();
     resumeHover = !active;
   }
   surface.addEventListener('pointermove', event => {
     if (event.pointerType === 'touch' || active?.pressed != null) return;
+    // The shrinking dock itself can cause pointerover while another
+    // window owns focus. Resume only on real movement over the surface.
+    lostFocus = false;
     if (resumeHover) surface.removeAttribute('data-dock-touch');
     const resume = resumeHover && !active?.pointer;
     resumeHover = false;
@@ -6831,7 +6849,8 @@ function dockMotion(surface, followDock) {
     if (crossing && !crossing.lane.contains(event.relatedTarget)) crossing = null;
     if (active && !active.pointer?.layer && !active.run.contains(event.relatedTarget)) active.leave();
   });
-  reduced.addEventListener('change', suspend);
+  reduced.addEventListener('change', motionChanged);
+  win.document.addEventListener('visibilitychange', suspend);
   win.addEventListener('blur', suspend);
   return {
     refresh, wheel, resizeGrip,
@@ -6844,14 +6863,13 @@ function dockMotion(surface, followDock) {
       indicators.clear();
       sizes.disconnect();
       touch.removeEventListener('change', observeLanes);
-      win.removeEventListener('blur', interrupt);
       reduced.removeEventListener('change', interrupt);
       surface.removeEventListener('pointerdown', hold);
       win.removeEventListener('pointerup', release, true);
       win.removeEventListener('pointercancel', cancel, true);
-      win.removeEventListener('blur', hideHint);
+      win.document.removeEventListener('visibilitychange', suspend);
       win.removeEventListener('resize', repositionHint);
-      reduced.removeEventListener('change', suspend);
+      reduced.removeEventListener('change', motionChanged);
       bounds.disconnect();
       surface.removeAttribute('data-dock-touch');
       reduced.removeEventListener('change', cancelLaunches);

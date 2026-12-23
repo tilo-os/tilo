@@ -5230,9 +5230,19 @@ test('a fast crossing between docks lets both shelves move and reverse from the 
       const returning = tick(16);
       const settled = tick(250);
       cross(bottom, side);
-      tick(18);
+      const held = tick(18);
+      side.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles:true, pointerType:'mouse', isPrimary:true, button:0, pointerId:2,
+      }));
       window.dispatchEvent(new Event('blur'));
-      return {rest, full, entering, midway, reversing, returning, settled, slotReads, blurred:read(), pending:frames.size};
+      const blurred = read();
+      // The other window receives the release. A moving edge under the
+      // stationary pointer must not start another wave while we settle.
+      cross(null, side);
+      const receding = tick(16);
+      const released = tick(250);
+      return {rest, full, entering, midway, reversing, returning, settled, slotReads,
+        held, blurred, receding, released, pending:frames.size};
     } finally {
       delete performance.now;
       window.requestAnimationFrame = request;
@@ -5248,7 +5258,11 @@ test('a fast crossing between docks lets both shelves move and reverse from the 
   assert.ok(returning[1] < midway[1] && returning[1] > rest[1]);
   assert.deepEqual(settled, full);
   assert.equal(samples.slotReads, 0);
-  assert.deepEqual(blurred, rest);
+  assert.deepEqual(blurred, samples.held);
+  for (const [i, size] of samples.receding.entries()) {
+    assert.ok(rest[i] < size && size < blurred[i], 'both docks settle on focus loss');
+  }
+  assert.deepEqual(samples.released, rest);
   assert.equal(pending, 0);
 });
 
@@ -7072,7 +7086,7 @@ test('a brief departure reverses the dock caption in place and a full exit relea
     for (const motion of label.getAnimations()) motion.finish();
     const opacity = () => Number(getComputedStyle(label).opacity);
     const dispatch = type => face.dispatchEvent(new PointerEvent(type, {
-      bubbles:true, pointerType:'mouse', pointerId:window.mouseId, relatedTarget:document.body,
+      bubbles:true, pointerType:'mouse', pointerId:window.mouseId, relatedTarget:null,
       clientX:${point.x}, clientY:${point.y}
     }));
     dispatch('pointerout');
