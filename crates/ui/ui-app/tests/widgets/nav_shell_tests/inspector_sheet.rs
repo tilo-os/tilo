@@ -468,3 +468,28 @@ fn the_shared_inspector_toggle_opens_a_sheet_when_narrow_and_the_panel_when_wide
         }
     }
 }
+
+#[test]
+fn an_inspector_requested_before_its_body_arrives_can_reopen() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    for (w, h) in [(W, H), (1024, 700)] {
+        let (content, _) = TestLeaf::fill("content").boxed();
+        let mut driver = harness(NavShell::new().content(content), w, h, Theme::dark());
+        settle(&mut driver, w, h);
+        for _ in 0..2 {
+            let mut shell = driver.root_mut::<NavShell>();
+            shell.show_inspector_from_view(Some(true));
+            shell.set_inspector(Some(TestLeaf::fill("library").boxed().0));
+            drop(shell);
+            settle(&mut driver, w, h);
+            assert!(driver.root::<NavShell>().is_inspector_open());
+            assert!(geometry(&driver).inspector_column.width() > 0.0);
+            let mut shell = driver.root_mut::<NavShell>();
+            shell.show_inspector_from_view(Some(false));
+            shell.set_inspector(None);
+            drop(shell);
+            settle(&mut driver, w, h);
+            assert!(!driver.root::<NavShell>().is_inspector_open());
+        }
+    }
+}

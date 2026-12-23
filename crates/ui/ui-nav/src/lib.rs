@@ -1367,7 +1367,13 @@ impl NavShell {
         }
         self.inspector_open_asked = open;
         if let Some(open) = open {
-            self.set_inspector_open(open);
+            // A conditional inspector can arrive just after its view's props.
+            // Remember the request in both size classes even without a body.
+            if self.has_inspector() {
+                self.set_inspector_open(open);
+            } else {
+                self.inputs.borrow_mut().inspector.set_open(open);
+            }
             if !self.built {
                 self.inputs.borrow_mut().inspector.snap(open);
             }
