@@ -1839,6 +1839,12 @@ file = "apps/tl/shell/0154-moving-a-shortcut-on-a-full-dock.scenario.tl"
 title = "moving a shortcut on a full dock"
 
 [[scenario]]
+name = "shell/previewing-live-dock-tiles"
+app = "shell"
+file = "apps/tl/shell/0155-previewing-live-dock-tiles.scenario.tl"
+title = "previewing live dock tiles"
+
+[[scenario]]
 name = "shortcuts/a-shortcut-being-written"
 app = "shortcuts"
 file = "apps/tl/shortcuts/0001-a-shortcut-being-written.scenario.tl"
