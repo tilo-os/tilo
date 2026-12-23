@@ -491,21 +491,18 @@ view assigned_work(a: Assistant, ag: workspace.Agent, who: Actor) {
             )
             if ag.state != .paused and first_assignment(who) {
                 let title = std.say("Draft a Tilo setup checklist")
-                let plan = std.say(
-                    "Show me how to back up my identity, check who can see imported files, connect accounts and add another device. Leave files and settings unchanged.",
-                )
                 ui.Scroll(fill_height: true) {
                     ui.EmptyState(
                         title,
                         icon: .list_checks,
-                        message: plan,
+                        message: setup_question(),
                         action: "Assign checklist in this workspace",
                     ) {
                         on act: tasks.new_task(
                             tasks.tasks,
                             assignee: .some(who),
                             title: title,
-                            notes: RichText(plan),
+                            notes: RichText(setup_question()),
                         )
                     }
                 }
@@ -2134,6 +2131,22 @@ view supervision_pane(
     }
 }
 
+fn setup_question() -> Text {
+    std.say(
+        "Show me how to back up my identity, check who can see imported files, connect accounts and add another device. Leave files and settings unchanged.",
+    )
+}
+
+/// Fill the same editable question before and after connecting a model.
+/// Sending it or assigning it as a workspace task is a separate decision.
+view setup_starter(draft: State<RichText>) {
+    if draft.is_empty() {
+        ui.Button("Help me set up Tilo", icon: .list_checks, role: .plain) {
+            on press: set(draft, RichText(setup_question()))
+        }
+    }
+}
+
 /// The first question stays editable while the person connects a model.
 /// Starting a chat creates the workspace agent, never sends a draft.
 view making(a: Assistant, draft: State<RichText>, p: models.ModelProviders) {
@@ -2191,6 +2204,7 @@ view making(a: Assistant, draft: State<RichText>, p: models.ModelProviders) {
                             }
                         }
                     }
+                    setup_starter(draft)
                     if trouble != "" {
                         ui.Text(
                             "You couldn’t start a chat. Check your workspace permissions.",
@@ -2340,6 +2354,7 @@ view conversation(
                     thread,
                     live_jobs,
                     place,
+                    typed,
                     not archived_view and ag.state != .paused,
                     set(pending_timed_out, "").then(set(pending_scope, scope)),
                 )
@@ -3268,6 +3283,7 @@ view welcome(
     thread: Option<chat.Thread>,
     live_jobs: List<workspace.Agent>,
     place: State<Text>,
+    typed: State<RichText>,
     can_send: Bool,
     sent: Action,
 ) {
@@ -3318,6 +3334,9 @@ view welcome(
                 }
             }
             if can_send {
+                if thread == .none and decisions.is_empty() and reviews.is_empty() {
+                    setup_starter(typed)
+                }
                 ideas(a, thread, sent)
             }
         }
