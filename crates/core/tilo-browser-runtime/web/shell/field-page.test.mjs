@@ -18105,7 +18105,7 @@ test('hosted readers can return to a moving reply above the draft and interrupt 
       const update = window.updateConversation ??= followConversations(page);
       const paint = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
       page.innerHTML = '<div class="tilo-view"><section data-w="Docked">' +
-        '<main><div data-follow-end="true" style="height:3200px"></div></main>' +
+        '<main><div data-follow-end="true" style="height:128000px"></div></main>' +
         '<footer style="height:60px"><textarea></textarea></footer>' +
         '<button type="button" class="tilo-jump-latest" inert><svg class="tilo-glyph"></svg><span>Jump to latest</span></button>' +
         '</section></div>';
@@ -18126,19 +18126,24 @@ test('hosted readers can return to a moving reply above the draft and interrupt 
       jump.click();
       const keyboard = document.activeElement === pane && jump.inert;
       const instant = atEnd();
+      const gap = () => pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+      const inView = gap() <= pane.clientHeight / 2;
       await paint();
       pane.scrollTop = 143;
       await paint();
       const paused = pane.scrollTop === 143 && !jump.inert;
       draft.focus();
       jump.click();
-      pane.firstChild.style.height = '3264px';
+      // A long tool result arrives before the first frame of the return.
+      pane.firstChild.style.height = '256000px';
       update('/thread/' + innerWidth);
+      await paint();
+      const retargeted = gap() <= pane.clientHeight / 2;
       const start = performance.now();
       while (!atEnd() && performance.now()-start < 1800) await paint();
-      return {opened,fits,keyboard,instant,paused,landed:atEnd() && jump.inert && document.activeElement === draft};
+      return {opened,fits,keyboard,instant,inView,retargeted,paused,landed:atEnd() && jump.inert && document.activeElement === draft};
     })()`);
-    assert.deepEqual(result, {opened:true,fits:true,keyboard:true,instant:reduced,paused:true,landed:true});
+    assert.deepEqual(result, {opened:true,fits:true,keyboard:true,instant:reduced,inView:true,retargeted:true,paused:true,landed:true});
   }
 });
 

@@ -69,18 +69,26 @@ export function replyMotion(pane, motion, interrupted) {
   }
   function follow(state, to, animate, returning = false) {
     mark = markedTop = null;
-    const from = pane.scrollTop;
+    let from = pane.scrollTop;
     if (to > from + 2 && reading(state)) return;
     const height = pane.clientHeight;
     // Count only the new lines, excluding unfinished travel.
     const growth = to - (glide?.to ?? from);
     const small = growth >= 0 && growth <= Math.min(240, height * 0.6) && to - from <= height;
-    // A deliberate return may cross many screens. Keep its destination
-    // live when another line arrives during the trip.
-    if (animate && motion.matches && (small || returning || glide?.returning) &&
+    // A return to the latest answer can cross hundreds of screens. Show
+    // the destination on the first paint and ease in the last few lines.
+    // A large result arriving mid-flight can make a nearby jump long too.
+    const landing = returning || glide?.returning;
+    if (animate && motion.matches && (small || landing) &&
         to - from > 1 && Math.abs(from - state.pinTop) <= 1) {
+      if (landing && to - from > height * 1.5) {
+        stop();
+        pane.scrollTop = to - Math.min(144, height * 0.35);
+        from = pane.scrollTop;
+        state.pinTop = from;
+      }
       if (glide) glide.to = to;
-      else glide = {state, returning, position:from, velocity:0, to, time:win.performance.now(),
+      else glide = {state, returning:landing, position:from, velocity:0, to, time:win.performance.now(),
         frame:win.requestAnimationFrame(advance)};
       return;
     }
