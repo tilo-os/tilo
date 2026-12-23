@@ -181,50 +181,59 @@ fn the_same_view_sent_twice_composes_no_part_again() {
 
 #[test]
 fn a_dock_reorder_keeps_the_same_buttons_and_moves_their_layout_boxes() {
-    let page = |reversed: bool| {
-        let mut messages = dock_page();
-        let run = messages
-            .iter_mut()
-            .find_map(|message| match message {
-                ToUi::Open { tree, .. } => tree.children.first_mut(),
-                _ => None,
-            })
-            .expect("dock");
-        for item in &mut run.children {
-            item.props.insert("title".into(), Value::text(&item.key));
-            item.children
-                .first_mut()
-                .expect("button")
-                .props
-                .insert("label".into(), Value::text(&item.key));
-        }
-        if reversed {
-            run.children.reverse();
-        }
-        messages
-    };
-    let (mut app, mut window) = window();
-    send(&mut app, &page(false));
-    window.receive();
-    let mut harness = ui::headless::Driver::new(ui::State::new(), Box::new(window), (390, 210));
-    let button = |driver: &mut ui::headless::Driver, key| {
-        let view = tilo_ui_base::widget::find_test_id(window_of(driver).body.as_ref(), key)
-            .expect("button");
-        (
-            std::ptr::from_ref(view).cast::<()>() as usize,
-            view.get_rect().center(),
-        )
-    };
-    let a = button(&mut harness, "a-button");
-    let b = button(&mut harness, "b-button");
-    assert!(a.1.x < b.1.x);
-    send(&mut app, &page(true));
-    window_of(&mut harness).receive();
-    let _ = harness.poll_frame();
-    let after_a = button(&mut harness, "a-button");
-    let after_b = button(&mut harness, "b-button");
-    assert_eq!((after_a.0, after_b.0), (a.0, b.0));
-    assert!(after_b.1.x < after_a.1.x);
+    for list in [false, true] {
+        let along = |p: ui::kurbo::Point| if list { p.y } else { p.x };
+        let page = |reversed: bool| {
+            let mut messages = dock_page();
+            let run = messages
+                .iter_mut()
+                .find_map(|message| match message {
+                    ToUi::Open { tree, .. } => tree.children.first_mut(),
+                    _ => None,
+                })
+                .expect("dock");
+            if list {
+                run.props
+                    .insert("axis".into(), Value::Enum("vertical".into()));
+                run.props
+                    .insert("align".into(), Value::Enum("stretch".into()));
+            }
+            for item in &mut run.children {
+                item.props.insert("title".into(), Value::text(&item.key));
+                item.children
+                    .first_mut()
+                    .expect("button")
+                    .props
+                    .insert("label".into(), Value::text(&item.key));
+            }
+            if reversed {
+                run.children.reverse();
+            }
+            messages
+        };
+        let (mut app, mut window) = window();
+        send(&mut app, &page(false));
+        window.receive();
+        let mut harness = ui::headless::Driver::new(ui::State::new(), Box::new(window), (390, 210));
+        let button = |driver: &mut ui::headless::Driver, key| {
+            let view = tilo_ui_base::widget::find_test_id(window_of(driver).body.as_ref(), key)
+                .expect("button");
+            (
+                std::ptr::from_ref(view).cast::<()>() as usize,
+                view.get_rect().center(),
+            )
+        };
+        let a = button(&mut harness, "a-button");
+        let b = button(&mut harness, "b-button");
+        assert!(along(a.1) < along(b.1));
+        send(&mut app, &page(true));
+        window_of(&mut harness).receive();
+        let _ = harness.poll_frame();
+        let after_a = button(&mut harness, "a-button");
+        let after_b = button(&mut harness, "b-button");
+        assert_eq!((after_a.0, after_b.0), (a.0, b.0));
+        assert!(along(after_b.1) < along(after_a.1));
+    }
 }
 
 /// A page with a dock's run, its items and a layers node: what the shell draws under its bar.

@@ -380,12 +380,13 @@ impl<L: Layout> Arranged<L> {
         drawn
     }
 
-    pub(crate) fn preview_move(&mut self, held: usize, shifts: &[Vec2]) {
+    pub(crate) fn preview_move(&mut self, held: usize, shifts: &[Vec2], raised: bool) {
         let Some(part) = self.parts.get(held) else {
             return;
         };
         self.motions.preview(
             part.key,
+            raised,
             self.parts
                 .iter()
                 .zip(shifts)
@@ -593,6 +594,15 @@ impl<L: Layout> Arranged<L> {
 
     /// A change of the container's own arguments laid its parts out again under its node.
     pub fn arguments_changed(&mut self) {
+        self.parts_changed();
+    }
+
+    /// Bring a later row forward while keeping each intervening rule in its slot.
+    pub(crate) fn move_between_dividers(&mut self, from: usize, to: usize) {
+        self.before_change();
+        for index in (to..from).rev() {
+            self.parts.swap(2 * index, 2 * index + 2);
+        }
         self.parts_changed();
     }
 
@@ -1086,6 +1096,23 @@ impl<L: Layout + 'static> Widget for Arranged<L> {
             } else {
                 (Vec2::ZERO, 1.0)
             };
+            if held == Some(index) && self.motions.raised() {
+                use tilo_ui_base::surface::{selectable_card, shadow, shadow_bounds};
+                let rect = part.element.get_rect() + by;
+                let radius = theme.radius_standard;
+                let depth = &theme.tokens.elevation.contact;
+                self.motions
+                    .painted(shadow_bounds(rect, depth).unwrap_or(rect));
+                shadow(scene, transform, rect, radius, depth);
+                selectable_card(
+                    scene,
+                    transform,
+                    (rect, radius),
+                    theme.tokens.colors.surfaces.raised,
+                    false,
+                    theme,
+                );
+            }
             if by != Vec2::ZERO || opacity < 1.0 {
                 self.motions.painted(part.element.get_rect() + by);
                 draw_posed(

@@ -433,3 +433,53 @@ fn a_shortcut_under_a_drag_does_not_announce_itself() {
     host.hover_at(a.x, a.y);
     assert!(host.wait_until(Duration::from_secs(2), |d| d.drawn_tooltip().is_some()));
 }
+
+#[test]
+fn editor_rows_keep_the_handle_aligned_and_rules_between_different_heights() {
+    use tilo_ui_app::widget::arrange::{Align, Row as Shelf};
+    for upward in [false, true] {
+        let mut list = DragRun::new("shortcuts")
+            .axis(RunAxis::Vertical)
+            .align(Align::Stretch);
+        for (key, height) in [("notes", 32.), ("files", 56.), ("mail", 40.)] {
+            let mut row = item(key, 150.);
+            row.view = Box::new(
+                Container::new()
+                    .with_size(150., height)
+                    .with_child(Box::new(Spacer::fixed(1.))),
+            );
+            list = list.push(row);
+        }
+        let mut host = Driver::for_root(tilo_ui_app::State::new(), list, (360, 420), Theme::dark());
+        let drawn = |driver: &mut Driver| {
+            driver
+                .widget_mut::<Shelf>()
+                .expect("list")
+                .drawn(frame_now())
+        };
+        let rest = drawn(&mut host);
+        let (from, to) = if upward { (4, 0) } else { (0, 4) };
+        let row = rest[from].rect;
+        let end = rest[to].rect.center() + Vec2::new(0., if upward { -5. } else { 5. });
+        host.press_and_hold_at(row.x1 - 12., row.center().y);
+        host.hover_at(end.x, end.y);
+        assert!(host.wait_until(Duration::from_secs(2), |d| d.next_frame().is_none()));
+        let held = drawn(&mut host);
+        assert_eq!(held[from].rect.center(), Point::new(row.center().x, end.y));
+        if upward {
+            assert_eq!(held[4].rect.height(), rest[4].rect.height());
+            assert_eq!(held[2].rect.y1, rest[4].rect.y1);
+            assert_eq!(held[0].rect.y1, held[3].rect.y0);
+            assert_eq!(held[3].rect.y1, held[2].rect.y0);
+        } else {
+            assert_eq!(held[2].rect.y0, rest[0].rect.y0);
+            assert_eq!(held[2].rect.y1, held[1].rect.y0);
+            assert_eq!(held[1].rect.y1, held[4].rect.y0);
+        }
+        host.key("Escape");
+        host.release_here();
+        assert!(host.wait_until(Duration::from_secs(2), |d| d.next_frame().is_none()));
+        assert_eq!(drawn(&mut host), rest);
+        assert!(host.root_mut::<DragRun>().take_drops().is_empty());
+    }
+}

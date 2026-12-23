@@ -41,6 +41,7 @@ pub struct DrawnPart {
 // neighbours on the same clock as a committed move.
 struct Preview {
     held: u64,
+    raised: bool,
     offsets: std::collections::HashMap<u64, MotionValue<Vec2>>,
 }
 
@@ -103,12 +104,22 @@ impl PartMotions {
         self.preview.as_ref().map(|p| p.held)
     }
 
-    pub(super) fn preview(&mut self, held: u64, shifts: impl Iterator<Item = (u64, Vec2)>) {
+    pub(super) fn raised(&self) -> bool {
+        self.preview.as_ref().is_some_and(|p| p.raised)
+    }
+
+    pub(super) fn preview(
+        &mut self,
+        held: u64,
+        raised: bool,
+        shifts: impl Iterator<Item = (u64, Vec2)>,
+    ) {
         let now = tilo_ui_base::motion::frame_now();
         let timing = ListChange::MOVE.timing(Direction::Enter, self.motion, MotionSource::Gesture);
         let preview = self.preview.get_or_insert_with(|| {
             Box::new(Preview {
                 held,
+                raised,
                 offsets: std::collections::HashMap::new(),
             })
         });

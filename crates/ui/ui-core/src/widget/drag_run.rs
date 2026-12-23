@@ -272,11 +272,12 @@ impl DragRun {
             .zip(&self.keys)
             .any(|(item, keys)| item.key != keys.key || item.group != keys.group)
         {
+            let list = self.is_list();
             if self.nested
-                || self.is_list()
                 || self.lift.is_some()
-                || self.keys.iter().any(|k| k.group != RunGroup::Leading)
-                || items.iter().any(|k| k.group != RunGroup::Leading)
+                || (!list
+                    && (self.keys.iter().any(|k| k.group != RunGroup::Leading)
+                        || items.iter().any(|k| k.group != RunGroup::Leading)))
             {
                 return false;
             }
@@ -299,7 +300,11 @@ impl DragRun {
                     return false;
                 };
                 for (from, to) in moves {
-                    row.move_part(from, to);
+                    if list {
+                        row.move_between_dividers(from, to);
+                    } else {
+                        row.move_part(from, to);
+                    }
                 }
             } else {
                 for (from, to) in moves {
@@ -733,28 +738,24 @@ impl DragRun {
 
     /// The run's items' extent, from their rects: the items that draw, so a part that is only
     /// a gap never stretches it to the run's origin.
-    fn band(&self) -> Option<Rect> {
-        self.item_rects()
-            .into_iter()
+    fn band(rects: &[Rect]) -> Option<Rect> {
+        rects
+            .iter()
+            .copied()
             .filter(|rect| rect.width() > 0.0 && rect.height() > 0.0)
             .reduce(|band, rect| band.union(rect))
     }
 
-    fn loose(&self) -> bool {
-        !self.nested && !self.is_list()
-    }
-
     fn item_at(&self, point: Point) -> Option<(usize, Rect)> {
-        if self.loose()
+        if !self.nested
             && let Some(row) = self
                 .items
                 .as_ref()
                 .and_then(|w| w.as_any())
                 .and_then(|w| w.downcast_ref::<FlexRow>())
         {
-            return row
-                .pressed_part(point)
-                .filter(|(index, _)| *index < self.keys.len());
+            let (part, rect) = row.pressed_part(point)?;
+            return Some((*self.groups.get(part)?.as_ref()?.first()?, rect));
         }
         self.item_rects()
             .into_iter()
@@ -762,15 +763,15 @@ impl DragRun {
             .find(|(_, rect)| rect.width() > 0.0 && rect.contains(point))
     }
 
-    fn loose_row_mut(&mut self) -> Option<&mut FlexRow> {
-        if !self.loose() {
+    fn flat_row_mut(&mut self) -> Option<&mut FlexRow> {
+        if self.nested {
             return None;
         }
         self.items.as_mut()?.as_any_mut()?.downcast_mut::<FlexRow>()
     }
 
-    fn preview(&mut self) {
-        if !self.loose() {
+    fn preview(&mut self, rects: &[Rect]) {
+        if self.nested {
             return;
         }
         let Some(lift) = self.lift.as_ref().filter(|lift| lift.active) else {
@@ -779,15 +780,20 @@ impl DragRun {
         let Some(from) = self.index_of(&lift.key) else {
             return;
         };
-        let rects = self.item_rects();
         let Some(rect) = rects.get(from) else { return };
         let to = self
             .landing
             .as_ref()
             .and_then(|l| usize::try_from(l.at).ok())
             .unwrap_or(from);
-        let mut shifts = vec![Vec2::ZERO; rects.len()];
-        shifts[from] = self.cursor - lift.grab - rect.origin().to_vec2();
+        let list = self.is_list();
+        let stride = if list { 2 } else { 1 };
+        let mut shifts = vec![Vec2::ZERO; self.groups.len()];
+        let mut offset = self.cursor - lift.grab - rect.origin().to_vec2();
+        if list {
+            offset.x = 0.0;
+        }
+        shifts[from * stride] = offset;
         // The space to borrow is the lifted view's pitch, not the
         // neighbour's width. Preserve ragged shortcuts and the theme gap.
         if to != from && to < rects.len() {
@@ -810,15 +816,28 @@ impl DragRun {
                     Vec2::new(0.0, dy)
                 }
             };
-            shifts[next.min(to)..=next.max(to)].fill(by);
+            for index in next.min(to)..=next.max(to) {
+                shifts[index * stride] = by;
+            }
+            if list {
+                // Rules stay with the gaps. Only a difference in row heights
+                // moves one while the intervening rows trade places.
+                for i in from.min(to)..from.max(to) {
+                    shifts[2 * i + 1].y = if to > from {
+                        rects[i + 1].height() - rect.height()
+                    } else {
+                        rect.height() - rects[i].height()
+                    };
+                }
+            }
         }
-        if let Some(row) = self.loose_row_mut() {
-            row.preview_move(from, &shifts);
+        if let Some(row) = self.flat_row_mut() {
+            row.preview_move(from * stride, &shifts, list);
         }
     }
 
     fn end_preview(&mut self) {
-        if let Some(row) = self.loose_row_mut() {
+        if let Some(row) = self.flat_row_mut() {
             row.end_preview();
         }
     }
@@ -830,9 +849,8 @@ impl DragRun {
     /// every reorder uses: the line only moves once the pointer crosses a
     /// neighbour's middle. One item's reach past either end lets an item be
     /// dropped just outside the run, which is where a dock's last place is.
-    fn target_at(&self, point: Point, lifted: Option<&str>) -> Option<Landing> {
-        let rects = self.item_rects();
-        let band = self.band()?;
+    fn target_at(&self, point: Point, lifted: Option<&str>, rects: &[Rect]) -> Option<Landing> {
+        let band = Self::band(rects)?;
         let pitch = match self.axis {
             RunAxis::Horizontal => band.width(),
             RunAxis::Vertical => band.height(),
@@ -852,21 +870,16 @@ impl DragRun {
             return None;
         }
         let along = self.axis.along(point);
-        let mut shown: Vec<(usize, Rect)> = rects
+        let before = rects
             .iter()
-            .copied()
             .enumerate()
-            .filter(|(_, rect)| rect.width() > 0.0)
-            .collect();
-        shown.sort_by(|a, b| {
-            self.axis
-                .along(a.1.center())
-                .total_cmp(&self.axis.along(b.1.center()))
-        });
-        let before = shown
-            .iter()
-            .find(|(_, rect)| along < self.axis.along(rect.center()))
-            .map(|(index, _)| *index);
+            .filter(|(_, rect)| rect.width() > 0.0 && along < self.axis.along(rect.center()))
+            .min_by(|a, b| {
+                self.axis
+                    .along(a.1.center())
+                    .total_cmp(&self.axis.along(b.1.center()))
+            })
+            .map(|(index, _)| index);
         let at = match before {
             Some(target) => self
                 .keys
@@ -894,7 +907,7 @@ impl DragRun {
         let gap = f64::from(theme.tokens.spacing.s2);
         let line = f64::from(theme.tokens.metrics.drag_line_px).max(1.0);
         let rects = self.item_rects();
-        let band = self.band()?;
+        let band = Self::band(&rects)?;
         let drawn = |index: usize| rects.get(index).copied().filter(|r| r.width() > 0.0);
         let at = landing
             .before
@@ -963,8 +976,9 @@ impl DragRun {
             .iter()
             .find(|keys| keys.key == key)
             .map_or_else(String::new, |keys| keys.label.clone());
-        self.landing = self.target_at(point, Some(&key));
-        self.preview();
+        let rects = self.item_rects();
+        self.landing = self.target_at(point, Some(&key), &rects);
+        self.preview(&rects);
         self.dirty = true;
         crate::widget::drag_bus::publish(crate::widget::drag_bus::InFlight {
             source: self.id.clone(),
@@ -1036,7 +1050,7 @@ impl DragRun {
     }
 
     fn paint(&self, scene: &mut Scene, transform: Affine, _text: &mut TextRenderer, theme: &Theme) {
-        if self.loose() && self.is_lifting() {
+        if !self.nested && self.is_lifting() {
             return;
         }
         let colors = &theme.tokens.colors.intent;
@@ -1114,7 +1128,7 @@ impl Widget for DragRun {
         });
         if carries_an_item
             && let Some(landed) = crate::widget::drag_bus::take(&self.id, self.extent())
-            && let Some(landing) = self.target_at(landed.pointer, None)
+            && let Some(landing) = self.target_at(landed.pointer, None, &self.item_rects())
             && let tilo_ui_base::dnd::DragPayload::Custom { blob, .. } = landed.payload
             && let Ok(moved) = String::from_utf8(blob)
         {
@@ -1183,7 +1197,7 @@ impl Widget for DragRun {
         }
         // Magnification can settle while the pointer stands still.
         if self.is_lifting() {
-            self.preview();
+            self.preview(&self.item_rects());
         }
     }
 
@@ -1246,7 +1260,7 @@ impl Widget for DragRun {
                     return;
                 }
                 if self.foreign.is_some() {
-                    self.landing = self.target_at(point, None);
+                    self.landing = self.target_at(point, None, &self.item_rects());
                     *ctx.handled = true;
                     return;
                 }
