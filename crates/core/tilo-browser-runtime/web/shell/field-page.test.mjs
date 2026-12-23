@@ -1238,18 +1238,33 @@ for (const fallback of [false, true]) {
         ? '<div class="w-empty inline introduction"><div class="w-empty-icon"></div><div class="w-empty-title">What would you like to do?</div></div>'
         : '<div class="w-row"><h2 class="w-text role-title">What would you like to do?</h2></div>';
       app.setReading('draft', '<div class="w-nav-content"><div class="w-scroll fill" style="width:560px;height:520px;overflow:auto;flex:none">' +
-        '<div class="w-col" style="padding:10px"><div class="w-col" style="gap:14px">' +
+        '<div class="w-col" style="padding:10px"><div class="w-col" style="gap:min(24px,var(--block-gap-limit,24px))">' +
         greeting +
         '<section class="w-card"><div class="w-card-body"><textarea rows="1" class="w-input w-rich-input" data-submit data-autogrow></textarea>' +
-        '<div class="w-row" style="flex-wrap:wrap;padding:10px;gap:10px">' + tools + '</div></div></section></div></div></div></div>');
+        '<div class="w-row" style="flex-wrap:wrap;padding:10px;gap:10px">' + tools + '</div></div></section>' +
+        '<div class="w-row" style="height:48px;flex-shrink:0;justify-content:center">' +
+        '<button class="w-btn plain">Help me set up Tilo</button></div></div></div></div></div>');
       const pane = app.surface.querySelector('.w-scroll'), field = pane.querySelector('textarea');
-      const button = pane.querySelector('button:last-child');
+      const button = pane.querySelector('.w-card button:last-child');
       const settle = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
       const visible = () => {
         const bounds = pane.getBoundingClientRect(), b = button.getBoundingClientRect();
         return field.getBoundingClientRect().top >= bounds.top && b.bottom <= bounds.bottom &&
           document.elementFromPoint(b.left + b.width/2, b.top + b.height/2) === button;
       };
+      const starter = pane.querySelector('.w-card + .w-row button');
+      const target = starter.getBoundingClientRect();
+      if (target.height < 44 || document.elementFromPoint(target.left + 5, target.top + target.height/2) !== starter)
+        throw Error('The suggested question needs a full touch target');
+      pane.style.width = '280px';
+      pane.style.height = '163px';
+      if (!visible() || starter.getBoundingClientRect().bottom > pane.getBoundingClientRect().bottom)
+        throw Error('The suggestion should fit above the keyboard');
+      pane.style.height = '114px';
+      if (!visible() || button.getBoundingClientRect().bottom > pane.querySelector('.w-card').getBoundingClientRect().bottom)
+        throw Error('Model controls escaped the composer');
+      pane.style.height = '520px';
+      pane.style.width = '560px';
       field.focus();
       // Opening a long question uses the room above the model controls.
       // Check both browser sizing and the scripted autogrow fallback.
@@ -1259,6 +1274,10 @@ for (const fallback of [false, true]) {
         field.dispatchEvent(new Event('input', {bubbles:true}));
         await settle();
       };
+      const before = field.getBoundingClientRect().top;
+      starter.remove();
+      await write(1);
+      if (field.getBoundingClientRect().top !== before || !visible()) throw Error('First keystroke shifted the draft');
       await write(9);
       const fits = visible() && field.clientHeight >= field.scrollHeight - 1;
       await write(22);

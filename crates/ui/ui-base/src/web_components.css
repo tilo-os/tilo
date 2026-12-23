@@ -1881,6 +1881,45 @@ html, body {
   :is(.w-empty.inline, .w-row:has(> .role-title:only-child)):has(+ .w-card) { display: none; }
   .w-card-body > textarea.w-rich-input[data-submit] { --draft-limit: clamp(46px, 100cqh - 100px, 132px); }
 }
+@container opening-draft (height < 210px) {
+  /* Preserve the field and model button above a landscape keyboard.
+     Scroll the suggestion with the page if there is no room for it. */
+  .w-scroll.fill > .w-col:has(> .w-col > .w-card textarea.w-rich-input[data-submit]) {
+    padding-block: 3px !important;
+    & > .w-col { --block-gap-limit: 6px; }
+    & .w-card {
+      padding-block: 3px;
+      border-radius: 16px;
+    }
+    & .w-card-body {
+      max-height: none;
+      gap: 4px;
+      & > textarea.w-rich-input[data-submit] { --draft-limit: 46px; }
+    }
+  }
+}
+/* A single editable suggestion beside a first question, both during setup
+   and in the conversation. Multiple full-width actions use the grid below. */
+.w-card:has(> .w-card-body > textarea.w-rich-input[data-submit]) + .w-row,
+.w-docked-content:has(+ .w-docked-foot textarea.w-rich-input) .w-empty.inline + .w-col {
+  & > .w-btn.plain:only-child:not([data-fill], .icon-only) {
+    align-self: center;
+    min-height: 34px;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    border-radius: 999px;
+    padding-inline: 14px;
+    border-color: var(--tilo-border);
+    & > .tilo-glyph { color: var(--tilo-accent-ink, var(--tilo-accent)); flex: none; }
+    @media (pointer: coarse) { min-height: 44px; }
+    @media (prefers-reduced-motion: no-preference) {
+      transition: background-color var(--tilo-fade) ease, border-color var(--tilo-fade) ease,
+                  scale var(--tilo-move) var(--tilo-settle);
+      &:active:enabled { scale: .97; transition-duration: 80ms; }
+    }
+  }
+}
 /* Keep the same draft geometry when a single inline starter disappears
    on the first keystroke. The greeting yields space before the tools. */
 .w-nav-main .w-docked-content:has(
@@ -1901,18 +1940,6 @@ html, body {
     align-self: center;
     padding: 8px 4px 2px;
     @container greeting (height < 56px) { padding-block: 0; }
-    & > .w-btn {
-      align-self: center;
-      min-height: 34px;
-      max-width: 100%;
-      white-space: normal;
-      overflow-wrap: anywhere;
-      border-radius: 999px;
-      padding-inline: 14px;
-      border-color: var(--tilo-border);
-      & > .tilo-glyph { color: var(--tilo-accent-ink, var(--tilo-accent)); flex: none; }
-      @media (pointer: coarse) { min-height: 44px; }
-    }
   }
   & .w-empty.inline:has(+ .w-col:not(:empty)) {
     gap: 6px;

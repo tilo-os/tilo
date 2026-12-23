@@ -2202,7 +2202,10 @@ view making(a: Assistant, draft: State<RichText>, p: models.ModelProviders) {
                             }
                         }
                     }
-                    setup_starter(draft)
+                    // Keep the first line under the caret as typing clears the suggestion.
+                    row(height: 48dp, align: .center, distribute: .center) {
+                        setup_starter(draft)
+                    }
                     if trouble != "" {
                         ui.Text(
                             "You couldn’t start a chat. Check your workspace permissions.",
