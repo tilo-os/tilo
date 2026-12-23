@@ -603,8 +603,8 @@ installer-preview-password-invalid = Wähle ein anderes Passwort.
 installer-preview-password-mismatch = Die Passwörter stimmen nicht überein.
 installer-preview-deferred-handoff = Lege beim ersten Start von Tilo ein Passwort fest. Dann kannst du dich anmelden oder eine Identität erstellen, Konten verbinden und Dateien übernehmen.
 
-installer-review-restore-backup = Wähle bei der ersten Anmeldung „Meine vorhandene Tilo-Identität verwenden“ und dann „Aus einer Sicherung wiederherstellen“. Öffne die Datei mit deiner Passphrase.
-installer-preview-restore-handoff = Lege beim ersten Start von Tilo ein Passwort fest und wähle „Meine vorhandene Tilo-Identität verwenden“. Lade deine verschlüsselte Sicherung oder bestätige diesen Computer auf einem anderen Gerät.
+installer-review-restore-backup = Wähle bei der ersten Anmeldung „Vorhandene Identität“ und dann „Aus einer Sicherung wiederherstellen“. Öffne die Datei mit deiner Passphrase.
+installer-preview-restore-handoff = Lege beim ersten Start von Tilo ein Passwort fest und wähle „Vorhandene Identität“. Lade deine verschlüsselte Sicherung oder bestätige diesen Computer auf einem anderen Gerät.
 
 installer-preview-deferred-handoff-server = Deine Identität und Anmeldungen werden auf dem Server abgeschlossen, nachdem er installiert ist. Ein Server hat kein Anmeldepasswort.
 installer-preview-identity-busy = Warte, bis die Vorbereitung fertig ist.

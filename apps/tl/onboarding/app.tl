@@ -33,7 +33,7 @@ fn panel_height(s: session.Setup, large: Bool) -> Float {
     } else if s.step == "ready" or s.step == "backup" {
         480.0
     } else if s.step == "intro" {
-        520.0
+        400.0
     } else {
         // Restore, protection, the recovery key, and the formats offer hold
         // dense decisions and controls.
@@ -181,8 +181,9 @@ view setup(s: session.Setup) screen "Setup" {
     state third: Text = ""
     let stage = if s.step == "tour" { "Desktop tour" } else { eyebrow(s) }
     let short = space.height < 30.0
-    // Several stacked choices can consume a landscape screen at large text sizes.
-    let scroll_choices = short and (s.step == "intro" or s.step == "existing")
+    // Keep choices next to the question, including when the text grows.
+    let scroll_choices = s.step == "intro"
+        or s.step == "existing" and (short or not s.recovery_only)
     let full_screen = space.compact or short
     setup_card(s, full_screen, stage) {
         // The identity is ready. These choices are optional and have no remaining steps.
@@ -219,7 +220,9 @@ view setup(s: session.Setup) screen "Setup" {
                 progress_name: stage_described(s),
                 scroll_label: if s.step == "tour" { tour_stage(s) } else { stage_name(s) },
                 shows_bar: s.step != "backup",
-                reveals_focus: s.step == "backup" or s.step == "tour" and s.tour == 4,
+                reveals_focus: scroll_choices
+                    or s.step == "backup"
+                    or s.step == "tour" and s.tour == 4,
                 fills_height: true,
             ) {
                 // A form keeps the field Tab reaches in view; a page of explanation keeps its bar
@@ -285,7 +288,8 @@ view setup_card(s: session.Setup, fullscreen: Bool, stage: Text, content: View) 
                 content
             }
         } else {
-            let measure = if s.step == "ready" {
+            let on_backdrop = s.step == "ready" or s.step == "intro" or s.step == "existing"
+            let measure = if on_backdrop {
                 448.0
             } else if s.step == "backup" {
                 528.0
@@ -295,8 +299,7 @@ view setup_card(s: session.Setup, fullscreen: Bool, stage: Text, content: View) 
                 .min(panel_height(s, space.rem > 16.0))
                 .max(0.0)
             row(fill, align: .center, distribute: .center) {
-                if s.step == "ready" {
-                    // Let the optional destinations sit directly on the backdrop.
+                if on_backdrop {
                     stack(min: width * 1dp, max: width * 1dp, height: height * 1dp) {
                         content
                     }
@@ -321,7 +324,7 @@ view setup_card(s: session.Setup, fullscreen: Bool, stage: Text, content: View) 
 
 /// The title at the top of a page.
 view page_title(text: Text) {
-    ui.Text(text, role: .large_title)
+    ui.Text(text, role: if space.width < 18.0 { .title } else { .large_title })
 }
 
 /// A page's explanation, in secondary ink.
@@ -349,28 +352,17 @@ view back_button(s: session.Setup) {
 /// What an identity is and what it enables.
 view intro_page(s: session.Setup) {
     stack(gap: .section) {
+        if space.height >= 30.0 {
+            ui.Icon(.tilo, size: .large, accent: true)
+        }
         page_title("Set up your Tilo identity")
         paragraph(
             if s.host_desktop {
                 "You are already signed in to this computer. Setting up Tilo does not replace your Linux login or create an online account. App edits are not all cryptographically signed yet."
             } else {
-                "Already use Tilo? Bring your identity here to open the same workspaces. Create one if this is your first device."
+                "One identity opens your workspaces on every device and signs you in at tilo.sh."
             },
         )
-        stack(gap: .sibling) {
-            row(gap: .sibling, align: .start) {
-                ui.Icon(.users, secondary: true)
-                ui.Text("People recognize you across devices, even when you switch computers.")
-            }
-            row(gap: .sibling, align: .start) {
-                ui.Icon(.hard_drive, secondary: true)
-                ui.Text("Each device has its own key. Keep a recovery copy.")
-            }
-            row(gap: .sibling, align: .start) {
-                ui.Icon(.lock, secondary: true)
-                ui.Text("Your identity also works on tilo.sh. No separate account is needed.")
-            }
-        }
     }
 }
 
@@ -402,7 +394,6 @@ view existing_page(s: session.Setup) {
             }
         } else {
             page_title("Use your existing identity")
-            paragraph("Choose how to bring the identity you already use to this computer.")
         }
         if s.error != "" {
             ui.Banner("That identity could not be connected", message: s.error, kind: .error)
@@ -996,6 +987,8 @@ view setup_choices(s: session.Setup) {
             icon: .hard_drive,
             secondary: "Choose what to copy",
             description: "Review sources and choose what to copy into your workspace",
+            wrap_title: true,
+            secondary_lines: 3,
             disclosure: true,
         ) {
             on activate: session.choose(s, option: "migrate")
@@ -1005,6 +998,8 @@ view setup_choices(s: session.Setup) {
             icon: .user,
             secondary: "Mail, calendars and storage",
             description: "Mail, calendars and cloud storage you already use",
+            wrap_title: true,
+            secondary_lines: 3,
             disclosure: true,
         ) {
             on activate: session.choose(s, option: "accounts")
@@ -1014,6 +1009,8 @@ view setup_choices(s: session.Setup) {
             icon: .sparkles,
             secondary: "Plan your setup",
             description: "Choose a model or ask for a setup checklist",
+            wrap_title: true,
+            secondary_lines: 3,
             disclosure: true,
         ) {
             on activate: session.choose(s, option: "assistant")
@@ -1023,6 +1020,8 @@ view setup_choices(s: session.Setup) {
             icon: .store,
             secondary: "Find more apps",
             description: "Add what you need beside the apps Tilo comes with",
+            wrap_title: true,
+            secondary_lines: 3,
             disclosure: true,
         ) {
             on activate: session.choose(s, option: "store")
@@ -1122,7 +1121,7 @@ view tour_tip(title: Text, body: Text, icon: View) {
 }
 
 // ---------------------------------------------------------------- the footer
-/// The step's ways forward, pinned under the page so they stay in view at every size.
+/// Identity choices follow the question. Form actions stay below the scrolling body.
 view footer(s: session.Setup, full_screen: Bool) {
     if s.step == "tour" {
         actions {
@@ -1151,8 +1150,10 @@ view footer(s: session.Setup, full_screen: Bool) {
             ui.ListRow(
                 "Use my existing Tilo identity",
                 icon: .user,
-                secondary: "From a device or backup",
-                description: "Bring it over from another device or a backup",
+                secondary: "Code, 24 words or backup",
+                description: "Code, 24 words or backup",
+                wrap_title: true,
+                secondary_lines: 3,
                 disclosure: true,
             ) {
                 on activate: session.choose(s, option: "existing")
@@ -1160,8 +1161,10 @@ view footer(s: session.Setup, full_screen: Bool) {
             ui.ListRow(
                 "Create a new identity",
                 icon: .plus,
-                secondary: "Start fresh on this computer",
-                description: "Start fresh on this computer",
+                secondary: "Start your first workspace",
+                description: "Start your first workspace",
+                wrap_title: true,
+                secondary_lines: 3,
                 disclosure: true,
             ) {
                 on activate: session.choose(s, option: "create")
@@ -1175,6 +1178,8 @@ view footer(s: session.Setup, full_screen: Bool) {
                     icon: .monitor,
                     secondary: "Get a code in Settings",
                     description: "On your other device, open Settings. Under Devices and access, choose “Add a device”",
+                    wrap_title: true,
+                    secondary_lines: 3,
                     disclosure: true,
                 ) {
                     on activate: session.choose(s, option: "nearby")
@@ -1184,6 +1189,8 @@ view footer(s: session.Setup, full_screen: Bool) {
                     icon: .list_ordered,
                     secondary: "Type the 24 words you wrote down",
                     description: "Type the 24 words you wrote down",
+                    wrap_title: true,
+                    secondary_lines: 3,
                     disclosure: true,
                 ) {
                     on activate: session.choose(s, option: "recovery-key")
@@ -1191,8 +1198,10 @@ view footer(s: session.Setup, full_screen: Bool) {
                 ui.ListRow(
                     "Restore from a backup",
                     icon: .archive,
-                    secondary: "Open an encrypted file",
+                    secondary: "File from Imager or Settings",
                     description: "Open an encrypted identity backup file",
+                    wrap_title: true,
+                    secondary_lines: 3,
                     disclosure: true,
                 ) {
                     on activate: session.choose(s, option: "backup-file")
