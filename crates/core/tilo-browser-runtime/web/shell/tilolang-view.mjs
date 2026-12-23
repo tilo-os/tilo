@@ -6160,6 +6160,13 @@ function dockMotion(surface, followDock) {
     function liftAt(item, axis, support, skew = 0) {
       if (!item.extent) return 0;
       let delta = axis - item.center;
+      // The divider occupies physical space, but is not another shortcut.
+      // Cross it in one pitch. Keep the real centres for light, hit testing
+      // and grip travel, and leave the slope unchanged at both centres.
+      if (item.bridge && delta * item.bridge.span > 0) {
+        const {span, extra} = item.bridge;
+        delta -= extra * falloff(1 - delta / span);
+      }
       // Skew the neighbours while keeping full lift on the shortcut hit.
       if (skew) delta += skew * falloff(1 - Math.abs(delta) / (1.5 * item.extent));
       return item.grow * falloff(Math.abs(delta) / (support * item.extent));
@@ -6254,6 +6261,21 @@ function dockMotion(surface, followDock) {
       const bleed = stretch && body.hasAttribute('data-glass')
         ? Math.ceil(items.reduce((peak,item) => Math.max(peak,item.extent * item.grow), 0) * 2.5 / scale) : 0;
       const split = grips.find(g => g.gap > 0 && g.gap < items.length)?.gap;
+      if (split) {
+        const left = items[split - 1], right = items[split];
+        const span = right.center - left.center;
+        const adjacent = items[split - 2] ?? items[split + 1];
+        const neighbour = items[split - 2] ? left : right;
+        const gap = adjacent ? Math.max(0, Math.abs(neighbour.center - adjacent.center) -
+          (neighbour.extent + adjacent.extent) / 2) : 0;
+        const pitch = (left.extent + right.extent) / 2 + gap;
+        // Keep the mapping monotonic even with an oversized editor handle.
+        const extra = Math.min(span - pitch, span / 2);
+        if (extra > 0) {
+          left.bridge = {span, extra};
+          right.bridge = {span:-span, extra:-extra};
+        }
+      }
       // A scrolling shelf cannot stretch outside its clip. Let each
       // rising tile borrow inset from up to eight nearby shortcuts,
       // shifting the group inward at the two ends. Cache the

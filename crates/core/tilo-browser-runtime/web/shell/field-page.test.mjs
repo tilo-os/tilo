@@ -6844,6 +6844,37 @@ for (const packed of [false, true]) test((packed ? 'scrolling ' : '') +
   }
 });
 
+test('a high zoom sweep carries the lift across the dock divider on both axes', async t => {
+  const tab = await dockFixture(t);
+  for (const vertical of [false, true]) {
+    const [from, to] = await tab.evaluate(`(() => {
+      const lane = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      const grip = lane.querySelector('[data-drag-start]');
+      lane.children[3].before(grip);
+      for (const tile of lane.querySelectorAll('.w-magnify')) tile.style.setProperty('--grow', 1.25);
+      return [2, 3].map(i => {
+        const r = lane.querySelectorAll('button')[i].getBoundingClientRect();
+        return {x:r.x+r.width/2, y:r.y+r.height/2};
+      });
+    })()`);
+    const totals = [];
+    for (let step = 0; step <= 20; step++) {
+      const fraction = step / 20;
+      const x = from.x + fraction * (to.x - from.x);
+      const y = from.y + fraction * (to.y - from.y);
+      await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x, y});
+      if (step % 5) continue;
+      const sizes = await settledDock(tab, vertical);
+      totals.push(sizes.reduce((sum, size) => sum + size, 0));
+      if (fraction === .5) {
+        assert.ok(Math.abs(sizes[2] - sizes[3]) < 1, JSON.stringify(sizes));
+        assert.ok(await tab.evaluate(`document.elementFromPoint(${x},${y}).matches('[data-drag-start]')`));
+      }
+    }
+    assert.ok(Math.max(...totals) - Math.min(...totals) < 1, JSON.stringify(totals));
+  }
+});
+
 test('a dock divider stays clear of the first running app when jumping from a pinned app', async t => {
   const tab = await dockFixture(t);
   const [pinned, running] = await tab.evaluate(`(() => {
