@@ -4,9 +4,14 @@
 
 use std::sync::Arc;
 use taffy::{AvailableSpace, Dimension, NodeId, Size, Style, TaffyTree};
+use tilo_ui_base::icons::Icon;
+use tilo_ui_base::motion::{Mark, frame_now, input_source};
 use tilo_ui_base::widget::ModelPath;
 use tilo_ui_base::{num::f32_of_f64, richtext::RichTextLayout, text_render::TextWrapMode};
 use tilo_ui_controls::widget::activation::{Act, Targets};
+use tilo_ui_controls::widget::chip::{
+    ChipFace, ChipLead, ChipStyle, PillMetrics, PillPaint, paint_pill,
+};
 use vello::kurbo::{Affine, Line, Point, Rect, Stroke};
 use winit::event::WindowEvent;
 
@@ -32,7 +37,15 @@ struct WrappedLabel {
     lines: Vec<(f32, f32, f32, f32)>,
 }
 
+// Ordinary inline links pay nothing for shaping or animating a pill.
+struct ActionFace {
+    metrics: PillMetrics,
+    height: f32,
+    highlight: Mark,
+}
+
 pub struct Link {
+    face: Option<Box<ActionFace>>,
     wrapped: Option<Box<WrappedLabel>>,
     props: LinkProps,
     style: TextStyle,
@@ -54,6 +67,7 @@ impl Link {
     pub fn new(url: &str) -> Self {
         Self {
             wrapped: None,
+            face: None,
             props: LinkProps {
                 url: url.to_string(),
                 label: Some(url.to_string()),
@@ -292,6 +306,22 @@ impl Widget for Link {
             self.style = style;
             self.dirty = true;
         }
+        if self.props.icon.is_some() {
+            let metrics = PillMetrics::of(theme, self.props.role);
+            let height =
+                f32_of_f64(ChipFace::height(theme)).max(theme.tokens.metrics.min_pointer_target);
+            let face = self.face.get_or_insert_with(|| {
+                Box::new(ActionFace {
+                    metrics: metrics.clone(),
+                    height,
+                    highlight: Mark::at(false),
+                })
+            });
+            face.metrics = metrics;
+            face.height = height;
+        } else {
+            self.face = None;
+        }
         let style = Style {
             size: Size::auto(),
             min_size: Size {
@@ -317,6 +347,21 @@ impl Widget for Link {
                 AvailableSpace::MinContent | AvailableSpace::MaxContent => None,
             })
             .filter(|w| *w > 0.);
+        if let (Some(face), Some(icon)) = (&self.face, self.props.icon) {
+            let natural = face.metrics.intrinsic_width(
+                self.label_text(),
+                ChipLead::Glyph(icon),
+                false,
+                0.0,
+                text_renderer,
+            );
+            return Size {
+                width: f32_of_f64(natural)
+                    .min(width.unwrap_or(f32::INFINITY))
+                    .max(self.touch_side()),
+                height: face.height.max(self.touch_side()),
+            };
+        }
         let (w, h) = text_renderer.measure_style(self.label_text(), width, &self.style);
         // Adjacent links such as Call and Text must reserve their touch
         // targets before the row wraps. Expanding after layout alone can
@@ -354,6 +399,35 @@ impl Widget for Link {
         )]
         let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
         self.last_state = self.look();
+        if let (Some(face), Some(icon)) = (&mut self.face, self.props.icon) {
+            let now = frame_now();
+            let (hover, pressed, focused) = self.last_state;
+            let lit = hover || pressed || (focused && tilo_ui_base::focus_visible::shown());
+            if face.highlight.is_on() != lit {
+                face.highlight.set(lit, theme.motion(), input_source(), now);
+            }
+            let selecting = face
+                .highlight
+                .is_moving(now)
+                .then(|| face.highlight.level(now));
+            let mut pill = PillPaint::new(self.rect, self.label_text(), ChipStyle::Neutral);
+            pill.lead = ChipLead::Glyph(icon);
+            pill.role = self.props.role;
+            pill.selected = lit;
+            pill.selecting = selecting;
+            pill.hovered = pressed;
+            paint_pill(&pill, scene, transform, text_renderer, theme);
+            if focused && tilo_ui_base::focus_visible::shown() {
+                tilo_ui_controls::widget::paint_focus_ring(
+                    scene,
+                    transform,
+                    self.rect,
+                    self.rect.height() / 2.0,
+                    theme,
+                );
+            }
+            return;
+        }
         // A link reads in your colour, apart from the words around it; held down it dims, so a
         // press answers before the page it opens does.
         let colors = &theme.tokens.colors;
@@ -438,8 +512,14 @@ impl Widget for Link {
         }
     }
 
+    fn needs_animation_frame(&self) -> bool {
+        self.face
+            .as_ref()
+            .is_some_and(|face| face.highlight.is_moving(frame_now()))
+    }
+
     fn needs_redraw(&self) -> bool {
-        self.dirty || self.look() != self.last_state
+        self.dirty || self.look() != self.last_state || self.needs_animation_frame()
     }
 
     /// A link the frame left out (scrolled out of its view) shows nothing that could be stale:
@@ -597,6 +677,8 @@ pub struct LinkProps {
     /// What it shows, when that is not the address: "The docs".
     #[builders(keep)]
     pub label: Option<String>,
+    /// A glyph makes a short standalone destination a pill, keeping the link's address and actions.
+    pub icon: Option<Icon>,
     /// The resource it goes to: activating it opens the resource.
     pub item: Option<ResourceId>,
     /// What it is set in: `body` unless said.
@@ -613,6 +695,7 @@ impl Default for LinkProps {
             url: String::new(),
             label: None,
             item: None,
+            icon: None,
             role: TextRole::Body,
             activate: Event::None,
         }
@@ -627,10 +710,12 @@ impl Described for Link {
             url,
             label,
             role,
+            icon,
             activate,
             ..
         } = props;
         let mut link = Self::new(&url).with_id(key).with_text_role(role);
+        link.props.icon = icon;
         if let Some(label) = label {
             link = link.with_label(&label);
         }
@@ -705,6 +790,21 @@ mod tests {
 
             renders_as_a_link_in_the_accessibility_tree();
             hovered_link_requests_the_pointer_cursor();
+        }
+
+        phase an_icon_preserves_the_link_and_its_keyboard_destination;
+        {
+            let mut link = Link::new("tel:123").with_label("Call");
+            link.props.icon = Some(Icon::Phone);
+            let _ = laid_out(&mut link);
+            let node = link.accessibility().unwrap();
+            assert_eq!(node.role, tilo_ui_base::a11y::Role::Link);
+            assert_eq!(node.name.as_deref(), Some("Call"));
+            assert_eq!(node.value.as_deref(), Some("tel:123"));
+            assert!(node.state.focusable);
+            let services = tilo_process_services::process::ProcessServices::null();
+            tilo_process_services::process::scoped(&services, || link.activate());
+            assert_eq!(link.last_activated(), Some("tel:123"));
         }
 
         phase a_long_mailbox_wraps_inside_its_column_and_keeps_one_destination;

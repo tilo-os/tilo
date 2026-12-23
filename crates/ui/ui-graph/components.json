@@ -10988,6 +10988,13 @@
           }
         },
         {
+          "name": "icon",
+          "doc": "A glyph makes a short standalone destination a pill, keeping the link's address and actions.",
+          "type": {
+            "option": "icon"
+          }
+        },
+        {
           "name": "item",
           "doc": "The resource it goes to: activating it opens the resource.",
           "type": {

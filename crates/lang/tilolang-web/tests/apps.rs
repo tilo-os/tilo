@@ -378,13 +378,14 @@ fn contacts_offers_real_call_text_and_email_destinations_on_the_web() {
     for (address, label) in [
         ("tel:+442079460018", "Call"),
         ("sms:+442079460018", "Text"),
-        ("mailto:ada@example.org", "ada@example.org"),
+        ("mailto:ada@example.org", "Write"),
     ] {
         assert!(
             body.split("<a ").any(|part| {
                 part.split_once("</a>").is_some_and(|(link, _)| {
                     link.contains(&format!(r#"href="{address}""#))
-                        && link.ends_with(&format!(">{label}"))
+                        && link.contains("data-link-action")
+                        && link.ends_with(&format!(">{label}</span>"))
                         && !link.contains("target=")
                 })
             }),

@@ -6336,6 +6336,19 @@ button.w-link {
     min-width: 48px; min-height: 48px;
   }
 }
+:is(a, button).w-link[data-link-action] {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  box-sizing: border-box; min-height: 32px; padding: 4px 12px;
+  font-size: 14px; font-weight: 500; text-decoration: none;
+  color: var(--tilo-text); background: var(--tilo-raised);
+  border: 1px solid var(--tilo-border); border-radius: 999px;
+  & > .tilo-glyph { flex: none; width: 16px; height: 16px; }
+  &:is(:hover, :focus-visible) { background: var(--tilo-selected); }
+  &:focus-visible { outline: 2px solid var(--tilo-focus); outline-offset: 2px; }
+  &:active { border-color: var(--tilo-accent); }
+  @media (any-pointer: coarse) { min-height: 48px; }
+  @media (prefers-reduced-motion: reduce) { transition: none; }
+}
 .w-ring { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; }
 .w-ring-center {
   position: absolute;

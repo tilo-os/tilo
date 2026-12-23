@@ -1462,6 +1462,14 @@ fn a_number_is_handed_to_a_call_or_a_message_and_one_with_nothing_to_dial_is_not
     ada.commit();
     let mut page = ada.host.open_resource(&made, None).unwrap();
     page.poll_patches().unwrap();
+    let destinations: Vec<_> = all(&page, "ui.Link")
+        .iter()
+        .filter_map(|link| word(link, "url"))
+        .collect();
+    assert_eq!(
+        destinations,
+        ["tel:+44(0)2079460018", "sms:+44(0)2079460018"]
+    );
     edit_card(&mut page);
     let links: Vec<(String, Option<String>)> = all(&page, "ui.Link")
         .iter()

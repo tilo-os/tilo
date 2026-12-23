@@ -2087,18 +2087,47 @@ template view contact_heading(c: Contact, centered: Bool = false) {
     }
 }
 
-template view contact_commands(c: Contact, editing: State<Text>) {
-    row(gap: .related, align: .center, distribute: .center) {
-        ui.Button("Favorite", icon: .star, icon_only: true, role: .plain, toggled: c.favorite) {
-            on press: favorite(c)
+template view contact_favorite(c: Contact) {
+    ui.Button("Favorite", icon: .star, icon_only: true, role: .plain, toggled: c.favorite) {
+        on press: favorite(c)
+    }
+}
+
+template view contact_edit(c: Contact, editing: State<Text>, compact: Bool = false) {
+    if editing == c.id() {
+        ui.Button("Done", role: .primary) {
+            on press: set(editing, "")
         }
-        if editing == c.id() {
-            ui.Button("Done", role: .primary) {
-                on press: set(editing, "")
+    } else {
+        ui.Button("Edit", icon: .pencil, icon_only: compact, role: .plain) {
+            on press: set(editing, c.id())
+        }
+    }
+}
+
+template view phone_actions(number: Text) {
+    ui.Link(tel_uri(number), label: "Call", icon: .phone, role: .label)
+    ui.Link(sms_uri(number), label: "Text", icon: .message_circle, role: .label)
+}
+
+/// Only offer shortcuts when the destination is unambiguous.
+template view contact_shortcuts(c: Contact) {
+    let number = if c.phones.len() == 1 { c.phones.first()?.value ?? "" } else { "" }
+    let address = if c.emails.len() == 1 { c.emails.first()?.value ?? "" } else { "" }
+    let dial = tel_uri(number)
+    let mail = mailto_uri(address)
+    if not dial.is_empty() or not mail.is_empty() {
+        row(
+            gap: .related,
+            align: .center,
+            wrap: true,
+            distribute: if space.compact { .center } else { .start },
+        ) {
+            if not dial.is_empty() {
+                phone_actions(number)
             }
-        } else {
-            ui.Button("Edit") {
-                on press: set(editing, c.id())
+            if not mail.is_empty() {
+                ui.Link(mail, label: "Write", icon: .mail, role: .label)
             }
         }
     }
@@ -2113,20 +2142,17 @@ view contact_page_body(c: Contact) {
     stack(gap: .group) {
         stack(gap: .related) {
             if portrait {
-                if space.height < 42.0 {
-                    row(gap: .related, align: .center) {
-                        ui.Avatar(name: c.name, picture: c.photo)
-                        stack(fill, gap: .none) {
-                            contact_heading(c)
-                        }
+                stack(gap: .related, align: .center) {
+                    row(gap: .group, align: .center, distribute: .center) {
+                        contact_favorite(c)
+                        ui.Avatar(
+                            name: c.name,
+                            picture: c.photo,
+                            size: if space.height < 42.0 { .regular } else { .large },
+                        )
+                        contact_edit(c, editing, compact: true)
                     }
-                    contact_commands(c, editing)
-                } else {
-                    stack(gap: .related, align: .center) {
-                        ui.Avatar(name: c.name, picture: c.photo, size: .large)
-                        contact_heading(c, centered: true)
-                        contact_commands(c, editing)
-                    }
+                    contact_heading(c, centered: true)
                 }
             } else {
                 row(gap: .related, align: .center, wrap: true) {
@@ -2147,8 +2173,12 @@ view contact_page_body(c: Contact) {
                             }
                         }
                     }
-                    contact_commands(c, editing)
+                    contact_favorite(c)
+                    contact_edit(c, editing)
                 }
+            }
+            if not writing {
+                contact_shortcuts(c)
             }
             std.origin(c)
         }
@@ -2218,14 +2248,8 @@ view profile(c: Contact) {
                     content: {
                         row(gap: .related, align: .center, wrap: true) {
                             text(p.value)
-                            if not tel_uri(p.value).is_empty() {
-                                row(
-                                    gap: if space.compact { .tight } else { .sibling },
-                                    align: .center,
-                                ) {
-                                    ui.Link(tel_uri(p.value), label: "Call")
-                                    ui.Link(sms_uri(p.value), label: "Text")
-                                }
+                            if c.phones.len() > 1 and not tel_uri(p.value).is_empty() {
+                                phone_actions(p.value)
                             }
                         }
                     }
@@ -2237,7 +2261,7 @@ view profile(c: Contact) {
                         ui.Icon(.mail, secondary: true)
                     }
                     content: {
-                        if not mailto_uri(e.value).is_empty() {
+                        if c.emails.len() > 1 and not mailto_uri(e.value).is_empty() {
                             ui.Link(mailto_uri(e.value), label: e.value)
                         } else {
                             text(e.value)

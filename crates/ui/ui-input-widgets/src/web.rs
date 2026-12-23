@@ -223,7 +223,16 @@ impl WebRender for Link {
         } else {
             ctx.write_key_attr(out);
         }
-        let _ = write!(out, ">{}</{tag}>", escape(label));
+        if let Some(icon) = props.icon.filter(|_| tag != "span") {
+            let _ = write!(
+                out,
+                " data-link-action>{}<span>{}</span></{tag}>",
+                ctx.icon_svg(icon),
+                escape(label)
+            );
+        } else {
+            let _ = write!(out, ">{}</{tag}>", escape(label));
+        }
     }
 }
 

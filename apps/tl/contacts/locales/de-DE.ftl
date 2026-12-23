@@ -357,6 +357,9 @@ d-z4nzsmh2 = Kontaktseite
     .w-favorite = Favorit
     .w-done = Fertig
     .w-edit = Bearbeiten
+    .w-call = Anrufen
+    .w-text = Nachricht
+    .w-write = Schreiben
 
 d-k6q2b6fa = Profil
     .w-phone-number = Telefonnummer

@@ -507,7 +507,12 @@ pub fn paint_pill(
             ChipColors {
                 fill: mix(off.fill, on.fill),
                 edge: match (off.edge, on.edge) {
-                    (Some(a), Some(b)) => Some(mix(a, b)),
+                    // mix8 returns opaque RGB. Resolve translucent hairlines on
+                    // their ground first so they do not flash black mid-transition.
+                    (Some(a), Some(b)) => {
+                        use tilo_ui_base::tokens::colors::composite;
+                        Some(mix(composite(a, ground), composite(b, ground)))
+                    }
                     (a, b) => {
                         if level < 0.5 {
                             a
