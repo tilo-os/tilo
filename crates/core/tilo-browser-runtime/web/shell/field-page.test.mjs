@@ -11223,6 +11223,64 @@ test('hosted replies follow growth and remember a reader across pane replacement
   assert.deepEqual(result, {opened:true, streamed:true, paused:115, replaced:115, other:true, back:115, revealed:115, resumed:true});
 });
 
+test('touch swipes move the attachment, cancel on pullback and respect the reading direction', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() { window.calls = []; }
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, body:
+        '<div id="inbox" style="height:160px;width:320px;overflow:auto">' +
+        '<div class="w-list-item" draggable="true" data-k="letter">' +
+        '<div class="w-list-row" style="height:120px"><span id="attachment">Lease.txt</span></div>' +
+        '<span data-swipe="leading" data-label="Flag" data-k="flag"></span>' +
+        '<span data-swipe="trailing" data-label="Archive" data-k="archive"></span></div>' +
+        '<div style="height:600px"></div></div>'});
+    }
+    export function web_act(h, raw) { calls.push(JSON.parse(raw)); return '{"ok":true}'; }
+    export function web_close_app() {}
+  `);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    await new Promise(onReady => mountTilolangApp({container:document.body, appDir:'apps/tl/mail',
+      appId:'so.tilo.mail', client:{onChanges(){return () => {}; }}, onReady}));
+    window.row = document.querySelector('.w-list-item');
+  })()`);
+  const left = () => tab.evaluate('attachment.getBoundingClientRect().left');
+  const rest = await left();
+  const touch = (type, x, y = 90) => tab.send('Input.dispatchTouchEvent',
+    {type, touchPoints:x == null ? [] : [{x,y}]});
+  await touch('touchStart', 240);
+  await touch('touchMove', 95);
+  assert.ok(Math.abs(await left() - rest + 145) < 1);
+  assert.equal(await tab.evaluate('row.hasAttribute("data-armed")'), true);
+  await touch('touchMove', 180);
+  await touch('touchEnd');
+  await tab.waitFor('!row.hasAttribute("data-swiping")');
+  assert.equal(await left(), rest);
+  await touch('touchStart', 240);
+  await touch('touchMove', 80);
+  await touch('touchCancel');
+  await tab.waitFor('!row.hasAttribute("data-swiping")');
+  assert.deepEqual(await tab.evaluate('calls'), []);
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  for (const dir of ['ltr','rtl']) {
+    await tab.evaluate(`row.dir = "${dir}"`);
+    await touch('touchStart', 240);
+    await touch('touchMove', 80);
+    await touch('touchEnd');
+    assert.equal(await tab.evaluate('row.hasAttribute("data-swiping")'), false);
+  }
+  await touch('touchStart', 240);
+  await touch('touchMove', 235, 22);
+  await touch('touchEnd');
+  await tab.waitFor('inbox.scrollTop > 0');
+  assert.deepEqual(await tab.evaluate('calls'), [
+    {kind:'fire',key:'archive',event:'swipe'}, {kind:'fire',key:'flag',event:'swipe'},
+  ]);
+});
+
 test('conversation history keeps the reading position and offers unread and latest jumps', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `

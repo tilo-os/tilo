@@ -2825,6 +2825,83 @@ function prepareRuns(root) {
   }
 }
 
+// Move the whole row, including the file preview, with the finger. The
+// browser keeps vertical scrolling and pinch zoom. Only a horizontal
+// contact takes capture, so a tap still reaches the original control.
+function rowSwipes(surface, send) {
+  const win = surface.ownerDocument.defaultView;
+  const controller = new win.AbortController();
+  const {signal} = controller;
+  let drag, returning;
+  function clear(item) {
+    item.removeAttribute('data-swiping');
+    item.removeAttribute('data-armed');
+    item.removeAttribute('data-returning');
+    item.style.removeProperty('--swipe-x');
+    if (returning?.item === item) returning = null;
+  }
+  function reset() {
+    if (drag) clear(drag.item);
+    if (returning) clear(returning.item);
+    drag = null;
+  }
+  surface.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'touch') return;
+    reset();
+    if (!e.isPrimary || e.target.closest('a,input,select,textarea,button:not(.w-open-item),[contenteditable],[role=slider],[data-stop-prop]')) return;
+    const item = e.target.closest('.w-list-item');
+    if (!item?.querySelector(':scope > [data-swipe]') || !item.querySelector(':scope > .w-list-row')) return;
+    drag = {item, id:e.pointerId, x:e.clientX, y:e.clientY};
+  }, {signal});
+  surface.addEventListener('pointermove', e => {
+    if (drag?.id !== e.pointerId) return;
+    const {item} = drag;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.action) {
+      if (Math.hypot(dx,dy) < 16) return;
+      if (Math.abs(dy) >= Math.abs(dx)) return reset();
+      const leading = (dx > 0) !== item.matches(':dir(rtl)');
+      const action = item.querySelector(leading ? ':scope > [data-swipe=leading]' : ':scope > [data-swipe=trailing]');
+      if (!action) return reset();
+      drag.width = item.getBoundingClientRect().width;
+      if (!drag.width) return reset();
+      drag.sign = Math.sign(dx);
+      drag.action = action;
+      surface.setPointerCapture(e.pointerId);
+      item.dataset.swiping = dx > 0 ? 'right' : 'left';
+    }
+    const distance = Math.max(0, Math.min(1, dx * drag.sign / drag.width));
+    item.style.setProperty('--swipe-x', (drag.sign * distance * 100) + '%');
+    // Match SwipeRow's release distance. Never infer a destructive
+    // command from speed, or from a second contact during a return.
+    item.toggleAttribute('data-armed', distance >= .35);
+  }, {signal});
+  function finish(e) {
+    if (e.type === 'lostpointercapture' && e.target !== surface) return;
+    if (drag?.id !== e.pointerId) return;
+    const {item, action, sign, x, width} = drag;
+    drag = null;
+    if (!action) return;
+    const commit = e.type === 'pointerup' && item.hasAttribute('data-armed') &&
+      (e.clientX - x) * sign >= width * .35 && surface.contains(item) && action.parentElement === item;
+    item.setAttribute('data-returning','');
+    item.style.setProperty('--swipe-x','0%');
+    const face = item.querySelector(':scope > .w-list-row');
+    const motion = face?.getAnimations().find(a => a.transitionProperty === 'translate');
+    if (motion) {
+      returning = {item, motion};
+      const done = () => { if (returning?.motion === motion) clear(item); };
+      motion.finished.then(done, done);
+    } else clear(item);
+    if (commit) send({kind:'fire', key:action.dataset.k, event:'swipe'});
+  }
+  for (const type of ['pointerup','pointercancel','lostpointercapture']) {
+    surface.addEventListener(type, finish, {signal});
+  }
+  win.addEventListener('blur',reset,{signal});
+  return {reset, dispose() { reset(); controller.abort(); }};
+}
+
 // Move cards by their live keys. The app decides how a placement changes
 // the resource. Until then the source keeps its place, including on Escape.
 function boardGestures(surface, send) {
@@ -7195,7 +7272,7 @@ const pageMarkers = new RegExp([
   'data-select-value', 'data-panel-dismiss', 'data-positioned', 'data-inspector-requested', 'data-dialogue', 'data-reorder', 'data-centre', 'data-follow-end', 'w-modal-backdrop', 'data-flight-to', 'data-landing',
   'w-path-lines', 'w-table-wrap', 'w-magnify', 'w-block-editor', 'w-nav-head', 'w-view-tabs', 'w-toolbar-spacer', 'w-toolbar',
   'w-window-frame', 'w-tab-strip', 'w-seg-group', 'data-opens-item', 'w-history-jump', 'w-timeline-month', 'w-autocomplete',
-  'data-tree-toggle', 'w-tree-node', 'aria-checked="mixed"', 'w-board', 'w-map canvas',
+  'data-swipe', 'data-tree-toggle', 'w-tree-node', 'aria-checked="mixed"', 'w-board', 'w-map canvas',
   'data-window-picture', 'w-drawing', 'data-in-view', 'data-drop-ev', 'w-drag-source',
   'data-guide-for', 'data-portrait', 'data-medium', 'w-card-body', 'data-swap="choose"',
 ].join('|'), 'g');
@@ -7905,7 +7982,7 @@ export function mountTilolangApp({
       ? entry.source : null;
   }
   let emojiPicker;
-  let dock, runs, panelDrag, boards, flights, canvases, drawings, inView, edges, disposeDrops, dragPane, audio, tools, paths, tables;
+  let dock, runs, panelDrag, boards, swipes, flights, canvases, drawings, inView, edges, disposeDrops, dragPane, audio, tools, paths, tables;
   surface.style.cssText = 'flex:1;min-height:0;width:100%;height:100%;position:relative;display:flex;flex-direction:column;';
 
   // The desktop scrolls its canvas, documents and docks independently.
@@ -10533,6 +10610,7 @@ export function mountTilolangApp({
     }
     runs?.reset();
     boards?.reset();
+    swipes?.reset();
     const features = new Set(html.match(pageMarkers));
     if (features.has('w-toolbar-spacer')) features.add('w-toolbar');
     const reorder = features.has('data-reorder');
@@ -10690,6 +10768,7 @@ export function mountTilolangApp({
     }
     if (!dock && features.has('w-magnify')) dock = dockMotion(surface, flights.followDock);
     dock?.refresh(features.has('data-flight-to'));
+    if (features.has('data-swipe')) swipes ??= rowSwipes(surface, sendWebCmd);
     if (features.has('w-board')) {
       boards ??= boardGestures(surface, sendWebCmd);
     } else if (boards) {
@@ -12815,6 +12894,7 @@ export function mountTilolangApp({
       edges?.dispose();
       runs?.dispose();
       boards?.dispose();
+      swipes?.dispose();
       tools?.dispose();
       tables?.disconnect();
       paths?.disconnect();

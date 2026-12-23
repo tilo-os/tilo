@@ -2349,6 +2349,9 @@ impl WebWindow {
             }
             self.render_node(level, child, out);
         }
+        if !board_card && !has_header {
+            write_row_swipes(node, out);
+        }
         if board_card && presented_id(node, None).is_some() {
             out.push_str(r#"<span class="w-board-handle" aria-hidden="true"></span>"#);
         }
@@ -3604,6 +3607,82 @@ fn format_day_divider_from(
         tilo_ui_base::format::month_day(day)
     } else {
         tilo_ui_base::format::month_day_year(day)
+    }
+}
+
+/// As on the native list, only layouts pass a swipe up to the row. An
+/// action inside a nested card or list belongs to that control instead.
+fn row_swipe(node: &Node) -> Option<&Node> {
+    for child in &node.children {
+        if child.kind == "ui.Swipe" {
+            return Some(child);
+        }
+        if (crate::attach::arranges(&child.kind)
+            || matches!(child.kind.as_str(), "part" | "slot")
+                && matches!(
+                    child.props.get("name").and_then(wire_text),
+                    Some("attached" | "content")
+                ))
+            && let Some(swipe) = row_swipe(child)
+        {
+            return Some(swipe);
+        }
+    }
+    None
+}
+
+fn swipe_part<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
+    node.children
+        .iter()
+        .filter(|part| {
+            matches!(part.kind.as_str(), "part" | "slot")
+                && part.props.get("name").and_then(wire_text) == Some(name)
+        })
+        .flat_map(|part| &part.children)
+        .find(|action| action.kind == "ui.SwipeAction")
+}
+
+fn write_row_swipes(node: &Node, out: &mut String) {
+    use tilo_ui_base::icons::{Icon, glyph_svg};
+    let attached = row_swipe(node);
+    let leading = attached.and_then(|swipe| swipe_part(swipe, "leading"));
+    let trailing = attached
+        .and_then(|swipe| swipe_part(swipe, "trailing"))
+        .or_else(|| swipe_part(node, "swipe"));
+    for (edge, action) in [("leading", leading), ("trailing", trailing)] {
+        let Some(action) = action.filter(|a| a.events.contains_key("swipe")) else {
+            continue;
+        };
+        let destructive = action
+            .props
+            .get("destructive")
+            .and_then(wire_bool)
+            .unwrap_or(false);
+        let icon = action
+            .props
+            .get("icon")
+            .and_then(wire_text)
+            .and_then(Icon::from_name)
+            .unwrap_or(if destructive {
+                Icon::Trash
+            } else {
+                Icon::Check
+            });
+        let label = action
+            .props
+            .get("label")
+            .and_then(wire_text)
+            .unwrap_or_default();
+        let _ = write!(
+            out,
+            r#"<span aria-hidden="true" data-swipe="{edge}" data-label="{}""#,
+            escape(label)
+        );
+        if destructive {
+            out.push_str(" data-destructive");
+        }
+        write_node_event(action, None, "swipe", out);
+        let _ = write!(out, ">{}</span>", glyph_svg(icon));
     }
 }
 

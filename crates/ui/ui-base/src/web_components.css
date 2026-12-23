@@ -3263,6 +3263,81 @@ button.w-change-mark {
 }
 .w-list-group[open] > summary > .w-disclosure-chevron:dir(rtl) { transform: rotate(-90deg); }
 .w-list-item { position: relative; min-width: 0; }
+/* The gesture clips only while moving, leaving focus rings and menus
+   clear at rest. Both surfaces follow the same finger displacement. */
+.w-list-item > [data-swipe] { display: none; }
+.w-list-item:has(> [data-swipe]) > .w-list-row { touch-action: pan-y pinch-zoom; }
+.w-list-item[data-swiping] {
+  overflow: clip;
+  border-radius: var(--tilo-radius, 10px);
+  & > .w-list-row { translate: var(--swipe-x); }
+  & > .w-hover-toolbar { visibility: hidden; }
+  & > [data-swipe] {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--tilo-accent-ink);
+    /* Each layer travels half the distance. The paint meets the moving
+       row while the glyph stays midway across the revealed area. */
+    translate: var(--swipe-mid);
+    &::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      translate: var(--swipe-mid);
+      background: var(--tilo-selected);
+    }
+    &[data-destructive] {
+      color: var(--tilo-danger);
+      &::before { background: var(--tilo-danger-wash); }
+    }
+    & > svg { width: 20px; height: 20px; translate: 0 9px; }
+    &::after {
+      content: attr(data-label);
+      max-width: 33%;
+      line-height: 15px;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      opacity: 0;
+    }
+  }
+  &[data-swiping=left] > [data-swipe]:is([data-swipe=trailing]:dir(ltr),[data-swipe=leading]:dir(rtl)) {
+    display: flex;
+    --swipe-mid: calc(50% + var(--swipe-x) / 2);
+  }
+  &[data-swiping=right] > [data-swipe]:is([data-swipe=leading]:dir(ltr),[data-swipe=trailing]:dir(rtl)) {
+    display: flex;
+    --swipe-mid: calc(-50% + var(--swipe-x) / 2);
+  }
+  &[data-armed] > [data-swipe] {
+    & > svg { translate: 0; }
+    &::after { opacity: 1; }
+    &:not([data-destructive]) {
+      color: var(--tilo-on-accent);
+      &::before { background: var(--tilo-accent); }
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    & > [data-swipe] {
+      transition: color var(--tilo-fade, 120ms);
+      &::before { transition: background-color var(--tilo-fade, 120ms); }
+      & > svg { transition: translate var(--tilo-fade, 120ms); }
+      &::after { transition: opacity var(--tilo-fade, 120ms); }
+    }
+    &[data-returning] > :is(.w-list-row,[data-swipe]),
+    &[data-returning] > [data-swipe]::before {
+      transition: translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out);
+    }
+  }
+}
 .w-list-item.done .w-row-title,
 .w-list-item.done > .w-text,
 .w-tree-node:has(> .w-row-check:checked) .w-tree-label,
