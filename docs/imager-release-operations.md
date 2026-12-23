@@ -294,9 +294,22 @@ testing is possible. The release catalogue refuses these builds before signing.
    Rekor key. A missing signature or a failed fetch
    stops assembly. Both the raw image and USB-free bundle come from the same
    disk with that transport and a sealed copy of its expected identity.
-3. Run `t test medium/cycle-aarch64 medium/cycle-x86_64 medium/imager-aarch64 medium/imager-x86_64`.
-   Check encrypted
-   erase, prepared partitions and guided installation beside another OS.
+3. To rehearse a candidate before tagging, run these checks together in Bash.
+   They share the installer disk and the independent Chromium build for each
+   architecture. Splitting the run repeats the cold Chromium build.
+
+   ```bash
+   t test medium/cycle-{aarch64,x86_64} medium/internal-cycle-{aarch64,x86_64} \
+     release-catalog/imager release/internal-rehearsal-{aarch64,x86_64}
+   ```
+
+   The internal cycles pull in both `medium/imager` jobs. The catalogue
+   and release rehearsals use the candidate version from the Imager manifest.
+   These checks publish nothing. For a single screen, start with
+   `t test --input screens=destination imager-journey-screenshots` to see
+   the live installer's disk and review pages without building an OS image.
+
+   Check encrypted erase, prepared partitions and guided installation beside another OS.
    In the erase cycle, interrupt setup at identity backup. Unlock the disk,
    sign in and check that the backup choice resumes. Choose **Later** and,
    if offered extra media formats, **Not now**. On the welcome screen,
@@ -334,8 +347,9 @@ access to `/dev/kvm`. The Mac jobs use Apple silicon with Rosetta. The Intel
 cask job runs Homebrew itself under Rosetta and checks that it installed
 the x86-64 binary for the tagged version.
 
-Run `t test release-catalog/imager` to verify both media and the embedded
-USB-free manifests before tagging. Unsigned jobs read the version from the
+The [candidate rehearsal](#select-the-os-before-tagging-the-installer)
+includes `release-catalog/imager`. To verify just the two media and embedded
+USB-free manifests, run `t test release-catalog/imager`. Unsigned jobs read the version from the
 manifest. Signing checks require the protected tag to match it exactly.
 The OS registry and installer have separate signing and publishing jobs.
 
