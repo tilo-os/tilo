@@ -365,6 +365,9 @@ html, body {
 /* Keep room for the latest reply in short split panes and above the keyboard. */
 .w-nav-main .w-docked:has(> .w-docked-foot textarea.w-rich-input) {
   container: draft-pane / size;
+  /* Match the draft gutters, leaving 4px for the prompt focus ring. */
+  --prompt-inset: 16px;
+  @media (max-width: 768px) { --prompt-inset: 8px; }
 }
 @container draft-pane (height < 410px) {
   .w-docked-foot textarea.w-rich-input.w-input {
@@ -2079,9 +2082,7 @@ html, body {
     & .w-empty.inline + .w-col {
       order: 1;
       margin: 0 auto auto;
-      /* The grid includes 4px on either side for focus rings. */
-      width: calc(100% - 32px) !important;
-      @media (max-width: 768px) { width: calc(100% - 16px) !important; }
+      width: calc(100% - 2 * var(--prompt-inset)) !important;
       max-width: 728px !important;
       overflow-y: auto;
       display: grid;
@@ -2089,8 +2090,7 @@ html, body {
       padding: 4px;
       & > .w-btn[data-fill] {
         border-radius: 14px;
-        padding-block: 10px;
-        min-height: 54px;
+        &:not(.plain:only-child) { padding-block: 10px; min-height: 54px; }
         & > .tilo-glyph { color: var(--tilo-accent-ink, var(--tilo-accent)); }
         &:last-child:nth-child(odd) { grid-column: 1 / -1; }
       }
@@ -2100,7 +2100,7 @@ html, body {
         grid-template-columns: minmax(0, 1fr);
         row-gap: 6px !important;
         & > .w-btn[data-fill] {
-          min-height: 44px; padding: 5px 10px; gap: 8px; border-radius: 11px;
+          &:not(.plain:only-child) { min-height: 44px; padding: 5px 10px; gap: 8px; border-radius: 11px; }
           text-wrap: pretty;
         }
       }
@@ -2195,6 +2195,66 @@ html, body {
 @container welcome (height < 160px) {
   .w-empty.inline:has(+ .w-col > .w-btn[data-fill]) {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+}
+/* One immediate action should only respond within its visible outline.
+   Keep the space on either side clear of the send target. */
+.w-nav-main .w-docked-content:has(+ .w-docked-foot textarea.w-rich-input)
+  .w-empty.inline + .w-col > .w-btn.plain[data-fill]:only-child {
+  width: fit-content;
+  max-width: 100%;
+  justify-self: center;
+  align-self: center;
+  min-height: 44px;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 16px;
+  &:not(:hover, :active, :focus-visible) {
+    border-color: var(--tilo-border);
+    background: var(--tilo-ground);
+  }
+  & > .tilo-glyph {
+    padding: 0;
+    background: none;
+    color: var(--tilo-accent-ink, var(--tilo-accent));
+  }
+}
+/* A single prompt fits below the draft even with the keyboard open.
+   Yield the greeting first, then scroll long suggestions independently. */
+@container draft-pane (height < 500px) {
+  .w-docked-content:has(> .w-col > .w-col:only-child > .w-empty.inline + .w-col > .w-btn.plain[data-fill]:only-child) {
+    &, & > .w-col, & > .w-col > .w-col { display: contents; }
+    & .w-spacer, & .w-empty-msg { display: none; }
+    & .w-empty.inline {
+      flex: none;
+      margin-block-start: auto;
+      padding-block: 0;
+      gap: clamp(0px, 10cqh - 32px, 8px);
+      @container draft-pane (height < 310px) {
+        visibility: hidden;
+        max-height: max(0px, 60cqh - 150px);
+        overflow: hidden;
+      }
+      & .w-empty-title { font-size: clamp(22px, min(4cqw, 7cqh), 30px); letter-spacing: -.03em; line-height: 1.2; }
+      & .w-empty-icon {
+        --size: clamp(0px, 40cqh - 142px, 40px);
+        width: var(--size); height: var(--size); margin: 0; border-radius: 32%;
+        & .tilo-glyph { width: 62%; height: 62%; }
+      }
+    }
+    & .w-empty.inline + .w-col {
+      order: 1;
+      margin: 0 auto auto;
+      width: calc(100% - 2 * var(--prompt-inset)) !important;
+      max-width: 728px !important;
+      padding: 4px;
+      overflow-y: auto;
+      & > .w-btn { flex: none; }
+    }
+    & + .w-docked-foot {
+      padding-block: clamp(4px, 5cqh - 10px, 12px);
+      & textarea.w-rich-input { min-height: clamp(36px, 20cqh - 30px, 60px); }
+    }
   }
 }
 .w-row > .w-btn[data-fill] {

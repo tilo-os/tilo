@@ -13264,6 +13264,55 @@ test('Assistant uses the full draft width and keeps Send beside the tools throug
   })()`);
 });
 
+test('a lone Assistant send target stays close to its label below the draft as the keyboard opens', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:840, height:720, deviceScaleFactor:1, mobile:false});
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    await new Promise(onReady => window.app = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/assistant',appId:'so.tilo.assistant',client:{onChanges(){}},onReady}));
+    app.setReading('thread', '<main class="w-nav-main" style="flex:none;width:800px;height:680px">' +
+      '<div class="w-docked" data-centre><div class="w-docked-content"><div class="w-col"><div class="w-col">' +
+      '<div class="w-empty inline introduction"><div class="w-empty-icon"></div>' +
+      '<div class="w-empty-title">What can I do for you?</div></div><div class="w-col">' +
+      '<button class="w-btn large plain" data-fill><svg class="tilo-glyph"></svg>' +
+      '<span>Send “Use the Release Notes skill”</span></button></div></div></div></div>' +
+      '<div class="w-docked-foot"><textarea class="w-input w-rich-input" rows="1" data-submit>Draft</textarea>' +
+      '<div class="w-row"><button class="w-btn">Model</button></div></div></div></main>');
+    const pane = app.surface.querySelector('main'), button = pane.querySelector('[data-fill]');
+    const field = pane.querySelector('textarea'), foot = field.closest('.w-docked-foot');
+    field.focus();
+    field.setSelectionRange(1,4);
+    for (const a of pane.getAnimations({subtree:true})) a.finish();
+    const rect = node => node.getBoundingClientRect();
+    for (const width of [800,320]) {
+      pane.style.width = width+'px';
+      let previous;
+      for (const height of [680,501,500,499,498,360,280]) {
+        pane.style.height = height+'px';
+        const r = rect(button), box = rect(pane), draft = rect(field);
+        if (r.height < 44 || r.top < rect(foot).bottom || r.bottom > box.bottom ||
+            Math.abs(r.left + r.right - box.left - box.right) > 2 ||
+            !button.contains(document.elementFromPoint(r.left+10,r.top+20))) {
+          throw Error('Lost prompt at '+[width,height]);
+        }
+        if (width === 800 && (r.width > rect(button.querySelector('span')).width + 80 ||
+            button.contains(document.elementFromPoint(box.right-80,r.top+20)))) {
+          throw Error('Blank space beside the prompt can send a message');
+        }
+        if (previous?.height === height+1 && Math.abs(draft.top-previous.top) > 3) {
+          throw Error('Draft jumped at '+[width,height]);
+        }
+        previous = {height,top:draft.top};
+      }
+    }
+    if (document.activeElement !== field || field.selectionStart !== 1 || field.selectionEnd !== 4) {
+      throw Error('Draft selection was lost');
+    }
+  })()`);
+});
+
 test('Assistant keeps the first draft focused as it settles below the reply', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   for (const [width, reduced] of [[800, false], [800, true], [768, false]]) {
