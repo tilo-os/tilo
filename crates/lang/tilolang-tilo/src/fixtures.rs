@@ -272,7 +272,9 @@ pub const CLOCKS: (&str, &str) = (
     concat!(
         include_str!("../../../../apps/tl/clocks/app.tl"),
         "\n",
-        include_str!("../../../../apps/tl/clocks/scenarios.tl"),
+        include_str!("../../../../apps/tl/clocks/0001-a-morning-of-alarms.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/clocks/0002-timers-at-different-stages.scenario.tl"),
     ),
     include_str!("../../../../apps/tl/clocks/app.ids"),
 );

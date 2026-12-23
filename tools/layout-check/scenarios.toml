@@ -239,8 +239,14 @@ title = "an architecture study"
 [[scenario]]
 name = "clocks/a-morning-of-alarms"
 app = "clocks"
-file = ""
+file = "apps/tl/clocks/0001-a-morning-of-alarms.scenario.tl"
 title = "a morning of alarms"
+
+[[scenario]]
+name = "clocks/timers-at-different-stages"
+app = "clocks"
+file = "apps/tl/clocks/0002-timers-at-different-stages.scenario.tl"
+title = "timers at different stages"
 
 [[scenario]]
 name = "code-editor/a-python-project"

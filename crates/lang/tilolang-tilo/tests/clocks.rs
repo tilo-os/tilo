@@ -9,11 +9,7 @@ mod cases {
         BindTarget, EnumValue, InvokeOutcome, ResourceRef, Runtime, UiNode, Value,
     };
 
-    const APP: &str = concat!(
-        include_str!("../../../../apps/tl/clocks/app.tl"),
-        "\n",
-        include_str!("../../../../apps/tl/clocks/scenarios.tl"),
-    );
+    const APP: &str = tilolang_tilo::fixtures::CLOCKS.0;
 
     struct Clocks {
         rt: Runtime,
@@ -234,7 +230,13 @@ mod cases {
                 "a paused timer names what it has left"
             );
             t.call("add_minute", vec![Value::resource(&timer)]);
+            assert_eq!(t.rt.read(&timer, "ends_at").unwrap(), Value::Opt(None));
+            assert_eq!(t.rt.read(&timer, "run_seconds").unwrap(), Value::Opt(Some(Box::new(Value::Int(360)))));
             t.call("resume_timer", vec![Value::resource(&timer)]);
+            t.call("add_minute", vec![Value::resource(&timer)]);
+            view.poll_patches().unwrap();
+            let dial = of_kind(view.tree(), "ui.Countdown");
+            assert_eq!(dial[0].props.get("total"), Some(&Value::Float(420.0)));
             assert_eq!(t.rt.read(&timer, "left").unwrap(), Value::Opt(None));
             assert!(matches!(t.rt.read(&timer, "ends_at").unwrap(), Value::Opt(Some(_))));
             t.call("remove_timer", vec![
@@ -278,14 +280,20 @@ mod cases {
             assert_eq!(t.rt.read(&timer, "left").unwrap(), Value::Opt(None));
             // It rings again; a minute more gives it a minute, counting down again.
             t.call("ring_timer", vec![Value::resource(&timer)]);
-            t.call("add_minute", vec![Value::resource(&timer)]);
-            assert_eq!(
-                t.rt.read(&timer, "left").unwrap(),
-                Value::Opt(Some(Box::new(Value::Int(60)))),
-                "a minute more of a timer that has rung is a minute"
-            );
-            t.call("resume_timer", vec![Value::resource(&timer)]);
+            view.poll_patches().unwrap();
+            let extend = button_named(view.tree(), "+1 min").expect("extend the finished timer");
+            view.fire(&extend, "press").unwrap();
+            view.poll_patches().unwrap();
+            assert_eq!(t.rt.read(&timer, "left").unwrap(), Value::Opt(None));
             assert!(matches!(t.rt.read(&timer, "ends_at").unwrap(), Value::Opt(Some(_))));
+            assert_eq!(t.rt.read(&t.root, "active").unwrap(), Value::Bool(true));
+            let dial = of_kind(view.tree(), "ui.Countdown");
+            assert_eq!(dial[0].props.get("total"), Some(&Value::Float(60.0)));
+            t.call("ring_timer", vec![Value::resource(&timer)]);
+            t.call("resume_timer", vec![Value::resource(&timer)]);
+            view.poll_patches().unwrap();
+            let restarted = of_kind(view.tree(), "ui.Countdown");
+            assert_eq!(restarted[0].props.get("total"), Some(&Value::Float(300.0)));
         }
 
         phase a_city_and_a_timer_take_the_words_the_person_gives_them;

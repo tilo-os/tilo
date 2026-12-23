@@ -89,6 +89,9 @@ d-oprnqjx3 = Timer
 
 d-nhqnhguz = Bezeichnung
 
+d-t4s7sq26 = Dauer dieses Durchlaufs
+    .doc = Die Dauer des laufenden Timers nach einer Verlängerung. Beim Neustart gilt wieder die ursprüngliche Dauer.
+
 d-5b7nw57j = Sekunden
     .doc = Wie lange er herunterzählt, in Sekunden.
 
@@ -99,6 +102,7 @@ d-ufpse6mi = Übrig
     .doc = Was ihm pausiert übrig bleibt, in Sekunden; null, sobald er geklingelt hat, sodass er erledigt steht, bis er neu startet.
 
 d-oprnqjx3-filter-seconds = Sekunden
+d-oprnqjx3-filter-run_seconds = Laufzeit in Sekunden
 
 d-oprnqjx3-filter-ends_at = Endet um
 
@@ -385,7 +389,6 @@ d-inqk2nou = Weckerseite
 d-g2agvnl7 = Timerseite
     .w-rename = Umbenennen
     .w-set-hours-0-99-minutes-and = Stunden von 0 bis 99, Minuten und Sekunden von 0 bis 59.
-    .w-no-timers-yet = Noch keine Timer
     .w-running = Läuft
     .w-quick-starts = Schnellstart
     .w-tea-5-min = Tee (5 Min.)

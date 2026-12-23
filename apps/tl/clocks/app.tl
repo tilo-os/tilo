@@ -65,6 +65,8 @@ type Timer (untitled: "Timer") {
     label: Text
     /// How long it counts down, in seconds.
     seconds: Int = 300
+    /// The duration of this run after adding time. Restart keeps the original duration.
+    run_seconds: Option<Int> = .none
     /// The instant it finishes; none while it is paused or has finished.
     ends_at: Option<Time> = .none
     /// What it has left while it is paused, in seconds; zero once it has rung, so it stands done
@@ -399,9 +401,13 @@ action resume_timer(t: Timer) uses time (icon: .play, did: "resumed a timer") {
         if ends > now {
             return
         }
+        t.run_seconds = .none
         t.ends_at = .some(now + Duration(t.seconds))
     } else {
         let left = t.left ?? t.seconds
+        if left == 0 {
+            t.run_seconds = .none
+        }
         let kept = if left > 0 { left } else { t.seconds }
         t.left = .none
         t.ends_at = .some(now + Duration(kept))
@@ -413,16 +419,25 @@ action resume_timer(t: Timer) uses time (icon: .play, did: "resumed a timer") {
 /// Adds a minute to a timer: a running one ends a minute later, a paused one has a minute more,
 /// and one that has rung starts over with a single minute.
 action add_minute(t: Timer) uses time (icon: .plus, did: "added a minute to a timer") {
+    let total = t.run_seconds ?? t.seconds
     if let ends = t.ends_at {
         if ends > now {
             t.ends_at = .some(ends + 1m)
+            t.run_seconds = .some(total + 60)
         } else {
             t.ends_at = .some(now + 1m)
+            t.run_seconds = .some(60)
         }
+    } else if done(t) {
+        t.left = .none
+        t.ends_at = .some(now + 1m)
+        t.run_seconds = .some(60)
     } else if let left = t.left {
         t.left = .some(left + 60)
+        t.run_seconds = .some(total + 60)
     } else {
         t.ends_at = .some(now + Duration(t.seconds) + 1m)
+        t.run_seconds = .some(t.seconds + 60)
     }
     let c = root Clocks
     c.active = anything_running(c)
@@ -872,84 +887,99 @@ view timers_place(c: Clocks) {
     let chosen = timer_hours.to_int() * 3600 + timer_minutes.to_int() * 60 + timer_seconds.to_int()
     page {
         stack(gap: .section) {
-            if c.timers.is_empty() {
-                ui.EmptyState("No timers yet", icon: .hourglass)
-            }
-            for t in c.timers {
-                row(gap: .related, align: .center, wrap: true) {
-                    if let ends = t.ends_at {
-                        ui.Countdown(at: ends, total: t.seconds.to_float())
-                    } else {
-                        ui.ProgressRing(
-                            (t.left ?? 0).to_float() / t.seconds.to_float(),
-                            readout: left_text(t.left),
-                            tone: if done(t) { .success } else { .neutral },
-                        )
-                    }
-                    stack(fill, min: 5rem, gap: .related) {
-                        row(gap: .tight, align: .center) {
-                            stack(fill, gap: .tight) {
-                                ui.Text(t.label, role: .heading, truncate: true)
-                                ui.Text(
-                                    if t.ends_at != .none {
-                                        "Running"
-                                    } else if done(t) { "Done" } else { "Paused" },
-                                    role: .caption,
-                                    secondary: true,
-                                )
-                            }
-                            ui.MenuButton(t.label, icon: .ellipsis, role: .plain, icon_only: true) {
-                                ui.MenuItem("Rename", icon: .pencil) {
-                                    on choose: rename_timer(t)
+            if not c.timers.is_empty() {
+                grid(min: 16rem, gap: .sibling) {
+                    for t in c.timers {
+                        let total = (t.run_seconds ?? t.seconds).to_float()
+                        ui.Card(accessible_name: t.label) {
+                            row(gap: .sibling, align: .center) {
+                                if let ends = t.ends_at {
+                                    ui.Countdown(at: ends, total: total)
+                                } else {
+                                    ui.ProgressRing(
+                                        (t.left ?? 0).to_float() / total,
+                                        readout: left_text(t.left),
+                                        tone: if done(t) { .success } else { .neutral },
+                                    )
                                 }
-                                ui.MenuItem("Delete", icon: .trash, destructive: true) {
-                                    on choose: remove_timer(c, t)
+                                stack(fill, min: 5rem, gap: .related) {
+                                    row(gap: .tight, align: .center) {
+                                        stack(fill, gap: .tight) {
+                                            ui.Text(t.label, role: .heading, lines: 2, truncate)
+                                            ui.Text(
+                                                if t.ends_at != .none {
+                                                    "Running"
+                                                } else if done(t) { "Done" } else { "Paused" },
+                                                role: .caption,
+                                                secondary: true,
+                                            )
+                                        }
+                                        ui.MenuButton(
+                                            t.label,
+                                            icon: .ellipsis,
+                                            role: .plain,
+                                            icon_only: true,
+                                        ) {
+                                            ui.MenuItem("Rename", icon: .pencil) {
+                                                on choose: rename_timer(t)
+                                            }
+                                            ui.MenuItem("Delete", icon: .trash, destructive: true) {
+                                                on choose: remove_timer(c, t)
+                                            }
+                                        }
+                                    }
+                                    row(gap: .related, wrap: true) {
+                                        if t.ends_at != .none {
+                                            ui.Button(
+                                                "Pause",
+                                                icon: .pause,
+                                                icon_only: true,
+                                                role: .secondary,
+                                            ) {
+                                                on press: pause_timer(t)
+                                            }
+                                        } else if done(t) {
+                                            ui.Button(
+                                                "Restart",
+                                                icon: .rotate_ccw,
+                                                icon_only: true,
+                                                role: .primary,
+                                            ) {
+                                                on press: resume_timer(t)
+                                            }
+                                        } else {
+                                            ui.Button(
+                                                "Resume",
+                                                icon: .play,
+                                                icon_only: true,
+                                                role: .primary,
+                                            ) {
+                                                on press: resume_timer(t)
+                                            }
+                                        }
+                                        ui.Button("+1 min", role: .plain) {
+                                            on press: add_minute(t)
+                                        }
+                                    }
                                 }
-                            }
-                        }
-                        row(gap: .related, wrap: true) {
-                            if t.ends_at != .none {
-                                ui.Button("Pause", icon: .pause, icon_only: space.compact) {
-                                    on press: pause_timer(t)
-                                }
-                            } else if done(t) {
-                                ui.Button(
-                                    "Restart",
-                                    icon: .rotate_ccw,
-                                    icon_only: space.compact,
-                                    role: .primary,
-                                ) {
-                                    on press: resume_timer(t)
-                                }
-                            } else {
-                                ui.Button(
-                                    "Resume",
-                                    icon: .play,
-                                    icon_only: space.compact,
-                                    role: .primary,
-                                ) {
-                                    on press: resume_timer(t)
-                                }
-                            }
-                            ui.Button("+1 min", role: .plain) {
-                                on press: add_minute(t)
                             }
                         }
                     }
                 }
             }
             section("Quick starts") {
-                grid(min: 8.75rem, gap: .related) {
-                    ui.Button("Tea (5 min)", icon: .coffee, role: .plain) {
+                let icons = space.width >= 26.0
+                grid(min: if space.compact { 8.75rem } else { 16rem }, gap: .related) {
+                    ui.Button("Tea (5 min)", icon: if icons { .coffee }, fill) {
                         on press: add_timer(c, "Tea", 300)
                     }
-                    ui.Button("Break (10 min)", icon: .sun, role: .plain) {
+                    ui.Button("Break (10 min)", icon: if icons { .sun }, fill) {
                         on press: add_timer(c, "Break", 600)
                     }
-                    ui.Button("Focus (25 min)", icon: .timer, role: .plain) {
+                    ui.Button("Focus (25 min)", icon: if icons { .timer }, fill) {
                         on press: add_timer(c, "Focus", 1500)
                     }
-                    ui.Button("Laundry (45 min)", icon: .droplet, role: .plain) {
+                    ui.Button("Laundry (45 min)", icon: if icons { .droplet }, fill) {
                         on press: add_timer(c, "Laundry", 2700)
                     }
                 }
@@ -957,41 +987,63 @@ view timers_place(c: Clocks) {
             section("Custom timer") {
                 stack(gap: .related) {
                     input(bind: timer_label, placeholder: "Enter timer name")
-                    row(gap: .related, wrap: true) {
-                        ui.NumberInput(
-                            bind: timer_hours,
-                            min: 0.0,
-                            max: 99.0,
-                            compact: true,
-                            label: "Hours",
-                            suffix: "h",
-                        )
-                        ui.NumberInput(
-                            bind: timer_minutes,
-                            min: 0.0,
-                            max: 59.0,
-                            compact: true,
-                            label: "Minutes",
-                            suffix: "min",
-                        )
-                        ui.NumberInput(
-                            bind: timer_seconds,
-                            min: 0.0,
-                            max: 59.0,
-                            compact: true,
-                            label: "Seconds",
-                            suffix: "s",
-                        )
+                    grid(min: if space.compact { 16rem } else { 11rem }, gap: .related) {
+                        row(align: .center, gap: .related, wrap: true) {
+                            if space.compact {
+                                ui.Text("Hours", role: .label, fill)
+                            }
+                            ui.NumberInput(
+                                bind: timer_hours,
+                                min: 0.0,
+                                max: 99.0,
+                                compact: true,
+                                label: "Hours",
+                                suffix: if not space.compact { "h" },
+                            )
+                        }
+                        row(align: .center, gap: .related, wrap: true) {
+                            if space.compact {
+                                ui.Text("Minutes", role: .label, fill)
+                            }
+                            ui.NumberInput(
+                                bind: timer_minutes,
+                                min: 0.0,
+                                max: 59.0,
+                                compact: true,
+                                label: "Minutes",
+                                suffix: if not space.compact { "min" },
+                            )
+                        }
+                        row(align: .center, gap: .related, wrap: true) {
+                            if space.compact {
+                                ui.Text("Seconds", role: .label, fill)
+                            }
+                            ui.NumberInput(
+                                bind: timer_seconds,
+                                min: 0.0,
+                                max: 59.0,
+                                compact: true,
+                                label: "Seconds",
+                                suffix: if not space.compact { "s" },
+                            )
+                        }
                     }
                     ui.Text(
                         "Set hours 0–99, minutes and seconds 0–59.",
                         role: .caption,
                         secondary: true,
                     )
-                    ui.Button("Start timer", icon: .play, role: .primary) {
+                    ui.Button(
+                        "Start timer",
+                        icon: .play,
+                        role: .primary,
+                        fill: if space.compact { 1 } else { 0 },
+                    ) {
                         on press: add_timer(
                                 c,
-                                if timer_label.is_empty() { "Timer" } else { timer_label },
+                                if timer_label.trim().is_empty() {
+                                    "Timer"
+                                } else { timer_label.trim() },
                                 chosen,
                             )
                             .then(set(timer_label, ""))
