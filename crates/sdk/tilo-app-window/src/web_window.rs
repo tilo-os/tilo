@@ -1058,6 +1058,9 @@ impl WebWindow {
             }
             "column" | "vstack" | "stack" | "group" => {
                 out.push_str("<div class=\"w-col\"");
+                if let Some(label) = preview_group_label(node) {
+                    let _ = write!(out, r#" role="group" aria-label="{}""#, escape(label));
+                }
                 write_node_key(node, out);
                 if let Some(at) = node.props.get("at").and_then(wire_text) {
                     let _ = write!(out, " data-at=\"{}\"", escape(at));
@@ -3823,6 +3826,44 @@ fn collect_nav_nodes<'a>(node: &'a Node, out: &mut Vec<&'a Node>) {
         return;
     }
     out.push(node);
+}
+
+/// A preview chooser pairs a caption with a grid of named choices. A
+/// second label in the heading row shows the current choice on phones.
+/// Keep that changing value out of the group's accessible name.
+fn preview_group_label(column: &Node) -> Option<&str> {
+    let [heading, grid] = column.children.as_slice() else {
+        return None;
+    };
+    let grid = unwrap_single_fragment(grid);
+    if grid.kind != "grid" {
+        return None;
+    }
+    let mut first = grid.children.first()?;
+    while first.kind == "fragment" {
+        first = first.children.first()?;
+    }
+    if component_name(&first.kind) != Some("Card")
+        || first.props.get("preview").and_then(wire_bool) != Some(true)
+    {
+        return None;
+    }
+    let heading = unwrap_single_fragment(heading);
+    let caption = if matches!(heading.kind.as_str(), "row" | "hstack") {
+        unwrap_single_fragment(heading.children.first()?)
+    } else {
+        heading
+    };
+    if component_name(&caption.kind) != Some("Text")
+        || caption.props.get("role").and_then(wire_text) != Some("caption")
+    {
+        return None;
+    }
+    caption
+        .props
+        .get("value")
+        .and_then(wire_text)
+        .filter(|s| !s.is_empty())
 }
 
 fn unwrap_single_fragment(mut node: &Node) -> &Node {

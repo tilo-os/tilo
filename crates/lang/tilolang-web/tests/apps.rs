@@ -3999,7 +3999,7 @@ fn desktop_editor_shows_and_changes_the_actual_dock_fit() {
     );
     let shell = handle(&initial);
     let editor = initial["body"].as_str().expect("dock editor");
-    for caption in ["Dock edge", "Dock fit", "Dock material"] {
+    for caption in ["Dock edge", "Dock style", "Dock fit", "Dock material"] {
         assert!(
             editor.contains(&format!(">{caption}</span>")),
             "visible {caption}"
