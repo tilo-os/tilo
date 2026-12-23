@@ -18,6 +18,8 @@ pub struct PageLayout {
     /// One row of the page's content, which a virtual list stacks: the gutter at the sides
     /// only, and the row's own spacing above and below.
     row: Option<RowSpacing>,
+    /// Width taken from each side when the pane is narrower than a page.
+    reduction: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -26,13 +28,15 @@ enum RowSpacing {
     Foot,
 }
 
-/// The gutter a page keeps between its content and the column it is read in: the toolkit's
-/// content gutter (`Rhythm::Group`), the same at every width, as the shell's columns and the
-/// Rust pages keep it. A page's sides, its ends and the gap a notice has over and under it are
-/// then one distance at every window size, so what stands in a page stands the same distance
-/// from everything around it.
+/// The normal page gutter, also used for vertical spacing at every width.
 fn content_gutter(resolved: &Resolved) -> f32 {
     resolved.gap(tilo_ui_base::tokens::Rhythm::Group)
+}
+
+impl PageLayout {
+    fn side(&self, resolved: &Resolved) -> f32 {
+        content_gutter(resolved) - self.reduction
+    }
 }
 
 impl Layout for PageLayout {
@@ -48,12 +52,29 @@ impl Layout for PageLayout {
         self.row.is_none()
     }
 
+    fn settles(&self) -> bool {
+        self.row.is_some()
+    }
+
+    fn settle(&mut self, allocated: Size<f32>, resolved: &Resolved) -> bool {
+        if self.row.is_none() {
+            return false;
+        }
+        // Below the minimum page width, spend the side gutters before
+        // wrapping the content. Leave room for the overlay scrollbar.
+        // A transcript, its individual rows and its composer share this rule.
+        let spare = content_gutter(resolved) - resolved.gap(tilo_ui_base::tokens::Rhythm::Sibling);
+        let reduction = ((resolved.page_min_width - allocated.width) * 0.5)
+            .min(spare)
+            .max(0.0);
+        let changed = (self.reduction - reduction).abs() > f32::EPSILON;
+        self.reduction = reduction;
+        changed
+    }
+
     fn container(&self, resolved: &Resolved, lead: f32) -> Style {
         let gutter = length(content_gutter(resolved));
-        // A page keeps its content gutter on the sides whether it grows with what it holds or
-        // fills the pane it is in: filling decides the height, never that its content touches the
-        // column's edge.
-        let side = length(content_gutter(resolved) + lead);
+        let side = length(self.side(resolved) + lead);
         let (top, bottom) = match self.row {
             Some(RowSpacing::After(gap)) => (length(resolved.gap(gap)), length(0.0_f32)),
             Some(RowSpacing::Foot) => (
@@ -104,7 +125,7 @@ impl Layout for PageLayout {
         {
             style.size.width = taffy::Dimension::auto();
             style.align_self = Some(taffy::AlignSelf::Stretch);
-            style.margin.left = length(-content_gutter(resolved));
+            style.margin.left = length(-self.side(resolved));
             style.margin.right = style.margin.left;
         }
         if let Some(measure) = self.measure {
@@ -124,6 +145,7 @@ impl Arranged<PageLayout> {
             measure: Some(Length::Rem(MEASURE_REM)),
             fill: false,
             row: None,
+            reduction: 0.0,
         })
     }
 
@@ -133,6 +155,7 @@ impl Arranged<PageLayout> {
             measure: None,
             fill: false,
             row: None,
+            reduction: 0.0,
         })
     }
 
@@ -211,4 +234,58 @@ impl crate::widget::virtual_list::ListEdges for TranscriptEdges {
         let lead = (content_gutter(&resolved) - resolved.gap(self.first)).max(0.0);
         (f64::from(lead), 0.0)
     }
+}
+
+#[test]
+fn docked_tools_stay_on_one_line_as_the_pane_narrows_and_widens() {
+    use crate::widget::arrange::Row;
+    use tilo_ui_base::icons::Icon;
+    use tilo_ui_base::interaction::InteractionEnvironment;
+    use tilo_ui_base::tokens::Rhythm;
+    use tilo_ui_base::widget::Widget;
+    use tilo_ui_controls::widget::Button;
+
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut tools = Row::row().wrap().gap(Rhythm::None).padding(Rhythm::Tight);
+    for (label, icon) in [
+        ("Attach", Icon::Paperclip),
+        ("Edit", Icon::Pencil),
+        ("Pin", Icon::Pin),
+        ("Copy", Icon::Copy),
+        ("Preview", Icon::Eye),
+        ("Send", Icon::Send),
+    ] {
+        tools = tools.push(Box::new(Button::icon_only(label, icon, label)));
+    }
+    let mut message = Page::full()
+        .row_after(Rhythm::Related)
+        .push(Box::new(Row::row().fill_width()));
+    let mut bar = Page::full().foot().push(Box::new(tools));
+    bar.set_interaction_environment(InteractionEnvironment::TOUCH);
+    let finger = f64::from(InteractionEnvironment::TOUCH.minimum_target());
+    let mut margins = Vec::new();
+    for width in [390., 320., 390.] {
+        crate::test_support::host_solve(&mut bar, width, 180.);
+        let row = bar.children()[0];
+        crate::test_support::host_solve(&mut message, width, 180.);
+        let content = message.children()[0].get_rect();
+        assert!((row.get_rect().x0 - content.x0).abs() < 0.5);
+        assert!((row.get_rect().x1 - content.x1).abs() < 0.5);
+        let buttons = row.children();
+        let first = buttons[0].get_rect();
+        let mut end = 0.;
+        for button in buttons {
+            let rect = button.get_rect();
+            assert!((rect.y0 - first.y0).abs() < 0.5, "{rect:?} after {first:?}");
+            assert!(
+                rect.width() >= finger && rect.height() >= finger,
+                "{rect:?}"
+            );
+            assert!(rect.x0 >= end && rect.x1 <= f64::from(width), "{rect:?}");
+            end = rect.x1;
+        }
+        margins.push(first.x0);
+    }
+    assert!(margins[1] > 0. && margins[1] < margins[0], "{margins:?}");
+    assert!((margins[0] - margins[2]).abs() < 0.5);
 }

@@ -33,6 +33,7 @@ use tilo_ui_base::{widget::Length, widget::WidthClass};
 #[derive(Clone, Copy, Debug)]
 pub struct Resolved {
     pub rem: f32,
+    pub(super) page_min_width: f32,
     gaps: [f32; 5],
     target: f32,
 }
@@ -43,6 +44,7 @@ impl Resolved {
         let rhythm = &theme.tokens.spacing.rhythm;
         Self {
             rem: super::units::rem_of(theme),
+            page_min_width: theme.tokens.metrics.page_min_width,
             gaps: [
                 rhythm.get(Rhythm::Tight),
                 rhythm.get(Rhythm::Related),
@@ -59,6 +61,7 @@ impl Resolved {
     pub const fn fixed(rem: f32, gap: f32) -> Self {
         Self {
             rem,
+            page_min_width: tilo_ui_base::tokens::Metrics::BASE.page_min_width,
             gaps: [gap; 5],
             target: 32.0,
         }

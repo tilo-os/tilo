@@ -45,11 +45,8 @@ impl ComposerRow {
 
     fn surface(row: Row, chrome: Chrome) -> Self {
         Self {
-            row: row.padding(if chrome == Chrome::Row {
-                Rhythm::Tight
-            } else {
-                Rhythm::Related
-            }),
+            // The tool strip already includes the buttons’ touch insets.
+            row: row.padding(Rhythm::Tight),
             chrome,
             focus: Thumb::default(),
             pending: false,

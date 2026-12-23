@@ -726,6 +726,11 @@ painted layout reads the rhythm by relationship instead of picking a step:
 | Before the next group; the content gutter | `rhythm.group` (`s6`, the `Column` default inset) | form sections, page edge |
 | Between major regions | `s8`+ | header block ↔ content |
 
+In panes narrower than `metrics.page_min_width`, transcript rows and docked
+controls reduce their side gutters evenly down to `rhythm.sibling`. This
+keeps the conversation aligned with its composer while leaving room for
+the scrollbar. Ordinary pages keep their full gutter.
+
 One rhythm per panel or screen: the same relationship always gets the same
 step. A section gap of 30 px beside one of 18 px for the same relationship is
 a defect even when both are "authored".
