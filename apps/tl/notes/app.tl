@@ -1894,8 +1894,9 @@ template view note_page(
                 on act: archive(n, false)
             }
         }
-        // The title field and editor both have their own vertical inset.
-        stack(gap: if space.height < 36.0 { .tight } else { .sibling }) {
+        // The editor already leaves a line for writing. Keep its facts
+        // and tags with the text, before the break for related notes.
+        stack(gap: .related) {
             // Leave the full line to navigation on a narrow page.
             if let parent = n.parent {
                 let places = if space.compact { [parent] } else { above(n) }
@@ -1955,11 +1956,11 @@ template view note_page(
                     .then(new_child(n, words))
                 on headings(words, levels): set(headings, words).then(set(heading_levels, levels))
             }
+            for f in refused_pictures(n) {
+                ui.StatusLine(f, status: .warning)
+            }
+            note_details(n)
         }
-        for f in refused_pictures(n) {
-            ui.StatusLine(f, status: .warning)
-        }
-        note_details(n)
         std.after_body {
             if not sub_notes.is_empty() {
                 ui.DisclosureRow(

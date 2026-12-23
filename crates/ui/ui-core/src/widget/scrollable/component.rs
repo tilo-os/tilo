@@ -348,6 +348,40 @@ mod tests {
     }
 
     #[test]
+    fn a_document_gives_up_vertical_space_before_it_scrolls() {
+        use crate::widget::arrange::{Page, Stack};
+        use crate::widget::scrollable::test_support::host_solve;
+        use tilo_ui_base::widget::Spacer;
+
+        let body = Stack::stack().push(Box::new(Spacer::fixed(410.)));
+        let mut scroll = Scrollable::from_props(
+            "document",
+            ScrollProps {
+                fill_height: true,
+                content: Some(Box::new(Page::new().push(Box::new(body)))),
+                ..Default::default()
+            },
+        );
+        let mut layout = |height| {
+            host_solve(&mut scroll, 320., height);
+            let body = scroll.children()[0].children()[0].get_rect();
+            assert_eq!(
+                scroll.vertical_track().is_some(),
+                f64::from(height) < body.height()
+            );
+            body
+        };
+        let tall = layout(720.);
+        let short = layout(444.);
+        let keyboard = layout(260.);
+        assert!(short.y0 > 0. && short.y0 < tall.y0 && short.y1 < 444.);
+        assert_eq!(short.x0, tall.x0);
+        assert_eq!(short.width(), keyboard.width());
+        assert_eq!(short.height(), keyboard.height());
+        assert_eq!(layout(720.), tall);
+    }
+
+    #[test]
     fn a_document_stays_centred_when_its_scrollbar_appears() {
         use crate::widget::arrange::{Page, Stack};
         use crate::widget::scrollable::test_support::host_solve;

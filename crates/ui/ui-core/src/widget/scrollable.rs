@@ -2194,23 +2194,46 @@ impl Widget for Scrollable {
         // Share the trailing one with the overlay track, even before the
         // page overflows, so typing never moves the column or rewraps it.
         // Keep the separate lane for persistent bars and linked footers.
-        let shares_margin = self.stable_vertical_gutter
-            && self.overlay
+        let column = self.stable_vertical_gutter
             && !self.axis_has_horizontal()
-            && self.gutter_probe.is_none()
-            && content.padding.right >= self.content_gutter
+            && content.padding.right > 0.0
             && self
                 .child
                 .as_ref()
                 .is_some_and(|child| child.readable_column().is_some());
+        let shares_margin = column
+            && self.overlay
+            && self.gutter_probe.is_none()
+            && content.padding.right >= self.content_gutter;
         let (vertical, horizontal) = if shares_margin {
             (false, false)
         } else {
             self.gutters((laid.size.width, laid.size.height), reserved, &content)
         };
+        let mut changed = false;
+        // A short window can spend the outer page margins before it
+        // needs to scroll. Use the allocated pane, never the height of
+        // its contents. Match the web document's top inset at both ends.
+        let style = styles.style(child);
+        if column
+            && !self.centre
+            && self.max_height.is_none()
+            && style.size.height == Dimension::auto()
+            && style.padding.top != none
+            && style.padding.bottom != none
+        {
+            let room = (laid.size.height * 0.1 - 30.0).max(10.0);
+            let inset = taffy::LengthPercentage::length(room.min(content.padding.right));
+            if style.padding.top != inset || style.padding.bottom != inset {
+                let mut style = style.clone();
+                style.padding.top = inset;
+                style.padding.bottom = inset;
+                styles.set_style(child, style);
+                changed = true;
+            }
+        }
         // Centred content takes the free room above and below as margin only while it fits: a
         // page taller than the view starts at its top, where scrolling begins.
-        let mut changed = false;
         if self.centre && self.axis_has_vertical() {
             let fits = content.size.height <= laid.size.height + 0.5;
             let current = styles.style(child).clone();
