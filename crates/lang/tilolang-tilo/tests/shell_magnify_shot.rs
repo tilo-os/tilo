@@ -514,7 +514,8 @@ fn the_calendar_turns_the_page_without_moving_its_dock_target() {
     let at =
         tilolang_runtime::ResourceRef::parse_id("session:time", "so.tilo.device#Time").unwrap();
     let (mut clock, _) = host.runtime().reading(&at).unwrap();
-    let mut capture = |month: i64, day: i64| {
+    let mut capture = |name: &str, month: i64, day: i64, minute: i64| {
+        clock["minute_of_day"] = minute.into();
         clock["month"] = month.into();
         clock["day"] = day.into();
         crate::fixtures::set_reading(&host, "session:time", &clock);
@@ -523,10 +524,10 @@ fn the_calendar_turns_the_page_without_moving_its_dock_target() {
         let tile = shell
             .accessible()
             .into_iter()
-            .filter(|node| node.name.as_deref() == Some("Calendar"))
+            .filter(|node| node.name.as_deref() == Some(name))
             .filter_map(|node| node.bounds)
             .find(|r| r.y0 > 700.)
-            .expect("Calendar on the shelf");
+            .expect("time tile on the shelf");
         let x = usize_of_f64(tile.x0) * 4;
         let pixels = shell
             .harness
@@ -538,11 +539,16 @@ fn the_calendar_turns_the_page_without_moving_its_dock_target() {
             .collect::<Vec<_>>();
         (tile, pixels)
     };
-    let last = capture(1, 31);
-    let first = capture(2, 1);
+    let last = capture("Calendar", 1, 31, 1439);
+    let first = capture("Calendar", 2, 1, 0);
     assert_eq!(last.0, first.0);
     assert_ne!(last.1, first.1);
-    assert_eq!(first, capture(3, 1));
+    assert_eq!(first, capture("Calendar", 3, 1, 10));
+    let before = capture("Clocks", 3, 1, 1439);
+    let midnight = capture("Clocks", 3, 2, 0);
+    assert_eq!(before.0, midnight.0);
+    assert_ne!(before.1, midnight.1);
+    assert_eq!(midnight, capture("Clocks", 3, 2, 720));
 }
 
 #[test]

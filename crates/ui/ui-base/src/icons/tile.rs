@@ -477,10 +477,12 @@ const CLOCK: &[Layer] = &[
         INK,
         "M11.3 1H12.7V3.5H11.3ZM11.3 20.5H12.7V23H11.3ZM1 11.3H3.5V12.7H1ZM20.5 11.3H23V12.7H20.5Z",
     ),
-    (NIGHT_INK, "M6 8L7.5 6.5L12 10.6L18.2 5L19.5 6.4L12 13.4Z"),
+    // Both hands point north at rest. Rotate around the enamel pin.
+    (NIGHT_INK, "M10.8 12V6.5A1.2 1.2 0 0 1 13.2 6.5V12Z"),
+    (NIGHT_INK, "M11.15 12V3.4A.85.85 0 0 1 12.85 3.4V12Z"),
     (
         CORAL,
-        "M10.5 9L11.5 8.5L17.5 20L16.5 20.5ZM10.5 12A1.5 1.5 0 1 0 13.5 12A1.5 1.5 0 1 0 10.5 12Z",
+        "M10.4 12A1.6 1.6 0 1 0 13.6 12A1.6 1.6 0 1 0 10.4 12Z",
     ),
 ];
 
@@ -902,12 +904,6 @@ pub fn paint(scene: &mut Scene, transform: Affine, rect: Rect, icon: Icon) -> bo
     paint_with_day(scene, transform, rect, icon, 0)
 }
 
-fn day_for(icon: Icon, day: i64) -> Option<u8> {
-    u8::try_from(day)
-        .ok()
-        .filter(|n| icon == Icon::Calendar && (1..=31).contains(n))
-}
-
 /// Draw the device day on a calendar leaf when the host supplies one.
 pub fn paint_with_day(
     scene: &mut Scene,
@@ -915,6 +911,56 @@ pub fn paint_with_day(
     rect: Rect,
     icon: Icon,
     day: i64,
+) -> bool {
+    paint_with_time(scene, transform, rect, icon, day, None)
+}
+
+#[derive(Clone, Copy)]
+enum Face {
+    Plain,
+    Calendar(u8),
+    Clock(u16),
+}
+
+impl Face {
+    fn for_tile(icon: Icon, day: i64, minute: Option<i64>) -> Self {
+        match icon {
+            Icon::Calendar => u8::try_from(day)
+                .ok()
+                .filter(|day| (1..=31).contains(day))
+                .map_or(Self::Plain, Self::Calendar),
+            Icon::Clock => {
+                // Without a live reading, keep the familiar ten past ten pose.
+                let minute = minute
+                    .and_then(|m| u16::try_from(m).ok())
+                    .filter(|m| *m < 1440)
+                    .unwrap_or(610);
+                Self::Clock(minute % 720)
+            }
+            _ => Self::Plain,
+        }
+    }
+
+    fn rotation(self, layer: usize) -> Option<f64> {
+        let Self::Clock(minute) = self else {
+            return None;
+        };
+        match layer {
+            2 => Some(f64::from(minute) * 0.5),
+            3 => Some(f64::from(minute % 60) * 6.0),
+            _ => None,
+        }
+    }
+}
+
+/// Draw the day or wall time supplied by the host without polling the clock.
+pub fn paint_with_time(
+    scene: &mut Scene,
+    transform: Affine,
+    rect: Rect,
+    icon: Icon,
+    day: i64,
+    minute: Option<i64>,
 ) -> bool {
     let mark = layers(icon.name());
     if mark.is_empty() {
@@ -926,14 +972,14 @@ pub fn paint_with_day(
         rect,
         icon,
         mark.iter(),
-        Artwork::Tile(day_for(icon, day)),
+        Artwork::Tile(Face::for_tile(icon, day, minute)),
     );
     true
 }
 
 enum Artwork {
     Preview,
-    Tile(Option<u8>),
+    Tile(Face),
 }
 
 fn paint_layers(
@@ -964,21 +1010,28 @@ fn paint_layers(
         .pre_translate(center.to_vec2())
         .pre_scale(scale)
         .pre_translate((-12., -12.).into());
-    let day = match artwork {
-        Artwork::Tile(day) => day,
-        Artwork::Preview => None,
+    let face = match artwork {
+        Artwork::Tile(face) => face,
+        Artwork::Preview => Face::Plain,
     };
-    for (color, path) in page(paths, day) {
-        scene.fill(Fill::NonZero, local, *color, None, path);
+    for (i, (color, path)) in page(paths, face).iter().enumerate() {
+        let at = face.rotation(i).map_or(local, |degrees| {
+            local * Affine::rotate_about(degrees.to_radians(), (12., 12.))
+        });
+        scene.fill(Fill::NonZero, at, *color, None, path);
     }
-    if let Some(day) = day {
+    if let Face::Calendar(day) = face {
         calendar::paint(scene, local, day);
     }
 }
 
 // Keep the paper, binding and header. The printed date replaces the grid.
-fn page<T>(layers: &[T], day: Option<u8>) -> &[T] {
-    if day.is_some() { &layers[..4] } else { layers }
+fn page<T>(layers: &[T], face: Face) -> &[T] {
+    if matches!(face, Face::Calendar(_)) {
+        &layers[..4]
+    } else {
+        layers
+    }
 }
 
 /// The button still supplies its accessible name and its high-contrast glyph.
@@ -988,23 +1041,29 @@ pub fn write_svg(out: &mut String, icon: Icon) {
 
 /// Write the same dated calendar leaf as the native tile.
 pub fn write_svg_with_day(out: &mut String, icon: Icon, day: i64) {
+    write_svg_with_time(out, icon, day, None);
+}
+
+/// Write the same time and date artwork as the native tile.
+pub fn write_svg_with_time(out: &mut String, icon: Icon, day: i64, minute: Option<i64>) {
     let mark = layers(icon.name());
     if mark.is_empty() {
         return;
     }
-    let day = day_for(icon, day);
-    write_layers(out, page(mark, day).iter(), day);
+    let face = Face::for_tile(icon, day, minute);
+    write_layers(out, page(mark, face).iter(), face);
 }
 
-fn write_layers(out: &mut String, mark: impl Iterator<Item = &'static Layer>, day: Option<u8>) {
+fn write_layers(out: &mut String, mark: impl Iterator<Item = &'static Layer>, face: Face) {
     out.push_str(r#"<svg class="tile-mark" viewBox="0 0 24 24" aria-hidden="true">"#);
-    for ([r, g, b, a], d) in mark {
-        let _ = write!(
-            out,
-            "<path fill=\"#{r:02x}{g:02x}{b:02x}{a:02x}\" d=\"{d}\"/>"
-        );
+    for (i, ([r, g, b, a], d)) in mark.enumerate() {
+        out.push_str("<path ");
+        if let Some(degrees) = face.rotation(i) {
+            let _ = write!(out, r#"transform="rotate({degrees} 12 12)" "#);
+        }
+        let _ = write!(out, "fill=\"#{r:02x}{g:02x}{b:02x}{a:02x}\" d=\"{d}\"/>");
     }
-    if let Some(day) = day {
+    if let Face::Calendar(day) = face {
         calendar::write_svg(out, day);
     }
     out.push_str("</svg>");
@@ -1013,6 +1072,23 @@ fn write_layers(out: &mut String, mark: impl Iterator<Item = &'static Layer>, da
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn clock_hands_follow_local_minutes_and_ignore_missing_readings() {
+        let render = |minute| {
+            let mut svg = String::new();
+            write_svg_with_time(&mut svg, Icon::Clock, 0, minute);
+            svg
+        };
+        let resting = render(None);
+        assert_eq!(resting, render(Some(-1)));
+        assert_eq!(resting, render(Some(1440)));
+        assert_eq!(render(Some(720)), render(Some(0)));
+        let half_past_three = render(Some(210));
+        assert!(half_past_three.contains("rotate(105 12 12)"));
+        assert!(half_past_three.contains("rotate(180 12 12)"));
+        assert_eq!(half_past_three, render(Some(930)));
+    }
+
     #[test]
     fn calendar_days_share_the_tile_and_keep_invalid_dates_undated() {
         let render = |icon, day| {

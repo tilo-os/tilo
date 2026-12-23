@@ -52,7 +52,8 @@ fn minute() -> i64 {
 /// language, so a view that draws a month needs no clock and no words of its own.
 fn now() -> Time {
     let local = tilo_ui_base::clock::local_now();
-    let day = local.datetime().date();
+    let here = local.datetime();
+    let day = here.date();
     let formats = tilo_ui_base::format::region::current();
     let words = tilo_ui_base::format::words();
     let week = tilo_formats::week(formats);
@@ -62,6 +63,9 @@ fn now() -> Time {
     Time {
         clock: tilo_ui_base::clock::time_of_day(local),
         clock_widest: tilo_ui_base::clock::hour_minute(12, 58),
+        minute_of_day: i64::from(here.hour())
+            .checked_mul(60)
+            .and_then(|minutes| minutes.checked_add(i64::from(here.minute()))),
         year: i64::from(day.year()),
         month: i64::from(day.month()),
         day: i64::from(day.day()),

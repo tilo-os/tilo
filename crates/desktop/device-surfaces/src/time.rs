@@ -14,6 +14,8 @@ pub struct Time {
     /// reserves room for: `12:58` in a 12-hour style reads wider than `4:28`, so a bar that keeps
     /// this width never moves as the clock ticks.
     pub clock_widest: String,
+    /// Local minutes since midnight for analog faces, independent of the clock format.
+    pub minute_of_day: Option<i64>,
     /// The year today falls in.
     pub year: i64,
     /// The month today falls in, 1 to 12.

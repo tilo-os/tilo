@@ -5422,6 +5422,13 @@
           "type": "int"
         },
         {
+          "name": "clock_minute",
+          "doc": "Local minutes since midnight on a Clocks tile. Omit to keep the static face.",
+          "type": {
+            "option": "int"
+          }
+        },
+        {
           "name": "faces",
           "doc": "Who is here, as their faces: up to three faces, then a face counting the rest, and nothing else on the button at any width. Each is the member, so their face wears the picture they set.",
           "type": {

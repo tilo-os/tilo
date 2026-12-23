@@ -223,7 +223,12 @@ impl WebRender for Button {
             render_faces(&props.faces, out);
         } else if let Some(icon) = props.icon {
             if props.role == Some(ButtonRole::Tile) && props.icon_only {
-                tilo_ui_base::icons::tile::write_svg_with_day(out, icon, props.calendar_day);
+                tilo_ui_base::icons::tile::write_svg_with_time(
+                    out,
+                    icon,
+                    props.calendar_day,
+                    props.clock_minute,
+                );
             }
             out.push_str(&ctx.icon_svg(icon));
         }

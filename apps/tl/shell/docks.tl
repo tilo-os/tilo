@@ -944,6 +944,11 @@ view dock_tile(
                 name,
                 icon: item.icon,
                 icon_only: true,
+                clock_minute: if look == .tiles
+                    and item.key == "so.tilo.clocks"
+                    and item.icon == "clock" {
+                    device.time.minute_of_day
+                } else { .none },
                 calendar_day: if look == .tiles
                     and item.key == "so.tilo.calendar"
                     and item.icon == "calendar" {

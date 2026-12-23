@@ -126,7 +126,7 @@ pub fn paint(scene: &mut Scene, transform: Affine, rect: Rect, icon: Icon) -> bo
 /// Leave the standard glyph visible when no preview exists.
 pub fn write_svg(out: &mut String, icon: Icon) {
     if let Some((base, detail)) = artwork(icon) {
-        super::write_layers(out, base.iter().chain(detail), None);
+        super::write_layers(out, base.iter().chain(detail), super::Face::Plain);
     }
 }
 
