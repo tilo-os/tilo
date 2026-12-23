@@ -45,7 +45,7 @@ fn part(element: Element, fit: Fit) -> Part {
 
 /// The readable column `node` holds its content in, at any depth: a page bounds what it
 /// holds to a measure, and a list that reads its rows at one keeps it too.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Column {
     measure: Option<Length>,
     fixed_gutter: bool,
