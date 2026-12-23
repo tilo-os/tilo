@@ -108,7 +108,13 @@ impl Review {
                 item.chosen = chosen;
             }
         }
+        self.sync_parents();
+        Ok(())
+    }
+
+    pub(super) fn sync_parents(&mut self) {
         // A folder chosen on its own brings its account (its identity) along.
+        // A browser profile, however, has no content apart from its children.
         let parents: BTreeSet<String> = self
             .items
             .iter()
@@ -116,11 +122,12 @@ impl Review {
             .filter_map(|item| item.within.clone())
             .collect();
         for item in &mut self.items {
-            if parents.contains(&item.key) {
+            if item.kind == "browser-profile" {
+                item.chosen = parents.contains(&item.key);
+            } else if parents.contains(&item.key) {
                 item.chosen = true;
             }
         }
-        Ok(())
     }
 
     #[must_use]
@@ -300,6 +307,9 @@ impl Place {
             review
                 .items
                 .retain(|item| item.kind != super::browsers::ACCOUNT_TO_CONNECT);
+            if matches!(source, "browsers" | "disk") {
+                review.sync_parents();
+            }
         }
         Ok(review)
     }
