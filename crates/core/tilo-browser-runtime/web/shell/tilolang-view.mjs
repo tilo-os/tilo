@@ -12542,7 +12542,12 @@ export function mountTilolangApp({
       !ev.metaKey && ev.key.length === 1 && ev.key.trim() !== '';
     if (typing || (inMenu && (ev.key === 'Home' || ev.key === 'End')) ||
         ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-      const menu = inMenu ?? surface.querySelector('.w-menu-wrap.open > .w-menu-popup, .w-menu-popup[data-menu-for]')
+      // A toolbar action can open a submenu while retaining focus in More.
+      // Enter that submenu before navigating the surrounding overflow list.
+      const child = ev.target.matches('button[data-a=menu_toggle]')
+        ? ev.target.parentElement.querySelector(':scope.open > .w-menu-popup') : null;
+      const menu = child ?? inMenu
+        ?? surface.querySelector('.w-menu-wrap.open > .w-menu-popup, .w-menu-popup[data-menu-for]')
         ?? surface.querySelector('details.w-overflow-menu[open] > .w-menu-popup');
       const items = menu ? [...menu.querySelectorAll('button:enabled, .w-menu-group > summary')]
         .filter(item => !item.matches('details.w-menu-group:not([open]) button, [aria-disabled=true]') &&
