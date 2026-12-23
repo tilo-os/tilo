@@ -1805,6 +1805,44 @@ fn desktop_style_previews_lift_only_the_artwork_and_respect_reduced_motion() {
 }
 
 #[test]
+fn dock_position_samples_swap_the_two_live_shelves() {
+    let mut shell = StagedWindow::staged(
+        "editing the desktop",
+        (1280, 800),
+        tilo_ui_base::Theme::light().with_reduce_motion(true),
+    );
+    settle(&mut shell);
+    let sample = |shell: &StagedWindow, name: &str| {
+        shell
+            .accessible()
+            .into_iter()
+            .find_map(|node| {
+                let rect = node.bounds?.to_rect();
+                (node.name.as_deref() == Some(name) && node.state.focusable && rect.height() >= 48.)
+                    .then_some((rect.center(), node.state.selected))
+            })
+            .unwrap_or_else(|| panic!("Missing placement preview for {name}"))
+    };
+    for (from, to) in [("Bottom", "Left"), ("Left", "Bottom")] {
+        assert!(sample(&shell, from).1);
+        let (point, selected) = sample(&shell, to);
+        assert!(!selected);
+        shell.harness.click_at(point.x, point.y);
+        shell.exchange();
+        settle(&mut shell);
+        assert!(sample(&shell, to).1);
+        let tiles = compact_faces(&shell.harness.targets());
+        let left = tiles.iter().filter(|face| face.x1 <= 100.).count();
+        let bottom = tiles.iter().filter(|face| face.y0 >= 700.).count();
+        if to == "Left" {
+            assert!(left > 1 && bottom == 1, "{left} left, {bottom} bottom");
+        } else {
+            assert!(bottom > 1 && left == 1, "{left} left, {bottom} bottom");
+        }
+    }
+}
+
+#[test]
 fn compact_dock_samples_restyle_only_the_selected_shelf() {
     for (size, theme) in [
         ((320, 568), tilo_ui_base::Theme::light()),

@@ -1477,6 +1477,8 @@ d-fcxy4mu5 = Shell-Ansicht
     .w-top-bar = Obere Leiste
     .w-parts-in-order = Reihenfolge der Elemente
     .w-dock = Dock
+
+d-ejjh5gbm = Shell-Ansicht
     .w-dock-edge = Dock-Kante
 
 d-54b5rqo4 = Zeilen der Shell

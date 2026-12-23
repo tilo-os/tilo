@@ -202,6 +202,87 @@ fn style_samples_fit(width: Float, rem: Float) -> Bool {
     if width < 320.0 { width >= 264.0 and rem <= 14.0 } else { rem <= 16.0 }
 }
 
+fn position_mark(edge: Edge, ink: ui.Ink) -> ui.Shape {
+    if edge == .top or edge == .bottom {
+        miniature(0.22, if edge == .top { 0.08 } else { 0.78 }, 0.56, 0.14, ink)
+    } else {
+        miniature(if edge == .left { 0.05 } else { 0.86 }, 0.22, 0.09, 0.56, ink)
+    }
+}
+
+// Preview the swap that move_chrome makes when the destination is occupied.
+view dock_positions(s: Shell, current: Edge, width: Float, height: Float, compact: Bool) {
+    // On phones keep four touch targets and name the active edge beside the caption.
+    let narrow = width < 320.0
+    if width >= 232.0 and height >= 312.0 and space.rem <= 14.0 {
+        let others = cases(Edge)
+            .filter(
+                e -> e != current
+                    and (s.dock_shown and s.dock_edge == e or s.docks.any(d -> d.edge == e)),
+            )
+        stack(gap: .tight) {
+            row(align: .center, distribute: .between) {
+                ui.Text("Dock edge", role: .caption, secondary: true)
+                if narrow {
+                    ui.Text(current.label(), role: .caption, lines: 1, truncate)
+                }
+            }
+            grid(columns: 4, gap: .tight) {
+                for edge in cases(Edge) {
+                    let scene = [
+                        ui.Shape.rect(
+                            x: 0.0,
+                            y: 0.0,
+                            w: 1.0,
+                            h: 1.0,
+                            round: 0.14,
+                            fill: .some(.track),
+                        ),
+                    ]
+                        + others.map(
+                            e -> position_mark(if e == edge { current } else { e }, .muted),
+                        )
+                        + [position_mark(edge, .accent)]
+                    ui.Card(
+                        accessible_name: edge.label(),
+                        selected: current == edge,
+                        compact: true,
+                        preview: true,
+                    ) {
+                        on activate: move_chrome(s, s.editing, edge)
+                        body: {
+                            stack(gap: .tight, align: .center) {
+                                ui.Drawing(
+                                    scene,
+                                    meaning: .decoration,
+                                    motion: .brisk,
+                                    width: .some(if narrow { 36.0 } else { 42.0 }),
+                                    height: .some(if narrow { 32.0 } else { 26.0 }),
+                                )
+                                if not narrow {
+                                    ui.Text(edge.label(), role: .caption, lines: 1, truncate)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        ui.ToggleGroup(caption: "Dock edge", fill: true) {
+            for edge in cases(Edge) {
+                ui.Segment(
+                    edge.label(),
+                    icon: if compact and width < 272.0 { edge.icon() },
+                    chosen: current == edge,
+                ) {
+                    on press: move_chrome(s, s.editing, edge)
+                }
+            }
+        }
+    }
+}
+
 // Compare the same shortcuts in each style, without launching them.
 view dock_styles(s: Shell, extra: Option<ExtraDock>, width: Float, height: Float) {
     let current = extra?.look ?? s.dock_look
@@ -1466,24 +1547,13 @@ view edit_panel(
                                             }
                                         } else {
                                             if dock_page == 0 {
-                                                ui.ToggleGroup(caption: "Dock edge", fill: true) {
-                                                    for edge in cases(Edge) {
-                                                        ui.Segment(
-                                                            edge.label(),
-                                                            icon: if compact and width < 272.0 {
-                                                                edge.icon()
-                                                            },
-                                                            chosen: (selected?.edge ?? s.dock_edge)
-                                                                == edge,
-                                                        ) {
-                                                            on press: move_chrome(
-                                                                s,
-                                                                s.editing,
-                                                                edge,
-                                                            )
-                                                        }
-                                                    }
-                                                }
+                                                dock_positions(
+                                                    s,
+                                                    selected?.edge ?? s.dock_edge,
+                                                    width,
+                                                    page_height,
+                                                    compact,
+                                                )
                                                 dock_styles(s, selected, width, page_height)
                                             }
                                             if let d = selected {
