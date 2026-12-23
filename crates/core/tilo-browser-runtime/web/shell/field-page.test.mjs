@@ -13991,6 +13991,38 @@ test('a mailbox opens the row resource with one detail header and keeps its side
     actions:[{kind:'fire',key:'letters',event:'activate',row:'row'},{kind:'back'}]});
 });
 
+test('summary cards wrap dated tasks within their column and fit shorter collections', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const card = (title, row) => `<section class="w-card interactive">
+    <header class="w-card-head"><h3 class="w-card-title">${title}</h3></header>
+    <div class="w-card-body"><div class="w-box"><div class="w-list-row">${row}</div></div></div>
+  </section>`;
+  const grid = `<div class="w-grid" style="--grid-min:22rem">
+    ${card('Today', `<label class="w-row-check-target"><input type="checkbox" class="w-row-check"></label>
+      <div class="w-row-main"><div class="w-row-title-line"><span class="w-row-title">Call the landlord about the boiler</span></div>
+      <div class="w-row-sub">9:00 AM</div></div><span class="w-row-meta">Overdue since Jun 30</span>
+      <span class="w-row-icon">⚑</span>`)}
+    ${card('Pinned', '<div class="w-row-main">Q3 plan</div>')}
+  </div>`;
+  const tab = await fixture(t);
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:1024,height:720,deviceScaleFactor:1,mobile:false});
+  await tab.evaluate(`(()=>{
+    document.head.appendChild(document.createElement('style')).textContent=${JSON.stringify(css)};
+    document.body.innerHTML=${JSON.stringify(grid)};
+    const box = sel => document.querySelector(sel).getBoundingClientRect();
+    for (const width of [320, 840]) {
+      document.body.style.width=width+'px';
+      const title=document.querySelector('.w-row-title');
+      const check=box('.w-row-check-target');
+      if (title.scrollWidth>title.clientWidth || box('.w-row-meta').top<box('.w-row-main').bottom ||
+          check.width<44 || check.height<44) throw Error('Crowded summary at '+width);
+      if (width===840 && box('.w-card:last-child').bottom>=box('.w-card:first-child').bottom)
+        throw Error('Short summary stretched to match adjacent tasks');
+    }
+  })()`);
+});
+
 test('a pushed project shows one list, opens a task and returns focus to its overview row', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const title = 'Give notice to the electricity company';

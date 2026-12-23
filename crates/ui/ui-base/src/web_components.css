@@ -3005,6 +3005,10 @@ button.w-change-mark {
   }
 }
 .w-grid > .w-card.interactive { scroll-margin: 4px; }
+/* Summary cards end after their own rows, even beside longer lists. */
+.w-grid > .w-card.interactive:has(> .w-card-head + .w-card-body > .w-box .w-list-row) {
+  align-self: start;
+}
 @media (forced-colors: none) and (prefers-contrast: no-preference) {
   .w-card[data-preview]:not(.selected) { border-color: var(--tilo-border); }
   @media (prefers-reduced-motion: no-preference) and (hover: hover) {
@@ -4148,6 +4152,7 @@ button.w-change-mark {
 /* In narrow lists let dated checklist entries use the line below the
    title. Keep the status at the reading edge and the check beside the
    title, including in a split pane on a wide display. */
+.w-grid > .w-card > .w-card-body:has(.w-row-check-target),
 .w-vlist[data-opens-item]:has(.w-row-check-target) {
   container: checklist / inline-size;
 }
