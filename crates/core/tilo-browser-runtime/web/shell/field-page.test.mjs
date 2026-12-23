@@ -19268,7 +19268,14 @@ test('typed and history visits cannot leave a previous document under a differen
 
 test('Browser keeps a filled form when its starting address redirects and a fresh tab gets 204', async t => {
   const requests = [];
-  const garden = await visitOrigin(t, requests, (_, response) => {
+  const release = Promise.withResolvers();
+  const garden = await visitOrigin(t, requests, (path, response) => {
+    // Keep the focused child document alive through keyup. Enter starts
+    // navigation on keydown and Chrome can lose the reply during a commit.
+    if (path === '/filled') {
+      release.promise.then(() => response.end('Done'));
+      return;
+    }
     response.writeHead(200, {'Content-Type':'text/html'});
     // Only the original input value makes the link keyboard reachable.
     response.end('<style>input:invalid + a {display:none}</style>' +
@@ -19281,6 +19288,13 @@ test('Browser keeps a filled form when its starting address redirects and a fres
   });
   const {tab, type, key} = await browserTabs(t);
   const url = start + '/start#tray';
+  const press = async (step, action) => {
+    try {
+      await action();
+    } catch (cause) {
+      throw new Error(`Browser keyboard input while ${step} after ${requests.join(', ')}`, {cause});
+    }
+  };
   const next = async () => {
     for (const type of ['rawKeyDown', 'keyUp']) {
       await tab.send('Input.dispatchKeyEvent', {type, key:'Tab', code:'Tab', windowsVirtualKeyCode:9});
@@ -19310,27 +19324,27 @@ test('Browser keeps a filled form when its starting address redirects and a fres
     }, true);
   }))`);
   await type(url);
-  await key('Enter');
+  await press('opening the form', () => key('Enter'));
   await tab.waitFor('window.formLoaded', {timeout:5000});
   assert.deepEqual(requests, ['/start','/form']);
   await enterForm();
   await tab.send('Input.insertText', {text:'Beans'});
   await tab.evaluate('window.first = frame(); document.querySelector(".w-window-again").focus()');
-  await key('Enter');
+  await press('confirming a fresh visit', () => key('Enter'));
   await tab.waitFor('!document.querySelector(".w-window-resume").disabled', {timeout:5000});
   assert.deepEqual(requests, ['/start','/form']);
   await tab.evaluate('document.querySelector(".w-window-resume").focus()');
-  await key('Enter');
+  await press('starting a new tab', () => key('Enter'));
   await t.waitFor(() => assert.deepEqual(requests, ['/start','/form','/start']));
   assert.deepEqual(await tab.evaluate('[frame() !== first, frame().src, sent]'), [true,url,[url,url]]);
   await tab.evaluate('document.querySelector("[role=tab]").focus()');
-  await key('Enter');
+  await press('restoring the original tab', () => key('Enter'));
   assert.equal(await tab.evaluate('frame() === first'), true);
   // Re-enter the restored page by keyboard from its address. The first
   // entry above exercised a pointer. The same input must still lead to
   // the Continue link without another visit or retyping the value.
   await tab.evaluate('input().focus()');
-  await next();
+  await press('entering the restored frame', next);
   // The redirected frame can run in another renderer. Dispatching Tab
   // can finish before the parent sees focus enter that frame. Focus
   // alone does not mutate the DOM or wake the page's mutation observer.
@@ -19339,8 +19353,12 @@ test('Browser keeps a filled form when its starting address redirects and a fres
   // The same parked form must accept a click again after focus leaves it.
   await tab.evaluate('input().focus()');
   await enterForm();
-  await next();
-  await key('Enter');
+  await press('moving to Continue', next);
+  try {
+    await press('following Continue', () => key('Enter'));
+  } finally {
+    release.resolve();
+  }
   await t.waitFor(() => assert.deepEqual(requests, ['/start','/form','/start','/filled']));
 });
 
