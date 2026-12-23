@@ -994,6 +994,15 @@ impl WebWindow {
                 });
                 out.push_str("<div class=\"w-layer\"");
                 write_node_key(node, out);
+                if let Some(ratio) = node.props.get("aspect").and_then(wire_float)
+                    && ratio.is_finite()
+                    && ratio > 0.0
+                {
+                    let _ = write!(
+                        out,
+                        r#" style="aspect-ratio:{ratio};width:100%;height:auto;flex:none""#
+                    );
+                }
                 if let Some(menu) = menu {
                     let _ = write!(out, r#" data-ctx-menu="{}""#, escape(&menu.key));
                 }

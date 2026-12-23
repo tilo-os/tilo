@@ -8883,6 +8883,11 @@ dialog.w-emoji-pane {
   }
 }
 
+/* Keep the native controls inside the same frame as the player's overlays,
+   even before the browser knows the media dimensions. */
+.w-video { min-width: 0; }
+.w-video-el { display: block; width: 100%; height: 100%; object-fit: contain; background: black; }
+
 .w-layer { position: relative; flex: 1; min-height: 0; height: 100%; display: flex; flex-direction: column; overflow: hidden; }
 /* Timers and other hidden bindings can precede the content or follow the
    last overlay. Only painted children occupy a slot in a layer. */

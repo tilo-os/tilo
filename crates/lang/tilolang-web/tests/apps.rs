@@ -184,6 +184,33 @@ fn every_app_opens_over_its_first_scenario_as_a_page() {
 }
 
 #[test]
+fn video_reserves_the_player_frame_before_media_loads() {
+    let answer = open(
+        &files_json(&app_files()),
+        "apps/tl/video",
+        r#"{"scenario":"a video playing","width":390,"height":844}"#,
+    );
+    let body = answer["body"].as_str().expect("video page");
+    let (before, _) = body
+        .split_once(r#"<video class="w-video-el""#)
+        .expect("player");
+    let (_, frame) = before
+        .rsplit_once(r#"<div class="w-layer""#)
+        .expect("frame");
+    let ratio = frame
+        .split_once("aspect-ratio:")
+        .expect("player aspect")
+        .1
+        .split(';')
+        .next()
+        .unwrap()
+        .parse::<f64>()
+        .unwrap();
+    assert!((ratio - 16.0 / 9.0).abs() < 0.001);
+    tilolang_web::app_close(handle(&answer));
+}
+
+#[test]
 fn a_song_playing_plays_the_tone_the_package_ships() {
     let files = app_files();
     assert!(
