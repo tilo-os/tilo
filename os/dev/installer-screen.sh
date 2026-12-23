@@ -40,9 +40,11 @@ disk_prompt() {
 screen_matches() {
   case "$1" in
     @terminal)
-      # The desktop strip names the app before it accepts input. Wait
-      # for the heading on its own row inside the Terminal view.
-      grep -Eqi '^[[:space:]]*Terminal([[:space:]]|$)' "$out/observe.txt" ;;
+      # Only the first OCR pass preserves rows. The sparse contrast pass
+      # can put the desktop strip's app name on a line of its own while
+      # the Terminal view is still blank.
+      sed '/^---$/,$d' "$out/observe.txt" |
+        grep -Eqi '^[[:space:]]*Terminal([[:space:]]|$)' ;;
     @greeter|@signin)
       if [[ $2 == closed ]]; then
         [[ $1 == @signin && $3 == 0 ]] &&

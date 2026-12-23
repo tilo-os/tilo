@@ -53,7 +53,13 @@ if [[ $1 == --preflight ]]; then
     if screen_matches @terminal; then
       die "accepted the desktop strip before Terminal opened"
     fi
-    frame+=$'\n\nTerminal ~ Qos\n\n~ $'
+    strip=$frame
+    frame+=$'\n---\nCycle User\n\nStrip1\n\nTerminal\n\n2:51 AM'
+    shot_ocr >/dev/null
+    if screen_matches @terminal; then
+      die "accepted the sparse OCR of the strip while Terminal was blank"
+    fi
+    frame=$strip$'\n\nTerminal ~ Qos\n\n~ $'
     wait_screen working @terminal 1 0 "" stop-at-view-error
     test -s "$out/working.txt"
   )
