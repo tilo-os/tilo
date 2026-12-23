@@ -190,6 +190,11 @@ d-ocgz6qq7 = Später ansehen
 
 d-ocgz6qq7-c = Clip
 
+d-45xupalc = Aus „Später ansehen“ entfernen
+    .doc = Entfernt ein Video aus „Später ansehen“, ohne die Wiedergabe zu ändern.
+
+d-45xupalc-c = Clip
+
 d-fkgh2zyf = Lesezeichen hinzufügen
     .doc = Setzt ein Lesezeichen auf den Moment `at` von `c`, mit `text`, wenn jemand etwas geschrieben hat.
 
@@ -327,6 +332,7 @@ d-6o4owyb6 = Video
     .w-play-from-the-beginning = Von Anfang an abspielen
     .w-bookmark-this-moment = Diesen Moment merken
     .w-watch-later = Später ansehen
+    .w-remove-from-watch-later = Aus „Später ansehen“ entfernen
     .w-queue = Warteschlange
     .w-recent = Zuletzt gesehen
     .w-shared = Geteilt
@@ -345,6 +351,7 @@ d-6o4owyb6 = Video
     .w-play = Abspielen
     .w-can-t-play-this-video-yet = Dieses Video lässt sich noch nicht abspielen
     .w-chapters = Kapitel
+    .w-playback = Wiedergabe
     .w-play-more-video-and-audio-formats = Weitere Video- und Audioformate abspielen
     .w-play-a-video-when-it-opens = Video beim Öffnen abspielen
     .w-repeat-the-video = Video wiederholen

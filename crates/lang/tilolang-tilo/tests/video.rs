@@ -532,6 +532,92 @@ mod cases {
     }
 
     #[test]
+    fn clip_actions_follow_the_page_when_another_video_is_playing() {
+        let (mut instance, mut far) = window();
+        let host = instance.host().unwrap();
+        let files = Files::default();
+        host.runtime().set_blobs(files.clone());
+        let dispatch = Dispatch::new();
+        host.runtime().set_foreign_invoker(dispatch.clone());
+        let shelf = Shelf {
+            lib: host.root_of(APP).unwrap(),
+            host,
+            dispatch,
+        };
+        sent(&mut far);
+        files.pick(vec![files.keeping("Ferry.mp4", "video/mp4", b"first")]);
+        choose(&mut instance, &mut far, &files, Level::Root, false);
+        let first = shelf.listed(&shelf.lib, "Library", "clips").pop().unwrap();
+        let lib = Value::resource(&shelf.lib);
+        let InvokeOutcome::Done(second) = shelf.call(
+            "open_video",
+            vec![
+                lib.clone(),
+                Value::file(files.keeping("Inlet.mp4", "video/mp4", b"second")),
+            ],
+        ) else {
+            panic!("second video opens")
+        };
+        let InvokeOutcome::Done(mark) = shelf.call(
+            "add_bookmark",
+            vec![lib.clone(), second, Value::Float(42.), Value::text("Pier")],
+        ) else {
+            panic!("the second clip takes a bookmark")
+        };
+        shelf.call("jump_to_bookmark", vec![lib, mark]);
+        instance.update();
+        instance.sync();
+        let player = shelf.playing();
+        assert_eq!(shelf.session_field(&player, "at"), Value::Float(42.));
+        let mut press = |name: &str| {
+            let tree = instance.detail_tree().unwrap();
+            let key = of_kind(&tree, "ui.Button")
+                .into_iter()
+                .find(|button| button.props.get("label") == Some(&Value::text(name)))
+                .unwrap_or_else(|| panic!("missing clip action {name}"))
+                .key
+                .clone();
+            crate::window_reads::tell(
+                &mut instance,
+                &mut far,
+                patch::ToApp::Fire {
+                    level: Level::Detail,
+                    key,
+                    event: "press".into(),
+                    value: None,
+                    gesture: None,
+                },
+            );
+            instance.update();
+            instance.sync();
+        };
+        press("Bookmark this moment");
+        let marks = shelf.listed(&shelf.lib, "Library", "bookmarks");
+        let saved = marks
+            .iter()
+            .find(|b| shelf.read(b, "Bookmark", "clip") == Value::resource(&first))
+            .expect("the displayed clip has a bookmark");
+        assert_eq!(shelf.read(saved, "Bookmark", "at"), Value::Float(0.));
+        press("Watch later");
+        assert_eq!(shelf.listed(&shelf.lib, "Library", "watch_later").len(), 1);
+        press("Remove from Watch later");
+        assert!(
+            shelf
+                .listed(&shelf.lib, "Library", "watch_later")
+                .is_empty()
+        );
+        assert_eq!(shelf.session_field(&player, "at"), Value::Float(42.));
+        press("Play from the beginning");
+        assert_eq!(
+            shelf.session_field(&player, "track"),
+            Value::text(first.id_string())
+        );
+        assert!(
+            matches!(shelf.session_field(&player,"queue"),Value::List(items) if items.len()==2)
+        );
+    }
+
+    #[test]
     fn an_unanswered_or_invalid_video_choice_leaves_the_library_alone() {
         let (mut instance, mut far) = window();
         let host = instance.host().unwrap();

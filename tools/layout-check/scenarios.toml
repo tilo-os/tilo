@@ -2057,8 +2057,14 @@ title = "a typeset report"
 [[scenario]]
 name = "video/a-library-with-videos"
 app = "video"
-file = ""
+file = "apps/tl/video/0001-a-library-with-videos.scenario.tl"
 title = "a library with videos"
+
+[[scenario]]
+name = "video/a-video-playing"
+app = "video"
+file = "apps/tl/video/0002-a-video-playing.scenario.tl"
+title = "a video playing"
 
 [[scenario]]
 name = "video-editor/a-project-on-the-timeline"
