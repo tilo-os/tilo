@@ -1,7 +1,6 @@
 [Unit]
 Description=Expire the installer one-boot graphical handoff
-# greetd has parsed initial_session before it is active.  Cleanup must happen
-# after that first parse, never before it.
+# Start after greetd has a main PID. The helper waits for its login socket.
 Wants=greetd.service
 After=greetd.service
 ConditionPathExists=/etc/tilo/firstboot-autologin-pending

@@ -1,10 +1,9 @@
 #!/bin/bash
 # Remove the installer-only greetd initial_session after its one permitted use.
 #
-# greetd parses initial_session before it reports its service started.  The
-# companion unit is ordered After=greetd.service, so replacing this file cannot
-# stop the first installed account from reaching OOBE, while every later greetd
-# start must authenticate at the normal graphical greeter.
+# The packaged greetd unit uses Type=simple. Its start alone does not mean
+# it has read initial_session. Wait for this instance's login socket before
+# replacing the file. Even a failed start must expire the handoff.
 set -euo pipefail
 
 PENDING=/etc/tilo/firstboot-autologin-pending
@@ -42,6 +41,17 @@ install -m 0644 "$BASE_CONFIG" "$tmp"
 # The target config was labelled before first boot, so use it as the SELinux
 # reference instead of inheriting a temporary-file context from /etc/greetd.
 chcon --reference="$CONFIG" "$tmp"
+pid=$(timeout 2s systemctl show --property=MainPID --value greetd.service) || pid=
+if [[ $pid =~ ^[1-9][0-9]*$ ]]; then
+  socket="/run/greetd-$pid.sock"
+  deadline=$((SECONDS + 10))
+  while [[ ! -S $socket && -d /proc/$pid && $SECONDS -lt $deadline ]]; do
+    sleep 0.05
+  done
+fi
+if [[ ! -S ${socket:-} ]]; then
+  echo "tilo-firstboot-autologin-cleanup: greetd did not signal readiness, expiring the handoff" >&2
+fi
 mv -f -- "$tmp" "$CONFIG"
 trap - EXIT
 sync -f "$CONFIG" 2>/dev/null || sync
