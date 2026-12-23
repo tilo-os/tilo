@@ -122,6 +122,48 @@ fn make_an_event(instance: &Instance) -> (ResourceRef, tilolang_runtime::Meta) {
     (made, meta)
 }
 
+#[test]
+fn the_month_follows_the_pane_when_the_sidebar_opens_and_closes() {
+    use tilolang_runtime::Space;
+
+    let (instance, _far, _asked, _stalled) = window();
+    let root = instance.view(Level::Root).expect("the calendar");
+    let mut view = root.borrow_mut();
+    let wide = Space::from_rem(56.0, 68.0);
+    view.set_space("", wide);
+    view.poll_patches().unwrap();
+    let month = view.tree().of_kind("ui.Timeline")[0].props["range"].clone();
+
+    // Keep the window fixed. Only the pane holding the calendar gets narrower.
+    for (room, beside_sidebar) in [(Space::from_rem(34.0, 64.0), true), (wide, false)] {
+        for key in view.space_readers() {
+            view.set_space(&key, room);
+        }
+        view.poll_patches().unwrap();
+        let grid = view.tree().of_kind("ui.Timeline")[0];
+        assert_eq!(grid.props["range"], month);
+        view.fire_with(
+            &grid.key,
+            "open_day",
+            Some(&Value::text("2026-11-25T12:00:00Z")),
+        )
+        .expect("choose a date");
+        view.poll_patches().unwrap();
+        let tree = view.tree();
+        let timeline = tree.first_of_kind("ui.Timeline").expect("calendar grid");
+        assert_eq!(
+            timeline.props["start"].as_text(),
+            Some("2026-11-25T12:00:00Z")
+        );
+        assert_eq!(timeline.props["range"] == month, beside_sidebar);
+        assert_eq!(
+            tree.first_of_kind("ui.VirtualList").is_some(),
+            beside_sidebar,
+            "a month with dots needs a schedule for the selected day"
+        );
+    }
+}
+
 /// Deleting the event a page shows closes the page: the list stands where it did, never a page
 /// drawing what the store no longer holds.
 #[test]

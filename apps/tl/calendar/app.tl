@@ -3117,53 +3117,86 @@ view window(c: Calendars) {
                         settings.accounts_pane(kind: .some(.calendar))
                     }
                 }
-            } else if month_schedule(place, space.width * space.rem) {
-                // Reserve one touch target per week and give the rest to the schedule.
-                let first = first_of_month(day)
-                let last = first_of_month(first + 32d) - 1d
-                let weeks = if first.start_of_week() + 35d <= last {
-                    6.0
-                } else if first.start_of_week() + 28d <= last { 5.0 } else { 4.0 }
-                // Keep room for the window header, a day heading and two rows.
-                // If seven dates or the schedule cannot fit, use the full month
-                // list so every day remains reachable without a grid.
-                let grid_height = 112.0 + weeks * 48.0
-                let month_list = space.width * space.rem < 352.0
-                    or space.height * space.rem < grid_height + 208.0
-                stack(gap: .none, fill: true) {
-                    if month_list {
-                        timeline_controls(c, place, picked)
-                    } else {
-                        stack(height: grid_height * 1dp) {
-                            timeline(c, chosen, searched, hidden, place, picked)
-                        }
-                    }
-                    agenda(c, chosen, searched, hidden, place, month_list: month_list)
-                }
-            } else if place == "week" and space.compact {
-                // A phone's week is the days it holds, one after another: the timeline's seven
-                // columns leave a chip nothing of its title, and a list of them reads. The
-                // period's own line stands over it, so the week is still a week to move through.
-                stack(gap: .related, fill: true) {
-                    period_bar(c, place, picked)
-                    agenda(c, chosen, searched, hidden, place)
-                }
-            } else if place == "agenda" {
-                agenda(c, chosen, searched, hidden, place)
             } else {
-                stack(gap: .related, fill: true) {
-                    account_notices(c, place)
-                    if place == "tasks" {
+                let accounts: Action = set(place, "accounts")
+                if place == "tasks" {
+                    stack(gap: .related, fill: true) {
+                        account_notices(c, accounts)
                         tasks(c, smart, task_project, searched)
-                    } else {
-                        timeline(c, chosen, searched, hidden, place, picked)
                     }
+                } else {
+                    schedule(
+                        c,
+                        chosen,
+                        searched,
+                        hidden,
+                        place,
+                        set(place, "day"),
+                        set(place, "month"),
+                        accounts,
+                        fill: true,
+                    )
                 }
             }
         }
     }
     if help {
         shortcuts_sheet(help)
+    }
+}
+
+/// The schedule measures the pane beside the sidebar. Pass navigation as actions
+/// so this view gets its own layout boundary when the sidebar opens or resizes.
+view schedule(
+    c: Calendars,
+    chosen: Option<Calendar>,
+    searched: Text,
+    hidden: Text,
+    place: Text,
+    show_day: Action,
+    show_month: Action,
+    accounts: Action,
+) {
+    let day = c.anchor_at.day()
+    state picked: Option<Date> = .some(c.anchor_at.day())
+    if month_schedule(place, space.width * space.rem) {
+        // Reserve one touch target per week and give the rest to the schedule.
+        let first = first_of_month(day)
+        let last = first_of_month(first + 32d) - 1d
+        let weeks = if first.start_of_week() + 35d <= last {
+            6.0
+        } else if first.start_of_week() + 28d <= last { 5.0 } else { 4.0 }
+        // Keep room for the window header, a day heading and two rows.
+        // If seven dates or the schedule cannot fit, use the full month
+        // list so every day remains reachable without a grid.
+        let grid_height = 112.0 + weeks * 48.0
+        let month_list = space.width * space.rem < 352.0
+            or space.height * space.rem < grid_height + 208.0
+        stack(gap: .none, fill: true) {
+            if month_list {
+                timeline_controls(c, place, picked)
+            } else {
+                stack(height: grid_height * 1dp) {
+                    timeline(c, chosen, searched, hidden, place, picked, show_month)
+                }
+            }
+            agenda(c, chosen, searched, hidden, place, accounts, month_list: month_list)
+        }
+    } else if place == "week" and space.compact {
+        // A phone's week is the days it holds, one after another: the timeline's seven
+        // columns leave a chip nothing of its title, and a list of them reads. The
+        // period's own line stands over it, so the week is still a week to move through.
+        stack(gap: .related, fill: true) {
+            period_bar(c, place, picked)
+            agenda(c, chosen, searched, hidden, place, accounts)
+        }
+    } else if place == "agenda" {
+        agenda(c, chosen, searched, hidden, place, accounts)
+    } else {
+        stack(gap: .related, fill: true) {
+            account_notices(c, accounts)
+            timeline(c, chosen, searched, hidden, place, picked, show_day)
+        }
     }
 }
 
@@ -3255,7 +3288,7 @@ view shortcuts_sheet(open: State<Bool>) {
 /// says so with "Sync again", calendars it would not take say why, and one being asked now says
 /// that. An account that stands well and is not being asked takes no room. What it says leads to
 /// the accounts' own place in this window, where the account is repaired.
-view account_notices(c: Calendars, place: State<Text>) {
+template view account_notices(c: Calendars, accounts: Action) {
     for a in c.accounts {
         let who = account_name(a)
         if a.trouble != "" {
@@ -3271,7 +3304,7 @@ view account_notices(c: Calendars, place: State<Text>) {
                 // What a server refuses is changed where the account is: its address, its
                 // password, or the calendars it offers.
                 ui.Link("calendar://accounts", label: std.say("Open account settings")) {
-                    on activate: set(place, "accounts")
+                    on activate: accounts
                 }
             }
         } else if a.checking {
@@ -3295,7 +3328,7 @@ view account_notices(c: Calendars, place: State<Text>) {
                     icon: .calendar,
                 )
                 ui.Link("calendar://accounts", label: std.say("Open account settings")) {
-                    on activate: set(place, "accounts")
+                    on activate: accounts
                 }
             }
         }
@@ -3342,7 +3375,7 @@ fn fetched_clock(a: Account) -> Text {
 /// What moves the window through its days and weeks: the arrows and Today of the place it
 /// stands on, the weeks by key, and the day a person picks. A phone's line is one line, so the
 /// arrows stand for the two week commands there.
-template view period_bar(c: Calendars, place: State<Text>, picked: State<Option<Date>>) {
+template view period_bar(c: Calendars, place: Text, picked: State<Option<Date>>) {
     row(gap: .tight, align: .center, wrap: true) {
         if place == "day" {
             ui.Button(
@@ -3461,7 +3494,7 @@ template view dated_event_button(c: Calendars) {
     }
 }
 
-template view timeline_controls(c: Calendars, place: State<Text>, picked: State<Option<Date>>) {
+template view timeline_controls(c: Calendars, place: Text, picked: State<Option<Date>>) {
     // The sidebar already switches between periods. Keep the navigation
     // beside quick entry on wide windows, with a full line each on phones.
     row(gap: .related, padding: .related, align: .center, wrap: true) {
@@ -3492,11 +3525,11 @@ view timeline(
     chosen: Option<Calendar>,
     searched: Text,
     hidden: Text,
-    place: State<Text>,
+    place: Text,
     picked: State<Option<Date>>,
+    navigate: Action,
 ) {
     state zoom: Float = 1.0
-    let picked_place = if month_schedule(place, space.width * space.rem) { "month" } else { "day" }
     // A repeating event that is moved or resized asks where it was dropped whether the change is
     // that date's alone or the rest of the series'.
     state asked: Option<Event> = .none
@@ -3528,7 +3561,7 @@ view timeline(
                 zoom: zoom,
             ) {
                 on created(start: Time, end: Time): new_between(c, start, end)
-                on open_day(day: Time): set(place, picked_place).then(go_to_day(c, day))
+                on open_day(day: Time): navigate.then(go_to_day(c, day))
                 on zoomed(z: Float): set(zoom, z)
                 for e in shown {
                     timeline_item(e, place, asked, asked_from, asked_to, asked_end)
@@ -3566,7 +3599,7 @@ view timeline(
 /// series tone, and what pressing, moving or resizing it does.
 template view timeline_item(
     e: Event,
-    place: State<Text>,
+    place: Text,
     asked: State<Option<Event>>,
     asked_from: State<Option<Time>>,
     asked_to: State<Option<Time>>,
@@ -3695,7 +3728,8 @@ view agenda(
     chosen: Option<Calendar>,
     searched: Text,
     hidden: Text,
-    place: State<Text>,
+    place: Text,
+    accounts: Action,
     month_list: Bool = false,
 ) {
     // The next three weeks, from the day the window stands on; the week a phone shows is the
@@ -3742,7 +3776,7 @@ view agenda(
     // rest of the column, the entry at its foot: the shared list holds the rows to the room the
     // window leaves, however many days they fill.
     stack(gap: .related, fill: true) {
-        account_notices(c, place)
+        account_notices(c, accounts)
         ui.Docked(fill: 1.0) {
             foot: {
                 if place == "month" {
