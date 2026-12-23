@@ -95,13 +95,16 @@ guest_tools() {
   use_cosign
 }
 
-# Keep the actual installed disk for the separate, unprivileged boot test.
-# A board's kernel needs the device tree of the physical machine.
+# Both paths install and verify the disk. Only the generic boot test needs
+# a QCOW2. Board kernels need the physical machine's device tree, so discard
+# their scratch disk before exporting the sealed image.
 install_for_boot() {
-  local out=$1
-  install_disk localhost/tilo:release 2>&1 | tee "$out/install.log"
+  local out=$1 disks=$scratch/boot-output/qcow2
+  TILO_DISK_RAW=${board:+1} install_disk localhost/tilo:release 2>&1 | tee "$out/install.log"
   if [[ -z $board ]]; then
-    mv "$scratch/boot-output/qcow2/disk.qcow2" "$out/disk.qcow2"
+    mv "$disks/disk.qcow2" "$out/disk.qcow2"
+  else
+    rm "$disks/disk.raw"
   fi
 }
 
