@@ -185,6 +185,15 @@ fn every_app_opens_over_its_first_scenario_as_a_page() {
 
 #[test]
 fn video_reserves_the_player_frame_before_media_loads() {
+    fn target(tag: &str) -> &str {
+        tag.split_once(r#"data-record=""#)
+            .expect("command target")
+            .1
+            .split('"')
+            .next()
+            .unwrap()
+    }
+
     let answer = open(
         &files_json(&app_files()),
         "apps/tl/video",
@@ -196,14 +205,6 @@ fn video_reserves_the_player_frame_before_media_loads() {
     assert!(body.contains(r#"data-a="back""#));
     let library = button_with_label(body, ">Create playlist…<");
     let clip = button_with_label(body, ">Play from the beginning<");
-    fn target(tag: &str) -> &str {
-        tag.split_once(r#"data-record=""#)
-            .expect("command target")
-            .1
-            .split('"')
-            .next()
-            .unwrap()
-    }
     assert_ne!(target(library), target(clip));
     let (before, _) = body
         .split_once(r#"<video class="w-video-el""#)
