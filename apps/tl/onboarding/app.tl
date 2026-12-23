@@ -24,18 +24,13 @@ fn gutter() -> Float {
     24.0
 }
 
-/// How tall the card stands on a step: the room its page needs for the step's controls, held to
-/// the display's own room by the view. Every step takes a height, the hand-off included: a card
-/// that hugs its content stands taller than the display on a short one, and the ways forward
-/// under the page, and the page's own end, would sit past its edge where nobody reaches them.
+/// Bound the scrolling body on each step so its actions stay on screen.
 fn panel_height(s: session.Setup, large: Bool) -> Float {
     if s.step == "tour" {
         if large { 672.0 } else { 512.0 }
     } else if large {
         672.0
-    } else if s.step == "ready" {
-        432.0
-    } else if s.step == "backup" {
+    } else if s.step == "ready" or s.step == "backup" {
         480.0
     } else if s.step == "intro" {
         520.0
@@ -290,7 +285,9 @@ view setup_card(s: session.Setup, fullscreen: Bool, stage: Text, content: View) 
                 content
             }
         } else {
-            let measure = if s.step == "ready" or s.step == "backup" {
+            let measure = if s.step == "ready" {
+                448.0
+            } else if s.step == "backup" {
                 528.0
             } else if s.step == "tour" { 592.0 } else { panel_width() }
             let width = (space.width * space.rem - 2.0 * gutter()).min(measure).max(0.0)
@@ -298,15 +295,22 @@ view setup_card(s: session.Setup, fullscreen: Bool, stage: Text, content: View) 
                 .min(panel_height(s, space.rem > 16.0))
                 .max(0.0)
             row(fill, align: .center, distribute: .center) {
-                stack(height: height * 1dp, align: .center) {
-                    ui.FloatingPanel(
-                        width: width,
-                        fill_height: true,
-                        label: stage,
-                        description: stage_described(s),
-                    ) {
-                        body: {
-                            content
+                if s.step == "ready" {
+                    // Let the optional destinations sit directly on the backdrop.
+                    stack(min: width * 1dp, max: width * 1dp, height: height * 1dp) {
+                        content
+                    }
+                } else {
+                    stack(height: height * 1dp, align: .center) {
+                        ui.FloatingPanel(
+                            width: width,
+                            fill_height: true,
+                            label: stage,
+                            description: stage_described(s),
+                        ) {
+                            body: {
+                                content
+                            }
                         }
                     }
                 }
@@ -851,9 +855,8 @@ view progress_notice(s: session.Setup) {
 view done_page(s: session.Setup, short: Bool, full_screen: Bool) {
     stack(gap: if full_screen and space.height < 38.0 { .related } else { .section }) {
         progress_notice(s)
-        let compact = space.compact and not short
         stack(gap: .related) {
-            if compact {
+            if not short {
                 // The same workspace on two screens. Keep the artwork out of the
                 // way when text or a landscape keyboard needs the available height.
                 if space.width >= 14.0 {
@@ -960,20 +963,17 @@ view done_page(s: session.Setup, short: Bool, full_screen: Bool) {
             } else {
                 page_title("Make Tilo yours")
             }
-            if s.joined {
-                paragraph(
-                    if s.joined_label != "" and s.joined_person != "" {
-                        "{s.joined_label} is now one of {s.joined_person}’s devices."
-                    } else { "Device added" },
-                )
-            } else if compact {
-                ui.Text(
-                    "Use one identity to open your workspaces on every Tilo device.",
-                    secondary: true,
-                    align: .center,
-                )
-            } else if not short {
-                paragraph("Use one identity to open your workspaces on every Tilo device.")
+            let subtitle = if s.joined {
+                if s.joined_label != "" and s.joined_person != "" {
+                    "{s.joined_label} is now one of {s.joined_person}’s devices."
+                } else { "Device added" }
+            } else {
+                "Use one identity to open your workspaces on every Tilo device."
+            }
+            if not short {
+                ui.Text(subtitle, secondary: true, align: .center)
+            } else if s.joined {
+                paragraph(subtitle)
             }
         }
         setup_choices(s)
@@ -1310,14 +1310,15 @@ view footer(s: session.Setup, full_screen: Bool) {
                 }
             }
         } else {
-            actions {
-                ui.Button("Take a tour") {
+            row(gap: .group, align: .center, distribute: .center) {
+                ui.Button("Take a tour", role: .plain, size: .large) {
                     on press: session.choose(s, option: "tour")
                 }
                 ui.Button(
                     "Continue to desktop",
                     icon: .arrow_right,
                     role: .primary,
+                    size: .large,
                     default_focus: true,
                 ) {
                     on press: session.finish(s)
