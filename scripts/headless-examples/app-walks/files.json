@@ -166,15 +166,16 @@
         },
         {
           "count": {
-            "see": "walk.mp4",
-            "is": 2,
+            "see": "Bookmark this moment",
+            "is": 1,
             "within": 30
           }
         },
         {
           "files_shown": {
             "app": "so.tilo.video",
-            "see": ["walk.mp4", "Bookmark this moment"],
+            "see": ["Bookmark this moment"],
+            "once": ["walk.mp4"],
             "absent": ["Drop a video to play", "Can't play this video yet"]
           }
         },
