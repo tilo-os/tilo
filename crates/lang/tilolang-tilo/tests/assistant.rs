@@ -102,13 +102,13 @@ fn provider_host(ada: &Replica) -> Sent {
     sent
 }
 
-fn choose_provider(open: &mut ViewInstance, title: &str) {
+fn activate_row(open: &mut ViewInstance, title: &str) {
     let row = open
         .tree()
         .of_kind("ui.ListRow")
         .into_iter()
         .find(|node| node.props.get("title") == Some(&Value::text(title)))
-        .expect("provider choice");
+        .unwrap_or_else(|| panic!("missing row {title}"));
     let key = row.key.clone();
     open.fire(&key, "activate").unwrap();
     open.poll_patches().unwrap();
@@ -184,6 +184,62 @@ fn setup_help_is_an_editable_unsent_question_before_and_after_connecting() {
 }
 
 #[test]
+fn setup_shortcuts_open_the_chosen_destination_without_a_model_or_a_send() {
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    models(&ada, false);
+    agents(&ada, false);
+    let mut open = window(&ada);
+    let sent = provider_host(&ada);
+    let place = tilo_app_id::assistant::SETUP_HELP
+        .strip_prefix("show-")
+        .unwrap();
+    assert!(open.show_place(place).unwrap());
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "Set up your workspace");
+    let draft = Value::Rich(RichValue::from_text("Help me with my calendar"));
+    let input = key_of(&open, "ui.RichInput");
+    open.edit(&input, &draft).unwrap();
+    open.poll_patches().unwrap();
+    assert!(sent.calls().is_empty());
+    for (title, action, arg, destination) in [
+        (
+            "Devices and backup",
+            "open-settings",
+            "link",
+            "settings://devices_sync",
+        ),
+        (
+            "People and access",
+            "open-settings",
+            "link",
+            "settings://workspace",
+        ),
+        ("Bring files over", "open-app", "app", "so.tilo.migrate"),
+        (
+            "Connect accounts",
+            "open-settings",
+            "link",
+            "settings://accounts",
+        ),
+    ] {
+        activate_row(&mut open, title);
+        assert!(
+            sent.last_args(action)
+                .contains(&(arg.to_owned(), Value::text(destination)))
+        );
+    }
+    assert_eq!(sent.calls().len(), 4);
+    let close = button_in(&mut open, "Close guide");
+    open.fire(&close, "press").unwrap();
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "What would you like to do?");
+    assert_eq!(
+        open.bound_value(&key_of(&open, "ui.RichInput")),
+        Some(draft)
+    );
+}
+
+#[test]
 fn setup_opens_an_unsent_draft_even_when_a_skill_replaces_the_starter() {
     use tilo_app_id::assistant::{ROOT, SETUP_HELP};
     use tilolang_runtime::SourceWords;
@@ -252,7 +308,7 @@ fn leaving_model_setup_keeps_the_first_question_in_the_same_composer() {
         let choose = button_in(&mut open, "Choose a model");
         open.fire(&choose, "press").unwrap();
         open.poll_patches().unwrap();
-        choose_provider(&mut open, "Claude");
+        activate_row(&mut open, "Claude");
         let key = key_of(&open, "ui.TextInput");
         assert_eq!(open.bound_value(&key), Some(Value::text("")));
         open.edit(&key, &Value::text("discarded")).unwrap();
@@ -280,7 +336,7 @@ fn choosing_an_api_key_adds_the_matching_provider_only_on_submit() {
         let choose = button_in(&mut open, "Choose a model");
         open.fire(&choose, "press").unwrap();
         open.poll_patches().unwrap();
-        choose_provider(&mut open, title);
+        activate_row(&mut open, title);
         submit_provider(&mut open, &sent, title == "Claude");
         assert!(
             sent.last_args("add-preset")
@@ -323,7 +379,7 @@ fn going_back_preserves_a_connection_and_clears_the_secret_before_switching() {
         node.props.get("title") == Some(&Value::text("Workspace model"))
             && node.props.get("icon") == Some(&Value::text("claude"))
     }));
-    choose_provider(&mut open, "Gemini");
+    activate_row(&mut open, "Gemini");
     submit_provider(&mut open, &sent, true);
 }
 
@@ -346,7 +402,7 @@ fn a_refused_provider_never_receives_the_key_and_a_retry_can_connect() {
     let choose = button_in(&mut open, "Choose a model");
     open.fire(&choose, "press").unwrap();
     open.poll_patches().unwrap();
-    choose_provider(&mut open, "Claude");
+    activate_row(&mut open, "Claude");
     let sent = Sent::new();
     ada.host
         .runtime()
