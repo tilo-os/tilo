@@ -12780,6 +12780,18 @@ test('a new Assistant chat keeps the first question together as the keyboard ope
         for (const height of [580,502,501,500,499,498,412,411,410,409,408,320,260,200]) {
           pane.style.height = height + 'px';
           const draft = rect(field), tool = rect(model);
+          // The editable starter disappears with the first character.
+          const starter = document.createElement('button');
+          starter.className = 'w-btn plain';
+          starter.textContent = 'Help me set up Tilo';
+          pane.querySelector('.w-empty + .w-col').append(starter);
+          const target = rect(starter);
+          if (rect(field).top !== draft.top || rect(field).height !== draft.height ||
+              rect(model).top !== tool.top || target.bottom > draft.top ||
+              !starter.contains(document.elementFromPoint(target.left + target.width/2, target.top + target.height/2))) {
+            throw Error('Starter moved the draft or lost its target at ' + [width,height]);
+          }
+          starter.remove();
           if (previous?.height === height+1 && Math.abs(draft.top-previous.y)>4) throw Error('Draft jumped at '+height);
           if (draft.width < rect(pane).width*.65 || draft.bottom > tool.top || tool.bottom > rect(pane).bottom ||
               !model.contains(document.elementFromPoint(tool.left+10,tool.top+10))) throw Error('Lost controls at '+[width,height]);

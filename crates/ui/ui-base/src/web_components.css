@@ -683,7 +683,10 @@ html, body {
   }
 }
 @container draft-pane (height < 410px) and (width >= 540px) {
-  .w-docked-foot:where(:not(.w-docked-content:has(.w-empty.inline + .w-col:empty) + *))
+  .w-docked-foot:where(:not(.w-docked-content:has(
+    .w-empty.inline + .w-col:empty,
+    .w-empty.inline + .w-col > .w-btn.plain:only-child:not([data-fill])
+  ) + *))
     .w-col:has(> .w-row > textarea.w-rich-input):has(> .w-row + .w-row > .w-menu-wrap):not(:has(
     > .w-row + .w-row > :not(.w-menu-wrap,.w-spacer,.w-btn.icon-only),
     > .w-row + .w-row > .w-menu-wrap ~ .w-menu-wrap ~ .w-menu-wrap
@@ -1878,10 +1881,12 @@ html, body {
   :is(.w-empty.inline, .w-row:has(> .role-title:only-child)):has(+ .w-card) { display: none; }
   .w-card-body > textarea.w-rich-input[data-submit] { --draft-limit: clamp(46px, 100cqh - 100px, 132px); }
 }
-/* No suggestions to move above the draft when the keyboard opens.
-   Keep the greeting and field together. The greeting gives up space
-   first so a tall draft can always reach its tools. */
-.w-nav-main .w-docked-content:has(> .w-col > .w-col:only-child > .w-empty.inline + .w-col:empty):has(+ .w-docked-foot textarea.w-rich-input) {
+/* Keep the same draft geometry when a single inline starter disappears
+   on the first keystroke. The greeting yields space before the tools. */
+.w-nav-main .w-docked-content:has(
+  > .w-col > .w-col:only-child > .w-empty.inline + .w-col:empty,
+  > .w-col > .w-col:only-child > .w-empty.inline + .w-col > .w-btn.plain:only-child:not([data-fill])
+):has(+ .w-docked-foot textarea.w-rich-input) {
   /* Size the greeting from the space left after the question wraps.
      A taller draft can spend the mark's space before scrolling the text. */
   flex: 0 1 clamp(44px, 80cqh - 150px, 132px);
@@ -1890,7 +1895,33 @@ html, body {
   justify-content: safe center;
   margin-block-start: auto;
   & > .w-col, & > .w-col > .w-col { display: contents; }
-  & .w-spacer, & .w-empty.inline + .w-col { display: none; }
+  & .w-spacer, & .w-empty.inline + .w-col:empty { display: none; }
+  & .w-empty.inline + .w-col:not(:empty) {
+    flex: none;
+    align-self: center;
+    padding: 8px 4px 2px;
+    @container greeting (height < 56px) { padding-block: 0; }
+    & > .w-btn {
+      align-self: center;
+      min-height: 34px;
+      max-width: 100%;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      border-radius: 999px;
+      padding-inline: 14px;
+      border-color: var(--tilo-border);
+      & > .tilo-glyph { color: var(--tilo-accent-ink, var(--tilo-accent)); flex: none; }
+      @media (pointer: coarse) { min-height: 44px; }
+    }
+  }
+  & .w-empty.inline:has(+ .w-col:not(:empty)) {
+    gap: 6px;
+    @container greeting (height < 96px) { display: none; }
+    & .w-empty-icon {
+      --mark-size: clamp(0px, 100cqh - 98px, 36px);
+      @container greeting (height < 120px) { display: none; }
+    }
+  }
   /* Keep the greeting's space while an upward picker occupies it. */
   &:has(+ .w-docked-foot .w-popover-body[data-side="above"]:not([data-flipped])) .w-empty.inline {
     opacity: 0;
@@ -1941,7 +1972,10 @@ html, body {
 }
 /* Balance a short first question with room for a picker below it.
    Let that space shrink with the greeting as the person writes. */
-.w-nav-main .w-docked:has(> .w-docked-content .w-empty.inline + .w-col:empty):has(> .w-docked-foot .w-menu-wrap):has(> .w-docked-foot textarea.w-rich-input)::after {
+.w-nav-main .w-docked:has(
+  > .w-docked-content .w-empty.inline + .w-col:empty,
+  > .w-docked-content .w-empty.inline + .w-col > .w-btn.plain:only-child:not([data-fill])
+):has(> .w-docked-foot .w-menu-wrap):has(> .w-docked-foot textarea.w-rich-input)::after {
   content: "";
   flex: 0 1 clamp(0px, 40cqh - 140px, 72px);
 }
