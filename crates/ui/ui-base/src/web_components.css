@@ -9334,7 +9334,8 @@ dialog.w-emoji-pane {
     border: none; box-shadow: none; background: transparent; padding: 2px 0;
   }
   &:has(> .w-menu-wrap.open) > :not(.w-menu-wrap.open) { display: none; }
-  & > .w-btn, & > .w-menu-wrap > .w-btn, & .w-menu-item {
+  & > .w-menu-group[open] > .w-btn { padding-inline-start: 24px; }
+  & > .w-btn, & > .w-menu-wrap > .w-btn, & .w-menu-group > .w-btn, & .w-menu-item {
     flex: none; gap: 10px; padding: 7px 10px; min-height: 34px; height: auto;
     text-align: start; white-space: normal; overflow-wrap: anywhere;
     border-color: transparent; background: transparent;

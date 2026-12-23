@@ -191,6 +191,20 @@ fn video_reserves_the_player_frame_before_media_loads() {
         r#"{"scenario":"a video playing","width":390,"height":844}"#,
     );
     let body = answer["body"].as_str().expect("video page");
+    assert_eq!(body.matches(r#"<header class="w-nav-head">"#).count(), 1);
+    assert_eq!(body.matches(r#"class="w-overflow-menu""#).count(), 1);
+    assert!(body.contains(r#"data-a="back""#));
+    let library = button_with_label(body, ">Create playlist…<");
+    let clip = button_with_label(body, ">Play from the beginning<");
+    fn target(tag: &str) -> &str {
+        tag.split_once(r#"data-record=""#)
+            .expect("command target")
+            .1
+            .split('"')
+            .next()
+            .unwrap()
+    }
+    assert_ne!(target(library), target(clip));
     let (before, _) = body
         .split_once(r#"<video class="w-video-el""#)
         .expect("player");

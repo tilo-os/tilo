@@ -647,6 +647,34 @@ impl WebWindow {
         self.dirty_lists.clear();
     }
 
+    /// A plain library pushes its detail onto the same navigation stack.
+    /// Keep split views, custom toolbars and embedded shells independent.
+    fn library_for_detail(&self) -> Option<&Node> {
+        if self.root_target == self.detail_target {
+            return None;
+        }
+        let root = unwrap_single_fragment(self.root.as_ref()?);
+        let detail = unwrap_single_fragment(self.detail.as_ref()?);
+        if component_name(&root.kind) != Some("NavShell")
+            || component_name(&detail.kind) != Some("NavShell")
+            || !root.children.iter().all(|child| {
+                matches!(child.kind.as_str(), "part" | "slot")
+                    && (child.children.is_empty()
+                        || match child.props.get("name").and_then(wire_text) {
+                            Some("content" | "menu") => true,
+                            Some("actions") => child
+                                .children
+                                .iter()
+                                .all(|action| component_name(&action.kind) == Some("Button")),
+                            _ => false,
+                        })
+            })
+        {
+            return None;
+        }
+        Some(root)
+    }
+
     /// Render the entire window to semantic HTML using the unified `crates/ui/*` component registry.
     #[must_use]
     pub fn render(&self) -> String {
@@ -670,7 +698,8 @@ impl WebWindow {
                         .is_some_and(|detail| detail.key == root.key)
             });
         if let Some(root) = self.root.as_ref()
-            && (self.detail.is_none() || (root_nav.is_some() && !repeated))
+            && (self.detail.is_none()
+                || (root_nav.is_some() && !repeated && self.library_for_detail().is_none()))
         {
             self.render_node(Level::Root, root, &mut out);
         } else if let Some(detail) = self.detail.as_ref() {
@@ -2498,6 +2527,16 @@ impl WebNodeHost<'_> {
         }
     }
 
+    fn library_menu(&self) -> Option<&Node> {
+        if self.level != Level::Detail || component_name(&self.node.kind) != Some("NavShell") {
+            return None;
+        }
+        let detail = unwrap_single_fragment(self.window.detail.as_ref()?);
+        std::ptr::eq(detail, self.node)
+            .then(|| self.window.library_for_detail())
+            .flatten()
+    }
+
     fn part_children(&self, part: &str) -> Vec<&Node> {
         let mut named: Vec<&Node> = Vec::new();
         for child in &self.node.children {
@@ -2566,6 +2605,35 @@ impl WebHost for WebNodeHost<'_> {
             self.window.render_node(Level::Detail, detail, out);
             return;
         }
+        if part == "menu"
+            && let Some(root) = self.library_menu()
+        {
+            let mut library = WebNodeHost {
+                window: self.window,
+                level: Level::Root,
+                node: root,
+                desc: self.desc,
+            };
+            let mut commands = String::new();
+            library.render_part("menu", &mut commands);
+            library.render_part("actions", &mut commands);
+            if !commands.is_empty() {
+                if let Some(title) = root
+                    .props
+                    .get("title")
+                    .and_then(wire_text)
+                    .filter(|s| !s.is_empty())
+                {
+                    let _ = write!(
+                        out,
+                        r#"<details class="w-menu-group"><summary class="w-menu-item"><span>{}</span></summary>{commands}</details>"#,
+                        escape(title)
+                    );
+                } else {
+                    out.push_str(&commands);
+                }
+            }
+        }
         let children = self.part_children(part);
         // Match the native row's accessible child name. A fragment adds no
         // visible words. Never guess which control a group title belongs to.
@@ -2633,7 +2701,7 @@ impl WebHost for WebNodeHost<'_> {
         {
             return true;
         }
-        !self.part_children(part).is_empty()
+        !self.part_children(part).is_empty() || (part == "menu" && self.library_menu().is_some())
     }
 
     fn has_only_label_content(&self) -> bool {
