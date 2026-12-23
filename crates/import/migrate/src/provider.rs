@@ -619,8 +619,11 @@ impl Running {
         if action == "connect" {
             let connected = self.stepped(action, arguments);
             let told = match &connected {
-                Ok(_) => {
+                Ok(connection) => {
                     let mut asked = Map::new();
+                    if let Some(account) = connection.get("account").filter(|id| id.is_string()) {
+                        asked.insert("account".to_owned(), account.clone());
+                    }
                     if let Some(source) = arguments.get("source") {
                         asked.insert("source".to_owned(), source.clone());
                     }
@@ -770,7 +773,7 @@ impl Running {
                 match cloud(source()?)? {
                     Some(row) => {
                         if let Some(account) = text("account") {
-                            engine::clouds::keep_account(&place, row, account)?;
+                            engine::clouds::check_account(&place, row, account)?;
                         }
                         engine::clouds::choose(&cx, row, &items, leave_out, only)
                     }
@@ -780,7 +783,7 @@ impl Running {
             "start" => {
                 if let Some(row) = cloud(source()?)? {
                     if let Some(account) = text("account") {
-                        engine::clouds::keep_account(&place, row, account)?;
+                        engine::clouds::check_account(&place, row, account)?;
                     }
                     if let Some(given) = text("destination") {
                         let destination = engine::clouds::destination(row, Some(given))?;

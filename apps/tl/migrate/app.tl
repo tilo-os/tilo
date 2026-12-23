@@ -314,7 +314,12 @@ action choose(g: Migration, i: Item, chosen: Bool = not i.chosen) (
     icon: .check,
     label: "Bring in",
 ) {
-    engine.choose(source: g.source, items: [i.key], leave_out: not chosen)
+    engine.choose(
+        source: g.source,
+        account: reviewed_drive(g),
+        items: [i.key],
+        leave_out: not chosen,
+    )
 }
 
 /// The device chose the items whose keys are `keys`, or left them out; with `only`, every other
@@ -489,7 +494,7 @@ action connect(g: Migration, url: Text = "", login: Text = "", secret: Text = ""
 /// as the run, and stopping it stops the run.
 action start(g: Migration) (icon: .play, did: "started bringing in") {
     g.started_by = .some(invoker)
-    engine.start(source: g.source)
+    engine.start(source: g.source, account: reviewed_drive(g))
 }
 
 /// Stop `g`'s run after the item it is on: what it brought stays, and starting again resumes it.
@@ -559,6 +564,12 @@ fn drive_provider(source: Text) -> Text {
         or source == "nextcloud" {
         source
     } else { "" }
+}
+
+fn reviewed_drive(g: Migration) -> Option<Text> {
+    if drive_provider(g.source) != "" and g.handle != "" and g.handle != g.source {
+        .some(g.handle)
+    } else { .none }
 }
 
 fn source_label(g: Migration) -> Text {

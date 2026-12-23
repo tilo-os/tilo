@@ -73,7 +73,6 @@ fn credentials(root: &Path) -> CredentialStore {
 /// # Errors
 /// What the person typed or approved did not sign in; the error says what to do.
 pub fn connect(cx: &super::Cx<'_>, source: &Source, how: super::Connecting<'_>) -> Result<Value> {
-    let place = cx.place;
     let super::Connecting {
         url,
         login,
@@ -94,7 +93,8 @@ pub fn connect(cx: &super::Cx<'_>, source: &Source, how: super::Connecting<'_>) 
     let id = crate::vault::persist::<anyhow::Error>(&root, &account, secret)?;
     let saving = accounts::person::AccountList::saving(&account);
     super::writer::change_accounts(&mut *workspace, (&saving.address(), &saving.arguments))?;
-    keep_account(place, source, id.as_str())?;
+    // The provider reviews this exact account next. Only a successful listing
+    // replaces the drive whose files and choices are still on screen.
     Ok(json!({
         "source": source.key,
         "account": id.as_str(),
@@ -264,11 +264,19 @@ fn connected_account(cx: &super::Cx<'_>, source: &Source, named: Option<&str>) -
         Some(id) => Some(id.to_owned()),
         None => cx.place.field(source.key, ACCOUNT)?,
     };
-    let vault = accounts::SecretVault::open_in(&config_root()?);
     let mut of_type = record.of_type(type_id).into_iter();
-    let found = match &kept {
-        Some(id) => of_type.find(|account| account.id.as_str() == id),
-        None => of_type.find(|account| account.enabled && vault.get(&account.id).is_some()),
+    let found = if let Some(id) = kept {
+        let named = of_type.find(|account| account.id.as_str() == id);
+        if named.as_ref().is_some_and(|account| !account.enabled) {
+            bail!(
+                "This {} account is disabled. Enable it in Settings or choose another drive.",
+                source.title
+            );
+        }
+        named
+    } else {
+        let vault = accounts::SecretVault::open_in(&config_root()?);
+        of_type.find(|account| account.enabled && vault.get(&account.id).is_some())
     };
     found.ok_or_else(|| {
         anyhow!(
@@ -907,6 +915,21 @@ pub fn choose(
     }
     cx.place.keep_review(&review)?;
     Ok(super::review_answer(&review, &cx.place.journal(named.key)?))
+}
+
+/// A delayed checkbox or copy action must never switch the reviewed drive.
+/// A caller choosing by path before the first review can still name a drive.
+pub(crate) fn check_account(place: &Place, named: &Source, account: &str) -> Result<()> {
+    match place.field::<String>(named.key, ACCOUNT)? {
+        Some(current) if current != account => {
+            bail!(
+                "The drive changed. Review {} again before choosing or copying files.",
+                named.title
+            )
+        }
+        Some(_) => Ok(()),
+        None => keep_account(place, named, account),
+    }
 }
 
 /// Read `named` as the connected account `account` from now on.
