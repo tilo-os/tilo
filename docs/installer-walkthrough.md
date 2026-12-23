@@ -15,7 +15,11 @@ contract to the website only after the matching artifacts pass promotion.
 
 ## Before downloading
 
-Back up the computer. For a Windows dual boot, save the BitLocker recovery key,
+Back up the computer. If this is your only signed-in Tilo device,
+[save your identity backup](#keep-your-workspace) on a separate drive.
+You’ll need it to reopen your workspaces after erasing this computer.
+
+For a Windows dual boot, save the BitLocker recovery key,
 turn off Fast Startup, and use Windows Disk Management to shrink Windows. Leave
 at least **35 GiB unallocated** in one region. Tilo creates a 2 GiB EFI System
 Partition, a 1 GiB boot partition and an encrypted root of at least 32 GiB. It intentionally does not
@@ -240,9 +244,9 @@ native packages.
 
 ### Keep your workspace
 
-If you see **Keep your workspace** in Imager, you can choose **Later** and
-set up your identity after installation. If this is your only signed-in
-device, save an identity backup before erasing it, even if you choose **Later**.
+On **Your Tilo identity**, choose **Later** to set up your identity after
+installation. If you want to bring files or connect accounts now, choose
+one of these options.
 
 - **Sign in** if you already use Tilo. On a signed-in device, open
   **Settings → Devices and access → Add a device**. Enter the code on
@@ -252,7 +256,8 @@ device, save an identity backup before erasing it, even if you choose **Later**.
   will see and choose **Create my identity**. The new identity stays
   on the current system. **Back it up before writing the drive.**
 
-Choose **Back up your identity**, then **Back up** in **Devices and access**.
+On **Keep your workspace**, choose **Back up your identity**. You can also
+open **Settings** directly. In **Devices and access**, choose **Back up**.
 Save the encrypted file on a different drive you can reach after installation.
 Keep the passphrase separately and wait for Tilo to verify the file.
 The backup restores access to your workspaces. Make a separate copy of
