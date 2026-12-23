@@ -2624,7 +2624,13 @@ impl TextRenderer {
 
     /// A filename can have no word breaks at all. Use the available line
     /// before eliding, preferring a field boundary near the end of the line.
-    fn path_prefix(&mut self, word: &str, width: f32, style: &TextStyle) -> usize {
+    fn path_prefix(
+        &mut self,
+        word: &str,
+        width: f32,
+        style: &TextStyle,
+        remaining: usize,
+    ) -> usize {
         let cuts: Vec<_> = crate::text_break::grapheme_indices(word)
             .map(|(start, cluster)| start + cluster.len())
             .collect();
@@ -2644,7 +2650,19 @@ impl TextRenderer {
             .rfind(|&at| crate::text_break::filename_boundary(word, at))
             .filter(|&at| {
                 let tail = word.get(at..).unwrap_or_default();
-                self.measure_style_cold(tail, None, style).0 <= width
+                let mut fits = |part: &str| self.measure_style_cold(part, None, style).0 <= width;
+                if fits(tail) {
+                    return true;
+                }
+                // Look ahead one field. Spend an extra line only when both
+                // parts fit without dropping any of the filename.
+                remaining >= 3
+                    && cuts
+                        .iter()
+                        .copied()
+                        .find(|&next| next > at && crate::text_break::filename_boundary(word, next))
+                        .and_then(|next| tail.split_at_checked(next - at))
+                        .is_some_and(|(field, suffix)| fits(field) && fits(suffix))
             })
             .unwrap_or(end)
     }
@@ -2698,7 +2716,13 @@ impl TextRenderer {
                 if (end > start || path) && self.measure_style(candidate, None, style).0 > max_width
                 {
                     if end == start {
-                        end = start + self.path_prefix(candidate, max_width, style);
+                        end = start
+                            + self.path_prefix(
+                                candidate,
+                                max_width,
+                                style,
+                                limit.saturating_sub(lines.len()),
+                            );
                     }
                     break;
                 }
@@ -4952,6 +4976,10 @@ mod tests {
             assert_eq!(tr.elide_path("a.txt", width, &style), "a.txt");
             assert!(tr.elide_path(name, 0.0, &style).is_empty());
 
+            let parts = ["Workshop", "Directions", "2026.txt"];
+            let width = parts.iter().map(|part| tr.measure_style(part, None, &style).0)
+                .fold(0.0, f32::max) + 1.0;
+            assert_eq!(tr.clamp_path(&parts.concat(), width, 3, &style), parts);
             let file = "Workshop_directions_2026.txt";
             let width = tr.measure_style("Workshop_directions_", None, &style).0 + 1.0;
             let lines = tr.clamp_path(file, width, 2, &style);

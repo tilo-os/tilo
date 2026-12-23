@@ -353,6 +353,7 @@ pub(crate) fn filename_boundary(name: &str, at: usize) -> bool {
         return false;
     };
     left.ends_with('_')
+        || (left.ends_with(char::is_alphabetic) && right.starts_with(char::is_numeric))
         || (left.ends_with(char::is_lowercase) && right.starts_with(char::is_uppercase))
 }
 

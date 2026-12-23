@@ -2148,12 +2148,19 @@ html, body {
 }
 .w-text.secondary { color: var(--tilo-text-dim); }
 .w-text.numeric { font-variant-numeric: tabular-nums; }
-.w-path-lines {
+.w-path-lines, .w-path-stack {
   & > .w-path { flex-grow: 1; }
   display: flex;
   flex-wrap: wrap;
   & > span { flex: none; max-width: 100%; }
   & > span:first-child { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+}
+.w-path-stack > span:first-child {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: calc(var(--lines) - 1);
 }
 .w-path { display: flex; min-width: 0; white-space: nowrap; }
 .w-path > span { overflow: hidden; text-overflow: ellipsis; }

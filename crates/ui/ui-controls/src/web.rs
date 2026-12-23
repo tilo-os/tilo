@@ -319,8 +319,13 @@ impl WebRender for Text {
         if props.secret {
             let dots = "•".repeat(props.value.chars().count().clamp(6, 16));
             out.push_str(&dots);
-        } else if props.path && props.lines == Some(2) {
-            out.push_str(&tilo_ui_base::page_css::wrapping_path_label(&props.value));
+        } else if props.path
+            && let Some(lines) = props.lines.filter(|n| *n > 1)
+        {
+            out.push_str(&tilo_ui_base::page_css::file_label(
+                &props.value,
+                usize::try_from(lines).unwrap_or(2),
+            ));
         } else if props.path
             && (props.lines == Some(1) || (props.lines.is_none() && props.truncate))
         {

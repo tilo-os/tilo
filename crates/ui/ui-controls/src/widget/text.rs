@@ -1152,6 +1152,27 @@ impl Widget for Text {
                 reason = "a text elides at a handful of lines, exact in f32"
             )]
             let clamp = lines as f32 * self.style.line_height_px_at(text_renderer.text_scale());
+            // A field break in a filename can use more lines than ordinary
+            // word wrapping. Reserve the same rows the painter will use.
+            if self.path
+                && lines >= 3
+                && h < clamp
+                && let Some(limit) = max_w.filter(|width| *width > 0.0)
+            {
+                let rows = text_renderer.clamp_path(
+                    &self.resolved_label(),
+                    limit + 1.0,
+                    lines,
+                    &self.style,
+                );
+                #[allow(
+                    clippy::cast_precision_loss,
+                    reason = "bounded by the label line count"
+                )]
+                let height =
+                    rows.len() as f32 * self.style.line_height_px_at(text_renderer.text_scale());
+                h = h.max(height);
+            }
             let width = if self.truncate
                 && known_dimensions.width.is_none()
                 && matches!(available_space.width, taffy::AvailableSpace::MinContent)

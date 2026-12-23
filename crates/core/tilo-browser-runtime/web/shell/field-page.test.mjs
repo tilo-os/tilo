@@ -8317,6 +8317,26 @@ test('two-line filenames keep the first line whole and the suffix visible throug
   await tab.waitFor('fitsName(list.firstElementChild)', {timeout:4000});
 });
 
+test('three-line file cards keep the extension visible when the stem overflows', async t => {
+  const {tab, css} = await assistantReadingFixture(t);
+  const stem = 'WorkshopDirections'.repeat(5);
+  await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    document.body.innerHTML = '<div class="w-text multiline path" style="width:100px;--lines:3;font:14px/20px monospace">' +
+      '<span class="w-path-stack"><span>${stem}</span>' +
+      '<span class="w-path"><span>2026</span><span>.txt</span></span></span></div>';
+    window.label = document.querySelector('.w-text');
+    window.ext = label.querySelector('.w-path > :last-child');
+  })()`);
+  assert.equal(await tab.evaluate('label.textContent'), stem + '2026.txt');
+  assert.equal(await tab.evaluate('label.offsetHeight'), 60);
+  assert.ok(await tab.evaluate(`ext.scrollWidth <= ext.clientWidth &&
+    ext.getBoundingClientRect().bottom <= label.getBoundingClientRect().bottom &&
+    ext.getBoundingClientRect().right <= label.getBoundingClientRect().right`));
+  await tab.evaluate("label.style.width = '1000px'");
+  assert.equal(await tab.evaluate('label.offsetHeight'), 20);
+});
+
 test('a book keeps its jacket until a cover loads and returns to it on a failed replacement', async t => {
   const {tab, css} = await assistantReadingFixture(t);
   await tab.evaluate(`(async () => {

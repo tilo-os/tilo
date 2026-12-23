@@ -149,7 +149,7 @@ pub fn write_property(out: &mut String, label: &str, value: &str, copyable: bool
 /// the extension visible. Both pieces remain in reading and copy order.
 #[must_use]
 pub fn path_label(text: &str) -> String {
-    file_label(text, false)
+    file_label(text, 1)
 }
 
 /// Offer a second line at a natural break near the middle of the stem.
@@ -157,30 +157,34 @@ pub fn path_label(text: &str) -> String {
 /// keeps the suffix beside the stem, even when the row must elide it.
 #[must_use]
 pub fn wrapping_path_label(text: &str) -> String {
-    file_label(text, true)
+    file_label(text, 2)
 }
 
-fn file_label(text: &str, wrap: bool) -> String {
+/// Reserve the final row of a wrapped filename for its tail and extension.
+#[must_use]
+pub fn file_label(text: &str, lines: usize) -> String {
     let Some((stem, ext)) = text.rsplit_once('.') else {
         return escape(text);
     };
     if stem.is_empty() || ext.is_empty() || ext.contains(['/', '\\']) {
         return escape(text);
     }
-    let (prefix, rest) = if wrap {
+    let (prefix, rest) = if lines > 1 {
+        let target = text.len() - text.len().div_ceil(lines);
+        let word_target = if lines == 2 { stem.len() / 2 } else { target };
         crate::text_break::line_break_opportunities(text)
             .map(|(offset, _)| offset)
             .filter(|&offset| offset > 0 && offset < stem.len())
             // The suffix has its own reserved space. Keep the first half
             // short enough to avoid cutting both lines on a narrow card.
-            .min_by_key(|offset| offset.abs_diff(stem.len() / 2))
+            .min_by_key(|offset| offset.abs_diff(word_target))
             .or_else(|| {
                 // A camera or export name can be one long word. Keep
                 // the split near the middle even for an unbroken stem.
                 crate::text_break::grapheme_indices(stem)
                     .filter(|(offset, _)| *offset > 0)
                     .min_by_key(|(offset, _)| {
-                        let distance = offset.abs_diff(text.len() / 2);
+                        let distance = offset.abs_diff(target);
                         let field = crate::text_break::filename_boundary(stem, *offset);
                         distance + if field { 0 } else { text.len() / 6 }
                     })
@@ -198,6 +202,20 @@ fn file_label(text: &str, wrap: bool) -> String {
     );
     if prefix.is_empty() {
         return path;
+    }
+    if lines > 2 {
+        // A break opportunity adds no characters to the copied filename.
+        let mut fields = String::new();
+        let mut start = 0;
+        for (at, _) in crate::text_break::grapheme_indices(prefix) {
+            if crate::text_break::filename_boundary(prefix, at) {
+                fields.push_str(&escape(prefix.get(start..at).unwrap_or_default()));
+                fields.push_str("<wbr>");
+                start = at;
+            }
+        }
+        fields.push_str(&escape(prefix.get(start..).unwrap_or_default()));
+        return format!(r#"<span class="w-path-stack"><span>{fields}</span>{path}</span>"#);
     }
     format!(
         r#"<span class="w-path-lines"><span>{}</span>{path}</span>"#,

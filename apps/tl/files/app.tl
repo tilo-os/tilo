@@ -4958,7 +4958,7 @@ view entry_card(s: Session, e: Entry) {
             e.name,
             path: true,
             role: .label,
-            lines: if s.zoom == 0 { 1 } else { 2 },
+            lines: if s.zoom == 0 { 1 } else if space.compact { 3 } else { 2 },
             truncate,
             fill,
         )
