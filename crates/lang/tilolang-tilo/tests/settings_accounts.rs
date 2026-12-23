@@ -548,13 +548,10 @@ fn signing_in_again_waits_where_the_person_sees_it() {
 
 fn migration_page(scenario: &str) -> (Host, Signing, ViewInstance) {
     use crate::common::ada;
-    use crate::fixtures::{compiled_package, fleet_published};
     use tilolang_runtime::InvokeOutcome;
 
-    let app = compiled_package("migrate", fleet_published());
     let host = Host::new(ada(), || None).unwrap();
-    host.load_compiled(&app).unwrap();
-    tilolang_tilo::platform::load(host.runtime(), &app.meta.uses);
+    let app = crate::fixtures::load_migrations(&host);
     publish_accounts(&host, &json!([]));
     let service = Signing::default();
     host.runtime().set_foreign_invoker(service.clone());
@@ -585,6 +582,59 @@ fn migration_page(scenario: &str) -> (Host, Signing, ViewInstance) {
     view.poll_patches().unwrap();
 
     (host, service, view)
+}
+
+#[test]
+fn migration_receipts_open_the_matching_browser_library() {
+    use crate::common::ada;
+    use crate::fixtures::action_id;
+    use tilolang_runtime::{InvokeOutcome, ViewEvent};
+
+    for (scenario, row, import) in [
+        (
+            "browsers signed in to accounts",
+            "Bookmarks",
+            "import_bookmarks",
+        ),
+        (
+            "A profile from an old drive",
+            "Pages visited",
+            "import_history",
+        ),
+    ] {
+        let (host, service, mut view) = migration_page(scenario);
+        let browser = host.package("so.tilo.browser").unwrap();
+        let root = host.root_of("so.tilo.browser").unwrap();
+        let rt = host.runtime();
+        let action = action_id(&browser.meta, import);
+        let bundle = Value::text(r#"[{"url":"https://example.org/guide","title":"My guide"}]"#);
+        let args = vec![Value::resource(&root), bundle];
+        assert!(matches!(
+            rt.invoke_action(&ada(), (action.as_str(), args)).unwrap(),
+            InvokeOutcome::Done(_)
+        ));
+
+        let key = control(&view, "ui.ListRow", "title", row);
+        view.fire(&key, "activate").unwrap();
+        let events = view.poll_events();
+        let [
+            ViewEvent::Open {
+                target,
+                view: Some(id),
+                ..
+            },
+        ] = events.as_slice()
+        else {
+            panic!("{events:?}");
+        };
+        let mut library = rt
+            .open_view(&ada(), id, vec![Value::resource(target)])
+            .unwrap();
+        library.set_lazy_rows(false).unwrap();
+        library.poll_patches().unwrap();
+        control(&library, "ui.ListRow", "title", "My guide");
+        assert!(service.calls().is_empty());
+    }
 }
 
 #[test]

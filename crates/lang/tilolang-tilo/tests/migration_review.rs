@@ -1,16 +1,14 @@
 //! The device reports a new review to the same migration page, even after an import.
 
 use crate::common::ada;
-use crate::fixtures::{Replica, Workspace, compiled_package, fleet_published, texts_of};
+use crate::fixtures::{Replica, Workspace, load_migrations, texts_of};
 use tilolang_runtime::{InvokeOutcome, Value};
 
 const APP: &str = "so.tilo.migrate";
 
 fn migrations() -> Replica {
     let (device, _) = Replica::new("ada", Workspace::new(), &[]);
-    let app = compiled_package("migrate", fleet_published());
-    device.host.load_compiled(&app).unwrap();
-    tilolang_tilo::platform::load(device.host.runtime(), &app.meta.uses);
+    load_migrations(&device.host);
     device
 }
 

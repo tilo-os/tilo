@@ -220,6 +220,16 @@ pub(crate) fn load_packages(host: &Host, packages: &[(&str, &str)]) -> Vec<Packa
         .collect()
 }
 
+/// Migration receipts open Browser's saved data in the same workspace.
+pub(crate) fn load_migrations(host: &Host) -> Package {
+    let mut imports = fleet_published().clone();
+    imports.extend(load_packages(host, BROWSER_SET).into_iter().map(|p| p.meta));
+    let app = compiled_package("migrate", &imports);
+    let installed = host.load_compiled(&app).unwrap();
+    tilolang_tilo::platform::load(host.runtime(), &app.meta.uses);
+    installed
+}
+
 /// Load `source` (`ids`) into `host` as an app's fixture loads it: compiled against
 /// [`imports_for`], the platform's packages, the fleet's packages it `use`s, and what the host
 /// already holds.
