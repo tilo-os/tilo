@@ -14484,10 +14484,14 @@ test('a dialog keeps key entry reachable above the keyboard and returns to the c
         '<h2 class="w-modal-title">Connect</h2><div class="w-modal-body">' +
         '<div class="w-swapped" data-k="steps" data-swap="' + (editing ? 'key' : 'providers') + '">' +
         '<div class="w-col">' + (editing ? form : rows) + '</div></div></div>' +
-        '<div class="w-modal-actions"><button class="w-btn secondary">Close</button></div></div></div>'});
+        '<div class="w-modal-actions"><button class="w-btn secondary" data-a="fire" data-ev="act_secondary" data-k="panel">Close</button></div></div></div>'});
     }
     export function web_open_app() { return view(); }
     export function web_act(_, raw) {
+      if (JSON.parse(raw).event === 'act_secondary') {
+        window.closedSheets++;
+        return JSON.stringify({ok:true,handle:1,body:'<p>Closed</p>'});
+      }
       editing = JSON.parse(raw).key === 'Five';
       if (!editing) visits++;
       return view();
@@ -14500,6 +14504,7 @@ test('a dialog keeps key entry reachable above the keyboard and returns to the c
     const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
     await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
       appDir:'apps/tl/assistant',appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    window.closedSheets = 0;
     window.openStep = key => pane.surface.querySelector('[data-k="' + key + '"]').click();
     window.visible = el => {
       const bounds = el.getBoundingClientRect(), body = el.closest('.w-modal-body').getBoundingClientRect();
@@ -14516,6 +14521,29 @@ test('a dialog keeps key entry reachable above the keyboard and returns to the c
   await tab.evaluate("openStep('Five'); openStep('back')");
   assert.equal(await tab.evaluate("document.activeElement.className"), 'w-modal-title');
   assert.equal(await tab.evaluate("document.querySelector('.w-modal-body').scrollTop"), 0);
+
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:390,height:600,deviceScaleFactor:1,mobile:false});
+  await tab.evaluate(`(()=>{
+    window.sheet = document.querySelector('.w-modal');
+    window.topEdge = () => sheet.getBoundingClientRect().top;
+    window.start = topEdge();
+  })()`);
+  const y = await tab.evaluate('start + 10');
+  const touch = (type, distance) => tab.send('Input.dispatchTouchEvent',{type,
+    touchPoints:distance == null ? [] : [{id:1,x:195,y:y+distance}]});
+  await touch('touchStart',0);
+  await touch('touchMove',24);
+  await touch('touchMove',80);
+  await tab.waitFor('topEdge() > start + 55',{timeout:3000});
+  await touch('touchCancel');
+  await tab.waitFor('topEdge() === start',{timeout:3000});
+  assert.equal(await tab.evaluate('closedSheets'),0);
+  await touch('touchStart',0);
+  await touch('touchMove',30);
+  await touch('touchMove',210);
+  await touch('touchEnd');
+  await tab.waitFor('!sheet.isConnected',{timeout:3000});
+  assert.equal(await tab.evaluate('closedSheets'),1);
 });
 
 test('banner stacks respect their corner, motion settings and gaps between cards', async t => {

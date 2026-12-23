@@ -5757,7 +5757,7 @@ button.w-stat-tile:active { background: var(--tilo-press); }
 .w-modal-backdrop {
   position: fixed;
   inset: 0;
-  background: var(--tilo-scrim, rgb(0 0 0 / 45%));
+  background: color-mix(in srgb, var(--tilo-scrim, rgb(0 0 0 / 45%)) var(--scrim-strength, 100%), transparent);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -5881,6 +5881,34 @@ button.w-stat-tile:active { background: var(--tilo-press); }
   }
 }
 @container dialog-frame (max-width: 520px) {
+  /* Only a picker with a single way out can be pulled down. Leave
+     scrolling to the body and never offer this on a credential form. */
+  .w-modal:has(.w-swapped .w-list-row.interactive):has(> .w-modal-actions > button.secondary[data-ev="act_secondary"]:only-child):not(:has(input, textarea, [contenteditable])) {
+    position: relative;
+    & > .w-modal-title {
+      --pull-sheet: 1;
+      touch-action: pinch-zoom;
+      user-select: none;
+      &::before {
+        content: "";
+        position: absolute;
+        inset: 0 0 auto;
+        height: 20px;
+      }
+      &::after {
+        content: "";
+        position: absolute;
+        top: 8px;
+        left: calc(50% - 18px);
+        width: 36px;
+        height: 4px;
+        border-radius: 2px;
+        background: var(--tilo-text-dim);
+        opacity: .6;
+      }
+    }
+    @container dialog-frame (max-height: 380px) { padding-top: 20px; }
+  }
   .w-modal {
     align-self: flex-end;
     max-width: 100%;

@@ -10590,27 +10590,36 @@ export function mountTilolangApp({
     const controller = new AbortController();
     const on = (type, handler) => shell.addEventListener(type, handler, {signal:controller.signal});
     const trailing = panel.classList.contains('w-nav-inspector');
-    const sheet = trailing && panel.dataset.placement === 'sheet';
-    let drag;
+    const picker = panel.classList.contains('w-modal');
+    const sheet = picker || (trailing && panel.dataset.placement === 'sheet');
+    const capture = picker ? panel : shell;
+    let drag, leaving;
+    function pickerTitle() {
+      const title = panel.querySelector(':scope > .w-modal-title');
+      return title && getComputedStyle(title).getPropertyValue('--pull-sheet') ? title : null;
+    }
     function refresh() {
       if (!drag?.extent) return;
       panel.style.transition = backdrop.style.transition = 'none';
       const offset = drag.sign * drag.progress * 100;
       panel.style.translate = sheet ? `0 ${offset}%` : `${offset}% 0`;
-      backdrop.style.opacity = String(1 - drag.progress);
+      // A dialog lives inside its scrim. Fade only its background.
+      if (picker) backdrop.style.setProperty('--scrim-strength', `${100 - offset}%`);
+      else backdrop.style.opacity = String(1 - drag.progress);
     }
     function reset() {
       if (drag?.extent) {
         panel.style.removeProperty('translate');
-        backdrop.style.removeProperty('opacity');
+        backdrop.style.removeProperty(picker ? '--scrim-strength' : 'opacity');
         panel.style.removeProperty('transition');
         backdrop.style.removeProperty('transition');
       }
       drag = null;
     }
     on('pointerdown', e => {
-      if (e.pointerType !== 'touch') return;
+      if (e.pointerType !== 'touch' || leaving) return;
       reset();
+      if (picker && e.target !== pickerTitle()) return;
       if (!e.isPrimary || !(panel.contains(e.target) || e.target === backdrop) ||
           e.target.closest('input,textarea,select,[contenteditable],[role="slider"],[draggable="true"]')) return;
       // A preview can scroll in both directions. Only its handle and
@@ -10626,8 +10635,8 @@ export function mountTilolangApp({
         const across = Math.abs(sheet ? e.clientX - drag.x : e.clientY - drag.y);
         if (Math.max(Math.abs(travel), across) < 8) return;
         if (travel <= across) return reset();
-        // Capture on the shell so releasing over a chat cannot activate it.
-        shell.setPointerCapture(e.pointerId);
+        // Keep release off rows and the click-to-dismiss backdrop.
+        capture.setPointerCapture(e.pointerId);
         const rect = panel.getBoundingClientRect();
         const bounds = shell.getBoundingClientRect();
         drag.extent = sheet ? rect.height : rect.width;
@@ -10642,13 +10651,29 @@ export function mountTilolangApp({
       const flick = drag.distance > 40 && drag.distance > (e.timeStamp - drag.time) * 0.65;
       const close = drag.progress >= 0.4 || flick;
       reset();
-      if (close) dismiss();
+      if (!close) return;
+      if (!picker) return dismiss();
+      // Finish the pull using the same motion as entry. A replacement
+      // step or a resize must never dismiss the next dialog.
+      const title = pickerTitle();
+      if (!title) return;
+      panel.style.translate = '0 100%';
+      backdrop.style.setProperty('--scrim-strength', '0%');
+      leaving = panel.getAnimations().find(a => a.transitionProperty === 'translate');
+      const finish = accepted => {
+        leaving = null;
+        panel.style.removeProperty('translate');
+        backdrop.style.removeProperty('--scrim-strength');
+        if (accepted && !controller.signal.aborted && title === pickerTitle()) dismiss();
+      };
+      if (leaving) leaving.finished.then(() => finish(true), () => finish(false));
+      else finish(true);
     });
     on('pointercancel', e => { if (drag?.id === e.pointerId) reset(); });
     on('lostpointercapture', e => {
-      if (e.target === shell && drag?.id === e.pointerId) reset();
+      if (e.target === capture && drag?.id === e.pointerId) reset();
     });
-    return {refresh, dispose() { controller.abort(); reset(); }};
+    return {refresh, dispose() { controller.abort(); leaving?.cancel(); reset(); }};
   }
 
   let drawer = null;
@@ -10656,7 +10681,7 @@ export function mountTilolangApp({
   const focusable = 'button:enabled, summary, [href], input:enabled, select:enabled, textarea:enabled, [tabindex]:not([tabindex="-1"])';
   // Keep modality local to this app. The shell still owns its rail and launcher.
   // WebWindow paints the app, then a form, then a confirmation, in that order.
-  let modal = null;
+  let modal = null, pickerSwipe = null;
   const origins = new WeakMap();
   const stepChoices = new WeakMap();
   const blocked = [];
@@ -10696,6 +10721,7 @@ export function mountTilolangApp({
 
   function beforeModalPaint(active, gesture) {
     const previous = modal;
+    const pickerStep = previous?.querySelector('.w-swapped')?.dataset.swap;
     const owned = previous?.contains(active) || previous?.contains(gesture);
     // WebKit can leave focus on the body when a button is clicked.
     const trigger = gesture ?? active;
@@ -10712,6 +10738,14 @@ export function mountTilolangApp({
     blocked.length = 0;
     return () => {
       modal = visibleModal();
+      if (previous !== modal || pickerStep !== modal?.querySelector('.w-swapped')?.dataset.swap) {
+        pickerSwipe?.dispose();
+        pickerSwipe = null;
+        if (modal?.matches('.w-modal:has(.w-swapped)')) {
+          const backdrop = modal.parentElement;
+          pickerSwipe = drawerSwipe(backdrop, modal, backdrop, () => dismissModalBackdrop(backdrop));
+        }
+      } else pickerSwipe?.refresh();
       if (modal) {
         if (!origins.has(modal) && opener && !modal.contains(trigger)) origins.set(modal, opener);
         for (let child = modal.parentElement; child !== surface; child = child.parentElement) {
@@ -13390,6 +13424,7 @@ export function mountTilolangApp({
       activity?.dispose();
       historyFeed?.dispose();
       closeDrawer(false);
+      pickerSwipe?.dispose();
       for (const state of following.values()) state.dispose();
       following.clear();
       for (const panel of panels.values()) panel.dispose();
