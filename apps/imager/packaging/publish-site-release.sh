@@ -222,9 +222,12 @@ for asset_key in $(jq -r '.assets | keys[]' "$manifest"); do
   grep -R -Fq -- "href=\"$expected_download\"" "$work/site/dist" \
     || { printf 'landing page does not expose required release asset %s\n' "$asset_key" >&2; exit 1; }
 done
-for command in 'brew install --cask tilo-imager' 'brew install tilo-imager'; do
-  grep -R -Fq -- "$command" "$work/site/dist" \
-    || { printf 'landing page does not expose package-manager command: %s\n' "$command" >&2; exit 1; }
+for kind in formula cask; do
+  for action in trust install; do
+    command="brew $action --$kind $tap_name/tilo-imager"
+    grep -Fq -- ">$command</code>" "$work/site/dist/download/index.html" \
+      || { printf 'download page omits required command: %s\n' "$command" >&2; exit 1; }
+  done
 done
 # A page that installs through a tap prints that tap. Require exactly the tap
 # this promotion updated and refuse any other, so a stale destination in the
