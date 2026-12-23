@@ -36,6 +36,7 @@ struct Pause {
 /// the runs History took back, and where a run is held.
 #[derive(Default)]
 struct Kept {
+    accounts: Mutex<Option<Value>>,
     recorded: Mutex<Recorded>,
     /// What the Migrations app was told of the migration, in order: the action and its
     /// arguments.
@@ -201,6 +202,11 @@ impl Workspace for Shared {
     }
 
     fn read(&mut self, path: &str) -> Result<Value> {
+        if path.starts_with(accounts::person::ACCOUNTS_OWNER)
+            && let Some(accounts) = self.0.accounts.lock().unwrap().as_ref()
+        {
+            return Ok(json!({"fields": {"accounts": accounts}}));
+        }
         self.0.recorded.lock().expect("recorded").read(path)
     }
 
@@ -705,6 +711,27 @@ fn a_step_of_another_device_or_provider_is_unknown() {
     assert!(refused.is_err(), "{refused:?}");
 }
 
+#[test]
+fn reviewing_a_disabled_drive_by_id_stops_before_opening_its_vault() {
+    let (device, migrations) = device();
+    *device.kept.accounts.lock().unwrap() = Some(json!({
+        "offline": { (tilo_resource::collection::VALUE): {
+            "type_id": accounts::cloud_types::NEXTCLOUD,
+            "display_name": "Work",
+            "enabled": false
+        }}
+    }));
+    let result = run(
+        &migrations,
+        "review",
+        json!({"source": "nextcloud", "account": "offline"}),
+    );
+    let InvocationUpdate::Failed { error, .. } = result else {
+        panic!("a disabled drive cannot be reviewed")
+    };
+    assert!(error.message.contains("disabled"), "{error:?}");
+}
+
 /// The key of the item named `name` on the page `page` answered.
 fn key_of(page: &Value, name: &str) -> String {
     page["items"]
@@ -785,6 +812,20 @@ fn a_drive_is_paged_chosen_at_any_depth_and_given_a_destination_through_the_acti
         json!({"source": "nextcloud", "keys": [notes, sea], "only": true}),
     );
     assert_eq!(value(&chosen)["chosen"], json!([notes, sea]));
+
+    // A previous window can still have a checkbox and copy button for another
+    // drive. Neither action may retarget the migration or discard this choice.
+    for action in ["choose", "start"] {
+        let mut args = json!({"source": "nextcloud", "account": "previous-drive"});
+        if action == "choose" {
+            args["items"] = json!([notes]);
+        }
+        let stale = run(&migrations, action, args);
+        let InvocationUpdate::Failed { error, .. } = stale else {
+            panic!("stale {action} should fail")
+        };
+        assert!(error.message.contains("drive changed"), "{error:?}");
+    }
 
     let refused = run(
         &migrations,
