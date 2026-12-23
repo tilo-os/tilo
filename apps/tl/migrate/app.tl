@@ -493,6 +493,7 @@ action connect(g: Migration, url: Text = "", login: Text = "", secret: Text = ""
 /// and the migration follows it there, as `begun`, `landed` and `ended`. The action lasts as long
 /// as the run, and stopping it stops the run.
 action start(g: Migration) (icon: .play, did: "started bringing in") {
+    require g.items.any(x -> x.chosen and x.kind != "browser-profile") "Choose what to bring in first."
     g.started_by = .some(invoker)
     engine.start(source: g.source, account: reviewed_drive(g))
 }
@@ -643,17 +644,28 @@ view migration_page(g: Migration) {
                 and drive_provider(g.source) != ""
                 and g.unavailable == ""
             if not picking_drive and g.state != .complete {
-                text(g.title, role: .title)
-            }
-            if not picking_drive and g.unavailable == "" and g.state != .complete {
-                let destination = if let gov = workspace.access.governance { gov.name } else { "" }
-                row(gap: .related, align: .center, wrap: true) {
-                    text(
-                        if destination == "" {
-                            "This workspace"
-                        } else { "Workspace: {destination}" },
-                    )
-                    ui.Link("settings://workspace", label: "People and access")
+                stack(gap: .related) {
+                    if g.source == "browsers" and g.state == .reviewed {
+                        text("Choose browser data", role: .title)
+                        if g.handle != "" {
+                            text(g.handle, role: .caption, secondary: true)
+                        }
+                    } else {
+                        text(g.title, role: .title)
+                    }
+                    if g.unavailable == "" {
+                        let destination = if let gov = workspace.access.governance {
+                            gov.name
+                        } else { "" }
+                        row(gap: .related, align: .center, wrap: true) {
+                            text(
+                                if destination == "" {
+                                    "This workspace"
+                                } else { "Workspace: {destination}" },
+                            )
+                            ui.Link("settings://workspace", label: "People and access")
+                        }
+                    }
                 }
             }
             if g.state == .offered or switching {
@@ -798,6 +810,7 @@ view source_start(g: Migration, switching: State<Bool>) {
 /// what could not be read, and the runs that brought things in.
 view migration_body(g: Migration) {
     state details: Bool = false
+    let browser_review = g.source == "browsers" and g.state == .reviewed
     stack(gap: .group) {
         if g.state == .complete {
             stack(gap: .related) {
@@ -893,7 +906,7 @@ view migration_body(g: Migration) {
                     }
                 }
             }
-        } else {
+        } else if not browser_review {
             run_status(g)
         }
         if g.refused != "" {
@@ -917,7 +930,10 @@ view migration_body(g: Migration) {
             }
         }
         if g.state != .complete {
-            section("What to bring in") {
+            stack(gap: .related) {
+                if not browser_review {
+                    text("What to bring in", role: .heading)
+                }
                 if g.items.is_empty() {
                     ui.EmptyState(
                         "The review found nothing to bring in",
@@ -940,6 +956,9 @@ view migration_body(g: Migration) {
                     }
                 }
             }
+        }
+        if browser_review {
+            run_status(g)
         }
         if not g.runs.is_empty() and (g.state != .complete or details) {
             section("Runs") {
@@ -1131,20 +1150,22 @@ view account_to_connect(x: Item, editing: State<Option<Item>>) {
 /// Where the run stands: its state, what it brought so far, and why it failed.
 view run_status(g: Migration) {
     stack(gap: .related) {
-        row(gap: .related, wrap: true) {
-            ui.Badge(
-                g.state.label(),
-                tone: if g.state == .failed {
-                    .danger
-                } else if g.state == .running { .info } else { .neutral },
-            )
-            if g.state != .reviewed and g.run_title != "" {
-                text(g.run_title, secondary: true)
+        if g.source != "browsers" or g.state != .reviewed {
+            row(gap: .related, wrap: true) {
+                ui.Badge(
+                    g.state.label(),
+                    tone: if g.state == .failed {
+                        .danger
+                    } else if g.state == .running { .info } else { .neutral },
+                )
+                if g.state != .reviewed and g.run_title != "" {
+                    text(g.run_title, secondary: true)
+                }
             }
-        }
-        let label = source_label(g)
-        if label != "" {
-            text(label, role: .caption, secondary: true)
+            let label = source_label(g)
+            if label != "" {
+                text(label, role: .caption, secondary: true)
+            }
         }
         if g.state == .running {
             ui.ProgressBar(label: "Bringing in")
@@ -1152,13 +1173,26 @@ view run_status(g: Migration) {
                 on press: stop(g)
             }
         } else {
-            row(gap: .related) {
-                if g.items.any(x -> x.chosen) {
+            // Remain visible beside the action even with a collapsed profile.
+            if g.source == "browsers" or g.source == "disk" {
+                if g.items.any(x -> x.chosen and x.kind == "passwords") {
+                    text("Passwords go into the workspace vault.", secondary: true)
+                }
+                if g.items.any(x -> x.chosen and x.kind == "sign-ins") {
+                    text(
+                        "Website sign-ins let people with access open sites as you.",
+                        secondary: true,
+                    )
+                }
+            }
+            row(gap: .related, wrap: true) {
+                if not g.items.is_empty() {
                     ui.Button(
                         if g.state == .stopped {
                             "Resume"
                         } else if g.state == .failed { "Try again" } else { "Bring in" },
                         icon: .play,
+                        role: .primary,
                     ) {
                         on press: start(g)
                     }
@@ -1187,24 +1221,51 @@ view run_status(g: Migration) {
 /// An item of the source as a row: whether it is chosen, what it is, how many things it holds
 /// and what the review says of it.
 view item_row(g: Migration, x: Item) {
-    row(gap: .tight, align: .center) {
-        ui.Checkbox(bind: x.chosen) {
-            on check: choose(g, x, x.chosen)
-        }
-        stack(fill) {
-            text(x.title)
+    if x.kind == "browser-profile" {
+        text(x.title, role: .heading)
+    } else if (g.source == "browsers" or g.source == "disk")
+        and (x.kind == "bookmarks"
+            or x.kind == "history"
+            or x.kind == "passwords"
+            or x.kind == "sign-ins") {
+        stack(gap: .tight) {
+            let category = if x.kind == "bookmarks" {
+                "Bookmarks"
+            } else if x.kind == "history" {
+                "Pages visited"
+            } else if x.kind == "passwords" { "Passwords" } else { "Website sign-ins" }
+            row(gap: .tight, align: .center) {
+                stack(fill) {
+                    ui.Checkbox(bind: x.chosen, label: category) {
+                        on check: choose(g, x, x.chosen)
+                    }
+                }
+                text("{x.count}", secondary: true, numeric: true)
+            }
             if x.note != "" {
                 text(x.note, role: .caption, secondary: true)
             }
         }
-        if drive_provider(g.source) != "" {
-            if x.kind == "folder" {
-                ui.Icon(.folder)
-            } else if x.counts != "" {
-                text(x.counts, role: .caption, secondary: true, numeric: true)
+    } else {
+        row(gap: .tight, align: .center) {
+            ui.Checkbox(bind: x.chosen) {
+                on check: choose(g, x, x.chosen)
             }
-        } else if x.count > 0 {
-            text("{x.count} {x.counts}", role: .caption, secondary: true, numeric: true)
+            stack(fill) {
+                text(x.title)
+                if x.note != "" {
+                    text(x.note, role: .caption, secondary: true)
+                }
+            }
+            if drive_provider(g.source) != "" {
+                if x.kind == "folder" {
+                    ui.Icon(.folder)
+                } else if x.counts != "" {
+                    text(x.counts, role: .caption, secondary: true, numeric: true)
+                }
+            } else if x.count > 0 {
+                text("{x.count} {x.counts}", role: .caption, secondary: true, numeric: true)
+            }
         }
     }
 }

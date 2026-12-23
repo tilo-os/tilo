@@ -717,6 +717,12 @@ file = "apps/tl/migrate/0008-a-cloud-drive.scenario.tl"
 title = "a cloud drive"
 
 [[scenario]]
+name = "migrate/choose-browser-data"
+app = "migrate"
+file = "apps/tl/migrate/0009-choose-browser-data.scenario.tl"
+title = "Choose browser data"
+
+[[scenario]]
 name = "monitor/a-busy-machine"
 app = "monitor"
 file = "apps/tl/monitor/0001-a-busy-machine.scenario.tl"
