@@ -184,6 +184,59 @@ fn setup_help_is_an_editable_unsent_question_before_and_after_connecting() {
 }
 
 #[test]
+fn setup_opens_an_unsent_draft_even_when_a_skill_replaces_the_starter() {
+    use tilo_app_id::assistant::{ROOT, SETUP_HELP};
+    use tilolang_runtime::SourceWords;
+    use tilolang_tilo::naming::resource_id;
+    use tilolang_tilo::surface::package_surfaces;
+
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    models(&ada, true);
+    agents(&ada, true);
+    let _ = ada.call(
+        CHAT_APP,
+        "new_skill",
+        vec![
+            Value::resource(&ada.root(CHAT_APP)),
+            Value::text("Planning"),
+        ],
+    );
+    // A closed app needs to advertise that this action opens a window.
+    let root = ada.host.root_of(ASSISTANT_APP).unwrap();
+    assert_eq!(resource_id(ASSISTANT_APP, &root.id_string()), ROOT);
+    let pkg = ada.host.package(ASSISTANT_APP).unwrap();
+    let surfaces = package_surfaces(&pkg.meta, &SourceWords);
+    assert!(
+        surfaces
+            .iter()
+            .any(|s| s.shows.iter().any(|a| a == SETUP_HELP))
+    );
+
+    let sent = provider_host(&ada);
+    let chat = ada.host.root_of(CHAT_APP).unwrap();
+    let before = ada.read(&chat, "channels");
+    let mut open = window(&ada);
+    assert_shows(&mut open, "Send “Use the Planning skill”");
+    let place = SETUP_HELP.strip_prefix("show-").unwrap();
+    assert!(open.show_place(place).unwrap());
+    open.poll_patches().unwrap();
+    let input = key_of(&open, "ui.RichInput");
+    let Some(Value::Rich(question)) = open.bound_value(&input) else {
+        panic!("expected a setup question");
+    };
+    assert!(question.written_text().contains("add another device"));
+
+    let edited = Value::Rich(RichValue::from_text("Just help me with backups"));
+    open.edit(&input, &edited).unwrap();
+    open.poll_patches().unwrap();
+    assert!(open.show_place(place).unwrap());
+    open.poll_patches().unwrap();
+    assert_eq!(open.bound_value(&input), Some(edited));
+    assert!(sent.calls().is_empty());
+    assert_eq!(ada.read(&chat, "channels"), before);
+}
+
+#[test]
 fn leaving_model_setup_keeps_the_first_question_in_the_same_composer() {
     let ada = workspace(Arc::new(AtomicBool::new(false)));
     models(&ada, false);

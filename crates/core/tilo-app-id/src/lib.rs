@@ -5,6 +5,14 @@ pub mod apps;
 pub mod chat;
 pub mod passwords;
 
+/// Assistant's public entry points for the desktop.
+pub mod assistant {
+    /// Root document, addressed by the stable Assistant id in apps/tl/assistant/app.ids.
+    pub const ROOT: &str = "tl:so.tilo.assistant:root-diz5denw";
+    /// Opens an editable setup question without sending it.
+    pub const SETUP_HELP: &str = "show-setup_help";
+}
+
 /// Console's public entry points for the desktop.
 pub mod console {
     /// Root document, addressed by the stable Window id in apps/tl/console/app.ids.

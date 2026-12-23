@@ -257,7 +257,7 @@ fn then_opens(option: &str) -> Option<Destination> {
     Some(match option {
         "migrate" => Destination::App("so.tilo.migrate"),
         "accounts" => Destination::Accounts,
-        "assistant" => Destination::App("so.tilo.assistant"),
+        "assistant" => Destination::AssistantSetup,
         "store" => Destination::App("so.tilo.store"),
         _ => return None,
     })

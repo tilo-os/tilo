@@ -296,7 +296,18 @@ fn hand_off_opens_account_settings() {
 
 #[test]
 fn hand_off_opens_assistant() {
-    hand_off_to("Get help from Assistant", "assistant");
+    let mut fixture = hand_off_to("Get help from Assistant", "assistant");
+    fixture.until_published(tilo_app_id::apps::ASSISTANT);
+    assert!(fixture.session.shell_refusals().is_empty());
+    assert!(
+        fixture
+            .published(tilo_app_id::apps::ASSISTANT)
+            .iter()
+            .any(|action| {
+                action.address.resource == tilo_app_id::assistant::ROOT
+                    && action.address.action == tilo_app_id::assistant::SETUP_HELP
+            })
+    );
 }
 
 #[test]

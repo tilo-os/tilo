@@ -1830,10 +1830,7 @@ fn a_reopened_tour_offers_destinations_only_on_its_last_page() {
     }
     act(&mut ceremony, OnboardingEffect::choose("assistant"));
     assert!(ceremony.finished());
-    assert_eq!(
-        ceremony.take_then_open(),
-        Some(Destination::App("so.tilo.assistant"))
-    );
+    assert_eq!(ceremony.take_then_open(), Some(Destination::AssistantSetup));
     assert_eq!(ceremony.take_then_open(), None);
 }
 
@@ -1843,7 +1840,7 @@ fn the_hand_off_opens_only_the_chosen_destination_once() {
     for (option, destination) in [
         ("migrate", Destination::App("so.tilo.migrate")),
         ("accounts", Destination::Accounts),
-        ("assistant", Destination::App("so.tilo.assistant")),
+        ("assistant", Destination::AssistantSetup),
         ("store", Destination::App("so.tilo.store")),
     ] {
         let root = TempDir::new().unwrap();
@@ -1878,6 +1875,7 @@ fn the_hand_off_opens_only_the_chosen_destination_once() {
         let app = match destination {
             Destination::App(app) => app,
             Destination::Accounts => "so.tilo.settings",
+            Destination::AssistantSetup => "so.tilo.assistant",
         };
         assert!(
             fleet_catalogue::default_apps().contains(&app),
