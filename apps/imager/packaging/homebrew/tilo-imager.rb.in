@@ -25,7 +25,7 @@ class TiloImager < Formula
   test do
     shot = testpath/"imager.png"
     system bin/"tilo-imager-bin", "--shots", shot, "--scenario", "source", "--viewport", "900x700"
-    assert_predicate shot, :exist?
+    assert_path_exists shot
     assert_operator shot.size, :>, 0
   end
 end

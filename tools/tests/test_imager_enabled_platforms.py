@@ -78,7 +78,8 @@ class InstallerPreflight(unittest.TestCase):
         self.assertNotIn("publish-target-policy-aarch64", jobs)
         nodes = [{"health": "healthy", "caps": {"os": host, "arch": arch,
                   "devices": ["/dev/kvm"], "labels": ["disk-100g"], "vm": host == "linux"}}
-                 for host in ("linux", "macos") for arch in ARCHES]
+                 for host in ("linux", "macos") for arch in ARCHES
+                 if host == "linux" or arch == "aarch64"]
         self.assertFalse(blockers(jobs, nodes, ref, None))
         for node in nodes:
             if node["caps"]["os"] == "macos":

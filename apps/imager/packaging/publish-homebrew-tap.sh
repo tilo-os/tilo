@@ -31,7 +31,7 @@ digest() {
   local name="$1" path
   path="$(find "$assets" -type f -name "$name" -print -quit)"
   [ -n "$path" ] || { printf 'missing release asset %s\n' "$name" >&2; exit 1; }
-  shasum -a 256 "$path" | awk '{print $1}'
+  sha256sum "$path" | awk '{print $1}'
 }
 
 linux_x64="$(digest tilo-imager-linux-x86_64.tar.gz)"
@@ -127,22 +127,6 @@ if grep -REn '@[A-Z0-9_]+@' "$work/tap/Formula" "$work/tap/Casks"; then
   printf 'unresolved Homebrew template placeholder\n' >&2
   exit 1
 fi
-ruby -c "$work/tap/Formula/tilo-imager.rb"
-if [ "$macos_enabled" = 1 ]; then
-  ruby -c "$work/tap/Casks/tilo-imager.rb"
-fi
-# Modern Homebrew audits names, not arbitrary paths. Tap the unpushed local
-# commit under a disposable name so the exact files about to be pushed are
-# audited without depending on stale remote state.
-HOMEBREW_NO_AUTO_UPDATE=1 brew tap tilo/release-audit "$work/tap"
-audit_tapped=1
-HOMEBREW_NO_AUTO_UPDATE=1 brew audit --strict --formula tilo/release-audit/tilo-imager
-if [ "$macos_enabled" = 1 ]; then
-  HOMEBREW_NO_AUTO_UPDATE=1 brew audit --strict --cask tilo/release-audit/tilo-imager
-fi
-HOMEBREW_NO_AUTO_UPDATE=1 brew untap tilo/release-audit >/dev/null
-audit_tapped=0
-
 if [ ! -f "$work/tap/README.md" ]; then
   printf '# Tilo Homebrew tap\n\n```sh\nbrew tap %s %s/%s.git\nbrew install tilo-imager\n```\n' \
     "$tap_name" "$release_server" "$tap_repository" > "$work/tap/README.md"
@@ -153,9 +137,32 @@ fi
 git -C "$work/tap" config user.name "Tilo release automation"
 git -C "$work/tap" config user.email "release-bot@tilo.so"
 git -C "$work/tap" add Formula Casks README.md
-if git -C "$work/tap" diff --cached --quiet; then
+changed=0
+if ! git -C "$work/tap" diff --cached --quiet; then
+  git -C "$work/tap" commit -m "tilo-imager $version"
+  changed=1
+fi
+
+# brew tap clones HEAD. Audit the committed candidate, including on a retry.
+candidate=$(git -C "$work/tap" rev-parse HEAD)
+export HOMEBREW_NO_AUTO_UPDATE=1
+export -n HOMEBREW_TAP_TOKEN
+brew tap tilo/release-audit "$work/tap"
+audit_tapped=1
+audit_dir=$(brew --repository tilo/release-audit)
+[[ $(git -C "$audit_dir" rev-parse HEAD) == "$candidate" ]] ||
+  { echo 'Homebrew checked out a different tap revision' >&2; exit 1; }
+brew trust --formula tilo/release-audit/tilo-imager
+brew audit --strict --arch=all --formula tilo/release-audit/tilo-imager
+if [ "$macos_enabled" = 1 ]; then
+  brew trust --cask tilo/release-audit/tilo-imager
+  brew audit --strict --os=ventura --arch=all --cask tilo/release-audit/tilo-imager
+fi
+brew untap tilo/release-audit >/dev/null
+audit_tapped=0
+if [ "$changed" = 0 ]; then
   printf 'Homebrew tap already contains Tilo Imager %s\n' "$version"
   exit 0
 fi
-git -C "$work/tap" commit -m "tilo-imager $version"
-GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 git -C "$work/tap" push origin HEAD:main
+export HOMEBREW_TAP_TOKEN
+GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 git -C "$work/tap" push origin "$candidate:refs/heads/main"
