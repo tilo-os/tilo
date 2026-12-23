@@ -1157,7 +1157,6 @@ readers = [
   "crates/lang/tilolang-tilo/tests/camera.rs",
   "crates/lang/tilolang-tilo/tests/chip_design.rs",
   "crates/lang/tilolang-tilo/tests/cleanup.rs",
-  "crates/lang/tilolang-tilo/tests/clocks.rs",
   "crates/lang/tilolang-tilo/tests/code_editor.rs",
   "crates/lang/tilolang-tilo/tests/common/mod.rs",
   "crates/lang/tilolang-tilo/tests/console.rs",
