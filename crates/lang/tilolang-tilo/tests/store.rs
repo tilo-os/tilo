@@ -1116,11 +1116,11 @@ mod cases {
             let page = dump(m.page(&local).tree());
             let warning = page.find("Unverified publisher").expect("package warning");
             let access = page.find("What it can do").expect("package permissions");
-            let install = page.find("Install reviewed package").expect("review action");
-            assert!(warning < access && access < install, "{page}");
+            let (before_install, after) = page.split_once("Install reviewed package").expect("review action");
+            assert!(warning < access && access < before_install.len(), "{page}");
             assert_eq!(page.matches("ab12 cd34 ef56 7890").count(), 1, "{page}");
-            assert!(page[..install].contains("ab12 cd34 ef56 7890"), "{page}");
-            assert!(page[install..].contains("Block app"), "{page}");
+            assert!(before_install.contains("ab12 cd34 ef56 7890"), "{page}");
+            assert!(after.contains("Block app"), "{page}");
             assert!(!page.contains("Package verified"), "{page}");
             assert_eq!(m.engine.ops(), ["call:review"], "the file supplies its own details");
 
