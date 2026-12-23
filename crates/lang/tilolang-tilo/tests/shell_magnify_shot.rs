@@ -1231,6 +1231,46 @@ fn pressing_a_magnified_tile_keeps_its_neighbours_and_destination_still() {
 /// Fixed-size docks respond in paint. Check the top of the coloured Files
 /// icon independently of the hit box so a change of tint alone cannot pass.
 #[test]
+fn a_second_click_at_the_same_taskbar_point_restores_the_window() {
+    let previews = tilo_ui_window_widgets::Previews::new();
+    let _host = tilo_ui_window_widgets::window_preview::install(previews.clone());
+    let mut shell = StagedWindow::staged(
+        "the windows preset",
+        (1280, 800),
+        tilo_ui_base::Theme::light().with_reduce_motion(false),
+    );
+    settle(&mut shell);
+    let positions = dock(&shell);
+    let notes = shell
+        .accessible()
+        .into_iter()
+        .find_map(|node| {
+            let r = node.bounds?;
+            (node.name.as_deref() == Some("Notes") && r.y0 > 720.).then_some(r.to_rect())
+        })
+        .unwrap();
+    let p = notes.center();
+    for minimized in [true, false] {
+        shell.harness.click_at(p.x, p.y);
+        shell.exchange();
+        shell.exchange();
+        settle(&mut shell);
+        assert_eq!(positions, dock(&shell), "shortcuts stay under the pointer");
+        let picture = previews.picture("p-0");
+        assert_eq!(picture.is_some(), minimized);
+        if let Some(well) = picture {
+            assert!(notes.contains(well.center()), "{well:?} outside {notes:?}");
+        }
+        let visible = shell
+            .accessible()
+            .into_iter()
+            .filter(|node| node.name.as_deref() == Some("Minimize") && node.bounds.is_some())
+            .count();
+        assert_eq!(visible, if minimized { 1 } else { 2 });
+    }
+}
+
+#[test]
 fn hovering_a_fixed_taskbar_lifts_only_the_artwork() {
     use tilo_ui_base::Theme;
     for (name, theme, reduced) in [

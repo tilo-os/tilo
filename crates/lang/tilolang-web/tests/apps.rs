@@ -3390,6 +3390,33 @@ fn a_docked_strip_only_meets_the_display_opposite_the_dock() {
 }
 
 #[test]
+fn taskbar_shortcut_takes_its_own_window_and_restores_it() {
+    let app = open(
+        &files_json(&app_files()),
+        "apps/tl/shell",
+        r#"{"scenario":"the windows preset","width":1280,"height":800}"#,
+    );
+    let h = handle(&app);
+    let initial = app["body"].as_str().unwrap();
+    let notes = button_with_label(initial, r#"aria-description="Minimize Q3 plan""#);
+    let minimized = fire(h, notes);
+    let body = minimized["body"].as_str().unwrap();
+    assert!(body.contains(r#"data-flight-to="p-0""#));
+    assert!(body.contains(r#"data-keep="tasks""#));
+    assert_eq!(body.matches(r#"data-landing="p-0""#).count(), 1);
+    assert_eq!(
+        body.matches("class=\"w-magnify ").count(),
+        initial.matches("class=\"w-magnify ").count()
+    );
+    let restore = button_with_label(body, r#"aria-description="Restore Q3 plan""#);
+    let restored = fire(h, restore);
+    let body = restored["body"].as_str().unwrap();
+    assert!(!body.contains("data-landing="));
+    assert!(body.contains(r#"data-keep="p-0""#));
+    assert!(tilolang_web::web_close_app(h));
+}
+
+#[test]
 fn taskbar_highlights_only_the_front_app() {
     let files = files_json(&app_files());
     let desktop = open(

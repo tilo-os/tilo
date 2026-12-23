@@ -360,22 +360,45 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
     let front = dock_focus(s)
     // On compact screens the trailing end can be outside the scroll viewport.
     // Put restore targets within reach even when every window is minimized.
-    let held = if s.editing == "" and shown_style() == "so.tilo.shell:desktop" {
+    let minimized = if s.editing == "" and shown_style() == "so.tilo.shell:desktop" {
         minimized_here(layout)
     } else { [] }
-    // On a phone a second target for the same window can push a shortcut
-    // off screen. Keep pins fixed and count only windows without a preview
-    // when building the extra app group. Wide docks keep the app menu.
+    let saved = saved_shortcuts(s, .none)
+    // A centred taskbar shifts by more than half a button when a preview
+    // is appended. Land a lone window in its own slot so the next press
+    // restores it. Leave separate targets for groups and hidden shortcuts.
     let running = if s.dock_running {
-        running_beside(s, if compact_width > 0.0 { held } else { [] })
+        running_beside(s, if compact_width > 0.0 { minimized } else { [] })
     } else { [] }
+    let landings = if s.preset == .windows
+        and across
+        and not access
+        and compact_width == 0.0
+        and s.dock_look == .tiles
+        and not minimized.is_empty() {
+        let keys = saved.filter(i -> i.pinned or s.dock_running).map(i -> i.key)
+            + running.map(i -> i.key)
+        minimized
+            .filter(
+                p -> if let w = shown_window(p) {
+                    not w.elsewhere
+                        and keys.contains(w.app_key)
+                        and not device.windows.all.any(
+                            other -> not other.elsewhere
+                                and other.app_key == w.app_key
+                                and other.key != w.key,
+                        )
+                } else { false },
+            )
+            .map(p -> p.key)
+    } else { [] }
+    let held = minimized.filter(p -> not landings.contains(p.key))
     // An app selected from the desktop can be beyond the visible pins.
     // On a phone, keep the restore group reachable while windows are down.
     let reveal = if s.editing != "" {
         shortcut_reveal(s, .none)
     } else if compact_width > 0.0 and not held.is_empty() { "restore" } else { front }
     let loose = running.len() + held.len()
-    let saved = saved_shortcuts(s, .none)
     let count = saved.filter(i -> i.pinned or s.dock_running).len() + loose
     let pins_split = count > loose and loose > 0
     let windows_split = not running.is_empty() and not held.is_empty()
@@ -518,7 +541,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                                     } else if item.key == "launcher" {
                                         device.show_surface(device.overlays, surface: "launcher")
                                     } else { open_item(s, item.key) }
-                                    dock_tile(s, item, front, preview: shown)
+                                    dock_tile(s, item, front, preview: shown, landings: landings)
                                 }
                             }
                         }
@@ -533,7 +556,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                             }
                         }
                     }
-                    dock_running_tiles(s, running, front, preview: shown)
+                    dock_running_tiles(s, running, front, preview: shown, landings: landings)
                     if compact_width == 0.0 and not held.is_empty() {
                         if restore_divider {
                             dock_grip(s, preview)
@@ -618,7 +641,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                         dock_grip(s, preview, fitted: fitted)
                     }
                     if not running.is_empty() {
-                        dock_running_tiles(s, running, front, preview: shown)
+                        dock_running_tiles(s, running, front, preview: shown, landings: [])
                     }
                     if compact_width == 0.0 and not held.is_empty() {
                         if not fitting and windows_split {
@@ -693,11 +716,17 @@ fn running_item(w: device.Window) -> DockItem {
 /// `ui.DragItem`, which names the document an item stands for: a running app the person never
 /// pinned has one only here, not in the shell's document. Pinning the app puts it in the run,
 /// where it is rearranged.
-view dock_running_tiles(s: Shell, running: List<DockItem>, front: Text, preview: Float) {
+view dock_running_tiles(
+    s: Shell,
+    running: List<DockItem>,
+    front: Text,
+    preview: Float,
+    landings: List<Text>,
+) {
     // Share the parent lane with the pins. A nested row claims the full
     // available width and compresses the pinned icons into half their run.
     for item in running {
-        dock_tile(s, item, front, preview: preview)
+        dock_tile(s, item, front, preview: preview, landings: landings)
     }
 }
 
@@ -761,10 +790,25 @@ fn dock_destination_window(windows: List<device.Window>, front: Text) -> Option<
     windows.find(w -> w.workspace_key == workspace) ?? windows.first()
 }
 
-/// First press returns to the app. A further press visits the next window.
+/// Only a single, visible desktop window toggles. Keep cycling groups
+/// and leave the active tab alone when its neighbours share one frame.
+fn taskbar_toggle(s: Shell, windows: List<device.Window>, front: Text) -> Bool {
+    s.preset == .windows
+        and s.editing == ""
+        and front != ""
+        and windows.len() == 1
+        and windows.first()?.key == .some(front)
+        and shown_style() == "so.tilo.shell:desktop"
+        and front_place(layout) == front
+}
+
 /// Resolve again at activation so a window closed since paint cannot be chosen.
 action open_item(s: Shell, key: Text (label: "App")) {
-    if let w = dock_destination_window(dock_windows(key), dock_focus(s)) {
+    let windows = dock_windows(key)
+    let front = dock_focus(s)
+    if taskbar_toggle(s, windows, front) {
+        minimize_window(s, front)
+    } else if let w = dock_destination_window(windows, front) {
         if let held = s.minimized.find(m -> m.place == w.key) { s.minimized.remove(held) }
         session.focus(window: window(w))
     } else { session.open_app(app: key) }
@@ -857,13 +901,18 @@ view dock_tile(
     preview: Float,
     extra: Option<ExtraDock> = .none,
     folded: Bool = false,
+    landings: List<Text> = [],
 ) {
     let title = dock_item_name(item)
     let windows = dock_windows(item.key)
     let current = windows.find(w -> w.key == front)
     let destination = dock_destination_window(windows, front)
+    let landing = if let w = destination { if landings.contains(w.key) { w.key } }
+    let window_title = if (destination?.title ?? "") != "" {
+        destination?.title ?? title
+    } else { title }
     let peers = if s.editing == "" { dock_peers(windows, destination) } else { 0 }
-    let is_running = item.running or not windows.is_empty()
+    let is_running = landing == .none and (item.running or not windows.is_empty())
     let attention = dock_attention(item, windows)
     let count = dock_count(item)
     let unread = dock_unread(item)
@@ -930,6 +979,8 @@ view dock_tile(
         }
         ui.Magnify(
             active: focused and look == .tiles,
+            destination: landing,
+            preview: if destination?.preview == .some("live") { landing },
             keep: if focused {
                 if s.editing == "" { front } else { shortcut_reveal(s, extra) }
             },
@@ -956,7 +1007,14 @@ view dock_tile(
                 } else { 0 },
                 role: if look == .tiles { .tile } else { .plain },
                 toggled: focused and look != .tiles,
-                description: if s.editing == ""
+                description: if taskbar_toggle(s, windows, front) {
+                    "Minimize {window_title}"
+                } else if s.editing == ""
+                    and s.preset == .windows
+                    and windows.len() == 1
+                    and s.minimized.any(m -> destination?.key == .some(m.place)) {
+                    "Restore {window_title}"
+                } else if s.editing == ""
                     and (not focused or peers > 0)
                     and (destination?.title ?? "") != ""
                     and destination?.title != .some(title) {

@@ -761,6 +761,8 @@ d-lwre5gd7 = Dock-Lauf
     .w-new-needs-attention = { $title }, { $badge } neu, erfordert Aufmerksamkeit
     .w-needs-attention = { $title } erfordert Aufmerksamkeit
     .w-new = { $title }, { $badge } neu
+    .w-minimize = { $window_title } minimieren
+    .w-restore = { $window_title } wiederherstellen
     .w-switch-to = Zu { $value } wechseln
     .w-style-settings = Stileinstellungen
 
@@ -776,6 +778,8 @@ d-fr6w4hgp = Kacheln laufender Apps
     .w-new-needs-attention = { $title }, { $badge } neu, erfordert Aufmerksamkeit
     .w-needs-attention = { $title } erfordert Aufmerksamkeit
     .w-new = { $title }, { $badge } neu
+    .w-minimize = { $window_title } minimieren
+    .w-restore = { $window_title } wiederherstellen
     .w-switch-to = Zu { $value } wechseln
 
 d-dpqvjh2f = Launcher
@@ -3284,6 +3288,8 @@ d-olkebmnk = Zusätzliche Leiste
     .w-new-needs-attention = { $title }, { $badge } neu, erfordert Aufmerksamkeit
     .w-needs-attention = { $title } erfordert Aufmerksamkeit
     .w-new = { $title }, { $badge } neu
+    .w-minimize = { $window_title } minimieren
+    .w-restore = { $window_title } wiederherstellen
     .w-switch-to = Zu { $value } wechseln
     .w-new-window = Neues Fenster
     .w-remove-shortcut = Verknüpfung entfernen
