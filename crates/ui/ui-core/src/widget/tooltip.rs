@@ -816,6 +816,33 @@ struct HoverTarget {
     since: Instant,
 }
 
+/// One spring carries both the text inset and clearance over the
+/// outgoing shortcut. Keep the tip and hit testing on the live button.
+struct CaptionGlide {
+    from: Rect,
+    inset: Vec2,
+    remaining: MotionValue<f64>,
+}
+
+impl CaptionGlide {
+    fn placement(&self, mut face: Rect, side: TooltipSide, now: Instant) -> Rect {
+        // Only ease a retreat. A rising face needs its clearance immediately.
+        let t = self.remaining.get(now).clamp(0., 1.);
+        match side {
+            TooltipSide::DockAbove => face.y0 -= (face.y0 - self.from.y0).max(0.) * t,
+            TooltipSide::DockBelow => face.y1 += (self.from.y1 - face.y1).max(0.) * t,
+            TooltipSide::DockLeft => face.x0 -= (face.x0 - self.from.x0).max(0.) * t,
+            TooltipSide::DockRight => face.x1 += (self.from.x1 - face.x1).max(0.) * t,
+            _ => {}
+        }
+        face
+    }
+
+    fn offset(&self, now: Instant) -> Vec2 {
+        self.inset * self.remaining.get(now)
+    }
+}
+
 /// One controller owned by the runner's `App` — not one tooltip widget per
 /// control — is what makes tooltips work for every widget exposing
 /// [`Widget::tooltip`] with zero per-app
@@ -836,7 +863,7 @@ pub struct TooltipHost {
     acted_on: Option<Rect>,
     crossing: Option<(Rect, Instant)>,
     painted_dock: Option<(Rect, TooltipSide)>,
-    caption_offset: MotionValue<Vec2>,
+    caption: Option<CaptionGlide>,
 }
 
 impl Default for TooltipHost {
@@ -868,7 +895,7 @@ impl TooltipHost {
             acted_on: None,
             crossing: None,
             painted_dock: None,
-            caption_offset: MotionValue::new(Vec2::ZERO),
+            caption: None,
         }
     }
 
@@ -1017,7 +1044,7 @@ impl TooltipHost {
         self.departing = None;
         self.painted_progress = 0.;
         self.painted_dock = None;
-        self.caption_offset.snap(Vec2::ZERO);
+        self.caption = None;
         self.visible = false;
         self.appear.snap(false);
     }
@@ -1030,7 +1057,7 @@ impl TooltipHost {
     ) -> Option<(Rect, Vec2)> {
         if !side.is_dock() {
             if self.painted_dock.take().is_some() {
-                self.caption_offset.snap(Vec2::ZERO);
+                self.caption = None;
             }
             return None;
         }
@@ -1043,21 +1070,33 @@ impl TooltipHost {
             if !same_control(old, anchor) {
                 let from = old.center() - anchor.center();
                 let padding = ChipMetrics::dock(theme);
-                let offset = if !neighbouring(old, anchor) {
-                    Vec2::ZERO
-                } else if side.beside() {
-                    Vec2::new(0., from.y.signum() * padding.pad_y / 3.)
-                } else {
-                    Vec2::new(from.x.signum() * padding.pad_x * 0.4, 0.)
-                };
-                self.caption_offset.snap(offset);
-                self.caption_offset
-                    .set(Vec2::ZERO, ControlChange::magnify(theme.motion()), now);
+                self.caption = neighbouring(old, anchor).then(|| {
+                    let inset = if side.beside() {
+                        Vec2::new(0., from.y.signum() * padding.pad_y / 3.)
+                    } else {
+                        Vec2::new(from.x.signum() * padding.pad_x * 0.4, 0.)
+                    };
+                    let mut remaining = MotionValue::new(1.);
+                    remaining.set(0., ControlChange::magnify(theme.motion()), now);
+                    CaptionGlide {
+                        from: self
+                            .caption
+                            .as_ref()
+                            .map_or(old, |glide| glide.placement(old, side, now)),
+                        inset,
+                        remaining,
+                    }
+                });
             }
         } else {
-            self.caption_offset.snap(Vec2::ZERO);
+            self.caption = None;
         }
-        Some((anchor, self.caption_offset.get(now)))
+        Some((
+            anchor,
+            self.caption
+                .as_ref()
+                .map_or(Vec2::ZERO, |glide| glide.offset(now)),
+        ))
     }
 
     pub fn pose(
@@ -1137,9 +1176,13 @@ impl TooltipHost {
             self.visible()?
         };
         let text = tilo_ui_base::i18n::I18nManager::lookup(label, None);
-        let chip = hover_chip_rect_on(text_renderer, theme, (anchor, side), &text, viewport);
-        let panel = chip_panel(chip, transform);
         let dock = self.dock_caption(anchor, side, theme);
+        let placement = self
+            .caption
+            .as_ref()
+            .map_or(anchor, |glide| glide.placement(anchor, side, frame_now()));
+        let chip = hover_chip_rect_on(text_renderer, theme, (placement, side), &text, viewport);
+        let panel = chip_panel(chip, transform);
         let pose = self.pose(chip, theme.motion());
         if self.departing.is_some() && !pose.is_visible() {
             self.hide();
@@ -1181,7 +1224,11 @@ impl TooltipHost {
     }
 
     pub fn is_moving(&self) -> bool {
-        self.appear.is_moving() || self.caption_offset.is_moving(frame_now())
+        self.appear.is_moving()
+            || self
+                .caption
+                .as_ref()
+                .is_some_and(|glide| glide.remaining.is_moving(frame_now()))
     }
 
     pub fn tick(&mut self, now: Instant) -> bool {
@@ -1288,7 +1335,7 @@ mod host_tests {
                 ).expect("the next name appears on the same frame");
                 assert_eq!(name, label);
                 assert!((chip.center().x - anchor.center().x).abs() < 1.);
-                host.caption_offset.get(frame_now())
+                host.caption.as_ref().map_or(Vec2::ZERO, |glide| glide.offset(frame_now()))
             };
             assert_eq!(hover(&mut host, notes, "Notes", &theme), Vec2::ZERO);
             let entering = hover(&mut host, mail, "Mail", &theme);
@@ -1299,6 +1346,46 @@ mod host_tests {
             theme.reduce_motion = true;
             assert_eq!(hover(&mut host, notes, "Notes", &theme), Vec2::ZERO);
             assert_eq!(hover(&mut host, mail, "Mail", &theme), Vec2::ZERO);
+        }
+
+        phase a_caption_clears_the_receding_face_on_every_dock_edge;
+        {
+            let mut text = TextRenderer::new();
+            let viewport = Rect::new(0., 0., 600., 600.);
+            let now = tilo_process_services::time::now();
+            for (side, raised, next) in [
+                (TooltipSide::DockAbove, Rect::new(200., 440., 296., 536.), Rect::new(308., 452., 380., 524.)),
+                (TooltipSide::DockBelow, Rect::new(200., 64., 296., 160.), Rect::new(308., 76., 380., 148.)),
+                (TooltipSide::DockLeft, Rect::new(440., 200., 536., 296.), Rect::new(452., 308., 524., 380.)),
+                (TooltipSide::DockRight, Rect::new(64., 200., 160., 296.), Rect::new(76., 308., 148., 380.)),
+            ] {
+                let mut host = TooltipHost::new().with_dwell(Duration::ZERO);
+                let theme = Theme::light();
+                let mut paint = |anchor: Rect, name: &str, ms| {
+                    let _frame = tilo_ui_base::motion::pin_frame_at(now + Duration::from_millis(ms));
+                    host.on_dock_pointer(anchor, name.into(), frame_now());
+                    let (label, chip, _, _) = host.paint_shown(
+                        Some((anchor, name.into(), side)), &mut text, &theme,
+                        &mut Scene::new(), Affine::IDENTITY, viewport,
+                    ).unwrap();
+                    assert_eq!(label, name);
+                    if side.beside() {
+                        assert!((chip.center().y - anchor.center().y).abs() < 1.);
+                        if side == TooltipSide::DockLeft { chip.x1 } else { chip.x0 }
+                    } else {
+                        assert!((chip.center().x - anchor.center().x).abs() < 1.);
+                        if side == TooltipSide::DockAbove { chip.y1 } else { chip.y0 }
+                    }
+                };
+                let name = "Messages and conversations";
+                let start = paint(raised, "Mail", 0);
+                assert_eq!(paint(next, name, 500), start, "{side:?}");
+                let midway = paint(next, name, 550);
+                let end = paint(next, name, 1500);
+                assert!((end - start).abs() >= 11.);
+                assert!(midway > start.min(end) && midway < start.max(end), "{side:?}");
+                assert_eq!(paint(raised, "Mail", 1516), start);
+            }
         }
 
         phase leaving_the_dock_and_returning_retraces_the_painted_chip;
