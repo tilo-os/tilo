@@ -484,21 +484,19 @@ t test layout-check                              # every app, and the report ove
 t log layout-check/shell/an-afternoon-of-work    # one check's log
 ```
 
-For a quick visual review, run the same renderer on a single Linux worker and fetch the
-PNGs in one command. This avoids waiting for the other architecture's renderer when the
-ARM workers are busy building images. Use the app and scenario file listed together in
-`tools/layout-check/scenarios.toml`. This example replaces `target/layout-check/preview`.
+For a quick visual review, use the same scenario name without the
+`layout-check/` prefix. The preview uses the x86-64 renderer alone, so it can
+finish while the ARM worker builds images. It saves light and dark captures
+at 320×568 by default. Use `size`, `press`, `locale` or `text_scale` to change
+the preview. For example, inspect the editable question before sending it.
 
 ```bash
-t exec --no-build --on arch=x86_64 --needs layout-check-tool-x86_64 \
-  --needs font-seed --needs test-assets --fetch target/layout-check/preview \
-  -- env TILO_LAYOUT_CHECK_BUILT=1 T_INPUT_SHOTS=true T_INPUT_NAME=preview \
-  T_INPUT_APP=apps/tl/migrate \
-  T_INPUT_SCENARIO_FILE=apps/tl/migrate/0002-browsers-signed-in-to-accounts.scenario.tl \
-  bash tools/ci/layout-check.sh 320x568
+run=$(t test --detach layout-preview --input scene=assistant/an-assistant-window \
+  --input 'press=Help me set up Tilo' | head -n 1)
+t outputs layout-preview --run "$run" --to /tmp/tilo-preview
 ```
 
-Open the light and dark images under `target/layout-check/preview/320x568/`. Follow the
+Open the light and dark images under `/tmp/tilo-preview/target/layout-check/preview/320x568/`. Follow the
 sequence from the first screen through each action. Check that the next step is clear,
 the important wording fits and the controls are easy to reach. A clean report can still
 hide a truncated instruction or a choice buried below the fold.
