@@ -7244,6 +7244,10 @@ test('a continuous dock sweep tracks the face without hit testing every paint', 
   await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
   await settledDock(tab, false);
   await tab.waitFor(`document.querySelector('.w-dock-label')?.textContent === 'App 2'`);
+  await tab.send('Performance.enable');
+  const layouts = async () => (await tab.send('Performance.getMetrics')).result.metrics
+    .find(metric => metric.name === 'LayoutCount').value;
+  const before = await layouts();
   const sweep = await tab.evaluate(`(async () => {
     const button = document.querySelector('.w-drag-run').children[2].querySelector('button');
     const {x,y} = ${JSON.stringify(point)};
@@ -7262,6 +7266,10 @@ test('a continuous dock sweep tracks the face without hit testing every paint', 
         label:document.querySelector('.w-dock-label')?.textContent};
     } finally { delete document.elementFromPoint; }
   })()`);
+  const reflows = await layouts() - before;
+  await tab.send('Performance.disable');
+  // Allow incidental layout on entry, never one per step of the wave.
+  assert.ok(reflows <= 2, 'layouts during twelve pointer steps: ' + reflows);
   assert.ok(sweep.travel > 1, JSON.stringify(sweep));
   assert.equal(sweep.label, 'App 2');
   assert.ok(sweep.reads <= 1, JSON.stringify(sweep));

@@ -8263,19 +8263,23 @@ dialog.w-emoji-pane {
 }
 /* The highlighted shortcut owns the padding beside its face. Extend the
    button's hit area without moving its art, counter or focus ring. When
-   the wave borrows padding, return that space to the adjacent shortcut. */
+   the wave borrows padding, return that space to the adjacent shortcut.
+   Size the transparent hit boxes once. Clipping the borrowed part keeps
+   the moving boundary out of layout on every pointer step. */
 .w-chrome-body .w-magnify.tiled:not([data-landing]) > .w-btn.tile::after {
   content: ""; position: absolute;
-  --reach: calc(var(--space, 4px) * (var(--dock-pack, 0) / (1 + var(--dock-lift, 0)) - 1));
-  inset: calc(-1 * var(--tile-inner, 0px)) var(--reach);
+  --trim: calc(var(--space, 4px) * var(--dock-pack, 0) / (1 + var(--dock-lift, 0)));
+  clip-path: inset(0 var(--trim));
+  inset: calc(-1 * var(--tile-inner, 0px)) calc(-1 * var(--space, 4px));
 }
 .w-chrome-body .w-magnify.tiled:where(.vertical):not([data-landing]) > .w-btn.tile::after {
-  inset: var(--reach) calc(-1 * var(--tile-inner, 0px));
+  clip-path: inset(var(--trim) 0);
+  inset: calc(-1 * var(--space, 4px)) calc(-1 * var(--tile-inner, 0px));
 }
 /* A stretching shelf magnifies the face while the hit padding beside
    it stays at its original size, less any space lent to the wave. */
 .w-scroll[data-wave-room] .w-magnify.tiled:not([data-landing]) > .w-btn.tile::after {
-  --reach: calc(var(--space, 4px) * (var(--dock-pack, 0) - 1) / (1 + var(--dock-lift, 0)));
+  --trim: calc(var(--space, 4px) * (var(--dock-lift, 0) + var(--dock-pack, 0)) / (1 + var(--dock-lift, 0)));
 }
 .w-magnify.vertical { margin-inline: 0; margin-block: calc(var(--half) * var(--lift)); }
 /* Standalone icons use the same optical sizes as IconWidget. Button and
@@ -8590,9 +8594,13 @@ dialog.w-emoji-pane {
   }
   & .w-magnify > button.icon-only::after,
   & .w-scroll[data-wave-room] .w-layer:has(> .w-magnify)::before {
-    --band: calc(var(--edge-band) / var(--edge-zoom, 1) / (1 + var(--dock-lift, 0)));
+    /* Trim the scaled excess so the band stays the same depth on screen. */
+    --band: calc(var(--edge-band) / var(--edge-zoom, 1));
+    --trim-band: calc(var(--band) - var(--band) / (1 + var(--dock-lift, 0)));
   }
   &[data-edge="bottom"] {
+    & .w-magnify > button.icon-only::after,
+    & .w-scroll[data-wave-room] .w-layer:has(> .w-magnify)::before { clip-path: inset(0 var(--trim, 0px) var(--trim-band)); }
     &.rounded .w-scroll[data-wave-room]::before { bottom: calc(-1 * var(--edge-inset, 0px)); }
     & .w-magnify > button.icon-only::after { bottom: var(--outside); }
     & .w-scroll[data-wave-room] .w-layer:has(> .w-magnify)::before {
@@ -8600,6 +8608,8 @@ dialog.w-emoji-pane {
     }
   }
   &[data-edge="top"] {
+    & .w-magnify > button.icon-only::after,
+    & .w-scroll[data-wave-room] .w-layer:has(> .w-magnify)::before { clip-path: inset(var(--trim-band) var(--trim, 0px) 0); }
     &.rounded .w-scroll[data-wave-room]::before { top: calc(-1 * var(--edge-inset, 0px)); }
     & .w-magnify > button.icon-only::after { top: var(--outside); }
     & .w-scroll[data-wave-room] .w-layer:has(> .w-magnify)::before {
@@ -8607,6 +8617,8 @@ dialog.w-emoji-pane {
     }
   }
   &[data-edge="leading"] {
+    & .w-magnify > button.icon-only::after,
+    & .w-scroll[data-wave-room] .w-layer:has(> .w-magnify)::before { clip-path: inset(var(--trim, 0px) 0 var(--trim, 0px) var(--trim-band)); }
     &.rounded .w-scroll[data-wave-room]::before { left: calc(-1 * var(--edge-inset, 0px)); }
     & .w-magnify > button.icon-only::after { left: var(--outside); }
     & .w-scroll[data-wave-room] .w-layer:has(> .w-magnify)::before {
@@ -8614,6 +8626,8 @@ dialog.w-emoji-pane {
     }
   }
   &[data-edge="trailing"] {
+    & .w-magnify > button.icon-only::after,
+    & .w-scroll[data-wave-room] .w-layer:has(> .w-magnify)::before { clip-path: inset(var(--trim, 0px) var(--trim-band) var(--trim, 0px) 0); }
     &.rounded .w-scroll[data-wave-room]::before { right: calc(-1 * var(--edge-inset, 0px)); }
     & .w-magnify > button.icon-only::after { right: var(--outside); }
     & .w-scroll[data-wave-room] .w-layer:has(> .w-magnify)::before {
