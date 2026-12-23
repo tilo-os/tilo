@@ -8321,14 +8321,14 @@ export function mountTilolangApp({
     if (nativeSizing && (documentBody || ta.matches('.w-docked-foot textarea.w-input, ' + composerField)) &&
         !ta.hasAttribute('data-autogrow-max') && !ta.hasAttribute('data-autogrow-min')) return;
     ta.style.height = 'auto';
-    // Docked rich inputs already have a pane-relative CSS maximum.
+    // Both opening and docked drafts have a pane-relative CSS maximum.
     // Keep their full intrinsic height so the draft can expand again on resize.
-    const docked = ta.matches('.w-docked-foot textarea.w-rich-input.w-input');
-    const max = Number(ta.dataset?.autogrowMax) || (documentBody || docked ? Infinity : 180);
+    const draft = ta.matches('.w-docked-foot textarea.w-rich-input.w-input, .w-card-body > textarea.w-rich-input[data-submit]');
+    const max = Number(ta.dataset?.autogrowMax) || (documentBody || draft ? Infinity : 180);
     const min = Number(ta.dataset?.autogrowMin) || 36;
-    // A docked draft uses transparent borders to clip at complete lines.
+    // A draft uses transparent borders to clip at complete lines.
     // scrollHeight omits those insets from the border-box height.
-    const edges = docked ? ta.offsetHeight - ta.clientHeight : 0;
+    const edges = draft ? ta.offsetHeight - ta.clientHeight : 0;
     const next = Math.min(max, Math.max(min, ta.scrollHeight + edges));
     ta.style.height = `${next}px`;
   }

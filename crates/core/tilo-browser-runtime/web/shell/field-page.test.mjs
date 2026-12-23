@@ -1251,6 +1251,20 @@ for (const fallback of [false, true]) {
           document.elementFromPoint(b.left + b.width/2, b.top + b.height/2) === button;
       };
       field.focus();
+      // Opening a long question uses the room above the model controls.
+      // Check both browser sizing and the scripted autogrow fallback.
+      const lines = n => Array.from({length:n}, (_, i) => 'Item ' + i).join('\\n');
+      const write = async n => {
+        field.value = lines(n);
+        field.dispatchEvent(new Event('input', {bubbles:true}));
+        await settle();
+      };
+      await write(9);
+      const fits = visible() && field.clientHeight >= field.scrollHeight - 1;
+      await write(22);
+      const line = parseFloat(getComputedStyle(field).lineHeight);
+      const whole = () => Math.abs(field.clientHeight - Math.round(field.clientHeight / line) * line) <= 1;
+      const capped = visible() && field.scrollHeight > field.clientHeight && whole();
       const question = 'Compare the recent changes in my notes and the release plan. '.repeat(6);
       field.value = question;
       field.setSelectionRange(question.length, question.length);
@@ -1271,10 +1285,10 @@ for (const fallback of [false, true]) {
       pane.style.height = '520px';
       pane.style.width = '560px';
       await settle();
-      return {compact, reading, restored:visible(), focused:document.activeElement === field,
+      return {fits, capped, compact, reading, restored:visible(), focused:document.activeElement === field,
         preserved:field.value === question && field.selectionStart === 15 && field.selectionEnd === 23};
     })()`);
-    assert.deepEqual(result, {compact:true, reading:true, restored:true, focused:true, preserved:true});
+    assert.deepEqual(result, {fits:true, capped:true, compact:true, reading:true, restored:true, focused:true, preserved:true});
     // A first question can fill the space normally used by replies. The
     // greeting yields while the model and submit buttons remain reachable.
     await tab.evaluate(`(() => {

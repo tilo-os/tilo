@@ -901,6 +901,7 @@ html, body {
 }
 /* Count whole lines so scrolling to either end of a long draft
    doesn't leave half a line at the opposite edge. */
+.w-card-body > textarea.w-rich-input[data-submit],
 .w-docked-foot textarea.w-rich-input.w-input {
   --draft-cap: var(--draft-limit, min(180px, 32dvh));
   --draft-edge: 6px;
@@ -1823,7 +1824,18 @@ html, body {
   }
 }
 .w-card-body:has(> textarea.w-rich-input[data-submit]) {
-  & > textarea.w-rich-input { padding: 8px; min-height: var(--draft-min-height, 68px); font-size: 16px; }
+  & > textarea.w-rich-input[data-submit] {
+    --draft-edge: 8px;
+    @container opening-draft (height < 420px) { --draft-edge: 3px; }
+    padding-inline: 8px;
+    min-height: var(--draft-min-height, 68px);
+    font-size: 16px;
+    /* Before the first send, the draft can use the same reading space
+       as a new chat. Leave the greeting and model actions in view. */
+    @container opening-draft (height >= 420px) {
+      --draft-limit: clamp(180px, 100cqh - 272px, 18lh);
+    }
+  }
   & > .w-row > .w-btn {
     border-radius: 999px; min-height: 38px; padding-inline: 14px;
     @media (pointer: coarse) { min-height: 44px; }
@@ -1858,13 +1870,13 @@ html, body {
   }
   .w-card-body > textarea.w-rich-input[data-submit] {
     --draft-min-height: 46px;
-    max-height: min(180px, 42cqh);
+    --draft-limit: min(180px, 42cqh);
   }
 }
 @container opening-draft (height < 260px) {
   /* Short panes start with a text heading instead of the illustrated greeting. */
   :is(.w-empty.inline, .w-row:has(> .role-title:only-child)):has(+ .w-card) { display: none; }
-  .w-card-body > textarea.w-rich-input[data-submit] { max-height: clamp(46px, 100cqh - 100px, 132px); }
+  .w-card-body > textarea.w-rich-input[data-submit] { --draft-limit: clamp(46px, 100cqh - 100px, 132px); }
 }
 /* No suggestions to move above the draft when the keyboard opens.
    Keep the greeting and field together. The greeting gives up space
