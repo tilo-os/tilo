@@ -804,6 +804,10 @@ check_hostname() {
   # The offline runtime includes coreutils. It need not include the separate
   # Fedora hostname package. Read the same kernel name through uname.
   "$vm" type 'uname -n'
+  # During restore a visible Terminal can still be behind the browser.
+  # Do not submit a command until the guest has echoed it at a prompt.
+  wait_app_screen "$name-command" '[$][[:space:]]*uname' 10 1 \
+    || die "Terminal did not echo the hostname command"
   "$vm" keys ret
   wait_app_screen "$name" 'cycle.?tilo' 60 2 \
     || die "desktop terminal did not report the installed hostname"

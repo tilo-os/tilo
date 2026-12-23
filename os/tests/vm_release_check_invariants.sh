@@ -151,6 +151,10 @@ mkdir "$tmp/bin"
       status) echo running ;;
       shot)
         cp "$run/display" "$run/$2.png"
+        # During restore Terminal can still own the keyboard.
+        if grep -qx 'Opening picker' "$run/display"; then
+          printf 'All apps\n' > "$run/display"
+        fi
         # The first frame still has Books selected. The next has Browser.
         if grep -q Bookmarks "$run/display"; then
           printf 'Apps\n00 Browser\n99 Network\n' > "$run/display"
@@ -173,13 +177,14 @@ keys ret|Your first five minutes
 keys ret|Strip 1
 TOUR
   check_browser http://fixture.invalid/ <<'BROWSER'
-keys meta_l-spc|Apps
+keys meta_l-spc|Opening picker
 type browser|Books\nOffice\nBookmarks\nBrowser
 keys ret|Enter a web address or search above.
-keys ctrl-l ctrl-a backspace|
+keys ctrl-l|Enter a web address or search above.
 type http://fixture.invalid/|
 keys ret|Tilo browser offline ready
 BROWSER
+  grep -q 'All apps' "$out/16-app-picker.txt"
   grep -q Network "$out/16-browser-picker.txt"
   grep -q 'Tilo browser offline ready' "$out/18-browser-offline.txt"
 

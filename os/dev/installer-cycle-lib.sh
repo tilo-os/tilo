@@ -246,7 +246,10 @@ sign_in_after_reboot() {
 # category, sometimes with digits where OCR saw the globe icon.
 check_browser() {
   "$vm" keys meta_l-spc
-  sleep 2
+  # Restoring the desktop can delay the picker long enough that a timed
+  # key sequence goes to Terminal. Wait for the unfiltered app list.
+  wait_app_screen 16-app-picker 'All apps|App Store|Authenticator' 20 1 \
+    || die "the app picker did not open"
   "$vm" type browser
   wait_app_screen 16-browser-picker 'Browser[[:space:][:digit:]]+Network' 15 1 \
     || die "the app picker did not show the Browser application"
@@ -255,7 +258,11 @@ check_browser() {
   wait_app_screen 17-browser-open \
     'Address and search|Enter a web address or search above' 30 2 \
     || die "installed Browser did not launch into the desktop session"
-  "$vm" keys ctrl-l ctrl-a backspace
+  # The first paint can still be the window opening. Let the address
+  # shortcut reach the new page before sending the URL over the keyboard.
+  "$vm" keys ctrl-l
+  wait_app_screen 17-browser-address 'Enter a web address or search above' 15 1 \
+    || die "Browser did not finish opening the new page"
   "$vm" type "$1"
   "$vm" keys ret
   # Only the served page can supply this text. A window title cannot pass.
