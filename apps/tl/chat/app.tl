@@ -1027,22 +1027,19 @@ fn unread_of_channel(c: TextChannel) -> Int {
     } else { 0 }
 }
 
-/// Total unread conversations across channels and direct messages.
-fn total_unread(all: Conversations, me: Actor) -> Int {
-    all.channels
-        .flat_map(
-            x -> match x {
-                c: Category => unread_in(c),
-                ch: TextChannel => if not ch.archived and first_unseen(ch) != .none {
-                    [ch]
-                } else { [] },
-                v: VoiceChannel => [],
-                d: Direct => if d.people.contains(me) and first_unseen(d) != .none {
-                    [d]
-                } else { [] },
-            },
-        )
-        .len()
+/// Conversations waiting for the reader, in sidebar order. The sidebar,
+/// the Unread page and embedded cards all count the same conversations.
+fn unread_conversations(all: Conversations, me: Actor) -> List<TextChannel | Direct> {
+    all.channels.flat_map(
+        x -> match x {
+            c: Category => unread_in(c),
+            ch: TextChannel => if not ch.archived and first_unseen(ch) != .none {
+                [ch]
+            } else { [] },
+            v: VoiceChannel => [],
+            d: Direct => if d.people.contains(me) and first_unseen(d) != .none { [d] } else { [] },
+        },
+    )
 }
 
 /// Appends a formatting snippet (such as a code block or quote) into the draft being written.
@@ -2361,18 +2358,7 @@ action start_thread(c: TextChannel | Direct, m: Message, name: Text = m.body.exc
 /// unread message does. A category says nothing itself, so it never stands here; its channels
 /// stand where they are.
 view unread(all: Conversations) {
-    let needing = all.channels.flat_map(
-        x -> match x {
-            c: Category => unread_in(c),
-            ch: TextChannel => if not ch.archived and first_unseen(ch) != .none {
-                [ch]
-            } else { [] },
-            v: VoiceChannel => [],
-            d: Direct => if d.people.contains(invoker) and first_unseen(d) != .none {
-                [d]
-            } else { [] },
-        },
-    )
+    let needing = unread_conversations(all, invoker)
     ui.NavShell(content_kind: .page, title: "Unread") {
         content: {
             if needing.is_empty() {
@@ -2845,7 +2831,7 @@ view sidebar(all: Conversations) {
     // first line of its draft, so a half-written message is found again rather than lost in a
     // composer the person has to remember to open.
     let writing = all.drafts.filter(d -> writes_in(d, invoker))
-    let unread_total = total_unread(all, invoker)
+    let unread_total = unread_conversations(all, invoker).len()
     // Choosing a person makes their conversation and shows it here: the window opens what the
     // action made as a conversation of its own.
     on show(d: Direct): open(d)
@@ -3573,9 +3559,12 @@ view direct(d: Direct) {
     }
 }
 
-/// A channel as another app's page summarizes it: its name, and what it is about.
+/// Preview the latest message while a channel has unread work. An empty
+/// excerpt (for instance an attachment) leaves the topic in its place.
 view channel_summary(c: TextChannel) {
-    row(c.name, secondary: c.topic, icon: .hash)
+    let latest = if first_unseen(c) != .none { c.messages.last() } else { .none }
+    let line = if let m = latest { m.body.excerpt } else { "" }
+    row(c.name, secondary: if line.trim() != "" { line } else { c.topic }, icon: .hash)
 }
 
 /// A channel's pinned messages, as a page of their own: each as it was written, with what came

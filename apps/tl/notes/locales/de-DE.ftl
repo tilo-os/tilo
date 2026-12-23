@@ -509,3 +509,6 @@ d-xbtyf2f5 = Gefilterte Notizen
     .w-pinned-notes = Angepinnte Notizen
     .w-no-archived-notes = Keine archivierten Notizen
     .w-no-pinned-notes = Keine angepinnten Notizen
+
+d-loybbzzy = Angeheftet
+    .w-pinned = Angeheftet

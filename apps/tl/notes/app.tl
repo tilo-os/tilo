@@ -1569,6 +1569,15 @@ fn collection_notes(nb: Notebook, mode: Text) -> List<Note> {
     } else { nb.notes.filter(n -> not n.archived) }
 }
 
+/// Open a pinned collection from a summary card in another app.
+view pinned_notes(nb: Notebook) {
+    ui.NavShell(content_kind: .page, title: meta(nb).title) {
+        content: {
+            filtered_notes(nb, "pinned")
+        }
+    }
+}
+
 /// Notes filtered by Pinned or Archived state.
 view filtered_notes(nb: Notebook, mode: Text) {
     let held = collection_notes(nb, mode)

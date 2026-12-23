@@ -27,15 +27,15 @@ action morning_cleanup(list: todo.Tasks, nb: notes.Notebook) -> Int (
     n
 }
 
-/// Today's window: live summary facts and one card per app, each that app's own place — the tasks
+/// Today's window: one card per app, each that app's own place — the tasks
 /// its Today place holds, the notes Pinned holds, the conversations Chat's Unread place finds —
 /// named as the app names it, with its rows and its count, and opening the app for the rest.
 view today(t: Today) {
     let todos = todo.tasks
     let nb = notes.notebook
     let today_tasks = todos.items.matching(todo.Task.today)
-    let done_count = todos.items.count(x -> x.done)
-    let pinned_notes = nb.notes.matching(notes.Note.pinned)
+    let pinned_notes = notes.collection_notes(nb, "pinned")
+    let chats = chat.conversations
     std.page(t, canvas: true) {
         header: {
             ui.Button("New task", icon: .plus, size: .small) {
@@ -46,22 +46,25 @@ view today(t: Today) {
             }
             button(morning_cleanup(todos, nb)) as morning
         }
-        stack(gap: .section) {
-            ui.Facts {
-                ui.Fact("{today_tasks.len()} due today", icon: .circle_check)
-                if done_count > 0 {
-                    ui.Fact("{done_count} done", icon: .check)
-                }
-                ui.Fact("{pinned_notes.len()} pinned", icon: .pin)
+        grid(min: 22rem) {
+            std.place(todos, todo.Task.today.label, today_tasks) { item ->
+                show(item, row: true)
             }
-            grid(min: 22rem) {
-                std.place(todos, todo.Task.today.label, today_tasks) { item ->
-                    show(item, row: true)
-                }
-                std.place(nb, notes.Note.pinned.label, pinned_notes) { n ->
-                    show(n, row: true)
-                }
-                chat.unread(chat.conversations)
+            std.place(
+                nb,
+                notes.Note.pinned.label,
+                pinned_notes,
+                visit: open(nb, view: notes.pinned_notes),
+            ) { n ->
+                show(n, row: true)
+            }
+            std.place(
+                chats,
+                "Unread",
+                chat.unread_conversations(chats, invoker),
+                visit: open(chats, view: chat.unread),
+            ) { conversation ->
+                show(conversation, row: true)
             }
         }
     }

@@ -93,21 +93,8 @@ mod cases {
             ),
             &[],
         );
-        let notes = build(
-            app_source!(
-                "notes",
-                "0001-a-week-of-notes.scenario.tl",
-                "0002-a-page-from-another-service.scenario.tl",
-                "0003-a-first-note.scenario.tl",
-                "0004-a-nested-note.scenario.tl",
-                "0005-a-note-with-an-embed.scenario.tl",
-                "0006-a-note-with-headings.scenario.tl",
-                "0007-the-notebook-and-a-note-s-outline.scenario.tl",
-                "0008-an-empty-notebook.scenario.tl",
-                "0009-a-checklist.scenario.tl"
-            ),
-            &[&discussion],
-        );
+        let (source, ids) = crate::fixtures::NOTES;
+        let notes = build(("apps/tl/notes", source, ids), &[&discussion]);
         let contacts = app("contacts");
         let todo = build(tasks_source!(), &[&discussion, &notes, &contacts]);
         let chat = build(
@@ -816,6 +803,66 @@ mod cases {
             ),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn today_opens_the_collection_each_card_previews() {
+        let apps = apps();
+        let m = morning(&apps);
+        let note = returned_ref(m.w.call(
+            &apps.notes,
+            "new_note",
+            vec![res(&m.notebook), Value::text("Saturday")],
+        ));
+        m.w.call(&apps.notes, "pin", vec![res(&note)]);
+        for i in 0..6 {
+            let channel = returned_ref(m.w.call(
+                &apps.channels,
+                "new_channel",
+                vec![res(&m.chat), Value::text(format!("team-{i}"))],
+            ));
+            say(
+                &m.w,
+                &apps,
+                &channel,
+                &person("bo"),
+                "Review the new layout",
+            );
+        }
+        let mut view = m.w.view(&apps.today, "today", vec![res(&m.today)]);
+        let cards = of_kind(view.tree(), "ui.Card");
+        assert_eq!(cards.len(), 3);
+        assert_eq!(row_titles(cards[1]), ["Saturday"]);
+        assert_eq!(count_of(cards[2]), Some(6));
+        assert!(dump(cards[2]).contains("Review the new layout"));
+        let show_all = node_with(cards[2], "ui.Button", "label", "Show all 6");
+        let unread = Some(apps.channels.view("unread"));
+        for (key, event, expected, destination) in [
+            (cards[0].key.clone(), "activate", &m.list, None),
+            (
+                cards[1].key.clone(),
+                "activate",
+                &m.notebook,
+                Some(apps.notes.view("pinned_notes")),
+            ),
+            (cards[2].key.clone(), "activate", &m.chat, unread.clone()),
+            (show_all.key.clone(), "press", &m.chat, unread),
+        ] {
+            view.fire(&key, event).unwrap();
+            let events = view.poll_events();
+            assert!(
+                matches!(events.as_slice(),
+                    [ViewEvent::Open { target, view, .. }] if target == expected && *view == destination
+                ),
+                "{events:?}"
+            );
+        }
+        m.w.call(&apps.notes, "archive", vec![res(&note)]);
+        view.poll_patches().unwrap();
+        assert!(row_titles(of_kind(view.tree(), "ui.Card")[1]).is_empty());
+        m.w.call(&apps.notes, "archive", vec![res(&note)]);
+        view.poll_patches().unwrap();
+        assert_eq!(row_titles(of_kind(view.tree(), "ui.Card")[1]), ["Saturday"]);
     }
 
     tilo_test_env::scenario! {

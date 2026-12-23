@@ -103,6 +103,8 @@ pub const NOTES: (&str, &str) = (
         include_str!("../../../../apps/tl/notes/0008-an-empty-notebook.scenario.tl"),
         "\n",
         include_str!("../../../../apps/tl/notes/0009-a-checklist.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/notes/0010-a-field-notebook.scenario.tl"),
     ),
     include_str!("../../../../apps/tl/notes/app.ids"),
 );
