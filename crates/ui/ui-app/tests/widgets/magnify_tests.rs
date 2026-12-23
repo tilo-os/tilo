@@ -2129,6 +2129,78 @@ fn plain_mail_keeps_the_counter_corner_and_exposes_the_icon_as_it_rises() {
 }
 
 #[test]
+fn a_minimized_app_keeps_live_counts_clear_of_the_picture_and_icon() {
+    let props = |count, dot| ButtonProps {
+        role: Some(ButtonRole::Tile),
+        icon: Some(Icon::Mail),
+        count,
+        dot,
+        ..tile_props(ControlSize::Large)
+    };
+    let mail = Button::from_props("mail", props(None, false));
+    let tile = Magnify::from_props(
+        "item",
+        MagnifyProps {
+            tile: Some("mail".into()),
+            scale: Some(1.15),
+            destination: Some("inbox".into()),
+            body: Some(Box::new(mail)),
+            ..Default::default()
+        },
+    );
+    let mut driver = Driver::for_root(
+        tilo_ui_app::State::new(),
+        Row::new().push(Box::new(tile)),
+        (240, 100),
+        Theme::light().with_reduce_motion(false),
+    );
+    driver.hover_at(220., 80.);
+    assert!(settle(&mut driver, &mut Vec::new()));
+    let slot = driver.targets()["mail"];
+    let empty = driver.render_rgba();
+    for (count, dot) in [
+        (Some(3), false),
+        (Some(130), false),
+        (None, true),
+        (None, false),
+    ] {
+        assert_eq!(
+            driver.with_widget_mut(|button: &mut Button| button.set_props(props(count, dot))),
+            Some(true)
+        );
+        driver.relayout();
+        assert!(settle(&mut driver, &mut Vec::new()));
+        assert_eq!(driver.targets()["mail"], slot);
+        let pixels = driver.render_rgba();
+        assert!(pixels == driver.render_rgba(), "a cached count moved");
+        let mut rows = 0;
+        for (y, (before, after)) in empty
+            .chunks_exact(960)
+            .zip(pixels.chunks_exact(960))
+            .enumerate()
+        {
+            if before == after {
+                continue;
+            }
+            rows += 1;
+            assert!(
+                y >= tilo_ui_base::num::usize_of_f64(slot.y0 + slot.height() * 0.59),
+                "count covers picture"
+            );
+            let right = tilo_ui_base::num::usize_of_f64(slot.center().x + 1.0) * 4;
+            assert!(before[right..] == after[right..], "count covers app mark");
+        }
+        if count.is_some() {
+            assert!(rows >= 12, "only {rows} pixels high");
+        } else if dot {
+            assert!(rows >= 6);
+        } else {
+            assert_eq!(rows, 0);
+        }
+    }
+}
+
+#[test]
 fn the_mail_counter_leaves_more_of_the_enlarged_icon_visible() {
     fn sizes(widget: &dyn Widget) -> Option<(Rect, Rect)> {
         if let Some((_, count)) = widget

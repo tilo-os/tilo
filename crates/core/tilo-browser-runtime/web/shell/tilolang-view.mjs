@@ -5050,9 +5050,12 @@ const firstLaunch = launchCurve(0);
 // Move the icon plate and its artwork together. The miniature underneath
 // and the button holding the pointer must stay registered to the window.
 function animateDockArt(tile, frames, timing) {
+  // Minimized windows keep a stationary count beside the app mark.
+  const parts = tile.hasAttribute('data-landing')
+    ? ':scope > button > :not(.w-badge,.w-dot)' : ':scope > button > *';
   return [
     tile.animate(frames, {...timing, pseudoElement:'::before'}),
-    ...Array.from(tile.querySelectorAll(':scope > button > *'), part => part.animate(frames, timing)),
+    ...Array.from(tile.querySelectorAll(parts), part => part.animate(frames, timing)),
   ];
 }
 

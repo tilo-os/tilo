@@ -1430,6 +1430,14 @@ impl Widget for Magnify {
                 self.applied.max(f64::from(hover)),
                 light_at,
             );
+            // The compositor can cover the whole well. Keep unread counts
+            // on the opposite side of the footer from the app mark.
+            let counter = tilo_ui_base::draw::TileCounter {
+                bounds: mini.counter(),
+                transform,
+            };
+            let mut env = env;
+            env.tile_counter = Some(&counter);
             self.child.draw_child(scene, badge, text, theme, &env);
             return;
         }
@@ -1644,6 +1652,13 @@ impl Miniature {
             badge: center + (0.23 * side, 0.30 * side),
             side,
         }
+    }
+
+    fn counter(&self) -> Rect {
+        Rect::from_center_size(
+            self.badge - Vec2::new(0.48 * self.side, 0.0),
+            (self.side * 0.49, self.side * 0.36),
+        )
     }
 
     fn paint(

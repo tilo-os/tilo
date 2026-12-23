@@ -8770,7 +8770,7 @@ dialog.w-emoji-pane {
       --dock-shine var(--tilo-fade, 120ms) ease-out;
   }
   /* Follow the pressed corner while keeping the counter legible at every zoom. */
-  .w-magnify.tiled > .w-btn.tile:active:enabled > :is(.w-badge,.w-dot) {
+  .w-magnify.tiled:not([data-landing]) > .w-btn.tile:active:enabled > :is(.w-badge,.w-dot) {
     translate: -1.5px 1.5px;
     transition-duration: var(--tilo-fade);
     &:dir(rtl) { translate: 1.5px 1.5px; }
@@ -8806,6 +8806,20 @@ dialog.w-emoji-pane {
     & > :is(.tile-mark,.tilo-glyph) {
       position: absolute;
       width: 29%; height: 29%; left: 58.5%; top: 65.5%;
+    }
+    /* The picture ends at 60% and the app mark occupies the physical
+       right corner on either writing direction. Reserve the other half
+       for activity, even while the icon compresses under the pointer. */
+    & > :is(.w-badge, .w-dot) {
+      inset: 80% auto auto 25%;
+      transform-origin: center;
+      transform: translate(-50%, -50%) scale(var(--badge-scale));
+      translate: none;
+    }
+    & > .w-badge {
+      height: min(16px, var(--face) * .4); min-width: min(16px, var(--face) * .4);
+      padding-inline: 1px; font-size: min(11px, var(--face) * .27);
+      line-height: 1; letter-spacing: -.2px;
     }
     & > .tilo-glyph { color: white; }
   }

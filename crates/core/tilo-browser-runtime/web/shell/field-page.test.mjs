@@ -6946,7 +6946,8 @@ test('a minimized window restores from its app badge on every dock edge', async 
       const button = tile.querySelector('button');
       button.setAttribute('aria-label', 'Restore Q3 plan');
       button.setAttribute('aria-description', 'Q3 plan');
-      button.innerHTML = '<svg class="tile-mark" viewBox="0 0 24 24"><rect width="24" height="24"/></svg>';
+      button.innerHTML = '<svg class="tile-mark" viewBox="0 0 24 24"><rect width="24" height="24"/></svg>' +
+        '<span class="w-badge tone-accent">99+</span>';
       const box = tile.getBoundingClientRect();
       return {x:box.x + box.width / 2, y:box.y + box.height / 2};
     })()`);
@@ -6963,6 +6964,10 @@ test('a minimized window restores from its app badge on every dock edge', async 
       const w = parseFloat(badge.width) * dx, h = parseFloat(badge.height) * dy;
       if (Math.abs(x + w/2 - mark.x - mark.width/2) > .5 ||
           Math.abs(y + h/2 - mark.y - mark.height/2) > .5) throw Error('Off-centre badge at ${edge}');
+      const count = tile.querySelector('.w-badge').getBoundingClientRect();
+      if (count.height < 11 || count.left < outer.left || count.right > x ||
+          count.top < outer.top + outer.height * .59 || count.bottom > outer.bottom + 1)
+        throw Error('Unread count overlaps the app or picture at ${edge} ' + JSON.stringify({count,outer,x}));
       return {x:x + w/2, y:y + h * .91};
     })()`);
     for (const type of ['mousePressed','mouseReleased']) {

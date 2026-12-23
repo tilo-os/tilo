@@ -147,6 +147,8 @@ pub struct Button {
     main_answer: bool,
     /// The last painted body, border and label; a move only translates it.
     face: tilo_ui_base::widget::CachedPaint,
+    // Only a miniature with unread activity needs two independent transforms.
+    counter_face: Option<Box<tilo_ui_base::widget::CachedPaint>>,
     dirty: bool,
     layout_dirty: bool,
     /// Whether the layout solver has ever placed it. A button only its host
@@ -272,6 +274,7 @@ impl Button {
             enabled_binding: None,
             opening: None,
             face: tilo_ui_base::widget::CachedPaint::default(),
+            counter_face: None,
             dirty: true,
             layout_dirty: false,
             solver_placed: false,
@@ -607,6 +610,27 @@ impl Button {
                     && matches!(shown.style, crate::widget::ChipStyle::Tinted(_)) == alert
             }
             _ => false,
+        }
+    }
+
+    fn append_face(
+        &self,
+        scene: &mut Scene,
+        transform: Affine,
+        placement: Option<&tilo_ui_base::draw::TileCounter>,
+    ) {
+        self.face.append(scene, transform, self.rect);
+        if let (Some(counter), Some(place)) = (&self.counter_face, placement)
+            && let Some(rect) = self.count_rect()
+        {
+            let slot = place.bounds;
+            let scale = (slot.width() / rect.width())
+                .min(slot.height() / rect.height())
+                .min(1.0);
+            let at = place.transform
+                * Affine::translate(slot.center() - rect.center())
+                * Affine::scale_about(scale, rect.center());
+            counter.append(scene, at, self.rect);
         }
     }
 
@@ -3305,10 +3329,17 @@ impl Widget for Button {
         } else if previous != states {
             self.fade_from = Some(self.shown_fill);
         }
+        let separate = env.tile_counter.is_some()
+            && self.role == ButtonRole::Tile
+            && self.count_rect().is_some();
+        if separate != self.counter_face.is_some() {
+            self.counter_face = separate.then(Box::default);
+            self.dirty = true;
+        }
         // The disabled group alpha is painted into the face, so appending
         // it applies none: a second layer would dim a disabled face twice.
         if !self.dirty && !moving && moment.settled && !self.face.is_empty() {
-            self.face.append(out_scene, out_transform, self.rect);
+            self.append_face(out_scene, out_transform, env.tile_counter);
             tilo_ui_base::widget::draw_over(
                 self,
                 &mut tilo_ui_base::draw::DrawCtx::new(
@@ -3341,7 +3372,7 @@ impl Widget for Button {
                 &face,
             );
             self.painted_hit = None;
-            self.face.append(out_scene, out_transform, self.rect);
+            self.append_face(out_scene, out_transform, env.tile_counter);
             tilo_ui_base::widget::draw_over(
                 self,
                 &mut tilo_ui_base::draw::DrawCtx::new(
@@ -3423,7 +3454,10 @@ impl Widget for Button {
                 .as_ref()
                 .map_or(1.0, |pulse| pulse.scale(now));
             let transform = Affine::scale_about(scale * (0.72 + 0.28 * visibility), rect.center());
-            let scene = self.face.scene_mut();
+            let scene = match &mut self.counter_face {
+                Some(counter) => counter.repaint(self.rect),
+                None => self.face.scene_mut(),
+            };
             if visibility < 1.0 {
                 scene.push_layer(
                     vello::peniko::Fill::NonZero,
@@ -3443,7 +3477,7 @@ impl Widget for Button {
             }
         }
         self.painted_hit = hit.map(|hit| Affine::translate(-self.rect.origin().to_vec2()) * hit);
-        self.face.append(out_scene, out_transform, self.rect);
+        self.append_face(out_scene, out_transform, env.tile_counter);
         tilo_ui_base::widget::draw_over(
             self,
             &mut tilo_ui_base::draw::DrawCtx::new(

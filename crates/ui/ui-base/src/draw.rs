@@ -40,6 +40,13 @@ pub trait WidgetOverlay {
     );
 }
 
+/// Space beside a miniature app mark for a counter that must stay legible
+/// independently of the artwork's scale and press animation.
+pub struct TileCounter {
+    pub bounds: Rect,
+    pub transform: Affine,
+}
+
 /// The services a draw pass threads to the widgets it descends into. Plain
 /// values only: a host fills them for one frame, and they say nothing of the
 /// services they were read from.
@@ -50,6 +57,8 @@ pub struct DrawEnv<'a> {
     /// Paint-only rise of preview artwork inside the current selectable card.
     /// The caption, hit target and selection control stay in layout coordinates.
     pub preview_lift: f64,
+    /// Counter placement in the enclosing tile, outside its live picture.
+    pub tile_counter: Option<&'a TileCounter>,
     /// Whether a host-drawn mark on text is changing now, so a widget that
     /// keeps the drawing it made of its subtree must make it again.
     pub marks_changing: bool,
