@@ -94,7 +94,7 @@ pub fn connect(cx: &super::Cx<'_>, source: &Source, how: super::Connecting<'_>) 
     let id = crate::vault::persist::<anyhow::Error>(&root, &account, secret)?;
     let saving = accounts::person::AccountList::saving(&account);
     super::writer::change_accounts(&mut *workspace, (&saving.address(), &saving.arguments))?;
-    place.keep_field(source.key, ACCOUNT, &id.as_str())?;
+    keep_account(place, source, id.as_str())?;
     Ok(json!({
         "source": source.key,
         "account": id.as_str(),
@@ -435,6 +435,14 @@ impl Drive {
     /// # Errors
     /// It is not connected.
     pub fn open(cx: &super::Cx<'_>, named: &'static Source, account: Option<&str>) -> Result<Self> {
+        Self::open_account(cx, named, account).map(|(drive, _)| drive)
+    }
+
+    fn open_account(
+        cx: &super::Cx<'_>,
+        named: &'static Source,
+        account: Option<&str>,
+    ) -> Result<(Self, String)> {
         #[cfg(test)]
         {
             let kept: Option<String> = match account {
@@ -447,12 +455,17 @@ impl Drive {
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .get(&id)
                     .cloned()
+                    .map(|source| (source, id))
             });
-            if let Some(source) = fake {
-                return Self::of(source, named);
+            if let Some((source, id)) = fake {
+                return Ok((Self::of(source, named)?, id));
             }
         }
-        Self::of(open(&connected_account(cx, named, account)?, named)?, named)
+        let account = connected_account(cx, named, account)?;
+        Ok((
+            Self::of(open(&account, named)?, named)?,
+            account.id.as_str().to_owned(),
+        ))
     }
 
     /// The drive `source` is.
@@ -613,9 +626,13 @@ impl Drive {
             .source
             .stat(&ItemId::new(key))
             .map_err(|error| said(self.named, &error))?;
-        let title = self.name_of(&item).unwrap_or_else(|| item.name.clone());
-        Ok(Item {
-            key: key.to_owned(),
+        Ok(self.review_item(&item, true))
+    }
+
+    fn review_item(&self, item: &cloud_source::Item, chosen: bool) -> Item {
+        let title = self.name_of(item).unwrap_or_else(|| item.name.clone());
+        Item {
+            key: item.id.as_str().to_owned(),
             kind: match item.kind {
                 ItemKind::Folder => "folder",
                 ItemKind::File => "file",
@@ -631,9 +648,33 @@ impl Drive {
                     tilo_formats::sized_source(bytes, tilo_formats::Units::Decimal)
                 }),
             within: None,
-            chosen: true,
+            chosen,
             note: None,
-        })
+        }
+    }
+
+    // The app reads the kept review, while action callers page through the
+    // listing. Build both from one list request, without a stat per child.
+    fn root_items(&self, review: &mut Review, children: &[cloud_source::Item]) {
+        let mut chosen: std::collections::HashSet<_> = review
+            .items
+            .iter()
+            .filter(|item| item.chosen)
+            .map(|item| item.key.as_str())
+            .collect();
+        let mut items: Vec<_> = children
+            .iter()
+            .map(|child| self.review_item(child, chosen.remove(child.id.as_str())))
+            .collect();
+        // A whole-drive or nested selection need not be a root child.
+        items.extend(
+            review
+                .items
+                .iter()
+                .filter(|item| chosen.contains(item.key.as_str()))
+                .cloned(),
+        );
+        review.items = items;
     }
 }
 
@@ -737,17 +778,7 @@ pub struct Page<'a> {
 /// # Errors
 /// It is not connected, did not answer, or the cursor is not one a page answered.
 pub fn review(cx: &super::Cx<'_>, named: &'static Source, page: Page<'_>) -> Result<Value> {
-    let drive = Drive::open(cx, named, page.account)?;
-    if let Some(account) = page.account {
-        cx.place.keep_field(named.key, ACCOUNT, &account)?;
-    }
-    let review = if let Some(review) = cx.place.review(named.key)? {
-        review
-    } else {
-        let review = empty(named);
-        cx.place.keep_review(&review)?;
-        review
-    };
+    let (drive, account) = Drive::open_account(cx, named, page.account)?;
     let folder = page.within.map_or_else(|| drive.source.root(), ItemId::new);
     let mut children = drive
         .source
@@ -774,6 +805,12 @@ pub fn review(cx: &super::Cx<'_>, named: &'static Source, page: Page<'_>) -> Res
         .iter()
         .map(Drive::listed)
         .collect();
+    // A failed listing or invalid cursor must leave the previous drive intact.
+    let mut review = account_review(cx.place, named, account)?;
+    if page.within.is_none() && page.cursor.is_none() && page.limit.is_none() {
+        drive.root_items(&mut review, &children);
+    }
+    cx.place.keep_review(&review)?;
     let journal = cx.place.journal(named.key)?;
     Ok(json!({
         "source": named.key,
@@ -786,8 +823,18 @@ pub fn review(cx: &super::Cx<'_>, named: &'static Source, page: Page<'_>) -> Res
     }))
 }
 
+fn account_review(place: &Place, named: &Source, account: String) -> Result<Review> {
+    keep_account(place, named, &account)?;
+    let mut review = place.review(named.key)?.unwrap_or_else(|| empty(named));
+    if review.handle != named.key && review.handle != account {
+        review = empty(named);
+    }
+    review.handle = account;
+    Ok(review)
+}
+
 /// A drive's review before anything is chosen.
-fn empty(named: &'static Source) -> Review {
+fn empty(named: &Source) -> Review {
     Review {
         source: named.key.to_owned(),
         title: named.title.to_owned(),
@@ -815,7 +862,10 @@ pub fn choose(
     leave_out: bool,
     only: bool,
 ) -> Result<Value> {
-    let mut review = cx.place.review(named.key)?.unwrap_or_else(|| empty(named));
+    let mut review = match cx.place.field::<String>(named.key, ACCOUNT)? {
+        Some(account) => account_review(cx.place, named, account)?,
+        None => empty(named),
+    };
     if only {
         for item in &mut review.items {
             item.chosen = false;
@@ -830,9 +880,20 @@ pub fn choose(
             item.chosen = !leave_out;
             continue;
         }
-        let opened = match drive.take() {
-            Some(opened) => opened,
-            None => Drive::open(cx, named, None)?,
+        let opened = if let Some(opened) = &drive {
+            opened
+        } else {
+            let (opened, account) = Drive::open_account(cx, named, None)?;
+            if review.handle == named.key {
+                keep_account(cx.place, named, &account)?;
+                review.handle = account;
+            } else if review.handle != account {
+                bail!(
+                    "The connected drive changed. Review {} again before choosing files.",
+                    named.title
+                );
+            }
+            drive.insert(opened)
         };
         let key = match by_path {
             Some(path) => opened.resolve(path)?,
@@ -843,9 +904,7 @@ pub fn choose(
         } else if !leave_out {
             review.items.push(opened.chosen(&key)?);
         }
-        drive = Some(opened);
     }
-    review.items.retain(|item| item.chosen);
     cx.place.keep_review(&review)?;
     Ok(super::review_answer(&review, &cx.place.journal(named.key)?))
 }
@@ -855,6 +914,14 @@ pub fn choose(
 /// # Errors
 /// It could not be kept.
 pub fn keep_account(place: &Place, named: &Source, account: &str) -> Result<()> {
+    if place.field::<String>(named.key, ACCOUNT)?.as_deref() == Some(account) {
+        return Ok(());
+    }
+    // Keys (especially paths) are local to a drive. Clear choices before
+    // changing accounts, even when the new drive has identical filenames.
+    if place.review(named.key)?.is_some() {
+        place.keep_review(&empty(named))?;
+    }
     place.keep_field(named.key, ACCOUNT, &account)
 }
 
@@ -916,7 +983,13 @@ pub fn land(
     sink: &files::Sink,
     lander: &mut Lander<'_>,
 ) -> Result<()> {
-    let drive = Drive::open(cx, named, None)?;
+    let (drive, account) = Drive::open_account(cx, named, None)?;
+    if review.handle != named.key && review.handle != account {
+        bail!(
+            "The connected drive changed. Review {} again before copying files.",
+            named.title
+        );
+    }
     let destination: String = cx
         .place
         .field(named.key, DESTINATION)?
@@ -961,22 +1034,13 @@ impl super::Source for Clouds {
 
     /// The drive's top level, each by its key, keeping what was chosen.
     fn review(&self, cx: &super::Cx<'_>, row: &'static Source, _: Option<&str>) -> Result<Review> {
-        let drive = Drive::open(cx, row, None)?;
-        let kept = cx.place.review(row.key)?;
-        let mut review = kept.unwrap_or_else(|| empty(row));
+        let (drive, account) = Drive::open_account(cx, row, None)?;
         let top = drive
             .source
             .list(&drive.source.root())
             .map_err(|error| said(row, &error))?;
-        for item in top {
-            let key = item.id.as_str();
-            if review.items.iter().any(|kept| kept.key == key) {
-                continue;
-            }
-            let mut listed = drive.chosen(key)?;
-            listed.chosen = false;
-            review.items.push(listed);
-        }
+        let mut review = account_review(cx.place, row, account)?;
+        drive.root_items(&mut review, &top);
         Ok(review)
     }
 

@@ -681,6 +681,67 @@ fn key_of(page: &Value, name: &str) -> String {
 }
 
 #[test]
+fn cloud_review_shows_unchosen_files_and_never_transfers_choices_between_accounts() {
+    let _work = nextcloud(
+        "nc-work",
+        &[("Notes/todo.md", "work"), ("budget.txt", "private")],
+    );
+    let _home = nextcloud("nc-home", &[("Notes/todo.md", "home")]);
+    let dir = tempfile::tempdir().unwrap();
+    let place = Place::at(&dir.path().join("state"));
+    let named = registry::named("nextcloud").unwrap();
+    super::tests::test_env::with_cx(&place, dir.path(), |cx| {
+        let review = |account, cursor| {
+            clouds::review(
+                cx,
+                named,
+                clouds::Page {
+                    account,
+                    cursor,
+                    ..Default::default()
+                },
+            )
+        };
+        let top = review(Some("nc-work"), None).unwrap();
+        let kept = || place.review(named.key).unwrap().unwrap();
+        let offered = kept();
+        assert_eq!(offered.items.len(), 2);
+        assert!(offered.chosen().is_empty());
+        let notes = key_of(&top, "Notes");
+        assert_eq!(offered.items[0].key, notes);
+        clouds::choose(cx, named, std::slice::from_ref(&notes), false, true).unwrap();
+        assert!(review(Some("nc-home"), Some("invalid")).is_err());
+        review(None, None).unwrap();
+        let work = kept();
+        assert_eq!(work.chosen()[0].key, notes);
+        assert_eq!(work.items.len(), 2);
+
+        let home = review(Some("nc-home"), None).unwrap();
+        assert_eq!(key_of(&home, "Notes"), notes);
+        assert_eq!(kept().items.len(), 1);
+        assert!(kept().chosen().is_empty());
+        assert_eq!(kept().handle, "nc-home");
+        assert_eq!(home["chosen"], serde_json::json!([]));
+
+        // A caller holding the old review cannot use its keys on the new drive.
+        let dest = dir.path().join("landing");
+        let result = land_as(
+            &place,
+            named.key,
+            &Invocation {
+                id: "stale".into(),
+                title: "Bring files".into(),
+            },
+            &mut Recorded::default(),
+            &mut Told::default(),
+            |lander| clouds::land(cx, named, &work, &Sink::Folder(dest.clone()), lander),
+        );
+        assert!(result.is_err());
+        assert!(!dest.exists());
+    });
+}
+
+#[test]
 fn a_drive_is_reviewed_a_folder_and_a_page_at_a_time() {
     let _server = nextcloud(
         "nc-pages",
