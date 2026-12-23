@@ -5991,7 +5991,24 @@ function dockMotion(surface, followDock) {
       })) return;
       invalidate();
     });
+    let restFrame;
+    function cancelRest() {
+      if (restFrame != null) win.cancelAnimationFrame(restFrame);
+      restFrame = null;
+    }
+    function resolveHover() {
+      restFrame = null;
+      if (active !== wave || !pointer || pointer.layer || (!pointer.handoff && !target)) return;
+      pointer.handoff = false;
+      const hit = surface.ownerDocument.elementFromPoint(pointer.x, pointer.y);
+      if (!hit || !run.contains(hit)) hideHint();
+      else if (hit.closest(shortcut) || hit.closest(dockGrip)) offerHint({target:hit});
+      // A moving face can lend its name to a narrow gutter. If it
+      // stops short of the pointer, let that same grace period end.
+      else if (hint.isConnected && !hint.hasAttribute('data-leaving')) crossGutter(run);
+    }
     function schedule() {
+      cancelRest();
       if (frame || pressed != null) return;
       lastTime ??= win.performance.now();
       frame = win.requestAnimationFrame(paint);
@@ -6013,6 +6030,7 @@ function dockMotion(surface, followDock) {
       geometry.scrolled = false;
     }
     function resetWave() {
+      cancelRest();
       if (frame) win.cancelAnimationFrame(frame);
       observer.disconnect();
       initialBoxes = undefined;
@@ -6510,17 +6528,10 @@ function dockMotion(surface, followDock) {
       if (strength !== goal || moving) schedule();
       else {
         lastTime = null;
-        // A jump or keyboard handoff can move a different app under a
-        // stationary pointer without another pointerover. Resolve once at
-        // rest, never on every frame, and respect a dismissed label.
+        // Hit testing after writing transforms forces synchronous layout.
+        // Check only once the pointer rests, against the next painted frame.
         if (pointer && !pointer.layer && (pointer.handoff || target)) {
-          pointer.handoff = false;
-          const hit = surface.ownerDocument.elementFromPoint(pointer.x, pointer.y);
-          if (!hit || !run.contains(hit)) hideHint();
-          else if (hit.closest(shortcut) || hit.closest(dockGrip)) offerHint({target:hit});
-          // A moving face can lend its name to a narrow gutter. If it
-          // stops short of the pointer, let that same grace period end.
-          else if (hint.isConnected && !hint.hasAttribute('data-leaving')) crossGutter(run);
+          restFrame = win.requestAnimationFrame(resolveHover);
         }
         // Small steps can settle in a single frame. A pointer caption
         // already placed with its face needs no second layout measurement.
@@ -6595,6 +6606,7 @@ function dockMotion(surface, followDock) {
       const grip = event.target.closest?.('.w-drawing[data-drag-start]');
       if (grip && !crossingDivider(event, grip)) {
         // Keep end handles and direct hits under the hand.
+        cancelRest();
         if (frame) win.cancelAnimationFrame(frame);
         frame = pointer = lastTime = null;
         leaving = false;
@@ -6630,6 +6642,7 @@ function dockMotion(surface, followDock) {
       if (fixed || pressed != null || event.button !== 0 || !event.isPrimary ||
           !event.target.closest?.('.w-magnify, .w-drawing[data-drag-start]') || !run.contains(event.target)) return;
       pressed = event.pointerId;
+      cancelRest();
       if (frame) win.cancelAnimationFrame(frame);
       frame = lastTime = null;
     }

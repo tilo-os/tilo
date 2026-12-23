@@ -7235,6 +7235,38 @@ test('a dock face moving under the pointer carries its caption on the same frame
   }
 });
 
+test('a continuous dock sweep tracks the face without hit testing every paint', async t => {
+  const tab = await dockFixture(t);
+  const point = await tab.evaluate(`(() => {
+    const box = document.querySelector('.w-drag-run').children[2].getBoundingClientRect();
+    return {x:box.x + box.width/2, y:box.y + box.height/2};
+  })()`);
+  await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+  await settledDock(tab, false);
+  await tab.waitFor(`document.querySelector('.w-dock-label')?.textContent === 'App 2'`);
+  const sweep = await tab.evaluate(`(async () => {
+    const button = document.querySelector('.w-drag-run').children[2].querySelector('button');
+    const {x,y} = ${JSON.stringify(point)};
+    const hit = document.elementFromPoint.bind(document);
+    let reads = 0;
+    document.elementFromPoint = (...args) => { reads++; return hit(...args); };
+    try {
+      const start = button.getBoundingClientRect().x;
+      for (let step = 1; step <= 12; step++) {
+        await new Promise(requestAnimationFrame);
+        button.dispatchEvent(new PointerEvent('pointermove', {bubbles:true, pointerType:'mouse',
+          pointerId:1, isPrimary:true, clientX:x+step, clientY:y}));
+      }
+      await new Promise(requestAnimationFrame);
+      return {reads, travel:Math.abs(button.getBoundingClientRect().x - start),
+        label:document.querySelector('.w-dock-label')?.textContent};
+    } finally { delete document.elementFromPoint; }
+  })()`);
+  assert.ok(sweep.travel > 1, JSON.stringify(sweep));
+  assert.equal(sweep.label, 'App 2');
+  assert.ok(sweep.reads <= 1, JSON.stringify(sweep));
+});
+
 test('dock hover follows distance on both axes without moving its layout or swallowing the press', async t => {
   const tab = await dockFixture(t);
   for (const vertical of [false, true]) {
