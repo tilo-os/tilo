@@ -144,6 +144,46 @@ fn submit_provider(open: &mut ViewInstance, sent: &Sent, enter: bool) {
 }
 
 #[test]
+fn setup_help_is_an_editable_unsent_question_before_and_after_connecting() {
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    models(&ada, false);
+    agents(&ada, false);
+    let mut open = window(&ada);
+    let sent = provider_host(&ada);
+    let chat = ada.host.root_of(CHAT_APP).unwrap();
+    let channels = ada.read(&chat, "channels");
+    let offer = "Help me set up Tilo";
+    let starter = button_in(&mut open, offer);
+    open.fire(&starter, "press").unwrap();
+    open.poll_patches().unwrap();
+    let input = key_of(&open, "ui.RichInput");
+    let Some(Value::Rich(question)) = open.bound_value(&input) else {
+        panic!("expected a draft");
+    };
+    assert!(question.written_text().contains("back up my identity"));
+    assert!(!shown(&mut open).iter().any(|line| line.contains(offer)));
+
+    let edited = Value::Rich(RichValue::from_text("Only help me add my laptop"));
+    open.edit(&input, &edited).unwrap();
+    models(&ada, true);
+    agents(&ada, true);
+    open.poll_patches().unwrap();
+    let input = key_of(&open, "ui.RichInput");
+    assert_eq!(open.bound_value(&input), Some(edited));
+    assert!(!shown(&mut open).iter().any(|line| line.contains(offer)));
+
+    open.edit(&input, &Value::Rich(RichValue::from_text("")))
+        .unwrap();
+    open.poll_patches().unwrap();
+    let starter = button_in(&mut open, offer);
+    open.fire(&starter, "press").unwrap();
+    open.poll_patches().unwrap();
+    assert_eq!(open.bound_value(&input), Some(Value::Rich(question)));
+    assert!(sent.calls().is_empty());
+    assert_eq!(ada.read(&chat, "channels"), channels);
+}
+
+#[test]
 fn leaving_model_setup_keeps_the_first_question_in_the_same_composer() {
     let ada = workspace(Arc::new(AtomicBool::new(false)));
     models(&ada, false);

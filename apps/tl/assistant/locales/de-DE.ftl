@@ -123,7 +123,11 @@ d-ph2j2n5e = Assistenten pausieren oder fortsetzen
 
 d-fvxwz3bz = Anweisungen aktualisieren
 
+d-s47uejnf = Frage zur Einrichtung
+    .w-show-me-how-to-back-up = Zeig mir, wie ich meine Identität sichere, prüfe, wer importierte Dateien sehen kann, Konten verbinde und ein weiteres Gerät hinzufüge. Lass Dateien und Einstellungen unverändert.
+
 d-k3y3wvcj = Fenster
+    .w-help-me-set-up-tilo = Hilf mir, Tilo einzurichten
     .w-couldn-t-load-models = Modelle konnten nicht geladen werden
     .w-models-api-keys = Modelle und API-Schlüssel
     .w-assistant = Assistent
@@ -290,7 +294,6 @@ d-krslqnkk = Zugewiesene Aufgaben
     .w-resume = Fortsetzen
     .w-give-a-task = Aufgabe für { $name }
     .w-draft-a-tilo-setup-checklist = Checkliste für die Einrichtung von Tilo entwerfen
-    .w-show-me-how-to-back-up = Zeig mir, wie ich meine Identität sichere, prüfe, wer importierte Dateien sehen kann, Konten verbinde und ein weiteres Gerät hinzufüge. Lass Dateien und Einstellungen unverändert.
     .w-assign-checklist-in-this-workspace = Checkliste in diesem Arbeitsbereich zuweisen
     .w-no-open-tasks = Keine offenen Aufgaben
     .w-assign-a-task-below-and-will = Weise unten eine Aufgabe zu, und { $name } übernimmt sie und verfolgt den Fortschritt hier.
