@@ -147,8 +147,7 @@ impl DockPointer {
         }
         let horizontal = matches!(edge, ChromeEdge::Top | ChromeEdge::Bottom);
         // Re-entry can be perpendicular to the shelf. Resolve the hit
-        // like a jump, but preserve the first move after keyboard focus
-        // (no previous pointer) as an ordinary handoff.
+        // like a jump even when the pointer returns along the short axis.
         let distance = if !bounds.contains(previous) {
             f64::INFINITY
         } else if horizontal {
@@ -407,8 +406,17 @@ impl RunLayout {
         edge: ChromeEdge,
     ) -> Self {
         let focus = if reserve && tilo_ui_base::focus_visible::navigating() {
-            *pointer = DockPointer::default();
-            focused_anchor(shelf, None)
+            // Forget the old correction but keep the parked pointer. A
+            // small nudge resumes its wave. A jump picks the face the
+            // keyboard wave has actually placed under the pointer.
+            let focus = focused_anchor(shelf, None);
+            *pointer = DockPointer {
+                last: last_pointer()
+                    .map(|p| edge_point(edge, margin, p))
+                    .or(focus),
+                ..DockPointer::default()
+            };
+            focus
         } else if reserve {
             pointer.aim(shelf, edge, margin)
         } else {

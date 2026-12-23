@@ -400,10 +400,39 @@ impl App {
         {
             window.request_redraw();
         }
+        // Keyboard navigation gives the dock caption to the focused tile.
         // A tooltip goes when the person acts, or when the pointer or the
         // keyboard leaves the window, whatever then takes the event: History's
         // controls and the close dialog take some before the widgets do.
+        use winit::keyboard::{Key, NamedKey};
         let tooltip_changed = match &event {
+            WindowEvent::KeyboardInput {
+                event: key,
+                is_synthetic: false,
+                ..
+            } if key.state == ElementState::Pressed
+                && self.input.pointer.buttons == 0
+                && matches!(
+                    key.logical_key,
+                    Key::Named(
+                        NamedKey::Tab
+                            | NamedKey::Home
+                            | NamedKey::End
+                            | NamedKey::ArrowLeft
+                            | NamedKey::ArrowRight
+                            | NamedKey::ArrowUp
+                            | NamedKey::ArrowDown
+                    )
+                ) =>
+            {
+                self.input.tooltips.navigate();
+                true
+            }
+            WindowEvent::KeyboardInput { event: key, .. }
+                if key.state == ElementState::Released && self.input.tooltips.keyboard() =>
+            {
+                false
+            }
             WindowEvent::MouseWheel { .. } => self.input.tooltips.on_wheel(),
             _ if crate::widget::TooltipHost::dismissed_by(&event) => self.input.tooltips.dismiss(),
             _ => false,

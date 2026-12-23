@@ -12,6 +12,7 @@ use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::TooltipSide;
 use tilo_ui_base::widget::Widget;
 
+const DOCK_DWELL: Duration = Duration::from_millis(190);
 /// Let the pointer cross the padding between adjacent controls in one sweep.
 const GAP: Duration = Duration::from_millis(90);
 
@@ -52,10 +53,48 @@ pub(crate) struct TooltipLayer {
     pointer: Point,
     left_at: Option<Instant>,
     redraw: bool,
+    keyboard: bool,
     drawn: Option<(String, Rect)>,
 }
 
 impl TooltipLayer {
+    pub(crate) fn keyboard(&self) -> bool {
+        self.keyboard
+    }
+
+    pub(crate) fn navigate(&mut self) {
+        if !self.side.is_dock() {
+            self.dismiss();
+        }
+        self.left_at = None;
+        self.keyboard = true;
+    }
+
+    /// Keyboard focus has already picked a shortcut. Skip pointer dwell,
+    /// keeping one chip alive while the shelf grows and scrolls under it.
+    pub(crate) fn focus_caption(
+        &mut self,
+        target: Option<(Rect, String, TooltipSide, bool)>,
+    ) -> Option<(Rect, String, TooltipSide)> {
+        let Some((anchor, label, side, clipped)) = target else {
+            self.dismiss();
+            return None;
+        };
+        if clipped {
+            self.host.dismiss();
+            return None;
+        }
+        self.side = side;
+        if self.host.visible().is_none() {
+            let now = tilo_process_services::time::now();
+            self.host.on_pointer(None, now);
+            self.host.set_dwell(Duration::ZERO);
+            self.host.on_dock_pointer(anchor, label.clone(), now);
+            self.host.set_dwell(DOCK_DWELL);
+        }
+        Some((anchor, label, side))
+    }
+
     /// Resolve a pending reveal or a completed crossing before painting.
     pub(crate) fn tick(&mut self) {
         self.tick_at(tilo_process_services::time::now());
@@ -152,7 +191,7 @@ impl TooltipLayer {
     /// A wheel moves the shortcuts beneath a resting pointer. Wait for
     /// the last wheel sample before naming the shortcut that arrives.
     pub(crate) fn on_wheel(&mut self) -> bool {
-        if !self.side.is_dock() || self.host.anchor().is_none() {
+        if self.keyboard || !self.side.is_dock() || self.host.anchor().is_none() {
             return self.dismiss();
         }
         self.left_at = None;
@@ -163,6 +202,7 @@ impl TooltipLayer {
 
     /// Hide the shown tooltip, if any.
     pub(crate) fn dismiss(&mut self) -> bool {
+        self.keyboard = false;
         self.left_at = None;
         let went = self.host.dismiss();
         self.redraw |= went;
@@ -186,6 +226,11 @@ impl TooltipLayer {
         target: Option<(Rect, String, TooltipSide)>,
         now: Instant,
     ) -> bool {
+        let from_keyboard = std::mem::take(&mut self.keyboard);
+        if from_keyboard && target.as_ref().is_none_or(|(_, _, side)| !side.is_dock()) {
+            self.host.dismiss();
+            self.host.on_pointer(None, now);
+        }
         self.pointer = point;
         let expired = self.expire_gap(now);
         if target.is_none()
@@ -207,7 +252,7 @@ impl TooltipLayer {
                 // Match the web dock's discovery delay. Keep ordinary
                 // hints on the slower dwell when leaving the shelf.
                 self.host.set_dwell(if side.is_dock() {
-                    Duration::from_millis(190)
+                    DOCK_DWELL
                 } else {
                     crate::widget::tooltip::HOVER_DWELL
                 });
@@ -220,7 +265,8 @@ impl TooltipLayer {
                 self.host.on_dock_pointer(anchor, label, now)
             }
             other => self.host.on_pointer(other, now),
-        } || expired;
+        } || expired
+            || from_keyboard;
         self.redraw |= changed;
         changed
     }

@@ -1275,6 +1275,12 @@ fn tabbing_through_a_crowded_dock_keeps_the_focused_tile_out_of_the_fade() {
                 Some(format!("Tile {index}"))
             );
             let tile = driver.targets()[&format!("t{index}")];
+            let (name, chip) = driver.drawn_tooltip().expect("keyboard caption");
+            assert_eq!(name, format!("Tile {index}"));
+            assert!(
+                chip.y1 < tile.y0 && chip.x0 >= 0. && chip.x1 <= 300.,
+                "{chip:?} against {tile:?}"
+            );
             let clip = driver
                 .widget_mut::<Scrollable>()
                 .unwrap()
@@ -1312,9 +1318,42 @@ fn home_and_end_reveal_the_outer_tiles_of_a_crowded_dock() {
             Some(format!("Tile {index}"))
         );
         let tile = driver.targets()[&format!("t{index}")];
+        let (label, chip) = driver.drawn_tooltip().expect("arriving shortcut");
+        assert_eq!(label, format!("Tile {index}"));
+        assert!(chip.x0 <= tile.center().x && chip.x1 >= tile.center().x);
         assert!(tile.x0 >= 0.0 && tile.x1 <= 300.0, "{tile:?}");
         assert!(tile.height() > driver.targets()["t10"].height());
     }
+}
+
+#[test]
+fn dock_captions_follow_the_last_input_and_escape_dismisses_them() {
+    let mut driver = crowded_shelf();
+    let name = |d: &Driver| d.drawn_tooltip().map(|(name, _)| name.to_owned());
+    let mouse = driver.targets()["t2"].center();
+    driver.hover_at(mouse.x, mouse.y);
+    assert!(settle(&mut driver, &mut Vec::new()));
+    assert_eq!(name(&driver).as_deref(), Some("Tile 2"));
+    driver.tab(false);
+    driver.tab(false);
+    assert!(settle(&mut driver, &mut Vec::new()));
+    assert_eq!(name(&driver).as_deref(), Some("Tile 0"));
+    driver.tab(false);
+    assert_eq!(name(&driver).as_deref(), Some("Tile 1"));
+    driver.key("Escape");
+    assert!(settle(&mut driver, &mut Vec::new()));
+    assert_eq!(name(&driver), None);
+    driver.tab(true);
+    assert!(settle(&mut driver, &mut Vec::new()));
+    assert_eq!(name(&driver).as_deref(), Some("Tile 0"));
+    let next = driver.targets()["t1"].center();
+    driver.hover_at(next.x, next.y);
+    assert!(settle(&mut driver, &mut Vec::new()));
+    assert!(
+        driver.targets()["t1"].contains(next),
+        "the shortcut must remain clickable"
+    );
+    assert_eq!(name(&driver).as_deref(), Some("Tile 1"));
 }
 
 fn crowded_side_shelf() -> Driver {

@@ -406,11 +406,15 @@ fn draw_visible_tooltip(
     scale_factor: f32,
 ) -> Option<KurboRect> {
     app.input.tooltips.tick();
-    let current = app
-        .input
-        .tooltips
-        .probe()
-        .and_then(|point| app.tooltip_target_at(point));
+    let current = if app.input.tooltips.keyboard() {
+        let target = app.tree().focused_dock_caption();
+        app.input.tooltips.focus_caption(target)
+    } else {
+        app.input
+            .tooltips
+            .probe()
+            .and_then(|point| app.tooltip_target_at(point))
+    };
     let viewport = KurboRect::new(
         0.0,
         0.0,

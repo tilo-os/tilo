@@ -126,7 +126,19 @@ pub fn chip_rect_on(
     viewport: Rect,
 ) -> Rect {
     let metrics = if side.is_dock() {
-        ChipMetrics::dock(theme)
+        let mut m = ChipMetrics::dock(theme);
+        // Keep the caption on the workspace side as a tile rises. In a
+        // shallow window the usual air above and below it may not fit.
+        let spare = match side {
+            TooltipSide::DockAbove => anchor.y0 - viewport.y0 - size.1,
+            TooltipSide::DockBelow => viewport.y1 - anchor.y1 - size.1,
+            _ => f64::INFINITY,
+        };
+        if spare >= f64::from(theme.tokens.spacing.s1) && spare < m.gap + m.margin {
+            m.gap = m.gap.min((spare * 0.75).ceil());
+            m.margin = m.margin.min(spare - m.gap);
+        }
+        m
     } else {
         ChipMetrics::of(theme)
     };
@@ -202,6 +214,14 @@ pub fn draw_chip(
 // Pick the actual edge after placement, including a flipped panel.
 fn dock_tip(scene: &mut Scene, transform: Affine, rect: Rect, anchor: Rect, theme: &Theme) {
     let center = anchor.center();
+    // Omit the pointer when its point would land on the focus ring.
+    let clearance = (anchor.y0 - rect.y1)
+        .max(rect.y0 - anchor.y1)
+        .max(anchor.x0 - rect.x1)
+        .max(rect.x0 - anchor.x1);
+    if clearance < f64::from(theme.tokens.spacing.s3) {
+        return;
+    }
     let (vertical, sign, edge) = if rect.y1 <= anchor.y0 {
         (true, 1.0, rect.y1)
     } else if rect.y0 >= anchor.y1 {

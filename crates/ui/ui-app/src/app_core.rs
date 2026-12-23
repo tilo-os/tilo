@@ -219,30 +219,61 @@ impl AppTree<'_> {
         self.node_map
             .keys()
             .filter_map(|&node| {
-                let (rect, label, mut side) = self
+                let (rect, label, side) = self
                     .inspect_node(node, |widget| {
                         crate::widget::tooltip::placed_target_at(widget, point)
                     })
                     .ok()??;
-                // A button can be wrapped in a drag handle or a badge.
-                // Only walk ancestors for controls that offered a tooltip.
-                let mut parent = self.taffy.parent(node);
-                while let Some(id) = parent {
-                    if self.node_map.contains_key(&id)
-                        && let Ok((clip, placement)) = self.inspect_node(id, |widget| {
-                            (widget.child_clip_rect(), widget.tooltip_side())
-                        })
-                    {
-                        if clip.is_some_and(|clip| !clip.contains(point)) {
-                            return None;
-                        }
-                        side = side.within(placement);
-                    }
-                    parent = self.taffy.parent(id);
-                }
-                Some((rect, label, side))
+                let (side, clipped) = self.tooltip_placement(node, point, side);
+                (!clipped).then_some((rect, label, side))
             })
             .collect()
+    }
+
+    // A button may be nested inside a badge, a drag handle and a
+    // scrolling shelf. Pointer and keyboard captions share those edges.
+    fn tooltip_placement(
+        &self,
+        node: NodeId,
+        point: vello::kurbo::Point,
+        mut side: tilo_ui_base::widget::TooltipSide,
+    ) -> (tilo_ui_base::widget::TooltipSide, bool) {
+        let mut clipped = false;
+        let mut parent = self.taffy.parent(node);
+        while let Some(id) = parent {
+            if self.node_map.contains_key(&id)
+                && let Ok((clip, placement)) = self.inspect_node(id, |widget| {
+                    (widget.child_clip_rect(), widget.tooltip_side())
+                })
+            {
+                if clip.is_some_and(|clip| !clip.contains(point)) {
+                    clipped = true;
+                }
+                side = side.within(placement);
+            }
+            parent = self.taffy.parent(id);
+        }
+        (side, clipped)
+    }
+
+    /// Follow the focused control itself, even as a different shortcut
+    /// passes through its old position. A clipped tile is still on its way.
+    pub(crate) fn focused_dock_caption(
+        &self,
+    ) -> Option<(
+        vello::kurbo::Rect,
+        String,
+        tilo_ui_base::widget::TooltipSide,
+        bool,
+    )> {
+        let node = self.focused?;
+        let (rect, label, side) = self
+            .inspect_node(node, |widget| {
+                crate::widget::tooltip::placed_target_at(widget, widget.get_rect().center())
+            })
+            .ok()??;
+        let (side, clipped) = self.tooltip_placement(node, rect.center(), side);
+        side.is_dock().then_some((rect, label, side, clipped))
     }
 
     /// Whether a laid-out widget claims raw per-finger touch at `point` (logical coords); see
