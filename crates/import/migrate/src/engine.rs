@@ -369,8 +369,8 @@ pub(crate) fn not_reviewed(source: &str) -> anyhow::Error {
     anyhow!("{source} hasn't been reviewed yet. Run `tilo migrate review {source}` first.")
 }
 
-/// The review `start` and `choose` work from: the one the person made, or one made now with every
-/// item chosen, so one command brings a source over without a listing step first.
+/// Use the saved choices or make a first review. A browser or mounted drive
+/// never defaults to importing everything when it has no suggested selection.
 pub(crate) fn reviewed_for_start(cx: &Cx<'_>, source: &str) -> Result<Review> {
     let row = registry::named(source)?;
     if let Some(review) = cx.place.review(source)? {
@@ -380,12 +380,11 @@ pub(crate) fn reviewed_for_start(cx: &Cx<'_>, source: &str) -> Result<Review> {
         return Ok(review);
     }
     let mut review = of(row).review(cx, row, None)?;
-    // A review that suggests some of what it lists (home's familiar folders) brings those;
-    // otherwise everything comes.
+    // Keep suggested items such as familiar home folders.
     let suggested = !review.chosen().is_empty();
-    if !suggested && row.engine == Engine::Disk {
-        // A home with no familiar folders can still hold passwords and connected accounts.
-        // No suggested folders is never permission to select everything.
+    if !suggested && matches!(row.engine, Engine::Disk | Engine::Browsers) {
+        // Both sources can contain passwords and signed-in sessions. In particular,
+        // choosing just bookmarks before the first review must not opt into those.
         return Ok(review);
     }
     if !suggested {
@@ -414,11 +413,17 @@ pub(crate) fn reviewed_for_start(cx: &Cx<'_>, source: &str) -> Result<Review> {
 /// Keep what the person chose in `kept` in the fresh review `review`.
 pub(crate) fn keep_chosen(review: &mut Review, kept: Option<&Review>) {
     if let Some(kept) = kept {
+        let selected: std::collections::BTreeSet<_> = kept
+            .items
+            .iter()
+            .filter(|item| item.chosen)
+            .map(|item| item.key.as_str())
+            .collect();
         for item in &mut review.items {
-            item.chosen = kept
-                .items
-                .iter()
-                .any(|old| old.key == item.key && old.chosen);
+            item.chosen = selected.contains(item.key.as_str());
+        }
+        if matches!(review.source.as_str(), "browsers" | "disk") {
+            review.sync_parents();
         }
     }
 }

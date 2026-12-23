@@ -332,6 +332,42 @@ fn address_book(review: &Value) -> String {
 }
 
 #[test]
+fn browser_import_requires_a_choice_and_clearing_the_last_one_stops_it() {
+    use crate::browsers::sign_ins::tests::{firefox_home, firefox_signed_in};
+    let (device, migrations) = device();
+    let now = crate::engine::browsers::now();
+    firefox_home(&device.home(), now);
+    firefox_signed_in(&device.home(), now, &[("SID", ".google.com")]);
+    let start = || run(&migrations, "start", json!({"source":"browsers"}));
+    assert!(matches!(start(), InvocationUpdate::Failed { .. }));
+    let choose = |leave_out| {
+        run(
+            &migrations,
+            "choose",
+            json!({
+                "source":"browsers","items":["firefox/default-release/sign-ins"],"leave_out":leave_out
+            }),
+        )
+    };
+    let selected = choose(false);
+    assert_eq!(
+        value(&selected)["chosen"],
+        json!([
+            "firefox/default-release",
+            "firefox/default-release/sign-ins"
+        ])
+    );
+    assert_eq!(value(&choose(true))["chosen"], json!([]));
+    assert!(matches!(start(), InvocationUpdate::Failed { .. }));
+    assert!(
+        !device
+            .told_whole()
+            .iter()
+            .any(|(action, _)| action.ends_with("#begun"))
+    );
+}
+
+#[test]
 fn account_suggestions_follow_imported_sign_ins_and_skip_other_profiles() {
     use crate::browsers::sign_ins::tests::{firefox_home, firefox_signed_in};
     let (device, migrations) = device();
