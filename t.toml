@@ -8506,13 +8506,34 @@ default = false
 board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 [[check]]
+name = "os-release-rebuild-snapdragon"
+# Rebuild the shared layers independently of the primary image. Each model
+# then adds its own trust and boot layers and compares its complete digest.
+egress = { to = ["0.0.0.0/0", "::/0"] }
+run = "bash os/image/build-layer.sh rebuild-platform aarch64 snapdragon"
+env = { TILO_OS_FLAVOUR = "release" }
+needs = ["os-fonts", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-assets", "signing-tools"]
+image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
+requires = ["arch=arm64", "disk-100g"]
+isolation = "vm"
+outputs = [
+    "/target/os/rebuilt-snapdragon/aarch64/base/**",
+    "/target/os/rebuilt-snapdragon/aarch64/tools/**",
+    "/target/os/rebuilt-snapdragon/aarch64/layers/**",
+    "/target/os/rebuilt-snapdragon/aarch64/platform-layers/**",
+]
+git = true
+timeout_secs = 10800
+default = false
+
+[[check]]
 name = "os-release-reproduce-{board}"
 # dnf installs from Fedora's mirrors, which are no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-release.sh reproduce {board} /target/os/aarch64/recompiled-release /target/publish/os-release/{board}/reproduce"
 needs = [
     "os-fonts", "os-release-recompile-aarch64", "os-release-recompile-boot-aarch64",
-    "os-release-image-{board}", "os-payload-release-aarch64",
+    "os-release-image-{board}", "os-payload-release-aarch64", "os-release-rebuild-{board.platform}",
     "image-rpms-aarch64", "rpm-snapshot-aarch64",
     "os-assets", "signing-tools",
 ]

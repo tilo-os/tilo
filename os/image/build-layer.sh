@@ -2,6 +2,7 @@
 # One action of the OS image (os/image/layers.toml), as t runs it.
 #
 #   build-layer.sh rebuild ARCH OUT              repeat the release actions in a fresh TILO_OS_ROOT
+#   build-layer.sh rebuild-platform ARCH PLATFORM  independent layers shared by related boards
 #   build-layer.sh base ARCH OUT                 the pinned base as the registry serves it,
 #                                                into OUT/oci (no root)
 #   build-layer.sh release-payload ARCH          pack both native compiles with one set of ephemeral keys
@@ -622,25 +623,45 @@ PY
 
 # Run each action in a fresh process, using the same paths its consumers
 # resolve in the distributed build. Extensions are separate downloads.
-cmd_rebuild() {
-  local name images layers
-  [[ $flavour == release && -n ${TILO_OS_ROOT:-} ]] || die "rebuild needs a separate release build directory"
+rebuild_shared_layers() {
+  local name images layers layer_platform
   images=$(python3 -I -c '
 import tomllib
 with open("os/image/layers.toml", "rb") as source:
     print(" ".join(i["name"] for i in tomllib.load(source)["image"] if not i.get("extension")))')
-  layers=$(layers_in_order)
   bash os/image/build-layer.sh base "$arch" "$os/base"
   for name in $images; do
-    # The cold payload is packed independently, beside the first one so
-    # temporary private keys never cross a job boundary.
-    if [[ $name == payload ]]; then
-      ln -sT "/target/os/$arch/recompiled-payload" "$(image_dir payload)"
-      continue
-    fi
+    # The independent payload is already packed with its own cold binaries.
+    [[ $name != payload ]] || continue
     bash os/image/build-layer.sh image "$name" "$arch" "$(image_dir "$name")"
   done
+  layers=$(layers_in_order)
   for name in $layers; do
+    [[ $(layer_field "$name" board) != true ]] || break
+    layer_platform=
+    if [[ $(layer_field "$name" platform) == true ]]; then layer_platform=$platform; fi
+    TILO_OS_PLATFORM=$layer_platform bash os/image/build-layer.sh layer "$name" "$arch" "$(fragment_dir "$name")"
+  done
+}
+
+cmd_rebuild() {
+  local name layers shared
+  [[ $flavour == release && -n ${TILO_OS_ROOT:-} ]] || die "rebuild needs a separate release build directory"
+  layers=$(layers_in_order)
+  if [[ -n $board ]]; then
+    # Only the second build supplies these inputs. Never fall back to the
+    # primary image's layers, even when the independent job is missing.
+    shared=/target/os/rebuilt-$platform/$arch
+    for name in base tools layers platform-layers; do
+      [[ -d $shared/$name ]] || die "missing independent $platform build: $shared/$name"
+      ln -sT "$shared/$name" "$os/$name"
+    done
+  else
+    rebuild_shared_layers
+  fi
+  ln -sT "/target/os/$arch/recompiled-payload" "$(image_dir payload)"
+  for name in $layers; do
+    [[ $(layer_field "$name" board) == true ]] || continue
     bash os/image/build-layer.sh layer "$name" "$arch" "$(fragment_dir "$name")"
   done
   bash os/image/build-layer.sh compose "$arch" "$out"
@@ -671,6 +692,12 @@ elif [[ -n $platform ]]; then
 fi
 [[ -z $platform || $platform == snapdragon ]] || die "unknown OS platform: $platform"
 case ${1:-} in
+  rebuild-platform)
+    arch=${2:?} platform=${3:?}
+    [[ $flavour == release && $arch == aarch64 && $platform == snapdragon ]] || die "unknown release platform: $platform for $arch"
+    export TILO_OS_ROOT=/target/os/rebuilt-$platform
+    os=$TILO_OS_ROOT/$arch
+    rebuild_shared_layers ;;
   rebuild) arch=${2:?} out=${3:?} os=${TILO_OS_ROOT:?}/$arch; cmd_rebuild ;;
   base) arch=${2:?} out=${3:?} os=${TILO_OS_ROOT:-/target/os}/$arch; cmd_base ;;
   release-payload|preview-payload)
