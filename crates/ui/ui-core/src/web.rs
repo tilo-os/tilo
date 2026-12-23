@@ -1295,24 +1295,33 @@ impl WebRender for EmptyState {
 
 impl WebRender for Banner {
     fn render_web(props: BannerProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
-        let kind_cls = match props.kind {
-            Some(BannerKind::Success) => "tone-success",
-            Some(BannerKind::Warning) => "tone-warning",
-            Some(BannerKind::Error) => "tone-danger",
-            Some(BannerKind::Neutral) => "tone-neutral",
-            Some(BannerKind::Info) | None => "tone-info",
+        let kind = props.kind.unwrap_or(BannerKind::Neutral);
+        let (tone, role) = match kind {
+            BannerKind::Success => ("success", "status"),
+            BannerKind::Warning => ("warning", "alert"),
+            BannerKind::Error => ("danger", "alert"),
+            BannerKind::Neutral => ("neutral", "status"),
+            BannerKind::Info => ("info", "status"),
         };
         let bare = if props.bare { " bare" } else { "" };
         let _ = write!(
             out,
-            "<div class=\"w-banner {kind_cls}{bare}\" role=\"status\""
+            "<div class=\"w-banner tone-{tone}{bare}\" role=\"{role}\""
         );
+        if props.in_place {
+            out.push_str(" data-in-place");
+        }
         ctx.write_key_attr(out);
         out.push('>');
-        if let Some(icon) = props.icon {
-            out.push_str(&ctx.icon_svg(icon));
-        }
+        out.push_str(&ctx.icon_svg(props.icon.unwrap_or_else(|| kind.default_icon())));
         out.push_str("<div class=\"w-banner-body\">");
+        if let Some(source) = props.source.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(
+                out,
+                "<div class=\"w-banner-source\">{}</div>",
+                escape(source)
+            );
+        }
         let _ = write!(
             out,
             "<div class=\"w-banner-title\">{}</div>",
@@ -1322,12 +1331,17 @@ impl WebRender for Banner {
             let _ = write!(out, "<div class=\"w-banner-msg\">{}</div>", escape(msg));
         }
         out.push_str("</div>");
-        if let Some(act) = props.action.as_deref().filter(|s| !s.is_empty())
-            && ctx.has_event("act")
-        {
-            out.push_str("<button type=\"button\" class=\"w-btn secondary small\"");
-            ctx.write_event_attrs("act", out);
-            let _ = write!(out, ">{}</button>", escape(act));
+        for (label, event, style) in [
+            (props.secondary_action, "secondary_act", "plain"),
+            (props.action, "act", "secondary"),
+        ] {
+            if let Some(label) = label.filter(|s| !s.is_empty())
+                && ctx.has_event(event)
+            {
+                let _ = write!(out, "<button type=\"button\" class=\"w-btn {style} small\"");
+                ctx.write_event_attrs(event, out);
+                let _ = write!(out, ">{}</button>", escape(&label));
+            }
         }
         if ctx.has_event("dismiss") {
             out.push_str(

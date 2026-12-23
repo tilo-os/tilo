@@ -5537,20 +5537,42 @@ button.w-stat-tile:active { background: var(--tilo-press); }
 
 .w-banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
+  gap: 8px 12px;
+  min-width: 0;
+  padding: 12px 14px;
   border-radius: var(--tilo-radius, 8px);
   background: var(--tilo-raised);
   border: 1px solid var(--tilo-border);
+
+  &.tone-danger { --banner-ink: var(--tilo-danger); }
+  &.tone-warning { --banner-ink: var(--tilo-warning); }
+  &.tone-success { --banner-ink: var(--tilo-success); }
+  &.tone-info { --banner-ink: var(--tilo-info); }
+  &:not(.tone-neutral) {
+    background: color-mix(in srgb, var(--banner-ink) 10%, var(--tilo-ground));
+    border-color: color-mix(in srgb, var(--banner-ink) 30%, var(--tilo-ground));
+  }
+  &.bare { background: transparent; border: 0; padding: 0; }
+  & > .tilo-glyph { flex: none; width: 18px; height: 18px; color: var(--banner-ink, currentColor); }
+  & > .w-btn { min-height: 32px; }
+  & > .w-btn:not(.icon-only) {
+    height: auto; max-width: 100%; padding-block: 4px;
+    white-space: normal; overflow-wrap: anywhere;
+  }
+  @media (pointer: coarse) {
+    & > .w-btn { min-width: 44px; min-height: 44px; }
+  }
 }
-.w-banner.tone-danger { border-color: var(--tilo-danger); background: var(--tilo-danger-wash); }
-.w-banner.tone-warning { border-color: var(--tilo-warning); background: var(--tilo-warning-wash); }
-.w-banner.tone-success { border-color: var(--tilo-success); background: var(--tilo-success-wash); }
-.w-banner.tone-info { border-color: var(--tilo-info); background: var(--tilo-info-wash); }
-.w-banner-body { flex: 1 1 auto; min-width: 0; }
+/* Keep the icon beside its message even if every action needs a new line. */
+.w-banner-body { flex: 1 1 min(13em, 100% - 30px); min-width: 0; overflow-wrap: anywhere; }
 .w-banner-title { font-weight: 600; font-size: 13.5px; }
-.w-banner-msg { font-size: 12.5px; color: var(--tilo-text-dim); }
+.w-banner-source, .w-banner-msg { font-size: 12.5px; color: var(--tilo-text-dim); }
+.w-banner-msg { margin-top: 3px; }
+@media (prefers-reduced-motion: no-preference) {
+  .w-banner:not([data-in-place]) { animation: field-feedback var(--tilo-move, 160ms) var(--tilo-settle, ease-out); }
+}
 
 /* Frosted Launcher / Floating Panel */
 .w-panel {

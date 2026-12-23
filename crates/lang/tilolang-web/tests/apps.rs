@@ -3155,6 +3155,52 @@ fn launch_cards_adapt_to_the_pane_and_files_keep_their_phone_grid() {
 }
 
 #[test]
+fn a_banner_names_its_source_and_keeps_both_responses_available() {
+    let files = serde_json::json!({
+        "apps/tl/drafts/app.tl": r#"app so.tilo.drafts "Drafts" ()
+type Draft {
+    result: Text = "Unsent"
+}
+root Draft
+default view draft for Draft
+action save(d: Draft) {
+    d.result = "Saved"
+}
+action send(d: Draft) {
+    d.result = "Sent"
+}
+view draft(d: Draft) {
+    ui.Banner(
+        "Check the recipients",
+        source: "Mail & Calendar",
+        kind: .warning,
+        message: d.result,
+        action: "Send anyway",
+        secondary_action: "Save draft",
+        in_place: true,
+    ) {
+        on act: send(d)
+        on secondary_act: save(d)
+    }
+}
+"#,
+    });
+    let page = open(&files.to_string(), "apps/tl/drafts", "");
+    let h = handle(&page);
+    let html = page["body"].as_str().expect("draft");
+    assert!(
+        html.contains(r#"role="alert""#) && html.contains("Mail &amp; Calendar"),
+        "{html}"
+    );
+    let saved = fire(h, button_with_label(html, "Save draft"));
+    let html = saved["body"].as_str().expect("saved draft");
+    assert!(html.contains("Saved"), "{html}");
+    let sent = fire(h, button_with_label(html, "Send anyway"));
+    assert!(sent["body"].as_str().expect("sent draft").contains("Sent"));
+    tilolang_web::app_close(h);
+}
+
+#[test]
 fn a_card_keeps_an_independent_action_in_its_body_accessible() {
     let files = serde_json::json!({
         "apps/tl/shelf/app.tl": r#"app so.tilo.shelf "Shelf" ()
