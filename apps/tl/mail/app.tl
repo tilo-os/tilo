@@ -3348,33 +3348,43 @@ view message(m: Message, listed: Bool, collapse: Option<Action>) {
     // avatar, and the person opens in Contacts, where their numbers and groups are.
     let who = contacts.for_address(contacts.book, sender_address(m.from))
     stack(gap: .section) {
-        row(gap: .related, align: .center) {
-            ui.Avatar(
-                name: if m.from_name == "" { m.from } else { m.from_name },
-                picture: who?.photo ?? "",
-            )
-            stack(gap: .tight, fill) {
-                ui.Text(if m.from_name == "" { m.from } else { m.from_name }, role: .subheading)
-                if space.compact {
+        // Leave the whole line for addresses when large type or the fold control takes the room.
+        let recipient_below = space.compact and (space.width < 18.0 or collapse != .none)
+        stack(gap: .tight) {
+            row(gap: .related, align: .center) {
+                ui.Avatar(
+                    name: if m.from_name == "" { m.from } else { m.from_name },
+                    picture: who?.photo ?? "",
+                )
+                stack(gap: .tight, fill) {
+                    ui.Text(if m.from_name == "" { m.from } else { m.from_name }, role: .subheading)
+                    if not recipient_below {
+                        ui.Text("to {m.to}", role: .caption, secondary: true)
+                    }
+                    if space.compact {
+                        ui.Time(m.received, role: .caption, past: true, secondary: true)
+                    }
+                }
+                if not space.compact {
                     ui.Time(m.received, role: .caption, past: true, secondary: true)
-                } else {
-                    ui.Text("to {m.to}", role: .caption, secondary: true)
+                }
+                ui.MenuButton("Message actions", icon: .ellipsis, icon_only: true, role: .plain) {
+                    message_actions(m)
+                }
+                if let fold = collapse {
+                    ui.Button(
+                        "Collapse message",
+                        icon: .chevron_up,
+                        icon_only: true,
+                        role: .plain,
+                    ) {
+                        on press: fold
+                    }
                 }
             }
-            if not space.compact {
-                ui.Time(m.received, role: .caption, past: true, secondary: true)
+            if recipient_below {
+                ui.Text("to {m.to}", role: .caption, secondary: true)
             }
-            ui.MenuButton("Message actions", icon: .ellipsis, icon_only: true, role: .plain) {
-                message_actions(m)
-            }
-            if let fold = collapse {
-                ui.Button("Collapse message", icon: .chevron_up, icon_only: true, role: .plain) {
-                    on press: fold
-                }
-            }
-        }
-        if space.compact {
-            ui.Text("to {m.to}", role: .caption, secondary: true)
         }
         if listed {
             ui.ContextMenu {
