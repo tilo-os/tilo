@@ -1968,16 +1968,16 @@ impl WebWindow {
                         escape(text)
                     );
                 }
-                if let Some(rn) = row_node {
-                    if let Some(tr) = rn
-                        .props
-                        .get("trailing")
-                        .and_then(wire_text)
-                        .filter(|s| !s.is_empty())
-                    {
-                        let _ =
-                            write!(out, "<span class=\"w-tree-trailing\">{}</span>", escape(tr));
-                    }
+                if let Some(tr) = row_node
+                    .and_then(|row| row.props.get("trailing"))
+                    .and_then(wire_text)
+                    .filter(|s| !s.is_empty())
+                {
+                    let _ = write!(
+                        out,
+                        r#"<span class="w-tree-trailing">{}</span>"#,
+                        escape(tr)
+                    );
                 }
                 if let Some(prog) = progress {
                     let _ = write!(
