@@ -324,15 +324,37 @@ impl InstallerPreview {
         self.field_values[0].set(String::new());
     }
 
-    /// Whether the person used Tilo before, what that way in needs, the sign-in and the way to
-    /// the migration app.
+    /// A new identity belongs to the running host. The install profile carries no key.
+    pub(super) fn review_needs_backup(&self) -> bool {
+        self.live
+            && self.journey.page == Page::Review
+            && self.journey.destination == Some(Destination::Computer)
+            && self.sensitive_handoff_deferred()
+            && self.sign_in.signed_in
+            && self.sign_in.arrival == Some(Arrival::New)
+    }
+
+    pub(super) fn backup_reminder(&self) -> ui::widget::Column {
+        let row = self.migration_row(DestinationApp::IdentityBackup);
+        self.with_migration_status(layout::related().push(Box::new(row)))
+    }
+
     pub(super) fn migrate_content(&self) -> ui::widget::Column {
-        let busy = self.sign_in.busy();
-        let mut content = if self.sign_in.signed_in {
-            layout::related()
-        } else {
-            self.migration_login()
-        };
+        if !self.sign_in.signed_in {
+            return self.with_migration_status(self.migration_login());
+        }
+        let mut content = self.with_migration_status(layout::related());
+        for app in [
+            DestinationApp::IdentityBackup,
+            DestinationApp::Migrations,
+            DestinationApp::Accounts,
+        ] {
+            content = content.push(Box::new(self.migration_row(app)));
+        }
+        content
+    }
+
+    fn with_migration_status(&self, mut content: ui::widget::Column) -> ui::widget::Column {
         if let Some(status) = &self.sign_in.status {
             let mut text = Text::new(status)
                 .with_id("installer.migrate.status")
@@ -346,48 +368,53 @@ impl InstallerPreview {
             }
             content = content.push(Box::new(text));
         }
-        if self.sign_in.signed_in {
-            for (icon, title, description, id, effect) in [
-                (
-                    Icon::Archive,
-                    "installer-migrate-backup",
-                    "installer-migrate-backup-help",
-                    "installer.migrate.backup",
-                    InstallerPreviewEffect::OpenIdentityBackupSettings,
-                ),
-                (
-                    Icon::Layers,
-                    "installer-migrate-open",
-                    "installer-migrate-review",
-                    "installer.migrate.open",
-                    InstallerPreviewEffect::OpenMigrations,
-                ),
-                (
-                    Icon::Cloud,
-                    "installer-migrate-accounts",
-                    "installer-migrate-accounts-review",
-                    "installer.migrate.accounts",
-                    InstallerPreviewEffect::OpenAccounts,
-                ),
-            ] {
-                let mut row = ListRow::new(id, t(title))
-                    .icon(icon)
-                    .two_line_title()
-                    .emphasized(true)
-                    .secondary(t(description))
-                    .secondary_lines(6)
-                    .disclosure()
-                    .with_enabled(!busy);
-                if self.live && !busy {
-                    let commands = self.commands.clone();
-                    row = row.on_activate(move || {
-                        commands.borrow_mut().push(effect.clone());
-                    });
-                }
-                content = content.push(Box::new(row));
-            }
-        }
         content
+    }
+
+    fn migration_row(&self, app: DestinationApp) -> ListRow {
+        let busy = self.sign_in.busy();
+        let (icon, title, description, id, effect) = match app {
+            DestinationApp::IdentityBackup => (
+                Icon::Archive,
+                "installer-migrate-backup",
+                if self.journey.page == Page::Review {
+                    "installer-review-backup-help"
+                } else {
+                    "installer-migrate-backup-help"
+                },
+                "installer.migrate.backup",
+                InstallerPreviewEffect::OpenIdentityBackupSettings,
+            ),
+            DestinationApp::Migrations => (
+                Icon::Layers,
+                "installer-migrate-open",
+                "installer-migrate-review",
+                "installer.migrate.open",
+                InstallerPreviewEffect::OpenMigrations,
+            ),
+            DestinationApp::Accounts => (
+                Icon::Cloud,
+                "installer-migrate-accounts",
+                "installer-migrate-accounts-review",
+                "installer.migrate.accounts",
+                InstallerPreviewEffect::OpenAccounts,
+            ),
+        };
+        let mut row = ListRow::new(id, t(title))
+            .icon(icon)
+            .two_line_title()
+            .emphasized(true)
+            .secondary(t(description))
+            .secondary_lines(6)
+            .disclosure()
+            .with_enabled(!busy);
+        if self.live && !busy {
+            let commands = self.commands.clone();
+            row = row.on_activate(move || {
+                commands.borrow_mut().push(effect.clone());
+            });
+        }
+        row
     }
 
     fn migration_login(&self) -> ui::widget::Column {

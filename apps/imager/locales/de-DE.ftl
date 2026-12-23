@@ -214,6 +214,7 @@ installer-migrate-login-required = Melde dich zuerst an, um diese Identität, Da
 installer-migrate-next = Melde dich nach der Installation über dein anderes Gerät oder mit einer Sicherung wieder an.
 installer-migrate-new-backup = Diese Identität bleibt auf deinem bisherigen System. Speichere eine verschlüsselte Sicherung an einem Ort, den du nach der Installation erreichst.
 installer-migrate-backup = Deine Identität sichern
+installer-review-backup-help = Wähle in den Einstellungen „Sichern“ und speichere die Kopie auf einem anderen Laufwerk.
 installer-migrate-backup-help = Wähle unter „Geräte und Zugriff“ die Option „Sichern“.
 installer-migrate-backup-failed = Die Einstellungen konnten nicht geöffnet werden. Öffne auf diesem System die Tilo-Einstellungen und wähle „Geräte und Zugriff“ und dann „Sichern“.
 installer-migrate-review = Prüfe, wer sie sehen kann.
@@ -602,6 +603,7 @@ installer-preview-password-invalid = Wähle ein anderes Passwort.
 installer-preview-password-mismatch = Die Passwörter stimmen nicht überein.
 installer-preview-deferred-handoff = Lege beim ersten Start von Tilo ein Passwort fest. Dann kannst du dich anmelden oder eine Identität erstellen, Konten verbinden und Dateien übernehmen.
 
+installer-review-restore-backup = Wähle bei der ersten Anmeldung „Meine vorhandene Tilo-Identität verwenden“ und stelle die Sicherung mit deiner Passphrase wieder her.
 installer-preview-restore-handoff = Lege beim ersten Start von Tilo ein Passwort fest und wähle „Meine vorhandene Tilo-Identität verwenden“. Lade deine verschlüsselte Sicherung oder bestätige diesen Computer auf einem anderen Gerät.
 
 installer-preview-deferred-handoff-server = Deine Identität und Anmeldungen werden auf dem Server abgeschlossen, nachdem er installiert ist. Ein Server hat kein Anmeldepasswort.
@@ -669,7 +671,7 @@ imager-write-worker-start-failed = Der Abbildschreiber konnte nicht starten: { $
 imager-write-cancelled = Vor dem Ende angehalten. Das Laufwerk ist womöglich unvollständig. Prüfe den Vorgang und versuche es erneut, bevor du es verwendest.
 installer-review-setup = Deine Einrichtung
 installer-review-device-body = Gerätename
-installer-review-usb-fallback = Die direkte Installation ist in diesem Build nicht aktiviert. Erstelle ein USB-Installationsmedium und starte diesen Computer dann davon neu.
+installer-review-usb-fallback = Erstelle ein USB-Installationsmedium und starte diesen Computer davon, um Tilo zu installieren.
 installer-review-usb-choice-required = Wähle „Ein USB-Installationsmedium erstellen“, um auf diesem Computer fortzufahren.
 installer-review-installation-unavailable = Die Installation ist hier nicht verfügbar. Deine Einrichtungsauswahl bleibt erhalten.
 installer-storage-check-capacity = Verfügbaren Platz prüfen…
