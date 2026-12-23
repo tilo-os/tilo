@@ -546,7 +546,7 @@ view video(c: Clip) {
                         text("Playlists", role: .subheading)
                         for pl in lib.playlists {
                             row(gap: .tight, align: .center) {
-                                ui.ListRow(pl.name, icon: .list_music) {
+                                ui.ListRow(pl.name, icon: .list_music, fill) {
                                     on activate: add_to_playlist(lib, pl, c)
                                 }
                                 ui.Button(
@@ -585,6 +585,7 @@ view video(c: Clip) {
                                         title: if b.text == "" { b.clip.title } else { b.text },
                                         secondary: "{b.clip.title} · {clock_text(b.at)}",
                                         icon: .bookmark,
+                                        fill,
                                     ) {
                                         on activate: {
                                             set(sheet, false)

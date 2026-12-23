@@ -253,6 +253,17 @@
           ]
         },
         {
+          "count": {
+            "see": "Remove from queue",
+            "is": 0
+          }
+        },
+        {
+          "wait_for": {
+            "title": "Sunset Timelapse.mp4"
+          }
+        },
+        {
           "point": [
             640,
             340
@@ -276,9 +287,10 @@
           ]
         },
         {
-          "must": [
-            "Sunset Timelapse.mp4"
-          ]
+          "count": {
+            "see": "Remove from queue",
+            "is": 1
+          }
         }
       ],
       "dark": true
@@ -339,10 +351,14 @@
           ]
         },
         {
-          "click_any": [
-            {
-              "prefix": "Bookmark this moment"
-            }
+          "count": {
+            "see": "Shared",
+            "is": 0
+          }
+        },
+        {
+          "press_any": [
+            "Bookmark this moment"
           ]
         },
         {
@@ -369,11 +385,13 @@
           ]
         },
         {
-          "click_any": [
-            {
-              "prefix": "Sunset Timelapse"
-            }
-          ]
+          "click": "Sunset Timelapse.mp4"
+        },
+        {
+          "count": {
+            "see": "Delete timestamp annotation",
+            "is": 0
+          }
         },
         {
           "point": [
@@ -399,13 +417,12 @@
           }
         },
         {
-          "press_any": [
-            "Playback"
-          ]
+          "click": "Playback"
         },
         {
           "scroll": {
-            "dy": -400
+            "dy": -400,
+            "to": "Repeat the video"
           }
         },
         {
@@ -468,13 +485,12 @@
           }
         },
         {
-          "press_any": [
-            "Playback"
-          ]
+          "click": "Playback"
         },
         {
           "scroll": {
-            "dy": -400
+            "dy": -400,
+            "to": "Repeat the video"
           }
         },
         {
