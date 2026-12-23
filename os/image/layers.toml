@@ -17,41 +17,6 @@ helpers = [
   "rollback-files", "recovery-files", "extension-files",
 ]
 
-# Development media only. A board must have a matching USB or SD export
-# and pass its boot-file checks before the development publisher can run.
-development_boards = [
-  { name = "lenovo-83ed", medium = "usb" },
-  { name = "lenovo-21n1-lcd", medium = "usb" },
-  { name = "lenovo-21n1-oled", medium = "usb" },
-  { name = "dell-xps13-9345", medium = "usb" },
-  { name = "orangepi-3b-v1-1", medium = "sd" },
-  { name = "orangepi-3b-v2-1", medium = "sd" },
-  { name = "orangepi-5", medium = "sd" },
-  { name = "orangepi-5-plus", medium = "sd" },
-  { name = "orangepi-5-max", medium = "sd" },
-  { name = "orangepi-5-ultra", medium = "sd" },
-  { name = "nanopi-r6c", medium = "sd" },
-  { name = "nanopi-r6s", medium = "sd" },
-  { name = "nanopc-t6", medium = "sd" },
-  { name = "nanopc-t6-lts", medium = "sd" },
-  { name = "odroid-m2", medium = "sd" },
-  { name = "armsom-sige7", medium = "sd" },
-  { name = "rock-5a", medium = "sd" },
-  { name = "rock-5b", medium = "sd" },
-  { name = "rock-5b-plus", medium = "sd" },
-  { name = "rock-5t", medium = "sd" },
-  { name = "rock-5c", medium = "sd" },
-  { name = "rock-5-itx", medium = "sd" },
-  { name = "cm3588-nas", medium = "sd" },
-  { name = "coolpi-4b", medium = "sd" },
-  { name = "indiedroid-nova", medium = "sd" },
-  { name = "raspberry-pi-4b", medium = "sd" },
-  { name = "raspberry-pi-400", medium = "sd" },
-  { name = "raspberry-pi-cm4-io", medium = "sd" },
-  { name = "raspberry-pi-5", medium = "sd" },
-  { name = "raspberry-pi-5-d0", medium = "sd" },
-]
-
 # Boards with a release image of their own (os/hardware/profiles/<board>.json, on its
 # architecture): the release image with the `board` layers, which read the hardware profile, built
 # again for the board (os/image/build-layer.sh, TILO_OS_BOARD).

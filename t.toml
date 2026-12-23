@@ -8900,36 +8900,22 @@ requires = ["arch=x86_64"]
 outputs = ["/target/publish/os-board-size/{board}/**"]
 default = false
 [check.matrix]
-board = { from_toml = "os/image/layers.toml", key = "development_boards" }
+board = { from_toml = "os/hardware/development.toml", key = "development_boards" }
 
-# An SD card holds the installed development system, not a live installer.
-# External development systems only. Verify the installed UKI against the
-# matching kernel layer before exporting the bytes a disk writer will use.
+# Verify the installed kernel and device tree before exporting a development
+# disk. The publisher takes its medium from the same board entry.
 [[check]]
-name = "os-board-usb-{board}"
-run = "bash tools/ci/publish/board-media.sh usb {board} /target/publish/os-board/{board} /target/publish/os-board-usb/{board} /target/os/aarch64/layers/kernel"
-needs = ["os-board-{board}", "os-layer-kernel-aarch64"]
-image = { check = "image-os-vm-x86_64", path = "/target/publish/os-vm/x86_64/image.oci.tar" }
-requires = ["arch=x86_64", "disk-100g"]
-outputs = ["/target/publish/os-board-usb/{board}/**"]
-timeout_secs = 1800
-default = false
-[check.matrix]
-board = ["lenovo-83ed", "lenovo-21n1-lcd", "lenovo-21n1-oled", "dell-xps13-9345"]
-
-# Keep the model-specific disk and its matching bootloader source together.
-[[check]]
-name = "os-board-sd-{board}"
-run = "bash tools/ci/publish/board-media.sh sd {board} /target/publish/os-board/{board} /target/publish/os-board-sd/{board} /target/os/aarch64/layers/kernel"
+name = "os-board-{board.medium}-{board}"
+run = "bash tools/ci/publish/board-media.sh {board.medium} {board} /target/publish/os-board/{board} /target/publish/os-board-{board.medium}/{board} /target/os/aarch64/layers/kernel"
 needs = ["os-board-{board}", "os-assets-boards", "os-layer-kernel-aarch64"]
 image = { check = "image-os-vm-x86_64", path = "/target/publish/os-vm/x86_64/image.oci.tar" }
 requires = ["arch=x86_64", "disk-100g"]
 env = { TILO_ASSET_OFFLINE = "1" }
-outputs = ["/target/publish/os-board-sd/{board}/**"]
+outputs = ["/target/publish/os-board-{board.medium}/{board}/**"]
 timeout_secs = 1800
 default = false
 [check.matrix]
-board = ["orangepi-3b-v1-1", "orangepi-3b-v2-1", "orangepi-5", "orangepi-5-plus", "orangepi-5-max", "orangepi-5-ultra", "nanopi-r6c", "nanopi-r6s", "nanopc-t6", "nanopc-t6-lts", "odroid-m2", "armsom-sige7", "rock-5a", "rock-5b", "rock-5b-plus", "rock-5t", "rock-5c", "rock-5-itx", "cm3588-nas", "coolpi-4b", "indiedroid-nova", "raspberry-pi-4b", "raspberry-pi-400", "raspberry-pi-cm4-io", "raspberry-pi-5", "raspberry-pi-5-d0"]
+board = { from_toml = "os/hardware/development.toml", key = "development_boards" }
 
 [[check]]
 name = "sign-dev-os-board-{board}"
@@ -8943,7 +8929,7 @@ default = false
 outputs = ["/target/publish/os-board/{board}/payload.json", "/target/publish/os-board/{board}/signature", "/target/publish/os-board/{board}/dry-run.pub"]
 id_token = ["tilo-dev-signing"]
 [check.matrix]
-board = { from_toml = "os/image/layers.toml", key = "development_boards" }
+board = { from_toml = "os/hardware/development.toml", key = "development_boards" }
 
 [[check]]
 name = "publish-os-board-{board}"
@@ -8957,7 +8943,7 @@ on = ["dispatch"]
 secrets = ["TILO_PACKAGES_TOKEN"]
 id_token = ["registry.tilo.so"]
 [check.matrix]
-board = { from_toml = "os/image/layers.toml", key = "development_boards" }
+board = { from_toml = "os/hardware/development.toml", key = "development_boards" }
 
 # Keep the two recurring builds. The remaining boards build on demand.
 [[check.matrix.set]]
