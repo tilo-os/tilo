@@ -8808,11 +8808,14 @@ test('keyboard focus stays on a visible document tool through paging and resize'
     [0,'Draft stays here',2,6]);
 });
 
-test('narrow document pages reverse to the same tools and keyboard focus follows the column', async t => {
+for (const inline of [false, true]) {
+test(`narrow document pages reverse to the same tools and keyboard focus follows the column (${inline ? 'editor' : 'header'})`, async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
-  const html = '<header class="w-nav-head" style="width:254px"><div class="w-toolbar">' +
+  const html = (inline
+    ? '<div class="w-page" style="width:254px;padding:0"><div class="w-prose-field"><textarea class="w-block-editor"></textarea></div>'
+    : '<header class="w-nav-head" style="width:254px">') + '<div class="w-toolbar">' +
     Array.from({length:11}, (_, i) => '<button class="w-btn icon-only" style="height:32px">' + i + '</button>').join('') +
-    '</div></header>';
+    '</div>' + (inline ? '</div>' : '</header>');
   const tab = await fixture(t, `
     export default function init() {}
     export function web_open_app() {
@@ -8875,6 +8878,7 @@ test('narrow document pages reverse to the same tools and keyboard focus follows
   await tab.waitFor("document.querySelector('.w-toolbar + .w-tool-page').disabled");
   assert.equal(await tab.evaluate('document.activeElement.textContent'), '7');
 });
+}
 
 test('a conversation menu follows its scroller, fits short windows and returns focus to More', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
@@ -14160,7 +14164,8 @@ for (const motion of ['reduce','no-preference']) test('grouped task navigation f
   assert.deepEqual(result,{skipped:true,entered:true,moved:true,top:true,end:true,revealed:true,pinned:true,anchored:true,folded:true});
 });
 
-test('a mailbox opens the row resource with one detail header and keeps its sidebar and return path', async t => {
+for (const draft of [false, true]) {
+test(`a mailbox opens a ${draft ? 'draft' : 'letter'} with one detail header and keeps its sidebar and return path`, async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const body = open => `<div class="w-nav-shell has-sidebar has-overview${open ? '' : ' overview-only'}" style="height:560px">
     <div class="w-nav-columns">
@@ -14179,12 +14184,12 @@ test('a mailbox opens the row resource with one detail header and keeps its side
     <main class="w-nav-main" ${open ? '' : 'data-empty="1"'}>${open ? `
       <header class="w-nav-head"><div class="w-nav-head-lead">
       <button class="w-sidebar-toggle" data-a="toggle_sidebar">Menu</button>
-      <button class="w-list-back">Back</button><h1 class="w-nav-title">Inbox</h1></div></header>
+      <button class="w-list-back">Back</button><h1 class="w-nav-title">${draft ? 'Mail' : 'Inbox'}</h1></div></header>
       <div class="w-nav-content"><div class="w-nav-shell" data-record="lease">
       <div class="w-nav-columns"><main class="w-nav-main">
       <header class="w-nav-head"><div class="w-nav-head-lead"><button data-a="back">Back</button>
       <h1 class="w-nav-title">Lease</h1></div></header>
-      <div class="w-nav-content">Letter</div></main></div></div></div>` : ''}</main>
+      <div class="w-nav-content">${draft ? '<textarea class="w-input title">Lease</textarea>' : 'Letter'}</div></main></div></div></div>` : ''}</main>
     </div></div>`;
   const tab = await fixture(t, `
     export default function init(){}
@@ -14208,6 +14213,8 @@ test('a mailbox opens the row resource with one detail header and keeps its side
     find('.w-row-subtitle').click();
     const back=find('[data-a="back"]');
     const read=!find('section').offsetWidth && document.activeElement===back && back.offsetWidth>0;
+    const title=find('main .w-nav-title');
+    const named=${draft} ? !title && back.getAttribute('aria-label')==='Inbox' : title?.textContent==='Lease';
     document.body.style.width='1050px';
     const split=find('section').offsetWidth>0 && document.querySelectorAll('header').length===1 &&
       !!find('.w-open-item[aria-current]') && !!find('section .w-sidebar-toggle');
@@ -14220,11 +14227,12 @@ test('a mailbox opens the row resource with one detail header and keeps its side
     back.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
     const restored=document.activeElement===find('.w-open-item') && !find('main').offsetWidth;
     pane.dispose();
-    return {read,split,collapsed,restored,actions};
+    return {read,named,split,collapsed,restored,actions};
   })()`);
-  assert.deepEqual(result,{read:true,split:true,collapsed:true,restored:true,
+  assert.deepEqual(result,{read:true,named:true,split:true,collapsed:true,restored:true,
     actions:[{kind:'fire',key:'letters',event:'activate',row:'row'},{kind:'back'}]});
 });
+}
 
 test('summary cards wrap dated tasks within their column and fit shorter collections', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');

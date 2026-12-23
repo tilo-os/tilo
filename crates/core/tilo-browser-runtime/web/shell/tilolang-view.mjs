@@ -1809,13 +1809,17 @@ function composeOverview(root) {
       const header = back?.closest('.w-nav-head');
       const lead = back?.parentElement;
       const title = overview.querySelector(':scope > .w-nav-pane-head > .w-nav-pane-title-wrap');
-      if (title && header?.childElementCount === 1 &&
+      const head = close.closest('.w-nav-head');
+      const heading = head.querySelector('.w-nav-title');
+      const field = page.querySelector(':scope > .w-nav-content .w-input.title');
+      const namedDocument = field && field.value && field.value === heading?.textContent;
+      const destination = title?.querySelector('.w-nav-pane-title')?.textContent;
+      // The app name and the folder can differ (Mail / Drafts). When
+      // the editor names itself, Back goes to the visible folder.
+      if (destination && header?.childElementCount === 1 &&
           !lead.querySelector(':scope > :not(.w-sidebar-toggle,.w-list-back,.w-nav-title)') &&
-          lead.querySelector('.w-nav-title')?.textContent === title.querySelector('.w-nav-pane-title')?.textContent) {
+          (namedDocument || lead.querySelector('.w-nav-title')?.textContent === destination)) {
         const toggle = lead.querySelector('.w-sidebar-toggle');
-        const head = close.closest('.w-nav-head');
-        const heading = head.querySelector('.w-nav-title');
-        const destination = lead.querySelector('.w-nav-title')?.textContent;
         const collection = page.querySelector(':scope > .w-nav-content[data-kind="list"], :scope > .w-nav-content > .w-scroll > .w-board');
         if (collection || (destination && heading?.textContent === destination && head.querySelector('.w-view-tabs'))) {
           // A list or board already shows the collection. Give it the overview's
@@ -1851,8 +1855,7 @@ function composeOverview(root) {
           if (toggle && !title.querySelector('.w-sidebar-toggle')) title.prepend(toggle);
           // The editable title already names the document. Name the
           // destination on Back instead of repeating the title above it.
-          const field = page.querySelector(':scope > .w-nav-content .w-input.title');
-          if (destination && field && field.value === heading?.textContent) {
+          if (namedDocument) {
             close.classList.add('named');
             close.setAttribute('aria-label', destination);
             heading.remove();
@@ -2502,9 +2505,19 @@ function composePageHeaders(root) {
       if (bar.dataset.carries && title) title.dataset.carries = bar.dataset.carries;
     }
   }
+  // Inline editors have the same paging, keyboard and touch behavior
+  // as document headers. Keep the editor itself outside the strip.
+  for (const commands of root.querySelectorAll('.w-page .w-toolbar:not(.vertical)')) {
+    if (!commands.parentElement.querySelector(':scope > .w-prose-field')) continue;
+    if (commands.querySelector(':scope > :not(button,.w-toolbar-sep,.w-menu-popup[data-menu-for])')) continue;
+    const row = commands.ownerDocument.createElement('div');
+    row.className = 'w-row w-prose-tools';
+    commands.replaceWith(row);
+    row.append(commands);
+  }
   // A selection toolbar shares the header's paging and keyboard controls.
   // Keep its count and Clear button outside the scrollable strip.
-  for (const header of root.querySelectorAll('.w-nav-head, .w-row:has(> .w-toolbar[data-fill] > .w-toolbar-spacer:first-child)')) {
+  for (const header of root.querySelectorAll('.w-nav-head, .w-prose-tools, .w-row:has(> .w-toolbar[data-fill] > .w-toolbar-spacer:first-child)')) {
     const commands = header.querySelector(':scope > .w-toolbar');
     const selection = header.classList.contains('w-row');
     if (commands && !commands.querySelector(selection
@@ -10955,7 +10968,7 @@ export function mountTilolangApp({
     if (isBrowser()) prepareBrowserPage(surface, incoming, submitted, windowBar?.ownsPage);
     if (reorder) prepareRuns(incoming);
     if (features.has('w-magnify')) prepareDockEdges(incoming);
-    if (features.has('w-nav-head') || features.has('w-view-tabs') || features.has('w-toolbar-spacer')) {
+    if (features.has('w-nav-head') || features.has('w-view-tabs') || features.has('w-toolbar')) {
       composePageHeaders(incoming);
     }
     if (features.has('w-seg-group')) prepareSegments(incoming);
