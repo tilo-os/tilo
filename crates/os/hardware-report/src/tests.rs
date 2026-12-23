@@ -354,6 +354,31 @@ tilo_test_env::scenario! {
         assert_eq!(linux::probe_root(root.path()).identity.label(), "LENOVO 83ED (Snapdragon X)");
     }
 
+    phase imported_snapdragon_report_keeps_the_product_and_known_boot_board_separate;
+    {
+        let root = tempfile::tempdir().unwrap();
+        let sys = root.path();
+        let path = "sys/firmware/devicetree/base/compatible";
+        write(sys, "sys/class/dmi/id/sys_vendor", "LENOVO");
+        write(sys, "sys/class/dmi/id/product_name", "21N1");
+        let imported = || {
+            let bytes = linux::probe_root(sys).to_json().unwrap();
+            SupportReport::import_json(&bytes).unwrap().identity
+        };
+
+        write(sys, path, "lenovo,yoga-slim7x\0qcom,x1e80100\0");
+        let identity = imported();
+        assert_eq!(identity.model.as_deref(), Some("21N1"));
+        assert_eq!(identity.board.as_deref(), Some("lenovo,yoga-slim7x"));
+
+        write(sys, path, "private,unknown-board\0qcom,x1e80100\0");
+        assert!(imported().board.is_none());
+
+        write(sys, path, "lenovo,thinkpad-t14s-oled\0qcom,x1e78100\0");
+        write(sys, "sys/class/dmi/id/board_name", "Firmware board");
+        assert_eq!(imported().board.as_deref(), Some("Firmware board"));
+    }
+
     phase report_carries_no_device_serial_or_network_address;
     {
         let root = hybrid_laptop();
