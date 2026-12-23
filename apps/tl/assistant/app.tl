@@ -357,7 +357,12 @@ fn is_own_assistant_thread(me: Actor, thread: chat.Thread) -> Bool {
 
 /// Keep the two setup destinations beside the first question. The shell
 /// groups the other published commands under Other actions.
-template view setup_window(a: Assistant, draft: State<RichText>, p: models.ModelProviders) {
+template view setup_window(
+    a: Assistant,
+    draft: State<RichText>,
+    p: models.ModelProviders,
+    guide: State<Bool>,
+) {
     ui.NavShell(content_kind: .page, title: std.say("Assistant")) {
         menu: {
             ui.ContextMenu {
@@ -370,7 +375,7 @@ template view setup_window(a: Assistant, draft: State<RichText>, p: models.Model
             }
         }
         content: {
-            making(a, draft, p)
+            making(a, draft, p, guide)
         }
     }
 }
@@ -380,6 +385,7 @@ template view setup_window(a: Assistant, draft: State<RichText>, p: models.Model
 /// it has.
 view window(a: Assistant) {
     // Keep the draft in this window while the provider and agent become ready.
+    state guide: Bool = false
     state main_draft: RichText = RichText("")
     state place: Text = "/chat"
     state selected_skill: Option<chat.Skill> = .none
@@ -387,9 +393,12 @@ view window(a: Assistant) {
     // First login can open an existing workspace with skills or past chats.
     // Offer the question directly, leaving an unfinished conversation alone.
     on show setup_help "Help me set up Tilo" (icon: .list_checks): if main_draft.is_empty() {
-        set(place, "/chat").then(set(main_draft, RichText(setup_question())))
+        set(place, "/chat").then(set(guide, true)).then(set(main_draft, RichText(setup_question())))
     } else {
-        set(place, if place.starts_with("/thread/") { place } else { "/chat" })
+        set(guide, true)
+            .then(
+                set(place, if place.starts_with("/thread/") { place } else { "/chat" }),
+            )
     }
     on show work "Assigned work": set(place, "/work")
     on show main_chat "Main chat": set(place, "/chat")
@@ -412,7 +421,7 @@ view window(a: Assistant) {
             on act: open_model_settings(a)
         }
     } else if not has_model(p) {
-        setup_window(a, main_draft, p)
+        setup_window(a, main_draft, p, guide)
     } else if let why = unreadable(workspace.agents) {
         ui.EmptyState(
             "The workspace's agents could not be read",
@@ -422,7 +431,7 @@ view window(a: Assistant) {
         )
     } else {
         match main_assistant(workspace.agents) {
-            .none => setup_window(a, main_draft, p),
+            .none => setup_window(a, main_draft, p, guide),
             .some(ag) => match chat.agent_member(ag) {
                 .none => ui.NavShell(
                     content_kind: .page,
@@ -2146,37 +2155,71 @@ fn setup_question() -> Text {
 
 /// Fill the same editable question before and after connecting a model.
 /// Sending it or assigning it as a workspace task is a separate decision.
-view setup_starter(draft: State<RichText>) {
+view setup_starter(draft: State<RichText>, reveal: Option<Action> = .none) {
     if draft.is_empty() {
         ui.Button("Help me set up Tilo", icon: .list_checks, role: .plain) {
-            on press: set(draft, RichText(setup_question()))
+            on press: {
+                let fill: Action = set(draft, RichText(setup_question()))
+                if let show = reveal { show.then(fill) } else { fill }
+            }
         }
     }
 }
 
 /// The first question stays editable while the person connects a model.
 /// Starting a chat creates the workspace agent, never sends a draft.
-view making(a: Assistant, draft: State<RichText>, p: models.ModelProviders) {
+view making(a: Assistant, draft: State<RichText>, p: models.ModelProviders, guide: State<Bool>) {
     state trouble: Text = ""
     state choosing: Bool = false
     state dismissed: Bool = false
     state sign_in: Text = ""
     let ready = has_model(p)
     let show_picker = not ready
-        and (choosing or not dismissed and p.providers.any(x -> needs_key(x)))
+        and (choosing or not guide and not dismissed and p.providers.any(x -> needs_key(x)))
     let close_picker = set(choosing, false).then(set(dismissed, true))
     stack(gap: .none, fill) {
         ui.Scroll(fill_height: true, centre: true, reveals_focus: true) {
             stack(gap: .group, padding: .related, align: .center, fill) {
                 stack(gap: .group, align: .stretch, max: 1rem * (space.width - 4.0).min(40.0)) {
-                    // Use the same heading with the picker open or closed so
-                    // the draft stays in place. Short panes omit the artwork.
-                    let greeting = std.say("What would you like to do?")
-                    if space.height >= 42.0 {
-                        ui.EmptyState(greeting, icon: .sparkles, introduction: true)
+                    if guide {
+                        row(align: .center, gap: .related) {
+                            ui.Text("Set up your workspace", role: .title, fill: 1.0)
+                            ui.Button("Close guide", icon: .x, icon_only: true, role: .plain) {
+                                on press: set(guide, false).then(set(dismissed, true))
+                            }
+                        }
+                        stack(gap: .none) {
+                            ui.ListRow(
+                                "Devices and backup",
+                                icon: .monitor_smartphone,
+                                mark: .arrow_up_right,
+                            ) {
+                                on activate: session.open_settings(link: "settings://devices_sync")
+                            }
+                            ui.ListRow("People and access", icon: .users, mark: .arrow_up_right) {
+                                on activate: session.open_settings(link: "settings://workspace")
+                            }
+                            ui.ListRow(
+                                "Bring files over",
+                                icon: .hard_drive,
+                                mark: .arrow_up_right,
+                            ) {
+                                on activate: session.open_app(app: "so.tilo.migrate")
+                            }
+                            ui.ListRow("Connect accounts", icon: .mail, mark: .arrow_up_right) {
+                                on activate: session.open_settings(link: "settings://accounts")
+                            }
+                        }
                     } else {
-                        row(distribute: .center) {
-                            ui.Text(greeting, role: .title)
+                        // Use the same heading with the picker open or closed so
+                        // the draft stays in place. Short panes omit the artwork.
+                        let greeting = std.say("What would you like to do?")
+                        if space.height >= 42.0 {
+                            ui.EmptyState(greeting, icon: .sparkles, introduction: true)
+                        } else {
+                            row(distribute: .center) {
+                                ui.Text(greeting, role: .title)
+                            }
                         }
                     }
                     ui.Card {
@@ -2211,7 +2254,12 @@ view making(a: Assistant, draft: State<RichText>, p: models.ModelProviders) {
                             }
                         }
                     }
-                    setup_starter(draft)
+                    // Keep the first line under the caret as typing clears the suggestion.
+                    if not guide {
+                        row(height: 48dp, align: .center, distribute: .center) {
+                            setup_starter(draft, reveal: .some(set(guide, true)))
+                        }
+                    }
                     if trouble != "" {
                         ui.Text(
                             "You couldn’t start a chat. Check your workspace permissions.",
