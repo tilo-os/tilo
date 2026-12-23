@@ -11,6 +11,12 @@ of a vendor's laptops gets its own profile. See
 [Snapdragon X laptop generations](../../docs/snapdragon-x-laptop-generation.md)
 for the firmware identifiers and upstream dependencies to check.
 
+To prepare a test disk on another computer, follow the link for your
+[Mac identifier](#apple-silicon-development), [laptop](#download-a-development-disk)
+or board revision below. **Copy setup link** shares only the model and revision.
+On the computer writing the disk, open that link and check the archive.
+Save the startup and recovery instructions before taking the test device offline.
+
 ## Write a downloaded test image
 
 Choose the exact model and board revision first. Check the downloaded
@@ -69,29 +75,29 @@ for the identifier and SoC mapping.
 
 | Mac | Chip | Model Identifier | SoC | Board ID |
 | --- | --- | --- | --- | --- |
-| MacBook Air 13″ | M1 | MacBookAir10,1 | t8103 | j313 |
-| MacBook Air 13″ | M2 | Mac14,2 | t8112 | j413 |
-| MacBook Air 15″ | M2 | Mac14,15 | t8112 | j415 |
-| MacBook Pro 13″ | M1 | MacBookPro17,1 | t8103 | j293 |
-| MacBook Pro 14″ | M1 Pro | MacBookPro18,3 | t6000 | j314s |
-| MacBook Pro 14″ | M1 Max | MacBookPro18,4 | t6001 | j314c |
-| MacBook Pro 16″ | M1 Pro | MacBookPro18,1 | t6000 | j316s |
-| MacBook Pro 16″ | M1 Max | MacBookPro18,2 | t6001 | j316c |
-| MacBook Pro 13″ | M2 | Mac14,7 | t8112 | j493 |
-| MacBook Pro 14″ | M2 Pro | Mac14,9 | t6020 | j414s |
-| MacBook Pro 14″ | M2 Max | Mac14,5 | t6021 | j414c |
-| MacBook Pro 16″ | M2 Pro | Mac14,10 | t6020 | j416s |
-| MacBook Pro 16″ | M2 Max | Mac14,6 | t6021 | j416c |
-| iMac 24″ | M1 | iMac21,1 | t8103 | j456 |
-| iMac 24″ | M1 | iMac21,2 | t8103 | j457 |
-| Mac mini | M1 | Macmini9,1 | t8103 | j274 |
-| Mac mini | M2 | Mac14,3 | t8112 | j473 |
-| Mac mini | M2 Pro | Mac14,12 | t6020 | j474s |
-| Mac Studio | M1 Max | Mac13,1 | t6001 | j375c |
-| Mac Studio | M1 Ultra | Mac13,2 | t6002 | j375d |
-| Mac Studio | M2 Max | Mac14,13 | t6021 | j475c |
-| Mac Studio | M2 Ultra | Mac14,14 | t6022 | j475d |
-| Mac Pro | M2 Ultra | Mac14,8 | t6022 | j180d |
+| MacBook Air 13″ | M1 | [MacBookAir10,1](https://tilo.so/docs/install/#disk=apple-j313) | t8103 | j313 |
+| MacBook Air 13″ | M2 | [Mac14,2](https://tilo.so/docs/install/#disk=apple-j413) | t8112 | j413 |
+| MacBook Air 15″ | M2 | [Mac14,15](https://tilo.so/docs/install/#disk=apple-j415) | t8112 | j415 |
+| MacBook Pro 13″ | M1 | [MacBookPro17,1](https://tilo.so/docs/install/#disk=apple-j293) | t8103 | j293 |
+| MacBook Pro 14″ | M1 Pro | [MacBookPro18,3](https://tilo.so/docs/install/#disk=apple-j314s) | t6000 | j314s |
+| MacBook Pro 14″ | M1 Max | [MacBookPro18,4](https://tilo.so/docs/install/#disk=apple-j314c) | t6001 | j314c |
+| MacBook Pro 16″ | M1 Pro | [MacBookPro18,1](https://tilo.so/docs/install/#disk=apple-j316s) | t6000 | j316s |
+| MacBook Pro 16″ | M1 Max | [MacBookPro18,2](https://tilo.so/docs/install/#disk=apple-j316c) | t6001 | j316c |
+| MacBook Pro 13″ | M2 | [Mac14,7](https://tilo.so/docs/install/#disk=apple-j493) | t8112 | j493 |
+| MacBook Pro 14″ | M2 Pro | [Mac14,9](https://tilo.so/docs/install/#disk=apple-j414s) | t6020 | j414s |
+| MacBook Pro 14″ | M2 Max | [Mac14,5](https://tilo.so/docs/install/#disk=apple-j414c) | t6021 | j414c |
+| MacBook Pro 16″ | M2 Pro | [Mac14,10](https://tilo.so/docs/install/#disk=apple-j416s) | t6020 | j416s |
+| MacBook Pro 16″ | M2 Max | [Mac14,6](https://tilo.so/docs/install/#disk=apple-j416c) | t6021 | j416c |
+| iMac 24″ | M1 | [iMac21,1](https://tilo.so/docs/install/#disk=apple-j456) | t8103 | j456 |
+| iMac 24″ | M1 | [iMac21,2](https://tilo.so/docs/install/#disk=apple-j457) | t8103 | j457 |
+| Mac mini | M1 | [Macmini9,1](https://tilo.so/docs/install/#disk=apple-j274) | t8103 | j274 |
+| Mac mini | M2 | [Mac14,3](https://tilo.so/docs/install/#disk=apple-j473) | t8112 | j473 |
+| Mac mini | M2 Pro | [Mac14,12](https://tilo.so/docs/install/#disk=apple-j474s) | t6020 | j474s |
+| Mac Studio | M1 Max | [Mac13,1](https://tilo.so/docs/install/#disk=apple-j375c) | t6001 | j375c |
+| Mac Studio | M1 Ultra | [Mac13,2](https://tilo.so/docs/install/#disk=apple-j375d) | t6002 | j375d |
+| Mac Studio | M2 Max | [Mac14,13](https://tilo.so/docs/install/#disk=apple-j475c) | t6021 | j475c |
+| Mac Studio | M2 Ultra | [Mac14,14](https://tilo.so/docs/install/#disk=apple-j475d) | t6022 | j475d |
+| Mac Pro | M2 Ultra | [Mac14,8](https://tilo.so/docs/install/#disk=apple-j180d) | t6022 | j180d |
 
 The 7.2.10 Apple kernel package has no M4 board trees. Its M3 trees lack
 the USB controller and PHY used here. Do not substitute an M1 or M2 profile.
@@ -209,10 +215,10 @@ that exact model. If you only have macOS, stop here.
 
 | Laptop | Set `board` to |
 | --- | --- |
-| Yoga Slim 7x, model 83ED | `lenovo-83ed` |
-| ThinkPad T14s Gen 6, 21N1 with LCD | `lenovo-21n1-lcd` |
-| ThinkPad T14s Gen 6, 21N1 with OLED | `lenovo-21n1-oled` |
-| Dell XPS 13, model 9345 | `dell-xps13-9345` |
+| [Yoga Slim 7x, model 83ED](https://tilo.so/docs/install/#disk=lenovo-83ed) | `lenovo-83ed` |
+| [ThinkPad T14s Gen 6, 21N1 with LCD](https://tilo.so/docs/install/#disk=lenovo-21n1-lcd) | `lenovo-21n1-lcd` |
+| [ThinkPad T14s Gen 6, 21N1 with OLED](https://tilo.so/docs/install/#disk=lenovo-21n1-oled) | `lenovo-21n1-oled` |
+| [Dell XPS 13, model 9345](https://tilo.so/docs/install/#disk=dell-xps13-9345) | `dell-xps13-9345` |
 
 Check the [ThinkPad display](#thinkpad-t14s-gen-6-with-snapdragon-x-elite)
 in the order details. The model number alone cannot distinguish LCD from OLED.
@@ -358,10 +364,10 @@ laptop. Only try one if you can identify the exact model and panel.
 
 | Laptop | Board |
 | --- | --- |
-| Lenovo Yoga Slim 7x, 83ED | `lenovo-83ed` |
-| Lenovo ThinkPad T14s Gen 6, 21N1 LCD | `lenovo-21n1-lcd` |
-| Lenovo ThinkPad T14s Gen 6, 21N1 OLED | `lenovo-21n1-oled` |
-| Dell XPS 13 9345 | `dell-xps13-9345` |
+| [Lenovo Yoga Slim 7x, 83ED](https://tilo.so/docs/install/#disk=lenovo-83ed) | `lenovo-83ed` |
+| [Lenovo ThinkPad T14s Gen 6, 21N1 LCD](https://tilo.so/docs/install/#disk=lenovo-21n1-lcd) | `lenovo-21n1-lcd` |
+| [Lenovo ThinkPad T14s Gen 6, 21N1 OLED](https://tilo.so/docs/install/#disk=lenovo-21n1-oled) | `lenovo-21n1-oled` |
+| [Dell XPS 13 9345](https://tilo.so/docs/install/#disk=dell-xps13-9345) | `dell-xps13-9345` |
 
 For example, for the ThinkPad with an LCD, use a fresh output directory and run
 
@@ -802,8 +808,8 @@ before writing a card.
 
 | Revision | Development profile | Linux device tree | First boot |
 | --- | --- | --- | --- |
-| v1.1 | `orangepi-3b-v1-1` | `rockchip/rk3566-orangepi-3b-v1.1.dtb` | Connect Ethernet, a screen and a keyboard for the greeter. |
-| v2.1 | `orangepi-3b-v2-1` | `rockchip/rk3566-orangepi-3b-v2.1.dtb` | Starts a session automatically. Use a trusted network. |
+| [v1.1](https://tilo.so/docs/install/#disk=orangepi-3b-v1-1) | `orangepi-3b-v1-1` | `rockchip/rk3566-orangepi-3b-v1.1.dtb` | Connect Ethernet, a screen and a keyboard for the greeter. |
+| [v2.1](https://tilo.so/docs/install/#disk=orangepi-3b-v2-1) | `orangepi-3b-v2-1` | `rockchip/rk3566-orangepi-3b-v2.1.dtb` | Starts a session automatically. Use a trusted network. |
 
 Both profiles include the microSD host driver (`dw_mmc-rockchip`) so Linux
 can mount the root filesystem, and the Ethernet driver (`dwmac-rk`).
@@ -889,23 +895,23 @@ qualification or production update channel.
 
 | Printed model | Profile | Processor | Kernel device tree |
 | --- | --- | --- | --- |
-| Orange Pi 5 | `orangepi-5` | RK3588S | `rk3588s-orangepi-5.dtb` |
-| Orange Pi 5 Plus | `orangepi-5-plus` | RK3588 | `rk3588-orangepi-5-plus.dtb` |
-| Orange Pi 5 Max | `orangepi-5-max` | RK3588 | `rk3588-orangepi-5-max.dtb` |
-| Orange Pi 5 Ultra | `orangepi-5-ultra` | RK3588 | `rk3588-orangepi-5-ultra.dtb` |
-| FriendlyELEC NanoPi R6C | `nanopi-r6c` | RK3588S | `rk3588s-nanopi-r6c.dtb` |
-| FriendlyELEC NanoPi R6S | `nanopi-r6s` | RK3588S | `rk3588s-nanopi-r6s.dtb` |
-| FriendlyELEC NanoPC-T6 | `nanopc-t6` | RK3588 | `rk3588-nanopc-t6.dtb` |
-| FriendlyELEC NanoPC-T6 LTS | `nanopc-t6-lts` | RK3588 | `rk3588-nanopc-t6-lts.dtb` |
-| Hardkernel ODROID-M2 | `odroid-m2` | RK3588S2 | `rk3588s-odroid-m2.dtb` |
-| ArmSoM Sige7 | `armsom-sige7` | RK3588 | `rk3588-armsom-sige7.dtb` |
-| Radxa ROCK 5A | `rock-5a` | RK3588S | `rk3588s-rock-5a.dtb` |
-| Radxa ROCK 5B | `rock-5b` | RK3588 | `rk3588-rock-5b.dtb` |
-| Radxa ROCK 5C | `rock-5c` | RK3588S2 | `rk3588s-rock-5c.dtb` |
-| Radxa ROCK 5 ITX | `rock-5-itx` | RK3588 | `rk3588-rock-5-itx.dtb` |
-| FriendlyELEC CM3588 NAS | `cm3588-nas` | RK3588 | `rk3588-friendlyelec-cm3588-nas.dtb` |
-| Cool Pi 4B | `coolpi-4b` | RK3588S | `rk3588s-coolpi-4b.dtb` |
-| Indiedroid Nova | `indiedroid-nova` | RK3588S | `rk3588s-indiedroid-nova.dtb` |
+| [Orange Pi 5](https://tilo.so/docs/install/#disk=orangepi-5) | `orangepi-5` | RK3588S | `rk3588s-orangepi-5.dtb` |
+| [Orange Pi 5 Plus](https://tilo.so/docs/install/#disk=orangepi-5-plus) | `orangepi-5-plus` | RK3588 | `rk3588-orangepi-5-plus.dtb` |
+| [Orange Pi 5 Max](https://tilo.so/docs/install/#disk=orangepi-5-max) | `orangepi-5-max` | RK3588 | `rk3588-orangepi-5-max.dtb` |
+| [Orange Pi 5 Ultra](https://tilo.so/docs/install/#disk=orangepi-5-ultra) | `orangepi-5-ultra` | RK3588 | `rk3588-orangepi-5-ultra.dtb` |
+| [FriendlyELEC NanoPi R6C](https://tilo.so/docs/install/#disk=nanopi-r6c) | `nanopi-r6c` | RK3588S | `rk3588s-nanopi-r6c.dtb` |
+| [FriendlyELEC NanoPi R6S](https://tilo.so/docs/install/#disk=nanopi-r6s) | `nanopi-r6s` | RK3588S | `rk3588s-nanopi-r6s.dtb` |
+| [FriendlyELEC NanoPC-T6](https://tilo.so/docs/install/#disk=nanopc-t6) | `nanopc-t6` | RK3588 | `rk3588-nanopc-t6.dtb` |
+| [FriendlyELEC NanoPC-T6 LTS](https://tilo.so/docs/install/#disk=nanopc-t6-lts) | `nanopc-t6-lts` | RK3588 | `rk3588-nanopc-t6-lts.dtb` |
+| [Hardkernel ODROID-M2](https://tilo.so/docs/install/#disk=odroid-m2) | `odroid-m2` | RK3588S2 | `rk3588s-odroid-m2.dtb` |
+| [ArmSoM Sige7](https://tilo.so/docs/install/#disk=armsom-sige7) | `armsom-sige7` | RK3588 | `rk3588-armsom-sige7.dtb` |
+| [Radxa ROCK 5A](https://tilo.so/docs/install/#disk=rock-5a) | `rock-5a` | RK3588S | `rk3588s-rock-5a.dtb` |
+| [Radxa ROCK 5B](https://tilo.so/docs/install/#disk=rock-5b) | `rock-5b` | RK3588 | `rk3588-rock-5b.dtb` |
+| [Radxa ROCK 5C](https://tilo.so/docs/install/#disk=rock-5c) | `rock-5c` | RK3588S2 | `rk3588s-rock-5c.dtb` |
+| [Radxa ROCK 5 ITX](https://tilo.so/docs/install/#disk=rock-5-itx) | `rock-5-itx` | RK3588 | `rk3588-rock-5-itx.dtb` |
+| [FriendlyELEC CM3588 NAS](https://tilo.so/docs/install/#disk=cm3588-nas) | `cm3588-nas` | RK3588 | `rk3588-friendlyelec-cm3588-nas.dtb` |
+| [Cool Pi 4B](https://tilo.so/docs/install/#disk=coolpi-4b) | `coolpi-4b` | RK3588S | `rk3588s-coolpi-4b.dtb` |
+| [Indiedroid Nova](https://tilo.so/docs/install/#disk=indiedroid-nova) | `indiedroid-nova` | RK3588S | `rk3588s-indiedroid-nova.dtb` |
 
 For the [CM3588 NAS kit](https://wiki.friendlyelec.com/wiki/index.php/CM3588),
 check the carrier board as well as the module. Use an HDMI output and leave
@@ -1211,11 +1217,11 @@ embedded in the unified kernel image (UKI).
 
 | Model | Hardware profile | Kernel tree under `broadcom/` |
 | --- | --- | --- |
-| Raspberry Pi 4 Model B | `raspberry-pi-4b` | `bcm2711-rpi-4-b.dtb` |
-| Raspberry Pi 400 | `raspberry-pi-400` | `bcm2711-rpi-400.dtb` |
-| Compute Module 4 Lite on the official IO Board | `raspberry-pi-cm4-io` | `bcm2711-rpi-cm4-io.dtb` |
-| Raspberry Pi 5 Model B, original BCM2712 | `raspberry-pi-5` | `bcm2712-rpi-5-b.dtb` |
-| Raspberry Pi 5 Model B, BCM2712 D0 | `raspberry-pi-5-d0` | `bcm2712-d-rpi-5-b.dtb` |
+| [Raspberry Pi 4 Model B](https://tilo.so/docs/install/#disk=raspberry-pi-4b) | `raspberry-pi-4b` | `bcm2711-rpi-4-b.dtb` |
+| [Raspberry Pi 400](https://tilo.so/docs/install/#disk=raspberry-pi-400) | `raspberry-pi-400` | `bcm2711-rpi-400.dtb` |
+| [Compute Module 4 Lite on the official IO Board](https://tilo.so/docs/install/#disk=raspberry-pi-cm4-io) | `raspberry-pi-cm4-io` | `bcm2711-rpi-cm4-io.dtb` |
+| [Raspberry Pi 5 Model B, original BCM2712](https://tilo.so/docs/install/#disk=raspberry-pi-5) | `raspberry-pi-5` | `bcm2712-rpi-5-b.dtb` |
+| [Raspberry Pi 5 Model B, BCM2712 D0](https://tilo.so/docs/install/#disk=raspberry-pi-5-d0) | `raspberry-pi-5-d0` | `bcm2712-d-rpi-5-b.dtb` |
 
 The 4B, 400 and CM4 share a BCM2711 and use the same
 [U-Boot build](https://docs.u-boot.org/en/latest/board/broadcom/raspberrypi.html).
