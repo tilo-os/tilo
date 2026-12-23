@@ -240,7 +240,7 @@ view bar(shared: Option<LayoutStrip>) {
     } else {
         ui.DragRun(
             axis: .horizontal,
-            name: "Top bar",
+            name: bar_name(s.bar_edge),
             gap: if beside_clock {
                 .tight
             } else if compact or not wide { .sibling } else { .section },

@@ -98,6 +98,16 @@ fn grew_in_place(tiles: &[Rect], at: Point) -> bool {
         && widest > narrowest + 4.0
 }
 
+// Hidden panels also have entries in the unordered hit target map.
+fn visible_inspector(targets: &HashMap<String, Rect>) -> Rect {
+    targets
+        .iter()
+        .find_map(|(path, rect)| {
+            (path.ends_with("/FloatingPanel[0]") && rect.area() > 0.0).then_some(*rect)
+        })
+        .expect("visible desktop inspector")
+}
+
 /// Run frames until the window stands still, as it does a moment after the pointer stops.
 fn settle(shell: &mut StagedWindow) {
     assert!(
@@ -2043,10 +2053,7 @@ fn compact_desktop_edits_the_live_dock_and_keeps_its_edge_after_preview() {
     // and move the extra launcher to the foot, including during preview.
     let check_shelves = |shell: &StagedWindow, left: bool| {
         let targets = shell.harness.targets();
-        let panel = targets
-            .iter()
-            .find_map(|(path, rect)| path.ends_with("/FloatingPanel[0]").then_some(rect))
-            .expect("desktop inspector");
+        let panel = visible_inspector(&targets);
         let mut side = false;
         let mut foot = false;
         for (path, face) in &targets {
@@ -2137,6 +2144,78 @@ fn check_inspector(pixels: &[u8]) {
         .filter(|[left, _, _, _, right]| left.abs_diff(*right) > 9)
         .count();
     assert!(edges < 20, "{edges} sharp edges behind the inspector");
+}
+
+#[test]
+fn moving_the_bar_keeps_the_shared_edge_clear_and_leaves_the_dock_in_place() {
+    for (size, theme) in [
+        ((1280, 800), tilo_ui_base::Theme::light()),
+        ((390, 844), tilo_ui_base::Theme::dark()),
+    ] {
+        let mut shell = StagedWindow::staged(
+            "editing a shared edge",
+            size,
+            theme.with_reduce_motion(true),
+        );
+        let touch = size.0 < 500;
+        if touch {
+            shell.harness.set_interaction_environment(
+                tilo_ui_base::interaction::InteractionEnvironment::TOUCH,
+            );
+            shell.harness.relayout();
+        }
+        settle(&mut shell);
+        let mut first = None;
+        for (step, here) in ["Bottom", "Top", "Bottom"].into_iter().enumerate() {
+            let targets = shell.harness.targets();
+            let panel = visible_inspector(&targets);
+            let nodes = shell.accessible();
+            let clock = nodes
+                .iter()
+                .find(|n| n.name.as_deref() == Some("4:28 PM") && n.bounds.is_some())
+                .and_then(|n| n.bounds)
+                .expect("clock on the bar");
+            if here == "Bottom" {
+                assert!(clock.y0 >= panel.y1, "{clock:?} behind {panel:?}");
+                assert!(shell.shows("Show the bottom bar"));
+            } else {
+                assert!(clock.y1 <= panel.y0, "{clock:?} behind {panel:?}");
+                assert!(shell.shows("Show the top bar"));
+            }
+            assert!(targets.iter().any(|(path, r)| path.contains("/Magnify[")
+                && r.width() >= 40.0
+                && r.y0 >= panel.y1.max(clock.y1)));
+            let choice = |label| {
+                nodes
+                    .iter()
+                    .find(|node| {
+                        node.name.as_deref() == Some(label)
+                            && node.state.focusable
+                            && node
+                                .bounds
+                                .is_some_and(|r| panel.contains(r.to_rect().center()))
+                    })
+                    .expect("edge choice")
+            };
+            assert!(choice(here).state.selected);
+            let top = choice("Top").bounds.expect("top edge choice").to_rect();
+            assert_eq!(*first.get_or_insert(top), top, "edge choices moved");
+            if step == 2 {
+                break;
+            }
+            let next = if here == "Bottom" { "Top" } else { "Bottom" };
+            let target = choice(next).bounds.expect("visible edge").to_rect();
+            let at = target.center();
+            if touch {
+                assert!(target.height() >= 44.0);
+                shell.harness.tap_at(at.x, at.y);
+            } else {
+                shell.harness.click_at(at.x, at.y);
+            }
+            shell.exchange();
+            settle(&mut shell);
+        }
+    }
 }
 
 #[test]
@@ -2996,11 +3075,7 @@ fn compact_picker_leaves_room_for_a_full_size_shelf_as_tiles_are_added() {
     settle(&mut shell);
     for count in [3, 4] {
         let targets = shell.harness.targets();
-        let panel = targets
-            .iter()
-            .find(|(path, _)| path.ends_with("/FloatingPanel[0]"))
-            .expect("picker")
-            .1;
+        let panel = visible_inspector(&targets);
         let faces = compact_faces(&targets);
         assert_eq!(faces.len(), count);
         for face in faces {

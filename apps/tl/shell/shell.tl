@@ -624,7 +624,7 @@ view bar_on_edge(s: Shell, traditional: Bool, shared: Option<LayoutStrip>) {
         if s.bar_fit == .full and on_top {
             row(at: .top, align: .center) {
                 ui.Chrome(
-                    name: "Top bar",
+                    name: bar_name(s.bar_edge),
                     selected: s.editing == "bar",
                     shape: .square,
                     edge: .top,
@@ -637,7 +637,7 @@ view bar_on_edge(s: Shell, traditional: Bool, shared: Option<LayoutStrip>) {
         } else if s.bar_fit == .full {
             row(at: .bottom, align: .center) {
                 ui.Chrome(
-                    name: "Top bar",
+                    name: bar_name(s.bar_edge),
                     selected: s.editing == "bar",
                     shape: .square,
                     edge: .bottom,
@@ -650,7 +650,7 @@ view bar_on_edge(s: Shell, traditional: Bool, shared: Option<LayoutStrip>) {
         } else if on_top {
             row(at: .top, align: .center, padding: .related) {
                 ui.Chrome(
-                    name: "Top bar",
+                    name: bar_name(s.bar_edge),
                     selected: s.editing == "bar",
                     shape: .rounded,
                     edge: .top,
@@ -662,7 +662,7 @@ view bar_on_edge(s: Shell, traditional: Bool, shared: Option<LayoutStrip>) {
         } else {
             row(at: .bottom, align: .center, padding: .related) {
                 ui.Chrome(
-                    name: "Top bar",
+                    name: bar_name(s.bar_edge),
                     selected: s.editing == "bar",
                     shape: .rounded,
                     edge: .bottom,
@@ -688,7 +688,7 @@ view top_bar(traditional: Bool, shared: Option<LayoutStrip>) {
     // the window the person is working in, on the display they are working on.
     if shell.editing != "" and not space.compact {
         row(fill, align: .center, gap: .related) {
-            editor_handle(shell, "bar", viewing.id(), "Top bar")
+            editor_handle(shell, "bar", viewing.id(), bar_name(shell.bar_edge))
             if (traditional or bar_is_traditional(shell)) and on_primary() {
                 traditional_bar(fill)
             } else {

@@ -202,47 +202,85 @@ fn style_samples_fit(width: Float, rem: Float) -> Bool {
     if width < 320.0 { width >= 264.0 and rem <= 14.0 } else { rem <= 16.0 }
 }
 
-fn position_mark(edge: Edge, ink: ui.Ink) -> ui.Shape {
+fn bar_name(edge: Edge) -> Text {
+    if edge == .bottom { std.say("Bottom bar") } else { std.say("Top bar") }
+}
+
+fn bar_visibility_label(edge: Edge) -> Text {
+    if edge == .bottom { std.say("Show the bottom bar") } else { std.say("Show the top bar") }
+}
+
+fn position_mark(edge: Edge, ink: ui.Ink, full: Bool, below_bar: Bool) -> ui.Shape {
+    let inset = if full { 0.04 } else { 0.22 }
+    let length = 1.0 - 2.0 * inset
     if edge == .top or edge == .bottom {
-        miniature(0.22, if edge == .top { 0.08 } else { 0.78 }, 0.56, 0.14, ink)
+        let y = if edge == .bottom { 0.8 } else if below_bar { 0.22 } else { 0.06 }
+        miniature(inset, y, length, 0.14, ink)
     } else {
-        miniature(if edge == .left { 0.05 } else { 0.86 }, 0.22, 0.09, 0.56, ink)
+        miniature(
+            if edge == .left { 0.05 } else { 0.86 },
+            if full { 0.21 } else { 0.3 },
+            0.09,
+            if full { 0.57 } else { 0.36 },
+            ink,
+        )
     }
 }
 
-// Preview the swap that move_chrome makes when the destination is occupied.
-view dock_positions(s: Shell, current: Edge, width: Float, height: Float, compact: Bool) {
-    // On phones keep four touch targets and name the active edge beside the caption.
+// Draw the same arrangement in both pickers. Moving onto an occupied edge
+// trades docks. A bar shares the edge, above the dock in the shell stack.
+fn edge_scene(s: Shell, current: Edge, edge: Edge, bar: Bool) -> List<ui.Shape> {
+    let primary = if bar {
+        s.dock_edge
+    } else if current == s.dock_edge {
+        edge
+    } else if s.dock_edge == edge { current } else { s.dock_edge }
+    let menu = if bar { edge } else { s.bar_edge }
+    let docks = cases(Edge)
+        .filter(
+            e -> (bar or e != current)
+                and (s.dock_shown and s.dock_edge == e or s.docks.any(d -> d.edge == e)),
+        )
+        .map(e -> if not bar and e == edge { current } else { e })
+    let below = (s.bar_shown or bar) and menu == .top
+    let full = s.dock_fit == .full
+    let marks = docks.map(e -> position_mark(e, .muted, full and e == primary, below))
+    let stacked = docks.contains(Edge.bottom) or not bar and edge == .bottom
+    let inset = if s.bar_fit == .full { 0.04 } else { 0.15 }
+    let y = if menu == .top { 0.05 } else if stacked { 0.63 } else { 0.84 }
+    let size = if s.bar_size == .small { 0.08 } else if s.bar_size == .large { 0.13 } else { 0.1 }
+    let stripe = miniature(inset, y, 1.0 - 2.0 * inset, size, if bar { .accent } else { .muted })
+    let backdrop = ui.Shape.rect(x: 0.0, y: 0.0, w: 1.0, h: 1.0, round: 0.14, fill: .some(.track))
+    let bars = if bar or s.bar_shown { [stripe] } else { [] }
+    let chosen: List<ui.Shape> = if bar {
+        []
+    } else {
+        [position_mark(edge, .accent, full and edge == primary, below)]
+    }
+    [backdrop] + marks + bars + chosen
+}
+
+view edge_positions(
+    s: Shell,
+    current: Edge,
+    width: Float,
+    height: Float,
+    compact: Bool,
+    bar: Bool = false,
+) {
     let narrow = width < 320.0
+    let caption = if bar { std.say("Bar edge") } else { std.say("Dock edge") }
+    let edges = if bar { [Edge.top, Edge.bottom] } else { cases(Edge) }
     if width >= 232.0 and height >= 312.0 and space.rem <= 14.0 {
-        let others = cases(Edge)
-            .filter(
-                e -> e != current
-                    and (s.dock_shown and s.dock_edge == e or s.docks.any(d -> d.edge == e)),
-            )
         stack(gap: .tight) {
             row(align: .center, distribute: .between) {
-                ui.Text("Dock edge", role: .caption, secondary: true)
+                ui.Text(caption, role: .caption, secondary: true)
                 if narrow {
                     ui.Text(current.label(), role: .caption, lines: 1, truncate)
                 }
             }
-            grid(columns: 4, gap: .tight) {
-                for edge in cases(Edge) {
-                    let scene = [
-                        ui.Shape.rect(
-                            x: 0.0,
-                            y: 0.0,
-                            w: 1.0,
-                            h: 1.0,
-                            round: 0.14,
-                            fill: .some(.track),
-                        ),
-                    ]
-                        + others.map(
-                            e -> position_mark(if e == edge { current } else { e }, .muted),
-                        )
-                        + [position_mark(edge, .accent)]
+            grid(columns: if bar { 2 } else { 4 }, gap: .tight) {
+                for edge in edges {
                     ui.Card(
                         accessible_name: edge.label(),
                         selected: current == edge,
@@ -253,11 +291,13 @@ view dock_positions(s: Shell, current: Edge, width: Float, height: Float, compac
                         body: {
                             stack(gap: .tight, align: .center) {
                                 ui.Drawing(
-                                    scene,
+                                    edge_scene(s, current, edge, bar),
                                     meaning: .decoration,
                                     motion: .brisk,
-                                    width: .some(if narrow { 36.0 } else { 42.0 }),
-                                    height: .some(if narrow { 32.0 } else { 26.0 }),
+                                    width: .some(
+                                        if bar { 64.0 } else if narrow { 36.0 } else { 42.0 },
+                                    ),
+                                    height: .some(if narrow or bar { 32.0 } else { 26.0 }),
                                 )
                                 if not narrow {
                                     ui.Text(edge.label(), role: .caption, lines: 1, truncate)
@@ -269,8 +309,8 @@ view dock_positions(s: Shell, current: Edge, width: Float, height: Float, compac
             }
         }
     } else {
-        ui.ToggleGroup(caption: "Dock edge", fill: true) {
-            for edge in cases(Edge) {
+        ui.ToggleGroup(caption: caption, fill: true) {
+            for edge in edges {
                 ui.Segment(
                     edge.label(),
                     icon: if compact and width < 272.0 { edge.icon() },
@@ -525,7 +565,7 @@ view edit_windows(s: Shell, width: Float) {
         }
     }
     window_button_picker(s)
-    ui.Toggle(shown: s.bar_shown, label: "Show the top bar") {
+    ui.Toggle(shown: s.bar_shown, label: bar_visibility_label(s.bar_edge)) {
         on check(on): show_bar(s, on)
     }
     ui.Toggle(shown: s.dock_shown, label: "Show the dock") {
@@ -533,17 +573,11 @@ view edit_windows(s: Shell, width: Float) {
     }
 }
 
-view edit_bar(s: Shell) {
-    ui.Toggle(shown: s.bar_shown, label: "Show the top bar") {
+view edit_bar(s: Shell, width: Float, height: Float, compact: Bool) {
+    ui.Toggle(shown: s.bar_shown, label: bar_visibility_label(s.bar_edge)) {
         on check(on): show_bar(s, on)
     }
-    ui.ToggleGroup(caption: "Bar edge", fill: true) {
-        for edge in [Edge.top, Edge.bottom] {
-            ui.Segment(edge.label(), chosen: s.bar_edge == edge) {
-                on press: bar_on(s, edge)
-            }
-        }
-    }
+    edge_positions(s, s.bar_edge, width, height, compact, bar: true)
     ui.ToggleGroup(caption: "Bar fit", fill: true) {
         for fit in cases(Fit) {
             ui.Segment(fit.label(), chosen: s.bar_fit == fit) {
@@ -1263,11 +1297,20 @@ view edit_panel(
     let dock_selected = not desktop and s.editing != "bar"
     // The bar and a dock may occupy the same edge. Shift the inspector
     // towards the free edge, or shorten the scrolling page if both are full.
-    let at_bar = s.dock_shown and s.dock_edge == s.bar_edge
-        or s.docks.any(d -> d.edge == s.bar_edge)
-    let stacked = compact and s.bar_shown and at_bar
-    let opposite = if s.bar_edge == .top { Edge.bottom } else { Edge.top }
-    let both = s.dock_shown and s.dock_edge == opposite or s.docks.any(d -> d.edge == opposite)
+    // When editing the bar, reserve both possible placements. Moving it
+    // must leave the edge choices under the pointer, even with a hidden bar.
+    let top = s.dock_shown and s.dock_edge == .top or s.docks.any(d -> d.edge == .top)
+    let bottom = s.dock_shown and s.dock_edge == .bottom or s.docks.any(d -> d.edge == .bottom)
+    let editing_bar = s.editing == "bar"
+    let anchor = if editing_bar and top != bottom {
+        if top { Edge.top } else { Edge.bottom }
+    } else { s.bar_edge }
+    let at_bar = if anchor == .top { top } else { bottom }
+    let stacked = (s.bar_shown or editing_bar) and at_bar
+    // A centred inspector moves half the height of the spacer.
+    let stack_clearance = if compact { 116.0 } else { 160.0 }
+    let opposite = if anchor == .top { Edge.bottom } else { Edge.top }
+    let both = if opposite == .top { top } else { bottom }
     // A bar alone needs less clearance than a full-size dock. In a shallow
     // desktop borrow up to 44 points there for the style previews, keeping
     // the panel's opposite edge still as the dock grows.
@@ -1278,10 +1321,15 @@ view edit_panel(
     } else if not compact and not at_bar {
         (164.0 - viewport).max(0.0).min(44.0).min(2.0 * (viewport - 100.0))
     } else { 0.0 }
-    let shift = if stacked and not both { 116.0 } else { extra_room }
-    let spacer_edge = if extra_room > 0.0 { opposite } else { s.bar_edge }
-    let available = if stacked and both {
-        (viewport - 116.0).max(124.0)
+    // Split clearance between shortening the page and moving it, so the
+    // opposite edge still has room for the bar when it moves there.
+    let shorten = if stacked and both {
+        stack_clearance
+    } else if stacked and editing_bar and not compact { 64.0 } else { 0.0 }
+    let shift = if stacked { stack_clearance - shorten } else { extra_room }
+    let spacer_edge = if extra_room > 0.0 { opposite } else { anchor }
+    let available = if shorten > 0.0 {
+        (viewport - shorten).max(124.0)
     } else { viewport + extra_room }
     let free = cases(Edge)
         .filter(edge -> edge != s.dock_edge and not s.docks.any(d -> d.edge == edge))
@@ -1396,7 +1444,7 @@ view edit_panel(
                         let active = if desktop {
                             std.say("Desktop")
                         } else if s.editing == "bar" {
-                            std.say("Top bar")
+                            bar_name(s.bar_edge)
                         } else {
                             if not compact and not s.docks.is_empty() {
                                 dock_name(selected?.edge ?? s.dock_edge)
@@ -1417,12 +1465,15 @@ view edit_panel(
                             .then(set(preview_picker, choosing))
                             .then(set(previewing, s.editing))
                             .then(finish_editing(s))
+                        // Keep the full drag target beside the edge name as text grows.
+                        let inline_preview = width
+                            >= 244.0 + if grip { 8.0 * (space.rem - 14.0).max(0.0) } else { 0.0 }
                         let inline_add = width >= 272.0 and not grip
                         ui.MenuButton(active, role: .plain) {
                             ui.MenuItem("Desktop", checked: desktop) {
                                 on choose: edit_desktop(s, "layout")
                             }
-                            ui.MenuItem("Top bar", checked: s.editing == "bar") {
+                            ui.MenuItem(bar_name(s.bar_edge), checked: s.editing == "bar") {
                                 on choose: edit_desktop(s, "bar")
                             }
                             ui.MenuItem(
@@ -1443,7 +1494,7 @@ view edit_panel(
                                     on choose: edit_desktop(s, d.id())
                                 }
                             }
-                            if width < 244.0 {
+                            if not inline_preview {
                                 ui.MenuItem("Preview", icon: .eye) {
                                     on choose: preview
                                 }
@@ -1461,7 +1512,7 @@ view edit_panel(
                             }
                         }
                         spacer()
-                        if width >= 244.0 {
+                        if inline_preview {
                             ui.Button("Preview", icon: .eye, icon_only: true, role: .plain) {
                                 on press: preview
                             }
@@ -1543,7 +1594,7 @@ view edit_panel(
                                 }
                             }
                         } else if s.editing == "bar" and bar_item == .none {
-                            ui.ViewTabs(label: "Top bar", selected: bar_page) {
+                            ui.ViewTabs(label: bar_name(s.bar_edge), selected: bar_page) {
                                 ui.Segment("Style")
                                 ui.Segment("Items")
                                 on change(i): set(bar_page, i)
@@ -1603,13 +1654,13 @@ view edit_panel(
                                             edit_windows(s, width)
                                         } else if s.editing == "bar" {
                                             if bar_page == 0 {
-                                                edit_bar(s)
+                                                edit_bar(s, width, page_height, compact)
                                             } else {
                                                 bar_parts(s, inspector: true)
                                             }
                                         } else {
                                             if dock_page == 0 {
-                                                dock_positions(
+                                                edge_positions(
                                                     s,
                                                     selected?.edge ?? s.dock_edge,
                                                     width,

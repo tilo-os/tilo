@@ -232,7 +232,7 @@ view desktop_style_settings(s: Shell) {
         // A toggle carries its setting's name beside its switch and the whole row turns it, so the
         // row is the toggle alone: a text of the name beside it would say the setting twice, and
         // the two would meet at the panel's width.
-        ui.Toggle(shown: s.bar_shown, label: "Show the top bar") {
+        ui.Toggle(shown: s.bar_shown, label: bar_visibility_label(s.bar_edge)) {
             on check(on): show_bar(s, on)
         }
         ui.ToggleGroup(caption: "Bar edge", fill: true) {

@@ -537,7 +537,6 @@ d-72tgr4px = Uhr
 
 d-3ezewqgy = Leiste
     .w-overview = Übersicht
-    .w-top-bar = Obere Leiste
     .w-hide = { $part_name } ausblenden
     .w-style-settings = Stileinstellungen
 
@@ -723,10 +722,8 @@ d-gb3g4lte = Dockuntergrund
     .w-dock = Dock
 
 d-afjfzjl6 = Leiste an der Kante
-    .w-top-bar = Obere Leiste
 
 d-su7ogm3c = Obere Leiste
-    .w-top-bar = Obere Leiste
     .w-bar = bar
 
 d-6a3axsap = Oberfläche
@@ -822,8 +819,6 @@ d-cpowx55e = Vorschauleiste
 d-ebrt7kdg = Vorschaudock
 
 d-grqdyggg = Einstellungen der Shell
-    .w-top-bar = Obere Leiste
-    .w-show-the-top-bar = Die obere Leiste zeigen
     .w-edge = Kante
     .w-fit = Sitz
     .w-material = Ausführung
@@ -1396,7 +1391,6 @@ d-htrvh33d = Stilbereich
 
 d-tcyusdmx = Einstellungen des Desktopstils
     .w-size = Größe
-    .w-show-the-top-bar = Obere Leiste zeigen
     .w-bar-edge = Leistenkante
     .w-bar-fit = Leistenform
     .w-bar-size = Größe der Leiste
@@ -1456,6 +1450,8 @@ d-zlo3t3an = Aufnahmestatus
     .w-capture-in-progress = Aufnahme läuft
 
 d-fcxy4mu5 = Shell-Ansicht
+    .w-bar-edge = Leistenkante
+    .w-dock-edge = Dock-Kante
     .w-desktop-layout = Schreibtischlayout
     .w-your-apps-stay-open-when-you = Deine Apps bleiben beim Wechsel geöffnet.
     .w-layout = Layout
@@ -1478,12 +1474,8 @@ d-fcxy4mu5 = Shell-Ansicht
     .w-filter-apps = Apps filtern
     .w-clear-filter = Filter löschen
     .w-done = Fertig
-    .w-top-bar = Obere Leiste
     .w-parts-in-order = Reihenfolge der Elemente
     .w-dock = Dock
-
-d-ejjh5gbm = Shell-Ansicht
-    .w-dock-edge = Dock-Kante
 
 d-54b5rqo4 = Zeilen der Shell
     .w-no-window-here-yet = Noch kein Fenster hier
@@ -2880,7 +2872,6 @@ d-yt2eannm = Was die Wahl bedeutet
     .w-you-don-t-appear-and-you = Du erscheinst nicht, und du siehst die Zeiger anderer nicht
     .w-your-face-the-window-you-re = Dein Gesicht, das Fenster, in dem du bist, und dein Zeiger
 
-
 d-qgu3tolx = Diktatkarte
 
 d-sdkno5mi = Auf das Diktat antworten
@@ -2992,12 +2983,10 @@ d-d2xsqu3k = Datenzugriff
 d-rthbcda7 = Apps & Dateien
 d-otodkiuy = Emoji
 
-
 d-4imt46ux = Änderungszeile
 
 d-66t7byzc = Alle Änderungen
     .w-their-changes = Ihre Änderungen
-
 
 d-djpxekrm = Person in der Liste
     .w-someone = Jemand
@@ -3015,7 +3004,6 @@ d-vyjuo52r = Zeile einer Person
     .w-their-changes = Ihre Änderungen
     .w-their-changes-for = Ihre Änderungen für { $name }
     .w-open-what-changed-lately = Öffnen, was { $name } zuletzt geändert hat
-
 
 d-d62hbser = Fensterfrage
     .noun = { $count ->
@@ -3311,8 +3299,8 @@ d-rkurflgr = Bearbeitungsgriff
 d-xionjxkc = Ziel am Rand
 
 d-pwwi4esx = Leiste bearbeiten
+    .w-dock-edge = Dock-Kante
     .w-when-it-shows = Sichtbarkeit
-    .w-show-the-top-bar = Obere Leiste zeigen
     .w-bar-edge = Leistenkante
     .w-bar-fit = Leistenform
     .w-bar-material = Leistenmaterial
@@ -3479,7 +3467,6 @@ d-ylpa7zq4-look = Darstellung
 
 d-xnvwwwfz = Fenster bearbeiten
     .w-show-the-dock = Dock anzeigen
-    .w-show-the-top-bar = Obere Leiste anzeigen
     .w-desktop-style = Desktop-Stil
 
 d-t6ijtyf3 = Fenstervorschau
@@ -3528,3 +3515,11 @@ d-pke5skki = Verknüpfungen auswählen~present
 d-euhawtbl = Verknüpfungsauswahl
     .w-launcher = Launcher
     .w-no-matching-apps = Keine passenden Apps
+
+d-egecdbet = Name der Leiste
+    .w-bottom-bar = Untere Leiste
+    .w-top-bar = Obere Leiste
+
+d-eqzjod74 = Sichtbarkeit der Leiste
+    .w-show-the-bottom-bar = Untere Leiste anzeigen
+    .w-show-the-top-bar = Obere Leiste anzeigen

@@ -460,9 +460,9 @@ view shell_settings(s: Shell) {
     std.page(s) {
         stack(gap: .section) {
             layouts(s)
-            section("Top bar") {
+            section(bar_name(s.bar_edge)) {
                 form {
-                    ui.Toggle(shown: s.bar_shown, label: "Show the top bar") {
+                    ui.Toggle(shown: s.bar_shown, label: bar_visibility_label(s.bar_edge)) {
                         on check(on): show_bar(s, on)
                     }
                     ui.ToggleGroup(caption: "Edge", fill: true) {
