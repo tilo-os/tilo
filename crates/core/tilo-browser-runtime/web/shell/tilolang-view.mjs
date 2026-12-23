@@ -7800,7 +7800,7 @@ export function mountTilolangApp({
   // and consumes the private draft. Typing never sends a draft to the host.
   const checkingSend = new WeakSet();
   let picking = null;
-  async function chooseFiles(request, control) {
+  async function chooseFiles(request, control, supplied = null) {
     const caller = handle;
     const owner = client?.peer && editorOwner();
     const pending = {control, cancelled:false};
@@ -7809,22 +7809,28 @@ export function mountTilolangApp({
     const answer = files => JSON.parse(engine.mod.web_act(caller, JSON.stringify({
       kind:'chosen-files', id:request.id, files,
     })));
-    const input = doc.createElement('input');
-    input.type = 'file';
-    input.multiple = request.multiple;
-    input.accept = request.accept.join(',');
     let answered = false;
     const label = control.getAttribute('aria-label');
     const title = control.getAttribute('title');
     picking = pending;
     try {
       if (!current() || !client.uploadFile) throw Error('Connect to your workspace to attach files.');
-      const selected = new Promise(resolve => {
+      const files = supplied ?? await new Promise(resolve => {
+        const input = doc.createElement('input');
+        input.type = 'file';
+        input.multiple = request.multiple;
+        input.accept = request.accept.join(',');
         input.oncancel = () => resolve([]);
         input.onchange = () => resolve([...input.files]);
+        input.click();
       });
-      input.click();
-      const files = await selected;
+      if (!request.multiple && files.length > 1) throw Error('Attach one file at a time.');
+      if (supplied && request.accept.length && files.some(file => !request.accept.some(type => {
+        const pattern = type.toLowerCase();
+        return pattern.startsWith('.') ? file.name.toLowerCase().endsWith(pattern)
+          : pattern.endsWith('/*') ? file.type.startsWith(pattern.slice(0, -1))
+          : file.type === pattern;
+      }))) throw Error('This file type cannot be attached here.');
       if (!files.length || !current()) return;
       control.dataset.uploading = 'moving';
       control.setAttribute('aria-busy', 'true');
@@ -12543,6 +12549,61 @@ export function mountTilolangApp({
       }
     }
   });
+
+  // A file transfer is itself a user gesture, even after the last click's
+  // transient activation expires. Bind it to the visible draft under the
+  // pointer (or caret) and let its file.choose capture the destination.
+  {
+    const draftSelector = 'textarea.w-rich-input[data-submit]:enabled:read-write';
+    function attachmentTarget(ev) {
+      if (resolvedAppId !== 'so.tilo.assistant' && resolvedAppId !== 'so.tilo.chat') return;
+      if (!ev.isTrusted || ev.defaultPrevented || disposed || !client?.uploadFile ||
+          !engine?.mod.web_gesture || handle == null) return;
+      const foot = ev.target.closest?.('.w-docked-foot');
+      if (!foot || foot.closest('[inert],[hidden]') || surface.querySelector('.w-modal-backdrop')) return;
+      const fields = foot.querySelectorAll(draftSelector);
+      if (fields.length !== 1 || !fields[0].getClientRects().length) return;
+      if (ev.type === 'paste' && (ev.target !== fields[0] || doc.activeElement !== ev.target)) return;
+      const buttons = foot.querySelectorAll('button[data-icon="paperclip"][data-a="fire"][data-ev="press"][data-k]:enabled:not([aria-disabled=true])');
+      if (buttons.length === 1 && buttons[0].getClientRects().length) return buttons[0];
+    }
+    function receiveFiles(ev) {
+      const transfer = ev.clipboardData ?? ev.dataTransfer;
+      if (!transfer?.files.length) return;
+      const control = attachmentTarget(ev);
+      if (!control) return;
+      ev.preventDefault();
+      if (picking) return onToast('Finish the current upload first.');
+      const result = JSON.parse(engine.mod.web_gesture(handle, JSON.stringify({
+        kind:'fire', event:'press', key:control.dataset.k, level:control.dataset.lvl || 'root',
+      })));
+      if (!result.ok || !result.picker) return onToast(result.message || 'Could not attach files.');
+      void chooseFiles(result.picker, control, [...transfer.files]);
+    }
+    surface.addEventListener('paste', receiveFiles);
+    let highlighted;
+    function highlight(box) {
+      if (highlighted === box) return;
+      highlighted?.removeAttribute('data-file-drop');
+      highlighted = box;
+      box?.setAttribute('data-file-drop', '');
+    }
+    surface.addEventListener('dragover', ev => {
+      if (!ev.dataTransfer?.types.includes('Files')) return;
+      const control = attachmentTarget(ev);
+      if (!control) return highlight(null);
+      ev.preventDefault();
+      ev.dataTransfer.dropEffect = picking ? 'none' : 'copy';
+      highlight(picking ? null : control.closest('.w-docked-foot'));
+    });
+    surface.addEventListener('dragleave', ev => {
+      if (!highlighted?.contains(ev.relatedTarget)) highlight(null);
+    });
+    surface.addEventListener('drop', ev => {
+      highlight(null);
+      receiveFiles(ev);
+    });
+  }
 
   // Drag-and-drop file upload bridge for `apps/tl/files`
   const isFilesApp = () => appDir === 'apps/tl/files' || resolvedAppId === 'so.tilo.file-explorer';

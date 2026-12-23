@@ -305,6 +305,23 @@ html, body {
     }
   }
 }
+/* Keep the caret and draft visible while targeting either composer layout. */
+.w-docked-foot[data-file-drop] {
+  & .w-col:has(> .w-row + .w-row):has(> .w-row > textarea.w-rich-input),
+  & .w-row:has(> .w-btn[data-icon="paperclip"] + textarea.w-rich-input) {
+    outline: 2px dashed var(--tilo-focus);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--tilo-focus) 12%, transparent);
+  }
+  & .w-btn[data-icon="paperclip"] {
+    color: var(--tilo-accent-ink);
+    background: color-mix(in srgb, var(--tilo-focus) 16%, transparent);
+    @media (prefers-reduced-motion: no-preference) {
+      animation: tilo-attach-lift var(--tilo-move, 180ms) var(--tilo-settle, ease-out) both;
+    }
+  }
+}
+@keyframes tilo-attach-lift { to { transform: translateY(-2px); } }
 /* Keep the model legible at a glance. The following settings share its
    hit area height, without a second row of equally prominent pills. */
 .w-docked-foot .w-row:has(> textarea.w-rich-input) + .w-row {

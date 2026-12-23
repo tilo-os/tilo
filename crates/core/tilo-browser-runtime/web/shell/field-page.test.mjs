@@ -20715,3 +20715,81 @@ test('Assistant file picker keeps a batch together and discards cancelled, faile
   await tab.waitFor('!attach.hasAttribute("aria-busy")');
   assert.deepEqual(await tab.evaluate('[calls.length,answers.at(-1).files]'), [1,[]]);
 });
+
+test('Assistant accepts drops and pasted screenshots without replacing text or opening the picker', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() { return JSON.stringify({ok:true,handle:1,body:
+      '<div class="w-docked-foot"><textarea class="w-rich-input" data-submit="1">My draft</textarea>' +
+      '<button data-icon="paperclip" data-a="fire" data-k="attach" data-ev="press">Attach</button></div>'}); }
+    export function web_gesture(_, raw) {
+      if (JSON.parse(raw).key !== 'attach') return '{"ok":false}';
+      return JSON.stringify({ok:true,picker:{id:'pick',multiple:true,accept:['text/plain','image/png']}});
+    }
+    export function web_act(_, raw) {
+      const cmd = JSON.parse(raw);
+      if (cmd.kind === 'chosen-files') answers.push(cmd.files.map(f=>f.name));
+      return '{"ok":true,"pressed":[]}';
+    }
+    export function web_close_app() {}
+  `);
+  const point = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    window.answers = []; window.messages = []; window.pickers = 0;
+    HTMLInputElement.prototype.click = () => pickers++;
+    const client = {
+      peer:{userPublicKey:'ada',workspace:'one'}, workspace:'one',
+      onChanges(){return ()=>{};},
+      uploadFile:async file => {
+        if (file.type === 'image/png') await new Promise(resolve => window.finish = resolve);
+        return file.name + '-hash';
+      },
+    };
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/assistant', appId:'so.tilo.assistant', client, onToast:m=>messages.push(m), onReady}));
+    window.field = pane.surface.querySelector('textarea');
+    field.focus();
+    const dt = new DataTransfer();
+    dt.items.add(new File(['abc'],'fake.txt',{type:'text/plain'}));
+    field.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true}));
+    const box = field.getBoundingClientRect();
+    return {x:box.x+10,y:box.y+10};
+  })()`);
+  assert.deepEqual(await tab.evaluate('answers'), []);
+  const dir = mkdtempSync(join(tmpdir(),'tilo-draft-'));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  const drag = async names => {
+    const files = names.map(name => join(dir,name));
+    for (const file of files) writeFileSync(file,'abc');
+    const data = {items:[],files,dragOperationsMask:1};
+    for (const type of ['dragEnter','dragOver','drop']) {
+      await tab.send('Input.dispatchDragEvent',{type,...point,data});
+      if (type === 'dragOver') assert.ok(await tab.evaluate('!!document.querySelector("[data-file-drop]")'));
+    }
+  };
+  await drag(['skip.mp4']);
+  await drag(['one.txt','two.txt']);
+  assert.deepEqual(await tab.evaluate('[answers,messages.length,pickers,field.value,!!document.querySelector("[data-file-drop]")]'),
+    [[[],['one.txt','two.txt']],1,0,'My draft',false]);
+  const paste = async expression => {
+    const result = await tab.send('Runtime.evaluate',{expression,userGesture:true,awaitPromise:true});
+    assert.equal(result.exceptionDetails,undefined);
+    await tab.send('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'v',code:'KeyV',
+      windowsVirtualKeyCode:86,modifiers:2,commands:['Paste']});
+    await tab.send('Input.dispatchKeyEvent',{type:'keyUp',key:'v',code:'KeyV',windowsVirtualKeyCode:86});
+  };
+  await paste(`(async () => {
+    field.focus();
+    field.setSelectionRange(8,8);
+    const canvas = document.createElement('canvas');
+    const image = await new Promise(resolve => canvas.toBlob(resolve));
+    await navigator.clipboard.write([new ClipboardItem({'image/png':image})]);
+  })()`);
+  assert.equal(await tab.evaluate('typeof finish'), 'function');
+  await paste('void 0');
+  assert.equal(await tab.evaluate('messages.at(-1)'), 'Finish the current upload first.');
+  await paste('navigator.clipboard.writeText(" preserved")');
+  assert.equal(await tab.evaluate('field.value'), 'My draft preserved');
+  await tab.evaluate('finish()');
+  assert.deepEqual(await tab.evaluate('answers.at(-1)'), ['image.png']);
+});
