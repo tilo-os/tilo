@@ -647,6 +647,16 @@ impl WebWindow {
         self.dirty_lists.clear();
     }
 
+    /// Only the outer shell hands its content to the next view. A shell
+    /// inside a card or the detail itself keeps its own title and tools.
+    fn content_detail(&self, level: Level, node: &Node) -> Option<&Node> {
+        let detail = self.detail.as_ref()?;
+        (level == Level::Root
+            && component_name(&node.kind) == Some("NavShell")
+            && std::ptr::eq(window_navigation(self.root.as_ref()?)?, node))
+        .then_some(detail)
+    }
+
     /// A plain library pushes its detail onto the same navigation stack.
     /// Keep split views, custom toolbars and embedded shells independent.
     fn library_for_detail(&self) -> Option<&Node> {
@@ -2591,18 +2601,13 @@ impl WebHost for WebNodeHost<'_> {
     }
 
     fn render_part(&mut self, part: &str, out: &mut String) {
-        if self.level == Level::Root
-            && part == "content"
-            && component_name(&self.node.kind) == Some("NavShell")
-            && self
-                .window
-                .root
-                .as_ref()
-                .and_then(window_navigation)
-                .is_some_and(|nav| std::ptr::eq(nav, self.node))
-            && let Some(detail) = self.window.detail.as_ref()
+        if matches!(part, "content" | "leading")
+            && let Some(detail) = self.window.content_detail(self.level, self.node)
         {
-            self.window.render_node(Level::Detail, detail, out);
+            // The detail renders its own leading controls with its content.
+            if part == "content" {
+                self.window.render_node(Level::Detail, detail, out);
+            }
             return;
         }
         if part == "menu"
@@ -2688,18 +2693,10 @@ impl WebHost for WebNodeHost<'_> {
     }
 
     fn has_part(&self, part: &str) -> bool {
-        if self.level == Level::Root
-            && part == "content"
-            && component_name(&self.node.kind) == Some("NavShell")
-            && self
-                .window
-                .root
-                .as_ref()
-                .and_then(window_navigation)
-                .is_some_and(|nav| std::ptr::eq(nav, self.node))
-            && self.window.detail.is_some()
+        if matches!(part, "content" | "leading")
+            && self.window.content_detail(self.level, self.node).is_some()
         {
-            return true;
+            return part == "content";
         }
         !self.part_children(part).is_empty() || (part == "menu" && self.library_menu().is_some())
     }
@@ -3037,6 +3034,19 @@ impl Source for WebNodeSource<'_> {
 
     fn prop(&mut self, name: &str) -> Option<Prop> {
         let ty = &self.desc.prop(name)?.ty;
+        // Removing a document toolbar must not uncover the title of
+        // the document it edited. A bare replacement needs a way back.
+        if matches!(name, "title" | "title_short" | "count" | "can_go_back")
+            && let Some(detail) = self.window.content_detail(self.level, self.node)
+            && !crate::shell::part_children(self.node, "leading").is_empty()
+        {
+            if name != "can_go_back" {
+                return None;
+            }
+            if window_navigation(detail).is_none() {
+                return Some(Prop::Bool(true));
+            }
+        }
         // A detail pushed over the library is a page even when its view
         // is also usable on its own. Embedded navigation stays independent.
         if name == "can_go_back"
@@ -4300,6 +4310,37 @@ mod tests {
         let calendar = render(&row);
         assert!(calendar.contains(&tilo_ui_base::format::day_heading_short(day)));
         assert!(!calendar.contains("tone-danger"));
+    }
+
+    #[test]
+    fn document_tools_follow_the_visible_content_and_return_on_back() {
+        crate::i18n::ensure();
+        let mut window = WebWindow::new((390, 844), Theme::light());
+        let editor = |key: &str, name: &str| {
+            let mut shell = Node::empty("ui.NavShell", key);
+            shell.props.insert("title".into(), WireVal::text(name));
+            let mut leading = Node::empty("part", "tools");
+            leading
+                .props
+                .insert("name".into(), WireVal::text("leading"));
+            let mut tool = Node::empty("ui.Button", name);
+            tool.props.insert("label".into(), WireVal::text(name));
+            leading.children.push(tool);
+            shell.children.push(leading);
+            shell
+        };
+        window.root = Some(editor("first", "Format original"));
+        assert!(window.render().contains("Format original"));
+        window.detail = Some(Node::empty("stack", "list"));
+        let list = window.render();
+        assert!(!list.contains("Format original"), "{list}");
+        assert!(list.contains(r#"data-a="back""#));
+        window.detail = Some(editor("second", "Format second"));
+        let other = window.render();
+        assert!(!other.contains("Format original"));
+        assert!(other.contains("Format second"));
+        window.detail = None;
+        assert!(window.render().contains("Format original"));
     }
 
     #[test]

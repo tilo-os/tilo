@@ -759,6 +759,10 @@ fn at_window(root: &UiNode, detail: Option<&UiNode>) -> UiNode {
         actions.retain(|node| node.kind != kind("SearchButton"));
     }
     let content = part_children(detail, "content").to_vec();
+    // The leading controls belong to the content just like its actions.
+    // A list opened over a document must not keep editing the hidden
+    // document. Back composes the original toolbar from the root again.
+    let shell = with_part(shell, "leading", part_children(detail, "leading").to_vec());
     let shell = with_part(shell, "actions", actions);
     with_part(shell, "content", content)
 }
@@ -1038,6 +1042,32 @@ mod tests {
                 .contains_key("view_title"),
             "no title stands over the list: its headings stand as they say"
         );
+    }
+
+    #[test]
+    fn switching_content_keeps_only_the_visible_documents_tools() {
+        let editor = shell(
+            "notebook",
+            vec![
+                ("sidebar", vec![node("TreeView", "tree", &[])]),
+                ("leading", vec![node("Toolbar", "format", &[])]),
+                ("content", vec![node("Scroll", "note", &[])]),
+            ],
+            &[],
+        );
+        let list = shell(
+            "notes",
+            vec![("content", vec![node("VirtualList", "rows", &[])])],
+            &[],
+        );
+        let open = compose(&editor, Some(&list));
+        assert!(part_children(&open, "leading").is_empty());
+        assert_eq!(part_children(&open, "sidebar")[0].key, "tree");
+        let other = prefixed(&editor, DETAIL);
+        let switched = compose(&editor, Some(&other));
+        assert_eq!(part_children(&switched, "leading")[0].key, "detail~format");
+        let back = compose(&editor, None);
+        assert_eq!(part_children(&back, "leading")[0].key, "format");
     }
 
     #[test]
