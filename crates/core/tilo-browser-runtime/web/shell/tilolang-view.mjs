@@ -5990,6 +5990,18 @@ function dockMotion(surface, followDock) {
   // alive just until its return settles so a fast crossing or reversal
   // never snaps the icons, divider or glass back to their resting sizes.
   const waves = new Map();
+  // Fixed tiles fade in CSS after their lane stops scheduling frames. Keep
+  // their last highlight available for a reversal without running a timer.
+  const fadingLights = new WeakMap();
+  // Match the tile gradient. Do not measure a fixed taskbar or request
+  // follow-up frames to animate a highlight the user's theme suppresses.
+  const shine = win.matchMedia('(forced-colors: none) and (prefers-contrast: no-preference) and (prefers-reduced-transparency: no-preference)');
+  let lit = shine.matches;
+  function shineChanged() {
+    lit = shine.matches;
+    if (lit && active?.pointer) active.refreshLane();
+  }
+  shine.addEventListener('change', shineChanged);
   let active = null;
   function createWave(run) {
     const appFace = '.w-magnify.tiled:not([data-landing])';
@@ -5998,6 +6010,10 @@ function dockMotion(surface, followDock) {
     // Give the artwork to the same input as the wave, leaving focus intact.
     function raise(tile) {
       if (raised !== tile) {
+        if (fixedSlot?.light != null) {
+          fadingLights.set(fixedSlot.tile, {light:fixedSlot.light, until:win.performance.now() + fixedSlot.duration});
+          fixedSlot = null;
+        }
         raised?.removeAttribute('data-raised');
         raised?.style.removeProperty('--dock-cue');
         raised = tile;
@@ -6055,7 +6071,7 @@ function dockMotion(surface, followDock) {
     function invalidate() {
       fixedSlot = null;
       if (geometry) geometry.stale = true;
-      if (pointer && (!fixed || raised)) schedule();
+      if (pointer && (!fixed || (lit && raised))) schedule();
     }
     // Scrolling the strip translates all resting slots equally. Read one
     // anchor in viewport pixels so zoom, RTL and fractional scroll offsets
@@ -6362,11 +6378,14 @@ function dockMotion(surface, followDock) {
         }
         if (restore) {
           if (item.light != null) light(layer, vertical, item.light);
-        } else if (trackLight && lift > 0) {
+        } else if (lit && trackLight && lift > 0) {
           const delta = (axis - center - shift) / (extent * (1 + lift));
           if (trackShoulder(item, layer, vertical, delta, tracking)) lighting = true;
         } else if (item.light != null) {
-          item.light = item.aim = undefined;
+          // Freeze the outgoing reflection. On re-entry ease from its
+          // painted position until the tile has actually reached rest.
+          item.aim = undefined;
+          if (!lift) item.light = undefined;
         }
       }
       fadeLimit('--dock-start-limit', reversed ? far : near);
@@ -6403,9 +6422,12 @@ function dockMotion(surface, followDock) {
     // highlight in place as the face settles, just like a returning wave.
     function lightFixed(dt) {
       const tile = raised;
-      if (!pointer || !tile || !run.contains(tile)) return;
+      if (!lit || !pointer || !tile || !run.contains(tile)) return;
       if (fixedSlot?.tile !== tile) {
-        fixedSlot = {tile, rect:tile.getBoundingClientRect(), vertical:tile.classList.contains('vertical'), duration:fadeDuration(run)};
+        const prior = fadingLights.get(tile);
+        fadingLights.delete(tile);
+        fixedSlot = {tile, rect:tile.getBoundingClientRect(), vertical:tile.classList.contains('vertical'),
+          duration:fadeDuration(run), light:prior?.until > win.performance.now() ? prior.light : undefined};
       }
       const {rect, vertical} = fixedSlot;
       const extent = vertical ? rect.height : rect.width;
@@ -6715,7 +6737,7 @@ function dockMotion(surface, followDock) {
       setLeaving(false);
       if (fresh) refreshLane();
       if (fixed) {
-        if (raised) schedule();
+        if (lit && raised) schedule();
       } else if (!fresh) schedule();
     }
     // The next frame can move a different icon under a stationary pointer.
@@ -6967,6 +6989,7 @@ function dockMotion(surface, followDock) {
       win.document.removeEventListener('visibilitychange', suspend);
       win.removeEventListener('resize', repositionHint);
       reduced.removeEventListener('change', motionChanged);
+      shine.removeEventListener('change', shineChanged);
       bounds.disconnect();
       surface.removeAttribute('data-dock-touch');
       reduced.removeEventListener('change', cancelLaunches);

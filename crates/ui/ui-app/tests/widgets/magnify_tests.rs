@@ -2226,6 +2226,23 @@ fn check_stationary_hover(destination: Option<&str>) {
             }));
         }
         assert_eq!(left == right, reduced);
+        if !reduced {
+            // Reverse across the face before the outgoing reflection fades.
+            // At the same frame time its pixels must stay where they were.
+            let exit = start + Duration::from_millis(600);
+            tilo_process_services::time::testing::with_monotonic_time(exit, || {
+                driver.hover_at(210., 90.);
+                driver.render_rgba();
+            });
+            let back = exit + Duration::from_millis(16);
+            tilo_process_services::time::testing::with_monotonic_time(back, || {
+                driver.poll_frame().unwrap();
+                let fading = driver.render_rgba();
+                assert!(fading != idle && fading != right);
+                driver.hover_at(x(0.2), rest.center().y);
+                assert!(driver.render_rgba() == fading, "returning light jumped");
+            });
+        }
         driver.hover_at(210., 90.);
         assert!(settle(&mut driver, &mut Vec::new()));
         assert!(driver.render_rgba() == idle);

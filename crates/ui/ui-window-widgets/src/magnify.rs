@@ -535,7 +535,7 @@ pub struct Magnify {
     painted_lift: f64,
     light: MotionValue<f64>,
     painted_light: f64,
-    tracking_light: bool,
+    light_visible: bool,
     compression: MotionValue<f64>,
     painted_compression: f64,
     /// What the child was last laid at, so a frame that moved it is laid out again.
@@ -589,7 +589,7 @@ impl Magnify {
             painted_lift: 0.0,
             light: MotionValue::new(0.0).with_tolerance(0.003),
             painted_light: 0.0,
-            tracking_light: false,
+            light_visible: false,
             compression: MotionValue::new(0.0),
             painted_compression: 0.0,
             applied: 0.0,
@@ -681,16 +681,15 @@ impl Magnify {
     }
 
     fn shoulder(&mut self, theme: &Theme, now: tilo_clock::time::Instant) -> (f64, f64) {
-        let target = self.light_target();
-        if let Some(goal) = target
-            && !theme.reduce_transparency
+        let enabled = !theme.reduce_transparency
             && !theme.colors_are_forced()
             && !theme.tokens.colors.palette.high_contrast
-        {
+            && !self.motion.reduced();
+        if enabled && let Some(goal) = self.light_target() {
             // A newly lit face catches the pointer immediately. Track slow
             // movement directly, blending into the wave's spring for a jump
             // across the artwork. Never restart it on a stationary frame.
-            if !self.tracking_light {
+            if !self.light_visible {
                 self.light.snap(goal);
             } else if (self.light.target() - goal).abs() > f64::EPSILON {
                 let step = goal - self.light.target();
@@ -703,10 +702,12 @@ impl Magnify {
                     now,
                 );
             }
-            self.tracking_light = true;
+            self.light_visible = true;
             self.painted_light = self.light.get(now);
-        } else if self.tracking_light {
-            self.tracking_light = false;
+        } else if self.light_visible {
+            // Freeze at the last painted position while fading. A reversal
+            // can still see this light until the face reaches rest.
+            self.light_visible = enabled && (self.applied > 0.0 || self.painted_lift > 0.0);
             self.light.snap(self.painted_light);
         }
         match self.axis {
@@ -1477,10 +1478,10 @@ impl Widget for Magnify {
     fn needs_redraw(&self) -> bool {
         self.dirty
             || self.needs_animation_frame()
-            || (self.tracking_light
+            || (self.light_visible
                 && self
                     .light_target()
-                    .is_none_or(|goal| (self.light.target() - goal).abs() > f64::EPSILON))
+                    .is_some_and(|goal| (self.light.target() - goal).abs() > f64::EPSILON))
             || self.child.needs_redraw()
     }
 

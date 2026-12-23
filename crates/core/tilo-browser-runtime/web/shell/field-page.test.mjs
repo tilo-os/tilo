@@ -5402,10 +5402,10 @@ test('jumping to the outer edge of a raised dock shortcut puts the peak on the a
   await tab.evaluate('pane.dispose()');
 });
 
-test('fixed dock light crosses the tile smoothly and settles without another input', async t => {
+for (const fixed of [false,true]) test(`${fixed ? 'fixed' : 'floating'} dock light follows a reversal during its fade`, async t => {
   const tab = await dockFixture(t);
   const point = await tab.evaluate(`(() => {
-    for (const tile of document.querySelectorAll('.w-magnify')) {
+    if (${fixed}) for (const tile of document.querySelectorAll('.w-magnify')) {
       tile.dataset.fixed = '';
       tile.style.setProperty('--grow', 0);
     }
@@ -5422,6 +5422,7 @@ test('fixed dock light crosses the tile smoothly and settles without another inp
     let id = 0, now = performance.now();
     window.requestAnimationFrame = fn => { frames.set(++id,fn); return id; };
     window.cancelAnimationFrame = key => frames.delete(key);
+    performance.now = () => now;
     const light = () => parseFloat(slot.style.getPropertyValue('--dock-light'));
     const tick = ms => {
       now += ms;
@@ -5432,17 +5433,35 @@ test('fixed dock light crosses the tile smoothly and settles without another inp
     };
     try {
       const r = slot.getBoundingClientRect(), start = light();
-      slot.querySelector('button').dispatchEvent(new PointerEvent('pointermove', {
-        bubbles:true, pointerType:'mouse', clientX:r.x+r.width*.8, clientY:r.y+r.height/2,
+      const point = fraction => slot.querySelector('button').dispatchEvent(new PointerEvent('pointerover', {
+        bubbles:true, pointerType:'mouse', pointerId:1, clientX:r.x+r.width*fraction, clientY:r.y+r.height/2,
       }));
-      return [start, tick(8), tick(8), tick(500), frames.size];
+      const leave = () => slot.dispatchEvent(new PointerEvent('pointerout', {
+        bubbles:true, pointerType:'mouse', pointerId:1, relatedTarget:document.body,
+      }));
+      point(.8);
+      const sweep = [start, tick(8), tick(8), tick(500)];
+      leave();
+      const fading = tick(12);
+      point(.2);
+      const back = [tick(4), tick(8), tick(500)];
+      leave();
+      tick(500);
+      point(.8);
+      const fresh = tick(500);
+      tick(16);
+      return {sweep, fading, back, fresh, pending:frames.size};
     } finally {
+      delete performance.now;
       window.requestAnimationFrame = request;
       window.cancelAnimationFrame = cancel;
     }
   })()`);
-  const [start, first, next, end, pending] = samples;
+  const {sweep:[start,first,next,end],fading,back,fresh,pending} = samples;
   assert.ok(start < first && first < next && next < end, JSON.stringify(samples));
+  assert.equal(fading, end);
+  assert.ok(fading > back[0] && back[0] > back[1] && back[1] > back[2], JSON.stringify(samples));
+  assert.ok(Math.abs(start - back[2]) < 1 && Math.abs(100 - start - fresh) < 1, JSON.stringify(samples));
   assert.equal(pending, 0);
 });
 
@@ -5995,10 +6014,28 @@ test('fixed dock light follows a sweep without remeasuring the shortcut or movin
     };
     await sweep(-12);
     const [start, reads, still] = await sweep(-9);
-    const [end, after, stable] = await sweep(9);
+    // The first frame can land less than a millisecond after input.
+    // Check its direction, then the travel after the reflection catches up.
+    const [first] = await sweep(9);
+    assert.ok(first > start, JSON.stringify({start,first}));
+    await tab.waitFor(`sample().then(([position]) => position > ${start + 10})`, {timeout:3000});
+    const [end, after, stable] = await tab.evaluate('sample()');
     assert.ok(end > start + 10 && still && stable, JSON.stringify({start,end,still,stable}));
     assert.equal(after, reads);
   }
+  // With the gradient disabled, moving over a fresh icon needs no
+  // lighting pass. Re-enabling it should pick up the stationary pointer.
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-transparency',value:'reduce'}]});
+  const fresh = await tab.evaluate(`(() => {
+    window.face = document.querySelector('.w-drag-run .w-magnify');
+    const r = face.querySelector('button').getBoundingClientRect();
+    return {x:r.x+r.width/2,y:r.y+r.height/2};
+  })()`);
+  await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved',...fresh});
+  await tab.evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
+  assert.ok(await tab.evaluate(`face.hasAttribute('data-raised') && !face.parentElement.style.getPropertyValue('--dock-light')`));
+  await tab.send('Emulation.setEmulatedMedia',{features:[]});
+  await tab.waitFor(`!!face.parentElement.style.getPropertyValue('--dock-light')`,{timeout:3000});
   await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
   assert.equal((await tab.evaluate('sample()'))[0], null);
 });
