@@ -820,11 +820,17 @@ fn unpack_image(
     let mut staging = cache
         .staging()
         .map_err(|error| cache_message("Tilo installer", error))?;
+    // The UI displays whole percentages. Avoid waking it for every MiB.
+    let mut last_percent = None;
     let written = expand_image(compressed, &mut staging.file, size, control, |written| {
-        notify(DownloadEvent::Expanding {
-            written,
-            total: size,
-        });
+        let percent = written.saturating_mul(100).checked_div(size);
+        if percent != last_percent {
+            last_percent = percent;
+            notify(DownloadEvent::Expanding {
+                written,
+                total: size,
+            });
+        }
     })
     .map_err(|error| match error.kind() {
         io::ErrorKind::Interrupted => "Tilo installer download cancelled.".to_owned(),
