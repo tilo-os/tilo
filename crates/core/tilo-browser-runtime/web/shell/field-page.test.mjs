@@ -16236,7 +16236,10 @@ test('dock shortcut menus open inward, return focus and choose without launching
       const menu = edge === side ? '<div class="w-menu-popup w-ctx-popup" role="menu" data-menu-for="' + side +
         '"><button class="w-menu-item" data-k="new" data-ev="choose">New window</button>' +
         '<button class="w-menu-item" data-k="edit" data-ev="choose">Edit desktop</button>' +
-        '<button class="w-menu-item" data-k="window" data-ev="choose">The observatory — recordings from the midnight shift</button></div>' : '';
+        '<button class="w-menu-item" disabled>Release history</button>' +
+        '<button class="w-menu-item" role="menuitemcheckbox" aria-checked="true" data-k="plan" data-ev="choose"><svg aria-hidden="true"></svg><span>Release plan</span></button>' +
+        '<details class="w-menu-group"><summary class="w-menu-item">Archived</summary><button class="w-menu-item">Record</button></details>' +
+        '<button class="w-menu-item" role="menuitemcheckbox" aria-checked="false" data-k="window" data-ev="choose"><span>The observatory — recordings from the midnight shift</span></button></div>' : '';
       return '<div class="w-chrome-body" data-edge="' + side + '" style="position:fixed;' +
         ({bottom:'bottom:10px;left:45%', top:'top:10px;left:45%',
           leading:'left:10px;top:35%', trailing:'right:10px;top:35%'})[side] + '">' +
@@ -16282,6 +16285,13 @@ test('dock shortcut menus open inward, return focus and choose without launching
     }
     assert.equal(await tab.evaluate('document.activeElement.dataset.k'), 'new');
     await tab.evaluate(`Promise.all(document.querySelector('.w-ctx-popup').getAnimations().map(a=>a.finished)).then(()=>true)`);
+    if (side === 'bottom') {
+      await tab.send('Emulation.setDeviceMetricsOverride', {width:400,height:300,deviceScaleFactor:1,mobile:false});
+      await tab.waitFor(`(() => {
+        const menu = document.querySelector('.w-ctx-popup');
+        return menu.scrollHeight <= menu.clientHeight && menu.getBoundingClientRect().top >= 7;
+      })()`);
+    }
     await resize(280);
     await tab.waitFor(`(() => {
       const menu = document.querySelector('.w-ctx-popup');
@@ -16292,6 +16302,14 @@ test('dock shortcut menus open inward, return focus and choose without launching
         ({bottom:r.bottom < slot.top, top:r.top > slot.bottom,
           leading:r.left > slot.right, trailing:r.right < slot.left})['${side}'];
     })()`);
+    assert.deepEqual(await tab.evaluate(`(() => {
+      const focus = key => { press(key); return document.activeElement.dataset.k; };
+      const path = ['R', 'e', 'c', 'Home', 'r'].map(focus);
+      const current = document.querySelector('.w-menu-item[aria-checked=true]');
+      const other = document.querySelector('.w-menu-item[aria-checked=false]');
+      return [path, current.querySelector('span').offsetLeft === other.querySelector('span').offsetLeft,
+        getComputedStyle(current).fontWeight > getComputedStyle(other).fontWeight];
+    })()`), [['plan', 'plan', 'window', 'new', 'plan'], true, true]);
     assert.ok(await tab.evaluate("press('Escape'); document.activeElement === tile && !document.querySelector('.w-ctx-popup')"));
     const motion = await tab.evaluate(`(() => {
       press('F10');

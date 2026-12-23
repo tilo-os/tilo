@@ -9461,6 +9461,35 @@ export function mountTilolangApp({
   // Like a native choice list, typing moves focus without committing.
   // Scope the prefix to the open panel so it never follows a later picker.
   const choicePrefixes = new WeakMap();
+  function typedChoice(ev, popup, choices, at) {
+    const last = choicePrefixes.get(popup);
+    const letter = ev.key.toLocaleLowerCase();
+    const prefix = last && ev.timeStamp - last.time < 750 ? last.text : '';
+    // A window title or model ID may start with a shared project or provider.
+    const match = (text, first) => {
+      for (let i = 0; i < choices.length; i++) {
+        const row = choices[(first + i) % choices.length];
+        const name = (row.querySelector('.w-row-title') ?? row).textContent.trim().toLocaleLowerCase();
+        // Catalogue IDs often use provider/model-version or model:variant.
+        // Keep the punctuation searchable when typing the full ID too.
+        for (let pos = name.indexOf(text); pos !== -1; pos = name.indexOf(text, pos + 1)) {
+          if (!pos || /[\s/_.:-]/u.test(name[pos - 1])) return row;
+        }
+      }
+    };
+    let text = prefix + letter;
+    let choice = match(text, prefix ? Math.max(0, at) : at + 1);
+    if (!choice && prefix) {
+      text = letter;
+      choice = match(text, at + 1);
+    }
+    if (!choice) {
+      choicePrefixes.delete(popup);
+      return;
+    }
+    choicePrefixes.set(popup, {text, time:ev.timeStamp});
+    return choice;
+  }
   function moveChoice(ev) {
     if (ev.altKey || ev.metaKey || ev.ctrlKey ||
         !ev.target.matches('button[data-a=menu_toggle], .w-list-row[data-ev=activate]')) return;
@@ -9494,32 +9523,8 @@ export function mountTilolangApp({
           : choices.find(item => item.classList.contains('selected')) ?? choices.at(down ? 0 : -1);
       }
     } else {
-      const last = choicePrefixes.get(popup);
-      const letter = ev.key.toLocaleLowerCase();
-      const prefix = last && ev.timeStamp - last.time < 750 ? last.text : '';
-      // A shared provider prefix often precedes the distinguishing word.
-      const match = (text, first) => {
-        for (let i = 0; i < choices.length; i++) {
-          const row = choices[(first + i) % choices.length];
-          const name = (row.querySelector('.w-row-title') ?? row).textContent.trim().toLocaleLowerCase();
-          // Catalogue IDs often use provider/model-version or model:variant.
-          // Keep the punctuation searchable when typing the full ID too.
-          for (let pos = name.indexOf(text); pos !== -1; pos = name.indexOf(text, pos + 1)) {
-            if (!pos || /[\s/_.:-]/u.test(name[pos - 1])) return row;
-          }
-        }
-      };
-      let text = prefix + letter;
-      choice = match(text, prefix ? Math.max(0, at) : at + 1);
-      if (!choice && prefix) {
-        text = letter;
-        choice = match(text, at + 1);
-      }
-      if (!choice) {
-        choicePrefixes.delete(popup);
-        return;
-      }
-      choicePrefixes.set(popup, {text, time:ev.timeStamp});
+      choice = typedChoice(ev, popup, choices, at);
+      if (!choice) return;
     }
     ev.preventDefault();
     choice.focus({preventScroll:true});
@@ -10622,7 +10627,7 @@ export function mountTilolangApp({
   function beforeTreeChoice(gesture) {
     const opened = drawer, active = doc.activeElement;
     const panel = opened.shell.querySelector(drawerQuery);
-    if (!gesture.matches?.('[role=menuitem]') || !panel?.contains(gesture) || !opened.current() || !doc.hasFocus() ||
+    if (!gesture.matches?.('[role=menuitem], [role=menuitemcheckbox]') || !panel?.contains(gesture) || !opened.current() || !doc.hasFocus() ||
         (active !== doc.body && !gesture.contains(active))) return;
     const before = treeDocument(panel);
     if (!before) return;
@@ -12532,16 +12537,30 @@ export function mountTilolangApp({
     }
     moveChoice(ev);
     if (ev.defaultPrevented) return;
-    const menuEnd = (ev.key === 'Home' || ev.key === 'End') && ev.target.matches('button, summary')
-      ? ev.target.closest('.w-menu-popup') : null;
-    if (menuEnd || ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-      const menu = menuEnd ?? surface.querySelector('.w-menu-wrap.open > .w-menu-popup, .w-menu-popup[data-menu-for]')
+    const inMenu = ev.target.matches('button, summary') ? ev.target.closest('.w-menu-popup') : null;
+    const typing = inMenu && ev.target.matches('.w-menu-item') && !ev.altKey && !ev.ctrlKey &&
+      !ev.metaKey && ev.key.length === 1 && ev.key.trim() !== '';
+    if (typing || (inMenu && (ev.key === 'Home' || ev.key === 'End')) ||
+        ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      const menu = inMenu ?? surface.querySelector('.w-menu-wrap.open > .w-menu-popup, .w-menu-popup[data-menu-for]')
         ?? surface.querySelector('details.w-overflow-menu[open] > .w-menu-popup');
       const items = menu ? [...menu.querySelectorAll('button:enabled, .w-menu-group > summary')]
-        .filter(item => !item.matches('details.w-menu-group:not([open]) button')) : [];
+        .filter(item => !item.matches('details.w-menu-group:not([open]) button, [aria-disabled=true]') &&
+          !item.closest('[hidden], [inert]') && item.closest('.w-menu-popup') === menu) : [];
       if (items.length > 0) {
         ev.preventDefault();
         const idx = items.indexOf(doc.activeElement);
+        if (typing) {
+          // Typing in a command menu must never run the app's single-key actions.
+          ev.stopPropagation();
+          const next = typedChoice(ev, menu, items, idx);
+          if (next) {
+            next.focus({preventScroll:true});
+            next.scrollIntoView({block:'nearest', inline:'nearest', behavior:'instant', container:'nearest'});
+          }
+          return;
+        }
+        choicePrefixes.delete(menu);
         const nextIdx = ev.key === 'Home' ? 0 : ev.key === 'End' ? items.length - 1
           : ev.key === 'ArrowDown' ? (idx + 1) % items.length
           : (idx <= 0 ? items.length - 1 : idx - 1);

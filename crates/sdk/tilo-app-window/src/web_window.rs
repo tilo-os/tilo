@@ -1694,11 +1694,7 @@ impl WebWindow {
             }
             "MenuItem" => {
                 let label = node.props.get("label").and_then(wire_text).unwrap_or("");
-                let checked = node
-                    .props
-                    .get("checked")
-                    .and_then(wire_bool)
-                    .unwrap_or(false);
+                let checked = node.props.get("checked").and_then(wire_bool);
                 let destructive = node
                     .props
                     .get("destructive")
@@ -1712,10 +1708,15 @@ impl WebWindow {
                 let dest_cls = if destructive { " destructive" } else { "" };
                 let _ = write!(
                     out,
-                    "<button type=\"button\" class=\"w-menu-item{dest_cls}\" role=\"menuitem\""
+                    r#"<button type="button" class="w-menu-item{dest_cls}""#
                 );
-                if checked {
-                    out.push_str(" aria-checked=\"true\" data-checked=\"1\"");
+                if let Some(state) = checked {
+                    let _ = write!(out, r#" role="menuitemcheckbox" aria-checked="{state}""#);
+                    if state {
+                        out.push_str(r#" data-checked="1""#);
+                    }
+                } else {
+                    out.push_str(r#" role="menuitem""#);
                 }
                 if disabled {
                     out.push_str(" disabled");
@@ -1728,7 +1729,7 @@ impl WebWindow {
                     }
                 }
                 out.push('>');
-                if checked {
+                if checked == Some(true) {
                     out.push_str(&tilo_ui_base::icons::glyph_svg(
                         tilo_ui_base::icons::Icon::Check,
                     ));
@@ -4421,6 +4422,29 @@ mod tests {
         );
         assert!(html.contains("disabled><span>Archive</span>"), "{html}");
         assert_eq!(html.matches(r#"data-ev="choose""#).count(), 1);
+    }
+
+    #[test]
+    fn a_menu_distinguishes_checked_and_unchecked_choices_from_commands() {
+        let window = WebWindow::new((320, 568), Theme::dark());
+        for (checked, role) in [
+            (None, r#"role="menuitem""#),
+            (
+                Some(false),
+                r#"role="menuitemcheckbox" aria-checked="false""#,
+            ),
+            (Some(true), r#"role="menuitemcheckbox" aria-checked="true""#),
+        ] {
+            let mut item = Node::empty("ui.MenuItem", "choice");
+            item.props.insert("label".into(), WireVal::text("Project"));
+            if let Some(state) = checked {
+                item.props.insert("checked".into(), WireVal::Bool(state));
+            }
+            let mut html = String::new();
+            window.render_part_component(Level::Root, "MenuItem", &item, None, &mut html);
+            assert!(html.contains(role), "{html}");
+            assert_eq!(html.contains("<svg"), checked == Some(true), "{html}");
+        }
     }
 
     #[test]

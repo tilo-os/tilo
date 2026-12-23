@@ -9685,6 +9685,11 @@ dialog.w-emoji-pane {
     @starting-style { opacity: 0; scale: .965; }
   }
 }
+/* The dock already measures the room between its resting slot and the
+   opposite edge. A viewport fraction can clip just the final command. */
+.w-chrome-body[data-edge] .w-layer > .w-ctx-popup[data-menu-for] {
+  max-height: var(--menu-room, 65dvh);
+}
 /* Start just inside the gap beside the resting shortcut. */
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   @starting-style {
@@ -9695,7 +9700,21 @@ dialog.w-emoji-pane {
 }
 .w-menu-item.destructive { color: var(--tilo-danger); }
 .w-menu-item.destructive:hover { background: color-mix(in srgb, var(--tilo-danger) 12%, transparent); }
-.w-menu-item.checked { font-weight: 600; color: var(--tilo-accent-ink, var(--tilo-accent)); }
+/* Mark the current choice independently of the keyboard destination.
+   Reserve the same leading column even when the active choice changes. */
+.w-menu-item:is(.checked, [aria-checked="true"]) {
+  font-weight: 600;
+  color: color-mix(in srgb, var(--tilo-accent-ink, var(--tilo-accent)) 66%, var(--tilo-text));
+}
+.w-menu-item[aria-checked] {
+  & > svg { flex: none; width: 16px; height: 16px; }
+  &:not(:has(> svg))::before { content: ""; flex: none; width: 16px; }
+}
+.w-menu-item:disabled { color: var(--tilo-text-dim); cursor: default; background: transparent; }
+@media (prefers-reduced-motion: no-preference) {
+  .w-menu-popup .w-menu-item { transition: background-color var(--tilo-fade, 120ms) ease-out; }
+  .w-menu-popup .w-menu-item:is(:hover, :focus-visible) { transition-duration: 0s; }
+}
 .w-menu-sep { height: 1px; margin: 4px 6px; background: var(--tilo-border); border: 0; }
 
 .w-nav-tree-group { display: flex; flex-direction: column; min-width: 0; }
