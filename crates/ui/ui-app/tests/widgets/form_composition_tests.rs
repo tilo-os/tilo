@@ -866,3 +866,29 @@ impl tilo_ui_base::widget::Decorator for Shown {
         self.0.as_mut()
     }
 }
+
+#[test]
+fn the_show_password_button_stays_reachable_when_text_outgrows_the_field() {
+    let input = TextInput::local().with_id("password").with_secret(true);
+    let mut frame = Driver::new_with_theme(
+        tilo_ui_app::State::new(),
+        Box::new(Field::new("Password", input)),
+        (256, 240),
+        Theme::dark().with_text_scale(2.0),
+    );
+    for width in [256, 720, 240] {
+        frame.resize((width, 240)).unwrap();
+        let reveal = frame
+            .with_widget_mut::<TextInput, _>(|field| field.reveal_control_rect())
+            .flatten()
+            .unwrap();
+        assert!(reveal.x1 <= f64::from(width), "{reveal:?} in {width}");
+        for shown in [true, false] {
+            frame.click_at(reveal.center().x, reveal.center().y);
+            assert_eq!(
+                frame.with_widget_mut::<TextInput, _>(|field| field.is_revealed()),
+                Some(shown)
+            );
+        }
+    }
+}

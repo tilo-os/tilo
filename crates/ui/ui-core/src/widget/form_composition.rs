@@ -523,6 +523,7 @@ impl Field {
                 }),
                 Box::new(FieldBody {
                     parts: Parts::new(vec![content]),
+                    fill_minimum: None,
                     error: false,
                     gap: 0.0,
                     names_content: None,
@@ -746,6 +747,8 @@ fn place(
 
 struct FieldBody {
     parts: Parts,
+    /// Intrinsic width for a control that fills its field, before the form assigns space.
+    fill_minimum: Option<f32>,
     error: bool,
     gap: f32,
     /// A custom field's label, which names the control its content is (a chooser, a completing
@@ -1383,8 +1386,40 @@ impl Widget for FieldBody {
     ) -> NodeId {
         self.gap = theme.tokens.spacing.s1;
         let node = self.parts.build(column_style(self.gap), tree, theme, map);
+        self.fill_minimum = self.parts.nodes.first().and_then(|&control| {
+            let style = tree.style(control).ok()?;
+            if style.size.width == percent(1.0_f32) {
+                style.min_size.width.into_option()
+            } else {
+                None
+            }
+        });
+        let _ = tree.set_restyled_for_width(node, self.fill_minimum.is_some());
         map.insert(node, std::ptr::from_mut::<dyn Widget>(self));
         node
+    }
+    fn style_for_width(
+        &mut self,
+        styles: &mut taffy::Restyle<'_>,
+        width: AvailableSpace,
+        _text: &mut TextRenderer,
+    ) {
+        // Keep the control's natural width for label placement, but when even
+        // a stacked field has less room, keep trailing controls inside it.
+        if let Some(minimum) = self.fill_minimum {
+            let control = self.parts.nodes[0];
+            let capped = length(
+                width
+                    .into_option()
+                    .map_or(minimum, |room| room.min(minimum)),
+            );
+            let style = styles.style(control);
+            if style.min_size.width != capped {
+                let mut style = style.clone();
+                style.min_size.width = capped;
+                styles.set_style(control, style);
+            }
+        }
     }
     fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
         #[allow(
