@@ -3318,12 +3318,22 @@ view channel(c: TextChannel) {
     let all = root Conversations
     let pinned_count = c.messages.filter(m -> m.pinned).len()
     let reader_count = members(c).len()
+    let topic = c.topic != "" and not c.messages.is_empty()
+    let paired = topic and space.width >= 50.0 and space.rem <= 14.0
     ui.NavShell(
         content_kind: .page,
         title: meta(c).title,
         inspector_collapse: .drawer,
         inspector_open: drawer != "",
     ) {
+        leading: {
+            if paired {
+                stack(gap: .none) {
+                    ui.Text(meta(c).title, role: .heading, lines: 1, truncate)
+                    ui.Text(c.topic, role: .caption, secondary: true, lines: 1, truncate)
+                }
+            }
+        }
         actions: {
             ui.Button(
                 if c.threads.is_empty() { "Threads" } else { "Threads ({c.threads.len()})" },
@@ -3400,7 +3410,7 @@ view channel(c: TextChannel) {
                     }
                 }
                 stack(fill, gap: .none) {
-                    if c.topic != "" and not c.messages.is_empty() {
+                    if topic and not paired {
                         row(gap: .related, align: .center, padding: .related) {
                             text(c.topic, role: .caption, secondary: true, fill: 1.0, truncate)
                         }

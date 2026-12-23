@@ -1405,7 +1405,7 @@ fn transcript_entry(author: Text, at: Option<Time>, said: Text) -> Text {
 }
 
 /// Under a message that started a thread: how many replies it has, opening the thread, and the
-/// latest of them as one quiet line (whose face, the start of what it says, when), so a thread
+/// latest of them (when, whose face, the start of what it says), so a thread
 /// that moved on reads as moving without opening it. An `archived` thread says it was set aside.
 view thread_chip<T, M>(thread: T, count: Int, last: Option<M> = .none, archived: Bool = false) {
     row(gap: .tight, align: .center, wrap: true) {
@@ -1416,6 +1416,8 @@ view thread_chip<T, M>(thread: T, count: Int, last: Option<M> = .none, archived:
             ui.Text(phrase("tilolang-thread-archived"), role: .caption, secondary: true)
         }
         if let m = last, made = created(m) {
+            // Keep the date by the reply count when the excerpt takes a line of its own.
+            ui.Time(made.at, role: .caption, secondary: true)
             row(fill, min: if space.compact { 9rem } else { 12rem }, gap: .tight, align: .center) {
                 ui.Avatar(who: made.who, size: .small)
                 ui.Text(
@@ -1426,7 +1428,6 @@ view thread_chip<T, M>(thread: T, count: Int, last: Option<M> = .none, archived:
                     lines: if space.compact { 2 } else { 1 },
                     truncate,
                 )
-                ui.Time(made.at, role: .caption, secondary: true)
             }
         }
     }

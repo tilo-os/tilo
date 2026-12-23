@@ -4,6 +4,27 @@ use tilo_ui_app::widget::SheetDetent;
 const W: u32 = 420;
 const H: u32 = 800;
 
+#[test]
+fn back_to_the_channel_list_removes_the_channels_inspector_button() {
+    let shell = NavShell::new()
+        .mode(NavMode::Push)
+        .sidebar(TestLeaf::fill("channels").boxed().0)
+        .content(TestLeaf::fill("channel").boxed().0)
+        .inspector(TestLeaf::fill("members").boxed().0)
+        .inspector_collapse(InspectorCollapse::Drawer);
+    let mut h = harness(shell, 320, 568, Theme::dark());
+    settle(&mut h, 320, 568);
+    for _ in 0..2 {
+        h.root_mut::<NavShell>().show(NavPane::Content);
+        settle(&mut h, 320, 568);
+        assert!(geometry(&h).inspector_toggle.width() > 0.0);
+        assert!(h.root_mut::<NavShell>().back());
+        settle(&mut h, 320, 568);
+        assert_eq!(h.root::<NavShell>().front_pane(), NavPane::Sidebar);
+        assert_eq!(geometry(&h).inspector_toggle, Rect::ZERO);
+    }
+}
+
 /// A narrow window with its inspector open as a sheet, settled at half
 /// height; and the content's input counter.
 fn sheet_open() -> (Driver, tilo_ui_app::testing::Seen) {

@@ -923,7 +923,11 @@ pub(super) fn plan_columns(inputs: &Inputs, w: f64, h: f64) -> NavGeometry {
         let row = trailing_row(&g, g.header(column));
         g.history = m.row.trailing_chip_from(row, 0, trailing_edge(column, row));
     }
-    if inputs.has_inspector && hh > 0.0 {
+    // On a phone, Back replaces the document with its list of places.
+    // Keep the document's inspector out of that list's action row, including
+    // during the slide back. An open inspector still needs its close button.
+    let places_only = front_pane == NavPane::Sidebar && inputs.has_content && !inspector_open;
+    if inputs.has_inspector && hh > 0.0 && !places_only {
         // Docked and open, the toggle heads the inspector; otherwise it
         // stands in the content's header (a drawer opens under it).
         let column = if g.inspector == InspectorPlacement::Docked && inspector_open {
