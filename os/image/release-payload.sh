@@ -16,6 +16,6 @@ pack_release_pair() (
   export_targets payload "$os/release-payload"
 
   # Start from the independent compile, including its own Chromium host.
-  export TILO_COMPILED=$os/recompiled-apps TILO_CHROMIUM_ENGINE=$os/recompiled-release
+  export TILO_COMPILED=$os/recompiled-apps TILO_CHROMIUM_ENGINE=$os/recompiled-chromium
   export_targets payload "$os/recompiled-payload"
 )
