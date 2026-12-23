@@ -217,6 +217,8 @@ else
     # tree's run prints the frames its findings came from. Each reported size keeps its own frames
     # and, when the run asks for them, its own shots.
     frames=()
+    # Only the interactive preview skips the full layout matrix.
+    [[ $name == preview ]] && frames+=(--preview)
     for size in "${sizes[@]}"; do
         if [[ $dump == false ]]; then
             frames+=(--dump-findings "$size")

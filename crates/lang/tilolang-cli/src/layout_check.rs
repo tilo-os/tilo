@@ -145,6 +145,8 @@ pub struct Options {
     /// several sizes when it is one check's single pass over the apps: it lays every window out
     /// once and reports each size's frames.
     pub dumps: Vec<Dump>,
+    /// Preview just the requested window and scales, outside the standard audit.
+    pub preview: Option<Layout>,
     /// Write the window at the `dumps` sizes, at the display and text scales a run names (1 and 1
     /// unless it does), as each stage leaves it, in the light and the dark theme, to PNGs in these
     /// directories: the directory at the same position as its size in `dumps`.
@@ -234,6 +236,7 @@ impl Default for Options {
             search: Vec::new(),
             allow: None,
             dumps: Vec::new(),
+            preview: None,
             shots: Vec::new(),
             bar_at_rest: false,
             shot_height: None,
@@ -1935,6 +1938,11 @@ struct Worker<'a> {
 
 impl Worker<'_> {
     fn check(&mut self, unit: &Unit) -> Result<Found, String> {
+        // An interactive preview follows only the requested actions. Keep the three
+        // result slots per scene so the report still attributes failures correctly.
+        if self.options.preview.is_some() && !matches!(unit.what, What::Scenario) {
+            return Ok(Found::default());
+        }
         let packages = self.packages(unit.scene.app)?;
         let Some(app) = self.apps.get(unit.scene.app) else {
             return Err(format!("no app {}", unit.scene.app));
@@ -1945,6 +1953,7 @@ impl Worker<'_> {
             meta: &app.meta,
             sources: &app.sources,
             dumps: &self.options.dumps,
+            preview: self.options.preview,
             shots: &self.options.shots,
             bar_at_rest: self.options.bar_at_rest,
             shot_height: self.options.shot_height,
@@ -2305,6 +2314,7 @@ struct AppCheck<'a> {
     meta: &'a tilolang::PackageMeta,
     sources: &'a source::SourceMap,
     dumps: &'a [Dump],
+    preview: Option<Layout>,
     /// The directory the shots at each `dumps` size go to, by position: a size with no directory
     /// takes none.
     shots: &'a [PathBuf],
@@ -2361,10 +2371,12 @@ impl AppCheck<'_> {
         }
     }
 
-    /// The scenario as staged, laid out once at the smallest window so a window's first frame is
-    /// drawn before its layouts are read.
+    /// Draw the first frame at the preview size or, for an audit, the smallest window.
     fn stage(&self, packages: &Rc<stage::Packages>, unit: &Unit) -> Result<stage::Staged, String> {
-        let first = layouts().first().copied().ok_or("no layouts")?;
+        let first = self
+            .preview
+            .or_else(|| layouts().first().copied())
+            .ok_or("no layouts")?;
         self.stage_at(packages, unit, (first.size.width, first.size.height))
     }
 
@@ -2928,13 +2940,14 @@ impl AppCheck<'_> {
     fn read(&mut self, staged: &mut stage::Staged, label: &str) -> Result<(), String> {
         // The keys reach the window at the first size the run reports, where a shot shows them; a
         // check taken without a dump size reads them at its first layout.
+        let frames = self.preview.map_or_else(layouts, |frame| vec![frame]);
         let read_at = self.dumps.first().map(|dump| dump.size()).or_else(|| {
-            layouts()
+            frames
                 .first()
                 .map(|layout| (layout.size.width, layout.size.height))
         });
         let mut pressed = false;
-        for layout in layouts() {
+        for layout in frames {
             let viewport = (layout.size.width, layout.size.height);
             staged.lay_out(
                 viewport,

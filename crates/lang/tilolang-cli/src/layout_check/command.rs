@@ -6,11 +6,11 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use super::{Dump, Options, check, merge_reports, render};
+use super::{Dump, Layout, Options, SIZES, Size, check, merge_reports, render};
 
 /// What the layout check takes and does, as `--help` prints it.
 pub const USAGE: &str = "\
-  tilo-layout-check [DIR]... [--search DIR]... [--allow FILE] [--strict] [--json] [--report-json FILE] [--root NAME] [--scenario NAME] [--scenario-file FILE] [--no-opens] [--merge DIR] [--state NAME=VALUE]... [--key KEY]... [--hover X,Y]... [--press LABEL]... [--dump|--dump-findings WxH [--shots DIR] {--theme NAME}... [--bar-at-rest] [--shot-height H]]... [--locale TAG]
+  tilo-layout-check [DIR]... [--search DIR]... [--allow FILE] [--strict] [--json] [--report-json FILE] [--root NAME] [--scenario NAME] [--scenario-file FILE] [--no-opens] [--merge DIR] [--state NAME=VALUE]... [--key KEY]... [--hover X,Y]... [--press LABEL]... [--preview] [--dump|--dump-findings WxH [--shots DIR] {--theme NAME}... [--bar-at-rest] [--shot-height H]]... [--locale TAG]
       lay out every view of each app headlessly, staged from each of its scenarios, at window
       sizes from 320x568 to 3440x1440, display scales 1 and 2 and text scales 1 and 1.5, and
       report overflow, clipped text, overlapping siblings, hit targets below the minimum and
@@ -19,6 +19,8 @@ pub const USAGE: &str = "\
       line whose finding no longer shows and on a view no layout showed, too; --json prints the
       report as JSON; --report-json writes it there as JSON too, which a run that merges the
       scenarios' reports reads;
+      --preview reads just one requested window size at the capture scales. It accepts
+      custom sizes and treats windows up to tablet width as touch screens.
       --dump prints each layout at that window size as the check reads it (boxes, clips and
       semantics of every widget) to stderr, for a run narrowed to the views it reads;
       --dump-findings prints only the layouts a finding was read from, which is what a check over
@@ -128,6 +130,7 @@ pub fn run(args: &[String]) -> ExitCode {
 fn parse(args: &[String]) -> Result<(Options, bool, bool), String> {
     let mut options = Options::default();
     let mut json = false;
+    let mut preview = false;
     let mut strict = false;
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
@@ -137,6 +140,7 @@ fn parse(args: &[String]) -> Result<(Options, bool, bool), String> {
             "--allow" => options.allow = Some(value(&mut iter, arg)?.into()),
             "--json" => json = true,
             "--strict" => strict = true,
+            "--preview" => preview = true,
             "--shots" => options.shots.push(value(&mut iter, arg)?.into()),
             "--bar-at-rest" => options.bar_at_rest = true,
             "--shot-height" => {
@@ -208,6 +212,10 @@ fn parse(args: &[String]) -> Result<(Options, bool, bool), String> {
             dir => options.dirs.push(dir.into()),
         }
     }
+    if preview {
+        options.preview = Some(preview_layout(&options)?);
+        options.no_opens = true;
+    }
     if !options.shots.is_empty() && options.shots.len() != options.dumps.len() {
         return Err(format!(
             "--shots given {} times for {} sizes: give one per --dump or --dump-findings, in the order the sizes are reported",
@@ -216,6 +224,32 @@ fn parse(args: &[String]) -> Result<(Options, bool, bool), String> {
         ));
     }
     Ok((options, json, strict))
+}
+
+fn preview_layout(options: &Options) -> Result<Layout, String> {
+    let [dump] = options.dumps.as_slice() else {
+        return Err("--preview needs exactly one --dump or --dump-findings size".into());
+    };
+    let (width, height) = dump.size();
+    if !(1..=8192).contains(&width) || !(1..=8192).contains(&height) {
+        return Err("preview width and height must each be between 1 and 8192".into());
+    }
+    if !options.shot_text_scale.is_finite()
+        || options.shot_text_scale <= 0.0
+        || !options.shot_display_scale.is_finite()
+        || options.shot_display_scale <= 0.0
+    {
+        return Err("preview scales must be finite and positive".into());
+    }
+    Ok(Layout {
+        size: Size {
+            width,
+            height,
+            touch: SIZES.iter().any(|s| s.touch && width <= s.width),
+        },
+        text_scale: options.shot_text_scale,
+        display_scale: options.shot_display_scale,
+    })
 }
 
 fn value(args: &mut std::slice::Iter<'_, String>, flag: &str) -> Result<String, String> {
