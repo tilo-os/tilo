@@ -8516,9 +8516,9 @@ dialog.w-emoji-pane {
 .w-chrome-body[data-edge="top"] .w-drag-run:has(.w-magnify) { align-items: start; }
 .w-chrome-body:is([data-edge="leading"], [data-edge="trailing"]) .w-drag-run:has(.w-magnify) { flex-direction: column; }
 .w-chrome-body[data-edge="leading"] .w-drag-run:has(.w-magnify) { align-items: start; }
-.w-chrome-body[data-edge="top"] { --dock-origin: center top; --dock-outward: top; }
-.w-chrome-body[data-edge="leading"] { --dock-origin: left center; --dock-outward: left; }
-.w-chrome-body[data-edge="trailing"] { --dock-origin: right center; --dock-outward: right; }
+.w-chrome-body[data-edge="top"] { --dock-origin: center top; --dock-pool: 50% 20% at 50% 20%; }
+.w-chrome-body[data-edge="leading"] { --dock-origin: left center; --dock-pool: 20% 50% at 20% 50%; }
+.w-chrome-body[data-edge="trailing"] { --dock-origin: right center; --dock-pool: 20% 50% at 80% 50%; }
 .w-chrome-body.rounded:has(.w-magnify) {
   position: relative; isolation: isolate; --shelf-padding: 7px; padding: var(--shelf-padding);
 }
@@ -8901,11 +8901,10 @@ dialog.w-emoji-pane {
     pointer-events: none;
     /* Light the foot of the artwork. Keep the badge and running mark
        clear on every edge, matching the native selection gradient. */
-    mask-image: linear-gradient(to var(--dock-outward, bottom), transparent 20%, black 70%, transparent);
-    --plate-ink: var(--tilo-accent-ink, var(--tilo-accent));
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--plate-line, var(--plate-ink)) 14%, transparent);
-    background-color: light-dark(color-mix(in srgb, var(--plate-ink) 11%, transparent),
-      color-mix(in srgb, var(--plate-ink) 20%, transparent));
+    mask-image: radial-gradient(ellipse var(--dock-pool, 50% 20% at 50% 80%), black, rgb(0 0 0 / 84%) 48%, transparent);
+    --plate-ink: var(--tilo-accent);
+    background-color: light-dark(color-mix(in srgb, var(--plate-ink) 24%, transparent),
+      color-mix(in srgb, var(--plate-ink) 40%, transparent));
     opacity: 0;
     scale: .82;
     @media (prefers-reduced-motion: no-preference) {
@@ -8922,11 +8921,7 @@ dialog.w-emoji-pane {
   .ts-tl-host .w-layer > .w-magnify.tiled:not([data-fixed], [data-landing])::after {
     transform-origin: var(--dock-origin, center bottom);
     transform: scale(calc(1 / (1 + var(--dock-lift, 0))));
-    /* Clear the rim first. A neighbouring face covers its top edge
-       early in the wave, leaving a stray outline below the artwork. */
-    --plate-line: color-mix(in srgb, var(--tilo-accent-ink, var(--tilo-accent))
-      clamp(0%, 100% - 1250% * var(--dock-lift, 0), 100%), transparent);
-    --plate-ink: color-mix(in srgb, var(--tilo-accent-ink, var(--tilo-accent))
+    --plate-ink: color-mix(in srgb, var(--tilo-accent)
       clamp(0%, 100% - 500% * var(--dock-lift, 0), 100%), transparent);
   }
 }

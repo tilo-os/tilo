@@ -151,18 +151,54 @@ pub fn reflection(
     {
         return;
     }
-    let side = rect.width().min(rect.height());
-    if side <= 0.0 {
-        return;
-    }
     let dark = theme.tokens.colors.palette.dark;
     let [_, middle, _] = tile_stops(tile_hue(identity), dark, identity);
     let lift = crate::num::f32_of_f64(growth.clamp(0.0, 1.0));
     let alpha = if dark { 0.42 } else { 0.28 } + 0.16 * lift;
     let pool = vello::peniko::Gradient::new_radial((0.0, 0.0), 1.0)
         .with_stops([middle.with_alpha(alpha), middle.with_alpha(0.0)].as_slice());
+    pool_at_edge(scene, transform, rect, toward_edge, 0.22, &pool);
+}
+
+/// The active app's accent. Keep it at the base of the artwork, with
+/// no outline left behind the sides of the icon as it lifts.
+pub fn selection(
+    scene: &mut Scene,
+    transform: Affine,
+    rect: Rect,
+    theme: &crate::theme::Theme,
+    toward_edge: vello::kurbo::Vec2,
+    opacity: f32,
+) {
+    let accent = theme.tokens.colors.intent.accent;
+    let alpha = opacity
+        * if theme.tokens.colors.palette.dark {
+            0.40
+        } else {
+            0.24
+        };
+    let pool = vello::peniko::Gradient::new_radial((0.0, 0.0), 1.0).with_stops([
+        (0.0_f32, accent.with_alpha(alpha)),
+        (0.48, accent.with_alpha(alpha * 0.84)),
+        (1.0, accent.with_alpha(0.0)),
+    ]);
+    pool_at_edge(scene, transform, rect, toward_edge, 0.20, &pool);
+}
+
+fn pool_at_edge(
+    scene: &mut Scene,
+    transform: Affine,
+    rect: Rect,
+    toward_edge: vello::kurbo::Vec2,
+    depth: f64,
+    pool: &vello::peniko::Gradient,
+) {
+    let side = rect.width().min(rect.height());
+    if side <= 0.0 {
+        return;
+    }
     let along = side * 0.5;
-    let across = side * 0.22;
+    let across = side * depth;
     let center = rect.center() + toward_edge * (along - across);
     let scale = if toward_edge.x == 0.0 {
         Affine::scale_non_uniform(along, across)
@@ -172,7 +208,7 @@ pub fn reflection(
     scene.fill(
         Fill::NonZero,
         transform * Affine::translate(center.to_vec2()) * scale,
-        &pool,
+        pool,
         None,
         &vello::kurbo::Circle::new((0.0, 0.0), 1.0),
     );

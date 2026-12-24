@@ -1506,7 +1506,13 @@ fn a_caption_finishes_revealing_after_the_shortcut_comes_to_rest() {
     driver.hover_at(mouse.x, mouse.y);
     assert!(driver.wait_until(Duration::from_secs(3), |d| d.drawn_tooltip().is_some()));
     assert!(driver.settle_for_capture(Duration::from_secs(3)));
-    assert!(driver.next_frame().is_none(), "caption still animating");
+    assert!(
+        driver.next_frame().is_none(),
+        "caption still animating, schedule {:?}, requesters {:?}, widget deadline {:?}",
+        driver.frame_schedule(),
+        driver.frame_requesters(),
+        driver.root_widget().next_wake_deadline()
+    );
     assert_eq!(driver.drawn_tooltip().unwrap().0, "Tile 2");
 }
 
@@ -2341,10 +2347,10 @@ fn switching_active_tiles_changes_only_paint_and_settles() {
             let frame = driver.render_rgba();
             assert_eq!(frame != idle, active);
             if active && !high_contrast {
-                // The top of the artwork should stay clear when focus
-                // changes. Contrast themes deliberately outline it.
-                let top = tilo_ui_base::num::usize_of_f64(start.y0 + start.height() * 0.15);
-                assert!(frame[..top * 240 * 4] == idle[..top * 240 * 4]);
+                // The focus light belongs below the icon's midpoint.
+                // Contrast themes deliberately outline the whole face.
+                let middle = tilo_ui_base::num::usize_of_f64(start.center().y);
+                assert!(frame[..middle * 240 * 4] == idle[..middle * 240 * 4]);
             }
         }
     }

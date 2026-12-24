@@ -161,9 +161,9 @@ view dock_grip(
     } else {
         // Join the two rails into a single hairline at rest. Each owns
         // half the width so the mark opens without a double-painted seam.
-        let thickness = if active { 2.0 } else if aimed { 1.5 } else if cap { 1.0 } else { 0.5 }
+        let thickness = if active { 2.0 } else if aimed { 1.5 } else if cap { 1.0 } else { 0.35 }
         let stroke = thickness / breadth
-        let length = if active { 0.8 } else if aimed { 0.6 } else if cap { 0.26 } else { 0.68 }
+        let length = if active { 0.8 } else if aimed { 0.6 } else if cap { 0.26 } else { 0.56 }
         let split = if solo {
             if active { 0.28 } else if aimed { 0.22 } else { 0.0 }
         } else if active { 0.17 } else if aimed { 0.12 } else { stroke / 2.0 }

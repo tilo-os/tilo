@@ -5939,7 +5939,10 @@ test('limited dock lift lights only the pointed face and yields to full magnific
       samples.push(lit[2]);
       selection.push(await tab.evaluate(`(() => {
         const plate = getComputedStyle(faces[2], '::after');
-        return {rim:plate.boxShadow, fill:plate.backgroundColor};
+        const ink = document.createElement('canvas').getContext('2d');
+        ink.fillStyle = plate.backgroundColor;
+        ink.fillRect(0, 0, 1, 1);
+        return {rim:plate.boxShadow, mask:plate.maskImage, alpha:ink.getImageData(0, 0, 1, 1).data[3]};
       })()`));
       assert.deepEqual(lit.filter((_, i) => i !== 2), rest.filter((_, i) => i !== 2));
       await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:1, y:1});
@@ -5950,11 +5953,14 @@ test('limited dock lift lights only the pointed face and yields to full magnific
     assert.notEqual(samples[1], rest[2]);
     assert.notEqual(samples[0], samples[1]);
     assert.equal(samples[2], rest[2]);
-    // A modest lift has already cleared the outline, but the tint
-    // still distinguishes the selection until the artwork covers it.
-    assert.notEqual(selection[0].rim, selection[1].rim);
-    assert.equal(selection[1].rim, selection[2].rim);
-    assert.notEqual(selection[1].fill, selection[2].fill);
+    // The light fades continuously under the lifting face. No rim
+    // should show through beside a partially raised icon.
+    for (const {rim, mask} of selection) {
+      assert.equal(rim, 'none');
+      assert.match(mask, /^radial-gradient/);
+    }
+    assert.ok(selection[0].alpha > selection[1].alpha && selection[1].alpha > 0, JSON.stringify(selection));
+    assert.equal(selection[2].alpha, 0);
   }
 });
 

@@ -938,6 +938,16 @@ impl Magnify {
         zoom * weight * falloff(outside / REACH)
     }
 
+    fn outward(&self) -> Vec2 {
+        match self.edge {
+            ChromeEdge::Bottom => (0.0, 1.0),
+            ChromeEdge::Top => (0.0, -1.0),
+            ChromeEdge::Leading => (-1.0, 0.0),
+            ChromeEdge::Trailing => (1.0, 0.0),
+        }
+        .into()
+    }
+
     /// The selection stays on the shelf as the artwork lifts or compresses.
     /// Keep the running mark outside this animation, including at high contrast.
     fn paint_plate(
@@ -985,44 +995,14 @@ impl Magnify {
             // moves. The hover wash, running mark and target stay put.
             let transform = transform
                 * vello::kurbo::Affine::scale_about(0.82 + 0.18 * selection, rect.center());
-            let accent = colors.intent.accent_ink;
-            // Light the base of the artwork without boxing in its top or
-            // badge. Start one fifth of the way across the slot, peak at
-            // 70%, then fade before the running mark on the outer edge.
-            let end = match self.edge {
-                ChromeEdge::Bottom => Point::new(rect.center().x, rect.y1),
-                ChromeEdge::Top => Point::new(rect.center().x, rect.y0),
-                ChromeEdge::Leading => Point::new(rect.x0, rect.center().y),
-                ChromeEdge::Trailing => Point::new(rect.x1, rect.center().y),
-            };
-            let start = rect.center().lerp(end, -0.6);
-            let wash = |alpha| {
-                vello::peniko::Gradient::new_linear(start, end).with_stops([
-                    (0.0_f32, accent.with_alpha(0.0)),
-                    (0.625, accent.with_alpha(alpha)),
-                    (1.0, accent.with_alpha(0.0)),
-                ])
-            };
-            let strength = if colors.palette.dark { 0.20 } else { 0.105 };
-            scene.fill(
-                Fill::NonZero,
+            tilo_ui_base::icons::tile::selection(
+                scene,
                 transform,
-                &wash(strength * selected),
-                None,
-                &plate,
+                rect,
+                theme,
+                self.outward(),
+                selected,
             );
-            // The rim is already partly obscured at a neighbour's lift.
-            // Clear it before the fill so no outline hangs below the icon.
-            let rim = unit_opacity(selection * (1.0 - self.applied / 0.08).clamp(0.0, 1.0));
-            if rim > 0.0 {
-                scene.stroke(
-                    &vello::kurbo::Stroke::new(1.0),
-                    transform,
-                    &wash(0.14 * rim),
-                    None,
-                    &rect.inset(-0.5).to_rounded_rect(radius - 0.5),
-                );
-            }
         }
         if hover > 0.0 {
             scene.fill(
@@ -1555,12 +1535,7 @@ impl Widget for Magnify {
             let offset = (side * 0.05).min(3.0) * (1.0 + hover) + rise * side * 0.06;
             // The running mark stays on the screen edge. Lift the artwork
             // towards the workspace without changing its hit target.
-            let outward = vello::kurbo::Vec2::from(match self.edge {
-                ChromeEdge::Bottom => (0.0, 1.0),
-                ChromeEdge::Top => (0.0, -1.0),
-                ChromeEdge::Leading => (-1.0, 0.0),
-                ChromeEdge::Trailing => (1.0, 0.0),
-            });
+            let outward = self.outward();
             tilo_ui_base::icons::tile::reflection(
                 scene, transform, self.rect, theme, identity, outward, depth,
             );
