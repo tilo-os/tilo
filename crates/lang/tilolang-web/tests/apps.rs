@@ -2095,7 +2095,7 @@ fn assistant_setup_has_one_window_header_and_one_set_of_commands() {
     assert!(key.contains("Your Test API key") && key.contains(r#"type="password""#));
     let ready = assistant_models(h, true);
     assert!(ready.contains("Start chat") && !ready.contains("Connect a model"));
-    let settings = button_with_label(&ready, ">Models &amp; keys<");
+    let settings = button_with_label(&ready, ">test-model<");
     let answer = fire(h, settings);
     let call = &answer["pressed"][0];
     assert_eq!(
