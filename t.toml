@@ -327,7 +327,19 @@ run = "export T_NEXTEST_RUNS=flows\nexport CARGO_TARGET_DIR=\"${CARGO_TARGET_DIR
 
 [[check.matrix.set]]
 when = { flow = "four-devices" }
-run = "export T_NEXTEST_RUNS=flows\nbash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests=pass -p tilo-session-client --test it -E 'test(flow_four_devices::)'\nbash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests=pass -p tilo-session --test it -E 'test(flow_four_devices::)'\n"
+run = '''
+set -eu
+export T_NEXTEST_RUNS=flows
+# The session client owns flow_four_devices::flow_*; the desktop owns
+# the window test. Keep both for a module, a short name or a mixed run.
+empty=pass
+if [ -n "${T_TESTS:-}" ] && ! printf '%s\n' "$T_TESTS" | grep -Ev '^flow_four_devices::flow_[a-zA-Z0-9_]+$' >/dev/null; then
+  empty=fail
+fi
+bash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests="$empty" -p tilo-session-client --test it -E 'test(flow_four_devices::)'
+if [ "$empty" = fail ]; then exit 0; fi
+bash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests=pass -p tilo-session --test it -E 'test(flow_four_devices::)'
+'''
 
 [[check.matrix.set]]
 when = { flow = "laptop-phone-server" }
