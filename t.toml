@@ -8323,6 +8323,8 @@ arch = ["x86_64", "aarch64"]
 name = "os-release-recompile-chromium-{arch}"
 # Rebuild the host and its Rust blocker from source, without the primary
 # build's blocker archive or compiler cache. Only the pinned SDK is shared.
+# Like the independent desktop and greeter, reuse the complete result
+# when its inputs are unchanged across installer runs.
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "env -u TILO_CHROMIUM_BLOCKER bash os/image/compile.sh --cold --chromium /target/os/{arch}/recompiled-chromium"
 needs = ["os-assets-chromium-{arch}"]
@@ -8330,7 +8332,6 @@ image = { check = "os-builder-{arch}", path = "/target/os/{arch}/builder/builder
 requires = ["arch={arch}"]
 env = { TILO_CARGO_BUILD_JOBS = "8" }
 outputs = ["/target/os/{arch}/recompiled-chromium/**"]
-cache = false
 timeout_secs = 3600
 default = false
 [check.matrix]
