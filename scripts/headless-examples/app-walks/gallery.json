@@ -35,6 +35,16 @@
       "said": "Show the Basics page",
       "ops": [
         {
+          "press": "Controls"
+        },
+        {
+          "must": {
+            "see": [
+              "Boxes and switches"
+            ]
+          }
+        },
+        {
           "press": "Basics"
         },
         {
@@ -224,6 +234,14 @@
       "id": "trends-and-series",
       "said": "Show the Trends and series page",
       "ops": [
+        {
+          "scroll": {
+            "at": "Shell parts",
+            "dy": -160,
+            "to": "Type and scripts",
+            "fully": true
+          }
+        },
         {
           "press": "Trends and series"
         },

@@ -843,7 +843,7 @@ impl NavList {
         )
         .filling()
         .flush()
-        .overlay_scrollbar()
+        .navigation_scrollbar()
         .rows_paint_focus()
         .selection_follows_focus()
         .with_semantic_key(Clone::clone)

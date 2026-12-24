@@ -952,6 +952,12 @@ impl Toolbar {
     }
 
     fn place(&mut self) {
+        // Keep the running position exact. Rounding the gap itself
+        // would accumulate error and move the final button off the bar.
+        let aligned = |rect: Rect| {
+            let snap = tilo_ui_base::widget::layout::snap_to_device_pixels;
+            Rect::new(snap(rect.x0), snap(rect.y0), snap(rect.x1), snap(rect.y1))
+        };
         let axis_total = match self.orientation {
             Orientation::Horizontal => self.rect.width(),
             Orientation::Vertical => self.rect.height(),
@@ -1048,12 +1054,12 @@ impl Toolbar {
                 _ => rect,
             };
             if let Some(slot) = self.item_rects.get_mut(index) {
-                *slot = rect;
+                *slot = aligned(rect);
             }
             cursor += extent + gap;
         }
         self.overflow_rect = if overflow {
-            match self.orientation {
+            aligned(match self.orientation {
                 Orientation::Horizontal => Rect::new(
                     self.rect.x1 - chip,
                     self.rect.y0,
@@ -1066,7 +1072,7 @@ impl Toolbar {
                     self.rect.x1,
                     self.rect.y1,
                 ),
-            }
+            })
         } else {
             Rect::ZERO
         };
@@ -3509,6 +3515,36 @@ mod command_state_tests {
         assert!(tb.menu.item_rect(0).unwrap().height() >= finger - 0.5);
         click(&mut tb, row.center());
         assert!(called.get());
+    }
+
+    #[test]
+    fn toolbar_readouts_stay_on_pixels_as_the_gaps_close() {
+        let theme = Theme::light();
+        let mut text = TextRenderer::new();
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let _grid = tilo_ui_base::widget::layout::enter_device_scale(scale);
+            let mut bar = Toolbar::new(Orientation::Horizontal)
+                .push_icon(Icon::Plus, "Zoom in", || {})
+                .push_spacer()
+                .push_element(Box::new(tilo_ui_controls::widget::Text::new("1 km")))
+                .push_spacer()
+                .push_icon(Icon::Eye, "Preview", || {});
+            for width in [241.0, 173.0, 156.0] {
+                bar.lay_out_in(Rect::new(0.0, 0.0, width, 43.0), &mut text, &theme);
+                let readout = bar.item_rect(2).unwrap();
+                for edge in [readout.x0, readout.x1, readout.y0, readout.y1] {
+                    let pixel = edge * scale;
+                    assert!(
+                        (pixel - pixel.round()).abs() < 1e-6,
+                        "{readout:?} at {scale}"
+                    );
+                }
+                assert!(bar.item_rect(0).unwrap().x1 <= readout.x0);
+                let last = bar.item_rect(4).unwrap();
+                assert!(readout.x1 <= last.x0);
+                assert!((last.x1 - width).abs() * scale <= 0.51);
+            }
+        }
     }
 
     /// A toolbar's row of elements is measured before the solve, so the pass that solved it

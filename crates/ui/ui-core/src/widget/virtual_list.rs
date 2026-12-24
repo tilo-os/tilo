@@ -3354,6 +3354,12 @@ impl Widget for VirtualRows {
         self.rect
     }
 
+    // Overscan keeps rows mounted past the painted list. Only the part
+    // inside its edges is a pointer target or a visible accessibility row.
+    fn child_clip_rect(&self) -> Option<Rect> {
+        Some(self.drawn())
+    }
+
     fn paint_bounds(&self) -> Rect {
         self.drawn()
     }

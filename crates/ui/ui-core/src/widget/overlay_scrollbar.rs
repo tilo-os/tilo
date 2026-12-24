@@ -11,7 +11,7 @@ use vello::peniko::Fill;
 
 use crate::color_compat::ColorCompat;
 use tilo_ui_base::scroll::scrollbar::{
-    BarFade, PressOutcome, Scrollbar, ThumbReveal, thumb_color, thumb_face,
+    BarFade, PressOutcome, Scrollbar, ThumbReveal, strip_thumb_face, thumb_color, thumb_face,
 };
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::ScrollMetrics;
@@ -29,6 +29,7 @@ pub struct OverlayScrollbar {
     /// The thumb's thickness (`metrics.scroll_thumb`).
     thumb: f64,
     reduce_motion: bool,
+    position_hint: bool,
 }
 
 impl Default for OverlayScrollbar {
@@ -50,6 +51,16 @@ impl OverlayScrollbar {
             gutter: f64::from(metrics.scrollbar_gutter),
             thumb: f64::from(metrics.scroll_thumb),
             reduce_motion: false,
+            position_hint: false,
+        }
+    }
+
+    /// Leave a narrow position cue when the controls fade away. A
+    /// touch near the edge still reaches the row until the bar wakes.
+    pub(super) fn navigation() -> Self {
+        Self {
+            position_hint: true,
+            ..Self::vertical()
         }
     }
 
@@ -171,7 +182,7 @@ impl OverlayScrollbar {
     }
 
     /// Paint the thumb over `area` for `metrics`, faded as the bar is now.
-    /// Paints nothing while the content fits or the bar has faded out.
+    /// The navigation hint shares its track, so it never moves the rows.
     pub fn paint(
         &self,
         scene: &mut Scene,
@@ -180,8 +191,9 @@ impl OverlayScrollbar {
         metrics: ScrollMetrics,
         theme: &Theme,
     ) {
+        let hint = self.position_hint && !self.reduce_motion;
         let opacity = self.opacity();
-        if !metrics.overflows() || opacity <= 0.003 {
+        if !metrics.overflows() || (!hint && opacity <= 0.003) {
             self.reveal.clear();
             return;
         }
@@ -189,7 +201,23 @@ impl OverlayScrollbar {
             let progress = self
                 .reveal
                 .progress(theme, self.pointer_near || self.bar.is_active());
-            let thumb = thumb_face(thumb, true, progress);
+            let (thumb, opacity) = if hint {
+                let alpha =
+                    if theme.colors_are_forced() || theme.tokens.colors.palette.high_contrast {
+                        1.0
+                    } else {
+                        0.38 + 0.62 * opacity
+                    };
+                // Grow inward from the clear margin beside a selected
+                // row. Keep the whole track available for dragging.
+                let face = strip_thumb_face(thumb, true, progress);
+                (
+                    face + vello::kurbo::Vec2::new(thumb.x1 - face.x1, 0.0),
+                    alpha,
+                )
+            } else {
+                (thumb_face(thumb, true, progress), opacity)
+            };
             let radius = thumb.width().min(thumb.height()) / 2.0;
             let colour = thumb_color(theme, self.bar.is_active()).with_alpha_factor(opacity);
             scene.fill(
@@ -263,6 +291,26 @@ mod tests {
             );
             let later = tilo_process_services::time::now() + tilo_process_services::time::Duration::from_secs(10);
             assert!(bar.fade.get().opacity_at(later, false) <= 0.003);
+        }
+
+        phase navigation_shows_its_extent_without_holding_a_frame_or_taking_a_row_press;
+        {
+            let theme = Theme::light();
+            let mut bar = OverlayScrollbar::navigation();
+            bar.set_theme(&theme);
+            let mut scene = Scene::new();
+            bar.paint(&mut scene, Affine::IDENTITY, AREA, ScrollMetrics::new(100.0, 100.0, 0.0), &theme);
+            assert!(scene.encoding().is_empty());
+            let metrics = overflowing(450.0);
+            bar.paint(&mut scene, Affine::IDENTITY, AREA, metrics, &theme);
+            assert!(!scene.encoding().is_empty());
+            assert!(!bar.needs_animation_frame());
+            assert_eq!(bar.next_wake_deadline(), None);
+            let at = bar.track(AREA).center();
+            assert_eq!(bar.press(AREA, metrics, at), PressOutcome::Miss);
+            assert!(bar.update_pointer(AREA, metrics, at));
+            assert_eq!(bar.press(AREA, metrics, at), PressOutcome::Thumb);
+            assert!(bar.release());
         }
 
         phase reduced_motion_and_the_pointer_keep_the_bar_shown;

@@ -116,6 +116,22 @@ tilo_test_env::scenario! {
         drop(held);
     }
 
+    phase mounted_pages_past_the_sidebar_are_not_visible_targets;
+    {
+        let items = (0..40)
+            .map(|i| NavItem::new(format!("p{i}"), format!("Page {i}")))
+            .collect();
+        let mut h = harness(NavList::new(vec![NavSection::untitled("pages", items)]), Theme::dark());
+        h.relayout_at((280, 155)).expect("short sidebar");
+        let pages: Vec<_> = h.a11y_nodes().into_iter()
+            .filter(|(_, node)| node.label().is_some_and(|s| s.starts_with("Page ")))
+            .map(|(_, node)| node.bounds())
+            .collect();
+        assert!(pages.iter().any(Option::is_none), "overscan stays searchable");
+        assert!(pages.iter().flatten().any(|r| r.y1 >= 154.5), "the partial row remains visible");
+        assert!(pages.iter().flatten().all(|r| r.y0 >= 0.0 && r.y1 <= 155.0), "{pages:?}");
+    }
+
     phase choosing_a_row_brings_it_into_view;
     {
         let items: Vec<NavItem> = (0..40)

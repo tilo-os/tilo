@@ -413,6 +413,12 @@ impl<M: ListModel + 'static> VirtualList<M> {
         ref row_action_rect(action: usize) => Option<Rect>;
     }
 
+    #[must_use]
+    pub(crate) fn navigation_scrollbar(mut self) -> Self {
+        self.rows.overlay_bar = Some(crate::widget::OverlayScrollbar::navigation());
+        self
+    }
+
     builders! {
         with_id(id: impl Into<String>);
         with_feel(feel: tilo_ui_base::motion::Feel);
