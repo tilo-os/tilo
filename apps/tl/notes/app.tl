@@ -1757,6 +1757,21 @@ view note_row(n: Note) {
     )
 }
 
+/// Related notes are destinations. Keep their names distinct from the
+/// excerpt even when the reader has little height to spare.
+view related_note(n: Note, backlink: Bool) {
+    ui.ListRow(
+        title: meta(n).title,
+        item: n,
+        emphasized: true,
+        secondary: n.body.excerpt,
+        wrap_title: true,
+        icon: if backlink { .link } else if n.pinned { .pin } else { .file_text },
+    ) {
+        on activate: open(n)
+    }
+}
+
 /// A note's window of its own: its page, as a document the window is for.
 view note_editor(n: Note) {
     state format_ask: Option<Text> = .none
@@ -1963,47 +1978,21 @@ template view note_page(
         }
         std.after_body {
             if not sub_notes.is_empty() {
-                ui.DisclosureRow(
-                    "Sub-notes ({sub_notes.len()})",
-                    dense: true,
-                    expanded: children_open,
-                ) {
+                ui.DisclosureRow("Sub-notes ({sub_notes.len()})", expanded: children_open) {
                     on toggle(open: Bool): set(children_open, open)
                     trailing: {
                         add_child(n)
                     }
                     for child in sub_notes {
-                        ui.ListRow(
-                            title: meta(child).title,
-                            item: child,
-                            secondary: child.body.excerpt,
-                            wrap_title: true,
-                            dense: space.height < 36.0,
-                            icon: if child.pinned { .pin } else { .file_text },
-                        ) {
-                            on activate: open(child)
-                        }
+                        related_note(child, backlink: false)
                     }
                 }
             }
             if not backlinks.is_empty() {
-                ui.DisclosureRow(
-                    "Backlinks ({backlinks.len()})",
-                    dense: true,
-                    expanded: backlinks_open,
-                ) {
+                ui.DisclosureRow("Backlinks ({backlinks.len()})", expanded: backlinks_open) {
                     on toggle(open: Bool): set(backlinks_open, open)
                     for b in backlinks {
-                        ui.ListRow(
-                            title: meta(b).title,
-                            item: b,
-                            secondary: b.body.excerpt,
-                            wrap_title: true,
-                            dense: space.height < 36.0,
-                            icon: .link,
-                        ) {
-                            on activate: open(b)
-                        }
+                        related_note(b, backlink: true)
                     }
                 }
             }

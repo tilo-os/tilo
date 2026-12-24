@@ -922,10 +922,12 @@ impl Widget for DisclosureRow {
             && let Some(&node) = children.get(1)
         {
             let height = f64::from(taffy.layout(node).map_or(0.0, |layout| layout.size.height));
-            let centre = Point::new(
-                row_origin.x,
-                row_origin.y + ((self.header_px - height) / 2.0).max(0.0),
+            // An odd number of spare device pixels cannot be split evenly.
+            // Keep the button and its hit area on the same grid as the row.
+            let inset = tilo_ui_base::widget::layout::snap_to_device_pixels(
+                ((self.header_px - height) / 2.0).max(0.0),
             );
+            let centre = Point::new(row_origin.x, row_origin.y + inset);
             control.apply_layout(taffy, node, centre);
             self.trailing_rect = control.get_rect();
         }

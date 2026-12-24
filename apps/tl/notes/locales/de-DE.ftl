@@ -243,6 +243,8 @@ d-kdl43aw7 = Notizen
 
 d-xqxkoqbj = Notizzeile
 
+d-2dnyuwqm = Verknüpfte Notiz
+
 d-6wqou47w = Notizeditor
     .w-this-note-is-archived = Diese Notiz ist archiviert
     .w-restore = Wiederherstellen
