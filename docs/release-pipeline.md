@@ -369,9 +369,10 @@ Before building, run `python3 -I tools/ci/imager_preflight.py --os-tag vos-2026.
 with your proposed tag. On a trusted host, an operator can add
 `--server-config-stdin` and supply the server TOML on standard input to
 check grants. Without it, the grant check stays open and the command exits
-nonzero. Read the affected job names. The generic index publishes via
-OpenID Connect. Each Snapdragon publisher needs a separate grant for
-`REGISTRY_TOKEN` on the protected tag to write to `code.tilo.so`.
+nonzero. Read the affected job names. The generic index, Dell XPS 13 9345 and both ThinkPad 21N1 panels publish
+to `registry.tilo.so` via OpenID Connect. The Yoga 83ED imports a separate
+firmware bundle. Its publisher needs `REGISTRY_TOKEN` on the protected tag
+to write to `code.tilo.so`. A missing Yoga grant affects that model alone.
 
 For an OS-only release, tag the reviewed release branch with a new protected
 tag such as `vos-2026.12.21.2`. The last number identifies the attempt.
@@ -407,6 +408,11 @@ Only a final `vMAJOR.MINOR.PATCH` adds the numeric version alias. Save
 the publication run's receipts for [installer selection](imager-release-operations.md#select-the-os-before-tagging-the-installer).
 Signing can run again, so take the digests from those receipts. The generic
 ARM64 image alone does not qualify any laptop or board.
+
+After qualifying an individual laptop, publish its own signed series with
+`t dispatch publish-os-release-BOARD --repo tilo --ref tag:TAG --publish`.
+Replace `BOARD` with the exact profile, including the panel on a ThinkPad.
+Record its receipt separately. Its generation belongs to that profile alone.
 
 The checks run `tools/ci/publish/os-release.sh` in stages:
 
@@ -730,7 +736,9 @@ separate from the release build.
 
 The release checks use `release_boards` in `os/image/layers.toml`. Publication
 is an explicit dispatch on a release tag. Each release retains immutable
-`<board>-<source>` and `<board>-gen<N>` tags in `code.tilo.so/tilo/tilo`.
+`<board>-<source>` and `<board>-gen<N>` tags. The Yoga uses
+`code.tilo.so/tilo/tilo`. The Dell and both ThinkPad panels use
+`registry.tilo.so/tilo/tilo`.
 The updater uses `<board>-latest` only for discovery. It verifies the exact
 digest, build provenance, model and firmware source, freshness and both
 immutable tags before any owner endorsement or measured boot checks.

@@ -24,13 +24,18 @@ def checks():
             def expand(text):
                 return expand_matrix(text, values)
 
-            found[expand(check["name"])] = {
-                **check,
-                **{field: [expand(item) for item in check.get(field, [])]
-                   for field in ("requires", "secrets", "id_token") if field in check},
-                "needs": [expand(need) for need in check.get("needs", [])],
-                "on": [expand(trigger) for trigger in check.get("on", [])],
-                "run": expand(check.get("run", "")),
+            # t overlays each matching matrix rule before expanding variables.
+            job = check.copy()
+            for rule in check.get("matrix", {}).get("set", []):
+                if all(values.get(key) == value for key, value in rule["when"].items()):
+                    job.update({key: value for key, value in rule.items() if key != "when"})
+            found[expand(job["name"])] = {
+                **job,
+                **{field: [expand(item) for item in job.get(field, [])]
+                   for field in ("requires", "secrets", "id_token") if field in job},
+                "needs": [expand(need) for need in job.get("needs", [])],
+                "on": [expand(trigger) for trigger in job.get("on", [])],
+                "run": expand(job.get("run", "")),
             }
     return found
 

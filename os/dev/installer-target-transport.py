@@ -81,8 +81,9 @@ def verify(directory, *, development=False):
             and (profile == "generic" or (
                 metadata["architecture"] == "aarch64"
                 and (profile == "lenovo-83ed" if development else
-                     profile in ("lenovo-83ed", "lenovo-21n1-lcd", "lenovo-21n1-oled", "dell-xps13-9345")
-                     and repository == "code.tilo.so/tilo/tilo")))
+                     (profile == "lenovo-83ed" and repository == "code.tilo.so/tilo/tilo")
+                     or (profile in ("lenovo-21n1-lcd", "lenovo-21n1-oled", "dell-xps13-9345")
+                         and repository == "registry.tilo.so/tilo/tilo"))))
             and origin.startswith(repository + ":")
             and TAG.fullmatch(origin.removeprefix(repository + ":")) is not None,
             "target metadata does not pin a supported CI image")

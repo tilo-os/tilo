@@ -25,14 +25,14 @@ BUILD_TYPE = "https://tilo.sh/buildtypes/bootc-os/v1"
 BUILDER_ID = "https://code.tilo.so/tilo/t/os-release-v1"
 SOURCE = re.compile(r"git\+ssh://code\.tilo\.so/tilo/tilo@([0-9a-f]{40})\Z")
 PUBLIC_REPOSITORY = "registry.tilo.so/tilo/tilo"
-# Board images carry private firmware and stay on the forge's private registry.
-BOARD_REPOSITORY = "code.tilo.so/tilo/tilo"
+# The Yoga imports private firmware. Snapshot boards use the public RPMs.
+YOGA_REPOSITORY = "code.tilo.so/tilo/tilo"
 SNAPSHOT_BOARDS = ("lenovo-21n1-lcd", "lenovo-21n1-oled", "dell-xps13-9345")
 BOARDS = ("lenovo-83ed", *SNAPSHOT_BOARDS)
 
 
-def repository(board):
-    return BOARD_REPOSITORY if board else PUBLIC_REPOSITORY
+def repository(profile):
+    return YOGA_REPOSITORY if profile == "lenovo-83ed" else PUBLIC_REPOSITORY
 
 
 def require(ok, message):
@@ -57,7 +57,7 @@ def signed_ci_child(image, index_path, child_path, *, architecture="aarch64", bo
     require(architecture in ("aarch64", "x86_64"), "unsupported installer architecture")
     require(type(image) is str
             and "@" in image
-            and image.split("@", 1)[0] in (PUBLIC_REPOSITORY, BOARD_REPOSITORY)
+            and image.split("@", 1)[0] in (PUBLIC_REPOSITORY, YOGA_REPOSITORY)
             and image.split("@", 1)[1].startswith("sha256:")
             and SHA.fullmatch(image.split("@", 1)[1]),
             "CI image must pin the official Tilo release index")
@@ -107,7 +107,7 @@ def signed_ci_child(image, index_path, child_path, *, architecture="aarch64", bo
             and SHA.fullmatch(child["config"]["digest"])
             and type(child.get("layers")) is list and child["layers"],
             f"CI {architecture} child manifest does not match signed index descriptor")
-    require(image.split("@", 1)[0] == repository(kind in BOARDS),
+    require(image.split("@", 1)[0] == repository(kind),
             "CI image is not in its official repository")
     return pinned, child_digest, children, kind
 
@@ -151,7 +151,7 @@ def checked_guest_proof(path, child_digest, ci_image=None, ci_provenance=None):
         require(type(selected) is dict
                 and selected.get("schema") == "tilo.installer-offline-target.v1"
                 and selected.get("target_digest") == child_digest
-                and selected.get("repository") == repository(board)
+                and selected.get("repository") == repository(profile)
                 and selected.get("architecture") == "aarch64"
                 and selected.get("hardware_profile") == profile,
                 "VM selected target differs from signed CI image")
@@ -160,7 +160,7 @@ def checked_guest_proof(path, child_digest, ci_image=None, ci_provenance=None):
                 "independently verified CI source revision is invalid")
         generation = ci_provenance.get("generation")
         require(type(generation) is int and generation > 0, "CI generation is invalid")
-        origin = (f"{BOARD_REPOSITORY}:{profile}-{revision}" if board
+        origin = (f"{repository(profile)}:{profile}-{revision}" if board
                   else f"{PUBLIC_REPOSITORY}:gen{generation}")
         signed = selected.get("provenance")
         require(type(signed) is dict
@@ -286,7 +286,7 @@ def signed_medium_identity(identity_path, ci_guest_proof_path, key,
     require(identity["target_profile"] in ("generic", *BOARDS)
             and type(identity["target_image"]) is str
             and identity["target_image"].split("@", 1)[0]
-            == repository(identity["target_profile"] in BOARDS)
+            == repository(identity["target_profile"])
             and re.fullmatch(r"[^@]+@sha256:[0-9a-f]{64}", identity["target_image"])
             and type(identity["live_base_image"]) is str
             and re.fullmatch(r"registry\.tilo\.so/tilo/tilo@sha256:[0-9a-f]{64}",
@@ -325,7 +325,7 @@ def checked_medium_pair(board, generic, board_checked, generic_checked,
             "signed CI media source revision differs from signed CI OS images")
     require(board["target_profile"] == "lenovo-83ed"
             and generic["target_profile"] == "generic"
-            and board["target_image"] == BOARD_REPOSITORY + "@" + board_child_digest
+            and board["target_image"] == YOGA_REPOSITORY + "@" + board_child_digest
             and generic["target_image"] == PUBLIC_REPOSITORY + "@" + generic_child_digest
             and board["live_base_image"] == generic_index_image
             and generic["live_base_image"] == generic_index_image

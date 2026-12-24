@@ -4,7 +4,7 @@
 # checked, its boot artifacts signed with the EFI and PCR keys in KMS, signed with the release key,
 # attested and published as registry.tilo.so/tilo/tilo:gen<N>, <version> and latest. A board of
 # release_boards in os/image/layers.toml has a release of its own, os-release-image-BOARD
-# (TILO_OS_BOARD): the same steps, with the board for ARCH, published to code.tilo.so/tilo/tilo,
+# (TILO_OS_BOARD): the same steps, with the board for ARCH, published to
 # the repository the board's update origin names, as <board>-<commit>, <board>-gen<N> in the
 # board's own series (os/dev/board-generation.sh) and <board>-latest.
 #
@@ -59,7 +59,7 @@ target() {
     *)
       board=$1
       arch=$(python3 -I os/dev/hardware_profile.py --release-architecture "$board")
-      repository=code.tilo.so/tilo/tilo
+      repository=$(python3 -I os/dev/hardware_profile.py --release-repository "$board")
       export TILO_OS_REPOSITORY=$repository ;;
   esac
 }
@@ -142,7 +142,7 @@ cmd_seal() {
 # find none of QEMU's. It boots only on the board.
 check_board() {
   local out=$1 origin
-  origin=code.tilo.so/tilo/tilo:$board-$(git rev-parse --verify HEAD) || die 'the seal names its commit: git = true'
+  origin=$repository:$board-$(git rev-parse --verify HEAD) || die 'the seal names its commit: git = true'
   podman run --rm --network=none --entrypoint /bin/cat localhost/tilo:release /usr/lib/tilo/hardware-profile.json \
     | jq -e --arg board "$board" --arg arch "$arch" --arg origin "$origin" \
       '.id == $board and .architecture == $arch and .target_update_ref == $origin' >/dev/null \

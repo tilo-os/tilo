@@ -686,10 +686,18 @@ def release_board(name):
 
 def main():
     try:
-        if len(sys.argv) == 3 and sys.argv[1] in ("--release-architecture", "--release-platform"):
+        if len(sys.argv) == 3 and sys.argv[1] in ("--release-architecture", "--release-platform", "--release-repository"):
             board = release_board(sys.argv[2])
             if sys.argv[1] == "--release-architecture":
                 print(load_definition(board["name"])["architecture"])
+            elif sys.argv[1] == "--release-repository":
+                name = board["name"]
+                if name == "lenovo-83ed":
+                    print("code.tilo.so/tilo/tilo")
+                elif name in ("lenovo-21n1-lcd", "lenovo-21n1-oled", "dell-xps13-9345") and not load_definition(name)["firmware"]:
+                    print("registry.tilo.so/tilo/tilo")
+                else:
+                    raise ValueError(f"{name} has no approved release repository")
             else:
                 print(board["platform"])
             return

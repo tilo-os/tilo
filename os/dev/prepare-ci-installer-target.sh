@@ -14,14 +14,14 @@ if [ "$profile" = generic ]; then
   [[ $arch == aarch64 || $arch == x86_64 ]] || die "unsupported installer target architecture"
   [[ "$index_image" =~ ^registry\.tilo\.so/tilo/tilo@sha256:[0-9a-f]{64}$ ]] \
     || die "generic target requires a signed generic release index"
-  repository='registry\.tilo\.so/tilo/tilo'
+  repository=registry.tilo.so/tilo/tilo
 else
   [[ $arch == aarch64 && $(python3 "$TILO_OS_DIR/dev/hardware_profile.py" --release-platform "$profile") == snapdragon ]] \
     || die "unsupported installer target profile or architecture"
   [ -z "$index_image" ] || die "board target is a single signed child"
-  repository='code\.tilo\.so/tilo/tilo'
+  repository=$(python3 -I "$TILO_OS_DIR/dev/hardware_profile.py" --release-repository "$profile")
 fi
-[[ "$image" =~ ^${repository}@sha256:[0-9a-f]{64}$ ]] \
+[[ "$image" =~ ^"$repository"@sha256:[0-9a-f]{64}$ ]] \
   || die "installer target must be the immutable CI child manifest"
 [ ! -e "$output" ] && [ ! -L "$output" ] \
   || die "offline target output must not already exist"
@@ -108,11 +108,11 @@ from pathlib import Path
 import sys
 
 profile, image, revision, generation, arch, target = sys.argv[1:]
-origin = (f"code.tilo.so/tilo/tilo:{profile}-{revision}" if profile != "generic"
-          else "registry.tilo.so/tilo/tilo:gen" + generation)
+repository = image.split("@", 1)[0]
+origin = f"{repository}:{profile}-{revision}" if profile != "generic" else f"{repository}:gen{generation}"
 Path(target).write_text(json.dumps({
     "schema": "tilo.installer-offline-target.v1",
-    "repository": image.split("@", 1)[0],
+    "repository": repository,
     "target_digest": image.split("@", 1)[1],
     "architecture": arch,
     "hardware_profile": profile,

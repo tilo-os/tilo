@@ -499,11 +499,11 @@ pub fn checked_provenance(output: &str, metadata: &Map<String, Value>) -> Result
         let board = Board::for_id(profile).ok_or_else(invalid)?;
         let proof = release::board_provenance(board, output, text(metadata, "target_digest"))
             .map_err(|_| invalid())?;
-        let origin = format!("{}:{profile}-{}", release::REPOSITORY, proof.source);
+        let origin = format!("{}:{profile}-{}", board.repository(), proof.source);
         require(
             text(metadata, "update_origin") == origin
                 && text(metadata, "architecture") == "aarch64"
-                && text(metadata, "repository") == release::REPOSITORY,
+                && text(metadata, "repository") == board.repository(),
             "offline target differs from board SLSA provenance",
         )?;
         return Ok(json!({

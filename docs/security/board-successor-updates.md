@@ -5,8 +5,14 @@ The ordinary `tilo device update` / Settings update action invokes the existing
 through discovery, download, owner verification, rollback-floor publication and
 activation. No additional control socket or application permission is involved.
 
-For an official Lenovo 83ED image, the image-owned hardware definition and update
-origin select the board namespace in `code.tilo.so/tilo/tilo`. The mutable
+The installed hardware definition selects the board and its release repository.
+The ThinkPad 21N1 LCD and OLED panels and Dell XPS 13 9345 use firmware from
+the signed RPM snapshot and follow `registry.tilo.so/tilo/tilo`. Each panel has
+its own signed series. The Lenovo 83ED imports separate firmware and follows
+`code.tilo.so/tilo/tilo`. The signature and freshness statement must both name
+the expected repository.
+
+For example, on the Lenovo 83ED the mutable
 `lenovo-83ed-latest` tag is only a discovery hint. Its exact OCI digest must have
 the existing pinned-key Cosign signature, SLSA provenance binding the board,
 architecture, source, firmware, definition hash and generation, and the existing

@@ -133,7 +133,7 @@ class ProvenanceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "child manifest"):
                 proof.signed_ci_child(image, index, arm, architecture="x86_64")
             with self.assertRaisesRegex(ValueError, "requires ARM64"):
-                proof.signed_ci_child(proof.BOARD_REPOSITORY + "@" + digest,
+                proof.signed_ci_child(proof.YOGA_REPOSITORY + "@" + digest,
                                       amd, amd, architecture="x86_64")
             signed = {"generation": 4, "source_revision": "a" * 40, "invocation_id": "123"}
             for field, other in (("generation", 5), ("source_revision", "b" * 40),
@@ -404,7 +404,13 @@ class ProvenanceTests(unittest.TestCase):
                 image = "code.tilo.so/tilo/tilo@" + digest
                 self.assertEqual(proof.signed_ci_child(image, child, child),
                                  (digest, digest, [], "lenovo-83ed"))
-                # A board image carries private firmware: never the public repository.
+                public = "registry.tilo.so/tilo/tilo@" + digest
+                for profile in proof.SNAPSHOT_BOARDS:
+                    self.assertEqual(proof.signed_ci_child(public, child, child, board_profile=profile),
+                                     (digest, digest, [], profile))
+                    with self.assertRaisesRegex(ValueError, "official repository"):
+                        proof.signed_ci_child(image, child, child, board_profile=profile)
+                # The Yoga carries private firmware.
                 with self.assertRaisesRegex(ValueError, "official repository"):
                     proof.signed_ci_child("registry.tilo.so/tilo/tilo@" + digest, child, child)
             candidate = "code.tilo.so/tilo/tilo-lenovo-83ed-firmware@sha256:" + "e" * 64
