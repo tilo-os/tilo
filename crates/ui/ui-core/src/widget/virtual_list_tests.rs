@@ -1384,6 +1384,41 @@ fn a_transcript_offers_the_way_to_what_is_unread_or_to_what_is_now() {
 }
 
 #[test]
+fn a_transcript_keeps_the_edit_above_the_jump_button_until_the_reader_scrolls() {
+    let mut list = VirtualList::from_items(
+        (0..20_u32).collect(),
+        40.0,
+        |item| *item,
+        |_, _, key| -> Element {
+            if *key == 11 {
+                let mut field = tilo_ui_controls::widget::TextInput::local();
+                field.set_focus(true);
+                Box::new(field)
+            } else {
+                Box::new(tilo_ui_base::widget::Spacer::fixed(40.0))
+            }
+        },
+    )
+    .unwrap()
+    .with_viewport_height(400.0)
+    .following_end();
+    list.set_scroll_offset(200.0);
+    for height in [400.0, 260.0] {
+        list.set_viewport_height(height);
+        for _ in 0..3 {
+            lay_out(&mut list, 320.0);
+        }
+        let edit = list.test_row_box(11).unwrap();
+        assert!(edit.y0 >= 0.0 && edit.y1 <= list.pill_rect().unwrap().y0);
+    }
+
+    let reading = list.scroll_offset() - 48.0;
+    list.set_scroll_offset(reading);
+    lay_out(&mut list, 320.0);
+    assert!((list.scroll_offset() - reading).abs() < 0.01);
+}
+
+#[test]
 fn returning_to_a_nearby_reply_tracks_growth_and_yields_to_the_wheel() {
     use tilo_process_services::time::testing::with_monotonic_time;
     let start = tilo_process_services::time::now();

@@ -474,6 +474,7 @@ pub struct VirtualRows {
     /// shows, as its last layout found.
     fit_shown: FitShown,
     follow_end: bool,
+    writing: Option<(ListKey, f64, f64)>,
     at_end: bool,
     /// The reader asked for the live end. Its offset can still change
     /// as the jump row goes away or the next lines arrive.
@@ -694,6 +695,7 @@ impl VirtualRows {
             most: None,
             fit_shown: FitShown::Unplaced,
             follow_end: false,
+            writing: None,
             at_end: false,
             returning: false,
             last_tick: None,
@@ -2783,6 +2785,9 @@ impl Widget for VirtualRows {
         self.viewport.measure_all(shown_rows);
         remeasured |= !growing.is_empty() && geometry(&self.viewport) != before;
         remeasured |= self.keep_end();
+        if self.follow_end && !again {
+            remeasured |= self.keep_writing_visible();
+        }
         // Measuring a message can bring the unread boundary into view.
         remeasured |= self.follow_end && (self.available_rows().height() - rows_height).abs() > 0.5;
         remeasured |= (self.end_slack() - slack).abs() > 0.5;

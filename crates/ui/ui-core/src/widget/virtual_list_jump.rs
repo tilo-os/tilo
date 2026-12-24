@@ -150,6 +150,49 @@ impl VirtualRows {
         }
     }
 
+    /// An inline editor and its actions share a row. Make room when the
+    /// field opens or grows, or the keyboard takes space from the transcript.
+    /// Scrolling alone never pulls the reader back to that row.
+    pub(super) fn keep_writing_visible(&mut self) -> bool {
+        fn typing(widget: &dyn tilo_ui_base::widget::Widget) -> bool {
+            if widget.is_focused() && widget.ime_cursor_rect().is_some() {
+                return true;
+            }
+            let mut found = false;
+            widget.for_each_child(&mut |child| found = found || typing(child));
+            found
+        }
+
+        let previous = self.writing.take();
+        let Some(row) = self.mounted.iter().find(|row| typing(row.widget.as_ref())) else {
+            return false;
+        };
+        let room = self.viewport.viewport();
+        let top = self.row_top(row.index);
+        let height = row.widget.get_rect().height();
+        self.writing = Some((row.key.clone(), height, room));
+        let offset = self.viewport.offset();
+        if self.returning || room <= 0.0 || height > room {
+            return false;
+        }
+        if let Some((key, old_height, old_room)) = previous
+            && key == row.key
+            && ((height <= old_height && room >= old_room)
+                || top >= offset + old_room
+                || top + old_height <= offset)
+        {
+            return false;
+        }
+        let margin = self.gutter.min((room - height) / 2.0);
+        let target = offset.max(top + height + margin - room).min(top - margin);
+        self.viewport.set_offset(target);
+        if (self.viewport.offset() - offset).abs() <= f64::EPSILON {
+            return false;
+        }
+        self.note_scrolled();
+        true
+    }
+
     /// Navigation is outside the scrolling rows. Keep the full box for the
     /// scrollbar and the jump target, including the minimum touch area.
     pub(super) fn available_rows(&self) -> Rect {
