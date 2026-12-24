@@ -2061,9 +2061,24 @@ fn card_mail_words(lines: List<Text>) -> Text {
 /// One contact in a list: their name, where they work and how to reach them, and a star for a
 /// favorite. A contact nobody named reads by the words the type gives one, as everywhere else.
 view contact_row(c: Contact) {
-    ui.ListRow(title: c.name, secondary: about(c), item: c, mark: if c.favorite { .star }) {
+    // Reserve room for the name and organization beside the three actions.
+    let wide = space.width >= 44.0
+    ui.ListRow(
+        title: c.name,
+        wrap_title: true,
+        secondary: about(c),
+        secondary_lines: 2,
+        item: c,
+        mark: if c.favorite { .star },
+        mark_label: if c.favorite { "Favorite" },
+    ) {
         leading: {
             ui.Avatar(name: c.name, picture: c.photo)
+        }
+        trailing: {
+            if wide {
+                contact_shortcuts(c)
+            }
         }
     }
 }

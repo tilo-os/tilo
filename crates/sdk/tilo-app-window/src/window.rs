@@ -5933,18 +5933,27 @@ impl AppWindow {
         &self,
         wanted: &[Vec<(String, String)>; 2],
     ) -> HashMap<String, Vec<(usize, String)>> {
-        fn drawn(node: &UiNode, depth: usize, out: &mut Vec<(usize, String)>) {
+        fn drawn(node: &UiNode, row: Option<&str>, depth: usize, out: &mut Vec<(usize, String)>) {
             for child in &node.children {
                 if child.kind == "fragment" {
-                    drawn(child, depth, out);
+                    drawn(child, row, depth, out);
                 } else {
+                    // A virtual list mounts a ListRow under the key of the
+                    // rendered item. Measure that slot even when the only
+                    // independently placed child is a trailing control.
+                    if child.kind == "ui.ListRow"
+                        && let Some(key) = row
+                    {
+                        out.push((depth, key.to_owned()));
+                    }
                     out.push((depth, child.key.clone()));
-                    drawn(child, depth.saturating_add(1), out);
+                    drawn(child, None, depth.saturating_add(1), out);
                 }
             }
         }
         fn walk(
             node: &UiNode,
+            row: Option<&str>,
             calls: &HashSet<String>,
             out: &mut HashMap<String, Vec<(usize, String)>>,
         ) {
@@ -5952,10 +5961,15 @@ impl AppWindow {
                 // The call's own node first: a list places a row's call as the row it lays out.
                 let nodes = out.entry(node.key.clone()).or_default();
                 nodes.push((0, node.key.clone()));
-                drawn(node, 1, nodes);
+                drawn(node, row, 1, nodes);
             }
+            let row = match node.kind.as_str() {
+                "ui.ListItem" => row.or(Some(node.key.as_str())),
+                "fragment" => row,
+                _ => None,
+            };
             for child in &node.children {
-                walk(child, calls, out);
+                walk(child, row, calls, out);
             }
         }
         let calls: HashSet<String> = wanted
@@ -5965,13 +5979,13 @@ impl AppWindow {
             .collect();
         let mut out = HashMap::new();
         for tree in self.built.as_slice() {
-            walk(tree, &calls, &mut out);
+            walk(tree, None, &calls, &mut out);
         }
         for rows in self.rows.borrow().values() {
             let rows = rows.borrow();
             for key in rows.rendered() {
                 if let Some(row) = rows.row(&key) {
-                    walk(row, &calls, &mut out);
+                    walk(row, Some(&key), &calls, &mut out);
                 }
             }
         }

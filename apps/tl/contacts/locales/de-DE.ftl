@@ -349,6 +349,10 @@ d-6o6vmpkz = Adressbuchfenster
     .w-other = Sonstige
 
 d-dfmc6gmk = Kontaktzeile
+    .w-favorite = Favorit
+    .w-call = Anrufen
+    .w-text = Nachricht
+    .w-write = Schreiben
 
 d-nhhj3wnt = Kontaktseite
 

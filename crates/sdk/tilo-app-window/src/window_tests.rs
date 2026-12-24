@@ -4091,7 +4091,15 @@ fn a_row_that_reads_its_space_is_told_the_slot_the_list_gave_it() {
         let mut said = UiNode::empty("ui.Text", &format!("{key}~line"));
         said.props.insert("value".to_owned(), Value::text("a page"));
         body.children = vec![said];
-        let mut call = view_call(key, 1);
+        // The second item uses the list's native row. Its call and
+        // component have different keys from the mounted swipe row.
+        let mut call = if key == "rows/b" {
+            body = UiNode::empty(&kind("ListRow"), "person");
+            body.props.insert("title".to_owned(), Value::text("Ada"));
+            view_call("contact", 1)
+        } else {
+            view_call(key, 1)
+        };
         call.children = vec![body];
         let mut item = UiNode::empty(&kind("ListItem"), key);
         item.props.insert(
@@ -4116,7 +4124,7 @@ fn a_row_that_reads_its_space_is_told_the_slot_the_list_gave_it() {
             },
             ToUi::Spaces {
                 level: Level::Root,
-                keys: vec!["rows/a".to_owned(), "rows/b".to_owned()],
+                keys: vec!["rows/a".to_owned(), "contact".to_owned()],
             },
         ],
     );
@@ -4135,34 +4143,12 @@ fn a_row_that_reads_its_space_is_told_the_slot_the_list_gave_it() {
     );
     window.receive();
     let mut harness = ui::headless::Driver::new(ui::State::new(), Box::new(window), (800, 600));
-    let flush = |harness: &mut ui::headless::Driver| {
-        harness
-            .root_widget_mut()
-            .as_any_mut()
-            .and_then(|any| any.downcast_mut::<AppWindow>())
-            .expect("the window")
-            .flush();
-    };
-    flush(&mut harness);
+    window_of(&mut harness).flush();
     let rem = f64::from(ui::widget::arrange::rem_of(harness.theme()));
-    assert!(
-        harness
-            .root_widget_mut()
-            .as_any_mut()
-            .and_then(|any| any.downcast_mut::<AppWindow>())
-            .expect("the window")
-            .failed()
-            .is_none(),
-        "the window took the page: {:?}",
-        harness
-            .root_widget_mut()
-            .as_any_mut()
-            .and_then(|any| any.downcast_mut::<AppWindow>())
-            .expect("the window")
-            .failed()
-    );
+    let failure = window_of(&mut harness).failed();
+    assert!(failure.is_none(), "the window took the page: {failure:?}");
     let told = spaces(&mut app);
-    for key in ["rows/a", "rows/b"] {
+    for key in ["rows/a", "contact"] {
         let found = told
             .iter()
             .find(|(_, told, _, _)| told == key)
@@ -4176,6 +4162,15 @@ fn a_row_that_reads_its_space_is_told_the_slot_the_list_gave_it() {
             "{key} has the room its row takes: {found:?}"
         );
     }
+    harness.resize((360, 600)).expect("narrow list");
+    window_of(&mut harness).flush();
+    let narrow = spaces(&mut app);
+    let width = narrow
+        .iter()
+        .find(|(_, key, _, _)| key == "contact")
+        .unwrap_or_else(|| panic!("contact follows the list: {narrow:?}"))
+        .2;
+    assert!((250.0..=360.5).contains(&(f64::from(width) * rem)));
 }
 
 /// A row that is a view of several parts (a person's row, then a line under it) shows each of them,

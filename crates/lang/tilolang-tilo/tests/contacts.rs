@@ -1434,6 +1434,51 @@ fn the_window_sorts_by_organization_and_counts_its_places() {
     assert_eq!(titles(&rows(&mut view)), ["Grace Hopper", "Ada Lovelace"]);
 }
 
+#[test]
+fn contact_rows_offer_unambiguous_destinations_when_the_list_has_room() {
+    let device = Device::default();
+    let (ada, root, _) = book(&device);
+    let person = contact(&ada, &root, "Ada Lovelace");
+    with_mail(&ada, &person, "ada@example.org");
+    call(
+        &ada,
+        "add_phone",
+        vec![
+            Value::resource(&person),
+            Value::text("+44 20 7946 0018"),
+            Value::text("work"),
+        ],
+    );
+    ada.commit();
+    let mut view = ada.view(APP);
+    let mut destinations = |width| {
+        let space = tilolang_runtime::Space::from_rem(width, 40.0);
+        assert_eq!(titles(&rows(&mut view)), ["Ada Lovelace"]);
+        for key in view.space_readers() {
+            view.set_space(&key, space);
+        }
+        rows(&mut view)[0]
+            .of_kind("ui.Link")
+            .iter()
+            .filter_map(|link| word(link, "url"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        destinations(70.0),
+        [
+            "tel:+442079460018",
+            "sms:+442079460018",
+            "mailto:ada@example.org"
+        ]
+    );
+    assert!(destinations(24.0).is_empty());
+    with_mail(&ada, &person, "ada@other.example");
+    assert_eq!(
+        destinations(70.0),
+        ["tel:+442079460018", "sms:+442079460018"]
+    );
+}
+
 /// A number is handed to the app that takes a call or a message as the system's link vocabulary
 /// names it, and one with nothing to dial offers neither, saying why.
 #[test]
