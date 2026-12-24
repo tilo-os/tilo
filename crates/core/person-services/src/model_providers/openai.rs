@@ -25,11 +25,11 @@ use tilo_net::proxy::host::guarded_client;
 use tilo_workspace_records::models::{AccountUse, ProviderView, SignInStarted, SignInState};
 use zeroize::Zeroizing;
 
-use super::sign_in::account_in_claims;
-use super::{Reach, listing, merged};
+use super::sign_in::{account_in_claims, signed_in_provider};
+use super::{Reach, listing};
 use crate::model_answers::{ModelRefusal, Models};
 use crate::person_settings::{
-    ProviderKeys, key_kept, provider_config, save_named_key, save_provider_config, view_of,
+    ProviderKeys, key_kept, provider_config, save_named_key, save_provider_config,
 };
 
 /// Codex's public client, the one `OpenAI` signs a `ChatGPT` plan in to.
@@ -581,44 +581,23 @@ fn kept_provider(
     Ok(profile)
 }
 
-/// List `profile`'s models with `key`, keep them, and where no default
-/// answers yet, make the first the default: a person who just signed in can use
-/// it at once.
+/// Offer the signed-in provider immediately, keeping the workspace's
+/// current provider when it can already answer.
 async fn listed_and_chosen(
     root: &Path,
     profile: ProviderProfile,
     key: &str,
     reach: &Reach,
 ) -> Result<ProviderView, String> {
-    let listed = listing(&profile, Some(key), reach)
-        .await
-        .unwrap_or_default();
+    let listed = listing(&profile, Some(key), reach).await;
     let mut config = provider_config(root);
     let none_chosen = !default_answers(&config);
-    let kept = config
-        .profiles
-        .iter_mut()
-        .find(|kept| kept.id == profile.id)
-        .ok_or_else(|| "That provider is not kept here".to_owned())?;
-    if !listed.is_empty() {
-        kept.models = merged(
-            std::mem::take(&mut kept.models),
-            listed,
-            &std::collections::BTreeSet::default(),
-        );
+    let view = signed_in_provider(&mut config, &profile.id, listed)?;
+    if none_chosen && view.default_model.is_some() {
+        config.default_profile = Some(profile.id);
     }
-    if none_chosen && let Some(first) = kept.models.first() {
-        kept.default_model = Some(first.id.clone());
-        config.default_profile = Some(profile.id.clone());
-    }
-    let kept = config
-        .profiles
-        .iter()
-        .find(|kept| kept.id == profile.id)
-        .cloned()
-        .ok_or_else(|| "That provider is not kept here".to_owned())?;
     save_provider_config(root, &config)?;
-    Ok(view_of(&kept))
+    Ok(view)
 }
 
 /// Whether the default model is one that can answer: its provider is kept

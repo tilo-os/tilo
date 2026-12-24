@@ -760,7 +760,6 @@ pub(super) fn keep_listed(
     listed: Result<Vec<ModelDescriptor>, super::ListingProblem>,
 ) -> Result<ProviderView, String> {
     let mut config = provider_config(root);
-    let chosen = super::chosen_models(&config, id);
     let nothing_answers = !config.default_profile.as_ref().is_some_and(|chosen| {
         config
             .profiles
@@ -768,27 +767,36 @@ pub(super) fn keep_listed(
             .find(|profile| profile.id == *chosen)
             .is_some_and(|profile| profile.default_model.is_some())
     });
-    let view = {
-        let kept = config
-            .profiles
-            .iter_mut()
-            .find(|profile| profile.id == id)
-            .ok_or_else(|| "That provider is not kept here".to_owned())?;
-        if let Ok(listed) = listed
-            && !listed.is_empty()
-        {
-            kept.models = merged(std::mem::take(&mut kept.models), listed, &chosen);
-        }
-        if kept.default_model.is_none() {
-            kept.default_model = super::pick_default_model(kept);
-        }
-        view_of(kept)
-    };
+    let view = signed_in_provider(&mut config, id, listed)?;
     if nothing_answers && view.default_model.is_some() {
         config.default_profile = Some(id.to_owned());
     }
     save_provider_config(root, &config)?;
     Ok(view)
+}
+
+/// A new connection needs a model even when another provider already
+/// answers for the workspace. Preserve explicit choices on reauthentication.
+pub(super) fn signed_in_provider(
+    config: &mut agent_provider_config::ProviderConfig,
+    id: &str,
+    listed: Result<Vec<ModelDescriptor>, super::ListingProblem>,
+) -> Result<ProviderView, String> {
+    let chosen = super::chosen_models(config, id);
+    let kept = config
+        .profiles
+        .iter_mut()
+        .find(|profile| profile.id == id)
+        .ok_or_else(super::not_kept)?;
+    if let Ok(listed) = listed
+        && !listed.is_empty()
+    {
+        kept.models = merged(std::mem::take(&mut kept.models), listed, &chosen);
+    }
+    if kept.default_model.is_none() {
+        kept.default_model = super::pick_default_model(kept);
+    }
+    Ok(view_of(kept))
 }
 
 /// Add dynamically discovered `listed` models onto provider `id` without dropping
