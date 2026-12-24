@@ -4773,7 +4773,7 @@ view entry_grid(f: Files, s: Session, entries: List<Entry>, chosen: List<Text>) 
         grid(
             min: if s.zoom == 0 {
                 8rem
-            } else if s.zoom == 2 { 16rem } else if space.compact { 8rem } else { 12rem },
+            } else if s.zoom == 2 { 16rem } else if space.compact { 8rem } else { 11rem },
         ) {
             for e in entries {
                 let selected = chosen.contains(e.path)
@@ -4956,7 +4956,7 @@ view entry_art(e: Entry, zoom: Int) {
 /// One entry's card: a picture's preview the device made, or its kind's glyph, and a file's size.
 view entry_card(s: Session, e: Entry) {
     let picture = picture_url(s, e)
-    let height = if s.zoom == 0 { 3rem } else if s.zoom == 2 { 8rem } else { 5rem }
+    let height = if s.zoom == 0 { 3rem } else if s.zoom == 2 { 8rem } else { 4rem }
     stack(fill, gap: .tight) {
         row(height: height, align: .center, distribute: .center) {
             if picture != "" {
