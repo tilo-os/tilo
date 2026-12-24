@@ -163,12 +163,14 @@ fn setup_help_is_an_editable_unsent_question_before_and_after_connecting() {
     assert!(question.written_text().contains("back up my identity"));
     assert!(!shown(&mut open).iter().any(|line| line.contains(offer)));
 
+    assert_shows(&mut open, "Devices and backup");
     let edited = Value::Rich(RichValue::from_text("Only help me add my laptop"));
     open.edit(&input, &edited).unwrap();
     models(&ada, true);
     agents(&ada, true);
     open.poll_patches().unwrap();
     let input = key_of(&open, "ui.RichInput");
+    assert_shows(&mut open, "Devices and backup");
     assert_eq!(open.bound_value(&input), Some(edited));
     assert!(!shown(&mut open).iter().any(|line| line.contains(offer)));
 
@@ -272,7 +274,8 @@ fn setup_opens_an_unsent_draft_even_when_a_skill_replaces_the_starter() {
     let chat = ada.host.root_of(CHAT_APP).unwrap();
     let before = ada.read(&chat, "channels");
     let mut open = window(&ada);
-    assert_shows(&mut open, "Send “Use the Planning skill”");
+    let suggestion = "Send “Use the Planning skill”";
+    assert_shows(&mut open, suggestion);
     let place = SETUP_HELP.strip_prefix("show-").unwrap();
     assert!(open.show_place(place).unwrap());
     open.poll_patches().unwrap();
@@ -287,8 +290,20 @@ fn setup_opens_an_unsent_draft_even_when_a_skill_replaces_the_starter() {
     open.poll_patches().unwrap();
     assert!(open.show_place(place).unwrap());
     open.poll_patches().unwrap();
-    assert_eq!(open.bound_value(&input), Some(edited));
+    assert_shows(&mut open, "Set up your workspace");
+    assert!(!shown(&mut open).iter().any(|s| s.contains(suggestion)));
     assert!(sent.calls().is_empty());
+    activate_row(&mut open, "Connect accounts");
+    assert!(
+        sent.last_args("open-settings")
+            .contains(&("link".to_owned(), Value::text("settings://accounts")))
+    );
+    let close = button_in(&mut open, "Close guide");
+    open.fire(&close, "press").unwrap();
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "What can I do for you?");
+    assert_eq!(open.bound_value(&input), Some(edited));
+    assert_eq!(sent.calls().len(), 1);
     assert_eq!(ada.read(&chat, "channels"), before);
 }
 
