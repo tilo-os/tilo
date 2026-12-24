@@ -1695,6 +1695,15 @@ action remind_now(e: Event) uses notify, time (group: "Notify") {
     e.remind_min = -1
 }
 
+/// A repeated meeting keeps its length, starting at this occurrence.
+fn event_hours(e: Event, at: Time) -> Text {
+    if e.all_day {
+        std.say("All day")
+    } else {
+        "{at.clock()} – {(at + (ends(e) - starts(e))).clock()}"
+    }
+}
+
 /// Tells the people an event concerns that the date starting at `at` begins: what it is called,
 /// its hours or that it takes the whole day, and where it is. The workspace's members are told
 /// by a notification; a guest is an address, so the connected mail account sends them each a
@@ -1704,11 +1713,7 @@ action tell(e: Event, at: Time) uses notify, time (
     icon: .bell,
     label: "Tell the people coming",
 ) {
-    let when = if e.all_day {
-        std.say("All day")
-    } else {
-        "{at.clock()} – {(at + (ends(e) - starts(e))).clock()}"
-    }
+    let when = event_hours(e, at)
     let body = if e.location.trim() == "" { when } else { "{when}\n{e.location.trim()}" }
     for who in reminded(e) {
         notify(to: who, title: e.title, body: body, opens: e)
@@ -3897,13 +3902,29 @@ view agenda_nothing() {
     }
 }
 
-/// An event's own row: its name, its place and the moment it stands at.
+/// The same series as the calendar in the sidebar and on the timeline.
+/// An event without a colour keeps its calendar glyph.
+fn event_series(e: Event) -> Option<Int> {
+    let colour = event_colour(e)
+    if colour == "indigo" {
+        .some(0)
+    } else if colour == "amber" {
+        .some(1)
+    } else if colour == "emerald" {
+        .some(2)
+    } else if colour == "violet" {
+        .some(3)
+    } else if colour == "red" { .some(5) } else if colour == "blue" { .some(6) } else { .none }
+}
+
 view agenda_event(e: Event, at: Time) {
-    row(
+    ui.ListRow(
         e.title,
         icon: .calendar,
+        chart_index: event_series(e),
         secondary: e.location,
-        meta: if e.all_day { std.say("All day") } else { at.clock() },
+        wrap_title: true,
+        meta: event_hours(e, at),
     )
 }
 
@@ -4451,82 +4472,101 @@ template view event_body(e: Event) {
                         }
                     }
                 }
-                // Who called the meeting stands with the people it is called to, not with what
-                // the event is filed under.
-                if e.organizer != "" and not editing_organiser {
-                    ui.ListRow(e.organizer, secondary: std.say("Organiser"), wrap_title: true) {
-                        trailing: {
-                            ui.Button(
-                                "",
-                                icon: .pencil,
-                                icon_only: true,
-                                accessible_name: std.say("Edit organiser"),
-                            ) {
-                                on press: set(organiser, e.organizer)
-                                    .then(
-                                        set(editing_organiser, true),
-                                    )
+                stack(gap: .none, align: .stretch) {
+                    // Who called the meeting stands with the people it is called to, not with what
+                    // the event is filed under.
+                    if e.organizer != "" and not editing_organiser {
+                        ui.ListRow(e.organizer, secondary: std.say("Organiser"), wrap_title: true) {
+                            leading: {
+                                ui.Avatar(name: e.organizer)
+                            }
+                            trailing: {
+                                ui.Button(
+                                    "",
+                                    icon: .pencil,
+                                    icon_only: true,
+                                    accessible_name: std.say("Edit organiser"),
+                                ) {
+                                    on press: set(organiser, e.organizer)
+                                        .then(
+                                            set(editing_organiser, true),
+                                        )
+                                }
+                            }
+                        }
+                    } else {
+                        row(align: .center, gap: .tight) {
+                            stack(fill) {
+                                ui.TextInput(
+                                    bind: organiser,
+                                    placeholder: std.say("Organiser's email address"),
+                                    placeholder_icon: .mail,
+                                    autofocus: editing_organiser,
+                                ) {
+                                    on submit: organize(e, organiser)
+                                        .then(
+                                            set(organiser, ""),
+                                        )
+                                        .then(
+                                            set(editing_organiser, false),
+                                        )
+                                }
+                            }
+                            if editing_organiser or organiser != "" {
+                                ui.Button(
+                                    "",
+                                    icon: .check,
+                                    icon_only: true,
+                                    accessible_name: std.say("Save organiser"),
+                                ) {
+                                    on press: organize(e, organiser)
+                                        .then(
+                                            set(organiser, ""),
+                                        )
+                                        .then(
+                                            set(editing_organiser, false),
+                                        )
+                                }
+                                ui.Button(
+                                    "",
+                                    icon: .x,
+                                    icon_only: true,
+                                    accessible_name: std.say("Cancel"),
+                                ) {
+                                    on press: set(organiser, "").then(set(editing_organiser, false))
+                                }
                             }
                         }
                     }
-                } else {
-                    row(align: .center, gap: .tight) {
-                        stack(fill) {
-                            ui.TextInput(
-                                bind: organiser,
-                                placeholder: std.say("Organiser's email address"),
-                                placeholder_icon: .mail,
-                                autofocus: editing_organiser,
-                            ) {
-                                on submit: organize(e, organiser)
-                                    .then(set(organiser, ""))
-                                    .then(
-                                        set(editing_organiser, false),
-                                    )
+                    for g in e.attendees {
+                        let said = if g.status == "accepted" {
+                            std.say("Accepted")
+                        } else if g.status == "tentative" {
+                            std.say("Maybe")
+                        } else if g.status == "declined" {
+                            std.say("Declined")
+                        } else { std.say("Awaiting response") }
+                        let name = if g.name == "" { g.email } else { g.name }
+                        ui.ListRow(
+                            name,
+                            secondary: if name == g.email { "" } else { g.email },
+                            meta: said,
+                            meta_tone: if g.status == "accepted" {
+                                .success
+                            } else if g.status == "tentative" { .warning } else { .neutral },
+                            wrap_title: true,
+                            motion: .brisk,
+                        ) {
+                            leading: {
+                                ui.Avatar(name: name)
                             }
-                        }
-                        if editing_organiser or organiser != "" {
-                            ui.Button(
-                                "",
-                                icon: .check,
-                                icon_only: true,
-                                accessible_name: std.say("Save organiser"),
-                            ) {
-                                on press: organize(e, organiser)
-                                    .then(set(organiser, ""))
-                                    .then(
-                                        set(editing_organiser, false),
-                                    )
-                            }
-                            ui.Button(
-                                "",
-                                icon: .x,
-                                icon_only: true,
-                                accessible_name: std.say("Cancel"),
-                            ) {
-                                on press: set(organiser, "").then(set(editing_organiser, false))
-                            }
-                        }
-                    }
-                }
-                for g in e.attendees {
-                    let said = if g.status == "accepted" {
-                        std.say("Accepted")
-                    } else if g.status == "tentative" {
-                        std.say("Maybe")
-                    } else if g.status == "declined" {
-                        std.say("Declined")
-                    } else { std.say("Awaiting response") }
-                    ui.ListRow(
-                        if g.name == "" { g.email } else { g.name },
-                        secondary: if g.name == g.email or g.name == "" { "" } else { g.email },
-                        meta: said,
-                        wrap_title: true,
-                        motion: .brisk,
-                    ) {
-                        trailing: {
-                            row(gap: .tight) {
-                                ui.MenuButton(std.say("Answer"), icon: .check) {
+                            trailing: {
+                                ui.MenuButton(
+                                    std.say("Guest options for {name}"),
+                                    icon: .ellipsis,
+                                    icon_only: true,
+                                    role: .plain,
+                                ) {
                                     ui.MenuItem(
                                         std.say("Accepted"),
                                         icon: .check,
@@ -4554,22 +4594,13 @@ template view event_body(e: Event) {
                                             answer_and_tell(e, g, "tentative")
                                         } else { answer(e, g, "tentative") }
                                     }
-                                }
-                                ui.Button(
-                                    "",
-                                    icon: .mail,
-                                    icon_only: true,
-                                    accessible_name: std.say("Invite by mail"),
-                                ) {
-                                    on press: invite_by_mail(e, g)
-                                }
-                                ui.Button(
-                                    "",
-                                    icon: .x,
-                                    icon_only: true,
-                                    accessible_name: std.say("Remove guest"),
-                                ) {
-                                    on press: uninvite(e, g)
+                                    ui.MenuSeparator()
+                                    ui.MenuItem(std.say("Invite by mail"), icon: .mail) {
+                                        on choose: invite_by_mail(e, g)
+                                    }
+                                    ui.MenuItem(std.say("Remove guest"), icon: .x) {
+                                        on choose: uninvite(e, g)
+                                    }
                                 }
                             }
                         }

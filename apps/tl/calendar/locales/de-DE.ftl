@@ -1369,7 +1369,7 @@ d-jd6ftqrt = Moment page
     .w-maybe-2 = Vielleicht
     .w-declined-2 = Abgesagt
     .w-awaiting-response = Antwort ausstehend
-    .w-answer = Antwort
+    .w-guest-options-for = Gastoptionen für { $name }
     .w-invite-by-mail = Per E-Mail einladen
     .w-remove-guest = Gast entfernen
     .w-from-contacts = Aus den Kontakten
@@ -1443,7 +1443,7 @@ d-qy4w4m3w = Event page
     .w-maybe-2 = Vielleicht
     .w-declined-2 = Abgesagt
     .w-awaiting-response = Antwort ausstehend
-    .w-answer = Antwort
+    .w-guest-options-for = Gastoptionen für { $name }
     .w-invite-by-mail = Per E-Mail einladen
     .w-remove-guest = Gast entfernen
     .w-from-contacts = Aus den Kontakten
@@ -1489,9 +1489,11 @@ d-lgognxui-location = Ort
 d-n6ekez6z = Diesen Kalender abgleichen
     .doc = Fragt das Konto, dessen Server einen Kalender hält, was er jetzt hält.
 
+d-7ngst355 = Terminzeit
+    .w-all-day = Ganztägig
+
 d-kgtghb5q = Die Kommenden benachrichtigen
     .doc = Sagt den Menschen, um die es bei einem Termin geht, dass das beginnende Datum anfängt: wie er heißt, seine Stunden oder dass er den ganzen Tag dauert, und wo er ist. Die Mitglieder des Arbeitsbereichs werden durch eine Benachrichtigung informiert; Gäste sind Adressen, denen das verbundene Mailkonto je eine kurze Nachricht schickt. Ohne verbundenes Mailkonto sagt der Termin selbst, dass sie nicht benachrichtigt wurden.
-    .w-all-day = Ganztägig
     .w-no-mail-account-is-connected-so = Kein Mailkonto ist verbunden, daher wurden die Gäste nicht benachrichtigt.
     .w-reminder = Erinnerung: { $title }
     .w-a-reminder-that-is-at = Eine Erinnerung: { $title } ist um { $when }.
@@ -1589,7 +1591,6 @@ d-t4ua5zqk-filter-empty = Leer
 
 
 d-po3e54mi = Termin der Agenda
-    .w-all-day = Ganztägig
 
 d-s7um6sin = Kalender
     .doc = Wie viele Kalender die letzte Synchronisierung des Kontos auf seinem Server gefunden hat.

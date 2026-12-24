@@ -2266,6 +2266,12 @@ mod cases {
             let shown = labels(w.tree());
             assert!(shown.iter().any(|t| t == "Standup"), "{shown:?}");
             assert!(shown.iter().any(|t| t == "Write notes"), "{shown:?}");
+            let hours = of_kind(w.tree(), "ui.ListRow")
+                .into_iter()
+                .find(|row| text_prop_opt(row, "title").as_deref() == Some("Standup"))
+                .and_then(|row| text_prop_opt(row, "meta"))
+                .expect("the meeting shows its hours");
+            assert!(hours.contains("9:00") && hours.contains("10:00"), "{hours}");
             let controls: Vec<String> = of_kind(w.tree(), "ui.Button")
                 .iter()
                 .filter_map(|b| {
@@ -2388,6 +2394,28 @@ mod cases {
             assert_eq!(guests.len(), 1);
             assert_eq!(guests[0]["fields"]["name"], "Sam Rivera");
             assert_eq!(guests[0]["fields"]["email"], "sam@example.test");
+            for command in ["Accepted", "Remove guest"] {
+                let menu = of_kind(w.tree(), "ui.MenuButton")
+                    .into_iter()
+                    .find(|node| {
+                        text_prop_opt(node, "label").as_deref() == Some("Guest options for Sam Rivera")
+                    })
+                    .expect("Sam has a menu");
+                let key = of_kind(menu, "ui.MenuItem")
+                    .into_iter()
+                    .find(|node| text_prop_opt(node, "label").as_deref() == Some(command))
+                    .expect("a guest action")
+                    .key
+                    .clone();
+                w.fire(&key, "choose").unwrap();
+                w.poll_patches().unwrap();
+                let guests = s.projected(&e, "attendees");
+                if command == "Accepted" {
+                    assert_eq!(guests[0]["fields"]["status"], "accepted");
+                } else {
+                    assert!(guests.is_empty());
+                }
+            }
         }
 
         phase a_calendar_whose_account_is_gone_says_so;

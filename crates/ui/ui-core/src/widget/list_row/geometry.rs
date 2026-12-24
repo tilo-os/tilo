@@ -266,9 +266,18 @@ impl ListRowFace<'_> {
             return leading.x0;
         }
         let start = leading.x1 + m.column_gap;
-        // Share the title inset with adjacent checks without making an icon interactive.
+        // Icon-sized marks share the adjacent check's title inset, but
+        // only the checkbox itself gets a separate touch target.
         if self.check_target > 0.0
-            && (matches!(self.leading, Some(RowLeading::Icon(_))) || self.leading_empty)
+            && (matches!(
+                self.leading,
+                Some(
+                    RowLeading::Icon(_)
+                        | RowLeading::Series(_)
+                        | RowLeading::Swatch(_)
+                        | RowLeading::Signal(_)
+                )
+            ) || self.leading_empty)
         {
             return start.max(self.check_space(row, leading, m, None).x1);
         }

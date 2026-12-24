@@ -1034,6 +1034,17 @@ fn touch_agenda_titles_line_up_without_giving_events_a_checkbox_target() {
             },
         ),
         item(
+            "work",
+            ListRowProps {
+                title: "Design review".into(),
+                chart_index: Some(2),
+                secondary: Some("Room 2".into()),
+                meta: Some("12:00 PM – 1:00 PM".into()),
+                wrap_title: true,
+                ..Default::default()
+            },
+        ),
+        item(
             "task",
             ListRowProps {
                 title: "Send the invite".into(),
@@ -1063,6 +1074,9 @@ fn touch_agenda_titles_line_up_without_giving_events_a_checkbox_target() {
     };
     let (event, icon) = measure("event");
     let (task, hit) = measure("task");
+    let (work, dot) = measure("work");
+    assert!((work - task).abs() < 0.5);
+    assert!(dot.width() < hit.width());
     assert!((event - task).abs() < 0.5);
     assert!(icon.width() < hit.width());
     assert!(hit.width() >= f64::from(InteractionEnvironment::TOUCH.minimum_target()));
