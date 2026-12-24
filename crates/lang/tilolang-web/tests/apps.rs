@@ -4980,6 +4980,41 @@ fn files_marks_the_previewed_row_and_formats_its_modification_time() {
 }
 
 #[test]
+fn cancelling_a_chat_revision_retains_the_message_and_its_reply() {
+    let page = open(
+        &files_json(&app_files()),
+        "apps/tl/chat",
+        r#"{"scenario":"a message made from another","width":390,"height":760}"#,
+    );
+    let h = handle(&page);
+    let edit = button_with_label(page["body"].as_str().unwrap(), r#"aria-label="Edit""#);
+    let editing = fire(h, edit);
+    let body = editing["body"].as_str().unwrap();
+    let field = body
+        .split('<')
+        .find(|tag| tag.starts_with("textarea ") && tag.contains("Edit message"))
+        .unwrap();
+    assert!(field.contains("autofocus") && field.contains("data-field-cancel"));
+    assert_eq!(body.matches(r#"aria-label="Edit""#).count(), 1);
+    let key = button_attr(field, "data-k");
+    let act = |cmd: Json| {
+        let result: Json =
+            serde_json::from_str(&tilolang_web::web_act(h, &cmd.to_string())).unwrap();
+        assert_eq!(result["ok"], true, "{result}");
+        result
+    };
+    let blank = act(serde_json::json!({"kind":"edit","key":key,"mode":"edit","text":""}));
+    assert!(button_with_label(blank["body"].as_str().unwrap(), ">Save<").contains("disabled"));
+    let back = act(serde_json::json!({"kind":"fire","key":key,"event":"cancel","value":""}));
+    let restored = back["body"].as_str().unwrap();
+    assert!(!restored.contains("Edit message"));
+    assert!(restored.contains("Can we move the account step to the end?"));
+    assert!(restored.contains("Then let them in first and ask once they save something."));
+    assert!(back["pressed"].as_array().unwrap().is_empty());
+    assert!(tilolang_web::app_close(h));
+}
+
+#[test]
 fn chat_message_actions_keep_their_names_and_use_the_shared_icon_face() {
     fn action<'a>(page: &'a Json, name: &str) -> &'a str {
         let label = format!(r#"aria-label="{name}""#);

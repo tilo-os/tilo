@@ -3574,6 +3574,26 @@ fn assistant_qol_threads_hover_actions_attachments_and_skills() {
         );
     }
 
+    // Revising the prompt uses Chat's editor. Escape keeps the original
+    // prompt and the next edit starts with it, not the discarded draft.
+    for _ in 0..2 {
+        let edit = button_in(&mut open, "Edit message");
+        open.fire(&edit, "press").unwrap();
+        open.poll_patches().unwrap();
+        let prompt = open.row(&list_key, 0).unwrap().unwrap();
+        let field = prompt.first_of_kind("ui.RichInput").expect("inline editor");
+        assert_eq!(field.props.get("autofocus"), Some(&Value::Bool(true)));
+        let key = field.key.clone();
+        assert!(matches!(open.bound_value(&key), Some(Value::Rich(body))
+            if body.written_text() == "Plan Q4 launch roadmap\nwith milestones"));
+        open.edit(&key, &Value::Rich(RichValue::from_text("Discard this")))
+            .unwrap();
+        open.poll_patches().unwrap();
+        open.fire_with(&key, "cancel", Some(&Value::text("Discard this")))
+            .unwrap();
+        open.poll_patches().unwrap();
+    }
+
     // 4. Exercise real QoL interactions: Pin marks the message pinned, Reply opens the reply
     //    banner, and switching to another chat never leaks the reply banner across threads.
     let pin_key = button_in(&mut open, "Pin");

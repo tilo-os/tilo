@@ -275,6 +275,7 @@ d-5rkfnkg4 = Seitenleiste
     .w-moderation = Moderation
 
 d-ymtess4x = Kanal
+    .w-type-a-message-first = Schreibe zuerst eine Nachricht
     .w-welcome-to = Willkommen in #{ $name }
     .w-this-is-the-start-of = Das ist der Anfang von #{ $name }.
     .w-about = Über { $value }
@@ -329,6 +330,7 @@ d-27cntb22 = Mitglieder des Kanals
     .w-add = Hinzufügen
 
 d-jbezqvlc = Direkt
+    .w-type-a-message-first = Schreibe zuerst eine Nachricht
     .w-about = Über { $value }
     .w-message = Nachricht an { $value }
     .w-message-2 = Nachricht an { $name }
@@ -361,6 +363,7 @@ d-oqg63mfd = Kategorieübersicht
 d-hrbsxhor = Fähigkeitszeile
 
 d-enkgjyn7 = Thread
+    .w-type-a-message-first = Schreibe zuerst eine Nachricht
     .w-about = Über { $value }
     .w-message = Nachricht an { $name }
     .w-attach = Anhängen

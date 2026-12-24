@@ -131,6 +131,7 @@ d-wesumyeb = Einrichtungshilfen
     .w-connect-accounts = Konten verbinden
 
 d-k3y3wvcj = Fenster
+    .w-type-a-message-first = Schreibe zuerst eine Nachricht
     .w-help-me-set-up-tilo = Hilf mir, Tilo einzurichten
     .w-couldn-t-load-models = Modelle konnten nicht geladen werden
     .w-models-api-keys = Modelle und API-Schlüssel

@@ -3980,30 +3980,32 @@ view direct_message(
     revised: State<RichText>,
 ) {
     message(m, shown, editing, revised)
-    ui.HoverToolbar {
-        ui.Button("Reply", icon: .reply, icon_only: true) {
-            on press: set(replying, m)
-        }
-        if m.thread == .none {
-            button(start_thread(d, m), icon_only: true)
-        }
-        edit_button(m, editing, revised)
-        if answer_ended(m) {
-            button(continue_answer(d, m), icon_only: true)
-        }
-        button(copy_text(m), icon_only: true)
-        button(pin(m), icon_only: true)
-        if created(m)?.owner != invoker {
-            button(report(d, m), icon_only: true)
-        }
-        if created(m)?.owner == invoker or moderates(invoker) {
-            button(delete(d, m), icon_only: true)
-        }
-        if let w = writer_of(m) {
-            about_person(w)
-        }
-        ui.EmojiPicker {
-            on pick(e): react(m, e)
+    if editing != .some(m) {
+        ui.HoverToolbar {
+            ui.Button("Reply", icon: .reply, icon_only: true) {
+                on press: set(replying, m)
+            }
+            if m.thread == .none {
+                button(start_thread(d, m), icon_only: true)
+            }
+            edit_button(m, editing, revised)
+            if answer_ended(m) {
+                button(continue_answer(d, m), icon_only: true)
+            }
+            button(copy_text(m), icon_only: true)
+            button(pin(m), icon_only: true)
+            if created(m)?.owner != invoker {
+                button(report(d, m), icon_only: true)
+            }
+            if created(m)?.owner == invoker or moderates(invoker) {
+                button(delete(d, m), icon_only: true)
+            }
+            if let w = writer_of(m) {
+                about_person(w)
+            }
+            ui.EmojiPicker {
+                on pick(e): react(m, e)
+            }
         }
     }
 }
@@ -4018,30 +4020,32 @@ view channel_message(
     revised: State<RichText>,
 ) {
     message(m, shown, editing, revised)
-    ui.HoverToolbar {
-        ui.Button("Reply", icon: .reply, icon_only: true) {
-            on press: set(replying, m)
-        }
-        if m.thread == .none {
-            button(start_thread(c, m), icon_only: true)
-        }
-        edit_button(m, editing, revised)
-        if answer_ended(m) {
-            button(continue_answer(c, m), icon_only: true)
-        }
-        button(copy_text(m), icon_only: true)
-        button(pin(m), icon_only: true)
-        if created(m)?.owner != invoker {
-            button(report(c, m), icon_only: true)
-        }
-        if created(m)?.owner == invoker or moderates(invoker) {
-            button(delete(c, m), icon_only: true)
-        }
-        if let w = writer_of(m) {
-            about_person(w)
-        }
-        ui.EmojiPicker {
-            on pick(e): react(m, e)
+    if editing != .some(m) {
+        ui.HoverToolbar {
+            ui.Button("Reply", icon: .reply, icon_only: true) {
+                on press: set(replying, m)
+            }
+            if m.thread == .none {
+                button(start_thread(c, m), icon_only: true)
+            }
+            edit_button(m, editing, revised)
+            if answer_ended(m) {
+                button(continue_answer(c, m), icon_only: true)
+            }
+            button(copy_text(m), icon_only: true)
+            button(pin(m), icon_only: true)
+            if created(m)?.owner != invoker {
+                button(report(c, m), icon_only: true)
+            }
+            if created(m)?.owner == invoker or moderates(invoker) {
+                button(delete(c, m), icon_only: true)
+            }
+            if let w = writer_of(m) {
+                about_person(w)
+            }
+            ui.EmojiPicker {
+                on pick(e): react(m, e)
+            }
         }
     }
 }
@@ -4094,27 +4098,29 @@ view thread_message(
     revised: State<RichText>,
 ) {
     message(m, shown, editing, revised)
-    ui.HoverToolbar {
-        ui.Button("Reply", icon: .reply, icon_only: true) {
-            on press: set(replying, m)
-        }
-        edit_button(m, editing, revised)
-        if answer_ended(m) {
-            button(continue_answer(t, m), icon_only: true)
-        }
-        button(copy_text(m), icon_only: true)
-        button(pin(m), icon_only: true)
-        if created(m)?.owner != invoker {
-            button(report(t, m), icon_only: true)
-        }
-        if created(m)?.owner == invoker or moderates(invoker) {
-            button(delete(t, m), icon_only: true)
-        }
-        if let w = writer_of(m) {
-            about_person(w)
-        }
-        ui.EmojiPicker {
-            on pick(e): react(m, e)
+    if editing != .some(m) {
+        ui.HoverToolbar {
+            ui.Button("Reply", icon: .reply, icon_only: true) {
+                on press: set(replying, m)
+            }
+            edit_button(m, editing, revised)
+            if answer_ended(m) {
+                button(continue_answer(t, m), icon_only: true)
+            }
+            button(copy_text(m), icon_only: true)
+            button(pin(m), icon_only: true)
+            if created(m)?.owner != invoker {
+                button(report(t, m), icon_only: true)
+            }
+            if created(m)?.owner == invoker or moderates(invoker) {
+                button(delete(t, m), icon_only: true)
+            }
+            if let w = writer_of(m) {
+                about_person(w)
+            }
+            ui.EmojiPicker {
+                on pick(e): react(m, e)
+            }
         }
     }
 }
@@ -4419,7 +4425,7 @@ view message(
     reasoning(m)
     if let e = editing {
         if e == m {
-            revision(m, shown, editing, revised)
+            revision(m, speakers(shown), editing, revised)
         } else {
             said(m)
         }
@@ -5328,19 +5334,35 @@ view edit_history(m: Message) {
 /// A message being edited in place: its text in an editor, saved or left as it was.
 view revision(
     m: Message,
-    said: List<Message>,
+    participants: List<Actor>,
     editing: State<Option<Message>>,
     revised: State<RichText>,
 ) {
-    rich_input(bind: revised, placeholder: "Edit message", speakers: speakers(said)) {
-        on submit: edit(m, revised).then(set(editing, .none))
-    }
-    row {
-        ui.Button("Cancel") {
-            on press: set(editing, .none)
+    let cancel = set(editing, .none)
+    let save = edit(m, revised).then(cancel)
+    stack(gap: .tight) {
+        rich_input(
+            bind: revised,
+            placeholder: "Edit message",
+            speakers: participants,
+            autofocus: true,
+        ) {
+            on submit: if revised.is_empty() { set(revised, RichText("")) } else { save }
+            on cancel: cancel
         }
-        ui.Button("Save", icon: .check, role: .primary) {
-            on press: edit(m, revised).then(set(editing, .none))
+        row(gap: .related, align: .center, distribute: .end) {
+            ui.Button("Cancel", role: .plain) {
+                on press: cancel
+            }
+            ui.Button(
+                "Save",
+                icon: .check,
+                role: .primary,
+                enabled: not revised.is_empty(),
+                description: if revised.is_empty() { "Type a message first" } else { "" },
+            ) {
+                on press: save
+            }
         }
     }
 }

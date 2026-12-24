@@ -2763,7 +2763,10 @@ view transcript(
                 } else { .none }
             } else { .none }
             let reply = set(reply_scope, scope).then(set(replying, .some(m)))
-            let edit: Option<Action> = if mine and not from_agent and not m.body.is_empty() {
+            let edit: Option<Action> = if active_edit != .some(m)
+                and mine
+                and not from_agent
+                and not m.body.is_empty() {
                 .some(
                     set(edit_scope, scope).then(set(revised, m.body)).then(set(editing, .some(m))),
                 )
@@ -2907,19 +2910,7 @@ view answer(
     }
     chat.reasoning(m)
     if active_edit == .some(m) {
-        stack(gap: .tight) {
-            rich_input(bind: revised, placeholder: "Edit message", speakers: [who]) {
-                on submit: chat.edit(m, revised).then(set(editing, .none))
-            }
-            row(gap: .tight, align: .center) {
-                ui.Button("Save", icon: .check, role: .primary, size: .small) {
-                    on press: chat.edit(m, revised).then(set(editing, .none))
-                }
-                ui.Button("Cancel", role: .plain, size: .small) {
-                    on press: set(editing, .none)
-                }
-            }
-        }
+        chat.revision(m, [who], editing, revised)
     } else {
         chat.said(m)
     }
@@ -3031,7 +3022,7 @@ view answer(
                 }
             }
         }
-    } else {
+    } else if active_edit != .some(m) {
         ui.HoverToolbar {
             message_actions(m, held, thread, ended_turn, reply, edit, mine)
         }
