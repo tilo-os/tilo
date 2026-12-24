@@ -150,26 +150,36 @@ fill() {
 # rebuild of the same package set would otherwise replace what earlier OS builds verified.
 # A tag written `final:TAG` is pushed only for a final version tag (v1.2.3, not v1.2.3-rc.1), so
 # a moving tag deployments follow by default, such as `latest`, never names a pre-release.
+# fixed:TAG anchors a signed OS release. If any anchor exists, the entire
+# publication must already agree. Read back every tag and verify the stored
+# signatures and attestations without rewriting anything, especially latest.
 # A single resume:TAG names a child of an OS index. A retry can finish
 # attaching and verifying signatures after an interrupted copy, but only
 # for the exact manifest already under that tag. Never move an alias here.
 copied=false
+fixed=false
+verify_only=false
 tags=()
 for tag; do
   if [[ $tag == final:* ]]; then
     [[ ${T_REF:-} =~ ^tag:v[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
     tag=${tag#final:}
   fi
-  if [[ $tag == once:* || $tag == resume:* ]]; then
+  if [[ $tag == once:* || $tag == resume:* || $tag == fixed:* ]]; then
     mode=${tag%%:*}
+    if [[ $mode == fixed ]]; then
+      [[ $run_channel == release ]] || die 'fixed tags require a signed release'
+      fixed=true
+    fi
     if [[ $mode == resume && ( $# != 1 || $run_channel != release ) ]]; then
       die 'resume requires a single release tag'
     fi
     tag=$(fill "${tag#*:}")
     if skopeo inspect --raw --authfile "$auth" "$(target "$tag")" > "$scratch/held-manifest" 2>"$scratch/inspect-error"; then
       held=sha256:$(sha256sum < "$scratch/held-manifest" | cut -d' ' -f1)
-      if [[ $mode == resume ]]; then
+      if [[ $mode != once ]]; then
         [[ $held == "$digest" ]] || die "$repository:$tag holds $held, expected $digest"
+        if [[ $mode == fixed ]]; then verify_only=true; fi
         copied=true
         tags+=("$tag")
         continue
@@ -186,6 +196,17 @@ for tag; do
 done
 set -- "${tags[@]}"
 first=$(fill "$1")
+# Read the tag itself. A fetch by digest alone says nothing about what
+# an installer or updater will discover by name.
+verify_tag() {
+  local tag=$1 held
+  held=$(skopeo inspect --raw --authfile "$auth" "$(target "$tag")" | sha256sum | cut -d' ' -f1) \
+    || die "could not read back $repository:$tag"
+  [[ sha256:$held == "$digest" ]] || die "$repository:$tag holds sha256:$held, expected $digest"
+}
+attach() {
+  if [[ $verify_only == false ]]; then cosign attach "$@"; fi
+}
 # From a layout: skopeo reads its blobs where they are (lib.sh built_layout).
 built_layout "$out"
 trap '[[ -z $layout_unpacked ]] || rm -rf -- "$layout_unpacked"' EXIT
@@ -208,7 +229,7 @@ elif [[ -s $out/signature ]]; then
   if [[ -s $out/bundle.json ]]; then
     # Signed with a transparency log entry (oci-sign.sh, TILO_SIGN_TLOG=1): attach it, and
     # verify the way release builds do, requiring it.
-    cosign attach signature --payload "$out/payload.json" --signature "$out/signature" \
+    attach signature --payload "$out/payload.json" --signature "$out/signature" \
       --rekor-response "$out/bundle.json" "$repository@$digest"
     cosign verify --key "$verify_key" "$repository@$digest" >/dev/null
     # The certified signatures oci-sign.sh made for a repository installed systems verify
@@ -219,7 +240,7 @@ elif [[ -s $out/signature ]]; then
       for sig in "$out"/certified/*.sig; do
         [[ -e $sig ]] || continue
         n=${sig%.sig}
-        cosign attach signature --payload "$out/payload.json" --signature "$sig" \
+        attach signature --payload "$out/payload.json" --signature "$sig" \
           --certificate "$n.crt" --certificate-chain "$repo_root/keys/release/root.crt" \
           --rekor-response "$n.bundle" "$repository@$digest"
         cosign verify --certificate-chain "$repo_root/keys/release/root.crt" \
@@ -229,7 +250,7 @@ elif [[ -s $out/signature ]]; then
       done
     fi
   else
-    cosign attach signature --payload "$out/payload.json" --signature "$out/signature" "$repository@$digest"
+    attach signature --payload "$out/payload.json" --signature "$out/signature" "$repository@$digest"
     cosign verify --insecure-ignore-tlog=true --key "$verify_key" "$repository@$digest" >/dev/null
   fi
 fi
@@ -252,7 +273,7 @@ for envelope in "$out/attestation.json" "$out"/*.attestation.json; do
     cosign verify-blob-attestation --insecure-ignore-tlog=true --check-claims=false --key "$key" \
       --type "$type" --signature "$envelope"
   else
-    cosign attach attestation --attestation "$envelope" "$repository@$digest"
+    attach attestation --attestation "$envelope" "$repository@$digest"
     # Entered in the transparency log (oci-attest.sh kept the entry): verified requiring it.
     tlog=(--insecure-ignore-tlog=true)
     [[ -s ${envelope%.json}.bundle.json ]] && tlog=()
@@ -262,14 +283,16 @@ for envelope in "$out/attestation.json" "$out"/*.attestation.json; do
 done
 if [[ -s $out/sbom.spdx.json && -z ${TILO_PUBLISH_DRY_RUN:-} ]]; then
   use_cosign
-  cosign attach sbom --type spdx --input-format json --sbom "$out/sbom.spdx.json" "$repository@$digest"
+  attach sbom --type spdx --input-format json --sbom "$out/sbom.spdx.json" "$repository@$digest"
   [[ $(cosign download sbom "$repository@$digest" | sha256sum) == "$(sha256sum < "$out/sbom.spdx.json")" ]] \
     || die 'the registry holds another SBOM for this image'
 fi
+if [[ $fixed == true ]]; then verify_tag "$first"; fi
 tags="\"$first\""
 for tag in "${@:2}"; do
   tag=$(fill "$tag")
-  copy "$(pushed)" "$(target "$tag")"
+  if [[ $verify_only == false ]]; then copy "$(pushed)" "$(target "$tag")"; fi
+  if [[ $fixed == true ]]; then verify_tag "$tag"; fi
   tags+=",\"$tag\""
 done
 signed=false
@@ -280,6 +303,7 @@ if [[ -s $out/receipt-extra.json ]]; then
   [[ $extra != *$'\n'* && $extra =~ ^\{(\"[A-Za-z]+\":.+)\}$ ]] || die "receipt-extra.json is not one JSON object on one line: $extra"
   extra=,${BASH_REMATCH[1]}
 fi
+if [[ $verify_only == true ]]; then extra+=',"existing":true'; fi
 printf '{"schemaVersion":3,"repository":"%s","digest":"%s","image":"%s@%s","tags":[%s],"sourceRevision":"%s","reference":"%s","signed":%s%s}\n' \
   "$repository" "$digest" "$repository" "$digest" "$tags" "$T_COMMIT" "$T_REF" "$signed" "$extra" > "$receipt"
-printf 'published %s@%s\n' "$repository" "$digest"
+printf 'verified publication of %s@%s\n' "$repository" "$digest"

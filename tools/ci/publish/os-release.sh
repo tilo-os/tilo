@@ -331,7 +331,7 @@ publish_tags() {
 }
 
 publish_board_tags() {
-  publish_tags "$1" "once:$board-{commit}" "once:$board-gen{generation}" "$board-latest"
+  publish_tags "$1" "fixed:$board-{commit}" "fixed:$board-gen{generation}" "$board-latest"
 }
 
 cmd_publish_board() {
@@ -350,7 +350,7 @@ cmd_publish() {
   for a in x86_64 aarch64; do
     publish_tags "$dir/$a" "resume:gen{generation}-$a"
   done
-  TILO_PUBLISH_INDEX_ONLY=1 publish_tags "$dir/index" 'once:gen{generation}' 'final:{version}' latest
+  TILO_PUBLISH_INDEX_ONLY=1 publish_tags "$dir/index" 'fixed:gen{generation}' 'final:{version}' latest
 }
 
 cmd_reproduce() {
