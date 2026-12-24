@@ -1988,6 +1988,13 @@ class AppReadGateTests(unittest.TestCase):
             source='const APP: &str = include_str!("../../apps/tl/fixture/app.tl");\n')
         self.assertEqual(selection.native, ["fixture-native"])
 
+    def test_a_documented_app_path_is_not_an_embed(self):
+        path = "apps/tl/fixture/app.tl"
+        docs = f"/// Drives `{path}` at runtime.\n/* include_str!(\"{path}\") */\n"
+        self.assertEqual(self.selection(path, source=docs + "fn run() {}\n").native, [])
+        embed = f'const APP: &str = include_str!(r#"../../{path}"#);\n'
+        self.assertEqual(self.selection(path, source=docs + embed).native, ["fixture-native"])
+
     def test_an_app_source_lints_the_package_whose_build_watches_the_apps(self):
         selection = self.selection(
             "apps/tl/fixture/app.tl",

@@ -147,6 +147,7 @@ if str(TOOLS) not in sys.path:
     sys.path.append(str(TOOLS))
 from ci import rust_surface, suites
 from ci.workspace_graph import file_at, lockfile_change, package_maps, reverse_dependencies
+from policy import rust_source
 
 # A changed file is Rust or Cargo when it can change what a package compiles.
 RUST_SUFFIXES = (".rs", ".tl")
@@ -818,8 +819,13 @@ def reads_app(package: str, directory: Path, units: set[Path]) -> bool:
             text = source.read_text(errors="replace")
         except OSError:
             continue
+        # A doc comment can name the app a test drives at runtime. Only lex
+        # matching sources, keeping paths in raw strings and macro bodies.
         if any(needle in text for needle in needles):
-            return True
+            code, literals = rust_source.lex(text)
+            if any(needle in code or any(needle in lit.value for lit in literals)
+                   for needle in needles):
+                return True
     return False
 
 
