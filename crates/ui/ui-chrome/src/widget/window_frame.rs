@@ -497,6 +497,32 @@ fn bar_fit(shown: bool) -> Fit {
     fit
 }
 
+// A desktop may rebuild its frames in a different stacking order. The same
+// window on the same desktop continues its flight and focus transition.
+struct FrameMotion {
+    placed: tilo_ui_base::motion::Placed,
+    elevation: MotionValue<f32>,
+    leaving: bool,
+}
+
+impl Drop for WindowFrame {
+    fn drop(&mut self) {
+        if self.last_painted.is_some()
+            && let Some(key) = self.flight.motion_key()
+        {
+            tilo_ui_base::motion::keep(
+                key,
+                None,
+                FrameMotion {
+                    placed: std::mem::take(&mut self.placed),
+                    elevation: self.elevation,
+                    leaving: self.leaving,
+                },
+            );
+        }
+    }
+}
+
 impl Described for WindowFrame {
     type Props = WindowFrameProps;
 
@@ -1514,6 +1540,16 @@ impl Decorator for WindowFrame {
 
     fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
         self.flight.layout(taffy);
+        if self.last_painted.is_none()
+            && tilo_ui_base::motion::kept_any::<FrameMotion>()
+            && let Some(key) = self.flight.motion_key()
+            && let Some(previous) = tilo_ui_base::motion::take_kept::<FrameMotion>(&key)
+            && previous.leaving == self.leaving
+        {
+            self.placed = previous.placed;
+            self.elevation = previous.elevation;
+        }
+
         self.layers.apply_layout(taffy, node, origin);
         self.rect = self.layers.get_rect();
         let Some(m) = self.metrics else {

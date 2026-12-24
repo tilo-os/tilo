@@ -66,6 +66,13 @@ impl Flight {
         Self { name, tree: None }
     }
 
+    /// A stable destination on this layout tree, for motion across a rebuild.
+    #[must_use]
+    pub fn motion_key(&self) -> Option<String> {
+        let name = self.name.as_deref().filter(|name| !name.is_empty())?;
+        Some(format!("{:p}/{name}", self.tree?))
+    }
+
     pub fn bind(&mut self, name: Option<String>) {
         self.name = name;
     }

@@ -946,6 +946,7 @@ struct Lens {
     rect: Rect,
     placed: HashMap<String, tilo_ui_base::motion::Placed>,
     pins: Vec<String>,
+    items: HashMap<String, String>,
     leaving: std::collections::HashSet<String>,
     reveal: Option<String>,
     asked: Option<Point>,
@@ -971,6 +972,18 @@ struct Hand {
     edge_drag: Option<EdgeDrag>,
 }
 
+fn unique_pins(items: &HashMap<String, String>) -> HashMap<&str, &str> {
+    let mut pins = HashMap::new();
+    for (key, item) in items {
+        pins.entry(item.as_str())
+            .and_modify(|found| *found = None)
+            .or_insert(Some(key.as_str()));
+    }
+    pins.into_iter()
+        .filter_map(|(item, key)| Some((item, key?)))
+        .collect()
+}
+
 impl Drop for Map {
     fn drop(&mut self) {
         tilo_ui_base::motion::keep(
@@ -983,6 +996,7 @@ impl Drop for Map {
                 opening: self.opening.get(),
                 glide: self.glide,
                 rect: self.rect,
+                items: std::mem::take(&mut self.items),
                 placed: std::mem::take(&mut *self.placed.borrow_mut()),
                 pins: self.pins.iter().map(|(key, _, _)| key.clone()).collect(),
                 leaving: std::mem::take(&mut self.leaving),
@@ -1194,7 +1208,22 @@ impl Map {
     /// camera, and where its pins were drawn, so a rebuild neither resets the lens nor makes every
     /// window on the canvas arrive again. The place that arrived since is shown, so what a person
     /// just opened stands where they can see it.
-    fn take_over(&mut self, lens: Lens) {
+    fn take_over(&mut self, mut lens: Lens) {
+        // Raising a window moves its pin between two loops in the desktop
+        // view. Keep its motion across that change of generated key, but
+        // never guess between multiple views of the same item.
+        if self.items != lens.items {
+            let old = unique_pins(&lens.items);
+            for (item, key) in unique_pins(&self.items) {
+                if let Some(previous) = old.get(item)
+                    && !self.items.contains_key(*previous)
+                    && !lens.placed.contains_key(key)
+                    && let Some(placed) = lens.placed.remove(*previous)
+                {
+                    lens.placed.insert(key.to_owned(), placed);
+                }
+            }
+        }
         self.camera = lens.camera;
         self.shown.set(lens.shown);
         self.followed.set(lens.followed);

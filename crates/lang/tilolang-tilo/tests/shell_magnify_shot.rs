@@ -1638,6 +1638,43 @@ fn lane_at(widget: &dyn tilo_ui_base::Widget, tile: Rect) -> Option<bool> {
 }
 
 #[test]
+fn tasks_stays_in_place_while_notes_minimizes_and_returns() {
+    use tilo_process_services::time::{Duration, Instant, testing::with_monotonic_time};
+
+    let mut shell = StagedWindow::staged(
+        "the macos preset",
+        (1280, 800),
+        tilo_ui_base::Theme::light().with_reduce_motion(false),
+    );
+    settle(&mut shell);
+    let (x, y) = hover_front_minimize(&mut shell);
+    let initial = shell.harness.render_rgba();
+    let start = Instant::now();
+    for ms in [0, 16, 64, 384, 480, 496, 544] {
+        let at = start + Duration::from_millis(ms);
+        if ms == 0 {
+            with_monotonic_time(at, || shell.harness.click_at(x, y));
+        } else if ms == 480 {
+            let tile = dock(&shell).last().unwrap().center();
+            with_monotonic_time(at, || shell.harness.click_at(tile.x, tile.y));
+        }
+        for _ in 0..4 {
+            shell.frame_at(at);
+        }
+        assert_eq!(dock(&shell).len(), if ms < 480 { 7 } else { 6 });
+        // The exposed right side of Tasks stays painted throughout both flights.
+        let frame = shell.harness.render_rgba();
+        for y in [300, 460, 590] {
+            let pixel = (y * 1280 + 1030) * 4;
+            assert!(
+                initial[pixel].abs_diff(frame[pixel]) < 8,
+                "Tasks moved at {ms} ms"
+            );
+        }
+    }
+}
+
+#[test]
 fn restoring_a_raised_preview_keeps_the_shelf_and_picture_visible() {
     use tilo_process_services::time::{Duration, Instant, testing::with_monotonic_time};
 
