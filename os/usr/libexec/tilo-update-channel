@@ -100,11 +100,14 @@ ref() {  # $1 = channel
     # From a dev image, the release series of the same device; the release image it installs
     # follows its own origin from then on.
     stable:dev:*)
-      if [ -n "$(board)" ]; then
-        printf 'code.tilo.so/tilo/tilo:%s-latest\n' "$(board)"
-      else
-        echo registry.tilo.so/tilo/tilo:latest
-      fi ;;
+      local id
+      id="$(board)"
+      case "$id" in
+        '') echo registry.tilo.so/tilo/tilo:latest ;;
+        lenovo-21n1-lcd|lenovo-21n1-oled|dell-xps13-9345)
+          printf 'registry.tilo.so/tilo/tilo:%s-latest\n' "$id" ;;
+        *) printf 'code.tilo.so/tilo/tilo:%s-latest\n' "$id" ;;
+      esac ;;
   esac
 }
 digest() {  # $1 = reference; the manifest digest it names now

@@ -94,7 +94,7 @@ if [ "$board" -eq 1 ]; then
   if selected="$("$SUCCESSOR" "$now")"; then
     readarray -t fields <<<"$selected"
     [ "${#fields[@]}" -eq 4 ] \
-      && [[ "${fields[0]}" =~ ^code\.tilo\.so/tilo/tilo@sha256:[0-9a-f]{64}$ ]] \
+      && [[ "${fields[0]}" =~ ^(code|registry)\.tilo\.so/tilo/tilo@sha256:[0-9a-f]{64}$ ]] \
       && [[ "${fields[1]}" =~ ^[1-9][0-9]*$ ]] \
       && [[ "${fields[2]}" =~ ^[0-9a-f]{40}$ ]] \
       && [[ "${fields[3]}" =~ ^[1-9][0-9]*$ ]] || {

@@ -7614,15 +7614,14 @@ arch = ["x86_64", "aarch64"]
 # `--input target_profile=... --input target_image=... --input live_base_image=... --input source_revision=...`; a run without them fails
 # here, never falls back to an unsigned target.
 [[check]]
-name = "medium/whpx-medium-aarch64"
-# Takes an identity token from t for the registry and reads the public release hosts; the
-# private board child needs the stored registry token.
+name = "medium/{channel}-medium-aarch64"
+# Only the original Yoga path needs forge credentials. Public media read
+# both pinned inputs anonymously. Both paths require signed images.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "[[ -n $T_INPUT_TARGET_IMAGE && -n $T_INPUT_LIVE_BASE_IMAGE && -n $T_INPUT_SOURCE_REVISION ]] || { echo 'medium/whpx-medium-aarch64 needs --input target_profile=... --input target_image=... --input live_base_image=... --input source_revision=... from a published, signed release' >&2; exit 2; }\nbash tools/ci/publish/installer-whpx-medium.sh \"$T_INPUT_TARGET_PROFILE\" \"$T_INPUT_TARGET_IMAGE\" \"$T_INPUT_LIVE_BASE_IMAGE\" \"$T_INPUT_SOURCE_REVISION\" /target/imager-whpx-medium\n"
+run = "[[ -n $T_INPUT_TARGET_IMAGE && -n $T_INPUT_LIVE_BASE_IMAGE && -n $T_INPUT_SOURCE_REVISION ]] || { echo 'medium/{channel}-medium-aarch64 needs --input target_profile=... --input target_image=... --input live_base_image=... --input source_revision=... from a published, signed release' >&2; exit 2; }\nbash tools/ci/publish/installer-whpx-medium.sh \"$T_INPUT_TARGET_PROFILE\" \"$T_INPUT_TARGET_IMAGE\" \"$T_INPUT_LIVE_BASE_IMAGE\" \"$T_INPUT_SOURCE_REVISION\" /target/imager-whpx-medium\n"
 needs = ["bootc-alongside-aarch64", "signing-tools"]
 image = { check = "image-os-vm-aarch64", path = "/target/publish/os-vm/aarch64/image.oci.tar" }
 env = { TILO_INSTALLER_BOOTC_ALONGSIDE = "/target/bootc-alongside/aarch64/bootc" }
-secrets = ["REGISTRY_TOKEN"]
 requires = ["arch=aarch64", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/imager-whpx-medium/**"]
@@ -7633,13 +7632,19 @@ heavy = true
 default = false
 on = ["dispatch"]
 dispatch_inputs = { target_image = "", live_base_image = "", source_revision = "", target_profile = "generic" }
+[check.matrix]
+channel = ["whpx", "whpx-public"]
+
+[[check.matrix.set]]
+when = { channel = "whpx" }
+secrets = ["REGISTRY_TOKEN"]
 
 [[check]]
-name = "medium/whpx-aarch64"
+name = "medium/{channel}-aarch64"
 # Use the same prepared tools as the ARM installer cycle. Signing still requires KMS.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "[[ -n $T_INPUT_LIVE_BASE_IMAGE ]] || { echo 'medium/whpx-aarch64 needs --input live_base_image=... from a published, signed release' >&2; exit 2; }\nbash tools/ci/installer-cycle-host.sh bash tools/ci/installer-whpx-cycle.sh /target/imager-whpx-medium \"$T_INPUT_LIVE_BASE_IMAGE\" /target/imager-whpx\n"
-needs = ["medium/whpx-medium-aarch64", "tilo-vm-tool-aarch64", "installer-cycle-tools-aarch64", "installer-efi-aarch64", "signing-tools"]
+run = "[[ -n $T_INPUT_LIVE_BASE_IMAGE ]] || { echo 'medium/{channel}-aarch64 needs --input live_base_image=... from a published, signed release' >&2; exit 2; }\nbash tools/ci/installer-cycle-host.sh bash tools/ci/installer-whpx-cycle.sh /target/imager-whpx-medium \"$T_INPUT_LIVE_BASE_IMAGE\" /target/imager-whpx\n"
+needs = ["medium/{channel}-medium-aarch64", "tilo-vm-tool-aarch64", "installer-cycle-tools-aarch64", "installer-efi-aarch64", "signing-tools"]
 image = { check = "image-os-vm-aarch64", path = "/target/publish/os-vm/aarch64/image.oci.tar" }
 env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm", COSIGN_KEY_REF = "awskms:///arn:aws:kms:us-east-1:125650147312:alias/tilo-release-signing", AWS_SIGNING_ROLE_ARN = "arn:aws:iam::125650147312:role/TiloTReleaseSigner" }
 requires = ["arch=aarch64", "/dev/kvm", "disk-100g"]
@@ -7654,6 +7659,8 @@ default = false
 on = ["dispatch"]
 id_token = ["sts.amazonaws.com"]
 dispatch_inputs = { target_image = "", live_base_image = "", source_revision = "", target_profile = "generic" }
+[check.matrix]
+channel = ["whpx", "whpx-public"]
 
 # Keep the live disk export and native executable out of the KVM guest. A change
 # to the driver or evidence comparisons reuses both, and neither needs a signed
@@ -8615,7 +8622,7 @@ board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 [[check]]
 name = "publish-os-release-{board}"
-# Publishes with a stored token, to hosts no fixed list names.
+# RPM-only boards use the same short-lived registry identity as the generic release.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-release.sh publish-board {board} /target/publish/os-release/{board}"
 needs = ["os-release-{board}", "sign-os-release-{board}", "signing-tools"]
@@ -8624,9 +8631,15 @@ requires = ["arch=arm64"]
 isolation = "vm"
 outputs = ["/target/publish/os-release/{board}/receipt.json"]
 on = ["dispatch"]
-secrets = ["REGISTRY_TOKEN"]
+id_token = ["registry.tilo.so"]
 [check.matrix]
 board = { from_toml = "os/image/layers.toml", key = "release_boards" }
+
+# The Yoga's separately imported firmware stays on the forge.
+[[check.matrix.set]]
+when = { board = "lenovo-83ed" }
+id_token = []
+secrets = ["REGISTRY_TOKEN"]
 
 # Board disks use their own firmware pins. They need no desktop asset cache.
 [[check]]

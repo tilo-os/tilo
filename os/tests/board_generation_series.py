@@ -40,7 +40,9 @@ class BoardSeries(unittest.TestCase):
 import json, pathlib, sys
 root=pathlib.Path.cwd(); registry=root/'registry.json'; rows=json.loads(registry.read_text())
 args=sys.argv[1:]
-if args[0]=='list-tags': print(json.dumps({'Tags': list(rows)}))
+if args[0]=='list-tags':
+    (root/'origin').write_text(args[-1])
+    print(json.dumps({'Tags': list(rows)}))
 elif args[:2]==['inspect','--raw']:
     tag=args[-1].rsplit(':',1)[1]
     if tag not in rows: print('manifest unknown',file=sys.stderr);sys.exit(1)
@@ -81,6 +83,7 @@ else:
         result = self.run_allocator()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "2")
+        self.assertEqual((self.path / "origin").read_text(), "docker://code.tilo.so/tilo/tilo")
         self.assertFalse((self.path / "copies").exists())
         result = self.run_allocator("--retain")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -140,6 +143,7 @@ else:
                 first = self.run_allocator(other)
                 self.assertEqual(first.returncode, 0, first.stderr)
                 self.assertEqual(first.stdout.strip(), "1")
+                self.assertEqual((self.path / "origin").read_text(), "docker://registry.tilo.so/tilo/tilo")
                 retained = self.run_allocator(other, "--retain")
                 self.assertEqual(retained.returncode, 0, retained.stderr)
                 self.assertEqual(json.loads(registry.read_text()), rows)

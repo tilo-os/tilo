@@ -157,7 +157,7 @@ tilo_test_env::scenario! {
     {
         for id in ["dell-xps13-9345", "lenovo-21n1-lcd", "lenovo-21n1-oled"] {
             let image = Image::new();
-            let target = format!("code.tilo.so/tilo/tilo:{id}-{}", "a".repeat(40));
+            let target = format!("registry.tilo.so/tilo/tilo:{id}-{}", "a".repeat(40));
             image.board(&shipped(id), &target);
             let installed = installed_profile(&image.root).unwrap().unwrap();
             assert_eq!(Some(installed), tilo_board_successor::release::Board::for_id(id));

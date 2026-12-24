@@ -297,16 +297,25 @@ fn signed_snapshot_targets_bind_the_panel_before_import() {
             "d".repeat(64)
         ));
         let signed = json!([{"payload": b64(doc.to_string().as_bytes())}]).to_string();
-        let check = |name: &str| {
+        let check = |name: &str, repository: &str| {
             let mut metadata = target.metadata.clone();
+            metadata.insert("repository".into(), json!(repository));
             metadata.insert("hardware_profile".into(), json!(name));
             metadata.insert(
                 "update_origin".into(),
-                json!(format!("code.tilo.so/tilo/tilo:{name}-{SOURCE}")),
+                json!(format!("{repository}:{name}-{SOURCE}")),
             );
             write_metadata(&target.root, &metadata);
             let host = Fixture {
-                queue: RefCell::new([target.signature.clone(), signed.clone()].into()),
+                queue: RefCell::new(
+                    [
+                        target
+                            .signature
+                            .replace("code.tilo.so/tilo/tilo", repository),
+                        signed.clone(),
+                    ]
+                    .into(),
+                ),
                 ..Fixture::new(dir.path())
             };
             verify(&host)
@@ -318,9 +327,11 @@ fn signed_snapshot_targets_bind_the_panel_before_import() {
         } else {
             "lenovo-21n1-lcd"
         };
-        assert!(check(other).is_err());
+        let public = "registry.tilo.so/tilo/tilo";
+        assert!(check(profile, "code.tilo.so/tilo/tilo").is_err());
+        assert!(check(other, public).is_err());
         assert!(!Fixture::new(dir.path()).receipt().exists());
-        let receipt = check(profile).unwrap();
+        let receipt = check(profile, public).unwrap();
         assert_eq!(receipt["provenance"]["generation"], 7);
         assert_eq!(receipt["provenance"]["firmware_candidate"], Value::Null);
     }

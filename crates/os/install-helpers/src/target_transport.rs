@@ -112,7 +112,7 @@ fn is_tag(text: &str) -> bool {
 }
 
 /// `registry.tilo.so/tilo/<name>` or `code.tilo.so/tilo/<name>`: one image
-/// repository. Board images carry private firmware and stay on the forge's
+/// repository. Images with private firmware stay on the forge's
 /// private registry; everything else is public.
 #[must_use]
 pub fn is_repository(text: &str) -> bool {
@@ -158,13 +158,13 @@ pub(crate) fn target_profile_matches(
     repository: &str,
     development: bool,
 ) -> bool {
-    use tilo_board_successor::release::{Board, REPOSITORY};
+    use tilo_board_successor::release::Board;
     profile == "generic"
         || (architecture == "aarch64"
             && if development {
                 Board::for_id(profile) == Some(Board::YOGA)
             } else {
-                Board::for_id(profile).is_some() && repository == REPOSITORY
+                Board::for_id(profile).is_some_and(|board| repository == board.repository())
             })
 }
 

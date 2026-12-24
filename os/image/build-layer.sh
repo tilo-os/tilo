@@ -48,7 +48,7 @@
 # TILO_OS_BOARD=<board> as well it is that board's release image: the layers marked `board`,
 # which read the hardware profile, are built again with it into board-layers/<board>/, with the
 # board's firmware (os/publication.env), its update origin (the tag of this commit's board release,
-# code.tilo.so/tilo/tilo:<board>-<commit>) and the generation of its series
+# <release repository>:<board>-<commit>) and the generation of its series
 # (os/dev/board-generation.sh).
 set -euo pipefail
 . "$(dirname -- "${BASH_SOURCE[0]}")/../../tools/ci/publish/build-lib.sh"
@@ -258,7 +258,9 @@ build_env() {
 # from, its profile, its update origin and the generation of its own series.
 board_env() {
   bash "$repo_root/tools/ci/publish/board-firmware.sh" "$board"
-  TILO_TARGET_IMGREF=code.tilo.so/tilo/tilo:$board-$(git rev-parse --verify HEAD) \
+  local repository
+  repository=$(python3 -I os/dev/hardware_profile.py --release-repository "$board")
+  TILO_TARGET_IMGREF=$repository:$board-$(git rev-parse --verify HEAD) \
     || die 'a board release names its commit: git = true'
   export TILO_HARDWARE_PROFILE=$board TILO_TARGET_IMGREF
   # Only the image's rootfs piece seals the generation. Earlier layers use

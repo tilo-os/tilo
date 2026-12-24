@@ -8,8 +8,8 @@ out="${1:-freshness.json}"
 : "${RELEASE_DIGEST:?RELEASE_DIGEST is required}"
 : "${TILO_GENERATION:?TILO_GENERATION is required}"
 : "${SOURCE_REVISION:?SOURCE_REVISION is required}"
-# Board images are published to the forge's private registry; every other OS
-# image to the public one.
+# Boards with private firmware use the forge's registry. Every other OS
+# image uses the public one.
 repository="${TILO_OS_REPOSITORY:-registry.tilo.so/tilo/tilo}"
 case "$repository" in
   registry.tilo.so/tilo/tilo|code.tilo.so/tilo/tilo) ;;

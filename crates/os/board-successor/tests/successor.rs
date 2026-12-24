@@ -23,11 +23,11 @@ use serde_json::{Value, json};
 use tilo_board_successor::command;
 use tilo_board_successor::registry::Registry;
 use tilo_board_successor::release::{
-    Board, FRESHNESS, MAX_OUTPUT, REPOSITORY, SLSA, Successor, freshness, provenance, select,
-    signature,
+    Board, FRESHNESS, MAX_OUTPUT, SLSA, Successor, freshness, provenance, select, signature,
 };
 use tilo_board_successor::{Error, Result};
 
+const REPOSITORY: &str = "code.tilo.so/tilo/tilo";
 const UPDATER: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../../os/usr/libexec/tilo-verified-update"
@@ -131,9 +131,16 @@ fn laptop_successors_require_the_installed_panel_and_a_pinned_firmware_source() 
         let check = |board, registry: &Releases| {
             select(board, 1, NOW, &|args: &[&str]| Ok(registry.answer(args)))
         };
+        // A valid board attestation cannot transplant a signature or freshness
+        // statement from the Yoga repository.
+        let public = "registry.tilo.so/tilo/tilo";
+        assert!(check(board, &registry).is_err());
+        registry.signature = registry.signature.replace(REPOSITORY, public);
+        assert!(check(board, &registry).is_err());
+        registry.freshness["repository"] = json!(public);
         assert_eq!(check(board, &registry).unwrap().generation, 2);
         for suffix in ["latest".to_owned(), "gen2".to_owned(), source()] {
-            let tag = format!("{REPOSITORY}:{id}-{suffix}");
+            let tag = format!("{public}:{id}-{suffix}");
             assert!(
                 registry
                     .calls
@@ -276,6 +283,7 @@ tilo_test_env::scenario! {
             let mut predicate = original.clone();
             predicate[key] = value;
             let result = freshness(
+                Board::YOGA,
                 &envelope(&predicate, FRESHNESS),
                 &digest(),
                 &source(),
@@ -287,6 +295,7 @@ tilo_test_env::scenario! {
         let mut extra = original.clone();
         extra["note"] = json!("x");
         assert!(is_value_error(&freshness(
+            Board::YOGA,
             &envelope(&extra, FRESHNESS),
             &digest(),
             &source(),
@@ -295,6 +304,7 @@ tilo_test_env::scenario! {
         )));
         assert_eq!(
             freshness(
+                Board::YOGA,
                 &envelope(&original, FRESHNESS),
                 &digest(),
                 &source(),
@@ -315,12 +325,12 @@ tilo_test_env::scenario! {
         assert!(is_value_error(&registry.select(1)));
         let (_, _, signed) = documents();
         let foreign_digest = signed.replace(&digest(), &format!("sha256:{}", "f".repeat(64)));
-        assert!(is_value_error(&signature(&foreign_digest, &digest())));
+        assert!(is_value_error(&signature(Board::YOGA, &foreign_digest, &digest())));
         let foreign_repository = signed.replace(REPOSITORY, "foreign/repository");
-        assert!(is_value_error(&signature(&foreign_repository, &digest())));
-        assert!(signature(&signed, &digest()).is_ok());
-        assert!(signature("", &digest()).is_err());
-        assert!(signature("[1]", &digest()).is_err());
+        assert!(is_value_error(&signature(Board::YOGA, &foreign_repository, &digest())));
+        assert!(signature(Board::YOGA, &signed, &digest()).is_ok());
+        assert!(signature(Board::YOGA, "", &digest()).is_err());
+        assert!(signature(Board::YOGA, "[1]", &digest()).is_err());
     }
 
     phase successor_hint_must_be_an_exact_digest;

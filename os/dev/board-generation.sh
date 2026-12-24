@@ -1,5 +1,5 @@
 #!/bin/bash
-# Each laptop has its own signed generation history in code.tilo.so/tilo/tilo.
+# Each laptop has its own signed generation history in its release repository.
 # board-generation.sh [BOARD] [--retain] reads it, or retains the Yoga seed
 # before publication. Older callers without a board always mean the Yoga.
 #
@@ -11,12 +11,13 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-export TILO_PUBLISH_REPO=code.tilo.so/tilo/tilo
 export TILO_GENERATION_NAMESPACE=lenovo-83ed
 if (( $# )) && [[ $1 != --retain ]]; then
   TILO_GENERATION_NAMESPACE=${1:?missing board}
   shift
 fi
+TILO_PUBLISH_REPO=$(python3 -I "$HERE/hardware_profile.py" --release-repository "$TILO_GENERATION_NAMESPACE")
+export TILO_PUBLISH_REPO
 key="${TILO_GENERATION_VERIFY_KEY:-keys/cosign.pub}"
 retain=0
 if [[ $# == 1 && $1 == --retain ]]; then

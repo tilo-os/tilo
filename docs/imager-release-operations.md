@@ -125,8 +125,11 @@ compact check screen in both themes, run
 
 ### Verify the offline installer on ARM
 
-Dispatch `medium/whpx-aarch64` on the protected release ref. Pass each
-input separately with `--input name=value`.
+On the protected release ref, dispatch `medium/whpx-public-aarch64` for
+the Dell, either ThinkPad panel or the generic ARM64 control. Use
+`medium/whpx-aarch64` for the Yoga because its firmware requires the forge
+credential. Both runs verify the signed image and sign the resulting medium.
+Pass each input separately with `--input name=value`.
 
 | Input | Value |
 | --- | --- |

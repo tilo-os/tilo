@@ -4,8 +4,7 @@
 #
 #   installer-whpx-medium.sh PROFILE TARGET_IMAGE LIVE_BASE SOURCE_REVISION OUT
 #
-# TARGET_IMAGE is the immutable target child (registry.tilo.so/tilo/tilo@sha256:... for the
-# generic Tilo OS, code.tilo.so/tilo/tilo@sha256:... for a Snapdragon board), LIVE_BASE the
+# TARGET_IMAGE is the immutable target child in its model's repository. LIVE_BASE the
 # published multi-architecture index it is a child of, and SOURCE_REVISION the commit both were
 # built from. Both are verified before anything is built: the live base by its release signature,
 # SLSA provenance and generation (os/dev/use-published-image.sh), the target by its cosign
@@ -29,10 +28,11 @@ out=${5:?}
   || die "unsupported offline target profile: $profile"
 [[ $source_revision =~ ^[0-9a-f]{40}$ ]] || die "SOURCE_REVISION must be a full commit"
 [[ $live_base =~ ^registry\.tilo\.so/tilo/tilo@sha256:[0-9a-f]{64}$ ]] || die "LIVE_BASE must be the published multi-architecture index"
-case $profile in
-  generic) [[ $target =~ ^registry\.tilo\.so/tilo/tilo@sha256:[0-9a-f]{64}$ ]] || die "the generic target is an ARM64 child of the published index" ;;
-  *) [[ $target =~ ^code\.tilo\.so/tilo/tilo@sha256:[0-9a-f]{64}$ ]] || die "the board target is the signed board child" ;;
-esac
+repository=registry.tilo.so/tilo/tilo
+if [[ $profile != generic ]]; then
+  repository=$(python3 -I os/dev/hardware_profile.py --release-repository "$profile")
+fi
+[[ $target =~ ^"$repository"@sha256:[0-9a-f]{64}$ ]] || die "target must pin a signed child in $repository"
 
 work="${TILO_WHPX_WORK:-/var/tmp/tilo-installer-whpx-medium}"
 rm -rf "$work" "$out"
@@ -44,10 +44,10 @@ export TILO_GITHUB_ASSET_CACHE=/target/signing-tools TILO_ASSET_OFFLINE=1
 bash os/dev/install-cached-cosign.sh >/dev/null
 export PATH="$(cat "$GITHUB_PATH"):$PATH"
 
-# A board child carries private firmware; the forge's registry takes the run's stored token.
-auth="$work/auth.json"
-registry_login code.tilo.so "$auth"
-export REGISTRY_AUTH_FILE="$auth"
+if [[ $repository == code.tilo.so/* ]]; then
+  export REGISTRY_AUTH_FILE="$work/auth.json"
+  registry_login code.tilo.so "$REGISTRY_AUTH_FILE"
+fi
 
 export TILO_PUBLISHED_OS_IMAGE="$live_base"
 export TILO_EXPECTED_OS_SOURCE_REVISION="$source_revision"

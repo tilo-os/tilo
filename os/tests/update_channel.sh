@@ -127,6 +127,13 @@ printf '{\n  "schema_version": 1,\n  "id": "orangepi-3b-v2-1",\n  "architecture"
   >"$work/root/usr/lib/tilo/hardware-profile.json"
 expect registry.tilo.so/tilo/tilo-vm:orangepi-3b-v2-1-ci ref
 expect code.tilo.so/tilo/tilo:orangepi-3b-v2-1-latest ref stable
+for model in lenovo-21n1-lcd lenovo-21n1-oled dell-xps13-9345 lenovo-83ed; do
+  printf '{\n  "id": "%s"\n}\n' "$model" >"$work/root/usr/lib/tilo/hardware-profile.json"
+  host=registry.tilo.so
+  if [ "$model" = lenovo-83ed ]; then host=code.tilo.so; fi
+  expect "$host/tilo/tilo:$model-latest" ref stable
+  expect "registry.tilo.so/tilo/tilo-vm:$model-ci" ref dev
+done
 rm "$work/root/usr/lib/tilo/hardware-profile.json"
 printf 'schedule=daily\nchannel=stable\n' >"$work/policy"
 expect stable current

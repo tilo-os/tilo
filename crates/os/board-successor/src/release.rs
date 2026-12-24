@@ -12,7 +12,6 @@ use crate::profile::{get, index};
 use crate::py;
 use crate::{Error, Result, require};
 
-pub const REPOSITORY: &str = "code.tilo.so/tilo/tilo";
 /// A board with an independent, signed update history. Only the Yoga
 /// needs an external firmware manifest. The other releases get firmware
 /// from their immutable RPM snapshot.
@@ -34,8 +33,18 @@ impl Board {
         .find(|board| board.0 == id)
     }
 
+    /// Only the Yoga imports an OEM firmware bundle from the forge.
+    #[must_use]
+    pub fn repository(self) -> &'static str {
+        if self == Self::YOGA {
+            "code.tilo.so/tilo/tilo"
+        } else {
+            "registry.tilo.so/tilo/tilo"
+        }
+    }
+
     pub(crate) fn owns_origin(self, origin: &str) -> bool {
-        let Some(reference) = origin.strip_prefix(REPOSITORY) else {
+        let Some(reference) = origin.strip_prefix(self.repository()) else {
             return false;
         };
         if let Some(digest) = reference.strip_prefix("@sha256:") {
@@ -164,7 +173,7 @@ pub fn statements(output: &str, predicate_type: &str, digest: &str) -> Result<Va
 }
 
 /// Every signature row names `digest` and the release repository.
-pub fn signature(output: &str, digest: &str) -> Result<()> {
+pub fn signature(board: Board, output: &str, digest: &str) -> Result<()> {
     let empty = json!({});
     for row in wrappers(output)? {
         let row = Value::Object(row);
@@ -173,7 +182,8 @@ pub fn signature(output: &str, digest: &str) -> Result<()> {
         let identity = get(critical, "identity")?.unwrap_or(&empty);
         require(
             get(image, "docker-manifest-digest")?.and_then(Value::as_str) == Some(digest)
-                && get(identity, "docker-reference")?.and_then(Value::as_str) == Some(REPOSITORY),
+                && get(identity, "docker-reference")?.and_then(Value::as_str)
+                    == Some(board.repository()),
             "release signature identity or digest differs",
         )?;
     }
@@ -322,6 +332,7 @@ pub fn invocation_id(details: &serde_json::Map<String, Value>) -> Option<&str> {
 
 /// When the freshness statement for this exact release expires.
 pub fn freshness(
+    board: Board,
     output: &str,
     digest: &str,
     source: &str,
@@ -354,7 +365,7 @@ pub fn freshness(
     };
     require(
         text("schema") == Some(FRESHNESS)
-            && text("repository") == Some(REPOSITORY)
+            && text("repository") == Some(board.repository())
             && text("digest") == Some(digest)
             && text("sourceRevision") == Some(source)
             && int("generation") == Some(i128::from(generation))
@@ -369,7 +380,7 @@ pub fn freshness(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Successor {
-    /// `code.tilo.so/tilo/tilo@sha256:…`
+    /// The board repository pinned by manifest digest.
     pub exact: String,
     pub generation: u64,
     pub source: String,
@@ -387,15 +398,17 @@ pub fn select(
     runner: &dyn Runner,
 ) -> Result<Successor> {
     let profile = board.0;
-    let hint = format!("docker://{REPOSITORY}:{profile}-latest");
+    let repository = board.repository();
+    let hint = format!("docker://{repository}:{profile}-latest");
     let output = runner.run(&[SKOPEO, "inspect", "--format", "{{.Digest}}", &hint])?;
     let digest = py::strip(&output).to_owned();
     require(
         digest.strip_prefix("sha256:").is_some_and(is_hex),
         "invalid successor hint digest",
     )?;
-    let exact = format!("{REPOSITORY}@{digest}");
+    let exact = format!("{repository}@{digest}");
     signature(
+        board,
         &runner.run(&[COSIGN, "verify", "--key", KEY, &exact])?,
         &digest,
     )?;
@@ -426,13 +439,14 @@ pub fn select(
         FRESHNESS,
         &exact,
     ])?;
-    let expires = freshness(&fresh, &digest, &source, generation, now)?;
+    let expires = freshness(board, &fresh, &digest, &source, generation, now)?;
     for tag in [
         format!("{profile}-gen{generation}"),
         format!("{profile}-{source}"),
     ] {
-        let tagged = format!("{REPOSITORY}:{tag}");
+        let tagged = format!("{repository}:{tag}");
         signature(
+            board,
             &runner.run(&[COSIGN, "verify", "--key", KEY, &tagged])?,
             &digest,
         )?;
