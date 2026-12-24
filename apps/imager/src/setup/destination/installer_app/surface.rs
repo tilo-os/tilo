@@ -710,18 +710,11 @@ impl InstallerApp {
                 "installer-review-erase",
                 &[("device", ArgValue::Text(device.to_owned()))],
             ),
-            (Some(device), false) => t_args(
+            (Some(target), false) => t_args(
                 "installer-review-alongside",
                 &[
-                    (
-                        "impact",
-                        ArgValue::Text(alongside_install_impact(
-                            self.uses_guided_alongside(),
-                            device,
-                        )),
-                    ),
-                    ("boot", ArgValue::Text(self.alongside_boot_guidance())),
-                    ("files", ArgValue::Text(t(ALONGSIDE_FILES_GUIDANCE))),
+                    ("guidance", ArgValue::Text(self.review_guidance())),
+                    ("target", ArgValue::Text(target.to_owned())),
                 ],
             ),
             (None, _) => t("installer-item-review-no-target"),

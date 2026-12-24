@@ -25,8 +25,8 @@ use crate::setup::hardware_text::{
 };
 use crate::setup::strings::{t, t_args};
 use hardware_report::{
-    Applicability, ComponentKind, ComponentSupport, ReportSource, SupportReport as HardwareReport,
-    SupportState,
+    Applicability, ComponentKind, ComponentSupport, ReportSource, SupportReason,
+    SupportReport as HardwareReport, SupportState,
 };
 use tilo_ui_base::a11y::Politeness;
 use tilo_ui_base::icons::Icon;
@@ -168,16 +168,44 @@ pub(crate) fn review_sections(
     state: &ui::widget::DisclosureState,
     placement: Placement,
 ) -> Vec<Box<dyn Widget>> {
-    let mut sections = findings(report, placement);
+    // A driver in the running system is useful evidence, but it does not
+    // verify the release. Name these components together before confirmation.
+    let components = attention_components(report);
+    let (observations, warnings): (Vec<_>, Vec<_>) = components
+        .iter()
+        .copied()
+        .partition(|component| routine_observation(component));
+    let mut sections: Vec<Box<dyn Widget>> = Vec::new();
     let mut details = layout::stack().push(Box::new(identity_section(report, placement)));
+    if observations.is_empty() {
+        sections.push(Box::new(summary_section(report, placement)));
+    } else {
+        let names = observations
+            .iter()
+            .map(|c| component_title(c.kind))
+            .collect::<Vec<_>>();
+        let summary = t_args(
+            "installer-hardware-review-unverified",
+            &[("components", tilo_ui_base::format::list(&names).into())],
+        );
+        sections.push(Box::new(
+            Text::new(&summary)
+                .with_id("setup.hardware.summary")
+                .with_live(Politeness::Polite),
+        ));
+    }
+    // Keep the reason and suggested fix visible. Driver names and other
+    // technical evidence stay together in the expandable report.
+    for warning in warnings {
+        sections.push(Box::new(attention_row(warning, true)));
+    }
+    if let Some(section) = attention_section(components) {
+        details = details.push(Box::new(section));
+    }
     for section in inventory(report) {
         details = details.push(section);
     }
-    let title = if placement == Placement::ThisComputer {
-        t("installer-preview-target-report-heading")
-    } else {
-        t("installer-hardware-this-computer")
-    };
+    let title = t("installer-preview-target-report-heading");
     let mut row = ui::widget::DisclosureRow::new(title, Box::new(details))
         .icon(Icon::Monitor)
         .with_id("installer.review.hardware")
@@ -196,7 +224,7 @@ fn findings(report: &HardwareReport, placement: Placement) -> Vec<Box<dyn Widget
     if !report.components.is_empty() || report.identity.source == ReportSource::DeclaredModel {
         sections.push(Box::new(summary_section(report, placement)));
     }
-    if let Some(section) = attention_section(report) {
+    if let Some(section) = attention_section(attention_components(report)) {
         sections.push(Box::new(section));
     }
     sections
@@ -355,22 +383,36 @@ fn summary_section(report: &HardwareReport, placement: Placement) -> Section {
     )])
 }
 
-fn attention_section(report: &HardwareReport) -> Option<Section> {
-    let components = sorted(
-        report
-            .components
-            .iter()
-            .filter(|component| attention(component))
-            .collect(),
-    );
+fn routine_observation(component: &ComponentSupport) -> bool {
+    component.present
+        && component.state == SupportState::Unverified
+        && component.applicability == Applicability::ObservationOnly
+        && component.remedy.is_none()
+        && matches!(
+            component.reason,
+            SupportReason::DriverBound { .. }
+                | SupportReason::Uefi { .. }
+                | SupportReason::StartsHere { .. }
+                | SupportReason::DisplaysActive { .. }
+                | SupportReason::InputDevices { .. }
+                | SupportReason::AcOnly
+                | SupportReason::Battery { .. }
+        )
+}
+
+fn attention_components(report: &HardwareReport) -> Vec<&ComponentSupport> {
+    sorted(report.components.iter().filter(|c| attention(c)).collect())
+}
+
+fn attention_section(components: Vec<&ComponentSupport>) -> Option<Section> {
     if components.is_empty() {
         return None;
     }
+    let count = components.len();
     let rows = components
         .into_iter()
-        .map(|component| Box::new(attention_row(component)) as Box<dyn Widget>)
+        .map(|component| Box::new(attention_row(component, false)) as Box<dyn Widget>)
         .collect::<Vec<_>>();
-    let count = rows.len();
     Some(
         Section::new(rows).with_header(
             SectionHeader::heading(t("installer-hardware-needs-attention")).count(count),
@@ -378,14 +420,29 @@ fn attention_section(report: &HardwareReport) -> Option<Section> {
     )
 }
 
-fn attention_row(component: &ComponentSupport) -> Column {
-    let mut row = ListRow::new(
-        format!("setup.hardware.{}", component.kind.key()),
-        component_title(component.kind),
-    )
-    .icon(component_icon(component.kind))
-    .secondary(reason_text(component))
-    .two_line_secondary();
+fn attention_row(component: &ComponentSupport, review: bool) -> Column {
+    let kind = component.kind;
+    let prefix = if review {
+        "setup.hardware.review"
+    } else {
+        "setup.hardware"
+    };
+    let id = format!("{prefix}.{}", kind.key());
+    let mut title = component_title(kind);
+    if review {
+        title = t_args(
+            "installer-hardware-review-status",
+            &[
+                ("component", title.into()),
+                ("status", state_label(component.state).into()),
+            ],
+        );
+    }
+    let mut row = ListRow::new(&id, title)
+        .icon(component_icon(kind))
+        .two_line_title()
+        .secondary(reason_text(component))
+        .two_line_secondary();
     if !component.name.is_empty() {
         row = row.tooltip(component.name.clone());
     }
@@ -396,7 +453,7 @@ fn attention_row(component: &ComponentSupport) -> Column {
         SupportState::Supported => row,
     };
     let mut content = layout::related().push(Box::new(row));
-    if !component.evidence.is_empty() {
+    if !review {
         for (index, evidence) in component.evidence.iter().enumerate() {
             content = content.push(Box::new(
                 Text::new(&evidence_text(evidence))
@@ -414,12 +471,10 @@ fn attention_row(component: &ComponentSupport) -> Column {
         content = content.push(Box::new(
             Text::new(&remedy_text(component.kind, remedy))
                 .with_role(TextRole::Caption)
-                .with_id(format!("setup.hardware.{}.remedy", component.kind.key())),
+                .with_id(format!("{id}.remedy")),
         ));
     }
-    if component.applicability != Applicability::ReleaseVerified
-        && component.state != SupportState::Supported
-    {
+    if !review && component.applicability != Applicability::ReleaseVerified {
         content = content.push(Box::new(
             Text::new(&t("installer-hardware-scope-observation"))
                 .with_role(TextRole::Caption)
@@ -494,10 +549,8 @@ fn not_detected_section(report: &HardwareReport) -> Option<Section> {
 }
 
 fn attention(component: &ComponentSupport) -> bool {
-    component.state != SupportState::Supported
-        && (component.present
-            || component.state == SupportState::Unsupported
-            || component.kind.critical())
+    component.needs_attention()
+        || (component.kind.critical() && component.state != SupportState::Supported)
 }
 
 fn accessible_component(component: &ComponentSupport) -> String {

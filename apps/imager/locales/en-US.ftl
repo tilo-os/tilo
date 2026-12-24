@@ -403,6 +403,10 @@ installer-hardware-summary-declared = A model name does not show whether Tilo ru
 
 installer-hardware-summary-imported-check = The installer on that computer checks startup, disk changes and protection again before acting.
 
+installer-hardware-review-status = { $component } · { $status }
+
+installer-hardware-review-unverified = Not yet verified for this release — { $components }.
+
 installer-hardware-summary-observation = These devices are what the running system uses. The selected Tilo release has not been checked against them.
 
 installer-hardware-scope-observation = Observed in the running system, not checked against the Tilo release.
@@ -1034,9 +1038,9 @@ installer-failed = Installation failed
 installer-boot-shortcuts = Tilo can add menu shortcuts for unambiguous loaders on the shared EFI partition. If Linux is not listed, use the computer's firmware boot picker. Loaders on other EFI partitions may not be listed.
 installer-boot-order = To choose Tilo or your existing system, open this computer's firmware boot picker. The installer preserved its previous default.
 installer-installed = Tilo is installed
-installer-recovery-key-note = A recovery key is shown during install. It is your only backup if the TPM is reset or fails, so save it somewhere safe.
+installer-recovery-key-note = Save the recovery key when it appears during installation. Keep it somewhere safe outside this computer.
 installer-image-note = Tilo installs from this medium and checks for signed updates online after first boot.
-installer-review = Review your choices
+installer-review-keep = Install Tilo alongside your system
 installer-filesystem-recommended = Recommended for Tilo
 installer-filesystem = Filesystem
 installer-time-zone-pick = Pick from the list, or start typing to filter (IANA name, e.g. Europe/Amsterdam or UTC).
@@ -1090,6 +1094,8 @@ installer-property-filesystem = Filesystem
 installer-property-existing-files = Existing files
 installer-property-choose-os = Choose an OS
 installer-property-tilo-boot = Format for Tilo boot
+installer-review-alongside-settings = Startup, files and system settings
+
 installer-review-settings = System settings
 installer-review-formats-enabled = Install once the new system is online
 installer-review-formats-deferred = Later in Settings under Updates
@@ -1102,7 +1108,7 @@ installer-property-installer-space = Installer space
 installer-disk-holds-installer = Also holds the running installer and your existing { $host } system. { $host } stays untouched.
 installer-property-this-disk = This disk
 installer-property-storage = Tilo storage
-installer-property-method = Install method
+installer-review-erase-disk = Erase disk and install Tilo
 installer-property-disk = Disk
 installer-type-to-confirm = Type { $expected } to confirm the { $operation }
 installer-install-alongside = Install Tilo alongside { $host }
@@ -1274,9 +1280,9 @@ installer-security-key-off = No security key
 installer-security-key-enroll = Enroll security key
 installer-method-erase = Erase disk
 installer-method-alongside = Install alongside
-installer-alongside-change-guided = Three new Tilo partitions (EFI, boot, and encrypted root) will be created and formatted only in the reviewed unallocated space on { $device }. Existing OS partitions are preserved.
-installer-alongside-change-prepared = Only the prepared Tilo boot and root partitions on { $device } will be formatted. The existing EFI partition and other OS partitions are preserved.
-installer-alongside-change-note = { $change } Firmware/Secure Boot changes can still trigger a Windows BitLocker recovery prompt; save that recovery key before continuing.
+installer-alongside-change-guided = Tilo will create and format three partitions (EFI, boot and encrypted root) only in unallocated space on { $device }. Your existing systems stay intact.
+installer-alongside-change-prepared = Tilo will format only the prepared boot and root partitions on { $device }. The EFI partition and other systems stay intact.
+installer-alongside-change-note = Using Windows? Save your BitLocker recovery key first. Firmware or Secure Boot changes can trigger a recovery prompt.
 installer-state-idle = Waiting
 installer-state-running = Installing
 installer-state-done = Installed
@@ -1310,7 +1316,7 @@ installer-item-storage-erase = Erase the selected disk
 installer-item-review = Review and install
 installer-item-review-no-target = Select a destination first.
 installer-review-erase = This erases { $device } and all data on it, then installs Tilo. Destructive: type the device name as the confirmation phrase.
-installer-review-alongside = { $impact } { $boot } { $files } Destructive: type the confirmation phrase.
+installer-review-alongside = { $guidance } Type { $target } to confirm these disk changes.
 installer-detail-step = Step { $number } of { $count }: { $step }
 installer-status-type-confirmation = Type { $phrase } exactly to confirm formatting it.
 imager-phase-verifying = Verifying

@@ -145,6 +145,16 @@ fn has_test_id(widget: &dyn Widget, id: &str) -> bool {
     find_test_id(widget, id).is_some()
 }
 
+fn expand_review_settings(app: &mut InstallerApp) {
+    perform(
+        app,
+        &mut AutoCommit::new(),
+        "installer.review.settings",
+        &tilo_ui_base::a11y::Action::Expand,
+    );
+    let _ = build(app);
+}
+
 fn build(app: &mut InstallerApp) -> (TaffyTree<()>, NodeId) {
     let theme = Theme::dark();
     let mut taffy: TaffyTree<()> = TaffyTree::new();
@@ -599,6 +609,7 @@ tilo_test_env::scenario! {
             app.step = Step::Review;
             let _ = build(&mut app);
             assert!(find_accessible(&app, &capacity).is_some());
+            expand_review_settings(&mut app);
             assert!(
                 find_accessible(&app, &crate::setup::strings::t(ALONGSIDE_BOOT_GUIDANCE)).is_some()
             );
@@ -626,19 +637,13 @@ tilo_test_env::scenario! {
     {
         {
             let guided = alongside_install_impact(true, "/dev/nvme0n1");
-            assert!(guided.contains("Three new Tilo partitions (EFI, boot, and encrypted root)"));
-            assert!(
-                guided.contains("created and formatted only in the reviewed unallocated space")
-            );
-            assert!(guided.contains("BitLocker recovery prompt"));
+            assert!(guided.contains("only in unallocated space on /dev/nvme0n1"));
+            assert!(guided.contains("BitLocker recovery key"));
 
             let prepared = alongside_install_impact(false, "/dev/nvme0n1");
-            assert!(prepared.contains("prepared Tilo boot and root partitions"));
-            assert!(prepared.contains("will be formatted"));
-            assert!(
-                prepared.contains("existing EFI partition and other OS partitions are preserved")
-            );
-            assert!(prepared.contains("BitLocker recovery prompt"));
+            assert!(prepared.contains("format only the prepared boot and root partitions"));
+            assert!(prepared.contains("EFI partition and other systems stay intact"));
+            assert!(prepared.contains("BitLocker recovery key"));
             assert_eq!(
                 alongside_confirmation_operation(false),
                 "Tilo boot and root format"
@@ -655,6 +660,7 @@ tilo_test_env::scenario! {
             app.step = Step::Review;
             assert!(app.uses_guided_alongside());
             let _ = build(&mut app);
+            expand_review_settings(&mut app);
             assert!(find_accessible(&app, &CATALOG.t(ALONGSIDE_BOOT_GUIDANCE)).is_some());
             assert!(find_accessible(&app, &CATALOG.t("installer-review-shared-efi")).is_none());
 
@@ -705,9 +711,19 @@ tilo_test_env::scenario! {
             );
             app.step = Step::Review;
             let _ = build(&mut app);
+            expand_review_settings(&mut app);
             assert!(
                 find_accessible(&app, &CATALOG.t("installer-review-shared-efi")).is_some()
             );
+            let session = app.published()[0].clone().into_resource();
+            let review = session.children.iter()
+                .find(|row| row.id.0 == crate::setup::destination::effects::REVIEW)
+                .expect("review row");
+            let description = review.actions.iter().find(|action| action.id == "begin")
+                .and_then(|action| action.description.as_deref()).expect("begin description");
+            assert!(description.contains("on /dev/sda."), "{description}");
+            assert!(description.contains("Type /dev/sda3"), "{description}");
+
             assert!(
                 find_accessible(&app, &crate::setup::strings::t(ALONGSIDE_FILES_GUIDANCE))
                     .is_some()
@@ -1598,7 +1614,7 @@ tilo_test_env::scenario! {
             *app.password.lock().unwrap() = "correct horse battery staple".to_string();
             let _ = build(&mut app);
             assert!(find_test_id(&app, "setup.hardware.summary").is_some());
-            assert!(find_test_id(&app, "setup.hardware.storage").is_some());
+            assert!(find_test_id(&app, "setup.hardware.review.storage").is_some());
             assert!(find_test_id(&app, "setup.hardware.model").is_none());
             perform(
                 &mut app,
@@ -2065,12 +2081,10 @@ fn review_distinguishes_prepared_partitions_from_free_space() {
         for (name, theme, width) in [
             ("dark", Theme::dark(), 1280),
             ("light", Theme::light(), 480),
+            ("dark", Theme::dark(), 320),
         ] {
-            let mut report = sample_support_report();
-            report
-                .components
-                .retain(|component| component.state == hardware_report::SupportState::Supported);
-            let mut app = InstallerApp::with_disks(Disk::samples()).with_hardware_for_test(report);
+            let mut app = InstallerApp::with_disks(Disk::samples())
+                .with_hardware_for_test(sample_support_report());
             app.shot_alongside_review();
             app.selected_disk = Some(disk);
             let mut host = TestHost::run(Store::in_memory(), Box::new(app), (width, 800));
@@ -2079,6 +2093,11 @@ fn review_distinguishes_prepared_partitions_from_free_space() {
             host.with_widget::<InstallerApp, _>(|app| {
                 assert!(find_test_id(app, "installer.review.hardware").is_some());
                 assert!(find_test_id(app, "setup.hardware.kernel").is_none());
+                // Keep the Wi-Fi limitation visible. The firmware reading
+                // is an observation and belongs with the full report.
+                assert!(find_test_id(app, "setup.hardware.review.wifi").is_some());
+                assert!(find_test_id(app, "setup.hardware.boot.evidence.0").is_none());
+                assert!(find_test_id(app, "setup.hardware.wifi.evidence.0").is_none());
                 let disk = app.selected_disk_ref().unwrap();
                 if mode == "prepared" {
                     for part in [
@@ -2105,11 +2124,31 @@ fn review_distinguishes_prepared_partitions_from_free_space() {
                 );
             }
             host.harness()
+                .click_named("installer.review.hardware")
+                .unwrap();
+            host.settle();
+            host.with_widget::<InstallerApp, _>(|app| {
+                assert!(find_test_id(app, "setup.hardware.boot.evidence.0").is_some());
+                assert!(find_test_id(app, "setup.hardware.wifi.evidence.0").is_some());
+                assert!(find_test_id(app, "setup.hardware.kernel").is_some());
+            })
+            .expect("expanded hardware report");
+            host.harness()
+                .click_named("installer.review.hardware")
+                .unwrap();
+            host.settle();
+            host.harness()
                 .click_named("installer.review.settings")
                 .unwrap();
             host.settle();
             host.with_widget::<InstallerApp, _>(|app| {
-                assert!(find_accessible(app, &CATALOG.t("installer-property-keyboard")).is_some());
+                for label in [
+                    "installer-property-keyboard",
+                    "installer-property-choose-os",
+                    "installer-property-existing-files",
+                ] {
+                    assert!(find_accessible(app, &CATALOG.t(label)).is_some());
+                }
             })
             .expect("expanded settings");
         }
