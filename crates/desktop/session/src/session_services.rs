@@ -795,12 +795,17 @@ impl Host {
                 reason: "this action is for people only; ask the person to run it".to_owned(),
             }));
         }
-        // The session's own steps run on the loop, where the layout and the windows are. A step
-        // its own API publishes nothing of is a host step's — the person's own tilolang line,
-        // which the daemon hosts — and goes to the broker, which starts it,
-        // stops it when the person cancels, and answers when it ends.
-        if person && ((own && self.placed(&request).is_some()) || self.state.is_none()) {
-            return self.invoke_person_step(caller, request);
+        // The shell claims window addresses even after a close. Let it explain a stale
+        // action to the person, just as it does if the window closes during dispatch.
+        // Host steps such as running a tilolang line still go to the device's broker.
+        if person {
+            let window =
+                tilo_session_core::desktop::window::resource_tab(&request.target.address.resource);
+            if self.state.is_none()
+                || (own && (window.is_some() || self.placed(&request).is_some()))
+            {
+                return self.invoke_person_step(caller, request);
+            }
         }
         // An agent's read of the session's own actions needs no turn and no durably signed
         // admission: it changes nothing, and the catalogue already held it to the caller's
