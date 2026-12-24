@@ -234,6 +234,7 @@ PY
 }
 
 # --- 1. inputs: bundle and a test imager that knows it ---------------------------
+cycle_step verify-inputs
 phase=inputs
 "$vm" init-cycle
 if [ -n "$installer_disk" ]; then
@@ -322,6 +323,7 @@ rm -f -- "$cycle_dir/seed.raw"
 
 # First boot only carries the NoCloud seed; every later boot has exactly one
 # disk, so firmware auto-created entries cannot differ between snapshots.
+cycle_step seed-retained
 "$vm" boot --disk "$retained" --serial "$disk_serial" --attach "$cycle_dir/seed.qcow2" --2d --no-tpm
 wait_stopped "${TILO_INTERNAL_CYCLE_FIRSTBOOT_SECONDS:-1200}" \
   || die "retained Fedora did not finish cloud-init and power off"
@@ -335,7 +337,9 @@ phase=retained
 # development proof port on that boot only, never on the installed system.
 [[ $scenario == round-trip ]] || proof=()
 "$vm" boot --disk "$retained" --serial "$disk_serial" "$display_arg" --no-tpm "${proof[@]}"
+cycle_step wait-for-ssh
 wait_ssh 180 || die "retained Fedora did not accept SSH"
+cycle_step baseline
 guest "test -e /var/lib/tilo-cycle-root-grown && test -e /var/lib/tilo-cycle-gpt-ready" \
   || die "Fedora did not finish preparing its root and partition table"
 guest "command -v efibootmgr >/dev/null" || die "the retained Fedora lacks efibootmgr"
@@ -350,10 +354,12 @@ need=$(( $(stat -c %s "$imager") + $(stat -c %s "$esp_image") + $(stat -c %s "$r
 avail="$(guest "df -B1 --output=avail $guest_dir | tail -n 1" | tr -d '[:space:]')"
 [ "$avail" -ge "$need" ] || die "retained root has $avail bytes free, the bundle needs $need"
 guest "install -d -m 0755 $guest_dir/bundle"
+cycle_step copy-installer
 guest_copy "$imager" "$guest_dir/imager"
 guest_copy "$manifest" "$guest_dir/bundle/"
 guest_copy "$esp_image" "$guest_dir/bundle/"
 guest_copy "$root_image" "$guest_dir/bundle/"
+cycle_step verify-copy
 guest "cd $guest_dir && sha256sum imager bundle/*" > "$evidence/03-copied.sha256"
 ( cd "$(dirname "$imager")" && sha256sum "$(basename "$imager")" | awk '{print $1}' ) \
   | grep -Fxq "$(awk '$2 == "imager" {print $1}' "$evidence/03-copied.sha256")" \
@@ -395,9 +401,12 @@ run_helper() {
 }
 stage() {
   phase=stage
+  cycle_step prepare-staging
   request 04-request || die "staging request refused (see evidence/04-request-summary.json)"
+  cycle_step write-staging
   run_helper 04-request 04-progress || die "staging helper failed (see evidence/04-progress.jsonl)"
   [ "$(helper_outcome "$evidence/04-progress.jsonl")" = ok ] || die "staging helper did not report ok"
+  cycle_step verify-staging
   collect 04-staged
   check 04-check-staged check-staged --baseline "$evidence/02-baseline.json" \
     --staged "$evidence/04-staged.json" --summary "$evidence/04-request-summary.json"
@@ -485,6 +494,7 @@ check_visible_allocation() {
 # --- 5. firmware BootNext -> staged live installer -------------------------------
 copy_serial fedora-staging
 phase=installer
+cycle_step boot-installer
 guest "sudo systemctl reboot" >/dev/null 2>&1 || true
 console="$("$vm" console)"
 ic() { python3 "$dev_dir/installer-console.py" --socket "$console" "$@"; }
@@ -563,6 +573,7 @@ finish_installed() {
 }
 
 phase=target
+cycle_step boot-target
 boot_installed
 # The first boot consumes greetd's one-time session, as on USB media.
 if ! wait_screen 09-target-backup 'Back[[:space:]]+up[[:space:]]+your[[:space:]]+Tilo[[:space:]]+identity' 24 3 "$TILO_PASS" stop-at-view-error; then
@@ -604,6 +615,7 @@ grep -qx 'cycle-tilo' <<< "$console_result" || die "the installed system did not
 
 # --- 7. cold boot without BootNext -> retained Fedora ---------------------------
 phase=retained-final
+cycle_step check-retained-boot
 "$vm" boot --disk "$retained" --serial "$disk_serial" --2d --no-tpm
 wait_ssh 180 || die "the retained Fedora did not boot after the round trip"
 collect 12-final
