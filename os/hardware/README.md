@@ -26,10 +26,15 @@ Check the exact model and revision before choosing any disk.
 
 ## Write a downloaded test image
 
-Choose the exact model and board revision first. Check the downloaded
-`.img.zst` against its published SHA-256 before opening it. Stop if the
-checksum differs. These are development disks. Keep your original boot
-media and use a spare card or external drive you can erase.
+Use a spare card or external drive you can erase. Keep your original
+boot media intact. Choose the exact model and board revision, then
+check the downloaded `.img.zst` before writing it.
+
+In the online guide, select the image to check it on this computer.
+If the checksum differs, stop. The publisher may have updated the disk.
+Download `SHA256SUMS` from the guide and select **Choose checksum file**
+on the same page. The guide can check the new list without reading the
+whole image again. If it still differs, discard the download.
 
 With Imager built from this checkout, you can skip the separate unpacking
 step in the examples below. From the repository root on Linux, run
@@ -48,7 +53,7 @@ If you already checked the download, choose **Browse** and open just
 the image. Imager recognizes Zstandard even if the download lost
 its `.zst` suffix. It unpacks a temporary copy on this computer before
 you choose a drive. Allow up to 16 GiB for a board image or 64 GiB for a
-laptop image. Cancelling here leaves the drive untouched.
+Mac or laptop image. Cancelling here leaves the drive untouched.
 
 Check the expanded size, drive model and capacity before confirming.
 If you change the image, choose the destination again.
@@ -151,8 +156,8 @@ The two M3 Max variants of each size require different disks. Check the
 
 | Mac Studio | Model Identifier | SoC | Board |
 | --- | --- | --- | --- |
-| M3 Ultra | Mac15,14 | t6032 | j575d |
-| M4 Max | Mac16,9 | t6041 | j575c |
+| M3 Ultra | [Mac15,14](https://tilo.so/docs/install/#disk=apple-j575d) | t6032 | j575d |
+| M4 Max | [Mac16,9](https://tilo.so/docs/install/#disk=apple-j575c) | t6041 | j575c |
 
 For hardware testing, connect the external disk directly to a rear USB-A
 port. The [M3 Ultra](https://github.com/AsahiLinux/linux/blob/bd1986180244329d2041ba4b4c46e7bed4fe2c06/arch/arm64/boot/dts/apple/t6032-j575d.dts)
