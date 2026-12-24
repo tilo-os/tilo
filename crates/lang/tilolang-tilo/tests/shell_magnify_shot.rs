@@ -1354,13 +1354,16 @@ fn hovering_a_fixed_taskbar_lifts_only_the_artwork() {
             })
             .expect("the Files shortcut");
         let middle = usize_of_f64(f64::midpoint(files.x0, files.x1));
+        // Track the opaque folder flap inside the tile. Its antialiased outer
+        // edge blends with the hover plate even when motion is disabled.
         let top = |pixels: &[u8]| {
-            (usize_of_f64(files.y0)..usize_of_f64(files.y1))
+            let inset = (files.y1 - files.y0) * 0.25;
+            (usize_of_f64(files.y0 + inset)..usize_of_f64(files.y1 - inset))
                 .find(|y| {
                     let i = (y * 1280 + middle) * 4;
-                    pixels[i + 2].saturating_sub(pixels[i]) > 80
+                    pixels[i..i + 3].iter().all(|channel| *channel > 220)
                 })
-                .expect("the blue folder")
+                .expect("the white folder flap")
         };
         let before = top(&shell.harness.render_rgba());
         shell.harness.hover_at(
