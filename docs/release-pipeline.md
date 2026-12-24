@@ -398,9 +398,9 @@ t test --rev HEAD --detach \
   os-release-{rehearsal,reproduce}-{lenovo-83ed,lenovo-21n1-lcd,lenovo-21n1-oled,dell-xps13-9345}
 ```
 
-Use `t follow --phases RUN_ID` with the returned ID. One run shares the
-independent ARM64 browser build across the five ARM64 images. Separate
-runs repeat that uncached build. For one laptop, name just its two checks.
+Use `t follow --phases RUN_ID` with the returned ID. All five ARM64 images
+share the independent browser build. For one laptop, name just its two
+checks. Later runs can reuse that build while its inputs stay the same.
 The board rehearsals verify assembly and packaging. Boot, display and
 recovery still need testing on each physical model.
 
