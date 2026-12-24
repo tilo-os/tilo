@@ -13,6 +13,18 @@ use crate::theme::Theme;
 use crate::tokens::{Colors, Shadow};
 use tilo_lock::MutexRecover as _;
 
+/// Fill and digit ink for small counters over colourful app artwork.
+/// The same ink separates the counter from the tile in either appearance.
+pub fn tile_counter_colors(theme: &Theme, tone: Color) -> (Color, Color) {
+    let colors = &theme.tokens.colors;
+    if theme.colors_are_forced() {
+        return (colors.intent.accent, colors.intent.on_accent);
+    }
+    let ink = colors.media.ink;
+    let fill = colors.ink_on(ink, tone, crate::tokens::colors::SMALL_TEXT_MIN_CONTRAST);
+    (fill, ink)
+}
+
 /// Shared quiet drag affordance for a detachable soft surface.
 pub fn floating_drag_grip(scene: &mut Scene, transform: Affine, rect: Rect, color: Color) {
     let grip = Rect::new(

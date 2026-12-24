@@ -2369,9 +2369,19 @@ html, body {
 }
 .w-btn:is(.plain,.secondary):active:not(:disabled) { background: var(--tilo-pressed, var(--tilo-selected)); }
 .w-btn.tile { position: relative; border-radius: 25%; }
+/* A count sits directly on colourful artwork. Use the native tile ink
+   for both the digits and their rim, including in the desktop editor. */
+@media (forced-colors: none) {
+  :is(.w-btn.tile, .w-icon.app-tile) > .w-badge:is(.tone-accent, .tone-warning) {
+    background: var(--tilo-tile-count, var(--tilo-accent));
+    color: var(--tilo-tile-digits, var(--tilo-on-accent));
+    --count-rim: currentColor;
+    &.tone-warning { background: var(--tilo-tile-alert, var(--tilo-warning)); }
+  }
+}
 .w-btn.tile :is(.w-badge, .w-dot) {
   position: absolute; inset-inline-end: -3px; top: -3px;
-  box-shadow: 0 0 0 1.5px var(--tilo-raised);
+  box-shadow: 0 0 0 1.5px var(--count-rim, var(--tilo-raised));
 }
 .w-btn.tile .w-badge, .w-edge-cell .w-badge, .w-icon.app-tile > .w-badge {
   box-sizing: border-box; min-width: 16px; height: 16px; padding: 0 3px;
@@ -2383,8 +2393,9 @@ html, body {
    declare a shared scale, and a full taskbar can reach 200% too. */
 .w-magnify.tiled > .w-btn.tile > :is(.w-badge, .w-dot) {
   inset-block-start: -2px; inset-inline-end: -2px;
-  transform-origin: 85% 15%;
-  &:dir(rtl) { transform-origin: 15% 15%; }
+  /* Keep the outside edge fixed when 9 becomes 10 or 99+. */
+  transform-origin: calc(100% - 2px) 2px;
+  &:dir(rtl) { transform-origin: 2px 2px; }
   &.w-dot { transform-origin: center; }
   --badge-scale: calc(min(1, 1.125 / var(--edge-zoom, 1)) / (1 + var(--dock-lift, 0)));
   transform: scale(var(--badge-scale));
@@ -8787,7 +8798,7 @@ dialog.w-emoji-pane {
   & > :is(.w-badge, .w-dot) {
     position: absolute; pointer-events: none;
     inset-block-start: 0; inset-inline-end: 0;
-    box-shadow: 0 0 0 1.5px var(--tilo-raised);
+    box-shadow: 0 0 0 1.5px var(--count-rim, var(--tilo-raised));
   }
   &:not(.app-tile) > :is(.w-badge, .w-dot) {
     translate: 50% -50%;
@@ -9981,7 +9992,7 @@ dialog.w-emoji-pane {
   & .w-edge-cell > .w-icon {
     position: relative; flex: none; display: grid; place-items: center;
     width: var(--tile-size); height: var(--tile-size);
-    & > :is(.w-badge,.w-dot) { position: absolute; inset-inline-end: -2px; top: -2px; box-shadow: 0 0 0 1.5px var(--tilo-raised); }
+    & > :is(.w-badge,.w-dot) { position: absolute; inset-inline-end: -2px; top: -2px; box-shadow: 0 0 0 1.5px var(--count-rim, var(--tilo-raised)); }
   }
 }
 @media (prefers-reduced-motion: no-preference) {

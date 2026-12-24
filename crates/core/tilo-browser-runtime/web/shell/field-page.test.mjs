@@ -4885,7 +4885,12 @@ test('doubled taskbars and side docks keep unread marks on the outer corner as i
         const x = dir === 'rtl' ? r.left + r.width / 2 - face.left : face.right - r.right + r.width / 2;
         return {height:r.height, x, y:r.top + r.height / 2 - face.top, side:face.width};
       };
-      const count = measure();
+      const wide = mark.getBoundingClientRect();
+      mark.textContent = '9';
+      const single = mark.getBoundingClientRect();
+      const drift = dir === 'rtl' ? single.left - wide.left : single.right - wide.right;
+      mark.textContent = '99+';
+      const count = {...measure(), drift};
       mark.className = 'w-dot';
       mark.textContent = '';
       return [count, measure()];
@@ -4896,6 +4901,7 @@ test('doubled taskbars and side docks keep unread marks on the outer corner as i
     for (const dir of ['ltr','rtl']) {
       const [count, dot] = await tab.evaluate('checkMarks('+vertical+',"'+edge+'","'+dir+'",true)');
       assert.ok(Math.abs(count.height - 18) < .1 && Math.abs(dot.height - 11.25) < .1);
+      assert.ok(Math.abs(count.drift) < .05, JSON.stringify({edge,dir,count}));
       for (const mark of [count, dot]) {
         assert.ok(mark.x > 0 && mark.x < mark.side / 4 && mark.y > 0 && mark.y < mark.side / 4,
           JSON.stringify({edge,dir,mark}));
@@ -4910,6 +4916,7 @@ test('doubled taskbars and side docks keep unread marks on the outer corner as i
   await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:point.x,y:point.y});
   await settledDock(tab, false);
   const [count, dot] = await tab.evaluate("checkMarks(false,'bottom','ltr',false)");
+  assert.ok(Math.abs(count.drift) < .05, JSON.stringify(count));
   assert.ok(count.side > point.side * 1.2 && Math.abs(count.height - 18) < .1);
   assert.ok(dot.x > dot.height / 2 && dot.y > dot.height / 2, JSON.stringify(dot));
 });

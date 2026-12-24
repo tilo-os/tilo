@@ -485,12 +485,17 @@ pub fn theme_css(theme: &Theme) -> String {
         rgba(colors.surfaces.material),
         colors.surfaces.material_blur_px,
     );
+    let (count, digits) = crate::surface::tile_counter_colors(theme, colors.intent.accent);
+    let (alert, _) = crate::surface::tile_counter_colors(theme, colors.semantic.warning);
     let media = format!(
-        "--tilo-media-ground:{};--tilo-media-ink:{};--tilo-media-guide:{};--tilo-media-sheen:{};",
+        "--tilo-media-ground:{};--tilo-media-ink:{};--tilo-media-guide:{};--tilo-media-sheen:{};--tilo-tile-count:{};--tilo-tile-alert:{};--tilo-tile-digits:{};",
         rgba(colors.media.scrim),
         rgba(colors.media.ink),
         rgba(colors.media.guide),
         rgba(colors.media.sheen()),
+        rgba(count),
+        rgba(alert),
+        rgba(digits),
     );
     let [close, minimize, zoom] = colors.window_lights.map(rgba);
     let semantic_props = format!(

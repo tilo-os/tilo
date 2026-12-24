@@ -698,11 +698,8 @@ impl CountBadge {
 
     fn tile_colors(&self, theme: &Theme) -> (vello::peniko::Color, vello::peniko::Color) {
         let colors = &theme.tokens.colors;
-        // Tile artwork stays colourful in either theme. Give the small digits
-        // and their separator the same light ink against a deeper tone.
-        if theme.colors_are_forced() {
-            (colors.intent.accent, colors.intent.on_accent)
-        } else if matches!(self.content, BadgeContent::Dot)
+        if !theme.colors_are_forced()
+            && matches!(self.content, BadgeContent::Dot)
             && matches!(self.style, ChipStyle::Tinted(_))
         {
             // An attention dot has no digits. Keep the bright icon tone and
@@ -713,13 +710,7 @@ impl CountBadge {
                 ChipStyle::Tinted(tone) => tone.colour(theme),
                 _ => colors.intent.accent,
             };
-            let ink = colors.media.ink;
-            let fill = colors.ink_on(
-                ink,
-                tone,
-                tilo_ui_base::tokens::colors::SMALL_TEXT_MIN_CONTRAST,
-            );
-            (fill, ink)
+            tilo_ui_base::surface::tile_counter_colors(theme, tone)
         }
     }
 
