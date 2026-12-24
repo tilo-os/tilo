@@ -59,13 +59,18 @@ read -r run_id
 t outputs --run "$run_id" kernel-apple-16k-build --to ../apple-build
 ```
 
-This starts with the same pinned kernel source and ARM64 configuration.
+For a quick check after editing a profile, `t test kernel-apple-trees` builds
+the patched reference trees and checks the USB paths without compiling a
+kernel. Use the full boot check above to verify the packaged result.
+
+The full build starts with the same pinned kernel source and ARM64 configuration.
 The [Apple fragment](../kernel/config-fragments/apple-16k.config) selects
 16 KiB pages and adds `.apple16k` to the kernel release so modules stay
 separate. The test boots the packaged kernel in QEMU, checks the page size
 from userspace and exercises module signature enforcement. For each model below, the test checks the
 packaged reference tree’s board and SoC identifiers and looks for an enabled
-USB controller and PHY. It stages the profile, resolves the drivers requested
+USB controller and PHY or the Studio PCIe path described below. It stages
+the profile, resolves the drivers requested
 for the initramfs and verifies that the UKI builder selects no static device
 tree. Look for `TILO_KERNEL_PROFILE_OK` and the exact profile in the boot log.
 
@@ -129,7 +134,21 @@ boot or recovery.
 
 The two M3 Max variants of each size require different disks. Check the
 [exact Model Identifier](https://asahilinux.org/docs/hw/devices/device-list/).
-The pinned M3 Ultra tree lacks USB power delivery.
+
+### Mac Studio development profiles
+
+| Mac Studio | Model Identifier | SoC | Board |
+| --- | --- | --- | --- |
+| M3 Ultra | Mac15,14 | t6032 | j575d |
+| M4 Max | Mac16,9 | t6041 | j575c |
+
+For hardware testing, connect the external disk directly to a rear USB-A
+port. The [M3 Ultra](https://github.com/AsahiLinux/linux/blob/bd1986180244329d2041ba4b4c46e7bed4fe2c06/arch/arm64/boot/dts/apple/t6032-j575d.dts)
+and [M4 Max](https://github.com/AsahiLinux/linux/blob/bd1986180244329d2041ba4b4c46e7bed4fe2c06/arch/arm64/boot/dts/apple/t6041-j575c.dts)
+trees enable the xHCI controller on PCIe port 3. The check follows bus 4
+to its enabled DART memory mapper. Only a physical Mac can show whether
+the paired boot environment exposes that controller and Linux can mount
+the disk. USB-C boot is unverified.
 
 ### Base M4 development profiles
 
@@ -137,7 +156,7 @@ These six profiles use the [Asahi 7.3.10-1 reference trees](https://github.com/A
 to check the connections between the USB controller, PHY and SPMI power
 controller. The paired bootloader still needs to provide those connections
 on the actual Mac. The VM cannot test them or prove the internal keyboard,
-display or recovery works. There is no profile for M4 Pro or M4 Max.
+display or recovery works. M4 Pro Macs and M4 Max MacBook Pros still lack profiles.
 Do not substitute a profile for another Mac.
 
 | Mac | Model Identifier | SoC | Board |

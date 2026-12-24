@@ -580,6 +580,8 @@ APPLE_USB_MODELS = {
     "t6022": ("j180d", "j475d"),
     "t6030": ("j514s", "j516s"),
     "t6031": ("j514c", "j516c"),
+    "t6032": ("j575d",),
+    "t6041": ("j575c",),
     "t6034": ("j514m", "j516m"),
     "t8122": ("j433", "j434", "j504", "j613", "j615"),
     "t8132": ("j604", "j623", "j624", "j713", "j715", "j773g"),
@@ -619,7 +621,11 @@ def load_definition(name, directory=PROFILES_DIR):
             definition["boot_modules"].extend(["apple-dockchannel", "apple-rtkit-helper",
                                                "dockchannel-hid", "hid-magicmouse"])
         # The boot drive needs the power controller for this particular Mac.
-        if m3_spmi_laptop or soc == "t8132":
+        if soc in {"t6032", "t6041"}:
+            # Rear USB-A uses PCIe xHCI, independent of the Type-C ports.
+            for module in ("tps6598x", "phy-apple-atc", "dwc3-apple", "dwc3", "xhci-plat-hcd"):
+                definition["boot_modules"].remove(module)
+        elif m3_spmi_laptop or soc == "t8132":
             definition["boot_modules"].remove("tps6598x")
             definition["boot_modules"].extend(["spmi-apple-controller", "sn201202x"])
         # These Macs share a kernel and the firmware supplies the tree. Seal

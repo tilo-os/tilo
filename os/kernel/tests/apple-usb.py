@@ -28,6 +28,35 @@ def check_tree(tree: Path, board: str, soc: str) -> None:
             ["fdtget", "-t", "u", "-d", "", tree, path, key], text=True
         ).split()
 
+    def studio_port(bus, nodes):
+        # Both Studio trees put the rear USB-A xHCI controller on PCIe
+        # port 3, bus 4. The endpoint itself enumerates only on hardware.
+        darts = set()
+        for node in nodes:
+            if node.startswith("iommu@"):
+                path = f"/{bus}/{node}"
+                binding, state = properties(path)
+                if state == "okay" and "apple,t8110-dart" in binding.split():
+                    darts.update(cells(path, "phandle"))
+        for node in nodes:
+            if not node.startswith("pcie@"):
+                continue
+            bridge = f"/{bus}/{node}"
+            binding, state = properties(bridge)
+            if state != "okay" or "apple,t6020-pcie" not in binding.split():
+                continue
+            port = f"{bridge}/pci@3,0"
+            if properties(port)[1] != "okay" or cells(port, "bus-range") != ["4", "4"]:
+                continue
+            if cells(bridge, "iommu-map-mask") != [str(0xff00)]:
+                continue
+            mapping = cells(bridge, "iommu-map")
+            for offset in range(0, len(mapping), 4):
+                rid, target, stream, count = mapping[offset:offset + 4]
+                if rid == str(0x400) and target in darts and stream == count == "1":
+                    return True
+        return False
+
     def power_endpoints(bus, nodes):
         drivers = load_definition(f"apple-{board}")["boot_modules"]
         transport, binding = ("spmi", "apple,sn201202x") if "sn201202x" in drivers else ("i2c", "apple,cd321x")
@@ -53,6 +82,10 @@ def check_tree(tree: Path, board: str, soc: str) -> None:
         enabled = set()
         connected = set()
         nodes = children(f"/{bus}")
+        if board in {"j575d", "j575c"}:
+            if studio_port(bus, nodes):
+                return
+            continue
         powered = set(power_endpoints(bus, nodes)) if uses_t8122_phy else set()
         for node in nodes:
             if node.split("@")[0] not in ("usb", "phy"):
@@ -70,6 +103,8 @@ def check_tree(tree: Path, board: str, soc: str) -> None:
                 connected.update(cells(path, "phys")[::2])
         if enabled & connected:
             return
+    if board in {"j575d", "j575c"}:
+        raise SystemExit(f"{tree}: missing Studio USB-A PCIe port or its DART mapping")
     raise SystemExit(f"{tree}: no usable USB port with matching controller, PHY and power delivery")
 
 
