@@ -10754,9 +10754,9 @@ export function mountTilolangApp({
           const overlap = (edge - event.target.getBoundingClientRect().top) / viewport().scale + 4;
           if (overlap > 0) pane.scrollBy({top:-overlap, behavior:'instant'});
         };
-        // The browser lays out streamed text one line at a time. Follow
-        // small advances of the same reply without queuing a scroll for
-        // each token. A new message, reflow or keyboard resize pins at once.
+        // The browser lays out streamed text one line at a time.
+        // Follow a single incoming answer and its next lines as one motion.
+        // A history load, reflow or keyboard resize still pins at once.
         const win = doc.defaultView;
         const motion = win.matchMedia('(prefers-reduced-motion: no-preference)');
         const {follow, stop:stopGlide, rememberLine, restoreLine, viewport} = replyMotion(pane, motion, track);
@@ -10780,7 +10780,10 @@ export function mountTilolangApp({
           // Passing the unread marker can reveal its navigation row in
           // the middle of a line advance. Include that space in the glide.
           const unreadAppeared = height > h && jump?.dataset.show === 'unread' && height - h === jump.offsetHeight;
-          const same = previousReply === reply && width === w && (height === h || unreadAppeared);
+          const stable = width === w && (height === h || unreadAppeared);
+          const same = previousReply === reply && stable;
+          const incoming = stable && appendedReply(list, previousReply, reply) &&
+            reply.hasAttribute('data-agent');
           if (!state.pinned && w && width !== w && !activity) restoreLine();
           // A shorter pane (often the keyboard opening) can put the
           // selected step below the composer. Keep its output in view
@@ -10813,8 +10816,9 @@ export function mountTilolangApp({
           // The reader can scroll up after the frame's scroll events but
           // before this resize. Respect that movement even with motion off.
           // A shorter reply clamping the offset to its new end stays pinned.
-          if (same && from < state.pinTop - 1 && to > from + 1) return track();
-          follow(state, to, returning || (same && reply?.matches('.w-msg[data-agent]')), returning);
+          if ((same || incoming) && from < state.pinTop - 1 && to > from + 1) return track();
+          const advance = incoming ? !request : same && reply?.matches('.w-msg[data-agent]');
+          follow(state, to, returning || advance, returning);
         };
         const resize = new ResizeObserver(() => pin());
         state = {list, last, pinned: true, refresh, dispose() {
@@ -10861,8 +10865,12 @@ export function mountTilolangApp({
         // the current reply or a reader browsing earlier turns stays still.
         if (state.pinned && appendedReply(list, state.last, last) &&
             doc.defaultView.matchMedia('(prefers-reduced-motion: no-preference)').matches) {
-          last.animate([{opacity: 0.45, transform: 'translateY(5px)'}, {opacity: 1, transform: 'none'}],
-            {duration: 170, easing: 'cubic-bezier(.2,.8,.2,1)'});
+          // The moving transcript supplies the travel. Translating the last
+          // reply too can extend the scroll range until the animation ends.
+          const frames = last.hasAttribute('data-agent')
+            ? [{opacity:0.45}, {opacity:1}]
+            : [{opacity:0.45, transform:'translateY(5px)'}, {opacity:1, transform:'none'}];
+          last.animate(frames, {duration:170, easing:'cubic-bezier(.2,.8,.2,1)'});
         }
         state.last = last;
       }

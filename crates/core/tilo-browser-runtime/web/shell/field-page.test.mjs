@@ -13793,6 +13793,60 @@ test('a reader keeps the same words through a pane resize in both Assistant view
   }
 });
 
+test('an incoming Assistant answer glides into the transcript and respects a same-frame scroll', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  for (const reduced of [false, true]) {
+    await tab.send('Emulation.setEmulatedMedia', {
+      features:[{name:'prefers-reduced-motion', value:reduced ? 'reduce' : 'no-preference'}],
+    });
+    const result = await tab.evaluate(`(async () => {
+      const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+      const style = document.head.appendChild(document.createElement('style'));
+      style.textContent = ${JSON.stringify(css)};
+      let app;
+      await new Promise(onReady => app = mountTilolangApp({container:document.body,
+        appDir:'apps/tl/assistant', appId:'so.tilo.assistant', client:{onChanges(){return ()=>{};}}, onReady}));
+      const tick = () => new Promise(requestAnimationFrame);
+      const render = count => app.setReading('thread',
+        '<div class="w-docked" style="width:340px;height:360px;flex:none"><div class="w-docked-content">' +
+        '<div class="w-vlist" data-page-column data-dialogue data-follow-end="true">' +
+        '<div class="w-list-item w-msg" data-k="question" style="min-height:600px">Question</div>' +
+        Array.from({length:count}, (_, i) =>
+          '<div class="w-list-item w-msg" data-agent data-k="answer' + i +
+          '"><article class="w-reading">The installer is ready.<br>Try it today.<br>Send feedback.</article></div>'
+        ).join('') + '</div><div class="w-history-jump"><button class="w-btn" data-jump="latest">Latest</button>' +
+        '</div></div></div>');
+      try {
+        render(0);
+        await tick(); await tick();
+        const pane = app.surface.querySelector('.w-docked-content');
+        const gap = () => pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+        const start = pane.scrollTop;
+        render(1);
+        const offsets = [start];
+        for (let i = 0; i < 60; i++) {
+          await tick();
+          offsets.push(pane.scrollTop);
+          if (gap() <= 1) break;
+        }
+        const end = pane.scrollTop;
+        const landed = gap() <= 1 && end > start + 50 && offsets.every((y,i) => !i || y >= offsets[i-1]);
+        const intermediate = offsets.some(y => y > start && y < end - 1);
+        // Scroll after the browser has delivered scroll events but before
+        // the new answer's ResizeObserver callback runs.
+        await tick();
+        render(2);
+        pane.scrollTop -= 90;
+        const reading = pane.scrollTop;
+        await tick(); await tick();
+        const held = pane.scrollTop === reading && !!app.surface.querySelector('[data-show~="latest"]');
+        return {landed, intermediate, held};
+      } finally { app.dispose(); style.remove(); }
+    })()`);
+    assert.deepEqual(result, {landed:true, intermediate:!reduced, held:true});
+  }
+});
+
 test('streamed Assistant lines settle together and yield to the reader', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
@@ -16589,12 +16643,20 @@ test('short earlier answers share their byline with actions without narrowing th
     show('Review the installer. '.repeat(30));
     document.querySelector('.w-vlist').style.width = '580px';
     const long = boxes();
+    const question = '<div class="w-msg" data-mine="1" data-k="q">What changed?</div>';
+    const promptTop = tail => {
+      app.setReading('chat','<div class="w-vlist" data-page-column data-dialogue style="width:390px">' +
+        answer('The installer is ready.') + question + tail + '</div>');
+      return document.querySelector('[data-k="q"]').getBoundingClientRect().top;
+    };
+    const waiting = promptTop('');
+    const stable = waiting === promptTop(answer('The preview moved to Friday.'));
     app.dispose();
-    return {wide, phone, rtl, narrowRtl, narrow, stacked, four, fourWide, split, long};
+    return {wide, phone, rtl, narrowRtl, narrow, stacked, four, fourWide, split, long, stable};
   })()`);
   const wide = ['beside','below','below'], below = ['below','below','below'];
   const expected = {wide, phone:wide, rtl:wide, narrowRtl:wide, narrow:wide, stacked:true,
-    four:below, fourWide:wide, split:below, long:below};
+    four:below, fourWide:wide, split:below, long:below, stable:true};
   assert.deepEqual(await measure(), expected);
   await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
   assert.deepEqual(await measure(), expected);

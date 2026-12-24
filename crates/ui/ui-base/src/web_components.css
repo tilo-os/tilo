@@ -5147,9 +5147,10 @@ button.w-change-mark {
         & > .w-msg-time { overflow-wrap: anywhere; }
       }
     }
-    /* Keep actions under the live answer. Earlier short replies can
-       use the spare end of the byline without a blank row between turns. */
-    & > .w-msg[data-agent]:not(:nth-last-child(1 of .w-msg[data-agent])) {
+    /* Move a short answer's tools into its byline as soon as the next
+       question appears. Waiting for the reply would shift that question
+       by a toolbar height just as the reader starts following the answer. */
+    & > .w-msg[data-agent]:not(:nth-last-child(1 of .w-msg)) {
       @container conversation (width >= 250px) {
         &:has(> .w-row[data-brief]) {
           display: grid;
@@ -5173,7 +5174,7 @@ button.w-change-mark {
       }
     }
     @media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) and (forced-colors: none) {
-      & > .w-msg[data-agent]:not(:nth-last-child(1 of .w-msg[data-agent])) {
+      & > .w-msg[data-agent]:not(:nth-last-child(1 of .w-msg)) {
         & > .w-row:has(> .w-btn[data-icon="copy"] + .w-btn[data-icon="reply"]):not(
           :has(> :is(.w-menu-wrap.open, .toggled, [data-copied], [aria-pressed="true"], [aria-expanded="true"]))
         ),
