@@ -20,8 +20,6 @@
 )]
 
 use serde_json::json;
-use tilo_actions::ActionAddress;
-use tilo_actions::remote::RemoteActionTarget;
 
 use crate::common::people::{
     Device, Site, seed_the_apps, two_devices_of_one_person_running, waited,
@@ -54,6 +52,11 @@ use crate::common::helpers::targets_ending;
 /// and a window the desktop does not hold is refused by name.
 #[test]
 fn a_window_moves_and_resizes_by_its_own_published_actions() {
+    // Both devices open the same new notebook. Neither populates it with sample notes.
+    tilo_test_env::pin(
+        tilo_session::seeded_apps::SEED_SCENARIO_ENV,
+        "an empty notebook",
+    );
     seed_the_apps();
     let (site, _ada, laptop, phone) = two_devices_of_one_person_running(&[NOTES]);
 
@@ -71,28 +74,34 @@ fn a_window_moves_and_resizes_by_its_own_published_actions() {
     let tab = tab_showing(&laptop, NOTES, &notebook).expect("the notebook's window");
     let window = format!("desktop:tab:{tab}");
 
+    let publisher = phone.publisher().expect("the phone publishes its presence");
+    waited(
+        "the laptop sees the phone in Studio",
+        &site,
+        &[&laptop, &phone],
+        || {
+            laptop
+                .present(&site.workspace)
+                .iter()
+                .any(|(who, _)| who == &publisher)
+        },
+    );
     // The laptop learns the phone's screens from the record of the person's devices: until its
     // window menu offers the phone's screen, a move to the phone is kept here with a notice, so
     // the action is held to the same readiness a person's menu is.
-    let menu = laptop
-        .offered("desktop:window-menu", "open")
-        .expect("the laptop publishes the window menu");
+    laptop.press("This window");
     tilo_test_env::wait_for("the laptop's menu offers the phone's screen", || {
-        let opened = laptop.act(&menu, &json!({ "tab": tab }));
-        assert!(opened.get("error").is_none(), "the menu opens: {opened}");
-        if targets_ending(&laptop, "Move to display").is_empty() {
-            return None;
-        }
-        laptop.press("Move to display");
         targets_ending(&laptop, " on Ada's phone")
             .into_iter()
             .next()
     });
+    laptop.press("This window");
 
+    // Each window is a child of the shell, one level below the top-level actions.
+    let windows = laptop.children("desktop:shell");
     // The notebook takes a share of its strip by its window's resize action.
-    let resize = laptop
-        .offered(&window, "resize")
-        .unwrap_or_else(|| panic!("the laptop publishes a window's resize"));
+    let resize = Device::offered_in(&windows, &window, "resize")
+        .unwrap_or_else(|| panic!("{window} does not offer resize"));
     let resized = laptop.act(&resize, &json!({ "permille": 300 }));
     assert!(
         resized.get("error").is_none(),
@@ -100,9 +109,8 @@ fn a_window_moves_and_resizes_by_its_own_published_actions() {
     );
 
     // A screen the desktop does not have is refused by name.
-    let move_it = laptop
-        .offered(&window, "move")
-        .unwrap_or_else(|| panic!("the laptop publishes a window's move"));
+    let move_it = Device::offered_in(&windows, &window, "move")
+        .unwrap_or_else(|| panic!("{window} does not offer move"));
     let unknown = laptop.act(&move_it, &json!({ "to": { "display": "9999" } }));
     assert!(
         unknown["error"]["message"]
@@ -130,19 +138,30 @@ fn a_window_moves_and_resizes_by_its_own_published_actions() {
         "the laptop's notebook window closes once the phone shows it",
         &site,
         &[&laptop, &phone],
-        || tab_showing(&laptop, NOTES, &notebook).is_none(),
+        || {
+            let state = laptop.state();
+            let notices = &state["state"]["notifications"];
+            assert!(
+                !notices.as_array().is_some_and(|items| items
+                    .iter()
+                    .any(|item| item["title"] == "Notes did not move to Ada's phone")),
+                "{notices}"
+            );
+            tab_showing(&laptop, NOTES, &notebook).is_none()
+        },
     );
 
-    // A window the desktop does not hold is refused by name.
-    let missing = RemoteActionTarget {
-        provider: "so.tilo.session".into(),
-        address: ActionAddress::new("desktop:tab:999999", "move"),
-    };
-    let refused = laptop.act(&missing, &json!({ "to": { "device": phone_key } }));
+    assert!(
+        tab_showing(&phone, NOTES, &notebook).is_some(),
+        "the phone keeps the notebook after the laptop closes it"
+    );
+
+    // A caller may still hold the action it discovered before the move.
+    let refused = laptop.act(&move_it, &json!({ "to": { "device": phone_key } }));
     assert!(
         refused["error"]["message"]
             .as_str()
             .is_some_and(|why| why.contains("not on this desktop")),
-        "a window the desktop does not hold is refused by name: {refused}"
+        "the closed window {move_it:?} is refused by name: {refused}"
     );
 }
