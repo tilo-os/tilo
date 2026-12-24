@@ -119,6 +119,7 @@ impl Shared {
             workspace_shares: None,
             workspace_share_asks: Vec::new(),
             other_screens: Vec::new(),
+            other_screens_revision: 0,
             device_moves: Vec::new(),
             rules: None,
             asks: None,

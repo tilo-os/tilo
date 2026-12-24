@@ -1217,6 +1217,16 @@ impl Shell {
         }
     }
 
+    /// Only the shell's window list includes destinations on the person's other devices.
+    /// Keep reads of documents placed inside the shell in their usual scope.
+    fn shell_reading(services: &Services, resource: &str) -> Option<serde_json::Value> {
+        if resource == crate::device_lists::WINDOWS_RESOURCE {
+            services.read_for(tilo_session_core::shell::SHELL_APP, "", resource)
+        } else {
+            services.read(resource)
+        }
+    }
+
     /// Hand the shell the readings of the platform's resources its views read (the sound, the
     /// battery, the appearance setting), as `services` publish them, whenever what they publish may
     /// have moved.
@@ -1240,9 +1250,11 @@ impl Shell {
             if resource == tilolang_tilo::platform::WORKSPACE_MEMBERS {
                 continue;
             }
-            let reading = services
-                .read(&tilolang_tilo::platform::on_device(&resource, &device))
-                .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()));
+            let reading = Self::shell_reading(
+                services,
+                &tilolang_tilo::platform::on_device(&resource, &device),
+            )
+            .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()));
             drew |= self.link.publish_reading(&resource, &ty, reading);
         }
         if drew {
@@ -1352,7 +1364,8 @@ impl Shell {
         for (id, ty) in fresh {
             let reads = self.reads.entry(id.clone()).or_default();
             *reads = reads.saturating_add(1);
-            if let Some(reading) = services.read(&tilolang_tilo::platform::on_device(&id, &device))
+            if let Some(reading) =
+                Self::shell_reading(services, &tilolang_tilo::platform::on_device(&id, &device))
             {
                 drew |= self.link.publish_reading(&id, &ty, reading);
             }

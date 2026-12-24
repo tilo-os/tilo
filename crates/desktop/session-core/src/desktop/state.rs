@@ -247,6 +247,8 @@ pub struct Shared {
     /// The person's other devices' screens a window may move to, as the host last read them
     /// ([`DesktopHandle::set_other_screens`]).
     pub other_screens: Vec<window_menu::OtherScreen>,
+    /// Reachability changes refresh the menu without changing the saved layout.
+    pub other_screens_revision: u64,
     /// The windows moved to another of the person's devices, waiting for the host
     /// ([`DesktopHandle::take_device_moves`]): the tab and the screen.
     pub device_moves: Vec<(TabId, window_menu::OtherScreen)>,

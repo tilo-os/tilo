@@ -10,6 +10,18 @@ pub struct Windows {
     /// The displays the desktop spreads over, in reading order: each by the id a window moves to
     /// it with and the number a person counts it by.
     pub displays: Vec<WindowDisplay>,
+    /// Destinations on the person's other devices, visible to the shell.
+    #[serde(default)]
+    pub other_screens: Vec<RemoteDisplay>,
+}
+
+/// A destination for moving a window to another device.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, tilo_resource::JsonSchema)]
+pub struct RemoteDisplay {
+    pub device: String,
+    pub output: String,
+    pub label: String,
+    pub reason: Option<String>,
 }
 
 /// One of the displays the desktop spreads over, as moving a window there names it.

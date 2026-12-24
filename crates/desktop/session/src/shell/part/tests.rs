@@ -1204,6 +1204,43 @@ fn overview_with(strips: &[&str]) -> super::tests_support::Staged {
     }
 }
 
+#[test]
+fn the_window_menu_moves_to_the_chosen_remote_screen() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let staged = overview_with(&["Main"]);
+    let windows = super::tests_support::rows::<crate::windows::Window>(&staged.windows);
+    let (mut part, link) = part_of(&compiled(), staged, (1280, 800));
+    let device = "ab".repeat(32);
+    link.publish_reading(
+        "session:windows",
+        "so.tilo.device#Windows",
+        serde_json::json!({
+            "all": windows,
+            "displays": [],
+            "other_screens": [
+                {"device": device, "output": "DP-1", "label": "Desk on Studio", "reason": null},
+                {"device": device, "output": "DP-2", "label": "Projector on Studio", "reason": null}
+            ]
+        }),
+    );
+    for _ in 0..6 {
+        part.prepare_frame();
+        part.draw();
+    }
+    press_window_menu(&mut part);
+    click(&mut part, "Move to display");
+    for _ in 0..6 {
+        part.prepare_frame();
+        part.draw();
+    }
+    click(&mut part, "Projector on Studio");
+    let (ask, _) = link.asked.borrow_mut().pop_front().expect("a move");
+    assert_eq!(ask.action, "move-tab");
+    assert_eq!(ask.arguments["tab"], "7");
+    assert_eq!(ask.arguments["to"]["device"], device);
+    assert_eq!(ask.arguments["to"]["display"], "DP-2");
+}
+
 /// A window's menu runs the item pressed wherever the menu stands: past the end of what the
 /// overview lays out (one strip, the menu hanging below it), and over the next strip's window
 /// (two strips), which is drawn later and so asked first. Either way the press is the menu's.

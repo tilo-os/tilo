@@ -279,7 +279,28 @@ impl DesktopHandle {
     /// The person's other devices' screens a window's menu offers to move it to, as the host
     /// reads them now.
     pub fn set_other_screens(&self, screens: Vec<OtherScreen>) {
-        self.shared.borrow_mut().other_screens = screens;
+        let mut shared = self.shared.borrow_mut();
+        if shared.other_screens != screens {
+            shared.other_screens = screens;
+            shared.other_screens_revision = shared.other_screens_revision.wrapping_add(1);
+            shared.wake.wake();
+        }
+    }
+
+    /// Changes when the menu has different destinations or one comes online or goes away.
+    #[must_use]
+    pub fn other_screens_revision(&self) -> u64 {
+        self.shared.borrow().other_screens_revision
+    }
+
+    /// Project the menu's destinations with their localized labels and offline explanations.
+    pub fn screen_choices<T>(&self, choice: impl Fn(&OtherScreen, Row) -> T) -> Vec<T> {
+        self.shared
+            .borrow()
+            .other_screens
+            .iter()
+            .map(|screen| choice(screen, screen_row(screen)))
+            .collect()
     }
 
     /// The windows moved to another of the person's devices since the last call, in the order

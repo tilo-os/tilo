@@ -2333,6 +2333,7 @@ d-6zyejo5v = Fensterleisten-Aktionen
     .w-starting = Starte { $title } …
 
 d-vrlwh4vn = Dieses Fenster-Menü
+    .w-move-to-display = Auf einen Bildschirm verschieben
     .w-search-this-window = Dieses Fenster durchsuchen
     .w-history-of-this-window = Verlauf dieses Fensters
     .w-share-this-window = Dieses Fenster teilen
