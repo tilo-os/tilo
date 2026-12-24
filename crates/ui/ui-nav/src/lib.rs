@@ -3529,7 +3529,16 @@ impl Widget for NavShell {
             *ctx.handled = true;
             return;
         }
+        // Let the focused control cancel an edit before Back can leave
+        // the page. A modal owns the key even if it closes while routing.
+        let escape = matches!(event, WindowEvent::KeyboardInput { event: key, .. }
+            if key.state == ElementState::Pressed && key.logical_key == Key::Named(NamedKey::Escape))
+            && self.modal_capture().is_none();
         self.route_event_to_children(event, ctx);
+        if escape && !*ctx.handled && self.back() {
+            *ctx.handled = true;
+            return;
+        }
         self.take_requests();
         self.take_more_choices(&mut ctx.state, ctx.path);
         self.open_more_menus();
@@ -4595,7 +4604,7 @@ impl NavShell {
         Size::from_percent(1.0, 1.0)
     }
 
-    /// What the shell itself answers: the sidebar shortcut, Escape, Ctrl+F, a scrim press and the
+    /// What the shell itself answers: the sidebar shortcut, Ctrl+F, a scrim press and the
     /// resize drag; returns whether it consumed `event`.
     fn handle_own_event(
         &mut self,
@@ -4697,11 +4706,6 @@ impl NavShell {
                     *ctx.focus_target = Some(node);
                     return true;
                 }
-            }
-        }
-        if *key == Key::Named(NamedKey::Escape) {
-            if self.back() {
-                return true;
             }
         }
         false
