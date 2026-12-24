@@ -200,11 +200,13 @@ Neither action is required. Opening a page does not confirm a transfer or
 authorize an account. A failed launch leaves the signed-in session available.
 
 To sign in, open **Settings → Devices and access → Add a device** on a
-signed-in device. Enter the single-use code in the installer, check the
-request on the other device and approve the new computer there. On older
-versions, run `tilo device add` on the signed-in device to get the code.
-Keep that device online until pairing finishes. If setup stops after saving
-the login, restart Tilo and check the identity before requesting another code.
+signed-in device and keep it online. Paste the code in the installer within
+ten minutes. Anyone with the code can sign in as you without another prompt.
+The code works once. If you signed in before installation, get a fresh code
+at first boot. On older versions, use `tilo device add` to get a code.
+
+If setup stops after saving the login, restart Tilo and check the identity
+before requesting another code.
 
 If you paired a Tilo OS computer over SSH before its first sign-in and saw
 **Device added**, sign in at that computer's welcome screen. The command

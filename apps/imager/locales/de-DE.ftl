@@ -206,7 +206,7 @@ installer-preview-ticket-label = Einmalcode
 installer-migrate-new-heading = Dein erster Arbeitsbereich
 installer-migrate-new-help = Wähle den Namen, den andere sehen. Deine Identität bleibt auf diesem System. Sichere sie vor der Installation von Tilo.
 installer-migrate-link-heading = Diesen Computer hinzufügen
-installer-migrate-ticket-help = Öffne auf deinem anderen Gerät die Einstellungen. Wähle unter „Geräte und Zugriff“ die Option „Ein Gerät hinzufügen“. Gib den Code hier ein und bestätige diesen Computer dort.
+installer-migrate-ticket-help = Öffne auf deinem anderen Gerät Einstellungen → Geräte und Zugriff → Ein Gerät hinzufügen. Füge den Code innerhalb von 10 Minuten hier ein. Halte ihn geheim.
 installer-migrate-later = Später
 installer-migrate-sign-in = Anmelden
 installer-migrate-create = Meine Identität erstellen
@@ -610,7 +610,7 @@ installer-preview-password-mismatch = Die Passwörter stimmen nicht überein.
 installer-preview-deferred-handoff = Lege beim ersten Start von Tilo ein Passwort fest. Dann kannst du dich anmelden oder eine Identität erstellen, Konten verbinden und Dateien übernehmen.
 
 installer-review-restore-backup = Wähle bei der ersten Anmeldung „Vorhandene Identität“ und dann „Aus einer Sicherung wiederherstellen“. Öffne die Datei mit deiner Passphrase.
-installer-preview-restore-handoff = Lege beim ersten Start von Tilo ein Passwort fest und wähle „Vorhandene Identität“. Lade deine verschlüsselte Sicherung oder bestätige diesen Computer auf einem anderen Gerät.
+installer-preview-restore-handoff = Lege beim ersten Start von Tilo ein Passwort fest und wähle „Vorhandene Identität“. Lade deine verschlüsselte Sicherung oder nutze einen neuen Code von einem anderen Gerät.
 
 installer-preview-deferred-handoff-server = Deine Identität und Anmeldungen werden auf dem Server abgeschlossen, nachdem er installiert ist. Ein Server hat kein Anmeldepasswort.
 installer-preview-identity-busy = Warte, bis die Vorbereitung fertig ist.

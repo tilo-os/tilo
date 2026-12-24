@@ -231,7 +231,7 @@ view devices_pane() {
             if device.invite.ticket != "" {
                 ui.Section("One-time code") {
                     ui.Text(
-                        "Paste this code on your new device to sign in. Anyone with the code can join as you.",
+                        "Paste this code on your new device within 10 minutes. Keep this device online. Anyone with the code can sign in as you.",
                         secondary: true,
                     )
                     row(gap: .related, align: .center, wrap: true) {
