@@ -1,5 +1,11 @@
 # App package size
 
+For a quick check while editing a tilolang app, run
+`t test app-size-preview --input app=tl-migrate` with the app’s release name.
+It signs the portable package with a temporary key and compares its size with
+both architecture budgets. It publishes nothing. The final runtime stamp can
+change the archive size, so use the release measurement for a budget change.
+
 "Apps are ~2 MB" is measured as the bytes of the signed `.tapp` a person
 downloads, per architecture. The KPI targets are a median of at most 2 MB, a
 p90 of at most 4 MB and a max of at most 6 MB (decimal). Each app has its own

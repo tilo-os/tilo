@@ -53,6 +53,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 from typing import Any, Iterable
 
@@ -231,7 +232,8 @@ def raise_hint(over: dict[str, tuple[int, int]], arch: str) -> str:
 
 
 def judge_apps(sizes: dict[str, int], arch: str, budget: Budget,
-               verbose: bool = True, failed: list[tuple[str, str]] | None = None) -> tuple[int, list[str]]:
+               verbose: bool = True, failed: list[tuple[str, str]] | None = None,
+               *, suggest_raise: bool = True) -> tuple[int, list[str]]:
     """Each app's bytes against its budget on `arch`.
 
     With `failed`, a list, an app over its budget or without one is appended to it as
@@ -262,9 +264,32 @@ def judge_apps(sizes: dict[str, int], arch: str, budget: Budget,
                          f'[apps."{app}"] {arch} = {proposed}, and drop the app from its raise files')
         elif verbose:
             lines.append(f"{app} {arch}: {size} bytes, within its budget of {limit}")
-    if over and failed is None:
+    if over and failed is None and suggest_raise:
         lines.append(raise_hint(over, arch))
     return (1 if failed is None and (over or missing) else 0), lines
+
+
+def preview(name: str, compiler: str, budget: Budget) -> int:
+    """Measure the portable package alone, before building either native OS runtime."""
+    app = app_release().tilolang_catalog().get(name)
+    if app is None:
+        raise ValueError(f"unknown tilolang package {name!r} (use a release name such as tl-migrate)")
+    with tempfile.TemporaryDirectory() as directory:
+        out = pathlib.Path(directory)
+        build = subprocess.run([
+            compiler, "build", REPO / app["dir"], "--locked", "--search", REPO / "apps/tl",
+            "--out", out, "--identity", out / "identity.json", "--version", app["version"],
+            "--tilo-runtime", app["runtime"], "--tilolang-runtime", app["tilolang_runtime"],
+        ])
+        if build.returncode:
+            return 1
+        # The compiler also emits packages this app uses, each with its own budget.
+        archive = out / (app["id"].split(".")[-1] + ".tapp")
+        sizes = {app["id"]: archive.stat().st_size}
+    status = 0
+    for arch in budget.architectures:
+        status |= emit(*judge_apps(sizes, arch, budget, suggest_raise=False), None)
+    return status
 
 
 def measure(directory: pathlib.Path, budget: Budget, arch: str | None = None,
@@ -571,6 +596,9 @@ def emit(status: int, lines: list[str], summary: pathlib.Path | None) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
+    quick = commands.add_parser("preview", help="build one portable tilolang package and check each budget")
+    quick.add_argument("app")
+    quick.add_argument("--compiler", default="tilolang")
     measured = commands.add_parser("measure", help="tapps package-apps.sh wrote, against their budgets")
     measured.add_argument("directory", type=pathlib.Path)
     measured.add_argument("--arch")
@@ -593,6 +621,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         current = load()
+        if args.command == "preview":
+            return preview(args.app, args.compiler, current)
         if args.command == "measure":
             if args.per_app_failures is None:
                 return emit(*measure(args.directory, current, args.arch, args.every), args.summary)
