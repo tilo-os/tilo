@@ -70,11 +70,55 @@ pub fn names_snapdragon_x(text: &str) -> bool {
     false
 }
 
+/// Known Apple silicon root compatibles and their expected chips (Linux
+/// bindings/arm/apple.yaml). A board alone rules out generic media. Naming
+/// a Mac in a Linux scan also requires the matching chip.
+pub(super) fn mac_board(board: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    Some(match board.strip_prefix("apple,")? {
+        "j274" => ("apple,t8103", "Mac mini", "M1"),
+        "j293" => ("apple,t8103", "MacBook Pro 13″", "M1"),
+        "j313" => ("apple,t8103", "MacBook Air", "M1"),
+        "j456" | "j457" => ("apple,t8103", "iMac 24″", "M1"),
+        "j314s" | "j316s" => ("apple,t6000", "MacBook Pro", "M1 Pro"),
+        "j314c" | "j316c" => ("apple,t6001", "MacBook Pro", "M1 Max"),
+        "j375c" => ("apple,t6001", "Mac Studio", "M1 Max"),
+        "j375d" => ("apple,t6002", "Mac Studio", "M1 Ultra"),
+        "j413" | "j415" => ("apple,t8112", "MacBook Air", "M2"),
+        "j473" => ("apple,t8112", "Mac mini", "M2"),
+        "j493" => ("apple,t8112", "MacBook Pro 13″", "M2"),
+        "j414s" | "j416s" => ("apple,t6020", "MacBook Pro", "M2 Pro"),
+        "j474s" => ("apple,t6020", "Mac mini", "M2 Pro"),
+        "j414c" | "j416c" => ("apple,t6021", "MacBook Pro", "M2 Max"),
+        "j475c" => ("apple,t6021", "Mac Studio", "M2 Max"),
+        "j180d" => ("apple,t6022", "Mac Pro", "M2 Ultra"),
+        "j475d" => ("apple,t6022", "Mac Studio", "M2 Ultra"),
+        "j433" | "j434" => ("apple,t8122", "iMac 24″", "M3"),
+        "j504" => ("apple,t8122", "MacBook Pro 14″", "M3"),
+        "j613" | "j615" => ("apple,t8122", "MacBook Air", "M3"),
+        "j514s" | "j516s" => ("apple,t6030", "MacBook Pro", "M3 Pro"),
+        "j514c" | "j516c" => ("apple,t6031", "MacBook Pro", "M3 Max"),
+        "j514m" | "j516m" => ("apple,t6034", "MacBook Pro", "M3 Max"),
+        "j575d" => ("apple,t6032", "Mac Studio", "M3 Ultra"),
+        "j604" => ("apple,t8132", "MacBook Pro 14″", "M4"),
+        "j623" | "j624" => ("apple,t8132", "iMac 24″", "M4"),
+        "j713" | "j715" => ("apple,t8132", "MacBook Air", "M4"),
+        "j773g" => ("apple,t8132", "Mac mini", "M4"),
+        "j614s" | "j616s" => ("apple,t6040", "MacBook Pro", "M4 Pro"),
+        "j773s" => ("apple,t6040", "Mac mini", "M4 Pro"),
+        "j614c" | "j616c" => ("apple,t6041", "MacBook Pro", "M4 Max"),
+        "j575c" => ("apple,t6041", "Mac Studio", "M4 Max"),
+        _ => return None,
+    })
+}
+
 // System Information's Model Identifier survives even when the chip is
 // unknown. Only rule out generic media here, never infer a chip or SKU.
 // Apple groups the first M1 models under older product-specific prefixes.
 fn apple_silicon_identifier(text: &str) -> bool {
     let id = text.trim().to_ascii_lowercase();
+    if mac_board(&id).is_some() {
+        return true;
+    }
     let Some((model, configuration)) = id.split_once(',') else {
         return false;
     };
@@ -97,19 +141,20 @@ fn apple_silicon_identifier(text: &str) -> bool {
 /// chip in a model name such as "Mac mini (M4, 2024)".
 #[must_use]
 pub fn is_apple_silicon(architecture: &str, vendor: &str, model: &str, variant: &str) -> bool {
+    if apple_silicon_identifier(model) || apple_silicon_identifier(variant) {
+        return true;
+    }
     ["Apple", "Apple Inc.", "Apple Inc"]
         .iter()
         .any(|name| vendor.trim().eq_ignore_ascii_case(name))
         && (architecture == "aarch64"
             || [model, variant].iter().any(|text| {
-                apple_silicon_identifier(text)
-                    || text
-                        .split(|c: char| !c.is_ascii_alphanumeric())
-                        .any(|word| {
-                            ["M1", "M2", "M3", "M4"]
-                                .iter()
-                                .any(|chip| word.eq_ignore_ascii_case(chip))
-                        })
+                text.split(|c: char| !c.is_ascii_alphanumeric())
+                    .any(|word| {
+                        ["M1", "M2", "M3", "M4"]
+                            .iter()
+                            .any(|chip| word.eq_ignore_ascii_case(chip))
+                    })
             }))
 }
 
