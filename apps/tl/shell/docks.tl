@@ -495,7 +495,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
             }
             // The editor grip fits the resting face. Reserve extra height
             // only when the icons can grow beyond their inset.
-            let clearance = if s.dock_zoom { 16.0 } else { 8.0 }
+            let clearance = if s.dock_zoom { 16.0 } else { 2.0 }
             let extent = if space.compact {
                 1dp * (clearance + 48.0 * shown.max(1.0))
             } else if dock_button_size(s, .none) == .large {

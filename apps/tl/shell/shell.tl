@@ -56,12 +56,13 @@ template view shell_around(
     let beside: List<ExtraDock> = if fold_sides { [] } else { sides }
     // Share the floating dock's ground when both groups fit. Keep
     // navigation outside its scroll lane so it never scrolls offscreen.
-    let beside_dock = strip_footer
+    let strip_room = if strip_footer
         and dock_takes_room
         and s.dock_edge == .bottom
         and s.dock_fit == .floating
-        and s.editing == ""
-        and strip_footer_fits(s, dock_span, space.rem, space.compact)
+        and s.editing == "" {
+        strip_footer_room(s, dock_span, space.rem, space.compact)
+    } else { 0.0 }
     layers {
         // The shell's wallpaper, covering the whole shell under the windows and the bar: the
         // picture the person chose, or the shell's own gradient where it shows none.
@@ -75,7 +76,7 @@ template view shell_around(
             and s.dock_fit == .floating
             and s.dock_zoom
             and s.dock_zoom_amount > 0.0
-            and (not strip_footer or beside_dock)
+            and (not strip_footer or strip_room > 0.0)
             and space.height * space.rem >= 480.0
         stack(gap: if lifting { .group } else { .tight }, fill) {
             // The canvas has its own ground. Meet a full bar directly so a strip of
@@ -100,7 +101,7 @@ template view shell_around(
                         align: .center,
                         padding: if s.dock_fit == .floating { .related } else { .none },
                     ) {
-                        dock_ground(s, .top, dock_width, dock_span, false)
+                        dock_ground(s, .top, dock_width, dock_span, 0.0)
                     }
                 }
                 if let d = s.docks.find(d -> d.edge == .top) {
@@ -146,9 +147,9 @@ template view shell_around(
                     }
                 }
             }
-            if strip_footer and not beside_dock {
+            if strip_footer and strip_room == 0.0 {
                 if let a = front {
-                    strip_count(a, bar_shows(s), false)
+                    strip_count(a, bar_shows(s), false, dock_width >= 200.0 + 5.0 * space.rem)
                 }
             }
             if let d = s.docks.find(d -> d.edge == .bottom) {
@@ -162,7 +163,7 @@ template view shell_around(
                     distribute: .center,
                     padding: if s.dock_fit == .floating { .related } else { .none },
                 ) {
-                    dock_ground(s, .bottom, dock_width, dock_span, beside_dock)
+                    dock_ground(s, .bottom, dock_width, dock_span, strip_room)
                 }
             }
         }
@@ -188,7 +189,7 @@ template view shell_around(
                     } else { .center },
                     padding: if s.dock_fit == .floating { .related } else { .none },
                 ) {
-                    dock_ground(s, .bottom, dock_width, dock_span, false)
+                    dock_ground(s, .bottom, dock_width, dock_span, 0.0)
                 }
             } else if s.dock_edge == .top {
                 row(
@@ -198,7 +199,7 @@ template view shell_around(
                     distribute: .center,
                     padding: if s.dock_fit == .floating { .related } else { .none },
                 ) {
-                    dock_ground(s, .top, dock_width, dock_span, false)
+                    dock_ground(s, .top, dock_width, dock_span, 0.0)
                 }
             } else if s.dock_edge == .left {
                 // A dock at a leading or trailing edge hugs its own width: the layer
@@ -209,7 +210,7 @@ template view shell_around(
                     align: .center,
                     padding: if s.dock_fit == .floating { .related } else { .none },
                 ) {
-                    dock_ground(s, .left, 0.0, dock_span, false)
+                    dock_ground(s, .left, 0.0, dock_span, 0.0)
                 }
             } else {
                 stack(
@@ -217,7 +218,7 @@ template view shell_around(
                     align: .center,
                     padding: if s.dock_fit == .floating { .related } else { .none },
                 ) {
-                    dock_ground(s, .right, 0.0, dock_span, false)
+                    dock_ground(s, .right, 0.0, dock_span, 0.0)
                 }
             }
         }
@@ -412,7 +413,7 @@ view side_dock(s: Shell, edge: Edge, compact_width: Float, span: Float) {
         layers(fill) {
             stack(fill, gap: .none) {
                 spacer(fill)
-                dock_ground(s, edge, compact_width, span, false)
+                dock_ground(s, edge, compact_width, span, 0.0)
                 stack(height: device.room.y * 1dp) {
                 }
                 spacer(fill)
@@ -565,10 +566,10 @@ fn style_of(v: Viewing) -> Text {
 /// The dock's ground on `edge`: the theme's material for the style the person picked, edge to
 /// edge along a top or a foot and inset with rounded corners on a floating dock, which `edge`
 /// as `ui.Chrome` names it. What stands on it is the dock's own run (`dock`).
-view dock_ground(s: Shell, edge: Edge, compact_width: Float, span: Float, navigation: Bool) {
+view dock_ground(s: Shell, edge: Edge, compact_width: Float, span: Float, strip_room: Float) {
     // A lone launcher has its own coloured face. Keep the same resize targets,
     // context menu and hover geometry when it gains a neighbour or enters edit mode.
-    let alone = not navigation
+    let alone = strip_room == 0.0
         and s.dock_fit == .floating
         and s.dock_look == .tiles
         and s.editing == ""
@@ -587,10 +588,15 @@ view dock_ground(s: Shell, edge: Edge, compact_width: Float, span: Float, naviga
             bare: alone,
             fill: if s.dock_fit == .full { 1 } else { 0 },
         ) {
-            if navigation {
+            if strip_room > 0.0 {
                 row(gap: .related, align: .center) {
                     dock(s, compact_width, span)
-                    strip_count(layout, bar_shows(s), true)
+                    strip_count(
+                        layout,
+                        bar_shows(s),
+                        true,
+                        compact_width > 0.0 and strip_room >= 5.0 * space.rem,
+                    )
                 }
             } else {
                 dock(s, compact_width, span)
@@ -834,12 +840,13 @@ fn sheet_here() -> Bool {
 
 /// Reserve three touch targets, the localised counter and the shelf insets.
 /// Bigger docks retain their full scrolling lane on a separate row.
-fn strip_footer_fits(s: Shell, span: Float, rem: Float, compact: Bool) -> Bool {
+fn strip_footer_room(s: Shell, span: Float, rem: Float, compact: Bool) -> Float {
     let rows = rows_of(layout, front_workspace()).len()
     let running = if s.dock_running { unfiled_running(s).len() } else { 0 }
     let tiles = s.dock_items.count(i -> i.pinned or s.dock_running) + running
     let pitch = 48.0 * s.dock_scale.max(1.0) + 12.0
     let grips = if compact { 0.0 } else { 48.0 }
     let counter = if rows < 100 { 3.0 } else { 7.0 }
-    rows > 1 and tiles.to_float() * pitch + grips + 3.0 * 48.0 + counter * rem + 56.0 <= span
+    let room = span - tiles.to_float() * pitch - grips - 3.0 * 48.0 - 56.0
+    if rows > 1 and room >= counter * rem { room } else { 0.0 }
 }

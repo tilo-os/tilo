@@ -519,7 +519,7 @@ action apply(s: Shell, layout: ChromePreset) (icon: .layout_grid, label: "Use th
         s.dock_shown = true
         s.dock_edge = .bottom
         s.dock_fit = .full
-        s.dock_finish = .solid
+        s.dock_finish = .translucent
         s.dock_showing = .always
         s.dock_size = .large
         s.dock_running = true

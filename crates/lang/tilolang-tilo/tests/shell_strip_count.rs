@@ -140,7 +140,9 @@ fn best_contrast(shell: &StagedWindow, held: AccessBounds, ground: (f64, f64)) -
 #[test]
 fn narrow_navigation_stays_below_the_apps_in_both_themes() {
     for theme in [Theme::light, Theme::dark] {
-        for (width, height, expected) in [(320, 568, 1), (768, 1024, 1), (768, 1600, 3)] {
+        for (width, height, expected) in
+            [(320, 568, 1), (390, 844, 1), (768, 1024, 1), (768, 1600, 3)]
+        {
             let sample = theme();
             let target = f64::from(sample.tokens.metrics.min_pointer_target);
             let mut shell = staged(sample, (width, height));
@@ -148,6 +150,11 @@ fn narrow_navigation_stays_below_the_apps_in_both_themes() {
             let next = bounds(&shell, "Next strip: List");
             let press = bounds(&shell, "New strip");
             let surface = shelf_holding(&shell, &[count, next, press]);
+            if width == 390 {
+                let title = bounds(&shell, "Morning");
+                assert!(surface[1] <= title.y0 && title.y1 <= count.y0 + 0.5);
+                assert!(title.x0 <= count.x0 && count.x1 <= title.x1 && title.x1 <= next.x0);
+            }
             assert!(surface[0] >= 0. && surface[0] + surface[2] <= f64::from(width));
             assert!(
                 surface[1] > f64::from(height) * 0.7

@@ -381,7 +381,7 @@ view preview(
                 ui.Chrome(
                     shape: if preset == .windows { .square } else { .rounded },
                     fill: if preset == .windows { 1 } else { 0 },
-                    material: if preset == .windows { .calm } else { .glass },
+                    material: .glass,
                 ) {
                     preview_dock(preset, items, add_launcher, zoom)
                 }

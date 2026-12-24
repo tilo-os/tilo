@@ -2735,7 +2735,7 @@ fn strip_steps_in_bar(s: Shell, wide: Bool) -> Bool {
 
 /// Keep the arrows in place at either end so a repeated press never
 /// lands on New strip. The strip menu still jumps to any row by name.
-view strip_steps(rows: List<LayoutRow>, current: LayoutRow, workspace: Text) {
+view strip_steps(rows: List<LayoutRow>, current: LayoutRow, workspace: Text, named: Bool) {
     let at = rows.index_of(current) ?? 0
     let number = at + 1
     let before = rows.at(at - 1)
@@ -2756,14 +2756,24 @@ view strip_steps(rows: List<LayoutRow>, current: LayoutRow, workspace: Text) {
         ) {
             on press: session.show_strip(workspace: workspace, strip: before?.key ?? current.key)
         }
-        ui.Text(
-            "{number} of {rows.len()}",
-            reserve: "{rows.len()} of {rows.len()}",
-            role: .caption,
-            secondary: true,
-            numeric: true,
-            lines: 1,
-        )
+        // The compact top bar has no strip menu. Keep the arrows still
+        // across name changes, falling back to the count on tight shelves.
+        let titled = named and rows.len() < 100
+        stack(gap: .none, align: .center, min: if titled { 5rem } else { 0rem }) {
+            if titled {
+                ui.Swapped(shown: current.key, motion: .brisk) {
+                    ui.Text(current.name, role: .label, lines: 1, truncate, max: 5rem)
+                }
+            }
+            ui.Text(
+                "{number} of {rows.len()}",
+                reserve: "{rows.len()} of {rows.len()}",
+                role: .caption,
+                secondary: true,
+                numeric: true,
+                lines: 1,
+            )
+        }
         ui.Button(
             if let next = after { "Next strip: {next.name}" } else { "Next strip" },
             icon: .chevron_right,
@@ -2793,16 +2803,16 @@ view strip_steps(rows: List<LayoutRow>, current: LayoutRow, workspace: Text) {
 
 /// A short shelf below the windows when the bar cannot hold the
 /// controls. Its natural height keeps every window action reachable.
-view strip_count(a: Layout, has_bar: Bool, joined: Bool) {
+view strip_count(a: Layout, has_bar: Bool, joined: Bool, named: Bool) {
     if let held = shown_workspace(a) {
         let rows = rows_of(a, held.key)
         if let current = row_in_front_here(a, rows) ?? rows.first() {
             if joined {
-                strip_steps(rows, current, held.key)
+                strip_steps(rows, current, held.key, named)
             } else if rows.len() > 1 or not has_bar and row_holds_a_window(a, current.key) {
                 row(distribute: .center, align: .center) {
                     ui.Chrome(shape: .rounded, edge: .bottom, material: .calm) {
-                        strip_steps(rows, current, held.key)
+                        strip_steps(rows, current, held.key, named)
                     }
                 }
             }

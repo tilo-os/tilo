@@ -740,7 +740,7 @@ view strip_part(wide: Bool) {
             and shell.bar_parts.any(part -> part.kind == .workspace and part.shown)
         row(gap: .tight, align: .center) {
             if strips.len() > 1 and strip_steps_in_bar(shell, wide) {
-                strip_steps(strips, shown, workspace)
+                strip_steps(strips, shown, workspace, named: false)
             }
             ui.MenuButton(
                 if repeats { "Strip {shown.name}" } else { shown.name },
