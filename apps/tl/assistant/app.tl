@@ -142,11 +142,7 @@ action ask_sub_agent(a: Assistant, agent_id: Text, body: RichText) (
 }
 
 /// Asks the workspace's assistant to start a sub-agent for `job`.
-action start_sub_agent(a: Assistant, job: Text) (
-    icon: .plus,
-    label: "Start a sub-agent",
-    key: "Ctrl+Shift+N",
-) {
+agents action start_sub_agent(a: Assistant, job: Text) (icon: .plus, label: "Start a sub-agent") {
     require job.trim() != "" "Say what the job is first"
     require main_assistant(workspace.agents) != .none "Your assistant isn't set up yet"
     require chat.assistant(workspace.agents) != .none "Resume your assistant before starting a sub-agent"
@@ -609,6 +605,16 @@ view workspace_view(
         inspector_open: inspector_open,
     ) {
         actions: {
+            // People always enter a job in the task editor. Agents and
+            // scripts supply it directly to start_sub_agent.
+            ui.Button(
+                std.say("Start a sub-agent"),
+                icon: .plus,
+                key: "Ctrl+Shift+N",
+                in_menu: true,
+            ) {
+                on press: set(renaming_thread, .none).then(set(place, "/start-sub-agent"))
+            }
             if in_chat {
                 ui.Button(
                     "New chat",
@@ -1714,30 +1720,34 @@ view start_sub_agent_pane(a: Assistant, ag: workspace.Agent, place: State<Text>)
     } else if ag.state == .paused {
         std.say("Resume your assistant before starting a sub-agent")
     } else if job.trim() == "" { std.say("Say what the job is first") } else { "" }
-    ui.Scroll(fill_height: true) {
-        stack(gap: .group, padding: .group, fill) {
-            row(gap: .tight, align: .center) {
-                ui.Button("All sub-agents", icon: .arrow_left, role: .plain, size: .small) {
-                    on press: set(attempted, false).then(set(place, "/sub-agents"))
-                }
+    let submit = if ag.state == .paused or job.trim() == "" {
+        set(attempted, true)
+    } else {
+        start_sub_agent(a, job: job)
+            .then(set(attempted, false))
+            .then(set(job, ""))
+            .then(set(place, "/chat"))
+    }
+    let cancel = set(attempted, false).then(set(place, "/sub-agents"))
+    ui.Scroll(fill_height: true, centre: true, reveals_focus: true) {
+        stack(
+            gap: .sibling,
+            padding: if space.compact { .related } else { .group },
+            max: 42rem,
+            fill,
+        ) {
+            stack(gap: .tight) {
+                ui.Text("What’s the goal?", role: .title)
+                ui.Text("Follow progress in the main chat.", role: .body, secondary: true)
             }
-            ui.Text(
-                "{ag.name} will report progress in this conversation.",
-                role: .caption,
-                secondary: true,
-            )
             if ag.state == .paused {
-                row(gap: .related, align: .center, padding: .tight) {
-                    ui.Badge("Paused", tone: .warning)
-                    ui.Text(
-                        "{ag.name} is paused. Resume it to start new sub-agents.",
-                        role: .caption,
-                        secondary: true,
-                        fill: 1.0,
-                    )
-                    ui.Button("Resume assistant", icon: .play, size: .small, role: .primary) {
-                        on press: toggle_pause_assistant(a)
-                    }
+                ui.Banner(
+                    "Paused",
+                    message: "{ag.name} is paused. Resume it to start new sub-agents.",
+                    kind: .warning,
+                    action: "Resume assistant",
+                ) {
+                    on act: toggle_pause_assistant(a)
                 }
             }
             ui.TextInput(
@@ -1750,37 +1760,23 @@ view start_sub_agent_pane(a: Assistant, ag: workspace.Agent, place: State<Text>)
                 message_tone: .error,
                 message_icon: .triangle_alert,
             ) {
-                on submit: if ag.state == .paused or job.trim() == "" {
-                    set(attempted, true)
-                } else {
-                    start_sub_agent(a, job: job)
-                        .then(set(attempted, false))
-                        .then(set(job, ""))
-                        .then(set(place, "/chat"))
-                }
-                on cancel: set(attempted, false).then(set(place, "/sub-agents"))
+                on submit: submit
+                on cancel: cancel
             }
-            row(gap: .related, align: .center) {
+            row(gap: .related, align: .center, distribute: .end) {
+                ui.Button("Cancel", role: .plain) {
+                    on press: cancel
+                }
                 ui.Button(
                     "Start",
-                    icon: .plus,
+                    icon: .play,
                     role: .primary,
                     enabled: ag.state != .paused,
                     description: if ag.state == .paused {
                         "Resume your assistant before starting a sub-agent"
                     } else { "" },
                 ) {
-                    on press: if ag.state == .paused or job.trim() == "" {
-                        set(attempted, true)
-                    } else {
-                        start_sub_agent(a, job: job)
-                            .then(set(attempted, false))
-                            .then(set(job, ""))
-                            .then(set(place, "/chat"))
-                    }
-                }
-                ui.Button("Cancel", role: .plain) {
-                    on press: set(attempted, false).then(set(place, "/sub-agents"))
+                    on press: submit
                 }
             }
         }

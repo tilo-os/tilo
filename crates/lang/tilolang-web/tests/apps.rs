@@ -1979,6 +1979,8 @@ fn assistant_surfaces_questions_before_busy_jobs_and_pages_older_results() {
         .1;
     let opened = fire(h, nav.split_once('>').expect("nav button").0);
     let body = opened.get("body").and_then(Json::as_str).expect("jobs");
+    let returned = cancel_job_from_menu_and_page(h, body);
+    let body = returned["body"].as_str().expect("back to jobs");
     let (_, cards) = body
         .split_once("Include guests?")
         .expect("question visible");
@@ -2007,6 +2009,48 @@ fn assistant_surfaces_questions_before_busy_jobs_and_pages_older_results() {
     );
     answer_pending_job(h, page);
     assert!(tilolang_web::web_close_app(h));
+}
+
+fn cancel_job_from_menu_and_page(h: u32, body: &str) -> Json {
+    use serde_json::json;
+    // Cancelling the multiline job editor must return to the live list
+    // without starting work or losing the question that needs an answer.
+    let open_and_cancel = |button: &str| {
+        let starting = fire(h, button);
+        let job_field = starting
+            .get("body")
+            .expect("job page")
+            .as_str()
+            .expect("job form")
+            .split('<')
+            .find(|tag| tag.starts_with("textarea ") && tag.contains("Describe the task"))
+            .expect("job field");
+        assert!(job_field.contains("data-field-cancel"));
+        let cancel = json!({"kind":"fire","event":"cancel","key":button_attr(job_field, "data-k")});
+        let returned: Json = serde_json::from_str(&tilolang_web::web_act(h, &cancel.to_string()))
+            .expect("cancel job");
+        assert!(
+            returned
+                .get("pressed")
+                .and_then(Json::as_array)
+                .expect("actions")
+                .is_empty()
+        );
+        returned
+    };
+    let menu = button_with_label(body, "Ctrl+Shift+N");
+    let restored = open_and_cancel(menu);
+    let jobs = restored
+        .get("body")
+        .and_then(Json::as_str)
+        .expect("job list");
+    let primary = jobs
+        .split("<button ")
+        .filter_map(|part| part.split_once("</button>"))
+        .find(|(tag, _)| tag.contains("w-btn primary") && tag.contains(">Start a sub-agent<"))
+        .expect("start from the page")
+        .0;
+    open_and_cancel(primary)
 }
 
 // Answer on the card, leave midway, then resume the same private

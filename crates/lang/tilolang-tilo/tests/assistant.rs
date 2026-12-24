@@ -1222,7 +1222,7 @@ fn the_window_of_a_root_that_keeps_nothing_publishes_its_actions() {
 }
 
 /// Once the workspace has a model and an assistant, the Assistant window opens with its full
-/// sidebar (Assistant, Sub-agents, Start a sub-agent, Skills, Supervision), and calling `ask` or
+/// sidebar (Assistant, Sub-agents, Skills, Supervision), and calling `ask` or
 /// `start_sub_agent` before setup or with invalid input fails cleanly with a readable message.
 #[test]
 fn ready_workspace_shows_sidebar_places_and_validates_actions() {
@@ -1268,11 +1268,19 @@ fn ready_workspace_shows_sidebar_places_and_validates_actions() {
     assert_shows(&mut open, "Skills");
     assert_shows(&mut open, "Supervision");
     assert!(
-        !shown(&mut open)
+        open.tree()
+            .of_kind("ui.NavItem")
             .iter()
-            .any(|text| text == "Start a sub-agent"),
-        "sidebar should not expose a top-level 'Start a sub-agent' nav item"
+            .all(|item| item.props.get("key") != Some(&Value::text("/start-sub-agent"))),
+        "starting a job is a command, not a sidebar destination"
     );
+    let command = open
+        .tree()
+        .of_kind("ui.Button")
+        .into_iter()
+        .find(|button| button.props.get("label") == Some(&Value::text("Start a sub-agent")))
+        .expect("start a job from the menu");
+    assert_eq!(command.props.get("in_menu"), Some(&Value::Bool(true)));
 
     // Starting a sub-agent with a blank job fails legibly.
     let start_id = ada
