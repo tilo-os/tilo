@@ -209,6 +209,7 @@ impl PartMotions {
         shown: impl Iterator<Item = (u64, Vec2)>,
         before: Rect,
         after: Rect,
+        growing: impl Iterator<Item = u64>,
     ) {
         if !std::mem::take(&mut self.pending) {
             return;
@@ -221,8 +222,20 @@ impl PartMotions {
             anchored_shift(before.x0, before.x1, after.x0, after.x1),
             anchored_shift(before.y0, before.y1, after.y0, after.y1),
         );
-        self.rows
-            .start(shown.map(|(key, pos)| (key, pos + shift)), self.motion, now);
+        let growing: std::collections::HashSet<_> = growing
+            .chain(
+                self.leavers
+                    .iter()
+                    .filter(|p| grows_in_place(&*p.element))
+                    .map(|p| p.key),
+            )
+            .collect();
+        self.rows.start_with_growth(
+            shown.map(|(key, pos)| (key, pos + shift)),
+            self.motion,
+            now,
+            |key| growing.contains(key),
+        );
         for leaver in &mut self.leavers {
             leaver.origin_shift += shift;
         }
@@ -392,6 +405,12 @@ fn leaver_rect(leaver: &Leaver, origin: Vec2, at: Vec2) -> Rect {
     Rect::from_origin_size((origin + at - leaver.origin_shift).to_point(), size)
 }
 
+pub(super) fn grows_in_place(child: &dyn Widget) -> bool {
+    child
+        .marks()
+        .contains(tilo_ui_base::widget::Marks::GROW_IN_PLACE)
+}
+
 /// Draw `child` at `pose`: moved `by` from where it is laid out, at `opacity`.
 pub(super) fn draw_posed(
     child: &mut dyn Widget,
@@ -410,6 +429,12 @@ pub(super) fn draw_posed(
         return;
     }
     let faded = opacity < 1.0;
+    // Let the neighbouring controls clear the slot before its face
+    // fills it. Drive both effects from the row fade so even a reversal
+    // continues from the painted size, without another clock or layout.
+    let grow = faded && !theme.motion().reduced() && grows_in_place(child);
+    let progress = opacity;
+    let opacity = if grow { progress * progress } else { progress };
     if faded {
         scene.push_layer(
             vello::peniko::Fill::NonZero,
@@ -424,7 +449,15 @@ pub(super) fn draw_posed(
         clippy::arithmetic_side_effects,
         reason = "kurbo Affine composition is floating-point matrix math"
     )]
-    let moved = transform * Affine::translate(by);
+    let moved = {
+        let shifted = transform * Affine::translate(by);
+        if grow {
+            let scale = 0.04 + 0.96 * f64::from(opacity * progress);
+            shifted * Affine::scale_about(scale, child.get_rect().center())
+        } else {
+            shifted
+        }
+    };
     tilo_ui_base::widget::draw_child_unculled(child, None, scene, moved, text, theme, env);
     if faded {
         scene.pop_layer();

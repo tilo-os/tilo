@@ -1256,6 +1256,15 @@ impl PartViews for Magnify {
 }
 
 impl Widget for Magnify {
+    fn marks(&self) -> tilo_ui_base::widget::Marks {
+        use tilo_ui_base::widget::Marks;
+        // A minimizing window already travels to its full-sized destination.
+        Marks::NONE.with(
+            Marks::GROW_IN_PLACE,
+            self.destination.is_none() && self.tile.is_some(),
+        )
+    }
+
     tilo_ui_base::described!();
 
     fn set_interaction_environment(

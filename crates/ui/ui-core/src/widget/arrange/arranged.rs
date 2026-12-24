@@ -13,7 +13,7 @@ use taffy::{Dimension, NodeId, Size, Style, TaffyTree};
 use vello::kurbo::{Point, Rect, Vec2};
 
 use super::Side;
-use super::motion::{DrawnPart, PartMotions, draw_posed};
+use super::motion::{DrawnPart, PartMotions, draw_posed, grows_in_place};
 use super::units::{At, Fit};
 use tilo_ui_base::interaction::InteractionEnvironment;
 use tilo_ui_base::motion::Feel;
@@ -227,6 +227,9 @@ pub(super) fn lead_container(mut style: Style, lead: f32, leading: Side) -> Styl
 
 /// How a primitive arranges its parts. See the module docs.
 pub trait Layout {
+    /// Artwork and its overlays enter or leave as one unit.
+    const LAYERED: bool = false;
+
     fn name(&self) -> &'static str;
 
     /// The readable column this layout keeps what it holds in, when it is one: a page's
@@ -936,6 +939,14 @@ impl<L: Layout> crate::widget::RowContentBox for Arranged<L> {
 impl<L: Layout + 'static> Widget for Arranged<L> {
     tilo_ui_base::provides!(dyn crate::widget::RowContentBox);
 
+    fn marks(&self) -> tilo_ui_base::widget::Marks {
+        use tilo_ui_base::widget::Marks;
+        Marks::NONE.with(
+            Marks::GROW_IN_PLACE,
+            L::LAYERED && self.parts.iter().any(|part| grows_in_place(&*part.element)),
+        )
+    }
+
     fn holds_parts(&self) -> bool {
         true
     }
@@ -1060,6 +1071,10 @@ impl<L: Layout + 'static> Widget for Arranged<L> {
                 places.into_iter(),
                 self.relaid_from.unwrap_or(self.rect),
                 self.rect,
+                self.parts
+                    .iter()
+                    .filter(|p| grows_in_place(&*p.element))
+                    .map(|p| p.key),
             );
         }
     }

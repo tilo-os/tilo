@@ -14,6 +14,8 @@ pub struct LayersLayout {
 }
 
 impl Layout for LayersLayout {
+    const LAYERED: bool = true;
+
     fn name(&self) -> &'static str {
         "Layers"
     }

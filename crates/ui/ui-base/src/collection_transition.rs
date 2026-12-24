@@ -192,6 +192,18 @@ impl<K: Clone + Eq + std::hash::Hash, P: Animatable> RowMotions<K, P> {
         motion: EffectiveMotion,
         now: Instant,
     ) {
+        self.start_with_growth(shown, motion, now, |_| false);
+    }
+
+    /// As in [`Self::start`], but rows whose artwork grows into the gap
+    /// follow their neighbours' movement on the same spring, in both directions.
+    pub fn start_with_growth(
+        &mut self,
+        shown: impl IntoIterator<Item = (K, P)>,
+        motion: EffectiveMotion,
+        now: Instant,
+        grows: impl Fn(&K) -> bool,
+    ) {
         use crate::motion::{Direction, ListChange};
         if let Some(change) = self.pending.take() {
             let shift = ListChange::MOVE.timing(Direction::Enter, motion, change.source);
@@ -210,7 +222,7 @@ impl<K: Clone + Eq + std::hash::Hash, P: Animatable> RowMotions<K, P> {
                         (row.offset.get(now), row.fade.get(now))
                     });
                     let mut fade = crate::motion::MotionValue::new(from);
-                    fade.set(0.0, fade_out, now);
+                    fade.set(0.0, if grows(key) { shift } else { fade_out }, now);
                     leaving.retain(|row| row.key != *key);
                     leaving.push(LeavingRow {
                         key: key.clone(),
@@ -240,6 +252,7 @@ impl<K: Clone + Eq + std::hash::Hash, P: Animatable> RowMotions<K, P> {
                         {
                             from = leaving.remove(at).fade.get(now);
                         }
+                        let fade = if grows(&key) { shift } else { fade };
                         let entry = self.rows.entry(key).or_insert_with(RowMotion::rest);
                         entry.offset.snap(zero());
                         entry.fade.snap(from);

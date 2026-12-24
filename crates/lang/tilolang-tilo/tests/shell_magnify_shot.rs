@@ -2641,6 +2641,33 @@ fn check_running_apps(scenario: &str, launcher_only: bool) {
                 .count();
             assert!(changed < 100, "{changed} pixels jumped at {tile:?}");
         }
+        if launcher_only && after.len() == 4 {
+            // Tasks joins on the right. Its target is already usable, but
+            // the teal face should fill it only as the launcher slides away.
+            let slot = after[3];
+            let mut teal_at = |ms| {
+                let at = now.checked_add(Duration::from_millis(ms)).unwrap();
+                shell.frame_at(at);
+                assert_eq!(tiles(&shell.harness.targets(), true)[3], slot);
+                with_monotonic_time(at, || shell.harness.render_rgba())
+                    .chunks_exact(1280 * 4)
+                    .take(usize_of_f64(slot.y1))
+                    .skip(usize_of_f64(slot.y0))
+                    .flat_map(|row| {
+                        row.chunks_exact(4)
+                            .take(usize_of_f64(slot.x1))
+                            .skip(usize_of_f64(slot.x0))
+                    })
+                    .filter(|pixel| pixel[1].saturating_sub(pixel[0]) > 20)
+                    .count()
+            };
+            let early = teal_at(48);
+            let later = teal_at(96);
+            assert!(
+                early > 0 && later > early * 2,
+                "Tasks ink {early} then {later}"
+            );
+        }
         now = now.checked_add(Duration::from_secs(1)).unwrap();
         shell.frame_at(now);
     }

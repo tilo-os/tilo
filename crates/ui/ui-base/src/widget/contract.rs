@@ -508,6 +508,10 @@ impl Marks {
     /// the keyboard available to its content (see [`super::keyboard_entry_rank`]).
     pub const EXPLICIT_FOCUS: Self = Self(1 << 9);
 
+    /// Grow the artwork in its slot during a row insertion, shrinking
+    /// it on removal. Layout and pointer targets keep their full size.
+    pub const GROW_IN_PLACE: Self = Self(1 << 10);
+
     /// Whether every mark of `other` is among these.
     #[must_use]
     pub const fn contains(self, other: Self) -> bool {
