@@ -255,6 +255,7 @@ fn open_disk_details(app: &mut TestHost, viewport: (u32, u32)) -> (f64, f64) {
     app.settle();
     app.with_widget::<InstallerPreview, _>(|preview| {
         assert!(control(preview, "installer.storage.capacity").is_some());
+        assert!(control(preview, "installer.storage.unallocated").is_some());
     })
     .unwrap();
     (point.x, point.y)
@@ -317,6 +318,7 @@ fn storage_at_compact_widths_shows_the_full_resize_before_opening_details() {
             };
             says("installer.storage.impact", 162 << 30);
             says("installer.storage.temporary", 42 << 30);
+            assert!(control(preview, "installer.storage.unallocated").is_none());
             assert!(control(preview, "installer.storage.capacity").is_none());
         });
     }
