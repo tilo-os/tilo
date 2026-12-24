@@ -5301,13 +5301,11 @@ function windowFlights(surface, send) {
     const end = 1 - rim[size] / bounds[size] - start;
     // A shrinking shelf needs the previous strip of wallpaper until
     // the rim catches up. Reserve that space once for the entire slide.
-    const bleed = Math.max(0, -start, -end) * (across ? body.offsetWidth : body.offsetHeight);
-    const edge = (name, delta) =>
-      'calc(var(--' + name + ') + (100% - 2 * var(--bleed)) * ' + delta + ' * var(--dock-stretch))';
+    const span = across ? body.offsetWidth : body.offsetHeight;
+    const bleed = Math.max(0, -start, -end) * span;
     function mask(a, b) {
-      const left = edge('start', a), right = edge('end', b);
-      return {clipPath:'inset(' + (across ? '0 ' + right + ' 0 ' + left : left + ' 0 ' + right) + ' round 20px)',
-        '--slide-bleed':bleed + 'px'};
+      return {'--dock-slide-start':a, '--dock-slide-end':b,
+        '--slide-span':span + 'px', '--slide-bleed':bleed + 'px'};
     }
     return body.animate([mask(start, end), mask(0, 0)],
       {duration:timing.duration, easing:timing.easing, pseudoElement:'::after'});
@@ -6630,24 +6628,20 @@ function dockMotion(surface, followDock) {
       // button for the return trip. Let neighbouring icons rise in a
       // narrower wave rather than taking all the lift from its peak.
       const packed = local || stretch && (split > 0 || run.querySelector('.w-drag-run[data-reorder]'));
-      // With a fixed radius, once the shelf runs out of travel the gain
-      // below cancels every further increase of the magnification slider.
-      // Keep the full shoulders at low zoom, then progressively concentrate
-      // the available lift on the target. At 150% leave a little over one
-      // tile on each side so crossing a gap still lifts both neighbours.
-      const focus = packed ? Math.min(1, peakZoom / 1.5) : 0;
-      const support = 1.125 * (1 + (1 - focus) ** 2);
+      // Share the travel budget in shortcut pitches. Basing a neighbour's
+      // lift on the button width makes the wave almost disappear when the
+      // dock adds gaps. At the preset each neighbour gets about a fifth of
+      // the peak. Narrow the wave as zoom increases so the slider can keep
+      // raising the pointed app even after the shelf runs out of space.
+      const focus = Math.min(1, peakZoom / 1.5);
+      const support = packed ? 1 + (1 - focus) ** 1.5 : 2.25;
       if (packed) {
         for (const item of items) {
           const i = item.index;
           const neighbour = items[i - 1] ?? items[i + 1];
           if (!neighbour) continue;
-          const step = item.step ?? Math.abs(item.center - neighbour.center);
-          if (!step || !item.extent || step * 2 < support * item.extent) continue;
-          // Keep the original peak and the neighbouring lift at rest
-          // centres. The two-pitch curve has weight 1/2 one slot away.
-          item.step = step;
-          item.shoulder = 2 * falloff(step / (support * item.extent));
+          item.step ??= Math.abs(item.center - neighbour.center);
+          if (item.step) item.shoulder = support - 1;
         }
       }
       // A divider appearing or disappearing changes the neighbours' lift.

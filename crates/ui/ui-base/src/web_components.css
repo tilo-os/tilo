@@ -8620,6 +8620,8 @@ dialog.w-emoji-pane {
 /* Only the shelf, grips and moving layers use these values. Avoid
    cascading every frame into the app icons, badges and preview trees. */
 @property --dock-stretch { syntax: "<number>"; inherits: false; initial-value: 1; }
+@property --dock-slide-start { syntax: "<number>"; inherits: false; initial-value: 0; }
+@property --dock-slide-end { syntax: "<number>"; inherits: false; initial-value: 0; }
 @property --dock-offset { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --grip-shift { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --dock-shift { syntax: "<percentage>"; inherits: false; initial-value: 0%; }
@@ -8758,13 +8760,25 @@ dialog.w-emoji-pane {
   --dock-stretch: inherit; --dock-offset: inherit;
   --bleed: calc(var(--dock-bleed, 0px) + var(--slide-bleed, 0px));
   --extra: calc((50% - var(--bleed)) * (var(--dock-stretch) - 1));
-  --start: calc(var(--bleed) - var(--extra) + var(--dock-offset));
-  --end: calc(var(--bleed) - var(--extra) - var(--dock-offset));
+  --span: calc((100% - 2 * var(--bleed)) * var(--dock-stretch));
+  --start: calc(var(--bleed) - var(--extra) + var(--dock-offset) + var(--span) * var(--dock-slide-start));
+  --end: calc(var(--bleed) - var(--extra) - var(--dock-offset) + var(--span) * var(--dock-slide-end));
+  /* Chromium clips the backdrop sample to the inset's bounding box. Mask
+     the filtered result too. A rect without a viewBox keeps circular corners
+     as the shelf grows. Keep the clip to bound the area the filter reads. */
+  --length: calc(100% - var(--start) - var(--end));
+  --center: calc(50% + var(--dock-offset) + var(--slide-span, 0px) * var(--dock-stretch) * (var(--dock-slide-start) - var(--dock-slide-end)) / 2);
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='100%25' height='100%25' rx='20'/%3E%3C/svg%3E");
+  mask-repeat: no-repeat;
+  mask-position: var(--center) center;
+  mask-size: var(--length) 100%;
   inset: 0 calc(-1 * var(--bleed));
   clip-path: inset(0 var(--end) 0 var(--start) round 20px);
 }
 .w-chrome-body[data-glass].rounded:has(.w-magnify.vertical)::after {
   inset: calc(-1 * var(--bleed)) 0;
+  mask-position: center var(--center);
+  mask-size: 100% var(--length);
   clip-path: inset(var(--start) 0 var(--end) round 20px);
 }
 .w-layer:has(> .w-magnify) { flex: none; height: auto; overflow: visible; }

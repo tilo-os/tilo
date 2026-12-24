@@ -6813,6 +6813,31 @@ test('equal dock icons reach the same size at the ends and in the middle', async
   }
 });
 
+test('spacing out shortcuts preserves the dock wave on both axes', async t => {
+  const tab = await dockFixture(t);
+  for (const vertical of [false, true]) {
+    const lifts = [];
+    for (const gap of [0, 8]) {
+      const point = await tab.evaluate(`(() => {
+        const row = document.querySelectorAll('.w-drag-run')[+${vertical}];
+        row.setAttribute('data-reorder', '');
+        row.style.gap = '${gap}px';
+        const r = row.querySelectorAll('button')[2].getBoundingClientRect();
+        return {x:r.x + r.width / 2, y:r.y + r.height / 2};
+      })()`);
+      const rest = await settledDock(tab, vertical);
+      await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+      const sizes = await settledDock(tab, vertical);
+      const rise = sizes.map((size, i) => size - rest[i]);
+      assert.ok(rise[2] > 0 && rise[1] > rise[2] / 6 && rise[3] > rise[2] / 6, String(rise));
+      lifts.push(rise);
+      await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:1, y:1});
+      assert.deepEqual(await settledDock(tab, vertical), rest);
+    }
+    assert.ok(lifts[0].every((rise, i) => Math.abs(rise - lifts[1][i]) < 1), JSON.stringify(lifts));
+  }
+});
+
 test('turning up magnification on a packed dock keeps lifting the pointed app', async t => {
   const tab = await dockFixture(t);
   for (const vertical of [false, true]) {
@@ -10499,6 +10524,35 @@ test('running dock apps with the same artwork enter and leave in their own slots
     }
     app.dispose();
   })()`);
+});
+
+test('the dock filters the wallpaper inside its moving corners only', async t => {
+  const tab = await runningDock(t);
+  const clip = await tab.evaluate(`(() => {
+    // Make any backdrop leaking past the rim black against white wallpaper.
+    document.head.appendChild(document.createElement('style')).textContent =
+      'body {background:white!important} .w-chrome-body {--glass-filter:brightness(0)!important}' +
+      '.w-chrome-body::before,.w-chrome-body .w-scroll {visibility:hidden}';
+    show(['Tasks', 'Files']);
+    const dock = document.querySelector('.w-chrome-body');
+    for (const motion of document.getAnimations()) {
+      motion.pause();
+      motion.currentTime = 80;
+    }
+    const box = dock.getBoundingClientRect();
+    const rim = new DOMMatrix(getComputedStyle(dock,'::before').transform);
+    return {x:box.left + rim.e + (1-rim.a)*box.width/2, y:box.top, width:24, height:24, scale:1};
+  })()`);
+  const {result:{data}} = await tab.send('Page.captureScreenshot', {format:'png', clip});
+  const [outside, inside] = await tab.evaluate(`(async () => {
+    const image = new Image();
+    image.src = 'data:image/png;base64,${data}';
+    await image.decode();
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.drawImage(image,0,0);
+    return [2, 14].map(x => ctx.getImageData(x,x,1,1).data[0]);
+  })()`);
+  assert.ok(outside > 240 && inside < 15, JSON.stringify({outside, inside}));
 });
 
 test('glass follows a reversing dock and a closed app leaves only its artwork', async t => {
