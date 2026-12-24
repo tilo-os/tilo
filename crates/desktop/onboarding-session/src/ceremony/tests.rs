@@ -1315,6 +1315,7 @@ tilo_test_env::scenario! {
             Some(t("onboarding-nearby-unavailable").as_str()),
             "this session cannot add a computer"
         );
+        assert!(ceremony.ticket.lock().unwrap().is_empty());
         act(&mut ceremony, OnboardingEffect::Back);
         assert_eq!(ceremony.page().screen, Screen::Existing);
         assert!(

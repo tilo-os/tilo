@@ -618,7 +618,7 @@ fn a_backup_path_typed_by_hand_is_restored_from() {
     );
 }
 
-/// A code that cannot be redeemed here leads the nearby page with why, and Join stays offered.
+/// A code that cannot be redeemed here leads the nearby page with why, and the field resets.
 #[test]
 fn the_nearby_page_says_why_a_join_did_not_start() {
     let _settled = tilo_ui_base::motion::testing::settled();
@@ -627,19 +627,35 @@ fn the_nearby_page_says_why_a_join_did_not_start() {
     press(&mut session, USE_EXISTING);
     press(&mut session, "Use a code from another device");
     shows(&mut session, "Add this computer with a code");
-    assert!(
-        session.a11y_windows().iter().any(|(_, _, tree)| {
-            tree.nodes.iter().any(|(_, node)| {
-                node.role() == ui::accesskit::Role::PasswordInput
+    dimmed(&mut session, "Join");
+    let field = session
+        .a11y_windows()
+        .iter()
+        .find_map(|(_, _, tree)| {
+            tree.nodes.iter().find_map(|(_, node)| {
+                if node.role() == ui::accesskit::Role::PasswordInput
                     && node.label() == Some("Code from your other device")
+                {
+                    node.bounds()
+                } else {
+                    None
+                }
             })
-        }),
-        "the code alone can authorize this computer, so setup must mask it"
+        })
+        .expect("the code field must be masked and labelled");
+    click(
+        &mut session,
+        ((field.x0 + field.x1) / 2.0, (field.y0 + field.y1) / 2.0),
     );
-    press(&mut session, "Join");
+    type_text(&mut session, "   ");
+    key(&mut session, crate::common::KEY_ENTER);
+    dimmed(&mut session, "Join");
+    assert!(!says(&session, "Adding a computer is unavailable here"));
+    type_text(&mut session, "test-code");
+    key(&mut session, crate::common::KEY_ENTER);
     // This setup holds no device identity to join with: the banner names that cause.
     shows(&mut session, "Adding a computer is unavailable here");
-    assert!(offers(&session, "Join"), "Join is offered again");
+    dimmed(&mut session, "Join");
     assert!(!offers(&session, "Cancel"), "no join runs to cancel");
 }
 

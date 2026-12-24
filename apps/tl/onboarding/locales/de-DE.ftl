@@ -215,6 +215,7 @@ d-l52qvdat = Fußzeile
     .w-try-again = Erneut versuchen
     .w-cancel = Abbrechen
     .w-join = Beitreten
+    .w-enter-a-code-first = Gib zuerst einen Code ein
     .w-restore-identity = Identität wiederherstellen
     .w-type-all-24-words-of-a = Gib zuerst alle 24 Wörter eines Wiederherstellungsschlüssels ein
     .w-choose-a-backup-file-first = Wähle zuerst eine Sicherungsdatei

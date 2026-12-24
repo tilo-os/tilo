@@ -185,6 +185,7 @@ view setup(s: session.Setup) screen "Setup" {
     let scroll_choices = s.step == "intro"
         or s.step == "existing" and (short or not s.recovery_only)
     let full_screen = space.compact or short
+    let can_join = s.step == "nearby" and not s.nearby_active and code.trim() != ""
     setup_card(s, full_screen, stage) {
         // The identity is ready. These choices are optional and have no remaining steps.
         if s.step == "ready" {
@@ -199,7 +200,7 @@ view setup(s: session.Setup) screen "Setup" {
                     done_page(s, short, full_screen)
                 }
                 actions: {
-                    footer(s, full_screen)
+                    footer(s, full_screen, can_join)
                 }
             }
         } else {
@@ -221,6 +222,7 @@ view setup(s: session.Setup) screen "Setup" {
                 scroll_label: if s.step == "tour" { tour_stage(s) } else { stage_name(s) },
                 shows_bar: s.step != "backup",
                 reveals_focus: scroll_choices
+                    or s.step == "nearby"
                     or s.step == "backup"
                     or s.step == "tour" and s.tour == 4,
                 fills_height: true,
@@ -253,14 +255,14 @@ view setup(s: session.Setup) screen "Setup" {
                                 codecs_page(s)
                             }
                             if scroll_choices {
-                                footer(s, full_screen)
+                                footer(s, full_screen, can_join)
                             }
                         }
                     }
                 }
                 actions: {
                     if not scroll_choices {
-                        footer(s, full_screen)
+                        footer(s, full_screen, can_join)
                     }
                 }
             }
@@ -427,6 +429,9 @@ template view nearby_page(s: session.Setup, code: State<Text>) {
                     read_only: s.nearby_active,
                 ) {
                     on changed(typed): session.enter_secret(s, field: "nearby-code", value: typed)
+                    on submit: if code.trim() != "" and not s.nearby_active {
+                        session.retry(s)
+                    } else { set(code, "") }
                 }
             }
         }
@@ -1139,7 +1144,7 @@ view tour_tip(title: Text, body: Text, icon: View) {
 
 // ---------------------------------------------------------------- the footer
 /// Identity choices follow the question. Form actions stay below the scrolling body.
-view footer(s: session.Setup, full_screen: Bool) {
+view footer(s: session.Setup, full_screen: Bool, can_join: Bool) {
     if s.step == "tour" {
         actions {
             if s.tour == 4 {
@@ -1242,7 +1247,12 @@ view footer(s: session.Setup, full_screen: Bool) {
                     on press: session.cancel(s)
                 }
             } else {
-                ui.Button("Join", role: .primary) {
+                ui.Button(
+                    "Join",
+                    role: .primary,
+                    enabled: can_join,
+                    description: "Enter a code first",
+                ) {
                     on press: session.retry(s)
                 }
             }
