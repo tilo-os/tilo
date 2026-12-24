@@ -487,25 +487,23 @@ fn draws_rows(node: &UiNode) -> bool {
 /// under the list's own header, while the body's own stands beside it (a one-column window shows
 /// only the list, and an emptied body column leaves the reading layout nothing to settle on). A
 /// detail column's "‹" would say the person came from somewhere.
-#[must_use]
-pub fn mirror_in_list(mut shell: UiNode) -> UiNode {
-    let name = if has_overview(&shell) {
+/// Return the two keys so the window can route the copy to the original event.
+pub(crate) fn mirror_in_list(shell: &mut UiNode) -> Option<(String, String)> {
+    let name = if has_overview(shell) {
         "overview"
     } else {
         "sidebar"
     };
-    let Some(state) = first_state(part_children(&shell, "content")).cloned() else {
-        return shell;
-    };
-    let copy = prefixed(&state, "list#");
-    if let Some(part) = part_mut(&mut shell, name) {
-        if let Some(docked) = first_mut(part, &|node| node.kind == kind("Docked")) {
-            docked.children.insert(0, copy);
-        } else {
-            part.children.insert(0, copy);
-        }
+    let state = first_state(part_children(shell, "content"))?;
+    let copy = prefixed(state, "list#");
+    let route = (copy.key.clone(), state.key.clone());
+    let part = part_mut(shell, name)?;
+    if let Some(docked) = first_mut(part, &|node| node.kind == kind("Docked")) {
+        docked.children.insert(0, copy);
+    } else {
+        part.children.insert(0, copy);
     }
-    shell
+    Some(route)
 }
 
 fn part_mut<'a>(shell: &'a mut UiNode, name: &str) -> Option<&'a mut UiNode> {

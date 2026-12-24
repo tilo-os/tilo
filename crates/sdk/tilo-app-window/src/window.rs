@@ -407,6 +407,8 @@ pub struct AppWindow {
     /// Empty states and tree headers offering the primary action, by key, with
     /// the key of the bar's control they press ([`crate::shell::offer_primary`]).
     offered_presses: HashMap<String, String>,
+    /// The one-column copy of a start state and its original key.
+    mirrored_state: Option<(String, String)>,
     built: Option<UiNode>,
     /// Whether the pane holds its shell with what the app drew beside it: a redraw reconciles the
     /// shell alone, so such a window composes whole.
@@ -903,6 +905,7 @@ impl AppWindow {
             events,
             pan_asks: Vec::new(),
             offered_presses: HashMap::new(),
+            mirrored_state: None,
             built: None,
             built_beside: Vec::new(),
             built_keys: HashSet::new(),
@@ -2716,7 +2719,7 @@ impl AppWindow {
     /// — the list has no rows and no state of its own — the body's start state is the one screen,
     /// so it is drawn in the list's body at a phone's width ([`crate::shell::mirror_in_list`]), and
     /// the bar does not repeat the primary action the start state offers it ([`crate::shell::header_rules`]).
-    fn present_empty(&mut self, composed: UiNode) -> UiNode {
+    fn present_empty(&mut self, mut composed: UiNode) -> UiNode {
         let nothing = crate::shell::shows_nothing(&composed);
         let list = if crate::shell::has_overview(&composed) {
             NavPane::Overview
@@ -2729,19 +2732,16 @@ impl AppWindow {
             "sidebar"
         };
         let start = nothing && crate::shell::lists_nothing(&composed, part);
-        let mut composed = if start && self.standing == SidebarPlacement::Screen {
-            crate::shell::mirror_in_list(composed)
+        self.mirrored_state = if start && self.standing == SidebarPlacement::Screen {
+            crate::shell::mirror_in_list(&mut composed)
         } else {
-            composed
+            None
         };
-        // A start state that offers the window's primary action is where that action stands while
-        // it shows; the bar comes back with the first item.
+        // The start state replaces the bar button visually. Its press still
+        // belongs to that button in the app's original view. The next compose
+        // rebuilds the routes from scratch, including when the first item opens.
         if start {
             composed = crate::shell::header_rules(composed);
-            self.offered_presses.retain(|state, control| {
-                crate::shell::holds_key(&composed, state.as_str())
-                    && crate::shell::holds_key(&composed, control.as_str())
-            });
         }
         let was_nothing = self.built.as_ref().is_some_and(crate::shell::shows_nothing);
         if nothing && !was_nothing {
@@ -3899,6 +3899,26 @@ impl AppWindow {
         }
     }
 
+    /// Resolve a start state copied into the list, then the toolbar control
+    /// that a start state or tree header offers on the app's behalf.
+    fn original_event(&self, mut event: UiEvent) -> UiEvent {
+        if let UiEvent::Fire(key, name, _, _) = &mut event {
+            if name == crate::shell::OFFERED
+                && let Some((copy, original)) = &self.mirrored_state
+                && key == copy
+            {
+                key.clone_from(original);
+            }
+            if (name == crate::shell::OFFERED || name == "press")
+                && let Some(control) = self.offered_presses.get(key)
+            {
+                key.clone_from(control);
+                "press".clone_into(name);
+            }
+        }
+        event
+    }
+
     /// `event`, reported during the person's press of `press` (none for a report no press made).
     fn event(&mut self, event: UiEvent, press: Option<u32>) {
         self.cancel_recovered_address(&event);
@@ -3908,20 +3928,7 @@ impl AppWindow {
             self.pan_asks.push(*at);
             return;
         }
-        // A tree header or empty state offers the original bar control, which the
-        // view declared: its press is that control's, run on what the view gave it.
-        let offered = match &event {
-            UiEvent::Fire(key, name, _, _) if name == crate::shell::OFFERED || name == "press" => {
-                self.offered_presses.get(key).cloned()
-            }
-            _ => None,
-        };
-        let event = match (event, offered) {
-            (UiEvent::Fire(_, _, value, gesture), Some(control)) => {
-                UiEvent::Fire(control, "press".to_owned(), value, gesture)
-            }
-            (event, _) => event,
-        };
+        let event = self.original_event(event);
         // A press of an action the window hands to its app is that action's invocation, not a view
         // event: the window presses it as a control of its own, and the app runs it as the
         // person's own step, asking them where it must.

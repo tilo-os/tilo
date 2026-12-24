@@ -3540,6 +3540,44 @@ fn an_agent_opening_another_page_before_the_receipt_keeps_the_typed_title_on_its
 }
 
 #[test]
+fn the_first_note_starts_from_the_empty_body_even_when_copied_into_the_list() {
+    let mut state = UiNode::empty("ui.EmptyState", "start");
+    state
+        .props
+        .insert("title".into(), Value::text("Start your first note"));
+    let mut page = chooser_page(vec![state]);
+    let ToUi::Open { tree, .. } = &mut page[0] else {
+        panic!("the notebook opens");
+    };
+    tree.children
+        .iter_mut()
+        .find(|part| part.key == "shell#sidebar")
+        .unwrap()
+        .children
+        .clear();
+    let (mut app, mut harness) = drawn(&page);
+    for size in [(390, 844), (1280, 800)] {
+        harness.relayout_at(size).unwrap();
+        harness.relayout();
+        let _ = sent(&mut app);
+        let action = named_node(&harness, "New note");
+        harness
+            .perform_a11y_action(action, &tilo_ui_base::a11y::Action::Activate)
+            .unwrap();
+        drawn_window(&mut harness).flush();
+        let messages = sent(&mut app);
+        assert!(
+            messages.iter().any(|message| match message {
+                ToApp::Invoke { address, .. } => address.action == "new",
+                ToApp::Fire { key, event, .. } => key == "shell#new" && event == "press",
+                _ => false,
+            }),
+            "{size:?}: {messages:?}"
+        );
+    }
+}
+
+#[test]
 fn a_phone_tree_can_create_another_item_without_opening_one_first() {
     let (mut app, window_end) = tilo_render_protocol::patch::local::pair();
     let mut window = AppWindow::new(Box::new(window_end), Vec::new());
