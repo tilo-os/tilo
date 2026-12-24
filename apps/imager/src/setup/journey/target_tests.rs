@@ -643,6 +643,24 @@ tilo_test_env::scenario! {
         assert_eq!(setup.open_media_writer(), Err("installer-preview-target-snapdragon"));
         assert!(media.get().is_none());
         setup.apply(InstallerPreviewEffect::ClearTargetHardwareReport).unwrap();
+        // An unfamiliar firmware vendor spelling must not override a Mac
+        // identifier or device tree when excluding generic ARM64 media.
+        for (model, board) in [
+            ("MacBookAir10,1", None),
+            ("Mac mini", Some("apple,j474s")),
+            ("MacBook Pro", Some("apple,j514m")),
+            ("Mac mini", Some("apple,j773g")),
+        ] {
+            let mut scan = report(Some("aarch64"), vec![supported_graphics()]);
+            scan.identity.manufacturer = Some("Apple Computer, Inc.".into());
+            scan.identity.model = Some(model.into());
+            scan.identity.variant = board.is_none().then(|| "2020".into());
+            scan.identity.board = board.map(str::to_owned);
+            setup.target.import_bytes(None, &scan.to_json().unwrap()).unwrap();
+            assert_eq!(setup.open_media_writer(), Err("installer-preview-target-apple-silicon"));
+            assert!(media.get().is_none());
+            setup.apply(InstallerPreviewEffect::ClearTargetHardwareReport).unwrap();
+        }
         for board in [
             "raspberrypi,3-model-b-plus",
             "xunlong,orangepi-3b-v2.1",
