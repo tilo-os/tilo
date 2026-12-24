@@ -587,8 +587,8 @@ fn migration_page(scenario: &str) -> (Host, Signing, ViewInstance) {
 #[test]
 fn migration_receipts_open_the_matching_browser_library() {
     use crate::common::ada;
-    use crate::fixtures::action_id;
-    use tilolang_runtime::{InvokeOutcome, ViewEvent};
+    use crate::fixtures::{BROWSER_SET, action_id, load_packages};
+    use tilolang_runtime::InvokeOutcome;
 
     for (scenario, row, import) in [
         (
@@ -602,7 +602,30 @@ fn migration_receipts_open_the_matching_browser_library() {
             "import_history",
         ),
     ] {
-        let (host, service, mut view) = migration_page(scenario);
+        let (source, _, view) = migration_page(scenario);
+        let sent = Sent::new();
+        source.runtime().set_foreign_invoker(sent.clone());
+        let key = control(&view, "ui.ListRow", "title", row);
+        view.fire(&key, "activate").unwrap();
+        assert_eq!(sent.called(), ("so.tilo.session".into(), "open".into()));
+        let Value::Ref(target) = sent.argument("resource") else {
+            panic!("{:?}", sent.calls());
+        };
+        let Value::Opt(Some(chosen)) = sent.argument("view") else {
+            panic!("{:?}", sent.calls());
+        };
+        assert_eq!(
+            sent.argument("beside"),
+            Value::Opt(Some(Box::new(Value::text(target.target.id_string()))))
+        );
+        let Value::Text(name) = *chosen else {
+            panic!("expected a view name")
+        };
+        assert_eq!(sent.take().len(), 1);
+
+        // Resolve the request in Browser's own host, as a separate package.
+        let host = Host::new(ada(), || None).unwrap();
+        load_packages(&host, BROWSER_SET);
         let browser = host.package("so.tilo.browser").unwrap();
         let root = host.root_of("so.tilo.browser").unwrap();
         let rt = host.runtime();
@@ -614,26 +637,18 @@ fn migration_receipts_open_the_matching_browser_library() {
             InvokeOutcome::Done(_)
         ));
 
-        let key = control(&view, "ui.ListRow", "title", row);
-        view.fire(&key, "activate").unwrap();
-        let events = view.poll_events();
-        let [
-            ViewEvent::Open {
-                target,
-                view: Some(id),
-                ..
-            },
-        ] = events.as_slice()
-        else {
-            panic!("{events:?}");
-        };
+        assert_eq!(
+            target.target.id_string(),
+            tilolang_tilo::naming::resource_id("so.tilo.browser", &root.id_string())
+        );
+        let id = browser.view_id(&name).unwrap();
+        assert_eq!(id, name, "the layout opens published view ids");
         let mut library = rt
-            .open_view(&ada(), id, vec![Value::resource(target)])
+            .open_view(&ada(), &id, vec![Value::resource(&root)])
             .unwrap();
         library.set_lazy_rows(false).unwrap();
         library.poll_patches().unwrap();
         control(&library, "ui.ListRow", "title", "My guide");
-        assert!(service.calls().is_empty());
     }
 }
 
