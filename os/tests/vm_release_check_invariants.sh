@@ -167,15 +167,17 @@ mkdir "$tmp/bin"
       *) die "unexpected guest command $1" ;;
     esac
   }
-  complete_first_login 11 <<'TOUR'
+  for greeting in 'Make Tilo yours' 'Welcome back'; do
+    complete_first_login 11 <<TOUR
 keys tab tab tab tab ret|Play more video and audio formats
-keys esc|Make Tilo yours
+keys esc|$greeting\nConnect your accounts\nMail, calendars and storage\nGet help from Assistant
 keys shift-tab ret|Everything is close at hand
 keys ret|A place for each kind of work
 keys ret|Sharing stays deliberate
 keys ret|Your first five minutes
 keys ret|Strip 1
 TOUR
+  done
   check_browser http://fixture.invalid/ <<'BROWSER'
 keys meta_l-spc|Opening picker
 type browser|Books\nOffice\nBookmarks\nBrowser
