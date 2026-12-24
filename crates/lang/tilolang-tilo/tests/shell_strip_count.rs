@@ -153,7 +153,8 @@ fn narrow_navigation_stays_below_the_apps_in_both_themes() {
             if width == 390 {
                 let title = bounds(&shell, "Morning");
                 assert!(surface[1] <= title.y0 && title.y1 <= count.y0 + 0.5);
-                assert!(title.x0 <= count.x0 && count.x1 <= title.x1 && title.x1 <= next.x0);
+                assert!(title.x0 <= count.x0 && count.x1 <= title.x1);
+                assert!(title.x1 <= next.x0);
             }
             assert!(surface[0] >= 0. && surface[0] + surface[2] <= f64::from(width));
             assert!(

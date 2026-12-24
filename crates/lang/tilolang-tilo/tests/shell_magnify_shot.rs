@@ -1202,6 +1202,7 @@ fn a_compact_desktop_can_minimize_its_last_window_and_restore_either_place() {
 
 #[test]
 fn pressing_a_magnified_tile_keeps_its_neighbours_and_destination_still() {
+    use tilo_process_services::time::{Duration, Instant, testing::with_monotonic_time};
     let mut theme = tilo_ui_base::Theme::light();
     theme.reduce_motion = false;
     let mut shell = StagedWindow::staged("the macos preset", (1280, 800), theme);
@@ -1255,7 +1256,6 @@ fn pressing_a_magnified_tile_keeps_its_neighbours_and_destination_still() {
 
     // Cancel between paints, as when the compositor misses a frame. The
     // icon should never shrink to show pressure that was already released.
-    use tilo_process_services::time::{Duration, Instant, testing::with_monotonic_time};
     let start = Instant::now();
     with_monotonic_time(start, || {
         shell.harness.press_and_hold_at(centre.x, centre.y);
