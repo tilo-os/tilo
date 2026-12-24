@@ -9,8 +9,9 @@ use super::native::{Handoff, NativeSetup};
 use super::*;
 use crate::resource::CATALOG;
 use crate::setup::desktop_flow::{DesktopFailureKind, DesktopFlowState};
-use crate::setup::internal_install_flow::{self as install_flow, HostCommand, RunState};
+use crate::setup::internal_install_flow::{self as install_flow, HostCommand, Recovery, RunState};
 use crate::setup::staging::helper::Action as HelperAction;
+use crate::setup::staging::probe::Blocker;
 use crate::setup::support_report_view::{self, Placement};
 use tilo_ui_base::format::{Units, sized};
 use tilo_ui_base::i18n::ArgValue;
@@ -83,12 +84,32 @@ impl NativeSetup {
         if let Some(run) = self.internal_run_card() {
             body = body.push(Box::new(run));
         }
-        if let Some(resume) = self.internal_resume_card(commands) {
-            body = body.push(Box::new(resume));
+        let recovery = self.internal_install.recovery();
+        let needs_download = matches!(recovery, Some((_, Recovery::Continue)));
+        if let Some((record, next)) = recovery {
+            body = body.push(Box::new(Self::recovery_summary(next)));
+            if needs_download {
+                body = body.push(Box::new(self.internal_download_card(commands)));
+            }
+            body = body.push(Box::new(
+                press(
+                    commands,
+                    "setup.internal.remove",
+                    "imager-setup-internal-resume-remove",
+                    InstallerPreviewEffect::RemoveInternal {
+                        operation_id: record.operation_id.clone(),
+                    },
+                )
+                .role(ButtonRole::Plain)
+                .with_enabled(self.can_recover(HelperAction::Remove)),
+            ));
         }
         if offered {
             body = body.push(Box::new(self.internal_plan_card()));
-            body = if self.internal_install.can_prepare_host() {
+            body = if self.internal_install.can_prepare_host()
+                && !(self.internal_install.pending().is_some()
+                    && self.internal_install.blockers() == [Blocker::PendingOperation])
+            {
                 body.push(Box::new(self.internal_blockers_card(commands)))
             } else {
                 body.push(Box::new(self.recheck_button(commands)))
@@ -99,7 +120,14 @@ impl NativeSetup {
                 body = body.push(section);
             }
         }
-        body = body.push(Box::new(self.internal_download_card(commands)));
+        if !needs_download
+            && (recovery.is_none()
+                || self.internal_download_flow.as_ref().is_some_and(|flow| {
+                    flow.has_pending_operation() || flow.can_discard() || flow.can_release()
+                }))
+        {
+            body = body.push(Box::new(self.internal_download_card(commands)));
+        }
         if !offered {
             body = body.push(Box::new(
                 Section::new(vec![Box::new(
@@ -480,6 +508,7 @@ impl NativeSetup {
         let install = &self.internal_install;
         let idle_host = self.host_command_pending.is_none();
         let mut content = layout::stack();
+        let explained = self.handoff == Handoff::Install && install.pending().is_some();
         if install.blockers().is_empty() {
             content = content.push(Box::new(
                 Text::new(&t("imager-setup-internal-blockers-none"))
@@ -487,6 +516,9 @@ impl NativeSetup {
             ));
         }
         for blocker in install.blockers() {
+            if explained && *blocker == Blocker::PendingOperation {
+                continue;
+            }
             let remedy = match install.remedy(*blocker) {
                 Some(HostCommand::FirmwareSettings { .. }) => Some((
                     "setup.internal.firmware-settings",
@@ -523,46 +555,18 @@ impl NativeSetup {
         )
     }
 
-    fn internal_resume_card(&self, commands: &Commands) -> Option<Section> {
-        let install = &self.internal_install;
-        let operation_id = install.pending()?.operation_id.clone();
-        let message = if install.offers_full_os() {
-            "imager-setup-internal-resume"
+    fn recovery_summary(next: Recovery) -> Section {
+        let title = if next == Recovery::RetryBoot {
+            "imager-setup-internal-resume-ready"
         } else {
-            "imager-setup-internal-resume-remove-only"
+            "imager-setup-internal-resume-title"
         };
-        Some(Section::titled(
-            t("imager-setup-internal-resume-title"),
+        Section::titled(
+            t(title),
             vec![Box::new(
-                layout::stack()
-                    .push(Box::new(
-                        Text::new(&t(message)).with_id("setup.internal.resume"),
-                    ))
-                    .push(Box::new(
-                        Row::new()
-                            .push(Box::new(
-                                press(
-                                    commands,
-                                    "setup.internal.retry",
-                                    "imager-setup-internal-resume-retry",
-                                    InstallerPreviewEffect::RetryInternal {
-                                        operation_id: operation_id.clone(),
-                                    },
-                                )
-                                .with_enabled(self.can_recover(HelperAction::Arm)),
-                            ))
-                            .push(Box::new(
-                                press(
-                                    commands,
-                                    "setup.internal.remove",
-                                    "imager-setup-internal-resume-remove",
-                                    InstallerPreviewEffect::RemoveInternal { operation_id },
-                                )
-                                .with_enabled(self.can_recover(HelperAction::Remove)),
-                            )),
-                    )),
+                Text::new(&t(next.message())).with_id("setup.internal.resume"),
             )],
-        ))
+        )
     }
 
     fn internal_run_card(&self) -> Option<Section> {
@@ -654,6 +658,26 @@ impl NativeSetup {
                 .role(ButtonRole::Primary)
                 .with_enabled(self.host_command_pending.is_none()),
             ));
+        }
+        if let Some((record, Recovery::RetryBoot)) = install.recovery() {
+            return nav.push(Box::new(
+                press(
+                    commands,
+                    "setup.internal.retry",
+                    "imager-setup-internal-resume-retry",
+                    InstallerPreviewEffect::RetryInternal {
+                        operation_id: record.operation_id.clone(),
+                    },
+                )
+                .role(ButtonRole::Primary)
+                .with_enabled(self.can_recover(HelperAction::Arm)),
+            ));
+        }
+        if matches!(
+            install.recovery(),
+            Some((_, Recovery::FinishRemoval | Recovery::Damaged))
+        ) {
+            return nav;
         }
         let key = if install.is_running() {
             "imager-setup-internal-installing"

@@ -164,6 +164,28 @@ pub(super) enum RunState {
     },
 }
 
+/// The next step for an operation already on disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Recovery {
+    Continue,
+    RetryBoot,
+    RemoveOnly,
+    FinishRemoval,
+    Damaged,
+}
+
+impl Recovery {
+    pub(super) fn message(self) -> &'static str {
+        match self {
+            Self::Continue => "imager-setup-internal-resume",
+            Self::RetryBoot => "imager-setup-internal-resume-staged",
+            Self::FinishRemoval => "imager-setup-internal-resume-removing",
+            Self::Damaged => "imager-setup-internal-resume-damaged",
+            Self::RemoveOnly => "imager-setup-internal-resume-remove-only",
+        }
+    }
+}
+
 #[derive(Default)]
 struct RunShared {
     intent: Option<Intent>,
@@ -536,6 +558,29 @@ impl InternalInstall {
         self.pending.first()
     }
 
+    pub(super) fn recovery(&self) -> Option<(&Record, Recovery)> {
+        let record = self.pending()?;
+        if self.can_restart() {
+            return None;
+        }
+        let next = if record.removal_started() {
+            Recovery::FinishRemoval
+        } else if matches!(&self.state, RunState::Failed { action: Action::Arm, failure }
+            if failure.code.as_deref() == Some("digest-mismatch"))
+        {
+            // Arm uses only the staged partitions. Another download cannot
+            // repair them and retrying the boot choice would fail again.
+            Recovery::Damaged
+        } else if !self.offers_full_os() {
+            Recovery::RemoveOnly
+        } else if record.armable_bundle().is_some() {
+            Recovery::RetryBoot
+        } else {
+            Recovery::Continue
+        };
+        Some((record, next))
+    }
+
     fn requirements(&self, target_bytes: u64) -> Requirements {
         let Some((esp, root)) = self.link.lock().requirements else {
             return super::staging::planning_requirements(target_bytes);
@@ -651,15 +696,14 @@ impl InternalInstall {
         if self.is_running() {
             return Err(t("imager-setup-internal-error-running"));
         }
-        if matches!(
-            self.state,
-            RunState::Succeeded {
-                action: Action::Stage | Action::Arm
-            }
-        ) {
+        if self.can_restart() {
             return Err(t("imager-setup-internal-error-staged"));
         }
-        let continuing = self.pending().is_some();
+        let continuing = match self.recovery() {
+            Some((_, Recovery::Continue)) => true,
+            Some((_, next)) => return Err(t(next.message())),
+            None => false,
+        };
         if self
             .blockers()
             .iter()
@@ -917,13 +961,16 @@ impl InternalInstall {
         };
         if revision != self.seen_revision {
             self.seen_revision = revision;
-            self.reprobe_due |= match &state {
-                RunState::Failed { failure, .. } => failure.code.as_deref() == Some("plan-stale"),
-                RunState::Succeeded {
-                    action: Action::Remove,
-                } => true,
-                _ => false,
-            } && state != self.state;
+            // Even an unsuccessful helper may have written a checkpoint.
+            // Read the disk and operation again before offering recovery.
+            self.reprobe_due |= state != self.state
+                && matches!(
+                    state,
+                    RunState::Failed { .. }
+                        | RunState::Succeeded {
+                            action: Action::Remove
+                        }
+                );
             self.state = state;
             changed = true;
         }
@@ -1611,7 +1658,11 @@ pub(super) mod tests {
                     panic!("{code} should fail");
                 };
                 assert_eq!(failure.code.as_deref(), Some(code));
-                assert_eq!(install.take_reprobe(), code == "plan-stale");
+                if code == "digest-mismatch" {
+                    assert!(matches!(install.recovery(), Some((_, Recovery::Damaged))));
+                    assert!(install.install_blocker(true).is_err());
+                }
+                assert!(install.take_reprobe());
                 assert!(!install.take_reprobe());
                 assert!(!install.can_restart());
                 let text = failure_text(&failure, HostOs::Windows);

@@ -465,7 +465,10 @@ impl NativeSetup {
             && self.host_command_pending.is_none()
             && match action {
                 HelperAction::Remove => true,
-                HelperAction::Arm => install.offers_full_os(),
+                HelperAction::Arm => matches!(
+                    install.recovery(),
+                    Some((_, install_flow::Recovery::RetryBoot))
+                ),
                 HelperAction::Stage => false,
             }
     }

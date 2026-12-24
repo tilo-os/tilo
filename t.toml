@@ -4749,7 +4749,9 @@ set -eu
 # Reuse the same test archive to check the disk plan behind the rendered sizes.
 storage='test(setup::journey::visual_tests::storage_at_compact_widths) | test(setup::journey::visual_tests::disk_details_at_compact_widths) | test(setup::journey::direct::)'
 destination='test(setup::destination::installer_app::tests::prepared_disk_offers_continue_and_return_to_host)'
-check='test(setup::journey::native::tests::the_full_os_check_changes_nothing_and_reads_fresh_facts)'
+check='test(setup::journey::native::tests::the_full_os_check_changes_nothing_and_reads_fresh_facts)
+  | test(journey_a_failed_internal_install_retries_the_unfinished_operation_to_a_staged_install)
+  | test(journey_an_unfinished_internal_install_is_removed_and_its_space_returned)'
 case "${T_INPUT_SCREENS:-all}" in
   check) tests="$check" ;;
   identity) tests='test(setup::journey::visual_review_tests::current_migrate_password_and_review_raster_matrix)' ;;

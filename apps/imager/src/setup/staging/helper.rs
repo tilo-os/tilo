@@ -2298,12 +2298,7 @@ impl Engine<'_> {
     /// record captured when `stage` verified the bundle.
     fn arm(&mut self) -> Result<(), Refusal> {
         self.record = self.load_record()?;
-        let staged = self.record.as_ref().is_some_and(|r| {
-            Step::STAGE[..8].iter().all(|s| r.is_done(*s))
-                && Step::REMOVE.iter().all(|s| r.state(*s).is_none())
-        });
-        let bundle = self.record.as_ref().and_then(|r| r.bundle.clone());
-        let (true, Some(bundle)) = (staged, bundle) else {
+        let Some(bundle) = self.record.as_ref().and_then(Record::armable_bundle) else {
             return Err(Refusal::new(
                 codes::NOT_STAGED,
                 "nothing complete is staged to arm",
