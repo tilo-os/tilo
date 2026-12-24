@@ -39,8 +39,13 @@ t build --locked --profile lounge-local -p imager --bin imager
 ./target/lounge-local/imager
 ```
 
-Choose **Browse** and open the `.img.zst` file. Select just the image, leaving
-`SHA256SUMS` out. Imager recognizes Zstandard even if the download lost
+Drop the `.img.zst` and its `SHA256SUMS` file together in Imager. Keep
+both original names. Imager checks the compressed bytes as it unpacks
+them. A missing entry or a mismatch stops before drive selection.
+A match checks file integrity only. It does not establish who made the disk.
+
+If you already checked the download, choose **Browse** and open just
+the image. Imager recognizes Zstandard even if the download lost
 its `.zst` suffix. It unpacks a temporary copy on this computer before
 you choose a drive. Allow up to 16 GiB for a board image or 64 GiB for a
 laptop image. Cancelling here leaves the drive untouched.

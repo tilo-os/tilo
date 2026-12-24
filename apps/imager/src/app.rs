@@ -423,7 +423,7 @@ impl ImagerApp {
                 let name = opened.display_name().to_owned();
                 let (file, reference) = opened.into_parts();
                 let reference = reference.unwrap_or_else(|| std::path::PathBuf::from(&name));
-                if let Err(error) = app.open_image(file.into_std(), reference) {
+                if let Err(error) = app.open_image(file.into_std(), reference, None) {
                     app.fail_status(&error);
                 }
                 app.dirty = true;
@@ -1514,7 +1514,7 @@ impl ImagerApp {
             return Ok(Effected::done());
         };
         let reference = chosen.reference().to_path_buf();
-        if let Err(reason) = self.open_image(chosen.into_file().into_std(), reference) {
+        if let Err(reason) = self.open_image(chosen.into_file().into_std(), reference, None) {
             self.fail_status(&reason);
             return Err(reason);
         }
@@ -1525,7 +1525,12 @@ impl ImagerApp {
         self.review_source(None);
         self.dirty = true;
     }
-    fn open_image(&mut self, mut file: std::fs::File, path: PathBuf) -> Result<(), String> {
+    fn open_image(
+        &mut self,
+        mut file: std::fs::File,
+        path: PathBuf,
+        manifest: Option<std::fs::File>,
+    ) -> Result<(), String> {
         if self.preparation.is_some() {
             return Err(CATALOG.t("imager-status-download-busy"));
         }
@@ -1550,18 +1555,20 @@ impl ImagerApp {
         self.set_status(&CATALOG.t("imager-unpacking"));
         let control = crate::release::DownloadControl::default();
         let worker = control.clone();
+        let checked = manifest.is_some();
+        let archive_path = path.clone();
         self.port.start_job(
             IMAGE_PREPARATION,
             move |progress| {
                 let mut reported = 0;
-                crate::release::expand_local_image(file, &worker, |bytes| {
+                archive::prepare(file, manifest, &archive_path, &worker, |bytes| {
                     if bytes - reported >= 16 * 1024 * 1024 {
                         reported = bytes;
                         progress.report("unpacking", Some(bytes), None);
                     }
                 })
             },
-            move |app: &mut Self, result| app.finish_archive(&path, result),
+            move |app: &mut Self, result| app.finish_archive(&path, checked, result),
         );
         self.preparation = Some(ImagePreparation {
             source: Preparing::Archive(name),
@@ -1574,7 +1581,8 @@ impl ImagerApp {
     fn finish_archive(
         &mut self,
         path: &std::path::Path,
-        result: std::io::Result<crate::release::HeldImage>,
+        checked: bool,
+        result: Result<crate::release::HeldImage, archive::Failure>,
     ) {
         let Some(job) = self.preparation.take() else {
             return;
@@ -1585,10 +1593,14 @@ impl ImagerApp {
             return;
         }
         let result = result.map_err(|error| {
-            CATALOG.t(match error.kind() {
-                std::io::ErrorKind::FileTooLarge => "imager-unpack-too-large",
-                std::io::ErrorKind::StorageFull => "imager-unpack-space",
-                _ => "imager-unpack-failed",
+            CATALOG.t(match error {
+                archive::Failure::Manifest => "imager-checksum-invalid",
+                archive::Failure::Mismatch => "imager-checksum-mismatch",
+                archive::Failure::Unpack(error) => match error.kind() {
+                    std::io::ErrorKind::FileTooLarge => "imager-unpack-too-large",
+                    std::io::ErrorKind::StorageFull => "imager-unpack-space",
+                    _ => "imager-unpack-failed",
+                },
             })
         });
         match result {
@@ -1597,6 +1609,9 @@ impl ImagerApp {
                     crate::backend::probe::inspect_expanded_file(&mut image.file, path)
                 {
                     self.review_file(image, source);
+                    if checked {
+                        self.set_status(&CATALOG.t("imager-checksum-matched"));
+                    }
                 } else {
                     self.fail(&CATALOG.t("imager-image-unreadable"));
                 }
@@ -2729,7 +2744,7 @@ impl ImagerApp {
                 if self.preparation.is_some() || files.is_empty() {
                     return;
                 }
-                let [path] = files.as_slice() else {
+                let Some((path, sums)) = archive::dropped(&files) else {
                     self.clear_image_review();
                     self.fail(&CATALOG.t("imager-drop-one"));
                     return;
@@ -2739,7 +2754,17 @@ impl ImagerApp {
                     self.fail(&CATALOG.t("imager-image-unreadable"));
                     return;
                 };
-                if let Err(message) = self.open_image(file, path.clone()) {
+                let manifest = if let Some(path) = sums {
+                    let Some(manifest) = crate::backend::probe::open_image(path) else {
+                        self.clear_image_review();
+                        self.fail(&CATALOG.t("imager-checksum-invalid"));
+                        return;
+                    };
+                    Some(manifest)
+                } else {
+                    None
+                };
+                if let Err(message) = self.open_image(file, path.to_owned(), manifest) {
                     self.fail(&message);
                 }
             }
@@ -3072,6 +3097,7 @@ impl Widget for ImagerApp {
     }
 }
 
+mod archive;
 mod rows;
 mod window_bar;
 
