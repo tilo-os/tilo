@@ -2476,6 +2476,62 @@ fn dragging_the_dock_to_the_screen_boundary_moves_its_live_tiles() {
 }
 
 #[test]
+fn the_first_running_app_joins_and_leaves_without_cutting_off_the_dock() {
+    use tilo_process_services::time::{Duration, Instant, testing::with_monotonic_time};
+    use tilo_ui_base::{motion::note_source, tokens::MotionSource};
+    use tilolang_runtime::ResourceRef;
+
+    let mut shell = StagedWindow::staged(
+        "the macos preset",
+        (1280, 800),
+        tilo_ui_base::Theme::light().with_reduce_motion(false),
+    );
+    let host = shell.instance.host().unwrap();
+    let at = ResourceRef::parse_id("session:windows", "so.tilo.device#Windows").unwrap();
+    let (all, _) = host.runtime().reading(&at).unwrap();
+    let mut few = all.clone();
+    few["all"].as_array_mut().unwrap().truncate(1);
+    settle(&mut shell);
+    let mut now = Instant::now() + Duration::from_secs(1);
+    for windows in [&few, &all] {
+        let before = tiles(&shell.harness.targets(), true);
+        let old = with_monotonic_time(now, || shell.harness.render_rgba());
+        with_monotonic_time(now, || {
+            note_source(MotionSource::Pointer);
+            crate::fixtures::set_reading(&host, "session:windows", windows);
+        });
+        // Deliver the window change and layout without advancing the animation.
+        for _ in 0..4 {
+            shell.frame_at(now);
+        }
+        let first = with_monotonic_time(now, || {
+            shell.harness.poll_frame().unwrap();
+            shell.harness.render_rgba()
+        });
+        let after = tiles(&shell.harness.targets(), true);
+        assert_ne!(before.len(), after.len());
+        assert!((before[0].x0 - after[0].x0).abs() > 20.0);
+        // Layout has changed, but both outer icons still paint where they stood.
+        for tile in [&before[0], before.last().unwrap()] {
+            let x = usize_of_f64(tile.center().x);
+            let y = usize_of_f64(tile.center().y);
+            let mut changed = 0;
+            for row in y - 16..y + 16 {
+                for col in x - 16..x + 16 {
+                    let i = (row * 1280 + col) * 4;
+                    if (i..i + 3).any(|c| old[c].abs_diff(first[c]) > 32) {
+                        changed += 1;
+                    }
+                }
+            }
+            assert!(changed < 100, "{changed} pixels jumped at {tile:?}");
+        }
+        now += Duration::from_secs(1);
+        shell.frame_at(now);
+    }
+}
+
+#[test]
 fn dock_marks_follow_local_window_groups_without_moving_the_shortcut() {
     use serde_json::json;
     use tilolang_runtime::ResourceRef;

@@ -175,7 +175,7 @@ view dock_grip(
                     w: if side { length } else { stroke },
                     h: if side { stroke } else { length },
                     round: if active or aimed { 0.5 } else { 0.0 },
-                    fill: if solo and not aimed and not active { .none } else { .some(ink) },
+                    fill: if cap and not aimed and not active { .none } else { .some(ink) },
                 ),
             )
     }
@@ -247,8 +247,8 @@ view dock_move_handle(s: Shell, extra: Option<ExtraDock>, scale: Float) {
 }
 
 /// Resize from the edge of the shelf even when the shortcuts in the
-/// middle have scrolled both ends of the list out of sight. When the
-/// divider between groups is visible the end handles light only on hover.
+/// middle have scrolled both ends of the list out of sight. The end
+/// handles light on hover, clear of shortcuts sliding past during a resize.
 template view dock_lane(
     s: Shell,
     preview: State<Float>,
@@ -286,12 +286,12 @@ template view dock_lane(
 
 /// Keep a shortcut's resting size along the scrolling axis. A magnified
 /// icon grows towards the workspace on each edge.
-template view dock_groups(edge: Edge, single: Bool, tight: Bool, tiles: Bool, content: View) {
+template view dock_groups(edge: Edge, tight: Bool, tiles: Bool, content: View) {
     // The divider has its own hit area. Match the pitch of the pins on
     // either side, including between successive unpinned apps.
     if edge == .left or edge == .right {
         stack(
-            gap: if single or tight { .none } else if tiles { .tight } else { .sibling },
+            gap: if tight { .none } else if tiles { .tight } else { .sibling },
             align: if edge == .left { .start } else { .end },
         ) {
             content
@@ -299,11 +299,11 @@ template view dock_groups(edge: Edge, single: Bool, tight: Bool, tiles: Bool, co
     } else {
         row(
             fill: 0,
-            gap: if single or tight { .none } else if tiles { .tight } else { .sibling },
-            align: if single or edge == .top { .start } else { .end },
+            gap: if tight { .none } else if tiles { .tight } else { .sibling },
+            align: if edge == .top { .start } else { .end },
         ) {
-            // A single run needs the scrollbar gutter below it.
-            // With multiple groups, keep their outer edges together as tiles grow.
+            // Keep the same row when the first running app joins the pins.
+            // Changing its alignment would discard their in-flight positions.
             content
         }
     }
@@ -608,7 +608,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         }
         dock_lane(s, preview, fitted, access, fitting, quiet) {
             ui.Scroll(strip: true, across: not access, keep: reveal) {
-                dock_groups(s.dock_edge, loose == 0, tight, s.dock_look == .tiles) {
+                dock_groups(s.dock_edge, tight, s.dock_look == .tiles) {
                     if compact_width > 0.0 and not held.is_empty() {
                         minimized_windows(held, shown)
                     }

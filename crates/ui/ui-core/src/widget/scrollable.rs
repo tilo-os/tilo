@@ -875,7 +875,32 @@ impl Scrollable {
     /// keeps its rounded lift instead of a band cut square at the edge.
     /// Hit-testing and culling stay on [`Self::content_viewport_rect`].
     fn paint_clip_rect(&self, theme: &Theme) -> Rect {
-        let viewport = self.content_viewport_rect();
+        let mut viewport = self.content_viewport_rect();
+        // A centred strip can shrink before the outgoing item fades and
+        // the opposite end slides in. Keep both old ends for that paint
+        // only. Never expose scrolled-out content or enlarge the hit area.
+        if self.strip
+            && let Some(previous) = self.shown.presented()
+        {
+            let old = previous.clip;
+            if self.horizontal_strip()
+                && old.width() > viewport.width()
+                && (old.center().x - viewport.center().x).abs() < 1.0
+                && !self.horizontal_overflows()
+                && self.painting_past_ends(viewport)
+            {
+                viewport.x0 = old.x0;
+                viewport.x1 = old.x1;
+            } else if matches!(self.axis, ScrollAxis::Vertical)
+                && old.height() > viewport.height()
+                && (old.center().y - viewport.center().y).abs() < 1.0
+                && !self.vertical_overflows()
+                && self.painting_past_ends(viewport)
+            {
+                viewport.y0 = old.y0;
+                viewport.y1 = old.y1;
+            }
+        }
         if matches!(self.axis, ScrollAxis::Vertical) {
             viewport.inflate(tilo_ui_base::chrome::row_bleed(theme), 0.0)
         } else if self.strip && matches!(self.axis, ScrollAxis::Horizontal) {
@@ -885,6 +910,18 @@ impl Scrollable {
         } else {
             viewport
         }
+    }
+
+    fn painting_past_ends(&self, viewport: Rect) -> bool {
+        self.child.as_ref().is_some_and(|child| {
+            let bounds = child.paint_bounds();
+            let outside = if self.horizontal_strip() {
+                bounds.x0 < viewport.x0 || bounds.x1 > viewport.x1
+            } else {
+                bounds.y0 < viewport.y0 || bounds.y1 > viewport.y1
+            };
+            outside && child.needs_animation_frame()
+        })
     }
 
     pub fn set_content_size(&mut self, w: f32, h: f32) {
