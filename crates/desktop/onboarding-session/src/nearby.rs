@@ -9,8 +9,8 @@
 //! Setup then takes it up as this account's identity, exactly as a daemon
 //! starting with one does, and hands off to the desktop.
 //!
-//! The call waits on the network and on the person approving this computer on
-//! their other device, so it runs on a thread of its own; its outcome wakes
+//! Issuing the code authorizes the device that redeems it. The network call
+//! runs on a thread of its own; its outcome wakes
 //! the compositor's loop, which never reads the disk for it.
 
 use std::path::Path;

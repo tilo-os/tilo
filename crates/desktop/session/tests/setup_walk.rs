@@ -627,6 +627,15 @@ fn the_nearby_page_says_why_a_join_did_not_start() {
     press(&mut session, USE_EXISTING);
     press(&mut session, "Use a code from another device");
     shows(&mut session, "Add this computer with a code");
+    assert!(
+        session.a11y_windows().iter().any(|(_, _, tree)| {
+            tree.nodes.iter().any(|(_, node)| {
+                node.role() == ui::accesskit::Role::PasswordInput
+                    && node.label() == Some("Code from your other device")
+            })
+        }),
+        "the code alone can authorize this computer, so setup must mask it"
+    );
     press(&mut session, "Join");
     // This setup holds no device identity to join with: the banner names that cause.
     shows(&mut session, "Adding a computer is unavailable here");

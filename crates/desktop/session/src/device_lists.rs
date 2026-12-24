@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Map, Value};
 use tilo_action_services::session_actions::INVITE_RESOURCE;
 use tilo_actions::{ActionAddress, ApiError, ResourceSpec};
+use tilo_clock::time::{Duration, Instant};
 use tilo_desktop_model::{Layout, Workspace, WorkspaceId};
 use tilo_lock::MutexRecover as _;
 use tilo_service::{Service, Started, decode, offer, reading};
@@ -549,32 +550,57 @@ impl Surfaces {
 #[derive(Default)]
 struct Issued {
     revision: u64,
-    ticket: String,
+    ticket: Option<(Instant, zeroize::Zeroizing<String>)>,
     link: String,
 }
 
 impl Issued {
+    /// The daemon decides whether a code can be spent. Retire the local copy
+    /// from Settings too, including when nobody has used the device for a while.
+    fn expire_ticket(&mut self) {
+        if self
+            .ticket
+            .as_ref()
+            .is_some_and(|(until, _)| tilo_clock::now() >= *until)
+        {
+            self.ticket = None;
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    fn revision(&mut self) -> u64 {
+        self.expire_ticket();
+        self.revision
+    }
+
     /// Other apps use this resource to open links and show the pairing sheet.
     /// They need its address, but neither credential from a previous press in Settings.
-    fn invite_for(&self, app: &str, workspace: String) -> Invite {
+    fn invite_for(&mut self, app: &str, workspace: String) -> Invite {
         let mut invite = Invite {
             workspace,
             ..Invite::default()
         };
         if app == tilo_app_id::apps::SETTINGS {
-            invite.ticket.clone_from(&self.ticket);
+            self.expire_ticket();
+            if let Some((_, code)) = &self.ticket {
+                invite.ticket.clone_from(code);
+            }
             invite.link.clone_from(&self.link);
         }
         invite
     }
 
-    fn device_ticket(&mut self, answer: &Value) -> Result<(), String> {
+    fn device_ticket(&mut self, answer: &Value, requested: Instant) -> Result<(), String> {
         let code = answer
             .get("ticket")
             .and_then(Value::as_str)
             .filter(|code| !code.is_empty())
             .ok_or("This computer did not return a device code")?;
-        code.clone_into(&mut self.ticket);
+        let lifetime = Duration::from_nanos(tilo_device_identity::login::TICKET_LIFETIME_NS);
+        self.ticket = Some((
+            requested + lifetime,
+            zeroize::Zeroizing::new(code.to_owned()),
+        ));
         self.revision = self.revision.wrapping_add(1);
         Ok(())
     }
@@ -819,7 +845,7 @@ impl DeviceLists {
                 0,
                 false,
             ),
-            (self.issued.lock_recover().revision, 0, 0, false),
+            (self.issued.lock_recover().revision(), 0, 0, false),
             (self.handle.search_revision(), 0, 0, false),
             (self.lists_source.snapshot().0, 0, 0, false),
             {
@@ -1287,12 +1313,13 @@ impl DeviceLists {
     /// daemon issues it, and keep it for the invite reading Settings' devices page shows: the
     /// page copies it, and a machine of theirs without anyone at it takes it as `tilo.ticket`.
     fn issue_device_ticket(&self) -> Result<Started, ApiError> {
+        let requested = tilo_clock::now();
         let asked = self.view()?.ask_device_ticket(self.workspace_id(None)?);
         let kept = Arc::clone(&self.issued);
         Ok(answered_by_service(asked, move |answer| {
             // The code belongs in the Settings reading only, never in an
             // action receipt that can be forwarded to a different caller.
-            kept.lock_recover().device_ticket(&answer)?;
+            kept.lock_recover().device_ticket(&answer, requested)?;
             Ok(Value::Null)
         }))
     }
@@ -1651,12 +1678,16 @@ impl Service for DeviceLists {
         true
     }
 
-    /// The instant the switcher's panel comes up while Alt is held, or a passing notice runs out:
-    /// what the shell redraws for without a frame in between.
+    /// Wake for the switcher, a passing notice or the expiry of a Settings code.
     fn wakes_in(&self) -> Option<std::time::Duration> {
         let soonest = [
             self.next_deadline(),
             self.handle.notice().borrow().deadline(),
+            self.issued
+                .lock_recover()
+                .ticket
+                .as_ref()
+                .map(|(until, _)| *until),
         ]
         .into_iter()
         .flatten()
@@ -1747,7 +1778,7 @@ mod tests {
     fn only_settings_reads_the_issued_device_code_and_invitation_link() {
         let mut issued = Issued::default();
         issued
-            .device_ticket(&serde_json::json!({"ticket": "one-use"}))
+            .device_ticket(&serde_json::json!({"ticket": "one-use"}), tilo_clock::now())
             .expect("a device code");
         issued.invitation("private-link");
         for app in [
@@ -1762,6 +1793,30 @@ mod tests {
         }
         let invite = issued.invite_for(tilo_app_id::apps::SETTINGS, "home".into());
         assert_eq!(invite.ticket, "one-use");
+        assert_eq!(invite.link, "private-link");
+    }
+
+    #[test]
+    fn replacing_a_device_code_restarts_its_lifetime_without_losing_the_workspace_link() {
+        let mut issued = Issued::default();
+        let mut clock = tilo_clock::testing::MonotonicHold::hold(tilo_clock::now());
+        let settings = tilo_app_id::apps::SETTINGS;
+        let minute = Duration::from_secs(60);
+        issued.invitation("private-link");
+        issued
+            .device_ticket(&serde_json::json!({"ticket": "first"}), clock.now())
+            .unwrap();
+        clock.advance(minute);
+        issued
+            .device_ticket(&serde_json::json!({"ticket": "second"}), clock.now())
+            .unwrap();
+        let before = issued.revision();
+        clock.advance(9 * minute);
+        assert_eq!(issued.invite_for(settings, "home".into()).ticket, "second");
+        clock.advance(minute);
+        assert_ne!(issued.revision(), before);
+        let invite = issued.invite_for(settings, "home".into());
+        assert!(invite.ticket.is_empty());
         assert_eq!(invite.link, "private-link");
     }
 

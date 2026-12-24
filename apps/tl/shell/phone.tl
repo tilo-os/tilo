@@ -21,23 +21,41 @@ view phone() {
         scroll(axis: .vertical, fill) {
             stack(gap: .section) {
                 if not mine.signed_in {
+                    let sign_in = if ticket.trim() == "" {
+                        set(ticket, "")
+                    } else {
+                        device.log_in(device.devices, ticket: ticket.trim()).then(set(ticket, ""))
+                    }
                     ui.Text("Sign in to Tilo", role: .title)
                     ui.Text(
-                        "On a device that has your identity, run tilo device add and type the code it prints here. If this is your first device, start new.",
-                        role: .caption,
-                        secondary: true,
+                        "On your other device, open Settings → Devices and access → Add a device. Paste the code here within 10 minutes. Keep it private.",
                     )
                     if mine.refused != "" {
                         ui.Banner("Not signed in", message: mine.refused, kind: .error)
                     }
-                    ui.TextInput(bind: ticket, placeholder: "tilo1…") {
-                        on submit: device.log_in(device.devices, ticket: ticket)
-                    }
-                    row(gap: .related, align: .center) {
-                        ui.Button("Sign in", icon: .log_in, role: .primary) {
-                            on press: device.log_in(device.devices, ticket: ticket)
+                    stack(gap: .related) {
+                        ui.Labelled("One-time code") {
+                            ui.TextInput(
+                                bind: ticket,
+                                placeholder: "tilo1…",
+                                secret: true,
+                                verbatim: true,
+                            ) {
+                                on submit: sign_in
+                            }
                         }
-                        ui.Button("Start new", icon: .plus, role: .plain) {
+                        ui.Button(
+                            "Sign in",
+                            icon: .log_in,
+                            role: .primary,
+                            enabled: ticket.trim() != "",
+                            description: "Enter a one-time code first",
+                        ) {
+                            on press: sign_in
+                        }
+                    }
+                    ui.Section("New to Tilo?") {
+                        ui.Button("Create a new identity", icon: .plus) {
                             on press: device.found(device.devices)
                         }
                     }
