@@ -16481,13 +16481,14 @@ test('short earlier answers share their byline with actions without narrowing th
       'Project assistant '.repeat(8) + '</span><time class="w-msg-time">11:59 PM</time></div>' +
       '<article class="w-reading">' + text + '</article>' + caption +
       '<div class="w-row"><button class="w-btn icon-only" data-icon="copy"></button>' +
-      '<button class="w-btn icon-only" data-icon="reply"></button></div><div class="w-part"></div></div>';
+      '<button class="w-btn icon-only" data-icon="reply"></button>' +
+      '<div class="w-menu-wrap"><button class="w-btn icon-only" aria-haspopup="menu"></button></div></div><div class="w-part"></div></div>';
     const show = text => app.setReading('chat','<div class="w-vlist" data-page-column data-dialogue>' +
       answer(text, '<div class="w-row"><span class="role-caption truncate fill">Answered by GPT-5</span></div>') +
       answer('<pre>let x = 1</pre>') + answer('Latest reply') + '</div>');
     const boxes = () => [...document.querySelectorAll('.w-msg')].map(msg=>{
       const rect = sel => msg.querySelector(sel).getBoundingClientRect();
-      const actions = rect('[data-icon="copy"]'), time = rect('time'), body = rect('article');
+      const actions = rect('.w-row:has([data-icon="copy"])'), time = rect('time'), body = rect('article');
       return actions.top >= body.bottom ? 'below' :
         actions.bottom <= body.top && actions.top <= time.bottom && actions.bottom >= time.top &&
         (actions.left >= time.right || actions.right <= time.left) &&
@@ -16503,15 +16504,33 @@ test('short earlier answers share their byline with actions without narrowing th
     list.dir = 'rtl';
     const rtl = boxes();
     list.style.width = '320px';
+    const narrowRtl = boxes();
+    list.dir = 'ltr';
     const narrow = boxes();
+    const head = list.querySelector('.w-msg-head');
+    await Promise.all(head.querySelector('time').getAnimations().map(animation => animation.finished));
+    const stamp = head.querySelector('time').getBoundingClientRect();
+    const author = head.querySelector('.w-msg-author').getBoundingClientRect();
+    const stacked = stamp.top >= author.bottom && stamp.left === author.left &&
+      getComputedStyle(head.querySelector('time')).opacity === '1';
+    const row = list.querySelector('.w-row[data-brief]');
+    const retry = row.firstElementChild.cloneNode();
+    retry.dataset.icon = 'refresh';
+    row.insertBefore(retry, row.lastElementChild);
+    const four = boxes();
+    list.style.width = '360px';
+    const fourWide = boxes();
+    list.style.width = '260px';
+    const split = boxes();
     show('Review the installer. '.repeat(30));
     document.querySelector('.w-vlist').style.width = '580px';
     const long = boxes();
     app.dispose();
-    return {wide, phone, rtl, narrow, long};
+    return {wide, phone, rtl, narrowRtl, narrow, stacked, four, fourWide, split, long};
   })()`);
-  const wide = ['beside','below','below'], narrow = ['below','below','below'];
-  const expected = {wide, phone:wide, rtl:wide, narrow, long:narrow};
+  const wide = ['beside','below','below'], below = ['below','below','below'];
+  const expected = {wide, phone:wide, rtl:wide, narrowRtl:wide, narrow:wide, stacked:true,
+    four:below, fourWide:wide, split:below, long:below};
   assert.deepEqual(await measure(), expected);
   await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
   assert.deepEqual(await measure(), expected);
