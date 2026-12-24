@@ -407,7 +407,7 @@ template view nearby_page(s: session.Setup, code: State<Text>) {
     stack(gap: .section) {
         page_title("Add this computer with a code")
         paragraph(
-            "On your other device, open Settings → Devices and access → Add a device. Paste the code here within 10 minutes. Keep it private.",
+            "On your other device, open Settings. Under Devices and access, choose Add a device. Paste the code here within 10 minutes. Keep it private.",
         )
         if s.error != "" {
             // The banner's title names the cause, which a screen reader speaks first.

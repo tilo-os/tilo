@@ -28,7 +28,7 @@ view phone() {
                     }
                     ui.Text("Sign in to Tilo", role: .title)
                     ui.Text(
-                        "On your other device, open Settings → Devices and access → Add a device. Paste the code here within 10 minutes. Keep it private.",
+                        "On your other device, open Settings. Under Devices and access, choose Add a device. Paste the code here within 10 minutes. Keep it private.",
                     )
                     if mine.refused != "" {
                         ui.Banner("Not signed in", message: mine.refused, kind: .error)
