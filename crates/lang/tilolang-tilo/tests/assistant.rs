@@ -1113,6 +1113,13 @@ fn the_assistant_asks_for_a_model_makes_itself_and_shows_what_its_answer_did() {
     assert_shows(&mut open, "Start chat");
     let sent = Sent::new();
     ada.host.runtime().set_foreign_invoker(sent.clone());
+    let model = button_in(&mut open, "fake-model");
+    open.fire(&model, "press").unwrap();
+    assert!(
+        sent.last_args("open-settings")
+            .contains(&("link".to_owned(), Value::text("settings://agent_models")))
+    );
+    assert_eq!(sent.calls().len(), 1);
     let set_up = button_in(&mut open, "Start chat");
     open.fire(&set_up, "press").expect("the person presses");
     open.poll_patches().expect("the window asks");

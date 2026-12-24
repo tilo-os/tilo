@@ -2201,14 +2201,15 @@ view making(a: Assistant, draft: State<RichText>, p: models.ModelProviders, guid
     state choosing: Bool = false
     state dismissed: Bool = false
     state sign_in: Text = ""
-    let ready = has_model(p)
+    let connection = default_connection(p.providers.filter(x -> offers_models(x)))
+    let ready = connection != .none
     let show_picker = not ready
         and (choosing or not guide and not dismissed and p.providers.any(x -> needs_key(x)))
     let close_picker = set(choosing, false).then(set(dismissed, true))
     stack(gap: .none, fill) {
         ui.Scroll(fill_height: true, centre: true, reveals_focus: true) {
-            stack(gap: .group, padding: .related, align: .center, fill) {
-                stack(gap: .group, align: .stretch, max: 1rem * (space.width - 4.0).min(40.0)) {
+            stack(gap: .group, padding: .section, align: .center, fill) {
+                stack(gap: .group, align: .stretch, max: 1rem * (space.width - 2.0).min(40.0)) {
                     if guide {
                         setup_tools(set(guide, false).then(set(dismissed, true)))
                     } else {
@@ -2238,7 +2239,16 @@ view making(a: Assistant, draft: State<RichText>, p: models.ModelProviders, guid
                         }
                         row(gap: .related, align: .center, wrap: true, padding: .related) {
                             if ready {
-                                ui.Button("Models & keys", icon: .settings, role: .plain) {
+                                let model = connection?.default_model ?? ""
+                                let label = model_display(connection, model)
+                                ui.Button(
+                                    if label != "" { label } else { std.say("Models & keys") },
+                                    description: std.say("Models & keys"),
+                                    icon: if connection?.icon != .none {
+                                        connection?.icon
+                                    } else { .settings },
+                                    role: .bar,
+                                ) {
                                     on press: open_model_settings(a)
                                 }
                                 spacer
@@ -2407,7 +2417,7 @@ view conversation(
             }
             if guiding {
                 ui.Scroll(fill_height: true, centre: true, reveals_focus: true) {
-                    stack(padding: .related, align: .center, fill) {
+                    stack(padding: .section, align: .center, fill) {
                         stack(max: 1rem * (space.width - 2.0).min(28.0)) {
                             setup_tools(set(guide, false))
                             setup_starter(typed, guide)
@@ -3500,6 +3510,10 @@ fn model_provider(
             return matching
         }
     }
+    default_connection(offered)
+}
+
+fn default_connection(offered: List<models.ProviderView>) -> Option<models.ProviderView> {
     let default_id = models.models.default_provider
     offered.find(x -> default_id == .some(x.id)) ?? offered.first()
 }
@@ -3520,10 +3534,14 @@ fn pinned_or_default(ag: workspace.Agent, provider: Option<models.ProviderView>)
 fn active_model_display(ag: workspace.Agent) -> Text {
     let active_provider = model_provider(ag, models.models.providers.filter(x -> offers_models(x)))
     let active_model = pinned_or_default(ag, active_provider)
-    if let provider = active_provider {
-        let entry = provider.models.find(m -> m.id == active_model or m.label == active_model)
-        entry?.label ?? active_model
-    } else { active_model }
+    model_display(active_provider, active_model)
+}
+
+fn model_display(connection: Option<models.ProviderView>, model: Text) -> Text {
+    if let provider = connection {
+        let entry = provider.models.find(m -> m.id == model or m.label == model)
+        entry?.label ?? model
+    } else { model }
 }
 
 /// The model and reasoning effort pickers shared by Assistant's composers.
