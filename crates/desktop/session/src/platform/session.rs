@@ -2786,15 +2786,16 @@ impl Session {
                         .collect()
                 })
                 .unwrap_or_default();
-            // A window's menu offers to move it onto the screens of the person's other devices.
-            if self
-                .published_displays
-                .follow(devices, &online, self.compositor.display_snapshot())
-            {
-                self.shared
-                    .handle
-                    .set_other_screens(self.published_displays.other_screens());
-            }
+            let displays_changed = self.published_displays.follow(
+                devices,
+                &online,
+                self.compositor.display_snapshot(),
+            );
+            self.published_displays.follow_screens(
+                displays_changed,
+                self.shared.sync.as_deref(),
+                &self.shared.handle,
+            );
             // What this device holds of its workspaces, in the same record: the person's other
             // devices read it to see which of their devices holds what.
             self.published_storage

@@ -133,6 +133,7 @@ pub(crate) fn person_devices(
 #[derive(Default)]
 pub(crate) struct Publisher {
     seen: Option<Vec<PersonDevice>>,
+    people_revision: Option<u64>,
     /// What the last pass read: the record's reading, the devices online and the snapshot's
     /// time. A pass that reads the same does nothing.
     read: Option<(u64, BTreeSet<String>, Option<u64>)>,
@@ -167,27 +168,46 @@ impl Publisher {
         self.publish(&local, listed)
     }
 
-    /// The screens of the person's other devices as last published: where a window's menu offers
-    /// to move it.
-    pub(crate) fn other_screens(&self) -> Vec<OtherScreen> {
-        self.seen
+    /// A window moves through the person's device record. A certified device heard in a
+    /// workspace can answer that offer even before it opens a direct action link. This does
+    /// not make it reachable for calls, input or other operations that need such a link.
+    pub(crate) fn follow_screens(
+        &mut self,
+        changed: bool,
+        sync: Option<&crate::sync::Client>,
+        handle: &tilo_session_core::desktop::state::DesktopHandle,
+    ) {
+        let revision = sync.map(|client| client.people_revision());
+        if !changed && self.people_revision == revision {
+            return;
+        }
+        self.people_revision = revision;
+        let screens = self
+            .seen
             .iter()
             .flatten()
             .filter(|device| !device.local)
             .flat_map(|device| {
+                let online = device.online
+                    || sync.is_some_and(|client| {
+                        let mut key = [0; 32];
+                        hex::decode_to_slice(&device.device, &mut key).is_ok()
+                            && client.device_present(key)
+                    });
                 device
                     .outputs
                     .iter()
                     .filter(|output| output.enabled)
-                    .map(|output| OtherScreen {
+                    .map(move |output| OtherScreen {
                         device: device.device.clone(),
                         device_name: device.label.clone(),
                         output: output.id.clone(),
                         name: output.name.clone(),
-                        online: device.online,
+                        online,
                     })
             })
-            .collect()
+            .collect();
+        handle.set_other_screens(screens);
     }
 
     /// The person's other devices on a session with this one now, by key and what they call it,
