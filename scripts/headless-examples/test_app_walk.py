@@ -4460,6 +4460,25 @@ class TheTurnAListIsWheeled(unittest.TestCase):
         self.assertEqual(len(session.scrolls), 2)
         self.assertGreater(session.scrolls[-1], 0)
 
+    def test_a_clipped_row_above_the_sheet_guides_the_wheel(self):
+        class Wheel(self.Session):
+            def targets(self, **filters):
+                rows = super().targets(**filters)
+                for row in rows:
+                    if row["name"] == "Calendar":
+                        y = 30 + 8 * sum(self.scrolls)
+                        row["rect"][1] = y
+                        row["shown"] = row["rect"] if 250 <= y <= 598 else None
+                return rows
+
+        session = Wheel()
+        walked = walk.Walk({"tl": {"id": "so.tilo.backups"}, "steps": []}, "tl",
+                           Path("/nonexistent"), Path("/nonexistent"), session=session)
+        walked.op({"scroll_to": {"to": "Calendar", "in": "Set up a backup",
+                                  "above": "Cancel"}})
+        self.assertGreater(session.scrolls[0], 0)
+        self.assertLess(len(session.scrolls), 4)
+
     def test_a_growing_sheet_keeps_the_row_above_its_current_actions(self):
         class Growing(self.Session):
             def targets(self, **filters):
