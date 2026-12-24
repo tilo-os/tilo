@@ -1143,16 +1143,24 @@ impl Scene {
             // A screen a host shows by name (`view phone()`) takes nothing and no code calls it:
             // the check opens it as the window's own while it stands unshown.
             || meta.views.iter().any(|view| {
-                view.params.is_empty()
+                host_screen(meta, &app.sources, view)
                     && (names_screen(&self.scenario, &view.name)
                         || (!a_scenario_names(meta, &view.name)
                             && !shows(shown, &meta.app, &view.name)))
-                    && !app
-                        .sources
-                        .called()
-                        .any(|(app, name)| app == meta.app && name == view.name)
             })
     }
+}
+
+/// A screen opened directly by a host takes no arguments and has no caller in the app.
+fn host_screen(
+    meta: &tilolang::PackageMeta,
+    sources: &source::SourceMap,
+    view: &tilolang::meta::ViewMeta,
+) -> bool {
+    view.params.is_empty()
+        && !sources
+            .called()
+            .any(|(app, name)| app == meta.app && name == view.name)
 }
 
 /// Whether the scenario `scenario` names the screen `view`: its name holds the view's name in
@@ -1947,6 +1955,21 @@ impl Worker<'_> {
         let Some(app) = self.apps.get(unit.scene.app) else {
             return Err(format!("no app {}", unit.scene.app));
         };
+        // A preview skips the pass that opens host screens. When the scenario
+        // singles one out, show it once, without the launcher's other layers.
+        let mut screen = None;
+        if self.options.preview.is_some() && self.options.root.is_none() {
+            let mut named = app.meta.views.iter().filter(|view| {
+                names_screen(&unit.scene.scenario, &view.name)
+                    && host_screen(&app.meta, &app.sources, view)
+            });
+            if let (Some(view), None) = (named.next(), named.next()) {
+                if unit.scene.root.is_some() {
+                    return Ok(Found::default());
+                }
+                screen = Some(view.id.as_str());
+            }
+        }
         let mut check = AppCheck {
             dir: &app.dir,
             short: &app.short,
@@ -1954,6 +1977,7 @@ impl Worker<'_> {
             sources: &app.sources,
             dumps: &self.options.dumps,
             preview: self.options.preview,
+            screen,
             shots: &self.options.shots,
             bar_at_rest: self.options.bar_at_rest,
             shot_height: self.options.shot_height,
@@ -2315,6 +2339,7 @@ struct AppCheck<'a> {
     sources: &'a source::SourceMap,
     dumps: &'a [Dump],
     preview: Option<Layout>,
+    screen: Option<&'a str>,
     /// The directory the shots at each `dumps` size go to, by position: a size with no directory
     /// takes none.
     shots: &'a [PathBuf],
@@ -2390,7 +2415,7 @@ impl AppCheck<'_> {
         unit: &Unit,
         viewport: (u32, u32),
     ) -> Result<stage::Staged, String> {
-        let staged = stage::Staged::over(
+        let mut staged = stage::Staged::over(
             &self.meta.app,
             packages,
             &unit.scene.scenario,
@@ -2399,6 +2424,9 @@ impl AppCheck<'_> {
             unit.scene.root.as_deref(),
             self.states,
         )?;
+        if let Some(screen) = self.screen {
+            staged.open_screen(screen);
+        }
         if self.presses.is_empty() && self.keys.is_empty() && self.hovers.is_empty() {
             let unread = staged.unread_states();
             if !unread.is_empty() {
@@ -2491,20 +2519,11 @@ impl AppCheck<'_> {
         // scenario that names it (so each state it stages is a screen of its own), and once on
         // another where nothing showed it yet.
         for view in &meta.views {
-            if !view.params.is_empty() {
-                continue;
-            }
-            let named = names_screen(scenario, &view.name);
-            if !named
-                && (a_scenario_names(meta, &view.name) || shows(&self.shown, &meta.app, &view.name))
+            if !host_screen(meta, self.sources, view)
+                || !names_screen(scenario, &view.name)
+                    && (a_scenario_names(meta, &view.name)
+                        || shows(&self.shown, &meta.app, &view.name))
             {
-                continue;
-            }
-            let called = self
-                .sources
-                .called()
-                .any(|(app, name)| app == meta.app && name == view.name);
-            if called {
                 continue;
             }
             staged.open_screen(&view.id);

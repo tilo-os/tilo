@@ -419,6 +419,21 @@ fn a_screen_a_host_shows_by_name_is_reached_on_the_scenario_that_names_it() {
     );
 }
 
+#[test]
+fn a_phone_preview_shows_the_host_screen_without_opening_other_views() {
+    use tilo_test_env::SpawnUnderEnvLock as _;
+
+    let dir = manifest().join("tests/layout_check/reach");
+    let output = Command::new(env!("CARGO_BIN_EXE_tilo-layout-check"))
+        .arg(dir.join("drawer"))
+        .args(["--scenario", "a phone screen", "--preview", "--no-opens"])
+        .args(["--dump", "320x568"])
+        .output_locked()
+        .expect("the preview runs");
+    let dump = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success() && dump.contains("Phone"), "{dump}");
+}
+
 /// A view whose body is a bare `if let` leaves no widget of its own: absent, it draws nothing, and
 /// present, what it draws is the view it calls.
 #[test]
