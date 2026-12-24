@@ -12955,7 +12955,7 @@ test('Assistant shows the current step on the way back to the live reply', async
 test('Assistant keeps long activity accessible while reading earlier replies', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.send('Emulation.setDeviceMetricsOverride', {width:800, height:760, deviceScaleFactor:1, mobile:false});
-  for (const reduced of [false, true]) {
+  for (const [reduced, scale] of [[false, 1], [false, 0.65], [true, 0.65]]) {
     await tab.send('Emulation.setEmulatedMedia', {
       features: [{name:'prefers-reduced-motion', value:reduced ? 'reduce' : 'no-preference'}],
     });
@@ -12976,20 +12976,20 @@ test('Assistant keeps long activity accessible while reading earlier replies', a
         const steps = Array.from({length:24}, (_, i) =>
           '<details class="w-disclosure dense"><summary class="w-disclosure-header">' +
           '<span class="w-row-icon"></span>Step ' + i + '</summary></details>').join('');
-        app.setReading('thread', '<div class="w-nav-main" style="width:390px;height:680px;flex:none">' +
-          '<div class="w-docked"><div class="w-docked-content"><div class="w-vlist" data-page-column data-follow-end="true">' +
+        const scale = ${scale};
+        const thread = '<div class="w-nav-main" style="width:390px;height:680px;flex:none">' +
+          '<div class="w-docked" style="transform:scale(' + scale + ')"><div class="w-docked-content"><div class="w-vlist" data-page-column data-follow-end="true">' +
           '<div class="w-msg" style="min-height:720px">Earlier</div>' +
           '<div class="w-list-item w-msg" data-agent><div class="w-col"><details class="w-disclosure dense">' +
           '<summary class="w-disclosure-header">Completed 24 steps</summary>' +
           '<div class="w-disclosure-body"><div class="w-col">' + steps + '</div></div></details></div></div>' +
           '<div class="w-msg" style="min-height:720px">Later</div></div><div class="w-history-jump"></div></div>' +
-          '<div class="w-docked-foot"><textarea class="w-input w-rich-input" data-k="draft"></textarea></div></div></div>');
+          '<div class="w-docked-foot"><textarea class="w-input w-rich-input" data-k="draft"></textarea></div></div></div>';
+        app.setReading('thread', thread);
         await frame();
         const pane = app.surface.querySelector('.w-docked-content');
         const group = pane.querySelector('details');
         const heading = group.firstElementChild;
-        const scale = ${reduced ? 0.65 : 1};
-        pane.closest('.w-docked').style.transform = 'scale(' + scale + ')';
         const top = node => node.getBoundingClientRect().top / scale;
         const draft = app.surface.querySelector('textarea');
         draft.value = 'Review the fourth step';
@@ -13029,6 +13029,16 @@ test('Assistant keeps long activity accessible while reading earlier replies', a
         await frame();
         group.getAnimations({subtree:true}).forEach(a => a.finish());
         await frame();
+        const body = group.querySelector('.w-disclosure-body');
+        const settle = async () => {
+          // Native ::details-content transitions can outlive the element's animations.
+          for (let i = 0; i < 60; i++) {
+            await frame();
+            if (Math.abs(bottom(group) - bottom(group.open ? body : heading)) < 1) return;
+          }
+          throw Error('Activity did not settle');
+        };
+        await settle();
         const step = group.querySelectorAll('details > summary')[7];
         pane.scrollTop += top(step) - top(pane) - 8;
         await frame();
@@ -13038,11 +13048,24 @@ test('Assistant keeps long activity accessible while reading earlier replies', a
         }
         step.focus({preventScroll:true});
         if (top(step) < bottom(heading)) throw Error('Focused step hidden under heading');
+        const visibleStep = top(step);
+        const following = pane.querySelector('.w-msg:last-child');
+        const nextReply = top(following);
         heading.click();
-        await frame();
-        group.getAnimations({subtree:true}).forEach(a => a.finish());
-        await frame();
+        // The first animated frame must still show the steps the reader
+        // saw, even if the following reply updates during the collapse.
+        if (!${reduced} && CSS.supports('interpolate-size: allow-keywords') && CSS.supports('selector(details::details-content)')) {
+          const steady = () => Math.abs(top(step) - visibleStep) <= 2 && Math.abs(top(following) - nextReply) <= 2;
+          if (!steady()) throw Error('Closing activity replayed earlier steps or displaced the next reply');
+          app.setReading('thread', thread.replace('Later', 'Later reply'));
+          if (!steady()) throw Error('An incoming reply changed the closing steps');
+        }
+        await settle();
         if (group.open || Math.abs(top(heading) - top(pane)) > 2) throw Error('Lost earlier reply after collapse');
+        heading.click();
+        await settle();
+        const first = group.querySelector('.w-row-icon').closest('summary');
+        if (top(first) < bottom(heading) - 1 || bottom(first) > bottom(pane)) throw Error('Reopening skipped the first step');
       } finally { app.dispose(); style.remove(); }
     })()`);
   }

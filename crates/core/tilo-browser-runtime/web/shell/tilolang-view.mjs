@@ -894,6 +894,13 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     }
     next.style.setProperty('--uploaded', existing.style.getPropertyValue('--uploaded'));
   }
+  // A streamed token can arrive while a pinned activity is folding.
+  // Keep its visible slice until the reader opens this disclosure again.
+  if (existing.tagName === 'DETAILS' && !existing.open && !next.open &&
+      existing.dataset.k === next.dataset.k && existing.dataset.record === next.dataset.record) {
+    const skip = existing.style.getPropertyValue('--activity-skip');
+    if (skip) next.style.setProperty('--activity-skip', skip);
+  }
   const nextNames = new Set(next.getAttributeNames());
   // The reader owns a native disclosure across streaming patches. When
   // the app supplies or releases control, apply its new state instead.
@@ -10668,18 +10675,25 @@ export function mountTilolangApp({
           const header = event.target.closest?.('.w-disclosure > summary');
           if (!header || event.target.closest('[data-stop-prop]')) return;
           activity = null;
-          if (!header.parentElement.open) {
+          const group = header.parentElement;
+          if (!group.open) {
+            group.style.removeProperty('--activity-skip');
             stopGlide();
             state.pinned = false;
-            if (header.closest('.w-msg[data-agent]') && header.parentElement.querySelector('summary > .w-row-icon')) {
+            if (header.closest('.w-msg[data-agent]') && group.querySelector('summary > .w-row-icon')) {
               activity = header;
             }
           } else if (win.getComputedStyle(header).position === 'sticky') {
             // Closing a long trace from its pinned heading should leave
             // this reply here, even if many more replies follow it.
             const {topOf} = viewport();
-            const offset = topOf(header.parentElement) - topOf(header);
-            if (offset < -1) pane.scrollBy({top:offset, behavior:'instant'});
+            const offset = topOf(group) - topOf(header);
+            if (offset < -1) {
+              // Offset the body by the same amount as the scroll so the
+              // first frame still shows the steps under the pinned heading.
+              if (motion.matches) group.style.setProperty('--activity-skip', offset + 'px');
+              pane.scrollBy({top:offset, behavior:'instant'});
+            }
           }
         };
         // Tabbing backwards can focus a step that the browser considers

@@ -3328,10 +3328,17 @@ button.w-change-mark {
         opacity var(--tilo-fade, 110ms) ease, content-visibility var(--tilo-move, 160ms) allow-discrete;
     }
     .w-disclosure[open]::details-content { block-size: auto; opacity: 1; }
+    /* A pinned heading can be closed far into a run. Fold only the
+       remaining steps. Contain the negative margin inside the animated
+       box so it cannot pull the header or the next reply out of place. */
+    .w-msg[data-agent] > .w-col > .w-disclosure.dense {
+      &::details-content { display: flow-root; }
+      &:not([open]) > .w-disclosure-body { margin-block-start: var(--activity-skip, 0px); }
+    }
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .w-disclosure .w-disclosure-chevron { transition: none; }
+  .w-disclosure :is(.w-disclosure-chevron, .w-disclosure-header) { transition: none; }
 }
 .w-disclosure-header,
 .w-disclosure-head {
@@ -3347,16 +3354,22 @@ button.w-change-mark {
   align-items: center;
   gap: 8px;
   cursor: pointer;
-  text-align: left;
+  text-align: start;
   border-radius: var(--tilo-item-radius, 6px);
-  transition: background var(--tilo-fade, 110ms) ease;
+  transition: background-color var(--tilo-fade, 110ms) ease;
 }
 @media (pointer: coarse) {
   .w-disclosure-header, .w-disclosure-trail .w-btn { min-height: 44px; }
   .w-disclosure-trail .w-btn.icon-only { min-width: 44px; }
 }
 .w-disclosure-header::-webkit-details-marker { display: none; }
-.w-disclosure-header:hover { background: var(--tilo-hover); }
+@media (hover: hover) {
+  .w-disclosure-header:hover:not(:has(> .w-disclosure-trail:hover)) { background-color: var(--tilo-hover); }
+}
+.w-disclosure-header:active:not(:has(> .w-disclosure-trail:active)) {
+  background-color: var(--tilo-pressed, var(--tilo-selected));
+  transition-duration: 0s;
+}
 .w-disclosure.dense > .w-disclosure-header {
   padding: 5px 4px;
   font-size: 13px;
@@ -3373,6 +3386,8 @@ button.w-change-mark {
 .w-disclosure[open] > .w-disclosure-header > .w-disclosure-chevron {
   transform: rotate(90deg);
 }
+.w-disclosure-chevron:dir(rtl) > svg { scale: -1 1; }
+.w-disclosure[open] > summary > .w-disclosure-chevron:dir(rtl) { transform: rotate(-90deg); }
 .w-disclosure-main {
   flex: 1 1 auto;
   min-width: 0;
@@ -3398,7 +3413,7 @@ button.w-change-mark {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .w-disclosure-body { padding: 4px 6px 12px 26px; display: flex; flex-direction: column; gap: 8px; }
 
@@ -3507,7 +3522,7 @@ button.w-change-mark {
     line-height: 1.35;
   }
 }
-.w-list-group[open] > summary > .w-disclosure-chevron:dir(rtl) { transform: rotate(-90deg); }
+
 .w-list-item { position: relative; min-width: 0; }
 /* The gesture clips only while moving, leaving focus rings and menus
    clear at rest. Both surfaces follow the same finger displacement. */
@@ -3681,7 +3696,7 @@ button.w-change-mark {
 }
 /* Keep the browser from anchoring a conversation to the growing contents
    of a disclosure. The reader opened it from its heading. */
-.w-vlist[data-follow-end] > .w-msg:has(.w-disclosure[open]) { overflow-anchor: none; }
+.w-vlist[data-follow-end] > .w-msg .w-disclosure-body { overflow-anchor: none; }
 .w-vlist[data-page-column][data-follow-end] { padding-block: 16px; flex: none; }
 @container draft-pane (height < 410px) {
   .w-vlist[data-page-column][data-follow-end] { padding-block: 4px; }
@@ -5219,7 +5234,14 @@ button.w-change-mark {
           background: var(--tilo-ground);
           border-radius: 0;
           box-shadow: 0 1px var(--tilo-border);
-          &:hover { background: color-mix(in srgb, var(--tilo-accent) 6%, var(--tilo-ground)); }
+          @media (hover: hover) {
+            &:hover:not(:has(> .w-disclosure-trail:hover)) {
+              background-color: color-mix(in srgb, var(--tilo-accent) 6%, var(--tilo-ground));
+            }
+          }
+          &:active:not(:has(> .w-disclosure-trail:active)) {
+            background-color: color-mix(in srgb, var(--tilo-accent) 12%, var(--tilo-ground));
+          }
         }
         & > .w-disclosure-body :is(summary, button, a, [tabindex]) { scroll-margin-block-start: 52px; }
       }
