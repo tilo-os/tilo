@@ -13318,6 +13318,25 @@ test('Assistant uses the full draft width and keeps Send beside the tools throug
         }
       }
     }
+    // A long connection name can use a second line inside the same
+    // touch target. Keep adjacent controls and the transcript still.
+    for (const width of [320,390]) {
+      show(width,650,true);
+      finish();
+      const model = buttons()[2];
+      const label = model.querySelector('span');
+      const before = buttons().map(rect);
+      const room = rect(app.surface.querySelector('.w-docked-content')).height;
+      label.textContent = 'Gemini Flash (shared workspace connection)';
+      const line = parseFloat(getComputedStyle(label).lineHeight);
+      const r = rect(label);
+      if (!(r.height > line && r.height <= 2*line+1) || r.top < rect(model).top ||
+          r.bottom > rect(model).bottom || label.scrollWidth > label.clientWidth+1 ||
+          rect(app.surface.querySelector('.w-docked-content')).height !== room ||
+          buttons().some((b,i) => rect(b).height !== before[i].height || rect(b).top !== before[i].top)) {
+        throw Error('Long model disturbed the composer at '+width+' '+JSON.stringify(r));
+      }
+    }
     for (const [width,height] of [[320,270],[390,580],[539,320],[540,320],[540,520],[610,340],[700,340],[730,625]]) {
       show(width,height,false);
       finish();

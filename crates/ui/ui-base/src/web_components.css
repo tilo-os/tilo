@@ -342,6 +342,18 @@ html, body {
     border-radius: 999px;
     font-size: 13px;
   }
+  /* Match Send's press depth on the attachment and picker glyphs.
+     Keep the label and hit area still while a menu is opening. */
+  & > .w-btn.icon-only, & > .w-menu-wrap > .w-btn {
+    &:active:enabled { background: var(--tilo-pressed, var(--tilo-selected)); }
+    @media (prefers-reduced-motion: no-preference) {
+      & > .tilo-glyph { transition: scale var(--tilo-move, 160ms) var(--tilo-settle, ease); }
+      @media (hover: hover) {
+        &:hover:enabled:not(:active) > .tilo-glyph { scale: 1.08; }
+      }
+      &:active:enabled > .tilo-glyph { scale: .82; transition-duration: 60ms; }
+    }
+  }
   & > .w-menu-wrap > .w-btn:is(.secondary, .plain) {
     border-color: transparent;
     color: var(--tilo-text);
@@ -437,6 +449,20 @@ html, body {
   & > .w-menu-wrap > .w-btn > span {
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  /* A touch picker has space for two lines. Keep long choices legible
+     without taking height from the draft or narrowing adjacent controls. */
+  @media (any-pointer: coarse) {
+    & > :nth-child(1 of .w-menu-wrap) > .w-btn:not(.icon-only) > span {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      text-wrap: balance;
+      line-height: 1.2;
+      text-align: start;
+    }
   }
   & > .w-menu-wrap.open > .w-btn { anchor-name: --active-tool; }
   & > .w-menu-wrap > .w-popover-body[data-side="above"] {
