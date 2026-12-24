@@ -301,6 +301,8 @@ d-gd45slyw = Umzugszeile
 
 d-m6xdvzmk = Umzugsseite
     .w-choose-browser-data = Browserdaten auswählen
+    .w-your-selection-will-be-copied-to = Deine Auswahl wird in diesen Arbeitsbereich kopiert.
+    .w-your-selection-will-be-copied-to-2 = Deine Auswahl wird nach „{ $destination }“ kopiert.
     .w-this-workspace = Dieser Arbeitsbereich
     .w-workspace = Arbeitsbereich: { $destination }
     .w-people-and-access = Personen und Zugriff

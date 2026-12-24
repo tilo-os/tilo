@@ -548,13 +548,24 @@ fn signing_in_again_waits_where_the_person_sees_it() {
 
 fn migration_page(scenario: &str) -> (Host, Signing, ViewInstance) {
     use crate::common::ada;
-    use tilolang_runtime::InvokeOutcome;
 
     let host = Host::new(ada(), || None).unwrap();
     let app = crate::fixtures::load_migrations(&host);
     publish_accounts(&host, &json!([]));
     let service = Signing::default();
     host.runtime().set_foreign_invoker(service.clone());
+    let (view, _) = open_migration(&host, &app, scenario);
+    (host, service, view)
+}
+
+fn open_migration(
+    host: &Host,
+    app: &tilolang_tilo::host::Package,
+    scenario: &str,
+) -> (ViewInstance, Value) {
+    use crate::common::ada;
+    use tilolang_runtime::InvokeOutcome;
+
     let scenario = app
         .meta
         .scenarios
@@ -576,12 +587,12 @@ fn migration_page(scenario: &str) -> (Host, Signing, ViewInstance) {
         .unwrap();
     let mut view = host
         .runtime()
-        .open_view(&ada(), &page.id, vec![source])
+        .open_view(&ada(), &page.id, vec![source.clone()])
         .unwrap();
     view.set_lazy_rows(false).unwrap();
     view.poll_patches().unwrap();
 
-    (host, service, view)
+    (view, source)
 }
 
 #[test]
@@ -654,7 +665,43 @@ fn migration_receipts_open_the_matching_browser_library() {
 
 #[test]
 fn migration_browser_choices_request_only_the_category_the_person_changed() {
-    let (host, _, mut view) = migration_page("Choose browser data");
+    use crate::common::ada;
+    use tilolang_runtime::InvokeOutcome;
+
+    let host = Host::new(ada(), || None).unwrap();
+    let app = crate::fixtures::load_migrations(&host);
+    let (mut view, source) = open_migration(&host, &app, "Choose browser data");
+    let can_start = |view: &ViewInstance| {
+        let key = control(view, "ui.Button", "label", "Bring in");
+        let tree = view.tree();
+        let button = tree
+            .of_kind("ui.Button")
+            .into_iter()
+            .find(|b| b.key == key)
+            .unwrap();
+        button.props.get("enabled") != Some(&Value::Bool(false))
+    };
+    assert!(!can_start(&view));
+    let choose = crate::fixtures::action_id(&app.meta, "choose_keys");
+    for (key, enabled) in [
+        ("firefox/default-release", false),
+        ("firefox/default-release/bookmarks", true),
+    ] {
+        let args = vec![
+            source.clone(),
+            Value::List(vec![Value::text(key)]),
+            Value::Bool(true),
+            Value::Bool(true),
+        ];
+        assert!(matches!(
+            host.runtime()
+                .invoke_action(&ada(), (choose.as_str(), args))
+                .unwrap(),
+            InvokeOutcome::Done(_)
+        ));
+        view.poll_patches().unwrap();
+        assert_eq!(can_start(&view), enabled);
+    }
     let sent = Sent::new();
     host.runtime().set_foreign_invoker(sent.clone());
     assert_eq!(view.tree().of_kind("ui.Checkbox").len(), 4);
@@ -886,6 +933,9 @@ fn migration_reconnects_only_the_reviewed_mailbox_and_follows_its_status() {
     );
     control(&view, "ui.Link", "label", "Sign in on Google's page");
     account["status"] = json!("connected");
+    account["services"]["mail"] = json!(false);
+    show(&mut view, &account, "Mail is turned off");
+    account["services"]["mail"] = json!(true);
     show(&mut view, &account, "Open Mail");
     assert!(
         view.tree()

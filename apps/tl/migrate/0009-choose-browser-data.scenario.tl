@@ -16,7 +16,6 @@ scenario "Choose browser data" -> Migration {
             title: "Firefox · default-release",
             count: 669,
             counts: "things",
-            chosen: true,
         ),
     )
     g.items.insert(
@@ -27,7 +26,6 @@ scenario "Choose browser data" -> Migration {
             count: 412,
             counts: "bookmarks",
             within: "firefox/default-release",
-            chosen: true,
         ),
     )
     g.items.insert(
